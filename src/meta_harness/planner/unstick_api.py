@@ -21,6 +21,7 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI
 
 from meta_harness import access_levels, db, owners
+from meta_harness.shown import task_name
 from meta_harness.supervisor import moves, standing
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.planner import membership, needs, store
@@ -79,7 +80,7 @@ def plan(tasks: list[dict]) -> dict:
     moves, left = [], []
     for task in tasks:
         step, why = step_for(task)
-        shown = {"task_id": task["id"], "name": task.get("name") or task.get("title") or task["id"]}
+        shown = {"task_id": task["id"], "name": task_name(task)}
         if step:
             moves.append(shown | {"step": step, "does": (STEPS | STEPS_FOR_HOLDS)[step]})
         elif why:

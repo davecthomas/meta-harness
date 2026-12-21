@@ -739,9 +739,17 @@ def link(conn: psycopg.Connection, ref: str) -> dict | None:
     return _link(row) if row else None
 
 
+# The most characters of a goal's statement that name it while it has no title, "…" included.
+GOAL_NAME_LONGEST = 80
+
+
 def goal_title(title: str | None, statement: str) -> str:
-    """How a page names a goal: its title, or the start of its statement while it has none."""
-    return title or statement[:80]
+    """How a page names a goal: its title, or the start of its statement while it has none, its spaces and line
+    breaks run together, as the console names it (console/src/api.ts goalTitle)."""
+    if title:
+        return title
+    text = " ".join((statement or "").split())
+    return f"{text[: GOAL_NAME_LONGEST - 1]}…" if len(text) > GOAL_NAME_LONGEST else text
 
 
 # An issue is one goal's at a time, whoever owns the goal, and the row rules hide another person's goal and its

@@ -67,11 +67,12 @@ def _send_again() -> None:
         log.warning("could not send the settings report again: %s", err, extra={"problem": "outside"})
 
 
-def defaulted(name: str, raw: str, default: Any, rule: str, place: str | None = None) -> Any:
+def defaulted(name: str, raw: str, default: Any, rule: str, place: str | None = None, fix: str | None = None) -> Any:
     """Record that a setting fell back, log it as an error, and return the default. place: where it is fixed
-    (problems.FIX_AT) when that is no setting of the environment, such as a console settings page. A setting read on
-    each use, such as the default of an Advanced setting, is logged once for the same value."""
-    fix = f"Set {name} to {rule}, or remove it to keep {default}, then restart the service"
+    (problems.FIX_AT) when that is no setting of the environment, such as a console settings page. fix: what to do,
+    when the setting is not one a person sets by hand, such as one a deploy writes. A setting read on each use, such
+    as the default of an Advanced setting, is logged once for the same value."""
+    fix = fix or f"Set {name} to {rule}, or remove it to keep {default}, then restart the service"
     if DEFAULTED.get(name) == {"setting": name, "value": raw[:200], "default": str(default), "fix": fix}:
         return default
     # A setting set wrong is the sysadmin's to fix, not a defect (docs/technical-design.md).

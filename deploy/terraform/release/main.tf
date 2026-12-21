@@ -2,7 +2,7 @@
 # (.github/workflows/deploy.yml) with the merged commit and the edge image it built from it.
 #
 # A deploy updates the running VM in place: the apply changes only its metadata (the commit, the startup
-# script), and the deploy workflow then runs the startup script on it over IAP SSH, which checks the
+# script, the console's addresses), and the deploy workflow then runs the startup script on it over IAP SSH, which checks the
 # commit out and restarts the services one at a time (deploy/vm/boot.sh, update mode). Running tasks
 # keep going. Terraform replaces the VM only when its definition changes (machine type, boot image,
 # disks); the new VM boots the commit, and the data disk, from the platform stack, carries Postgres,
@@ -48,6 +48,9 @@ locals {
   # Since 2026-11-24 the console's home is Muxxy's site, the platform stack's console_next_site. The sites stay
   # as the platform stack made them (a deploy never deletes one); only what each serves changed.
   home_url = "https://${local.platform.console_next_site}.web.app"
+  # Every address the console is served at, its home first, for the edge and the VM's services (MH_CONSOLE_ORIGIN).
+  # try(): a release applied against a platform state from before the console's new addresses.
+  console_origins = join(",", try(local.platform.console_origins, [local.platform.console_origin]))
 }
 
 provider "google" {
@@ -106,10 +109,9 @@ resource "google_compute_instance" "vm" {
   metadata = {
     mh-ref                  = var.commit
     enable-guest-attributes = "TRUE"
-    # The console's addresses, the one people are given first, as the edge has them (MH_CONSOLE_ORIGIN below): the
-    # services link a task's or a goal's page in what they write in a tracker (src/meta_harness/console_links.py).
-    # try(): a release applied against a platform state from before the console's new addresses.
-    mh-console-origin = join(",", try(local.platform.console_origins, [local.platform.console_origin]))
+    # The console's addresses, as the edge has them: the services link a task's or a goal's page in what they write
+    # in a tracker (src/meta_harness/console_links.py), and boot.sh writes them as MH_CONSOLE_ORIGIN.
+    mh-console-origin = local.console_origins
     # The deploy workflow reaches the VM over IAP SSH as its service account, through OS Login.
     enable-oslogin = "TRUE"
     startup-script = file("${path.module}/../../vm/startup.sh")
@@ -163,8 +165,7 @@ resource "google_cloud_run_v2_service" "edge" {
           MH_EVENTS_URL       = "http://${local.vm_ip}:8301"
           MH_SCHEDULER_URL    = "http://${local.vm_ip}:8304"
           MH_GOOGLE_CLIENT_ID = local.platform.google_client_id
-          # try(): a release applied against a platform state from before the console's new addresses.
-          MH_CONSOLE_ORIGIN = join(",", try(local.platform.console_origins, [local.platform.console_origin]))
+          MH_CONSOLE_ORIGIN   = local.console_origins
           # The edge's own address, which the live event stream uses (Firebase Hosting ends requests at 60s).
           MH_STREAM_ORIGIN     = "https://${local.edge}-${local.platform.project_number}.${local.region}.run.app"
           MH_CONSOLE_OPERATORS = join(",", local.platform.operators)

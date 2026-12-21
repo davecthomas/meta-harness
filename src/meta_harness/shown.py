@@ -17,10 +17,13 @@ from psycopg.rows import tuple_row
 log = logging.getLogger(__name__)
 
 
-def task_name(task: dict[str, Any]) -> str:
-    """How every page names a task: its short name, else its title, else its id (console/src/components/TaskName.tsx
-    draws the same)."""
-    return str(task.get("name") or task.get("title") or task.get("id") or "")
+def task_name(task: dict[str, Any], unnamed: str | None = None) -> str:
+    """How every page names a task: its short name, else its title (console/src/components/TaskName.tsx draws the
+    same), else unnamed, which is its id unless the caller says otherwise."""
+    found = task.get("name") or task.get("title")
+    if found:
+        return str(found)
+    return str(task.get("id") or "") if unnamed is None else unnamed
 
 
 # The kind a task's status records while it holds because its goal is paused (said.py paused_with_goal).

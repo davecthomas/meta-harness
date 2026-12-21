@@ -456,7 +456,7 @@ class Admission:
         and its goal's id when the goal cannot be read."""
         if task is None:
             return task_id
-        label = task.get("name") or task.get("title")
+        label = shown.task_name(task, unnamed="")
         named = f'"{label}"' if label else task_id
         goal_id = task.get("goal_id")
         if not goal_id:

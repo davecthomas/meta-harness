@@ -53,12 +53,9 @@ async def announce(tracker: Any, left: LeftOut, goal: dict[str, Any], by: str) -
     waits = f" It waits on {', '.join(splits.short(r) for r in left.waits_on)}." if left.waits_on else ""
     name = str(goal.get("statement") or goal["id"]).strip().splitlines()[0][:120]
     try:
-        opening = await outbound.for_tracker(
-            f'The goal "{name}" ({goal["id"]}) left this issue out of its plan.{waits} Why:',
-            left.ref,
-            outbound.COMMENT,
-            outbound.FIXED,
-        )
+        # The opening is this code's words, prepared with the rest below; the reason is a model's, which the
+        # writing pass reads on its own.
+        opening = f'The goal "{name}" ({goal["id"]}) left this issue out of its plan.{waits} Why:'
         why = await outbound.for_tracker(left.reason, left.ref, outbound.COMMENT, outbound.GENERATED)
         body = await outbound.for_tracker(
             f"{opening}\n\n{why}",

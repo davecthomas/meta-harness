@@ -11,7 +11,8 @@ from meta_harness.outbound import credentials, stages
 from meta_harness.run_service import provenance, writing
 from meta_harness import code_hosts
 from meta_harness.trackers import GitHubTracker, OwnTracker
-from meta_harness.trackers.jira import JiraTracker
+from meta_harness.planner import left_out
+from meta_harness.trackers.jira import JiraTracker, wiki
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "meta_harness"
 GH_TOKEN = "ghp_" + "a1B2" * 9
@@ -149,6 +150,25 @@ def console(monkeypatch):
     return shown
 
 
+def test_a_plan_s_left_out_comment_on_jira_ends_with_one_line(no_pass, console):
+    """The comment that tells an issue a plan left it out is made of a part prepared on its own and this code's
+    words: it ends with one line that says Muxxy posted it."""
+    posted: list[tuple[str, str]] = []
+
+    class Tracker:
+        async def comment(self, ref, body):
+            posted.append((ref, str(body)))
+
+    left = left_out.LeftOut(ref="jira:VL-9", title="An issue", kind="issue", reason="It is a duplicate.", waits_on=[])
+    asyncio.run(left_out.announce(Tracker(), left, {"id": "g-1", "statement": "Sign-in works"}, "dave@example.com"))
+    [(ref, body)] = posted
+    assert ref == "jira:VL-9" and body.count(provenance.POSTED_BY) == 1
+    assert body.startswith('The goal "Sign-in works" (g-1) left this issue out of its plan. Why:\n\nIt is a duplicate.')
+    assert body.endswith(
+        'Posted by Muxxy for goal "Sign-in works" ([https://muxxy.example.app/goals/g-1](https://muxxy.example.app/goals/g-1))'
+    )
+
+
 def test_a_jira_comment_ends_with_one_line_naming_who_posted_it_and_for_what(no_pass, console):
     """Muxxy signs in to Jira with a person's account, so a comment there ends with one readable line that says
     Muxxy posted it, and for which task or goal, by the name its page shows and a link to that page, in place of
@@ -169,8 +189,13 @@ def test_a_jira_comment_ends_with_one_line_naming_who_posted_it_and_for_what(no_
     # Prepared again, as a text made of prepared parts is, or one that ends with an older version's line: one line.
     assert _prepare(str(made), provenance=task, **jira) == made
     assert _prepare(f"The task started.\n\n{provenance.line(task)}", provenance=task, **jira) == made
-    older = f"Left out.\n\n{provenance.POSTED_BY}\n{provenance.line(goal)}"
-    assert _prepare(older, **jira) == "Left out.\n\nPosted by Muxxy"
+    # A text made of parts prepared on their own, each signed, carries one line, at its end.
+    parts = [_prepare("The goal left this issue out.", **jira), _prepare("It is a duplicate.", **jira)]
+    joined = _prepare("\n\n".join(parts), provenance=goal, **jira)
+    assert joined == (
+        "The goal left this issue out.\n\nIt is a duplicate.\n\n"
+        'Posted by Muxxy for goal "Sign-in works" ([https://muxxy.example.app/goals/g-1](https://muxxy.example.app/goals/g-1))'
+    )
     # A comment elsewhere, and a Jira issue's own text, keep the provenance line, which reads back.
     assert _prepare("The task started.", provenance=task) == f"The task started.\n\n{provenance.line(task)}"
     assert _prepare("Left out.") == "Left out."
@@ -184,8 +209,9 @@ def test_the_posted_name_goes_through_the_rules_and_the_id_stands_in_when_it_can
     link = "([https://muxxy.example.app/tasks/t-2](https://muxxy.example.app/tasks/t-2))"
     console[("task", "t-2")] = f'Rotate the "{GH_TOKEN}" key ' + "now " * 100
     made = _prepare("Done.", provenance=task, **jira)
-    assert GH_TOKEN not in made and "[redacted]" in made, "a name is redacted as the rest of the text is"
-    assert made.startswith("Done.\n\nPosted by Muxxy for task \"Rotate the '[redacted]' key now")
+    # Redacted as the rest of the text is; its brackets then read as parentheses, as any in a name do.
+    assert GH_TOKEN not in made and "(redacted)" in made, "a name is redacted as the rest of the text is"
+    assert made.startswith("Done.\n\nPosted by Muxxy for task \"Rotate the '(redacted)' key now")
     name = made.split(' for task "', 1)[1].rsplit('" (', 1)[0]
     assert made.endswith(f'…" {link}') and len(name) <= 250, "a name is cut as a title is"
     console[("task", "t-2")] = ""
@@ -195,6 +221,21 @@ def test_the_posted_name_goes_through_the_rules_and_the_id_stands_in_when_it_can
     monkeypatch.setenv("MH_CONSOLE_ORIGIN", "muxxy.example.app")
     assert _prepare("Done.", provenance=task, **jira) == "Done.\n\nPosted by Muxxy for task t-2"
     assert fallback.DEFAULTED.pop("MH_CONSOLE_ORIGIN")["value"] == "muxxy.example.app"
+
+
+def test_a_name_cannot_make_a_link_code_or_an_early_end_in_jira(no_pass, console):
+    """The name is read as written in Jira's wiki markup: a bracket, a backtick or a double quote in it starts no
+    link, no code and no early end, and the line's own link is a wiki link."""
+    task = provenance.Provenance(provenance.COMMENT, task="t-2")
+    console[("task", "t-2")] = 'Fix [the](https://evil.example) `login` "page"'
+    made = _prepare("Done.", destination=outbound.JIRA, provenance=task)
+    url = "https://muxxy.example.app/tasks/t-2"
+    assert made.endswith(
+        f"Posted by Muxxy for task \"Fix (the)(https://evil.example) 'login' 'page'\" ([{url}]({url}))"
+    )
+    shown = wiki(str(made)).splitlines()[-1]
+    assert shown.endswith(f"'login' 'page'\" ([{url}|{url}])"), shown
+    assert "|https://evil.example]" not in shown and "{{" not in shown, "the name made no link and no code"
 
 
 def test_a_task_or_goal_is_named_as_every_page_names_it(monkeypatch):
@@ -220,8 +261,10 @@ def test_a_task_or_goal_is_named_as_every_page_names_it(monkeypatch):
     monkeypatch.setattr(stages.names.db, "session", lambda *a, **k: Conn())
     assert asyncio.run(stages.names.of("task", "t-2")) == "Fix the login page"
     assert asyncio.run(stages.names.of("goal", "g-1")) == ""
-    rows["goal"] = {"title": None, "statement": "Make sign-in work for everyone on the team, " * 4}
-    assert asyncio.run(stages.names.of("goal", "g-1")) == rows["goal"]["statement"][:80]
+    rows["goal"] = {"title": None, "statement": "Make sign-in work\n  for everyone on the team, " * 4}
+    named = asyncio.run(stages.names.of("goal", "g-1"))
+    assert named.startswith("Make sign-in work for everyone") and named.endswith("…") and len(named) == 80
+    assert "\n" not in named and "  " not in named, "named as the console names it"
     rows["task"] = {"id": "t-2", "name": None, "title": None}
     assert asyncio.run(stages.names.of("task", "t-2")) == "", "a task with no name is named by its id in the line"
     monkeypatch.setattr(stages.names.db, "session", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no db")))

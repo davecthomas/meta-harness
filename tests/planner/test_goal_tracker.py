@@ -327,10 +327,12 @@ def _unsigned(told: list[tuple]) -> list[tuple]:
     return plain
 
 
-def test_a_jira_issue_is_told_how_its_task_goes_once_per_change_and_done_closes_it(world):
+def test_a_jira_issue_is_told_how_its_task_goes_once_per_change_and_done_closes_it(world, monkeypatch):
     """Nothing in Jira shows a task's progress, or closes its issue, unless the planner says: each change is
     written once, a write that failed is tried again, and done is what lets the goal be met."""
     client, github, jira, tasks, _ = world
+    # No console address: the line that says Muxxy posted a comment names the task by its id.
+    monkeypatch.delenv("MH_CONSOLE_ORIGIN", raising=False)
     goal = _goal(client, start=True)
     ref = jira.add_key(f"VL-{1_000_000 + uuid.uuid4().int % 10**12}", [goal["label"]])
     sweep = lambda: client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).json()  # noqa: E731

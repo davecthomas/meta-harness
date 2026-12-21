@@ -18,6 +18,7 @@ from meta_harness.outbound import (
     credentials,
     names,
 )
+from meta_harness import console_links
 from meta_harness.run_service import events, provenance, writing
 
 log = logging.getLogger(__name__)
@@ -258,12 +259,13 @@ class Stamp(Stage):
 
 async def _posted_name(context: Context) -> str:
     """The name the posted line gives its task or goal, as it may be posted. A person or a model wrote it, so it goes
-    through the same stages as any text for this destination, as a title: its credentials redacted and its length
-    cut. "" when it has none, and the line names the id."""
+    through the same stages as any text for this destination, as a title: its credentials redacted when redaction
+    is on, and its length cut. "" when it has none, and the line names the id."""
     from meta_harness.outbound import prepare
 
     what, ident = provenance.subject(context.provenance)
-    name = await names.of(what, ident) if ident else ""
+    # With no console page to link to, the line names the id, so there is no name to read.
+    name = await names.of(what, ident) if ident and console_links.address() else ""
     if not name:
         return ""
     return str(await prepare(name, Context(context.destination, TITLE, PERSON, redact=context.redact)))
