@@ -540,6 +540,10 @@ protections.
   adapter reads the commit's workflow runs (`CodeHost.workflow_runs`) only when two GitHub Actions check runs share a
   name and come from different runs. It keeps what it read until a check of a run it has not seen shows. Every reader
   of a commit's checks gets this: the run's wait, the Task Manager, the sweep, base repair and the Checks tab.
+- **One access for Muxxy's own repo.** A Muxxy dev's goal reads and writes Muxxy's own repo through the GitHub App,
+  and never with the dev's own token. The App needs every permission the code asks for, workflow files and issues
+  included. System health names one the App lacks before a task meets it
+  ([Accounts, GitHub access and keys](#accounts-github-access-and-keys)).
 - **Merges tied to one commit.** After a clean review, Muxxy merges only the commit that was reviewed. A merge asked
   for directly uses the latest commit. If the base branch has changed, Muxxy brings it in and waits for the checks
   again. It also reviews again unless the diff is the same.
@@ -1805,6 +1809,15 @@ user's list is their own work only; a service's own call reads everyone's. No pi
 picker in the console is `RepoPick` (`console/src/features/goals/RepoPick.tsx`), which takes `one` for a single
 choice (Settings, Add repository, a specification's repo) and keeps the order it is given.
 
+A goal that names Muxxy's own repo names no other (`muxxy_devs.why_not_together`). A goal has one GitHub access for all
+its repos, and a Muxxy dev's is the App's there and their own elsewhere. A save with both answers 422, for a sysadmin
+too, and says to start another goal for the other repo. Goals Muxxy runs on itself are not held to it. Nor is a save
+that leaves a goal's repos as they were.
+
+A Muxxy dev's list of repos holds Muxxy's own repo by their role (`planner/dev_repo.py`), as one they can push to. The
+App reads what the list says of it. `reach.py` adds it, so every picker, the label watch and the pick of a goal's
+repos see it. A user's list never holds it unless their own GitHub access does, and a goal of theirs that names it gets an error.
+
 A goal with no repos cannot be planned. Before `plan_one` (`planner/service.py`) plans one, `repo_pick.pick`
 (`planner/repo_pick.py`) asks one model, under the job `write`, which of the owner's writable repos the goal
 needs. The model reads the goal's title, statement and specification text, and each repo's name, description,
@@ -2834,12 +2847,44 @@ status clears it (`store.update`). The top of the goal's page then says, for eve
 The owner gets a notice with the same sentence that links to the goal
 ([Milestones and notices](#milestones-and-notices)). The owner resumes the goal as any paused goal.
 
+**A sysadmin cancels a goal's tasks.** Stop lets a review, a check or a merge in progress end. A merge to Muxxy's own
+repo deploys, so on a goal there the sysadmin also gets Cancel tasks, whether the goal runs or is paused already
+(`goal_moves.may_cancel_tasks`). `POST /v1/goals/{id}/cancel-tasks` (`planner/cancel_tasks_api.py`) asks for a reason and
+stops the goal as Stop does, with the same notice. Then it cancels every task of the goal that has not ended, one that
+is ready to merge included (`goal_moves.on_stop`). The pull requests stay open. A task's own reason names no one, since
+its issue may be public. When the task service does not take every cancel, the answer says so and a second press cancels
+the rest. On any other repo the route answers 409.
+
 **Connecting GitHub.** OAuth asks for `repo` and `workflow`. Each sign-in has a one-time state for that operator, and
 their console session must return it. Otherwise, the planner asks GitHub for no token. The token is encrypted in
-`planner.github_connection`. It is never sent to the console or a sandbox, logged or put in an event. A partial
+`planner.github_connection`, beside the account's login and its number (`user_id`). A connection from before the number
+was kept gets it at the next read of its repos. The token is never sent to the console or a sandbox, logged or put in an event. A partial
 `MH_GITHUB_OAUTH_*` or `MH_GITHUB_TOKEN_KEY` setup, or an invalid key, stops the planner at startup.
 
-**Acting as an operator.** A goal created by a connected operator acts as them (`goal.acts_as`, `acting.py`):
+**Whose access a goal uses.** `goal.acts_as` records who a goal acts as, and `acting.of` is the one rule that says whose
+GitHub access it uses. Every reader asks it, and `tests/test_acts_as_readers.py` fails one that reads the column by
+itself.
+
+| Goal's owner | On Muxxy's own repo | On any other repo |
+|---|---|---|
+| A sysadmin | Their connection | Their connection |
+| A Muxxy dev | The GitHub App | Their connection |
+| A user | The GitHub App, and Muxxy pushes and merges nothing | Their connection |
+| Muxxy itself | The GitHub App | The GitHub App |
+
+- Nobody but a sysadmin acts under a sysadmin's name. A goal someone else owns never uses a sysadmin's connection.
+- `acting.for_repo` holds the rule for Muxxy's own repo again at each GitHub call, for work that names a person and no
+  goal, such as a page a dev reads.
+- A task with no goal acts as the sysadmin whose email is its operator key's label. A key with any other label works
+  as the App (`acting.of_label`).
+- The publish and merge activities read, at that moment, whether the goal's owner may hold Muxxy's own repo
+  (`run_service/repo_holder.py`). When they may not, Muxxy pushes and merges nothing, whoever asked, and the task fails with
+  cause `not_held`. The Task Manager leaves it to a person.
+- Before a pass of System health, `health/checks.own_repo` compares what the App's installation grants with every
+  permission set the code sends (`APP_ASKS` in the code host's adapter and the GitHub tracker). It logs one setup
+  problem that names what is missing, with a button to the App's permissions page.
+
+**Acting as an operator.** A goal that uses its operator's connection works as them (`acting.py`):
 
 - Clones, pushes, pull requests, reviews, checks, merges and GitHub issues use their token. They author the pull
   request. Specification files use the access of the person asking.
@@ -2850,7 +2895,8 @@ their console session must return it. Otherwise, the planner asks GitHub for no 
 - Operator keys can use registered repos and any others their operator can push to. Without GitHub connections, users
   can use only registered repos. A task created directly with an operator key needs a registered repo.
 - Someone who can open the goal can take it over with `POST /v1/goals/{id}/act-as-me`. They need a working connection
-  and push access to every GitHub repo in it. The change records `goal_acts_as_changed`.
+  and push access to every GitHub repo in it. The change records `goal_acts_as_changed`. It answers 422 on a goal the
+  read rule would not let act as them: a dev's goal on Muxxy's own repo, and a sysadmin on another person's goal.
 
 **Model keys.** `MH_USER_KEYS` is `off`, `gcp:<project>` or `file:<directory>`. Any other value stops the service. A
 user can save one key each for Anthropic, OpenAI, Google and TypeSafe, whose key pays for Jev. The provider must
@@ -3590,7 +3636,8 @@ All runs in a workflow, including reviews and fixes, share the task's limit. Eac
 
 ### Publishing
 
-The worker commits outside the sandbox, pushes `mh/<task>` (`mh/<KEY>-<task>` for a Jira issue, whose commits end with `Issue: <KEY>`) and opens a pull request (`run_service/pr_summary.py`).
+The worker first asks whether the goal's owner may still hold the repo, when it is Muxxy's own
+([Whose access a goal uses](#accounts-github-access-and-keys)). It then commits outside the sandbox, pushes `mh/<task>` (`mh/<KEY>-<task>` for a Jira issue, whose commits end with `Issue: <KEY>`) and opens a pull request (`run_service/pr_summary.py`).
 Retries reuse the branch and pull request. Fixes push to the same branch.
 
 If a run changes nothing and the task uses reviews, another model checks the base for the work. If it's there, the
@@ -3616,7 +3663,7 @@ also names the code that decides merging, approval, autonomy and spending: `run_
 `planner/store.py`. It names what decides a Muxxy dev's change too: `change_gate.py`, `change_facts.py`,
 `tasks/approvals.py`, `tasks/approval_api.py`, `tasks/pushes.py`, `planner/trust.py`, `planner/trust_api.py`,
 `planner/change_authors.py`, `planner/muxxy_devs.py`, `planner/users.py`, `access_levels.py`, `acting.py`,
-`config/kinds.py` and `config/trust.py`. A change to the gate's own files is held, so it cannot loosen the gate on its own merge. A pull request whose file list
+`run_service/repo_holder.py`, `config/kinds.py` and `config/trust.py`. A change to the gate's own files is held, so it cannot loosen the gate on its own merge. A pull request whose file list
 reaches GitHub's 3,000-file limit is held too, since a held file could be past the end of the list.
 
 An operator's Merge doesn't replace the approval before a push. A Task Manager request never counts as an operator's.
@@ -3863,7 +3910,8 @@ agent's. Only findings that remain go to a fix. If none remain, the round is cle
 
 A merge needs `auto_merge` at that moment, or a direct request from an operator or the Task Manager. The change must
 also have any approval that [Changes that need approval](#changes-that-need-approval) requires. On Muxxy's own repo the
-merge asks the gate of [Muxxy devs](#muxxy-devs) first, whoever asked for it.
+goal's owner must still be a Muxxy dev or a sysadmin, whoever asks for the merge (`run_service/repo_holder.py`), and
+the merge then asks the gate of [Muxxy devs](#muxxy-devs).
 
 - **Which commit:** a merge after a clean review uses exactly the reviewed commit. A direct request uses the pull
   request's newest commit when the workflow resumes. An operator can therefore merge an unreviewed pull request. The
@@ -4085,6 +4133,13 @@ closes the task. Closing it without a merge cancels the task.
   `enabled` and `text`. A goal's own choice comes first, then the repo's `file_headers` in its entry of the repos
   kind, set on the Repos page's Settings tab, then the repo's entry in `config/provenance.json`
   (`run_service/provenance_headers.py`).
+- **People on Muxxy's own repo:** the repo is public, and a commit's message stays in it for good. So text written to it
+  names a person by their GitHub login, never their console email (`logins.py`). The code host's adapter and the GitHub
+  tracker give each request's body to `logins.on_repo`, and the adapter each commit message. A person with no
+  connection is `a Muxxy user`. When Muxxy cannot read the names, it writes nothing. The merge commit names the goal's
+  owner in `Meta-Harness-By`, and credits each Muxxy dev who wrote the change in a `Co-authored-by` line at
+  `<id>+<login>@users.noreply.github.com` (`run_service/merge_credit.py`). A sysadmin gets no such line, since GitHub
+  credits them for the pull request opened as them. The files a change holds pass as they are.
 - **Theme labels:** the planner labels a new issue by the paths it changes (`planner/themes.py`): each theme is a
   label and the paths it covers, the longest path holding a file decides, and `default_theme` labels work no theme
   covers. A repo's own `themes` and `default_theme`, in its entry of the repos kind, come first; else its entry in
@@ -5285,8 +5340,8 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   fetches keep running, so a tab shows current data when chosen. The page keeps each tab's scroll position.
 - **What the viewer may do:** the goal's row serves the moves its viewer may make now (`goal_moves.moves`): every move
   its state allows for whoever may change it, and none for anyone else, such as a sysadmin reading another user's
-  goal. On such a goal that runs, and on one of Muxxy's own repo they may approve, the sysadmin gets Stop alone,
-  whose dialog asks for the reason (`StopGoal.tsx`).
+  goal. On such a goal that runs, and on one of Muxxy's own repo they may approve, the sysadmin gets Stop. On Muxxy's
+  own repo they get Cancel tasks too. Each one's dialog asks for the reason (`StopGoal.tsx`).
   Each control on the page and its tabs draws only when the row lists its move: the header's buttons by their own
   move, every field, pencil, plan control and issue control by `change`, and What's left's buttons by `follow_up`.
   On a goal the viewer can only read, one line under its summary says who can change it, as the server's 403 says
@@ -5536,7 +5591,8 @@ gets only what its run needs. Local development doesn't have the VM's separate L
   [Security](#security) says when). In any other request their level for it is none, so a change of it answers 404.
   The one exception is Stop: a sysadmin must be able to halt any user's work, so they may stop any goal they may not
   change (`access_levels.STOPPERS`, `owners.may_stop`). Stop pauses a goal that runs, for a reason its owner reads
-  ([A sysadmin's Stop](#accounts-github-access-and-keys)), and raises no level in the table.
+  ([A sysadmin's Stop](#accounts-github-access-and-keys)), and raises no level in the table. On Muxxy's own repo they
+  may also cancel the goal's tasks.
   A Muxxy dev is trusted by their trust record (`access_levels.is_trusted`, [Muxxy devs](#muxxy-devs)). To approve is
   to merge a task's pull request, push its workflow change, decide on a held review of its pull request, or press YOLO,
   Review again or Send back on a change that waits. The gate then holds each press on Muxxy's own repo to who may
@@ -5588,8 +5644,18 @@ gets only what its run needs. Local development doesn't have the VM's separate L
   it, and `mine`, whether that level is change. Its moves come from the same level: every move for change, none for read, and for approve only the task
   moves that approve (`tasks/service.py` `APPROVAL_MOVES`). Needs you lists only what the viewer may change, or may
   approve for an approval. A list's access comes from one read for the whole list (`owners.judge`).
+- **Who writes to Muxxy's own repo:** only the control plane. A sysadmin's goal writes with their GitHub connection, and
+  a Muxxy dev's goal with the GitHub App, so the dev needs no access of their own on GitHub. A user's goal never names
+  the repo. [Whose access a goal uses](#accounts-github-access-and-keys) has the rule, and who approves is the approve
+  level above.
 - **Removed access:** the [edge](#edge-and-sign-in) checks the user list on every request. Removing a user also tries
-  to pause their goals, and remove their keys and GitHub connection. Running work can finish.
+  to pause their goals, and remove their keys and GitHub connection. Running work on other repos can finish.
+- **Removed role:** setting a Muxxy dev or a sysadmin to user, or removing them, ends their work on Muxxy's own repo
+  (`planner/former_devs.py`). Their goals there pause, Muxxy cancels their tasks there, and the GitHub App closes their
+  open pull requests there, each with a comment that says why. The comment names no one. The planner finds this work
+  from its records every five minutes too, so a GitHub failure delays it and loses nothing. A merged pull request
+  stays. Making a Muxxy dev a sysadmin ends nothing. A former dev's goal there starts again only once they are a Muxxy
+  dev again (`store.update`), and until then Muxxy pushes and merges nothing of it.
 - **Sessions:** cookies are `HttpOnly`, `Secure` and `SameSite=Strict`. Changes must come from `MH_CONSOLE_ORIGIN`.
 - **Paths:** the edge refuses paths that could get past role checks, event writes and service-only task calls
   (`edge/app.py`). Only the edge stops users from submitting tasks. Keep its page policy, which blocks inline scripts

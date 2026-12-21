@@ -9,6 +9,10 @@ keys. So a goal on Muxxy's own repo is a Muxxy dev's:
 - Such a goal reads every issue no Muxxy dev wrote as an outsider's (`outsider`): the issue waits for a person to
   read it, including its raw text, and press Run as written, as an outsider's GitHub issue does on any repo. Every
   place that asks whether an issue is an outsider's asks here.
+- Such a goal names no other repo (`why_not_together`), since a Muxxy dev's works there as the GitHub App and elsewhere
+  as the dev (acting.of).
+- What a person did there ends when they stop being one (former_devs.py), and nothing of theirs is pushed or merged
+  (`may_hold`, run_service/repo_holder.py).
 
 A sysadmin marks who is a Muxxy dev on the Users page (planner/users.py). Who wrote an issue is its author as its
 tracker says: a Jira issue's reporter by email, and a GitHub issue's author by the GitHub login a Muxxy dev
