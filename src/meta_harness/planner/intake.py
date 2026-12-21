@@ -16,6 +16,8 @@ as on any other minute. `planner.goal.intake_at` holds when the open intake star
   joins while one is open waits for the next.
 - Plan again runs the open intake again with the person's note (`again`), and moves no status.
 - Approving the plan applies it, ends the intake (`close`) and sweeps the goal.
+- A plan with a problem the planner could not fix goes on without the issues it is about, which stay held until
+  their text changes or a person presses Plan again (plan_holds.py). With no part sound, the intake ends.
 """
 
 import asyncio
@@ -28,7 +30,7 @@ import psycopg
 from meta_harness import db, errors
 
 # planning.py is imported where it is used: the sweep reads HELD, and planning.py imports the sweep.
-from meta_harness.planner import goal_types, person_steps, planning_spend, plans, store
+from meta_harness.planner import goal_types, person_steps, plan_holds, planning_spend, plans, store
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -120,6 +122,9 @@ def refs(conn: psycopg.Connection, goal: dict[str, Any], most: int) -> list[str]
         # An issue held for its repo has a stand-in repo on its link, which a run would work in: it is planned once
         # its text names its repo and the hold lifts (store.place_link).
         if link.get("held_kind") == store.NO_REPO:
+            continue
+        # An issue an earlier intake could not plan waits for its text to change or a person's Plan again.
+        if link.get("held_kind") == plan_holds.HOLD:
             continue
         if since is not None and datetime.fromisoformat(link["first_seen_at"]) > since:
             continue

@@ -27,6 +27,7 @@ REASONS = {
     "split": "split into #8 and #9",
     "by_plan": "the plan split it into two tasks",
     "person": "Needs a person: grant the GitHub App the code scanning permission.",
+    "plan_problem": 'Muxxy could not plan it: "Fix the login page" waits on something that isn\'t in the plan.',
 }
 # A person's answer lifts these: each gets one need, about the issue, with the action that lifts it. Muxxy lifts the
 # rest itself, or no answer of a person's does (gaps: the issue builder tries again).
@@ -38,6 +39,7 @@ ASKED = {
     "copy": "remove_or_run",
     "after_plan": "plan_or_run",
     "person": "do_step",
+    "plan_problem": "edit_issue",
     # Only while no need for the GitHub permission names it: then taking the workflow file out of its Paths.
     "access": "edit_issue",
 }

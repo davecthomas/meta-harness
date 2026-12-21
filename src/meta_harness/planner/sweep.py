@@ -129,6 +129,7 @@ from meta_harness.planner import (
     later_work,
     membership,
     muxxy_devs,
+    plan_holds,
     repos,
     sizing,
     ready,
@@ -633,6 +634,12 @@ async def _take_in_one(
         # The plan left it for a person: it stays held with their step until they close it.
         result.held.append(issue.ref)
         return
+    if existing and existing.get("held_kind") == plan_holds.HOLD and not existing["task_id"]:
+        # An intake could not plan it: it stays held until its text changes (plan_holds.still_held).
+        if await asyncio.to_thread(plan_holds.still_held, goal["id"], issue):
+            result.held.append(issue.ref)
+            return
+        existing = await asyncio.to_thread(_link, issue.ref)
     # An issue whose tracker cannot tell its repo works in the repo Muxxy gave it, which its link holds with the
     # reason: the label watch placed it (label_watch.py), or a change of the goal's repos did (issue_repo.py).
     # Holding it again for its repo would ask the goal's owner what Muxxy already decided.

@@ -10,6 +10,10 @@ again. It lifts that one hold (issue_repo.lift_person_hold), then plans the goal
 does. A goal that plans its own issues goes back to planning, with the lifted issue named in the change the
 planning run reads (goal_changes_apply). A watching goal runs its intake again, as the goal's own Plan again does
 (intake.again). An issue that is not held for a person in this goal, and a goal that has ended, are refused.
+
+An issue a watching goal's intake could not plan (plan_holds.py) offers the same button. Its hold lifts, and the
+goal's planning run starts with the issue named in the change it reads (goal_changes_apply), which runs the intake
+again.
 """
 
 from collections.abc import Awaitable, Callable
@@ -26,6 +30,7 @@ from meta_harness.planner import (
     goal_types,
     issue_repo,
     person_steps,
+    plan_holds,
     plan_pass,
     plans,
     splits,
@@ -52,21 +57,25 @@ def register(
     intake. apply_change(goal_id, who, text) starts the planning run a saved change asks for and returns why none
     started."""
 
-    def held_here(goal_id: str, ref: str) -> bool:
+    def held_here(goal_id: str, ref: str) -> str:
+        """The kind of the issue's hold that Plan again lifts; empty when the goal holds it for no such kind."""
         with db.session(autocommit=True) as conn:
             link = store.link(conn, ref)
-        return bool(
+        held = bool(
             link
             and link["goal_id"] == goal_id
-            and link.get("held_kind") == person_steps.HOLD
+            and link.get("held_kind") in (person_steps.HOLD, plan_holds.HOLD)
             and link["state"] == "open"
             and not link.get("dropped")
             and not link.get("task_id")
             and not link.get("split_into")
         )
+        return str(link["held_kind"]) if held and link else ""
 
-    def lift(goal_id: str, ref: str) -> bool:
+    def lift(goal_id: str, ref: str, kind: str) -> bool:
         with db.session(autocommit=True) as conn:
+            if kind == plan_holds.HOLD:
+                return plan_holds.lift(conn, goal_id, ref)
             return issue_repo.lift_person_hold(conn, goal_id, ref)
 
     @app.post("/v1/goals/{goal_id}/issues/{ref:path}/plan-again")
@@ -79,7 +88,8 @@ def register(
             raise errors.NotNow(
                 f"this goal is {goal['status']}, so nothing in it can be planned again. Reopen it first"
             )
-        if not await asyncio.to_thread(held_here, goal_id, ref):
+        kind = await asyncio.to_thread(held_here, goal_id, ref)
+        if not kind:
             raise errors.NotNow(
                 f"{ref} is not waiting for a person in this goal. Reload the page to see where it stands"
             )
@@ -88,15 +98,16 @@ def register(
             raise errors.NotNow(
                 f"this goal is {goal['status']}, so it cannot be planned again now. Reload the page to see what it can do"
             )
-        if not await asyncio.to_thread(lift, goal_id, ref):
+        if not await asyncio.to_thread(lift, goal_id, ref, kind):
             raise errors.NotNow(
                 f"{ref} is not waiting for a person in this goal. Reload the page to see where it stands"
             )
         said: list[str] = []
-        if watching:
+        if watching and kind == person_steps.HOLD:
             await plan_again(goal_id, who)
         else:
-            asked = await asyncio.to_thread(goal_changes.add, goal_id, note(ref), who, events)
+            text = plan_holds.note(ref) if kind == plan_holds.HOLD else note(ref)
+            asked = await asyncio.to_thread(goal_changes.add, goal_id, text, who, events)
             said = await apply_change(goal_id, who, asked["text"])
         if said:
             log.warning(

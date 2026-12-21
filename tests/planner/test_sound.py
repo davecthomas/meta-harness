@@ -60,3 +60,26 @@ def test_a_problem_about_an_issue_leaves_that_issue_out():
 )
 def test_no_part_is_taken_for_sound_when_it_cannot_be_told_or_none_is_left(drafts, problems):
     assert sound.part(_plan(drafts), [REPO], problems) is None
+
+
+def test_an_intakes_issue_with_a_problem_is_taken_out_of_the_plan_with_what_waits_on_it():
+    plan = _plan(
+        [_draft("a"), _draft("b", "github:o/r#1")],
+        (_item("github:o/r#1", depends=("nowhere",)), _item("github:o/r#2"), _item("github:o/r#3", depends=("b",))),
+    )
+    found = sound.part(plan, [REPO], [(["github:o/r#1"], "it waits on something that isn't in the plan")], hold=True)
+
+    assert _names(found) == (["a"], ["b", "github:o/r#1", "github:o/r#3"])
+    assert [i["ref"] for i in found.items] == [i["ref"] for i in found.issues] == ["github:o/r#2"]
+    why = {each["name"]: each["why"] for each in found.left_out}
+    assert why["b"] == "it waits on github:o/r#1, which is on hold"
+    assert why["github:o/r#3"] == "it waits on Title b, which was left out"
+
+
+def test_an_intakes_plan_may_go_on_with_no_issue_and_one_with_nothing_left_has_no_sound_part():
+    plan = _plan([_draft("a")], (_item("github:o/r#1"),))
+    found = sound.part(plan, [REPO], [(["github:o/r#1"], "wrong")], hold=True)
+    assert _names(found) == (["a"], ["github:o/r#1"]) and found.issues == []
+
+    alone = _plan([], (_item("github:o/r#1"),))
+    assert sound.part(alone, [REPO], [(["github:o/r#1"], "wrong")], hold=True) is None

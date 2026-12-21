@@ -40,6 +40,7 @@ from meta_harness.planner import (
     issue_builder,
     issue_repo,
     later_work,
+    plan_holds,
     planning_spend,
     plans,
     ready,
@@ -903,7 +904,8 @@ async def _collect(
                 err,
                 extra={"problem": "work"},
             )
-    return plan
+    # An intake's plan with a problem the planner could not fix goes on without the issues it is about.
+    return await asyncio.to_thread(plan_holds.collected, goal["id"], plan, events) or plan
 
 
 async def revise_for_waiting(goal: dict, plan: dict, tasks: TaskClient, events: Events, issues_of: Any) -> bool:
@@ -1080,23 +1082,25 @@ def edit(
     who: str,
     events: Events,
     items: list[dict[str, Any]] | None = None,
+    issues: list[dict[str, Any]] | None = None,
 ) -> dict:
     """Saves an operator's edited plan as the goal's next version, valid or not: its new tasks, and its
     decisions on the goal's issues when given (items; None keeps those of the version before). The summary,
     the gaps and the issues the plan was made over are the planner's, and carry over. An issue the edit no
-    longer splits takes its new tasks with it (plans.unsplit), and the plan follows the goal (plans.left)."""
+    longer splits takes its new tasks with it (plans.unsplit), and the plan follows the goal (plans.left).
+    issues: the issues the version is made over, for one that takes issues out of the plan (plan_holds.py); None
+    keeps those of the version before."""
     cleaned = [plans.clean(d) for d in drafts]
     with db.session(autocommit=True) as conn:
         before = plans.latest(conn, goal["id"]) or {}
         gone = store.gone_refs(conn, goal["id"])
+        over = list(before.get("issues") or []) if issues is None else list(issues)
         decided = plans.complete(
             [plans.clean_item(i) for i in items] if items is not None else list(before.get("items") or []),
-            list(before.get("issues") or []),
+            over,
         )
         cleaned, decided = plans.unsplit(before, cleaned, decided)
-        cleaned, decided, issues = plans.left(
-            {"drafts": cleaned, "items": decided, "issues": list(before.get("issues") or [])}, gone
-        )
+        cleaned, decided, issues = plans.left({"drafts": cleaned, "items": decided, "issues": over}, gone)
         plan = plans.save(
             conn,
             goal["id"],

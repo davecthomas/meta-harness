@@ -1005,7 +1005,8 @@ finishes the rest:
 - **Part of a plan** (YOLO, `planner/sound.py`). Once the planner's fixes are used up, the tasks and issues its open
   serious problems name are left out, with all that waits on them. An issue's split is left out whole. The rest
   becomes the next version. YOLO approves it, and the budget limits what its work spends. A plan with a problem that
-  names no part waits for its owner.
+  names no part waits for its owner. A watching goal's intake does the same for a plan's own problems
+  (`plans.problems`) at every level, and holds the issues it goes on without (`planner/plan_holds.py`, "The intake").
 - **A default branch** whose second fix, on the strongest tier, did not work.
 
 Each sweep, the planner's regular pass over a goal, records the reason on the issue's link (`set_aside`,
@@ -1253,7 +1254,8 @@ again (`plan_again_issue`), lifts that one hold (`issue_repo.lift_person_hold`, 
 decision on the issue) and plans the goal again (`planner/person_hold_api.py`, `POST
 /v1/goals/{id}/issues/{ref}/plan-again`): a goal that plans its own issues goes back to planning, and a watching
 goal runs its intake again. The route refuses an issue not held for a person in the goal, and a goal that has
-ended. The fourth button opens the issue (`actions.LIFT_BUTTONS`). A plan whose every issue is left for a person is valid. The System health problem the goal was started on
+ended. The fourth button opens the issue (`actions.LIFT_BUTTONS`). The same route lifts an intake's `plan_problem`
+hold ("The intake"). A plan whose every issue is left for a person is valid. The System health problem the goal was started on
 becomes `setup`, chosen by `planner` unless a sysadmin chose its kind, so no fix starts on it again
 (`health/store.left_for_person`).
 A coding run can find the same: its prompt (`repo-task-v7`) tells it to change no file and end with "Needs a
@@ -2055,7 +2057,22 @@ that window, the intake opened before the new process started (`intake.SINCE`). 
 (`intake.stranded`). The next sweep starts its run again with the same `intake_at`. The run's `external_ref` finds
 the task the stopped planner may have made. The result is the
 next plan version. `plans.problems` accepts an intake plan that leaves out every issue. A task in a plan may wait on an issue outside the plan in any tracker (`jira:VL-12`, `github:owner/repo#12`, `mh:i-0123456789ab`): `trackers/refs.py` asks each adapter's `parse_ref`. `plans.save` writes a plain `owner/repo#12` or `VL-12` as its full ref. Each problem names the drafts and issue refs it is about, and none for a problem of the whole plan. YOLO approves it with
-`yolo.step`; at the other levels the owner approves it from Needs you or the Plan page. Approving applies the plan,
+`yolo.step`; at the other levels the owner approves it from Needs you or the Plan page.
+
+An intake's plan with a problem the planner did not fix holds only the issues that problem is about
+(`planner/plan_holds.py`). YOLO first plans again, at most twice (`yolo.SOUND_AFTER`). The other levels go on at once,
+as the run's plan is collected (`plan_holds.collected`). It applies only when every reason the plan cannot be
+approved is a `plans.problems` problem: a task too large still waits for the owner. `sound.part` with `hold` takes
+each issue a problem names out of the plan, with all that waits on it and the whole of a split it is part of. The
+rest is saved as the next version (`planning.edit` with its `issues`). YOLO approves it, and the other levels ask
+the owner to. Each issue taken out stays in the goal, held with the kind `plan_problem`. Its reason starts "Muxxy
+could not plan it:" and names the problem, and its card offers Plan again (`plan_again_issue`) and Open the issue
+(`actions.HOLD_BUTTONS`). When no part is sound, every issue in the plan is held the same way and the intake ends
+(`intake.close`), so the next sweep plans the issues that joined since. `intake.refs` leaves a held issue out, so
+no sweep plans it by itself. The first sweep after the hold keeps a hash of its text (`issue_link.held_text_hash`).
+When the text changes, the sweep lifts the hold (`plan_holds.still_held`) and the next intake plans it. Plan again
+on the card lifts the hold too (`plan_holds.lift`, through `POST /v1/goals/{id}/issues/{ref}/plan-again`) and
+starts the goal's planning run with the issue named in its change (`goal_changes_apply`). Approving applies the plan,
 clears `intake_at` and sweeps the goal, with no status move (`service.activate`). Plan again on a watching goal
 reruns the intake with the note and moves no status (`intake.again`). A Plan again whose run does not start
 closes an intake that has no plan of its own yet (`intake.back`). Every intake run counts against the budget, and
@@ -2228,7 +2245,10 @@ or again if another approval was running. Any other refusal leaves the plan for 
 - YOLO never raises a budget. It can approve a plan that may need more, but the budget still limits the work.
 - YOLO never approves a plan with an open blocking finding. It starts at most two fix runs, then saves any sound part
   as a new version (`planner/sound.py`). If there is none, the plan waits for its owner.
-- If a plan can't be approved, YOLO plans again at most twice, then waits. Both limits cover all versions.
+- If a plan can't be approved, YOLO plans again at most twice, then waits. Both limits cover all versions. A watching
+  goal's intake does not wait for a plan's own problems (`plans.problems`): it saves the sound part as a new version
+  and approves it, and holds the issues the problems are about (`planner/plan_holds.py`). With no sound part, it
+  holds every issue of the plan and ends the intake ("The intake").
 - When YOLO will take the step, the Plan page draws no decision box, and the needs list drops the plan's needs.
   One check decides both, with the step's own rules (`yolo.next_step`, `yolo.for_page`). The buttons come back at
   once when Muxxy's press is refused (`planner.yolo_step.failed`), and after 2 minutes when the step hasn't happened.

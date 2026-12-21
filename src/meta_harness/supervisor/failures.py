@@ -504,6 +504,8 @@ HOLDS = (
     "reread", "no_repo", "outsider", "access", "outside", "copy", "after_plan", "size", "gaps", "split", "by_plan",
     # Work only a person can do, which the plan left for them (planner/person_steps.py).
     "person",
+    # An issue a watching goal's intake could not plan, for a problem the planner did not fix (planner/plan_holds.py).
+    "plan_problem",
 )  # fmt: skip
 # The words each hold's reason starts with, for a link held before its kind was recorded. Two are found anywhere in
 # the reason: a hold for workflow access starts with the files, and one for an edit with the author's name.
@@ -517,6 +519,7 @@ _HELD_STARTS = (
     ("split into", "split"),
     ("the plan split it", "by_plan"),
     ("Needs a person:", "person"),
+    ("Muxxy could not plan it:", "plan_problem"),
 )
 _HELD_WITHIN = (("Muxxy may not change a workflow file", "access"), ("changed it after an operator read it", "reread"))
 # Who a merge Muxxy held waits on (run_service/shared.py MergeResult.held), and the kind the task records for each

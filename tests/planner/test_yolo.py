@@ -163,6 +163,21 @@ async def test_once_its_fixes_are_used_it_goes_on_with_the_sound_part_and_the_bu
 
 
 @db_test
+async def test_once_its_planning_runs_are_used_an_intake_goes_on_with_the_sound_part_and_any_other_plan_waits():
+    goal, press, events = _goal(), Pressed(), Events()
+    replan = _decision("replan")
+    sound_of = {3: True, 4: False}
+
+    async def step(version: int) -> str:
+        return await yolo.step(goal, {"version": version}, replan, press, events, lambda p: sound_of[p["version"]])
+
+    assert [await step(1), await step(2)] == ["replan", "replan"]
+    assert await step(3) == yolo.KEEP_SOUND, "an intake's plan with a sound part goes on (plan_holds.due)"
+    assert await step(4) == "", "with none, the plan waits for its owner"
+    assert yolo.stopped(goal, replan)
+
+
+@db_test
 async def test_a_step_that_fails_is_logged_with_what_to_do_and_leaves_the_plan_to_its_owner(caplog):
     goal, press, events = _goal(), Pressed(fail=True), Events()
 
