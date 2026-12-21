@@ -5401,10 +5401,11 @@ a Muxxy dev, who reads them, the ones they read. A canceled goal offers its dele
     `tests/test_display_copies.py` fails code that writes "$" before a value, groups thousands, sets decimal places
     in a sentence, or writes a date by itself, outside those.
   - No other console file writes a value. `console/src/display.copies.test.ts` fails one that calls `toFixed`, a
-    `toLocale...` method or `Intl`, or that writes a "$" before a value or a "%" after one. A value sent to the API
-    or drawn by the browser goes through `decimal` or `cssPercent`, which ignore the locale. A dollar or a percent
-    input takes `dollarInput()` or `percentInput()`: its sign and separators, for Mantine's `NumberInput`.
-    `InlineField` takes `unit` for the same. A page dates what happened with `dateTimeWithZone`, which names the
+    `toLocale...` method or `Intl`, or that writes a "$" before a value or a "%" after one. It also fails one that
+    writes a range of days as it was stored, which `dateRange` writes. A value sent to the API or drawn by the
+    browser goes through `decimal` or `cssPercent`, which ignore the locale. A dollar or a percent input takes
+    `dollarInput()` or `percentInput()`: its sign and separators, for Mantine's `NumberInput`. `InlineField` takes
+    `unit` for the same. A page dates what happened with `dateTimeWithZone`, which names the
     viewer's time zone.
 - **Confirm** actions that spend, ship, stop work or can't be undone. Show the effect, the most it can spend, and any
   unfixed findings or unpublished work. If the kill switch can't be read, admins must still be able to stop

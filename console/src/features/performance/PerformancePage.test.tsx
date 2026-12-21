@@ -99,6 +99,7 @@ test("an admin sees the AI costs' totals, the chart with its trend, where the mo
   const asked = show(COSTS);
   const stats = await screen.findByTestId("cost-stats");
   expect(stats.textContent).toContain("$8.71");
+  expect(stats.textContent).toContain("Nov 9, 2026 to Nov 11, 2026");
   expect(stats.textContent).toContain("$2.90");
   expect(stats.textContent).toContain("Change from the 3 days before");
   expect(stats.textContent).toContain("+117.8%");

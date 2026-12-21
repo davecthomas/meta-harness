@@ -5,6 +5,7 @@ import {
   cssPercent,
   currentLocale,
   date,
+  dateRange,
   dateTime,
   dateTimeWithZone,
   day,
@@ -209,6 +210,14 @@ test.each([
 ])("a chart's days, months and hours read in %s", (locale, shown) => {
   setLocale(locale);
   expect([longDate(MOMENT), monthDay(MOMENT), month(MOMENT), hour(MOMENT), dayHour(MOMENT)]).toEqual(shown);
+});
+
+test.each([
+  ["en-US", "Dec 15, 2026 to Jan 2, 2027"],
+  ["de-DE", "15.12.2026 to 02.01.2027"],
+])("the days a chart covers read as dates in %s, each on its own day", (locale, shown) => {
+  setLocale(locale);
+  expect(dateRange("2026-12-15", "2027-01-02")).toBe(shown);
 });
 
 test("a time can name the viewer's time zone, which a read sends by name", () => {
