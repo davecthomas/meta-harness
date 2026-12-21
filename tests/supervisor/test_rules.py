@@ -34,13 +34,13 @@ def _with(facts: Facts, **changes: object) -> Facts:
     return changed
 
 
-def _base() -> Iterator[Facts]:
-    """Every combination of the facts every task has. How a pull request stands for a merge, and the
-    supervisor's tries and waits, are read only for a parked task with an open pull request, so they are varied
-    only there."""
+def _base(goal: str) -> Iterator[Facts]:
+    """Every combination of the facts every task has, for a goal that stands this way. How a pull request stands for
+    a merge, and the supervisor's tries and waits, are read only for a parked task with an open pull request, so they
+    are varied only there."""
     flags = (False, True)
-    for status, workflow, pull, goal, waiting_on, cancel, admitted, auto_merge in itertools.product(
-        OPEN_STATUSES, WORKFLOWS, PULLS, GOALS, WAITING_ON, flags, flags, flags
+    for status, workflow, pull, waiting_on, cancel, admitted, auto_merge in itertools.product(
+        OPEN_STATUSES, WORKFLOWS, PULLS, WAITING_ON, flags, flags, flags
     ):
         base = Facts(status, workflow, pull, goal, waiting_on, cancel, admitted, auto_merge)
         if status in ("ready", "review_unresolved") and pull == "open":
@@ -50,13 +50,15 @@ def _base() -> Iterator[Facts]:
             yield base
 
 
-def _every() -> Iterator[Facts]:
-    """Every combination of facts, one at a time. Built as one list it held millions of them, 4 GB for each
-    test that read it: two such tests on parallel workers in a 6 GB sandbox were killed (2026-11-29)."""
+def _every(goal: str) -> Iterator[Facts]:
+    """Every combination of facts for a goal that stands this way, one at a time. Built as one list they held
+    millions, 4 GB for each test that read it: two such tests on parallel workers in a 6 GB sandbox were killed
+    (2026-11-29). Each test walks one goal's, since a walk of every goal's took 28 seconds alone and passed the
+    two-minute limit on a busy runner (2026-12-21)."""
     flags = (False, True)
-    yield from _base()
+    yield from _base(goal)
     # Whether a failure was the system's, and when, is read only for a failed or unresolved task.
-    for facts in _base():
+    for facts in _base(goal):
         if facts.status in ("failed", "review_unresolved"):
             for kind, due, old, strong, again, clean in itertools.product(FAILURES, flags, flags, flags, flags, flags):
                 yield _with(
@@ -69,17 +71,17 @@ def _every() -> Iterator[Facts]:
                     clean_review=clean and facts.status == "review_unresolved",
                 )
     # Where its dependencies stand is read only for a blocked task.
-    for facts in _base():
+    for facts in _base(goal):
         if facts.status == "blocked":
             for how in DEPENDENCIES:
                 yield _with(facts, dependency=how, blocker="o/r#7")
     # Whether its spend limit may be raised is read only for a task held for budget.
-    for facts in _base():
+    for facts in _base(goal):
         if facts.waiting_on == "budget":
             yield _with(facts, raise_left=True)
     # Whether GitHub Actions is down, and the wait for and restart of required checks that never started, are
     # read only for a pull request whose required checks are missing.
-    for facts in _base():
+    for facts in _base(goal):
         if facts.mergeable == "checks_missing":
             for down, long, restarted in itertools.product(flags, flags, flags):
                 yield _with(facts, actions_down=down, missing_long=long, checks_restarted=restarted, number=903)
@@ -132,10 +134,11 @@ def _asked_with_a_button(decision) -> None:
     assert not decision.ask.startswith("Open"), f"{decision.situation}: {decision.ask}"
 
 
-def test_every_combination_of_facts_has_an_owner_a_driver_and_for_a_person_a_button():
+@pytest.mark.parametrize("goal", GOALS)
+def test_every_combination_of_facts_has_an_owner_a_driver_and_for_a_person_a_button(goal):
     """One walk over every combination of facts, with each check on each decision: three walks of the same
     millions of decisions took three times as long, and pushed the coverage check past its limit (2026-12-02)."""
-    for facts in _every():
+    for facts in _every(goal):
         decision = decide(facts)
         _owned_rightly(facts, decision)
         _driven(facts, decision)

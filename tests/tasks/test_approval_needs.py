@@ -8,8 +8,8 @@ from meta_harness.planner import actions, goal_standing, needs, store
 from meta_harness.supervisor import failures, rules, standing
 from meta_harness.work import Work
 
-from tests.muxxy_change import PAT, PROTECTED, ROOT_USER, SAM, World, _record, world  # noqa: F401
-from tests.planner.test_trust import people  # noqa: F401
+from muxxy_change import PAT, PROTECTED, ROOT_USER, SAM, World, _record, world  # noqa: F401
+from planner.test_trust import people  # noqa: F401
 
 from .test_approval_api import _by, _park, _press, _waiting, nobody_asking  # noqa: F401
 from .test_task_service import api, events, migrated  # noqa: F401

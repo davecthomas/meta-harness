@@ -12,7 +12,7 @@ from meta_harness.planner.tracker import Issue
 from meta_harness.trackers.base import TrackerError
 from meta_harness.work import Work
 
-from tests import goal_rows
+import goal_rows
 
 from .test_planner import migrated  # noqa: F401
 from .test_trust import PAT, ROOT_USER, SAM, _record, people  # noqa: F401

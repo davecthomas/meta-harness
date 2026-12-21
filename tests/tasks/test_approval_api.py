@@ -10,8 +10,8 @@ from meta_harness.planner import trust
 from meta_harness.supervisor import failures
 from meta_harness.tasks import approvals
 
-from tests.muxxy_change import NOT_READ, OWN, PAT, PROTECTED, READ, ROOT_USER, SAM, World, _record, world  # noqa: F401
-from tests.planner.test_trust import people  # noqa: F401
+from muxxy_change import NOT_READ, OWN, PAT, PROTECTED, READ, ROOT_USER, SAM, World, _record, world  # noqa: F401
+from planner.test_trust import people  # noqa: F401
 
 from .test_task_service import CALLER_KEY, SERVICE_KEY, _as, api, events, migrated  # noqa: F401
 

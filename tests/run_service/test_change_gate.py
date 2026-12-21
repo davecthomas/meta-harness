@@ -13,9 +13,9 @@ from meta_harness.run_service.activities import leaves_it_to_review
 from meta_harness.supervisor import failures
 from meta_harness.tasks import approvals, kinds, pushes
 
-from tests.muxxy_change import NOT_READ, OWN, PAT, PROTECTED, READ, ROOT_USER, SAM, World, _record, world  # noqa: F401
-from tests.planner.test_planner import migrated  # noqa: F401
-from tests.planner.test_trust import people  # noqa: F401
+from muxxy_change import NOT_READ, OWN, PAT, PROTECTED, READ, ROOT_USER, SAM, World, _record, world  # noqa: F401
+from planner.test_planner import migrated  # noqa: F401
+from planner.test_trust import people  # noqa: F401
 
 pytestmark = pytest.mark.db
 

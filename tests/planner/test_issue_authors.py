@@ -11,7 +11,7 @@ from meta_harness.planner import issue_builder, muxxy_devs
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service import provenance
 
-from tests import goal_rows
+import goal_rows
 
 from .test_assignees import _goal as _split_goal
 from .test_assignees import _split

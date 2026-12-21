@@ -12,9 +12,9 @@ from meta_harness.run_service import activities, base_activities, change_gate
 from meta_harness.run_service.shared import BaseRequest, PublishRequest
 from meta_harness.tasks import pushes
 
-from tests.muxxy_change import OWN, READ, world  # noqa: F401
-from tests.planner.test_planner import migrated  # noqa: F401
-from tests.planner.test_trust import people  # noqa: F401
+from muxxy_change import OWN, READ, world  # noqa: F401
+from planner.test_planner import migrated  # noqa: F401
+from planner.test_trust import people  # noqa: F401
 
 from .test_code_host import _git, origin  # noqa: F401
 

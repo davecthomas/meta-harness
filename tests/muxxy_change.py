@@ -15,9 +15,9 @@ from meta_harness.run_service.shared import ApprovalDue, ApprovalRequest, MergeR
 from meta_harness.tasks import approvals, pushes
 from meta_harness.work import Work
 
-from tests import goal_rows
-from tests.planner.test_change_authors import NOT_DRAWN, OWN, Jira
-from tests.planner.test_trust import PAT, ROOT_USER, SAM, _record
+import goal_rows
+from planner.test_change_authors import NOT_DRAWN, OWN, Jira
+from planner.test_trust import PAT, ROOT_USER, SAM, _record
 
 WORKS = Work.for_deployment("the tests of who may merge a Muxxy dev's change")
 READ, NOT_READ = "src/meta_harness/display.py", "src/meta_harness/planner/titles.py"
