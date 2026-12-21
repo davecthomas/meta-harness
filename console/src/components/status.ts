@@ -24,6 +24,8 @@ export const STATUSES: Record<string, StatusWords> = {
   review_window: { label: "You can dismiss findings", color: "yellow", meaning: "A review asked for changes. You can dismiss a wrong finding on its page. Then Muxxy fixes the rest by itself." },
   person_reviewing: { label: "A person is reviewing", color: "yellow", meaning: "A person took over its review. It goes on when they give their verdict on its page." },
   needs_approval: { label: "Waits for a person's approval", color: "orange", meaning: "Its change goes on once a person approves it. Needs you lists it when that person is you." },
+  // A ready task whose pull request GitHub merges only once its repo's required approving review is given (shown.py).
+  waits_for_review: { label: "Waits for a review on GitHub", color: "yellow", meaning: "GitHub needs an approving review of its pull request before it merges. Muxxy goes on by itself once someone approves it." },
   sent_back: { label: "Sent back", color: "orange", meaning: "The person who read its change sent it back. Its page says why and what to do." },
   merged: { label: "Merged", color: "teal", meaning: "Its pull request merged. Muxxy waits for the checks on the merge before the task ends." },
   // A system outside Muxxy is down and the task or goal waits for it (components/Outside.tsx).

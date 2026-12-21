@@ -87,6 +87,8 @@ class Host:
 
 
 APP = "the App"
+# GitHub's GraphQL API, which a read of a pull request's review decision calls with POST.
+GRAPHQL = "/graphql"
 # GitHub's own merge of a pull request, which `world` replaces with the fake host's.
 MERGE_PULL_REQUEST = code_hosts.GitHub.merge_pull_request
 
@@ -110,7 +112,7 @@ class Wire:
     def writes(self) -> list[tuple[str, str]]:
         """Who made each call that writes, and what it was: `merge` or `bring the base in`."""
         said = {"PUT": "merge", "POST": "bring the base in"}
-        return [(who, said[method]) for who, method, _ in self.calls if method != "GET"]
+        return [(who, said[method]) for who, method, path in self.calls if method != "GET" and path != GRAPHQL]
 
     async def app(self, repo: str, permissions: dict, method: str, path: str, **sent: Any) -> Any:
         return self._answer(APP, method, path, sent)
@@ -124,6 +126,9 @@ class Wire:
     def _answer(self, who: str, method: str, path: str, sent: dict) -> Any:
         self.calls.append((who, method, path))
         host = self.host
+        if path == GRAPHQL:
+            # A read of the pull request's review decision (GitHub.review_needed): no rule wants a review here.
+            return {"data": {"repository": {"pullRequest": {"reviewDecision": None, "reviewRequests": {"nodes": []}}}}}
         if method == "GET" and "/compare/" in path:
             return {"behind_by": self.behind, "files": []}
         if method == "GET":

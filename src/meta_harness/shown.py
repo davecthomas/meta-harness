@@ -50,9 +50,15 @@ RUN_ENDED = (*OVER, "ready", "review_unresolved")
 # What a running task that holds waits for, by its `waiting_on`. A budget hold has two: Muxxy raising it, or a person.
 WAITS = {"review": "review_window", "operator_review": "person_reviewing", "workflow_change": "needs_approval"}
 
+# A ready task whose pull request GitHub merges only once an approving review its repo requires is given: the Task
+# Manager's wait for it, and the stop that wait becomes after a day (supervisor/rules.py _waits_for_review), or before
+# the Task Manager has looked, the kind its status records (said.py merge_waits_for_review).
+REVIEW_WAITS = ("merge_waits_for_review", "review_wait_stale")
+WAITS_FOR_REVIEW = "waits_for_review"
 # Every name `of_task` can return beyond a task's own statuses, for the test that each has a label.
 NAMES = (
     "waits_outside",
+    WAITS_FOR_REVIEW,
     "paused_with_goal",
     "pausing",
     "raising_budget",
@@ -158,6 +164,15 @@ def held_outside(task: dict[str, Any]) -> bool:
     return task.get("status") == "queued" and (task.get("held") or {}).get("kind") == "outside"
 
 
+def waits_for_review(task: dict[str, Any]) -> bool:
+    """Whether the task's pull request waits for an approving review its repo requires: the Task Manager's word when it
+    has looked, else the kind the task's status records."""
+    situation = (task.get("standing") or {}).get("situation")
+    if situation:
+        return situation in REVIEW_WAITS
+    return task.get("reason_kind") == REVIEW_WAITS[0]
+
+
 def waiting(task: dict[str, Any]) -> str | None:
     """What a running task that holds waits for, and so who acts; None when it holds for nothing."""
     waits = task.get("waiting_on")
@@ -190,6 +205,8 @@ def of_task(task: dict[str, Any], goal_status: str | None = None) -> str:
         return "needs_approval"
     if approval.get("sent_back"):
         return "sent_back"
+    if status == "ready" and waits_for_review(task):
+        return WAITS_FOR_REVIEW
     if status != "running":
         return status
     if waits := waiting(task):

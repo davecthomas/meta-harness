@@ -28,8 +28,9 @@ BACK_TO_PULL_REQUEST = ("merge", "review")
 
 # How a parked task's open pull request stands. checks_stopped: no check failed on its head, and one stopped before
 # it finished. checks_missing: a check its base branch requires has no run on its head at all. base_failing: every
-# check that failed on its head fails on the base too, and the base has not passed them yet. unknown: the code host
-# has not worked it out, or was not asked.
+# check that failed on its head fails on the base too, and the base has not passed them yet. review_required: GitHub
+# blocks it only for an approving review its repo's rules want (code_hosts.ReviewNeed), which the Task Manager reads
+# of a blocked one (loop._how_mergeable). unknown: the code host has not worked it out, or was not asked.
 MERGEABLE = (
     "clean",
     "conflict",
@@ -39,6 +40,7 @@ MERGEABLE = (
     "checks_pending",
     "checks_missing",
     "blocked",
+    "review_required",
     "unknown",
 )
 # GitHub's mergeable_state values under which a merge is worth asking for. behind is one: the merge step

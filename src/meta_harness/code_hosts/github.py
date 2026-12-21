@@ -73,6 +73,8 @@ from meta_harness.code_hosts.base import (
     CheckRun,
     ChecksState,
     PullRequest,
+    REVIEW_DECISIONS,
+    ReviewNeed,
     Release,
     WorkflowRun,
     app_place,
@@ -813,6 +815,13 @@ def _check_summary(output: dict) -> str:
 # rule requires did not, or the repo has a hook that runs before a merge. How often it is asked while it does not know
 # yet, in seconds between the tries, and the merge's answer when it says anything else (merge_pull_request).
 CLEAR_STATES = frozenset({"clean", "unstable", "has_hooks"})
+# What GitHub's GraphQL API says of a pull request's approving reviews (review_needed): its reviewDecision, and the
+# people and teams asked to review it.
+REVIEW_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { "
+    "pullRequest(number: $number) { reviewDecision reviewRequests(first: 20) { nodes { requestedReviewer { "
+    "... on User { login } ... on Team { slug organization { login } } } } } } } }"
+)
 CLEAR_WAITS = (2.0, 4.0)
 NOT_CLEAR = "not_clear"
 
@@ -2221,6 +2230,34 @@ class GitHub:
     async def pull_request(self, repo: str, number: int) -> dict:
         """The pull request as the code host returns it: its state, whether it merged, and its head and base."""
         return await self._github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}") or {}
+
+    async def review_needed(self, repo: str, number: int) -> ReviewNeed:
+        """Whether the pull request still needs an approving review its repo requires, from GitHub's reviewDecision,
+        which weighs branch protection, rulesets and code owners together, and who GitHub says was asked for one.
+        Only GitHub's GraphQL API gives reviewDecision. A local repo needs none.
+
+        Raises:
+            CodeHostError: GitHub could not be asked, or answered with errors.
+        """
+        if is_local(repo):
+            return ReviewNeed()
+        owner, name = repo.split("/", 1)
+        query = {"query": REVIEW_QUERY, "variables": {"owner": owner, "name": name, "number": number}}
+        answer = await self._github(repo, READ_PULL_REQUEST, "POST", "/graphql", json=query) or {}
+        if answer.get("errors"):
+            said = "; ".join(str(e.get("message") or e) for e in answer["errors"])
+            raise CodeHostError(f"GitHub did not say whether {repo}#{number} needs a review: {said}", retryable=True)
+        pull = ((answer.get("data") or {}).get("repository") or {}).get("pullRequest") or {}
+        decision = str(pull.get("reviewDecision") or "")
+        asked = []
+        for node in (pull.get("reviewRequests") or {}).get("nodes") or []:
+            who = (node or {}).get("requestedReviewer") or {}
+            if who.get("login"):
+                asked.append(str(who["login"]))
+            elif who.get("slug"):
+                org = str((who.get("organization") or {}).get("login") or owner)
+                asked.append(f"{org}/{who['slug']}")
+        return ReviewNeed(decision=decision if decision in REVIEW_DECISIONS else "", reviewers=tuple(asked))
 
     async def post_review(
         self,

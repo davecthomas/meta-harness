@@ -793,6 +793,11 @@ class MergeResult:
     held: str = ""
     # With held "approval": who may approve it (`needs`) and why it waits (`why`), for the task's status.
     approval: dict[str, str] = field(default_factory=dict)
+    # With blocked: "required" when GitHub refused it for an approving review its repo's rules want and it lacks
+    # (code_hosts.ReviewNeed), and who GitHub says was asked for one. Data only: the workflow words its reason from it,
+    # and old code reads a refusal with it as a rule not met.
+    review: str = ""
+    reviewers: list[str] = field(default_factory=list)
 
 
 @dataclass

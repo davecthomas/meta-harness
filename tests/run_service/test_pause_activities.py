@@ -102,7 +102,7 @@ def test_the_worker_runs_the_activity_that_keeps_a_paused_runs_work():
 
     source = Path(worker.__file__).read_text(encoding="utf-8")
     assert worker.keep_paused_work is pause_activities.keep_paused_work
-    assert "            keep_paused_work,\n" in source[source.index("activities=[") :]
+    assert pause_activities.keep_paused_work in worker.ACTIVITIES and "activities=list(ACTIVITIES)" in source
 
 
 async def test_a_commit_that_fails_says_why(tmp_path, monkeypatch):

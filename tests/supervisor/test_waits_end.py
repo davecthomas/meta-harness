@@ -125,6 +125,7 @@ def test_every_wait_no_outside_system_ends_goes_stale_by_one_rule():
     waits = {
         "merge_waiting": dataclasses.replace(merge, mergeable="checks_pending"),
         "merge_waits_for_base": dataclasses.replace(merge, mergeable="base_failing"),
+        "merge_waits_for_review": dataclasses.replace(merge, mergeable="review_required"),
         "waits_for_work": WAITS,
     }
     assert set(waits) == set(rules.GOES_STALE)

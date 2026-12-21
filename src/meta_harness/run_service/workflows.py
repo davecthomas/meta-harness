@@ -2893,7 +2893,11 @@ class RunTask:
             merged.detail = _refused(said, pr, merged, _pr_facts(loop.published.pr_url))
             # Which kind is data the merge's answer carries, so no patch: the same activities run in the same order.
             # Old code reads a refusal with stopped checks as a rule not met (merge_refused_by_github).
-            if merged.checks == "stopped":
+            if merged.review == "required":
+                # GitHub wants an approving review first: the task waits for it, and the Task Manager merges it, or
+                # offers Merge, once it is given (supervisor/rules.py _waits_for_review).
+                self._because("merge_waits_for_review", **_review_facts(merged, loop.published.pr_url))
+            elif merged.checks == "stopped":
                 # A check on its head stopped: the task is ready again, and the Task Manager sends it back through its
                 # review loop, whose wait starts the check again (supervisor/rules.py _stopped_check).
                 self._because("merge_refused_check_stopped", check=merged.stopped)
@@ -3645,9 +3649,18 @@ def _review_said(clean: str) -> str:
     return f"{_first_upper(_no_commits(clean))}."
 
 
+def _review_facts(merged: MergeResult, pr_url: str) -> dict[str, Any]:
+    """What a sentence about a merge that waits for an approving review names: the pull request's number, and who
+    GitHub says was asked for the review."""
+    return {**_pr_facts(pr_url), **({"reviewers": list(merged.reviewers)} if merged.reviewers else {})}
+
+
 def _refused(said: str, pr: str, merged: MergeResult, facts: dict[str, Any]) -> str:
     """Why GitHub's refusal left a reviewed pull request unmerged, and what happens next, in plain words. facts: the
     pull request's number, for a sentence said.py words."""
+    if merged.review == "required":
+        reviewers = {"reviewers": list(merged.reviewers)} if merged.reviewers else {}
+        return f"{said} {kind_text('merge_waits_for_review', {**facts, **reviewers})}"
     if merged.checks == "missing":
         return f"Ready to merge {pr} once GitHub runs its required checks. They haven't started yet."
     if merged.checks == "pending":

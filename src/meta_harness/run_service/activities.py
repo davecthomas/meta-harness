@@ -3686,6 +3686,7 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
     same = False
     moved: list[str] = []
     checks: code_hosts.ChecksState | None = None
+    need = code_hosts.ReviewNeed()
     merged_by = provenance.Provenance(provenance.COMMIT, task=request.task_id)
     gate: change_gate.Decision | None = None
     made: merge_as.Merge | None = None
@@ -3759,6 +3760,7 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                             _base_brought_in(request, head, same, moved)
                 if state == "blocked":
                     checks = await _refused_checks(repo, request.head_sha, request.base)
+                    need = await _review_need(repo, number)
     except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     if state == "merged" and gate is not None:
@@ -3790,7 +3792,20 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
         checks=checks.state if checks else "",
         missing=list(checks.missing) if checks else [],
         stopped=list(checks.stopped) if checks and checks.state == "stopped" else [],
+        review="required" if need.required else "",
+        reviewers=list(need.reviewers),
     )
+
+
+async def _review_need(repo: str, number: int) -> code_hosts.ReviewNeed:
+    """Whether a merge GitHub refused waits for an approving review its repo requires, and who was asked for one: that
+    refusal is said as that wait (said.py merge_waits_for_review), not as a rule not met. No need read when GitHub does
+    not say: the refusal is then said as it was."""
+    try:
+        return await code_hosts.of().review_needed(repo, number)
+    except code_hosts.CodeHostError as err:
+        activity.logger.info("merge_pr: could not read whether %s#%s needs a review: %s", repo, number, err)
+        return code_hosts.ReviewNeed()
 
 
 async def _refused_checks(repo: str, head_sha: str, base: str) -> code_hosts.ChecksState | None:

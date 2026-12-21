@@ -13,6 +13,7 @@ MH_SERVICE_KEYS), MH_DATABASE_URL, MH_EVENTS_URL.
 """
 
 import asyncio
+import dataclasses
 import re
 from decimal import Decimal
 
@@ -20,7 +21,7 @@ from psycopg.types.json import Jsonb
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from meta_harness import db, outside
+from meta_harness import code_hosts, db, outside, said
 from meta_harness.run_service import events, goal_grants
 from meta_harness.run_service.shared import (
     AttemptRecord,
@@ -168,9 +169,37 @@ def _only_path(task: dict) -> str:
     return str(paths[0]) if kinds.of(task) == kinds.DOCUMENT_FIX and len(paths) == 1 else ""
 
 
+# The kinds a run records when it says its pull request is ready for a person to merge (run_service/workflows.py
+# _merge), and the kind for one GitHub will not merge until it has an approving review (said.py KINDS).
+READY_TO_MERGE = ("ready_for_merge", "ready_no_goal")
+WAITS_FOR_REVIEW = "merge_waits_for_review"
+
+
+async def _as_github_stands(request: TaskStatusRequest) -> TaskStatusRequest:
+    """A ready task's status as its pull request stands on GitHub: one that still needs an approving review its repo
+    requires waits for that review, and is never said to be ready to merge. A code host that does not answer leaves it
+    as the run said it: the Task Manager reads the pull request again on its next pass and says the same
+    (supervisor/rules.py _waits_for_review)."""
+    if request.status != "ready" or request.reason_kind not in READY_TO_MERGE or not request.pr_url:
+        return request
+    try:
+        repo, number = code_hosts.pr_number(request.pr_url)
+        need = await code_hosts.of().review_needed(repo, number)
+    except code_hosts.CodeHostError as err:
+        activity.logger.info("set_task_status: could not read whether %s needs a review: %s", request.pr_url, err)
+        return request
+    if not need.required:
+        return request
+    facts = {"number": number, **({"reviewers": list(need.reviewers)} if need.reviewers else {})}
+    reason = f"The review passed. {said.kind_text(WAITS_FOR_REVIEW, facts)}"
+    return dataclasses.replace(request, reason=reason, reason_kind=WAITS_FOR_REVIEW, reason_facts=facts)
+
+
 @activity.defn
 async def set_task_status(request: TaskStatusRequest) -> str:
-    """Moves the task. Returns the status it has now; a repeat of the same move is a no-op."""
+    """Moves the task. Returns the status it has now; a repeat of the same move is a no-op. A ready task is said as
+    its pull request stands on GitHub (_as_github_stands)."""
+    request = await _as_github_stands(request)
     fields: dict = {"pr_url": request.pr_url} if request.pr_url else {}
     if request.reason_kind:
         fields.update(reason_kind=request.reason_kind, reason_facts=request.reason_facts or {})

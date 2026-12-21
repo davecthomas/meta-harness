@@ -494,6 +494,8 @@ NOT_STOPS = (
     "held_for_approval",
     "sent_back",
     "merge_refused_by_github",
+    # The pull request waits for an approving review its repo requires (supervisor/rules.py _waits_for_review).
+    "merge_waits_for_review",
     # Closed: the work merged or was done already, the run had nothing more to do, or the issue waits for a person.
     "smoke_finished",
     "planned",

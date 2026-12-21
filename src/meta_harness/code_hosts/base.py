@@ -295,6 +295,26 @@ class PullRequest:
     base: str = ""
 
 
+# What GitHub says of a pull request's approving reviews (its reviewDecision): APPROVED, REVIEW_REQUIRED (the repo's
+# rules want an approving review it does not have yet), CHANGES_REQUESTED (a reviewer asked for changes, so one is
+# still wanted), or "" when no rule wants a review.
+REVIEW_DECISIONS = ("APPROVED", "REVIEW_REQUIRED", "CHANGES_REQUESTED", "")
+
+
+@dataclass(frozen=True)
+class ReviewNeed:
+    """Whether a pull request still needs an approving review its repo requires before it merges, and who has been
+    asked for one, as GitHub names them (a login, or org/team). Nothing asked of anyone when no rule wants one."""
+
+    decision: str = ""
+    reviewers: tuple[str, ...] = ()
+
+    @property
+    def required(self) -> bool:
+        """The repo's rules want an approving review this pull request does not have."""
+        return self.decision in ("REVIEW_REQUIRED", "CHANGES_REQUESTED")
+
+
 @dataclass(frozen=True)
 class Release:
     """A published release of a repo: its tag, its page and when it was published."""
@@ -478,6 +498,9 @@ class CodeHost(Protocol):
 
     # The pull request as the code host returns it: its state, whether it merged, and its head and base.
     async def pull_request(self, repo: str, number: int) -> dict: ...
+
+    # Whether the pull request still needs an approving review its repo's rules require, and who was asked for one.
+    async def review_needed(self, repo: str, number: int) -> ReviewNeed: ...
 
     # Posts a review on the pull request at head_sha, with inline comments, and returns its URL.
     async def post_review(

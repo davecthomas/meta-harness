@@ -426,6 +426,42 @@ async def test_a_merge_the_code_host_refuses_waits_for_whoever_may_act_there(wor
     assert ("dave", REPO) in asked
 
 
+@pytest.mark.parametrize("auto_merge", [True, False], ids=["the goal merges by itself", "a person merges"])
+async def test_a_pull_request_that_needs_an_approving_review_waits_for_it_with_no_merge(world, monkeypatch, auto_merge):
+    """GitHub blocked PR #135 of t-ff5a9592cbe1 until its repo's required approving review was given, while Muxxy said it
+    was ready and offered Merge. A blocked pull request's review decision is read: one that still needs an approving
+    review waits for it, and goes on by itself once it is approved."""
+    from meta_harness.code_hosts import ReviewNeed
+
+    supervisor, tasks, _, _, host = world
+    need = {"now": ReviewNeed("REVIEW_REQUIRED", ("sarath-cat",))}
+
+    async def review_needed(repo, number):
+        return need["now"]
+
+    host.review_needed = review_needed
+    goal_id = _auto_merge_goal() if auto_merge else _goal("active")
+    task = tasks.add("ready", pr_url=f"https://github.com/{REPO}/pull/35", goal_id=goal_id)
+    host.pulls, host.raw = {35: "open"}, {35: {"mergeable": True, "mergeable_state": "blocked"}}
+    host.checks = {35: [CheckRun("ci", "completed", PASSED, "")]}
+
+    await supervisor.pass_once()
+
+    found = _standing(task["id"])
+    assert (found["owner"], found["situation"]) == ("supervisor", "merge_waits_for_review")
+    assert "sarath-cat" in str(found) and not tasks.driven, "nothing is merged and no Merge is asked for"
+
+    need["now"] = ReviewNeed("APPROVED")
+    host.raw = {35: {"mergeable": True, "mergeable_state": "clean"}}
+    supervisor._mergeable.clear()
+    await supervisor.pass_once()
+
+    if auto_merge:
+        assert [(t, a) for t, a, _, _ in tasks.driven] == [(task["id"], "merge")]
+    else:
+        assert (_standing(task["id"])["owner"], _standing(task["id"])["situation"]) == ("operator", "ready")
+
+
 async def test_a_pull_request_the_code_host_would_take_is_merged_once_per_commit_whatever_the_tries(world):
     """On 2026-11-22 a pull request sat clean for nine hours with its task's tries used up: each try had brought
     the base in and asked for the merge while the new head's required check was still running."""

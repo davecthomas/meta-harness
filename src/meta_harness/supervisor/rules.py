@@ -134,8 +134,11 @@ GOES_STALE = {
     # The base's own repair has its tries and asks, and a day on a failing base is still a person's to know of.
     "merge_waits_for_base": "merge_wait_stale",
     "waits_for_work": "waits_for_work_stale",
+    # Only a person on GitHub gives the approving review, and a day with none is the goal owner's to know of.
+    "merge_waits_for_review": "review_wait_stale",
 }
-# What a person is asked at each of those stops. {pr}: the task's pull request, as _pr names it.
+# What a person is asked at each of those stops. {pr}: the task's pull request, as _pr names it. A stop not here is
+# asked in its kind's own words (said.py KINDS, Decision.__post_init__).
 STALE_ASKS = {
     "merge_wait_stale": "Press Restart checks to start the checks of {pr} again, or press Merge to try the merge now.",
     "waits_for_work_stale": "Retry the task once the change it needs is on the default branch, or edit its issue to "
@@ -384,6 +387,9 @@ class Facts:
     # (mergeable checks_stopped): the data the Task Manager read of those checks: their names, how the first stopped
     # and the code host's words for it.
     cause_facts: tuple[tuple[str, Any], ...] = ()
+    # For a pull request GitHub blocks for an approving review its repo's rules want (mergeable review_required): who
+    # GitHub says was asked for one, by login or org/team. Empty when nobody was asked.
+    reviewers: tuple[str, ...] = ()
     # For a task that waits for its repo's time limit (cause check_limit_low): the open issue that raises the
     # limit, as a person names it (planner/check_limits.py); empty while none is open. And the default branch's
     # workflow commits its pull request does not stand on (run_service/checks_again.py workflows_behind) while its
@@ -714,7 +720,7 @@ def _stale(wait: Decision, facts: Facts, why: str = "that has not changed in a d
         "operator",
         situation,
         f"{wait.reason}, and {why}",
-        ask=STALE_ASKS[situation].format(pr=_pr(facts)),
+        ask=STALE_ASKS[situation].format(pr=_pr(facts)) if situation in STALE_ASKS else "",
         kind=situation,
         facts=wait.facts,
     )
@@ -1572,6 +1578,8 @@ def _parked(facts: Facts) -> Decision:
             kind="merge_unreviewed",
             facts=_named(facts),
         )
+    if facts.mergeable == "review_required":
+        return _waits_for_review(facts)
     if (facts.auto_merge and facts.goal in SWEPT) or (facts.merge_asked and facts.goal in RUNNABLE):
         return _to_merge(facts)
     # Whoever merges it reads how its pull request stands now: a Merge pressed on a conflict is a fix run first.
@@ -1666,6 +1674,23 @@ def _start_over(situation: str, why: str, kind: str, facts: Facts) -> Decision:
     return Decision("supervisor", situation, why, action="start_over", kind=kind, facts=_named(facts))
 
 
+def _waits_for_review(facts: Facts) -> Decision:
+    """A reviewed pull request GitHub will not merge until it has an approving review its repo's rules want (mergeable
+    review_required). Nobody in Muxxy has a step: whoever GitHub asked, or anyone with write access, approves it on
+    GitHub. So no Merge is offered and nothing is said to be ready, whoever merges it. The Task Manager reads it again on
+    each pass: once it is approved, it merges when its goal merges by itself (_to_merge), and is ready with Merge when a
+    person merges it."""
+    named = {**_named(facts), **({"reviewers": list(facts.reviewers)} if facts.reviewers else {})}
+    return Decision(
+        "supervisor",
+        "merge_waits_for_review",
+        f"GitHub needs an approving review of {_pr(facts)} before it merges",
+        action="wait",
+        kind="merge_waits_for_review",
+        facts=named,
+    )
+
+
 def _to_merge(facts: Facts) -> Decision:
     """A ready task of a goal that merges by itself: its workflow ended without merging, so the supervisor
     sees the merge through. It asks for the merge when the code host would take it, sends a conflict or a
@@ -1692,6 +1717,8 @@ def _to_merge(facts: Facts) -> Decision:
             kind="merge_waits_for_base",
             facts={"on": how, **_named(facts)},
         )
+    if how == "review_required":
+        return _waits_for_review(facts)
     if how == "blocked":
         refused = (
             f"every check {_pr(facts)} needs passed, and GitHub still refuses the merge: a rule on its branch is not "
@@ -2003,6 +2030,8 @@ RULES: dict[str, Rule] = {
     "merge_blocked_sysadmin": Rule(("merge_blocked_sysadmin",), _OP),
     "merge_wait_stale": Rule(("merge_wait_stale",), _OP),
     "merge_waiting": Rule(("merge_waiting",), _SUP),
+    "merge_waits_for_review": Rule(("merge_waits_for_review",), _SUP),
+    "review_wait_stale": Rule(("review_wait_stale",), _OP),
     "merge_refused": Rule(("merge_refused",), _OP),
     "merge_due": Rule(("merge_due",), _SUP, "merge", "merge_refused_at_head"),
     "merge_tries_used": Rule(("merge_tries_used",), _OP),

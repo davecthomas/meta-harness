@@ -198,6 +198,9 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
         return ("open_pull_request", "merge", "cancel")
     if situation == "merge_wait_stale":
         return ("restart_checks", "merge", "start_over")
+    if situation == "review_wait_stale":
+        # Only an approving review on GitHub lets it merge: its pull request is where a person asks for one.
+        return ("open_pull_request", "cancel")
     if situation == "checks_missing_restarted":
         return ("restart_checks", "start_over", "cancel")
     if situation in failures.CHECK_ASKS:

@@ -541,6 +541,7 @@ class Supervisor:
                 **missing,
                 **_cause(task, stopped),
                 **self._stopped_facts(task, how),
+                reviewers=self._reviewers(task, how),
                 **(await self._limit_facts(task, pull, limit) if limit is not None else {}),
             ),
             pull,
@@ -699,9 +700,20 @@ class Supervisor:
         if state == pulls.INHERITED and not whose.unfixed:
             state = pulls.FIXED_ON_BASE
         how = pulls.mergeable(raw, state)
+        reviewers: tuple[str, ...] = ()
+        no_checks = how == "checks_pending" and state == "none" and raw.get("mergeable_state") == "blocked"
+        if how == "blocked" or no_checks:
+            # Blocked with every check it needs passed, or in a repo that runs none: an approving review the repo's
+            # rules want is the usual cause, and GitHub says whether it is. One it could not say stays as it was.
+            try:
+                need = await self.host.review_needed(pull.repo, pull.number)
+            except Exception:  # noqa: BLE001 - still blocked, and the next read asks again
+                need = None
+            if need is not None and need.required:
+                how, reviewers = "review_required", tuple(need.reviewers)
         stopped = [run for run in checks.unpassed if run.name in checks.stopped]
         self._mergeable[task["id"]] = _Mergeable(
-            time.monotonic(), how, tuple(checks.missing), _named_facts(said.stopped_facts(stopped)), base
+            time.monotonic(), how, tuple(checks.missing), _named_facts(said.stopped_facts(stopped)), base, reviewers
         )
         return how
 
@@ -713,6 +725,12 @@ class Supervisor:
         if how != "checks_stopped" or cached is None or failures.check_stop(task):
             return {}
         return {"cause_facts": cached.stopped}
+
+    def _reviewers(self, task: dict, how: str) -> tuple[str, ...]:
+        """Who GitHub says was asked for the approving review a pull request still needs (mergeable review_required),
+        for its sentence: none for any other state."""
+        cached = self._mergeable.get(task["id"])
+        return cached.reviewers if how == "review_required" and cached is not None else ()
 
     async def _base_moved(self, task: dict) -> bool:
         """Whether the task's repo's default branch has moved since the commit its last run started from (that
@@ -927,13 +945,15 @@ def _named_facts(recorded: dict[str, Any]) -> tuple[tuple[str, Any], ...]:
 class _Mergeable:
     """What the Task Manager read of a task's pull request for a merge (_how_mergeable): when, how it stands
     (pulls.MERGEABLE), the required checks its head has no run of, the data of the checks that stopped there, for a
-    sentence (_named_facts), and the branch it merges into."""
+    sentence (_named_facts), the branch it merges into, and who was asked for a review it needs."""
 
     at: float
     how: str
     missing: tuple[str, ...]
     stopped: tuple[tuple[str, Any], ...]
     base: str = ""
+    # With how review_required: who GitHub says was asked for the approving review.
+    reviewers: tuple[str, ...] = ()
 
 
 def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.Standing]) -> tuple[str, str]:

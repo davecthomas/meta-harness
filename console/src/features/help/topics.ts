@@ -410,6 +410,7 @@ export const TOPICS: Topic[] = [
           ["Working", "Muxxy has started it, and it has no pull request yet."],
           ["In review", "Its pull request is open, and Muxxy is checking, reviewing, fixing or merging it. Its page says which."],
           ["Ready to merge", "Its pull request is ready for the merge step. If no model could review it, its page says so. Review it yourself before you merge it."],
+          ["Waits for a review on GitHub", "GitHub needs an approving review of its pull request before it merges. Muxxy goes on by itself once someone approves it."],
           ["Review unresolved", "Its pull request is open, and the review loop ended before it passed. Its page says why and what comes next."],
           ["Merged", "Its pull request merged. Muxxy waits for the checks on the merge before the task ends."],
           ["Needs you", "It waits for your decision. Its page says what to do."],

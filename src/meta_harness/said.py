@@ -510,6 +510,18 @@ KINDS: dict[str, Kind] = {
         "The merge of {pr} has waited a day on {on}.", "Press Restart checks to run its checks again, or press Merge."
     ),
     "merge_waiting": Kind("The merge of {pr} waits on {on}.", "Muxxy merges it once GitHub says it can."),
+    # The repo's rules want an approving review the pull request does not have yet (supervisor/rules.py
+    # _waits_for_review). The workflow says it too, when it would have said the pull request is ready to merge, and when
+    # GitHub refused a merge for it.
+    "merge_waits_for_review": Kind(
+        "GitHub needs an approving review of {pr} before it merges.",
+        "Muxxy waits for {approver} to approve it on GitHub, and goes on by itself once they do.",
+    ),
+    # That wait has gone a day with no approval (supervisor/rules.py GOES_STALE): the goal's owner is asked.
+    "review_wait_stale": Kind(
+        "Nobody has approved {pr} in a day, and GitHub needs that approval before it merges.",
+        "Ask {approver} to approve it on GitHub, and Muxxy goes on by itself once they do.",
+    ),
     "merge_refused": Kind(
         "GitHub says {pr} can merge, and refused the merge when Muxxy asked.",
         "Press Merge to try again: if GitHub refuses, the task's page says why.",
@@ -1498,6 +1510,9 @@ class _Facts(dict):
             return CHECK_WORDS[key](self)
         if key in APPROVAL_WORDS:
             return APPROVAL_WORDS[key](self)
+        if key == "approver":
+            # Who GitHub asked for the review, or who its rule lets give one.
+            return self.get("reviewers") or "someone with write access to the repository"
         if key == "gave_no_verdict":
             return _NO_VERDICT.get(str(self.get("cause") or ""), "gave no verdict")
         if key == "asked_for":
