@@ -8,7 +8,8 @@
 # beside its old copy, one at a time, each serving before the next. Running sandboxes are containers, so they keep going, and the run
 # activity re-attaches to them when the worker comes back. When any step of an update fails, rollback
 # (services.sh) puts the previous commit back and restarts what the update restarted; the script then
-# exits 3, or 4 when the rollback could not make every service healthy.
+# exits 3, or 4 when the rollback could not make every service healthy. A deploy whose smoke task failed goes
+# back to the commit before it the same way (MH_DEPLOY_MODE=rollback): an update to that commit.
 #
 # The VM runs what a developer's machine runs: Postgres, the Temporal dev server (its history in a
 # file on the disk), Redis for run grants, the HTTP Gateway, the event service, task service, planner
@@ -357,7 +358,7 @@ if [ "$MODE" = boot ]; then
   prune_releases || log "could not remove the old releases: the next update tries again"
   prune_gateway_releases || log "could not remove the old gateway releases: the next update tries again"
 else
-  update_services
+  update_services "$([ "$MODE" = rollback ] && echo rolled_back || echo updated)"
 fi
 # After the code is checked out, so the config is this commit's. In a || list, a failure stops nothing.
 ops_agent || log "ops agent: not installed or not configured; logs stay in the VM's journal"

@@ -78,14 +78,53 @@ def test_every_tier_candidate_is_a_harness_pair():
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 
+VM_SSH = ROOT / "deploy" / "vm_ssh.sh"
+
+
+def _startup_result(status: int, ref: str, failed: str = "", previous: str = "") -> str:
+    """What the startup script reports in mh/boot once boot.sh exited with STATUS: its result function, run alone.
+    FAILED: the commit whose smoke task failed, in a rollback to REF."""
+    startup = (ROOT / "deploy" / "vm" / "startup.sh").read_text()
+    function = startup[startup.index("result() {") : startup.index("\n}\n", startup.index("result() {")) + 3]
+    mode = "rollback" if failed else "update"
+    script = f"MODE={mode} REF={ref} FAILED={failed} MH_PREVIOUS_COMMIT={previous}\n{function}result {status}"
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout.strip()
+
+
 def test_the_startup_script_reports_the_commit_the_deploy_waits_for():
     """CI waits for the guest attribute mh/boot to read "ok <commit>"; the startup script must write exactly that."""
     startup = (ROOT / "deploy" / "vm" / "startup.sh").read_text()
     deploy = (WORKFLOWS / "deploy.yml").read_text()
-    assert 'report "ok $REF"' in startup and 'report "failed $REF"' in startup
-    assert "guest-attributes/mh/boot" in startup
-    assert "--query-path mh/boot" in deploy
+    assert _startup_result(0, A) == f"ok {A}"
+    assert _startup_result(1, A) == f"failed {A}"
+    assert _startup_result(3, A, previous=B) == f"failed {A}: rolled back to {B}"
+    assert "guest-attributes/mh/boot" in startup and 'report "$(result "$status")"' in startup
+    assert "--query-path mh/boot" in VM_SSH.read_text() and "result=$(vm_report)" in deploy
     assert '"ok ${{ github.sha }}"' in deploy and '"failed ${{ github.sha }}"' in deploy
+
+
+def test_a_rollback_after_a_failed_smoke_task_names_the_failed_commit_and_ends_rolled_back_only_when_back():
+    """The deploy reads "rolled back to <commit>" as: the VM runs that commit again, healthy. A rollback that did not
+    get there must not end that way, and production_needs reads the commit it ends with."""
+    module = _production_needs()
+    back = _startup_result(0, A, failed=B)
+    assert back == f"failed {B}: the smoke task failed; rolled back to {A}" and module.vm_runs(back) == A
+    for status in (1, 3, 4):
+        report = _startup_result(status, A, failed=B, previous=B)
+        assert report.startswith(f"failed {B}: the smoke task failed") and "rolled back to" not in report
+        assert module.vm_runs(report) == "", report
+    assert _startup_result(3, A, failed=B, previous=B).endswith(f"so the VM runs {B} again")
+    startup = (ROOT / "deploy" / "vm" / "startup.sh").read_text()
+    # The commit it goes to is checked before anything is fetched, and the mode reaches boot.sh unchanged.
+    assert startup.index("REF=${MH_ROLLBACK_TO:-}") < startup.index("^[0-9a-f]{40}$") < startup.index("fetch -q origin")
+
+
+def test_the_commit_the_vm_runs_is_read_from_its_report():
+    vm_runs = _production_needs().vm_runs
+    assert vm_runs(f"ok {A}") == A and vm_runs(f" ok {A}\n") == A
+    assert vm_runs(f"failed {B}: rolled back to {A}") == A, "a failed update's rollback"
+    for report in ("", "running", "ok", "ok main", f"failed {A}", f"failed {B}: rollback failed, a service is down"):
+        assert vm_runs(report) == "", report
 
 
 def test_the_vm_state_lives_on_the_data_disk():
@@ -261,25 +300,61 @@ def test_a_deploy_updates_the_running_vm_in_place_unless_terraform_replaced_it()
     # A failed resize never leaves the VM stopped: it is started, and put back on its old type if it must be.
     assert "if: failure() && steps.apply.outcome == 'failure'" in deploy
     assert "gcloud compute instances start mh-vm" in deploy and "set-machine-type mh-vm" in deploy
-    assert "--tunnel-through-iap" in deploy and "systemd-run --wait --collect" in deploy
-    assert "--setenv=MH_DEPLOY_MODE=update" in deploy
+    vm_ssh = VM_SSH.read_text()
+    assert "--tunnel-through-iap" in vm_ssh and "systemd-run --wait --collect" in vm_ssh
+    assert "--setenv=MH_DEPLOY_MODE=$mode" in vm_ssh and 'vm_startup "mh-update-${GITHUB_RUN_ID}" update' in deploy
     assert re.search(r'enable-oslogin\s+= "TRUE"', release)
     assert '"roles/iap.tunnelResourceAccessor"' in platform and '"roles/compute.osAdminLogin"' in platform
 
 
 def test_the_update_logs_in_until_the_vm_takes_the_jobs_key_and_starts_the_update_once():
     deploy = (WORKFLOWS / "deploy.yml").read_text()
-    update = deploy.split("- name: update the running VM in place")[1].split("- name:")[0]
-    login, start = update.index("--command true && break"), update.index("systemd-run --wait --collect")
-    assert login < start, "the login that does nothing comes first"
-    assert "for try in 1 2 3 4 5 6" in update and "could not log in to the VM in 6 tries" in update
-    assert update.count("systemd-run") == 1, "the update itself is not in the retry loop"
+    for step in ("update the running VM in place", "put the VM back on the commit it ran before"):
+        run = deploy.split(f"- name: {step}")[1].split("- name:")[0]
+        assert run.index("vm_login") < run.index("vm_startup"), "the login that does nothing comes first"
+        assert run.count("vm_startup") == 1, "the update itself is not in the retry loop"
+    vm_ssh = VM_SSH.read_text()
+    login = vm_ssh[vm_ssh.index("vm_login() {") : vm_ssh.index("\n}\n", vm_ssh.index("vm_login() {"))]
+    assert "for try in 1 2 3 4 5 6" in login and "vm_ssh true 120" in login and "systemd-run" not in login
+    assert "could not log in to the VM in 6 tries" in login
+
+
+def test_a_failed_smoke_task_puts_the_vm_back_before_the_edge_and_the_console_move():
+    """A display change broke every task run, the smoke task failed, and the deploy left it running for 45 minutes.
+    The smoke task runs once the VM runs the commit and before the edge and console move, and a failure puts the
+    VM back on the commit it ran before, read before the VM moved."""
+    deploy = (WORKFLOWS / "deploy.yml").read_text()
+    job = deploy.split("\n  deploy:\n")[1]
+    steps = re.findall(r"^      - name: (.+)$", job, re.M)
+    order = [
+        "read the commit the VM runs before this deploy",
+        "move the VM to the commit",
+        "wait for the VM to boot the commit",
+        "run a smoke task through the deployed system",
+        "put the VM back on the commit it ran before",
+        "move the edge and the console to the commit",
+        "publish the deployed version as a release",
+    ]
+    assert [step for step in steps if step in order] == order
+    before = job.split("- name: read the commit the VM runs before this deploy")[1].split("- name:")[0]
+    assert "id: before" in before and 'BOOT="$boot" python3 deploy/production_needs.py ran' in before
+    rollback = job.split("- name: put the VM back on the commit it ran before")[1].split("- name:")[0]
+    assert "if: failure() && steps.smoke.outcome == 'failure'" in rollback
+    assert "BACK: ${{ steps.before.outputs.commit }}" in rollback, "never written into the script"
+    assert '[[ "$BACK" =~ ^[0-9a-f]{40}$ ]]' in rollback and '[ "$BACK" = "$GITHUB_SHA" ]' in rollback
+    assert 'vm_startup "mh-rollback-${GITHUB_RUN_ID}" rollback "MH_ROLLBACK_TO=$BACK"' in rollback
+    # Only a VM that says it is back gets the commit in its metadata, so a reboot boots it.
+    check, metadata = rollback.index('"rolled back to $BACK"'), rollback.index('--metadata "mh-ref=$BACK"')
+    assert check < metadata
+    assert "id: smoke" in job and "steps.smoke.outcome" in job.split("- name: open an issue for the failed deploy")[1]
 
 
 def test_an_update_keeps_the_databases_running_and_swaps_services_one_at_a_time():
     boot = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
     branch = boot[boot.index('if [ "$MODE" = boot ]; then') :]
-    assert branch[branch.index("else") : branch.index("\nfi\n")] == "else\n  update_services"
+    assert branch[branch.index("else") : branch.index("\nfi\n")] == (
+        'else\n  update_services "$([ "$MODE" = rollback ] && echo rolled_back || echo updated)"'
+    )
     services = (ROOT / "deploy" / "vm" / "services.sh").read_text()
     start = services.index("update_services() {")
     update = services[start : services.index("\n}\n", start)]
@@ -1274,7 +1349,8 @@ def test_a_merge_skips_its_deploy_only_on_an_explicit_answer_and_a_deploy_by_han
     assert 'TF_VAR_operators: ""' in production and "persist-credentials: false" in production
     assert "terraform" not in production and "compute ssh" not in production
     # What it compares is what the deploy writes: the VM's report and the edge's image.
-    assert "--query-path mh/boot" in production and "gcloud run services describe mh-edge" in production
+    assert "BOOT=$(vm_report)" in production and "gcloud run services describe mh-edge" in production
+    assert "--query-path mh/boot" in VM_SSH.read_text()
     assert re.search(r'edge\s+= "mh-edge"', (ROOT / "deploy/terraform/release/main.tf").read_text())
     assert '/mh/edge"' in deploy and '"$settings"):${{ github.sha }}"' in deploy, "the edge image's tag is its commit"
 
@@ -1824,6 +1900,9 @@ json.dump(issues, open(path, "w"))
     )
     (bin_dir / "gh").chmod(0o755)
     (bin_dir / "gcloud").chmod(0o755)
+    # The step runs from the checkout, and reads the VM's report through the shared file.
+    (tmp_path / "deploy").mkdir(exist_ok=True)
+    (tmp_path / "deploy" / "vm_ssh.sh").write_text(VM_SSH.read_text())
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GITHUB_SHA": sha, "ZONE": "z", "PROJECT": "p"}
     subprocess.run(["bash", "-e", "-c", _failed_deploy_script()], cwd=tmp_path, env=env, check=True)
     return json.loads(state.read_text())

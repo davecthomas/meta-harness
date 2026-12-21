@@ -575,7 +575,9 @@ retire_egress() {
 # (swap_gateway). Each service the edge calls starts beside its old copy, one at a time, each serving before the
 # next (swap_services), so none stops answering. Then the worker restarts.
 # Then a new egress proxy starts beside the old one, which keeps its open connections until they end. The update
-# fails, and rolls back, when the proxy then runs another image or allowlist than expected.
+# fails, and rolls back, when the proxy then runs another image or allowlist than expected. OUTCOME: what System
+# health hears once it ends: updated, or rolled_back when it goes back to the commit before one whose smoke task
+# failed.
 update_services() {
   deploy_window started
   systemctl start mh-postgres mh-temporal
@@ -606,7 +608,7 @@ update_services() {
   retire_egress "$worker_started"
   prune_releases || log "could not remove the old releases: the next update tries again"
   prune_gateway_releases || log "could not remove the old gateway releases: the next update tries again"
-  deploy_window ended updated
+  deploy_window ended "${1:-updated}"
 }
 
 # The id an update's start and its end share (health/deploys.py), once its start was sent. An end goes only with it.

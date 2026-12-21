@@ -15,7 +15,8 @@ A deploy is skipped only when every answer is known and says so:
 
 Anything else deploys: when in doubt, it deploys. `docs` reads changed paths on stdin and prints `true` when
 all of them are documentation. `needed COMMIT` reads what production runs from the environment (BOOT, IMAGE,
-RUNS) and prints `needed=` and `why=` as a job's outputs.
+RUNS) and prints `needed=` and `why=` as a job's outputs. `ran` prints the commit the VM's report (BOOT) says it
+runs, for the deploy to go back to when its smoke task fails.
 """
 
 import json
@@ -30,6 +31,8 @@ from collections.abc import Callable
 PREFIXES = ("docs/",)
 FILES = ("README.md", "AGENTS.md")
 SHA = re.compile(r"[0-9a-f]{40}")
+# How a report that failed ends when the VM runs a commit again with every service healthy (deploy/vm/startup.sh).
+ROLLED_BACK = re.compile(r"rolled back to ([0-9a-f]{40})$")
 
 
 def only_docs(paths: list[str]) -> bool:
@@ -44,6 +47,16 @@ def running(boot: str, image: str) -> str:
     status, _, vm = boot.strip().partition(" ")
     edge = image.strip().rpartition(":")[2]
     return vm if status == "ok" and SHA.fullmatch(vm) and vm == edge else ""
+
+
+def vm_runs(boot: str) -> str:
+    """The commit the VM runs by its last boot or update report: the one it booted or updated to, or the one a
+    failed update or a failed smoke task put it back on. "" when the report names none for certain."""
+    status, _, rest = boot.strip().partition(" ")
+    if status == "ok":
+        return rest if SHA.fullmatch(rest) else ""
+    back = ROLLED_BACK.search(rest) if status == "failed" else None
+    return back.group(1) if back else ""
 
 
 def deployed(commit: str, runs: list[dict]) -> bool:
@@ -86,6 +99,9 @@ def changed_since(commit: str, head: str) -> list[str] | None:
 def main(args: list[str]) -> None:
     if args[:1] == ["docs"]:
         print("true" if only_docs(sys.stdin.read().splitlines()) else "false")
+        return
+    if args[:1] == ["ran"]:
+        print(vm_runs(os.environ.get("BOOT", "")))
         return
     try:
         runs = json.loads(os.environ.get("RUNS") or "[]")
