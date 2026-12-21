@@ -66,7 +66,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 from meta_harness import inbound
 from meta_harness import clients, kept, passes
 from meta_harness import said, sorting
-from meta_harness import fallback, outbound
+from meta_harness import console_links, fallback, outbound
 from meta_harness import charter, prompts
 from meta_harness import said as plain_words
 from meta_harness.outbound import rules as writing_rules
@@ -1732,6 +1732,7 @@ def create_app(
     themes.check_settings()
     advanced.check_settings()
     repos.check_settings()
+    console_links.check_settings()
     jira_tracker.check_allowed_hosts()
     draft = drafter or drafting.draft_goal
 

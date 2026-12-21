@@ -16,12 +16,23 @@ A commit ends with git trailers instead, which `git log --format=%(trailers)` re
     Meta-Harness-Run: run-task-t-12:run-1
 
 The line is added after the writing pass, so the pass never rewrites it, and `parse` reads it back.
+
+A comment on a tracker where Muxxy signs in with a person's account (outbound/stages.py `says_posted_by`) ends with
+one readable line instead, since the tracker shows that person as its author:
+
+    Posted by Muxxy for task "Fix the login page" (https://<console>/tasks/t-12)
+
+as a Markdown link, which the tracker's adapter converts.
+
+The link carries the task's id. With only a goal it names the goal the same way, with neither only Muxxy, and with
+no console address to link to it names the id. Nothing reads it back: Muxxy reads no comments of such a tracker.
 """
 
 import re
 from dataclasses import dataclass
 
 import meta_harness
+from meta_harness import console_links
 
 PULL_REQUEST = "pull_request"
 REVIEW = "review"
@@ -45,6 +56,11 @@ VERSION_TRAILER = "Meta-Harness-Version"
 # The trailer GitHub reads a co-author from.
 CO_AUTHOR_TRAILER = "Co-authored-by"
 LINE = re.compile(r"^Provenance:[ \t]*meta-harness[ \t]+(\S+)(.*)$", re.MULTILINE)
+# Who a comment under a person's account says posted it, and the line that says it (`posted_line`).
+POSTED_BY = "Posted by Muxxy"
+POSTED_LINE = re.compile(r"^Posted by Muxxy(?: for (?:task|goal) .+)?$", re.MULTILINE)
+# What a name in the posted line is written with in place of what Markdown would read as code, a link or its end.
+NAME_AS_WRITTEN = str.maketrans({'"': "'", "`": "'", "[": "(", "]": ")"})
 TRAILER = re.compile(r"^(Meta-Harness-[A-Za-z]+):[ \t]*(\S.*?)[ \t]*$", re.MULTILINE)
 
 
@@ -101,6 +117,55 @@ def stamp(text: str, p: Provenance) -> str:
     if LINE.fullmatch(last[-1].strip()):
         body = last[0].rstrip() if len(last) > 1 else ""
     return f"{body}\n\n{line(p)}" if body else line(p)
+
+
+def subject(p: Provenance | None) -> tuple[str, str]:
+    """What a posted line names: ("task", its id) when the post has a task, else ("goal", its id), else ("", "")."""
+    for what in ("task", "goal"):
+        named = _clean(getattr(p, what, "") or "")
+        if named:
+            return what, named
+    return "", ""
+
+
+def posted_line(p: Provenance | None, name: str = "") -> str:
+    """The line a comment posted under a person's account ends with: Muxxy as the one who posted it, and the task it
+    is for, else its goal, by its name in quotes and a link to its page in the console. name: the name as it may be
+    posted (outbound/stages.py prepares it); none, or no console address to link to, names the id."""
+    what, ident = subject(p)
+    if not ident:
+        return POSTED_BY
+    link = console_links.page(what, ident)
+    if not link:
+        return f"{POSTED_BY} for {what} {ident}"
+    # The name is read as written: a double quote would end the quotes early and a backtick start code, so each
+    # reads as a single quote, and a bracket could start a link, so each reads as a parenthesis. The link is written
+    # as a Markdown link, which the tracker's adapter converts, so the closing parenthesis is never taken as part of it.
+    shown = " ".join(name.translate(NAME_AS_WRITTEN).split())
+    named = f'"{shown}"' if shown else ident
+    return f"{POSTED_BY} for {what} {named} ([{link}]({link}))"
+
+
+def sign(text: str, p: Provenance | None, name: str = "") -> str:
+    """The text ending with its posted line (`posted_line`), and with no other: a posted line anywhere in it goes,
+    as one in a part prepared on its own does, and so does a provenance line at its end. So a text signed twice, or
+    made of signed parts, carries one."""
+    kept: list[str] = []
+    lines = text.split("\n")
+    for at, line in enumerate(lines):
+        if not POSTED_LINE.fullmatch(line.strip()):
+            kept.append(line)
+        elif kept and not kept[-1].strip() and (at + 1 == len(lines) or not lines[at + 1].strip()):
+            # The blank line that set it apart goes with it.
+            kept.pop()
+    body = "\n".join(kept).rstrip()
+    while body:
+        head, _, last = body.rpartition("\n")
+        if not LINE.fullmatch(last.strip()):
+            break
+        body = head.rstrip()
+    end = posted_line(p, name)
+    return f"{body}\n\n{end}" if body else end
 
 
 def trailers(p: Provenance) -> list[str]:

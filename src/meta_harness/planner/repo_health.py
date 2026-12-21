@@ -23,6 +23,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 
 from meta_harness import acting, code_hosts, db, kept, owners, said, work
+from meta_harness.shown import task_name
 from meta_harness.planner import goal_standing, membership
 from meta_harness.planner import base_fix, goal_types, reach, repos, store
 from meta_harness.run_service import base_repair
@@ -147,7 +148,7 @@ def last_live(events: Any, task_of: Callable[[str], dict | None]) -> dict[str, d
             continue
         found[str(task["repo"]).lower()] = {
             "task_id": task["id"],
-            "title": task.get("name") or task.get("title") or "",
+            "title": task_name(task, unnamed=""),
             "at": event.get("time_utc") or "",
             "deploy_check": (event.get("payload") or {}).get("deploy_check") or "",
         }

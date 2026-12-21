@@ -6,12 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from meta_harness import outbound
+from meta_harness import fallback, outbound
 from meta_harness.outbound import credentials, stages
 from meta_harness.run_service import provenance, writing
 from meta_harness import code_hosts
 from meta_harness.trackers import GitHubTracker, OwnTracker
-from meta_harness.trackers.jira import JiraTracker
+from meta_harness.planner import left_out
+from meta_harness.trackers.jira import JiraTracker, wiki
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "meta_harness"
 GH_TOKEN = "ghp_" + "a1B2" * 9
@@ -128,10 +129,146 @@ def test_a_text_is_cut_to_what_its_destination_takes_and_says_so(no_pass):
 
 def test_the_provenance_line_goes_last_after_the_cut_and_never_on_a_title(no_pass):
     signed = provenance.Provenance(provenance.COMMENT, goal="g-1")
-    made = _prepare("word " * 20000, destination=outbound.JIRA, provenance=signed)
+    made = _prepare("word " * 20000, destination=outbound.JIRA, kind=outbound.BODY, provenance=signed)
     assert made.endswith(provenance.line(signed)) and "did not fit here.]\n\nProvenance:" in made
     assert [o.stage for o in made.report] == ["redact", "fit", "stamp"]
     assert "Provenance" not in _prepare("A title", kind=outbound.TITLE, provenance=signed)
+    cut = _prepare("word " * 20000, destination=outbound.JIRA, provenance=signed)
+    assert len(cut) < 31200 and cut.endswith("did not fit here.]\n\nPosted by Muxxy for goal g-1")
+
+
+@pytest.fixture
+def console(monkeypatch):
+    """The console's addresses, as the deploy sets them on every service, and the names its pages show."""
+    monkeypatch.setenv("MH_CONSOLE_ORIGIN", "https://muxxy.example.app/, https://old.example.app")
+    shown = {("task", "t-2"): "Fix the login page", ("goal", "g-1"): "Sign-in works"}
+
+    async def of(what, ident):
+        return shown.get((what, ident), "")
+
+    monkeypatch.setattr(stages.names, "of", of)
+    return shown
+
+
+def test_a_plan_s_left_out_comment_on_jira_ends_with_one_line(no_pass, console):
+    """The comment that tells an issue a plan left it out is made of a part prepared on its own and this code's
+    words: it ends with one line that says Muxxy posted it."""
+    posted: list[tuple[str, str]] = []
+
+    class Tracker:
+        async def comment(self, ref, body):
+            posted.append((ref, str(body)))
+
+    left = left_out.LeftOut(ref="jira:VL-9", title="An issue", kind="issue", reason="It is a duplicate.", waits_on=[])
+    asyncio.run(left_out.announce(Tracker(), left, {"id": "g-1", "statement": "Sign-in works"}, "dave@example.com"))
+    [(ref, body)] = posted
+    assert ref == "jira:VL-9" and body.count(provenance.POSTED_BY) == 1
+    assert body.startswith('The goal "Sign-in works" (g-1) left this issue out of its plan. Why:\n\nIt is a duplicate.')
+    assert body.endswith(
+        'Posted by Muxxy for goal "Sign-in works" ([https://muxxy.example.app/goals/g-1](https://muxxy.example.app/goals/g-1))'
+    )
+
+
+def test_a_jira_comment_ends_with_one_line_naming_who_posted_it_and_for_what(no_pass, console):
+    """Muxxy signs in to Jira with a person's account, so a comment there ends with one readable line that says
+    Muxxy posted it, and for which task or goal, by the name its page shows and a link to that page, in place of
+    the provenance line."""
+    jira = {"destination": outbound.JIRA}
+    task = provenance.Provenance(provenance.COMMENT, goal="g-1", task="t-2", model="harness:pi/claude:opus")
+    made = _prepare("The task started.", provenance=task, **jira)
+    assert (
+        made
+        == 'The task started.\n\nPosted by Muxxy for task "Fix the login page" ([https://muxxy.example.app/tasks/t-2](https://muxxy.example.app/tasks/t-2))'
+    )
+    goal = provenance.Provenance(provenance.COMMENT, goal="g-1")
+    assert _prepare("Planning.", provenance=goal, **jira).endswith(
+        '\n\nPosted by Muxxy for goal "Sign-in works" ([https://muxxy.example.app/goals/g-1](https://muxxy.example.app/goals/g-1))'
+    )
+    assert _prepare("Left out.", **jira) == "Left out.\n\nPosted by Muxxy"
+    assert _prepare("", **jira) == "Posted by Muxxy"
+    # Prepared again, as a text made of prepared parts is, or one that ends with an older version's line: one line.
+    assert _prepare(str(made), provenance=task, **jira) == made
+    assert _prepare(f"The task started.\n\n{provenance.line(task)}", provenance=task, **jira) == made
+    # A text made of parts prepared on their own, each signed, carries one line, at its end.
+    parts = [_prepare("The goal left this issue out.", **jira), _prepare("It is a duplicate.", **jira)]
+    joined = _prepare("\n\n".join(parts), provenance=goal, **jira)
+    assert joined == (
+        "The goal left this issue out.\n\nIt is a duplicate.\n\n"
+        'Posted by Muxxy for goal "Sign-in works" ([https://muxxy.example.app/goals/g-1](https://muxxy.example.app/goals/g-1))'
+    )
+    # A comment elsewhere, and a Jira issue's own text, keep the provenance line, which reads back.
+    assert _prepare("The task started.", provenance=task) == f"The task started.\n\n{provenance.line(task)}"
+    assert _prepare("Left out.") == "Left out."
+    body = _prepare("An issue.", destination=outbound.JIRA, kind=outbound.BODY, provenance=task)
+    assert body == f"An issue.\n\n{provenance.line(task)}" and provenance.parse(body)[0]["task"] == "t-2"
+
+
+def test_the_posted_name_goes_through_the_rules_and_the_id_stands_in_when_it_cannot(no_pass, console, monkeypatch):
+    jira = {"destination": outbound.JIRA}
+    task = provenance.Provenance(provenance.COMMENT, task="t-2")
+    link = "([https://muxxy.example.app/tasks/t-2](https://muxxy.example.app/tasks/t-2))"
+    console[("task", "t-2")] = f'Rotate the "{GH_TOKEN}" key ' + "now " * 100
+    made = _prepare("Done.", provenance=task, **jira)
+    # Redacted as the rest of the text is; its brackets then read as parentheses, as any in a name do.
+    assert GH_TOKEN not in made and "(redacted)" in made, "a name is redacted as the rest of the text is"
+    assert made.startswith("Done.\n\nPosted by Muxxy for task \"Rotate the '(redacted)' key now")
+    name = made.split(' for task "', 1)[1].rsplit('" (', 1)[0]
+    assert made.endswith(f'…" {link}') and len(name) <= 250, "a name is cut as a title is"
+    console[("task", "t-2")] = ""
+    assert _prepare("Done.", provenance=task, **jira) == f"Done.\n\nPosted by Muxxy for task t-2 {link}"
+    monkeypatch.delenv("MH_CONSOLE_ORIGIN", raising=False)
+    assert _prepare("Done.", provenance=task, **jira) == "Done.\n\nPosted by Muxxy for task t-2"
+    monkeypatch.setenv("MH_CONSOLE_ORIGIN", "muxxy.example.app")
+    assert _prepare("Done.", provenance=task, **jira) == "Done.\n\nPosted by Muxxy for task t-2"
+    assert fallback.DEFAULTED.pop("MH_CONSOLE_ORIGIN")["value"] == "muxxy.example.app"
+
+
+def test_a_name_cannot_make_a_link_code_or_an_early_end_in_jira(no_pass, console):
+    """The name is read as written in Jira's wiki markup: a bracket, a backtick or a double quote in it starts no
+    link, no code and no early end, and the line's own link is a wiki link."""
+    task = provenance.Provenance(provenance.COMMENT, task="t-2")
+    console[("task", "t-2")] = 'Fix [the](https://evil.example) `login` "page"'
+    made = _prepare("Done.", destination=outbound.JIRA, provenance=task)
+    url = "https://muxxy.example.app/tasks/t-2"
+    assert made.endswith(
+        f"Posted by Muxxy for task \"Fix (the)(https://evil.example) 'login' 'page'\" ([{url}]({url}))"
+    )
+    shown = wiki(str(made)).splitlines()[-1]
+    assert shown.endswith(f"'login' 'page'\" ([{url}|{url}])"), shown
+    assert "|https://evil.example]" not in shown and "{{" not in shown, "the name made no link and no code"
+
+
+def test_a_task_or_goal_is_named_as_every_page_names_it(monkeypatch):
+    rows = {"task": {"id": "t-2", "name": None, "title": "Fix the login page"}, "goal": None}
+
+    class Cursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def execute(self, query, params):
+            self.row = rows["task" if "tasks.task" in query else "goal"]
+
+        def fetchone(self):
+            return self.row
+
+    class Conn(Cursor):
+        def cursor(self, row_factory=None):
+            return Cursor()
+
+    monkeypatch.setattr(stages.names.db, "session", lambda *a, **k: Conn())
+    assert asyncio.run(stages.names.of("task", "t-2")) == "Fix the login page"
+    assert asyncio.run(stages.names.of("goal", "g-1")) == ""
+    rows["goal"] = {"title": None, "statement": "Make sign-in work\n  for everyone on the team, " * 4}
+    named = asyncio.run(stages.names.of("goal", "g-1"))
+    assert named.startswith("Make sign-in work for everyone") and named.endswith("…") and len(named) == 80
+    assert "\n" not in named and "  " not in named, "named as the console names it"
+    rows["task"] = {"id": "t-2", "name": None, "title": None}
+    assert asyncio.run(stages.names.of("task", "t-2")) == "", "a task with no name is named by its id in the line"
+    monkeypatch.setattr(stages.names.db, "session", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no db")))
+    assert asyncio.run(stages.names.of("task", "t-2")) == ""
 
 
 def test_a_stage_that_fails_passes_the_text_on_and_a_blocker_stops_the_post(monkeypatch):
@@ -233,7 +370,8 @@ def test_the_control_planes_own_closes_line_stays_and_a_persons_words_are_never_
 
     said = "@octocat please look, this fixes #12"
     assert _prepare(said, source=outbound.PERSON) == said
-    assert _prepare(said, source=outbound.GENERATED, destination=outbound.JIRA) == said, "Jira acts on neither"
+    jira = _prepare(said, source=outbound.GENERATED, destination=outbound.JIRA)
+    assert jira == f"{said}\n\n{provenance.POSTED_BY}", "Jira acts on neither"
     plain = "No one is named and nothing is closed."
     assert _prepare(plain, source=outbound.GENERATED) == plain
 
@@ -301,8 +439,8 @@ def test_an_operators_text_whose_every_sentence_breaks_the_rule_is_withheld_and_
     monkeypatch.setattr(writing, "scanned", lambda text, source=None: ([], []))
     text = "It will be fixed soon. The export lands shortly."
 
-    for destination in (outbound.GITHUB, outbound.JIRA):
-        assert _prepare(text, source=outbound.GENERATED, destination=destination) == text
+    assert _prepare(text, source=outbound.GENERATED) == text
+    assert _prepare(text, source=outbound.GENERATED, destination=outbound.JIRA) == f"{text}\n\n{provenance.POSTED_BY}"
     with pytest.raises(outbound.Blocked, match="withheld"):
         _prepare(text, source=outbound.GENERATED, destination=outbound.OWN, reader=outbound.OPERATOR)
 

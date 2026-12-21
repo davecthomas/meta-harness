@@ -53,6 +53,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness.config import ai_models
 from meta_harness import access_levels, db, display, outbound, owners, spend
+from meta_harness.shown import task_name
 from meta_harness import said as plain_words
 from meta_harness.events import pages
 from meta_harness.outbound import rules as writing_rules
@@ -325,10 +326,6 @@ def _after(value: Any, since: datetime | None) -> bool:
     return bool(when and (since is None or when > since))
 
 
-def _name(task: dict) -> str:
-    return str(task.get("name") or task.get("title") or task["id"])
-
-
 def needs(goal: dict, links: list[dict], tasks: list[dict]) -> list[dict[str, str]]:
     """What waits on the operator in the goal, and why, for the report's model to put into words: each kind of
     need with the task or issue it is about. It is the one list every page reads (needs.of_goal), so the
@@ -522,7 +519,7 @@ def tasks_spent_today(events: Any, now: datetime | None = None) -> SpentToday:
 
 def _changes(events: Any, tasks: list[dict], position: int) -> tuple[list[dict], int]:
     """What the goal's tasks recorded after position, newest last, and the newest position read."""
-    names = {t["id"]: _name(t) for t in tasks}
+    names = {t["id"]: task_name(t) for t in tasks}
     found: list[dict] = []
     ids = list(names)
     for start in range(0, len(ids), TASKS_PER_READ):
@@ -565,7 +562,7 @@ def gather(tasks: Any, events: Any, before: dict | None, since: datetime | None)
         for task in of_goal:
             if task["status"] == "closed" and task.get("task_type") != "plan":
                 if _after(task.get("status_changed_at"), since):
-                    finished.append({"goal": title, "task": _name(task), "pull_request": task.get("pr_url")})
+                    finished.append({"goal": title, "task": task_name(task), "pull_request": task.get("pr_url")})
     for goal in finished_goals(since):
         finished.append({"goal": goal.get("title") or (goal.get("statement") or "")[:120], "goal_met": True})
     return facts(goals, finished, since, newest, tasks_spent_today(events)), newest
@@ -632,8 +629,10 @@ def named_records(tasks: Any, events: Any, question: str, found: dict[str, Any])
                 "goal_id": goal_id,
                 "title": goal.get("title") or (goal.get("statement") or "")[:120],
                 "status": goal["status"],
-                "tasks": [{"task": _name(t), "status": t["status"], "pull_request": t.get("pr_url")} for t in of_goal],
-                "events": _events_of(events, {t["id"]: _name(t) for t in of_goal}, goal_id),
+                "tasks": [
+                    {"task": task_name(t), "status": t["status"], "pull_request": t.get("pr_url")} for t in of_goal
+                ],
+                "events": _events_of(events, {t["id"]: task_name(t) for t in of_goal}, goal_id),
             }
         )
     for ref in refs:

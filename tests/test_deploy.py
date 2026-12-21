@@ -315,7 +315,8 @@ def test_the_release_stack_gets_the_commit_and_the_image_the_workflow_built():
 def test_the_edge_reads_every_sign_in_setting_the_release_stack_gives_it():
     """A renamed variable on either side would start the edge without sign-in, or refuse to start it."""
     release = (ROOT / "deploy" / "terraform" / "release" / "main.tf").read_text()
-    edge = (ROOT / "src" / "meta_harness" / "edge" / "app.py").read_text()
+    # The edge reads the console's addresses through console_links.py, which the services share.
+    edge = "".join((ROOT / "src" / "meta_harness" / path).read_text() for path in ("edge/app.py", "console_links.py"))
     declared = (ROOT / "src" / "meta_harness" / "environment.py").read_text()
     for name in (
         "MH_GOOGLE_CLIENT_ID",
@@ -330,6 +331,17 @@ def test_the_edge_reads_every_sign_in_setting_the_release_stack_gives_it():
         assert f"environment.{name}()" in edge or f'"{name}"' in edge, name
         assert f'{name} = Setting("{name}"' in declared, name
     assert "MH_EDGE_IAP_AUDIENCE" not in release
+
+
+def test_the_vm_s_services_get_the_console_s_addresses_the_edge_gets():
+    """The release stack gives the VM the console's addresses as metadata, and boot.sh writes that metadata as the
+    services' MH_CONSOLE_ORIGIN, the setting console_links.py reads: a renamed key on either side links nothing."""
+    release = (ROOT / "deploy" / "terraform" / "release" / "main.tf").read_text()
+    boot = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
+    assert "mh-console-origin = local.console_origins" in release
+    assert "MH_CONSOLE_ORIGIN   = local.console_origins" in release, "the edge gets the same addresses"
+    assert "/attributes/mh-console-origin" in boot and 'echo "MH_CONSOLE_ORIGIN=$console_origin"' in boot
+    assert 'SETTING = "MH_CONSOLE_ORIGIN"' in (ROOT / "src" / "meta_harness" / "console_links.py").read_text()
 
 
 def test_the_console_address_forwards_everything_to_the_edge_and_nothing_else_signs_in():

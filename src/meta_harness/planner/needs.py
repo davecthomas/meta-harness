@@ -38,6 +38,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
 from meta_harness import access_levels, acting, db, github_user, kept, outside, owners
+from meta_harness.shown import task_name
 from meta_harness import said as plain_words
 from meta_harness.health import destination
 from meta_harness.planner import membership
@@ -356,7 +357,7 @@ def waiting_of_goal(goal: dict, tasks: list[dict], links: list[dict] | None = No
         if task.get("status") in ("closed", "canceled"):
             continue
         if system := held_by(task):
-            name = task.get("name") or task.get("title") or task["id"]
+            name = task_name(task)
             found.append(
                 _waits(system, "open_task", name, goal, task_id=task["id"], ref=task.get("external_ref") or "",
                        pr_url=task.get("pr_url") or "")

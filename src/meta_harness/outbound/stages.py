@@ -16,7 +16,9 @@ from meta_harness.outbound import (
     Context,
     Result,
     credentials,
+    names,
 )
+from meta_harness import console_links
 from meta_harness.run_service import events, provenance, writing
 
 log = logging.getLogger(__name__)
@@ -233,16 +235,40 @@ class Fit(Stage):
         return Result(f"{cut}\n\n{note}" + (f"\n\n{kept}" if kept else ""), note=f"cut by {over} characters")
 
 
+def says_posted_by(context: Context) -> bool:
+    """Whether a text ends with the line that says Muxxy posted it (provenance.sign) instead of the provenance line:
+    a comment on Jira, since Muxxy signs in to Jira with a person's account and Jira shows that person as the
+    comment's author. The one place that decides it."""
+    return context.destination == JIRA and context.kind == COMMENT
+
+
 class Stamp(Stage):
-    """The provenance line, last, so no stage rewrites or cuts it."""
+    """The provenance line, last, so no stage rewrites or cuts it. A text that says Muxxy posted it
+    (`says_posted_by`) ends with that line instead, with or without a provenance."""
 
     name = "stamp"
 
     def applies(self, context: Context) -> bool:
-        return context.provenance is not None and context.kind != TITLE
+        return context.kind != TITLE and (context.provenance is not None or says_posted_by(context))
 
     async def run(self, text: str, context: Context) -> Result:
+        if says_posted_by(context):
+            return Result(provenance.sign(text, context.provenance, await _posted_name(context)))
         return Result(provenance.stamp(text, context.provenance))
+
+
+async def _posted_name(context: Context) -> str:
+    """The name the posted line gives its task or goal, as it may be posted. A person or a model wrote it, so it goes
+    through the same stages as any text for this destination, as a title: its credentials redacted when redaction
+    is on, and its length cut. "" when it has none, and the line names the id."""
+    from meta_harness.outbound import prepare
+
+    what, ident = provenance.subject(context.provenance)
+    # With no console page to link to, the line names the id, so there is no name to read.
+    name = await names.of(what, ident) if ident and console_links.address() else ""
+    if not name:
+        return ""
+    return str(await prepare(name, Context(context.destination, TITLE, PERSON, redact=context.redact)))
 
 
 STAGES: tuple[Stage, ...] = (Redact(), Deslop(), Inert(), Fit(), Stamp())

@@ -73,7 +73,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
-from meta_harness import access_levels, auth, fallback, said
+from meta_harness import access_levels, auth, console_links, fallback, said
 from meta_harness import __version__, remote, retrying
 from meta_harness.edge.directory import Directory
 from meta_harness.edge.slow import SlowReads
@@ -421,12 +421,8 @@ def create_app(
     key = service_key if service_key is not None else environment.MH_SERVICE_KEY()
     client_id = google_client_id if google_client_id is not None else environment.MH_GOOGLE_CLIENT_ID()
     signing_key = session_key if session_key is not None else environment.MH_SESSION_KEY()
-    origins = tuple(
-        part.strip().rstrip("/")
-        for part in (console_origin if console_origin is not None else environment.MH_CONSOLE_ORIGIN()).split(",")
-        if part.strip()
-    )
-    bad = [o for o in origins if not o.startswith("https://") and not o.startswith("http://localhost")]
+    origins = console_links.origins(console_origin)
+    bad = [o for o in origins if not console_links.usable(o)]
     if bad:
         raise RuntimeError(
             f"MH_CONSOLE_ORIGIN holds {', '.join(bad)}, which is not an https address. Set it to the console's "

@@ -251,6 +251,11 @@ umask 077
   version=$(sudo -u mh python3 "$MH/src/meta_harness/versioning.py" 2>/dev/null || true)
   [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || version=$(head -n 1 "$MH/VERSION" | tr -cd '0-9.')
   echo "MH_VERSION=$version"
+  # The console's addresses, from the VM's metadata (deploy/terraform/release/main.tf), for the links the services
+  # write to a task's or a goal's page. A VM from before the metadata had them reads none, and writes no link.
+  console_origin=$(curl -fs -H "Metadata-Flavor: Google" \
+    "http://metadata.google.internal/computeMetadata/v1/instance/attributes/mh-console-origin" || true)
+  echo "MH_CONSOLE_ORIGIN=$console_origin"
   # The most runs at once, worked out from this VM's memory by the one rule (src/meta_harness/capacity.py), so the
   # machine type in deploy/terraform/release/variables.tf is the only edit a resize needs. capacity.py is a file a
   # task's pull request can change, so it runs as mh, and what it prints is used only when it is a number.

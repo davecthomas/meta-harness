@@ -16,6 +16,16 @@ from psycopg.rows import tuple_row
 
 log = logging.getLogger(__name__)
 
+
+def task_name(task: dict[str, Any], unnamed: str | None = None) -> str:
+    """How every page names a task: its short name, else its title (console/src/components/TaskName.tsx draws the
+    same), else unnamed, which is its id unless the caller says otherwise."""
+    found = task.get("name") or task.get("title")
+    if found:
+        return str(found)
+    return str(task.get("id") or "") if unnamed is None else unnamed
+
+
 # The kind a task's status records while it holds because its goal is paused (said.py paused_with_goal).
 PAUSED_KIND = "paused_with_goal"
 # The kinds recorded for a running task after its pull request merged: it waits for the default branch's checks,
