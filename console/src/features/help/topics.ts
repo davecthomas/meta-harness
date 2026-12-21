@@ -767,9 +767,16 @@ export const TOPICS: Topic[] = [
       },
       { kind: "text", text: "The last Admin keeps that role and their access. To let someone back in, press Invite again." },
       { kind: "text", text: "[User statistics](/sysadmin) shows each user's last sign-in, goals, tasks, spending, keys and GitHub connection. The System row shows what System Health Goals spent on the deployment's keys. The tiles at the top show sandboxes in use and tasks waiting for a sandbox." },
-      { kind: "text", text: "The User activity tab on [Users](/sysadmin/users?tab=activity) shows each user's work and spending over time. Choose Trust score there to see how each Muxxy dev's score moved." },
+      { kind: "text", text: "The User activity tab on [Users](/sysadmin/users?tab=activity) shows each user's work and spending over time." },
       { kind: "text", text: "To see Muxxy as someone else does, press your initials and choose View as a regular user or View as a Muxxy dev. To see what a new user sees first, press New user setup at the top. To return, press Back to sysadmin view." },
-      { kind: "heading", text: "How far a Muxxy dev is trusted" },
+    ],
+  },
+  {
+    // Muxxy devs read the topics above, and are never told their score or what decides their level.
+    slug: "sysadmin-trust",
+    title: "For the sysadmin: how far a Muxxy dev is trusted",
+    area: "users",
+    blocks: [
       { kind: "text", text: "On [Users](/sysadmin/users), a Muxxy dev's row shows their trust level, and their score once enough of their changes were reviewed. Press it to open their trust record. It lists the changes that count, who decided on each one, and the changes that merged with no review." },
       {
         kind: "terms",
@@ -778,7 +785,8 @@ export const TOPICS: Topic[] = [
           ["Start over", "Sets the dev back to New. Nothing on the record counts any more."],
         ],
       },
-      { kind: "text", text: "The numbers behind a trust level are under [Trust](/config?kind=trust) in Configuration." },
+      { kind: "text", text: "To see how each dev's score moved, choose Trust score on the [User activity](/sysadmin/users?tab=activity) tab of Users." },
+      { kind: "text", text: "[Trust](/config?kind=trust) in Configuration holds the numbers that decide a level, and how often a trusted dev's change waits for you as a spot check." },
     ],
   },
   {
@@ -812,7 +820,6 @@ export const TOPICS: Topic[] = [
           ["Task policy", "How many tasks run at once, the levels, the budget policy, and the most one goal or one task may spend. It also controls text checks, credential redaction, fix rounds and automatic steps. Wait before a fix run lets people dismiss findings first."],
           ["Advanced", "Settings you tune, each with its default: spend limits and daily caps, planning limits, limits on runs, file headers and timing."],
           ["System health", "How Muxxy files its own defects. [Muxxy Health](#sysadmin-health) explains each setting."],
-          ["Trust", "The numbers that decide how far a [Muxxy dev is trusted](#sysadmin-users), and how often a trusted dev's change waits for you as a spot check."],
         ],
       },
       { kind: "text", text: "Repository defaults are on the Settings tab of [Repos](/repos?tab=settings). Each repository can set its own File headers and theme labels there. A theme is a label and the paths it covers, and the planner gives a new issue the label of the paths it changes. A repository that sets neither uses the deployment's: File headers from config/provenance.json or Advanced, and theme labels from config/theme_labels.json." },

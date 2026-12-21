@@ -77,8 +77,29 @@ test.each([["a Muxxy dev", DEV, true], ["a sysadmin", accessOf({ roles: ["admin"
   expect(document.getElementById("muxxy-devs") !== null).toBe(shown);
   expect(within(screen.getByTestId("help-sections")).queryByRole("link", { name: "For Muxxy devs: work on Muxxy itself" }) !== null).toBe(shown);
   expect(screen.queryByText("What you are responsible for") !== null).toBe(shown);
-  // Every other topic shows to everyone.
-  expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(TOPICS.length - (shown ? 0 : 1));
+  // Every other topic shows to everyone, but the one on how a dev's level is worked out.
+  const sysadmin = access.reads("users");
+  expect(document.getElementById("sysadmin-trust") !== null).toBe(sysadmin);
+  expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(TOPICS.length - (shown ? 0 : 1) - (sysadmin ? 0 : 1));
+});
+
+test.each([["a Muxxy dev", DEV], ["a regular user", USER]] as const)("the whole Help of %s says nothing of a score or of how a trust level is worked out", (_who, access) => {
+  show("/help", access);
+  const text = [...document.querySelectorAll("nav, section")].map((part) => part.textContent).join("\n");
+  expect(text).toContain("For the sysadmin: users and invitations");
+  // The words of the sysadmin's own topic on it, which a sysadmin does read.
+  expect(text).not.toMatch(/\bscores?\b|trust record|numbers (that|behind)[^.]*(trust|level)|how often a trusted|mark(ed)? as reverted|back to New/i);
+  expect(text).not.toMatch(/spot[- ]check[^.]*\d|\d[^.]*spot[- ]check/i);
+  // No link they see leads to a topic they do not.
+  const topics = [...document.querySelectorAll('a[href^="/help#"]')].map((a) => a.getAttribute("href")!.split("#")[1]);
+  expect(topics.length).toBeGreaterThan(0);
+  expect(topics.filter((slug) => !document.getElementById(slug))).toEqual([]);
+});
+
+test("a sysadmin's Help says where a dev's score, record and numbers are", () => {
+  show("/help");
+  const text = document.getElementById("sysadmin-trust")!.textContent ?? "";
+  for (const said of ["score", "trust record", "Mark as reverted", "Start over", "numbers that decide a level", "spot check"]) expect(text).toContain(said);
 });
 
 test("the topic for Muxxy devs names each level and gives no number, no score and no rule for one", () => {

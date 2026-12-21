@@ -93,13 +93,13 @@ test("a dev with no score has a level with no number, and a record with nothing 
 
 test("the record shows the score against the bar and, for each change that counts, its outcome, why, who and when", async () => {
   await opened();
-  expect(screen.getByRole("dialog").textContent).toContain("4 of the last 5 changes approved");
+  expect(screen.getByRole("dialog").textContent).toContain("Last 5 entries: 4 approved, 1 sent back");
   expect(screen.getByTestId("trust-score").textContent).toBe("80%Trusted at 80%");
   const counted = screen.getByRole("region", { name: "Changes that count" });
   expect(within(counted).getAllByRole("columnheader").map((head) => head.textContent).filter(Boolean)).toEqual(["Change", "Outcome", "Why it was reviewed", "Decided by", "When"]);
   const cells = (id: string) => within(row(id)).getAllByRole("cell").map((cell) => cell.textContent);
-  expect(cells("entry-5").slice(0, 4)).toEqual(["Change 5 PR #5", "Approved", "Spot check", "dave@example.com, by YOLO"]);
-  expect(cells("entry-4").slice(0, 4)).toEqual(["Change 4 PR #4", "Sent backThe total is wrong", "Not trusted yet", "dave@example.com"]);
+  expect(cells("entry-5").slice(0, 4)).toEqual(["Change 5PR #5", "Approved", "Spot check", "dave@example.com, by YOLO"]);
+  expect(cells("entry-4").slice(0, 4)).toEqual(["Change 4PR #4", "Sent backThe total is wrong", "Not trusted yet", "dave@example.com"]);
   expect(cells("entry-1")[2]).toBe("New dev");
   // A change that was sent back never merged, so there is nothing to mark.
   expect(within(row("entry-4")).queryByRole("button")).toBeNull();
@@ -109,8 +109,24 @@ test("the record lists the dev's merges with no review apart, each with its Mark
   await opened();
   const unread = screen.getByRole("region", { name: "Merged with no review" });
   expect(within(unread).getAllByRole("row")).toHaveLength(2);
-  expect(row("unreviewed-t-6").textContent).toContain("Change 6 PR #6");
+  expect(row("unreviewed-t-6").textContent).toContain("Change 6PR #6");
+  // On its own line, with all of it the link, in both tables and on a phone's cards.
+  for (const id of ["entry-5", "unreviewed-t-6", "card-entry-5", "card-unreviewed-t-6"]) {
+    const link = within(row(id)).getByRole("link", { name: /^PR #\d$/ });
+    expect(link.previousElementSibling?.tagName, id).toBe("P");
+    expect(link.parentElement?.textContent, id).toMatch(/^Change \dPR #\d$/);
+  }
   expect(within(row("unreviewed-t-6")).getByRole("button", { name: "Mark as reverted" })).toBeTruthy();
+});
+
+test("the record says what its entries were, so a change that was approved and then reverted is not told as two", async () => {
+  await opened({ ...RECORD, level: "reviewed", share: 75, entries: [entry(7, "reverted", { task_id: "t-3" }), entry(3, "approved"), entry(2, "approved"), entry(1, "approved"), entry(5, "sent_back", { counts: false })] });
+  expect(screen.getByRole("dialog").textContent).toContain("Last 4 entries: 3 approved, 1 reverted");
+});
+
+test("a record of one entry says what it was", async () => {
+  await opened({ ...RECORD, share: 100, entries: [entry(1, "approved")] });
+  expect(screen.getByRole("dialog").textContent).toContain("Last entry: approved");
 });
 
 test("Mark as reverted asks first, adds an entry, and moves the level and the score on the Users page too", async () => {

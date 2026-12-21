@@ -62,7 +62,6 @@ function Record({ email, record }: { email: string; record: TrustRecordAnswer })
   const [older, setOlder] = useState(false);
   const { level, share, bar, entries, changes } = record;
   const counted = entries.filter((entry) => entry.counts);
-  const approved = counted.filter((entry) => entry.outcome === "approved").length;
   const line = (entry: TrustEntry): Line => ({ ...entry, key: `entry-${entry.id}` });
   // A reviewed merge with no entry, such as a YOLO whose fixes changed the change, counts for nothing, and may be
   // marked as reverted like any other.
@@ -92,7 +91,7 @@ function Record({ email, record }: { email: string; record: TrustRecordAnswer })
           <TrustLevel level={level} />
           {share === null
             ? <Text size="sm">No score yet</Text>
-            : <Text size="sm">{number(approved)} of the last {number(counted.length)} changes approved</Text>}
+            : <Text size="sm">{tally(counted)}</Text>}
         </Stack>
         {counted.length > 0 && (
           <ConfirmButton
@@ -125,6 +124,16 @@ function Record({ email, record }: { email: string; record: TrustRecordAnswer })
   );
 }
 
+// What the entries that count were. A change that was approved and then reverted has two, so they are counted as
+// entries and not as changes.
+function tally(entries: TrustEntry[]): string {
+  const named = ["approved", "sent_back", "withdrawn", "reverted"]
+    .map((outcome) => ({ name: OUTCOMES[outcome].name.toLowerCase(), many: entries.filter((entry) => entry.outcome === outcome).length }))
+    .filter(({ many }) => many > 0);
+  if (entries.length === 1) return `Last entry: ${named[0]?.name}`;
+  return `Last ${number(entries.length)} entries: ${named.map(({ name, many }) => `${number(many)} ${name}`).join(", ")}`;
+}
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <Stack gap="xs" component="section" aria-label={title}>
@@ -152,13 +161,18 @@ function ScoreBar({ level, share, bar }: { level: TrustLevelName; share: number;
 
 function ChangeName({ title, change }: { title: string | null; change: string | null }) {
   if (!change) return null;
-  return <Text size="sm" component="span">{title ? `${title} ` : ""}PR <PrLink url={change} /></Text>;
+  return (
+    <Stack gap={0} align="flex-start">
+      {title && <Text size="sm">{title}</Text>}
+      <PrLink url={change} named />
+    </Stack>
+  );
 }
 
 // What an entry was for, with the pull request it names as a link.
 function Reason({ text }: { text: string }) {
   const [, url, rest] = /^(https:\/\/\S+) (.*)$/.exec(text) ?? [];
-  return <Text size="xs" c="dimmed">{url ? <>PR <PrLink url={url} size="xs" /> {rest}</> : text}</Text>;
+  return <Text size="xs" c="dimmed">{url ? <><PrLink url={url} size="xs" named /> {rest}</> : text}</Text>;
 }
 
 function Outcome({ outcome, reason }: Line) {

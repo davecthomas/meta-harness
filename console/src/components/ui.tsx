@@ -270,7 +270,7 @@ export function Facts({ items }: { items: ([string, ReactNode] | [string, ReactN
       <Table.Tbody>
         {items.map(([label, value, info]) => (
           <Table.Tr key={label}>
-            <Table.Th w={180} className="mh-facts-label">
+            <Table.Th className="mh-facts-label">
               {info ? <LabelTip label={label} info={info} /> : label}
             </Table.Th>
             <Table.Td style={{ overflowWrap: "anywhere" }}>{value}</Table.Td>
@@ -281,12 +281,13 @@ export function Facts({ items }: { items: ([string, ReactNode] | [string, ReactN
   );
 }
 
-// A pull request's link, named by its number, opening GitHub in a new tab. Every list that shows one uses it.
-export function PrLink({ url, size = "sm" }: { url: string; size?: "xs" | "sm" }) {
+// A pull request's link, named by its number, opening GitHub in a new tab. Every list that shows one uses it. named:
+// the link says "PR" itself, where no column or word beside it does.
+export function PrLink({ url, size = "sm", named = false }: { url: string; size?: "xs" | "sm"; named?: boolean }) {
   const number = url.replace(/\/$/, "").split("/").pop();
   return (
     <Anchor href={url} target="_blank" size={size} onClick={(e) => e.stopPropagation()}>
-      #{number}
+      {named && "PR "}#{number}
     </Anchor>
   );
 }
