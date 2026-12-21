@@ -293,6 +293,58 @@ class PullRequest:
     # The branch it merges into; empty when the host does not say. Whose a failed check is reads it
     # (run_service/base_failures.py).
     base: str = ""
+    # Who merged it on the code host, by their login: a person who merged it by hand, or the account Muxxy merged as.
+    # Empty while it is open, or when the host does not say.
+    merged_by: str = ""
+
+
+# What GitHub says of a pull request's approving reviews (its reviewDecision): APPROVED, REVIEW_REQUIRED (the repo's
+# rules want an approving review it does not have yet), CHANGES_REQUESTED (a reviewer asked for changes), or "" when no
+# rule wants a review.
+REVIEW_DECISIONS = ("APPROVED", "REVIEW_REQUIRED", "CHANGES_REQUESTED", "")
+
+
+@dataclass(frozen=True)
+class ReviewNeed:
+    """What a pull request still needs from a reviewer before its repo's rules let it merge, as GitHub says it.
+
+    decision: one of REVIEW_DECISIONS. reviewers: who GitHub asked for a review, by login or org/team. code_owner:
+    GitHub asked a code owner, so a code owner's approval is the one that counts. bypass: the access Muxxy reads with
+    may merge past the rule (an admin, or a ruleset's bypass actor): a person pressing Merge may, and Muxxy's own merge
+    still waits for the review."""
+
+    decision: str = ""
+    reviewers: tuple[str, ...] = ()
+    code_owner: bool = False
+    bypass: bool = False
+    # GitHub says its rules block the merge now (mergeStateStatus BLOCKED). A request for changes on a repo with no
+    # review rule leaves it unblocked: then no reviewer holds it. unknown: GitHub has not worked the state out yet
+    # (UNKNOWN), so whether a reviewer holds it is not read yet (`unread`).
+    blocked: bool = False
+    unknown: bool = False
+
+    @property
+    def approval(self) -> bool:
+        """The rules hold the merge for an approving review this pull request lacks."""
+        return self.decision == "REVIEW_REQUIRED" and self.blocked
+
+    @property
+    def changes(self) -> bool:
+        """The rules hold the merge for a reviewer's request for changes, so a fix comes before any approval."""
+        return self.decision == "CHANGES_REQUESTED" and self.blocked
+
+    @property
+    def unread(self) -> bool:
+        """The decision wants a review and GitHub has not said yet whether its rules block the merge for it."""
+        return self.decision in ("REVIEW_REQUIRED", "CHANGES_REQUESTED") and self.unknown and not self.blocked
+
+    @property
+    def required(self) -> bool:
+        """The one rule of whether a reviewer holds the merge: the decision wants a review and GitHub blocks the
+        merge for it. Whoever may merge past it, Muxxy never does on its own; a person with `bypass` may for an
+        approval, and no one is offered Merge over a request for changes (merge_pr, run_service/task_activities.py,
+        supervisor/rules.py _review_holds read this)."""
+        return self.approval or self.changes
 
 
 @dataclass(frozen=True)
@@ -478,6 +530,9 @@ class CodeHost(Protocol):
 
     # The pull request as the code host returns it: its state, whether it merged, and its head and base.
     async def pull_request(self, repo: str, number: int) -> dict: ...
+
+    # Whether the pull request still needs an approving review its repo's rules require, and who was asked for one.
+    async def review_needed(self, repo: str, number: int) -> ReviewNeed: ...
 
     # Posts a review on the pull request at head_sha, with inline comments, and returns its URL.
     async def post_review(

@@ -187,6 +187,14 @@ function reviewedAfter(events: MhEvent[]): Set<number> {
   return found;
 }
 
+// The kinds of a ready task whose pull request waits for a reviewer on GitHub (the services' failures.REVIEW_KINDS), and
+// the title each takes in place of Ready to merge.
+export const REVIEW_TITLES: Record<string, string> = {
+  merge_waits_for_review: "Waiting for an approving review",
+  review_wait_stale: "Waiting for an approving review",
+  merge_review_unread: "Checking with GitHub",
+  merge_changes_requested: "Changes requested on GitHub",
+};
 const PARKED: Record<string, string> = {
   ready: "Ready to merge",
   review_unresolved: "Review unresolved",
@@ -215,6 +223,13 @@ export function took(step: Step, now = Date.now()): number {
 // How long a step that came again has taken from its first start to its newest end, or to now.
 export function over(step: Step, now = Date.now()): number {
   return (step.end ? Date.parse(step.end) : now) - Date.parse(step.first ?? step.start);
+}
+
+// Who merged a pull request: the person GitHub names, when the planner found a merge made on GitHub. The planner only
+// found it, so it is never named as the one who merged it (planner/sweep.py _emit_end).
+export function mergedBy(e: MhEvent, p: Record<string, unknown>): string {
+  if (p.merged_by) return `by ${String(p.merged_by)} on GitHub`;
+  return e.actor && e.actor !== "planner" ? `by ${actorName(e.actor)}` : "";
 }
 
 // Who an actor was, as a reader names them: the service's own work is the planner's.
@@ -400,6 +415,9 @@ export function steps(events: MhEvent[]): Step[] {
           if (ended && endedNext) ended.detail = joinSentences(ended.detail, endedNext);
         }
         else if (status.reason_kind === "held_for_approval") waitFor({ key: `p${e.position}`, column: 4, title: "Waiting for approval", detail: served, served: words, tone: "warn", start: time, url: pull || undefined }, "parked");
+        // A pull request GitHub merges only once a reviewer approves it (the services' failures.REVIEW_KINDS): never
+        // titled Ready to merge.
+        else if (to === "ready" && REVIEW_TITLES[String(status.reason_kind ?? "")]) waitFor({ key: `p${e.position}`, column: 4, title: REVIEW_TITLES[String(status.reason_kind)], detail: served, served: words, tone: "warn", start: time, url: pull || undefined }, "parked");
         // A review loop that stopped with no review's findings standing is titled from its cause, as its card is
         // (summary): only one whose review left findings is "Review unresolved".
         else waitFor({ key: `p${e.position}`, column: 4, title: `${(to === "review_unresolved" && status.summary) || (PARKED[to] ?? to)}${to === "ready" && pullNumber(pull) ? ` pull request #${pullNumber(pull)}` : ""}`, detail: reason, tone: "warn", start: time, url: pull || undefined }, "parked");
@@ -694,7 +712,7 @@ export function steps(events: MhEvent[]): Step[] {
         note(summaryLine(p));
         break;
       case "pull_request_merged":
-        add({ key: `p${e.position}`, kind: "merged", column: 4, title: "Merged", detail: e.actor ? `by ${actorName(e.actor)}` : "", raw: `as ${String(p.merge_sha ?? "").slice(0, 12)}`, tone: "ok", start: time, end: time, url: String(p.pr_url ?? pull) });
+        add({ key: `p${e.position}`, kind: "merged", column: 4, title: "Merged", detail: mergedBy(e, p), raw: `as ${String(p.merge_sha ?? "").slice(0, 12)}`, tone: "ok", start: time, end: time, url: String(p.pr_url ?? pull) });
         break;
       case "merged_on_approval":
         note(mergedOnApproval(p));

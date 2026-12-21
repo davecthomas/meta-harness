@@ -39,6 +39,8 @@ MODEL_FACING: dict[str, set[str]] = {
     "config/programs.py": {"LIST_SCRIPT"},
 }
 SQL = re.compile(r"^\s*(SELECT|INSERT|UPDATE|DELETE|WITH|CREATE|ALTER|DROP|LOCK|NOTIFY|LISTEN|SET)\b")
+# A query to GitHub's GraphQL API (code_hosts/github.py), which no person reads.
+GRAPHQL = re.compile(r"^\s*(query|mutation)\s*[({]")
 # What a string's computed parts are scanned as: one plain word.
 FILLED = "X"
 
@@ -86,7 +88,7 @@ def python_strings() -> list[tuple[str, int, str]]:
             if top in exempt or MODEL_NAME.search(top):
                 continue
             found += [(f"src/meta_harness/{name}", line, text) for line, text in _strings(statement, skip)]
-    return [(file, line, text) for file, line, text in found if not SQL.match(text)]
+    return [(file, line, text) for file, line, text in found if not SQL.match(text) and not GRAPHQL.match(text)]
 
 
 QUOTED = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'|`((?:[^`\\]|\\.)*)`')

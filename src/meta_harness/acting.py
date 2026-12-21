@@ -23,7 +23,9 @@ in an event.
 
 from __future__ import annotations
 
+import inspect
 import time
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import httpx
@@ -159,12 +161,32 @@ def of_task(task_id: str | None) -> str:
     return of_task_row(row) if row else ""
 
 
-def of_request(request: Any) -> str:
-    """The operator an activity's request acts as, from the goal or the task it names."""
-    goal_id = getattr(request, "goal_id", "") or ""
+def named_by(fn: Callable[..., Any], args: Sequence[Any]) -> tuple[str, str]:
+    """The goal and the task an activity's arguments name, "" for none: a parameter called goal_id or task_id, or a
+    request that holds one. A goal named anywhere comes first, as a task's access is its goal's."""
+    try:
+        names = list(inspect.signature(fn).parameters)
+    except (TypeError, ValueError):
+        names = []
+    goal_id = task_id = ""
+    for name, value in zip(names + [""] * len(args), args):
+        if isinstance(value, str):
+            goal_id = goal_id or (value if name == "goal_id" else "")
+            task_id = task_id or (value if name == "task_id" else "")
+        else:
+            goal_id = goal_id or str(getattr(value, "goal_id", "") or "")
+            task_id = task_id or str(getattr(value, "task_id", "") or "")
+    return goal_id, task_id
+
+
+def of_activity(fn: Callable[..., Any], args: Sequence[Any], workflow_task: str = "") -> str:
+    """The operator an activity acts as: the goal or the task its arguments name (`named_by`), or else the task whose
+    workflow runs it. Each activity runs in one task's workflow, so an activity whose arguments carry no id, such as
+    resume_state(task_id) before a Merge, still acts as that task's goal and never falls back to the GitHub App."""
+    goal_id, task_id = named_by(fn, args)
     if goal_id:
         return of_goal(goal_id)
-    return of_task(getattr(request, "task_id", "") or "")
+    return of_task(task_id or workflow_task)
 
 
 def set_for(goal_id: str, identity: str) -> None:

@@ -909,6 +909,18 @@ def save_pull_request_end(conn: psycopg.Connection, task_id: str, pr_url: str, o
         )
 
 
+def merged_pull_requests(conn: psycopg.Connection, held: dict[str, str]) -> set[str]:
+    """Which of these tasks, each given with the pull request it holds now, have that pull request's merge recorded
+    (save_pull_request_end)."""
+    rows = conn.execute(
+        "SELECT e.task_id FROM planner.ended_pull_request e "
+        "JOIN unnest(%s::text[], %s::text[]) AS held(task_id, pr_url) "
+        "ON held.task_id = e.task_id AND held.pr_url = e.pr_url WHERE e.outcome = 'merged'",
+        (list(held), list(held.values())),
+    ).fetchall()
+    return {row[0] for row in rows}
+
+
 def ended_pull_requests(conn: psycopg.Connection, held: dict[str, str]) -> set[str]:
     """Which of these tasks, each given with the pull request it holds now, have that pull request's end recorded.
 

@@ -13,6 +13,7 @@ MH_SERVICE_KEYS), MH_DATABASE_URL, MH_EVENTS_URL.
 """
 
 import asyncio
+import dataclasses
 import re
 from decimal import Decimal
 
@@ -20,7 +21,7 @@ from psycopg.types.json import Jsonb
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from meta_harness import db, outside
+from meta_harness import code_hosts, db, outside, said
 from meta_harness.run_service import events, goal_grants
 from meta_harness.run_service.shared import (
     AttemptRecord,
@@ -168,9 +169,65 @@ def _only_path(task: dict) -> str:
     return str(paths[0]) if kinds.of(task) == kinds.DOCUMENT_FIX and len(paths) == 1 else ""
 
 
+# The kinds a run records when it says its pull request is ready for a person to merge (run_service/workflows.py
+# _merge). How long the status waits for GitHub to say whether that pull request still needs a reviewer: the move to
+# ready runs in an activity with a short limit, and a GitHub that is slow to answer must not fail it.
+READY_TO_MERGE = ("ready_for_merge", "ready_no_goal")
+REVIEW_READ_SECONDS = 5.0
+
+
+def _opening(reason: str) -> str:
+    """The sentences of a run's ready reason before the one that says the pull request is ready to merge."""
+    kept = []
+    for sentence in said.sentences(reason or ""):
+        if "ready to merge" in sentence.lower():
+            break
+        kept.append(sentence)
+    return " ".join(kept)
+
+
+async def _as_github_stands(request: TaskStatusRequest) -> TaskStatusRequest:
+    """A ready task's status as its pull request stands on GitHub: one that a reviewer must still approve, or that a
+    reviewer asked changes of, is said so and never said to be ready to merge, unless the person who merges it may
+    merge past the rule. A GitHub that does not answer within REVIEW_READ_SECONDS leaves it unread: the status says
+    Muxxy asks again, and the Task Manager's next read of the pull request says which (supervisor/rules.py
+    _review_holds). Only the run's sentence about the merge is replaced: what comes before it, and its facts, stay."""
+    if request.status != "ready" or request.reason_kind not in READY_TO_MERGE or not request.pr_url:
+        return request
+    try:
+        # A local repo's pull request is a file, with no reviewer to wait for.
+        repo, number = code_hosts.pr_number(request.pr_url)
+    except code_hosts.CodeHostError:
+        return request
+    need = None
+    try:
+        need = await asyncio.wait_for(code_hosts.of().review_needed(repo, number), REVIEW_READ_SECONDS)
+    except (code_hosts.CodeHostError, TimeoutError) as err:
+        activity.logger.info("set_task_status: could not read whether %s needs a review: %s", request.pr_url, err)
+    if need is None or need.unread:
+        # GitHub did not answer, or has not worked out yet whether its rules block the merge for the review it wants.
+        kind, facts = failures.REVIEW_UNREAD, {**request.reason_facts, "number": number}
+    else:
+        # A person who may merge past the rule keeps Merge for a missing approval, never over a request for changes
+        # (code_hosts.ReviewNeed.required, supervisor/rules.py _review_holds).
+        if not need.required or (need.bypass and not need.changes):
+            return request
+        kind = failures.CHANGES_ASKED if need.changes else failures.REVIEW_WAIT
+        facts = {
+            **request.reason_facts,
+            "number": number,
+            **({"reviewers": list(need.reviewers)} if need.reviewers else {}),
+            **({"code_owner": True} if need.code_owner else {}),
+        }
+    reason = " ".join(part for part in (_opening(request.reason), said.kind_text(kind, facts)) if part)
+    return dataclasses.replace(request, reason=reason, reason_kind=kind, reason_facts=facts)
+
+
 @activity.defn
 async def set_task_status(request: TaskStatusRequest) -> str:
-    """Moves the task. Returns the status it has now; a repeat of the same move is a no-op."""
+    """Moves the task. Returns the status it has now; a repeat of the same move is a no-op. A ready task is said as
+    its pull request stands on GitHub (_as_github_stands)."""
+    request = await _as_github_stands(request)
     fields: dict = {"pr_url": request.pr_url} if request.pr_url else {}
     if request.reason_kind:
         fields.update(reason_kind=request.reason_kind, reason_facts=request.reason_facts or {})

@@ -40,6 +40,8 @@ from meta_harness.code_hosts.base import (
     ChecksState,
     PullRequest,
     Release,
+    REVIEW_DECISIONS,
+    ReviewNeed,
     CodeHost,
 )
 from meta_harness.code_hosts.github import GitHub, checkout_name
@@ -114,6 +116,8 @@ __all__ = [
     "ChecksState",
     "PullRequest",
     "Release",
+    "REVIEW_DECISIONS",
+    "ReviewNeed",
     "CodeHost",
     "GitHub",
     "checkout_name",

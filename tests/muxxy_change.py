@@ -87,6 +87,8 @@ class Host:
 
 
 APP = "the App"
+# GitHub's GraphQL API, which a read of a pull request's review decision calls with POST.
+GRAPHQL = "/graphql"
 # GitHub's own merge of a pull request, which `world` replaces with the fake host's.
 MERGE_PULL_REQUEST = code_hosts.GitHub.merge_pull_request
 
@@ -105,12 +107,18 @@ class Wire:
         self.states = ["clean"]
         # Why GitHub refuses a person, by their identity: the status it answers, and whether a later try may work.
         self.refuses: dict[str, tuple[int | None, bool]] = {}
+        # What GitHub says of the pull request's reviews (its reviewDecision), and whether the access asking may merge
+        # past the rule.
+        self.review: str | None = None
+        self.bypass = False
+        # What GitHub says of the merge now (mergeStateStatus): BLOCKED while a rule holds it.
+        self.merge_state = "BLOCKED"
 
     @property
     def writes(self) -> list[tuple[str, str]]:
         """Who made each call that writes, and what it was: `merge` or `bring the base in`."""
         said = {"PUT": "merge", "POST": "bring the base in"}
-        return [(who, said[method]) for who, method, _ in self.calls if method != "GET"]
+        return [(who, said[method]) for who, method, path in self.calls if method != "GET" and path != GRAPHQL]
 
     async def app(self, repo: str, permissions: dict, method: str, path: str, **sent: Any) -> Any:
         return self._answer(APP, method, path, sent)
@@ -124,6 +132,17 @@ class Wire:
     def _answer(self, who: str, method: str, path: str, sent: dict) -> Any:
         self.calls.append((who, method, path))
         host = self.host
+        if path == GRAPHQL:
+            # A read of the pull request's review decision (GitHub.review_needed): none wanted unless a test says.
+            pull = {
+                "reviewDecision": self.review,
+                "mergeStateStatus": self.merge_state,
+                "viewerCanMergeAsAdmin": self.bypass,
+                "reviewRequests": {"nodes": []},
+            }
+            return {"data": {"repository": {"pullRequest": pull}}}
+        if path.endswith("/requested_reviewers"):
+            return {"users": [{"login": "sam-gh"}] if self.review else [], "teams": []}
         if method == "GET" and "/compare/" in path:
             return {"behind_by": self.behind, "files": []}
         if method == "GET":

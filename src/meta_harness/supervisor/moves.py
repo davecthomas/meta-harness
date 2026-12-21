@@ -45,7 +45,7 @@ MOVES = {
     ),
     "cancel": "Cancel the task. Its pull request stays open on the code host.",
     # What only a person can give. Each button goes to where it is given.
-    "reconnect_github": "Open Settings at the GitHub connection, to connect GitHub again.",
+    "reconnect_github": "Open Settings at the GitHub connection, to connect GitHub.",
     "add_model_key": "Open Settings at Model keys, to add a model key.",
     "edit_issue": "Open the task's issue on the code host, to edit what it asks for.",
     "open_egress_setting": "Ask a sysadmin to allow what the agent needed in the sandbox.",
@@ -198,6 +198,16 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
         return ("open_pull_request", "merge", "cancel")
     if situation == "merge_wait_stale":
         return ("restart_checks", "merge", "start_over")
+    if situation == failures.REVIEW_BYPASS:
+        # Asked only of a person who may merge past the rule: Merge is theirs, or a review asked for on GitHub.
+        return ("merge", "open_pull_request")
+    if situation == failures.REVIEW_STALE:
+        # Only an approving review on GitHub lets it merge: its pull request is where a person asks for one. A person
+        # who may merge past the rule is asked at once, with Merge (failures.REVIEW_BYPASS), so this wait is never theirs.
+        return ("open_pull_request", "cancel")
+    if situation == failures.CHANGES_ASKED:
+        # A reviewer asked for changes on GitHub: the change is made there, or the work is done again from the issue.
+        return ("open_pull_request", "start_over", "cancel")
     if situation == "checks_missing_restarted":
         return ("restart_checks", "start_over", "cancel")
     if situation in failures.CHECK_ASKS:
