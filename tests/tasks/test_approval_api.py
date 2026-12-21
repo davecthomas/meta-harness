@@ -215,7 +215,15 @@ def test_the_sysadmins_yolo_asks_for_one_new_round_and_then_the_merge(api, world
     assert world.merge(task).state == "merged" and world.entries() == [("approved", True)]
 
 
-def test_a_yolo_whose_review_ran_out_of_fixes_waits_for_the_sysadmin_again(api, world, events):  # noqa: F811
+@pytest.mark.parametrize(
+    ("ends", "kind", "facts"),
+    [
+        ("review_unresolved", "fix_rounds_used", {"rounds": 3}),
+        ("ready", "security_refused", {"found": "It reads a key"}),
+        ("ready", "held_for_operator", {}),
+    ],
+)
+def test_a_yolo_muxxys_reviews_could_not_finish_waits_for_the_sysadmin_again(api, world, events, ends, kind, facts):  # noqa: F811
     task = _waiting(world)
     _press(api, task, "approval/yolo", ROOT_USER)
     status = f"/v1/tasks/{task}/status"
@@ -223,10 +231,10 @@ def test_a_yolo_whose_review_ran_out_of_fixes_waits_for_the_sysadmin_again(api, 
     ended = api.post(
         status,
         json={
-            "status": "review_unresolved",
-            "reason": "the fix rounds are used up",
-            "reason_kind": "fix_rounds_used",
-            "reason_facts": {"rounds": 3},
+            "status": ends,
+            "reason": "it ended",
+            "reason_kind": kind,
+            "reason_facts": facts,
         },
         headers=_as(SERVICE_KEY),
     )
