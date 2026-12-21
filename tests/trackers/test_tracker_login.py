@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from meta_harness.trackers import accounts, github, jira, own
-from meta_harness.trackers.base import ABILITIES, Account, Login, TrackerError, cannot
+from meta_harness.trackers.base import ABILITIES, Account, Login, TrackerError, TrackerSettingError, cannot
 from meta_harness.trackers.router import WithOwn
 
 SITE = "https://example.atlassian.net"
@@ -227,7 +227,9 @@ async def test_the_check_keeps_what_each_set_up_tracker_says_and_reports_what_is
     assert accounts.posts_as_person("jira")
 
 
-async def test_a_check_that_could_not_be_made_says_why_and_a_service_account_is_known_as_muxxys_own(monkeypatch):
+async def test_a_check_that_could_not_be_made_says_why_and_a_service_account_is_known_as_muxxys_own(
+    monkeypatch, caplog
+):
     monkeypatch.setattr(accounts.registry, "document", lambda: {"trackers": {"jira": {}}})
     monkeypatch.setattr(accounts, "_found", {})
 
@@ -237,6 +239,15 @@ async def test_a_check_that_could_not_be_made_says_why_and_a_service_account_is_
 
     await accounts.check(Planner(jira=Login(Account("svc-1", "Muxxy", person=False))))
     assert accounts.kept("jira")["missing"] == [] and not accounts.posts_as_person("jira")
+
+    # A setting to fix is a setup problem, and a tracker that did not answer is an outside one.
+    unset = TrackerSettingError("Jira's site is not set", fix_at="config:trackers")
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=accounts.__name__):
+        await accounts.check(Planner(jira=unset))
+        await accounts.check(Planner(jira=TrackerError("Jira did not answer")))
+    marks = [(r.problem, getattr(r, "fix_at", "")) for r in caplog.records if r.name == accounts.__name__]
+    assert marks == [("setup", "config:trackers"), ("outside", "")]
 
     # A tracker taken out of the configuration has nothing kept.
     monkeypatch.setattr(accounts.registry, "document", lambda: {"trackers": {}})

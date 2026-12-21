@@ -15,7 +15,7 @@ from dataclasses import asdict
 from typing import Any
 
 from meta_harness.trackers import registry
-from meta_harness.trackers.base import Login, TrackerError
+from meta_harness.trackers.base import Login, TrackerError, TrackerSettingError
 
 log = logging.getLogger(__name__)
 
@@ -58,7 +58,18 @@ async def check(trackers: Any) -> None:
             found: Login = await adapter.login()
         except TrackerError as err:
             _found[scheme] = {"account": None, "missing": [], "failed": str(err)}
-            log.warning("Muxxy could not check its %s sign-in: %s", spec.title, err)
+            # Each kind of failure is its own problem: a setting to fix, or a tracker that did not answer.
+            if isinstance(err, TrackerSettingError):
+                log.warning(
+                    "Muxxy can't check its %s sign-in until a setting is fixed: %s",
+                    spec.title,
+                    err,
+                    extra={"problem": "setup", "fix_at": err.fix_at or "config:trackers"},
+                )
+            else:
+                log.warning(
+                    "Muxxy could not ask %s about its sign-in: %s", spec.title, err, extra={"problem": "outside"}
+                )
             continue
         _found[scheme] = {
             "account": asdict(found.account) if found.account else None,
