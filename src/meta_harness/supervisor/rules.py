@@ -60,6 +60,8 @@ NOT_OUTSIDE = (
     "ready",
     "merge_held",
     "improve_merge_held",
+    "merge_needs_approval",
+    "change_sent_back",
     "security_refused",
     "merge_unreviewed",
     "merge_blocked",
@@ -225,8 +227,11 @@ class Facts:
     # Who the task's merge waits on when Muxxy held it (failures.Read.held): an operator, for a pull request that
     # changes a path that runs with the control plane's own authority once merged and no security review has passed
     # (failures.HELD_OPERATOR); the goal's owner, for its document's fix that changes other files too
-    # (failures.HELD_IMPROVE). Empty when nothing held it.
+    # (failures.HELD_IMPROVE); a person who may approve a change to Muxxy's own repo (failures.HELD_APPROVAL), or its
+    # owner once it was sent back (failures.HELD_SENT_BACK). Empty when nothing held it.
     held: str = ""
+    # What the last two holds name in their sentence: who may approve it and why, or who sent it back.
+    approval: dict[str, Any] | None = None
     # A security review refused the pull request after its one fix run (failures.Read.security_refused).
     security_refused: bool = False
     # Whether no model could review the task's pull request: a task is ready then too, and nothing merges
@@ -517,13 +522,26 @@ _HELD = {
         "person merges it",
         "If the change in {pr} to those files is right, press Merge on the task's page.",
     ),
+    failures.HELD_APPROVAL: (
+        "merge_needs_approval",
+        "it changes Muxxy's own repo, and a person who may approve it reads it before it merges",
+        "If the change in {pr} is right, approve it on the task's page. If not, send it back.",
+    ),
+    failures.HELD_SENT_BACK: (
+        "change_sent_back",
+        "the person who reads its change before it merges sent it back",
+        "Edit the issue as the comment on the task's page asks, then start the task over.",
+    ),
 }
+# The holds that come before anything Muxxy could do for a parked task: a person decides on the change as it is.
+_HELD_FIRST = (failures.HELD_APPROVAL, failures.HELD_SENT_BACK)
 
 
 def _merge_held(facts: Facts) -> Decision:
     """A person merges a pull request Muxxy held, with the decision of who it waits on (_HELD)."""
     kind, why, ask = _HELD[facts.held]
-    return Decision("operator", kind, why, ask=ask.format(pr=_pr(facts)), kind=kind, facts=_named(facts))
+    said = {**_named(facts), **(facts.approval or {})}
+    return Decision("operator", kind, why, ask=ask.format(pr=_pr(facts)), kind=kind, facts=said)
 
 
 def _pr(facts: Facts) -> str:
@@ -1327,6 +1345,8 @@ def _parked(facts: Facts) -> Decision:
             "its run ended with changes to merge, and it has no pull request",
             kind="parked_no_pull_request",
         )
+    if facts.held in _HELD_FIRST:
+        return _merge_held(facts)
     if facts.status == "review_unresolved" and facts.permission in PERMISSIONS:
         return _permission(facts)
     if facts.status == "review_unresolved" and facts.after_outside and facts.goal in SWEPT:
@@ -1941,6 +1961,8 @@ RULES: dict[str, Rule] = {
     "checks_still_fail_ask": Rule((failures.CHECKS_STILL_FAIL,), _OP),
     "merge_held": Rule(("merge_held",), _OP),
     "improve_merge_held": Rule(("improve_merge_held",), _OP),
+    "merge_needs_approval": Rule(("merge_needs_approval",), _OP),
+    "change_sent_back": Rule(("change_sent_back",), _OP),
     "security_refused": Rule(("security_refused",), _OP),
     "merge_unreviewed": Rule(("merge_unreviewed",), _OP),
     "ready": Rule(("ready",), _OP),

@@ -134,6 +134,9 @@ class PreparedRun:
     # The task's own text and acceptance checks, for the review loop's prompts.
     description: str = ""
     checks: list[str] = field(default_factory=list)
+    # Whether the repo may be Muxxy's own, where a Muxxy dev's change waits for a person (change_gate.py). False in a
+    # workflow from before it was sent, whose merge asks the gate all the same.
+    on_muxxy: bool = False
 
 
 @dataclass
@@ -786,7 +789,29 @@ class MergeResult:
     # With blocked: who the merge waits on, when Muxxy itself held it: "operator" (it changes a path only an operator
     # merges, activities.HELD_PATHS) or "improve" (a document's fix that changes another file, document_fix.HELD).
     # Empty when GitHub refused it, and in an answer from before it was sent (workflows.held_of reads its detail).
+    # "approval": a change to Muxxy's own repo that a person has to approve (change_gate.py).
     held: str = ""
+    # With held "approval": who may approve it (`needs`) and why it waits (`why`), for the task's status.
+    approval: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class ApprovalRequest:
+    """Whether a pull request on Muxxy's own repo waits for a person before it merges (change_gate.approval_due)."""
+
+    task_id: str
+    pr_url: str
+
+
+@dataclass
+class ApprovalDue:
+    """state: waits (a person has to approve it), approved (someone did, so it merges whatever its goal says) or
+    empty (the goal decides). needs and why: who may approve it and why it waits. detail: the task's reason."""
+
+    state: str = ""
+    needs: str = ""
+    why: str = ""
+    detail: str = ""
 
 
 @dataclass

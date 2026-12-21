@@ -4,8 +4,8 @@ Every merge to Muxxy's own repo deploys, and the deployed code can read every cr
 Muxxy dev steered merges with no second person only once they are trusted (trust.py). `standing` works that out from
 the database and the tracker each time it is asked, and `Standing.need` is the one rule on who approves:
 
-- The change's authors are its goal's owner, unless they are a sysadmin or Muxxy itself, and the authors of the issue
-  its task came from (muxxy_devs.authors).
+- The change's authors are its goal's owner, unless they are a sysadmin or Muxxy itself, the authors of the issue its
+  task came from (muxxy_devs.authors), and whoever gave one of its fix runs findings of their own in a review.
 - In a sysadmin's own goal, and for a task of no goal, a change with a Muxxy dev among its authors waits for the
   sysadmin every time. GitHub shows such a merge as the sysadmin's, so nobody else approves it.
 - In any other goal, a change waits for the sysadmin while an author is new, is no Muxxy dev or cannot be named, when
@@ -115,8 +115,10 @@ def task_of(conn: psycopg.Connection, task_id: str) -> dict[str, Any] | None:
     with conn.cursor(row_factory=dict_row) as cur:
         return cur.execute(
             "SELECT t.id, t.repo, t.pr_url, t.external_ref, t.goal_id, g.owner, g.created_by, g.audience, "
-            "l.ref IS NOT NULL AS linked, COALESCE(l.run_anyway OR l.picked, false) AS read_by_owner "
+            "l.ref IS NOT NULL AS linked, COALESCE(l.run_anyway OR l.picked, false) AS read_by_owner, "
+            "COALESCE(a.steered_by, '{}') AS steered_by "
             "FROM tasks.task t LEFT JOIN planner.goal g ON g.id = t.goal_id "
+            "LEFT JOIN tasks.approval a ON a.task_id = t.id "
             "LEFT JOIN planner.issue_link l ON l.ref = t.external_ref AND l.goal_id = t.goal_id WHERE t.id = %s",
             (task_id,),
         ).fetchone()
@@ -176,7 +178,9 @@ def judged(conn: psycopg.Connection, task: dict[str, Any], names: Iterable[str],
     muxxys = bool(task["goal_id"]) and owners.for_sysadmin(task)
     owner = "" if muxxys or not task["goal_id"] else owners.owner_of(task)
     sysadmins_own = not task["goal_id"] or owner in admins
-    written = {behind.get(name, name) for name in names} - admins
+    # Whoever gave a fix run their own findings wrote part of the change too (tasks/approvals.py steer).
+    written = {behind.get(name, name) for name in names} | set(task["steered_by"])
+    written -= admins
     if sysadmins_own or muxxys:
         # The sysadmin read an outsider's issue before it ran here. An author nobody can name may be a Muxxy dev.
         unnamed = set() if task["read_by_owner"] else {muxxy_devs.UNNAMED}

@@ -16,6 +16,7 @@ fix tasks and set any task's status. Each change appends an event.
 """
 
 from meta_harness import errors
+import asyncio
 import json
 import logging
 
@@ -33,9 +34,11 @@ from meta_harness import inbound
 from meta_harness import said, shown
 from meta_harness import access_levels, auth, budget_request, db, display, local_repos, owners, prompts
 from meta_harness import code_hosts
+from meta_harness.planner import trust
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import explain, failures, ledger, moves, pulls, standing
 from meta_harness.tasks import (
+    approval_api,
     kinds,
     leaderboard,
     performance,
@@ -86,6 +89,9 @@ STAGE_LIST = rf"^({'|'.join(shown.STAGES)})(,({'|'.join(shown.STAGES)}))*$"
 CLEARABLE = ("ready", "review_unresolved")
 # A move to one of these is logged, failed as an error and the rest as warnings, whoever set it.
 LOGGED_STATUSES = ("failed", "review_unresolved", "canceled")
+
+# The words to a running task that carry no text for its run (MessageIn.when).
+WORDLESS = ("stop", "pause", "resume", "choose")
 
 log = logging.getLogger("meta_harness.tasks")
 
@@ -396,6 +402,10 @@ APPROVAL_MOVES = frozenset(
 )
 
 
+# The moves that bring a task's change into its repo: its merge, and its workflow change's push.
+LANDS = frozenset({"merge", "resolve_and_merge", "merge_as_is", "approve_workflow_change"})
+
+
 def _for_reader(standing: dict | None, task: dict) -> dict | None:
     """The task's standing with the moves its reader may make, by their level for it (`access`): every move for one
     who may change it (`mine`), only the moves that approve (APPROVAL_MOVES) for one who may approve its changes, and
@@ -409,6 +419,22 @@ def _for_reader(standing: dict | None, task: dict) -> dict | None:
     labels = {move: label for move, label in (standing.get("labels") or {}).items() if move in kept}
     recommended = standing.get("recommended") if standing.get("recommended") in kept else None
     return {**standing, "moves": kept, "recommended": recommended, "labels": labels}
+
+
+def _approvers_only(standing: dict | None, task: dict) -> dict | None:
+    """The task's standing without its merges, for a reader who may not merge a change to Muxxy's own repo
+    (`approval`): its author keeps every other move."""
+    if standing is None or not task["approval"] or task["approval"]["merges"]:
+        return standing
+    kept = [move for move in standing.get("moves") or [] if move not in LANDS]
+    labels = {move: label for move, label in (standing.get("labels") or {}).items() if move not in LANDS}
+    recommended = standing.get("recommended")
+    return {
+        **standing,
+        "moves": kept,
+        "labels": labels,
+        "recommended": recommended if recommended not in LANDS else (kept[0] if kept else None),
+    }
 
 
 def create_app(
@@ -540,14 +566,19 @@ def create_app(
                     "the goal's label"
                 )
         renewed = None
+        added: list[trust.Added] = []
         with app.state.pool.connection() as conn:
             new = store.NewTask(**body.model_dump())
             task, created = store.create(conn, who.label, new, internal=who.service)
             # The issue has a task already. One that ended with no pull request is made over from what
             # is submitted now, for a control-plane service (the planner taking the issue in again).
             if not created and who.service:
-                renewed = store.renew(conn, task["id"], new, who.actor)
+                with conn.transaction():
+                    renewed = store.renew(conn, task["id"], new, who.actor)
+                    if renewed:
+                        added = approving.left(conn, task["id"], who.actor)
         if renewed:
+            trust.tell(events, added)
             task, previous = renewed
             emit_status(task, previous, who.actor)
             events.emit(
@@ -588,8 +619,10 @@ def create_app(
         issue is opened again. The task keeps its id and external ref. 409 for a task that is not closed."""
         within_ceiling(body.max_usd)
         check_repos(body)
-        with app.state.pool.connection() as conn:
+        with app.state.pool.connection() as conn, conn.transaction():
             task, previous = store.reopen(conn, task_id, store.NewTask(**body.model_dump()), who.actor)
+            added = approving.left(conn, task_id, who.actor)
+        trust.tell(events, added)
         emit_status(task, previous, who.actor)
         return row(task)
 
@@ -611,6 +644,8 @@ def create_app(
             standings = standing.for_tasks(
                 conn, [t["id"] for t in tasks if t["status"] != "closed"], {k: v for k, v in level.items() if v}
             )
+            # What a parked change to Muxxy's own repo waits for, and what whoever asks may do about it.
+            waits = approving.offered(conn, tasks)
             for task in tasks:
                 goal_id = str(task.get("goal_id") or "")
                 task["access"] = (
@@ -625,7 +660,9 @@ def create_app(
                 # Whether the reader may change it: whoever may change its goal, and for a task of no goal whoever reads
                 # it, an admin or a service.
                 task["mine"] = task["access"] == access_levels.CHANGE
-                task["standing"] = _for_reader(moves.served(standings.get(task["id"]), task, level[task["id"]]), task)
+                task["approval"] = waits.get(task["id"])
+                served = moves.served(standings.get(task["id"]), task, level[task["id"]])
+                task["standing"] = _approvers_only(_for_reader(served, task), task)
                 # Its run ended at its pull request, so Clear takes it off the lists (the route's own rule).
                 task["clearable"] = task["status"] in CLEARABLE
             # The one status each shows on every page (shown.py), from the fields above and its goal's status.
@@ -637,6 +674,8 @@ def create_app(
         hidden = {goal_id for goal_id, found in access.items() if not found.spend}
         owners.hide_spend(tasks, hidden, key="goal_id")
         return tasks
+
+    approving = approval_api.Approvals(app, events, visible)
 
     def row(task: dict) -> dict:
         """The task's row as it stands once a person's send is done, for the send's answer: a page shows the
@@ -719,7 +758,10 @@ def create_app(
         reason = (body or CancelIn()).reason
         with app.state.pool.connection() as conn:
             visible(store.get_to_change(conn, task_id), who)
-            task, previous = store.request_cancel(conn, task_id, reason)
+            with conn.transaction():
+                task, previous = store.request_cancel(conn, task_id, reason)
+                added = approving.left(conn, task_id, who.actor)
+        trust.tell(events, added)
         if task["status"] == "canceled":
             emit_status(task, previous, who.actor)
         else:
@@ -754,8 +796,10 @@ def create_app(
         # Only a steer reads the run events, after the block above: pause, resume and choose reach the task while
         # the event service is down, and no connection waits on it.
         steering.refuse_without_run(task, body.when, lambda: run_events(task_id))
-        with app.state.pool.connection() as conn:
+        with app.state.pool.connection() as conn, conn.transaction():
             queued = store.add_message(conn, task_id, body.text.strip(), body.when, who.actor)
+            ended = "" if body.when in WORDLESS else approving.ended_by(conn, task_id, who, "sent its run a message")
+        approving.tell_ended(task_id, ended, who.actor)
         if queued["deliver"] == "choose":
             events.emit(
                 "attempt_chosen",
@@ -774,7 +818,15 @@ def create_app(
 
     questions.routes(app, events, caller, visible)
 
-    def requeue(task_id: str, action: str, max_usd: Decimal | None, who: Caller, complexity: str | None = None) -> dict:
+    def requeue(
+        task_id: str,
+        action: str,
+        max_usd: Decimal | None,
+        who: Caller,
+        complexity: str | None = None,
+        press: approval_api.Press | None = None,
+    ) -> dict:
+        """press: a person's Merge on a change to Muxxy's own repo, held to who may make it (approval_api.py)."""
         # These are a person's moves: they start a new count of what the task spent, and a person's merge is
         # the approval of a held change. A service acting for itself, under its own name or none, has /drive,
         # which carries the spend over and leaves the security review in place.
@@ -789,7 +841,20 @@ def create_app(
             found = visible(load(conn, task_id), who)
             if action in ("retry", "restart") and _fix_left(found):
                 raise errors.NotNow(said.FIX_TASK_LEFT)
-            task, previous = store.requeue(conn, task_id, action, max_usd, who.actor, complexity)
+            added: list[trust.Added] = []
+            ended = ""
+            with conn.transaction():
+                task, previous = store.requeue(conn, task_id, action, max_usd, who.actor, complexity)
+                if press is not None:
+                    press.keep(conn)
+                elif action == "restart":
+                    added = approving.left(conn, task_id, who.actor)
+                elif action == "retry":
+                    ended = approving.ended_by(conn, task_id, who, "sent it back to its run")
+        trust.tell(events, added)
+        approving.tell_ended(task_id, ended, who.actor)
+        if press is not None:
+            press.tell(events, who.actor)
         emit_status(task, previous, who.actor)
         if action == "restart":
             restarted = {"max_usd": task["max_usd"], "retries": task["retries"], "pr_url": task.get("pr_url") or ""}
@@ -818,12 +883,18 @@ def create_app(
         return requeue(task_id, "retry", body.max_usd, who, body.complexity)
 
     @app.post("/v1/tasks/{task_id}/merge", status_code=202)
-    def merge(task_id: str, who: Caller = Depends(caller)) -> dict:
+    async def merge(task_id: str, body: approval_api.PressIn | None = None, who: Caller = Depends(caller)) -> dict:
         """Ask for a ready or review_unresolved task's pull request to be merged: through the merge queue, as an
         auto-merge would, whatever its goal's auto_merge says, then the wait for the merge commit's checks. A
         person's merge is theirs at any hour: only Muxxy's own merge of a System health fix waits for off hours
-        (supervisor/rules.py)."""
-        return requeue(task_id, "merge", None, who)
+        (supervisor/rules.py). On Muxxy's own repo it is the approval of a change that waits for one, so only someone
+        who may approve that change may press it (approval_api.py)."""
+        if who.service and owners.asking() is None:
+            return requeue(task_id, "merge", None, who)
+        press = await approving.pressing(task_id, who, approval_api.MERGE, (body or approval_api.PressIn()).head)
+        return await asyncio.to_thread(requeue, task_id, "merge", None, who, None, press)
+
+    approval_api.register(app, events, caller, approving, row, emit_status)
 
     def review_word(task_id: str, word: str, who: Caller) -> dict:
         """A person's decision on the review a task holds for them: dismiss a finding, or send the change to its fix
@@ -831,6 +902,7 @@ def create_app(
         changes may make it (store.get_to_approve)."""
         with app.state.pool.connection() as conn:
             visible(store.get_to_approve(conn, task_id), who)
+            approving.may_review(conn, task_id, who)
             return store.review_word(conn, task_id, word, who.actor)
 
     @app.post("/v1/tasks/{task_id}/reviews/{round_no}/findings/{finding}/dismiss", status_code=202)
@@ -851,9 +923,13 @@ def create_app(
         """A person's review of the task's pull request in the agent's place: they take it over, give it back, or
         send the change back to its fix run with their findings, or pass it. An approval of the change, so whoever
         may approve it may do it (store.get_to_approve)."""
-        with app.state.pool.connection() as conn:
+        with app.state.pool.connection() as conn, conn.transaction():
             visible(store.get_to_approve(conn, task_id), who)
+            if event != "operator_review_released":
+                approving.may_review(conn, task_id, who)
             task = change(conn)
+            if payload.get("findings"):
+                approving.steered(conn, task_id, who)
         events.emit(event, payload, task_id=task_id, actor=who.actor)
         return row(task)
 
@@ -942,7 +1018,8 @@ def create_app(
                 "only a person signed in to the console can approve a workflow change. Approve it on the task's page"
             )
         with app.state.pool.connection() as conn:
-            visible(store.get_to_approve(conn, task_id), who)
+            task = visible(store.get_to_approve(conn, task_id), who)
+            approving.may_push_workflow(conn, task)
             change = workflow_changes.approve(conn, task_id, body.digest, person)
             task = store.get(conn, task_id)
         approved = {"digest": body.digest, "files": change["files"]}
@@ -1089,8 +1166,10 @@ def create_app(
             status, reason = "closed", f"its pull request #{number} merged"
         else:
             status, reason = "canceled", f"cleared by {who.actor} with pull request #{number} not merged"
-        with app.state.pool.connection() as conn:
+        with app.state.pool.connection() as conn, conn.transaction():
             task, previous = store.set_status(conn, task_id, status, reason)
+            added = [] if merged else approving.left(conn, task_id, who.actor)
+        trust.tell(events, added)
         emit_status(task, previous, who.actor)
         return row(task)
 
@@ -1122,10 +1201,15 @@ def create_app(
         """The supervisor's move for a ready or review_unresolved task it can move on: back to the queue for
         its pull request's merge, or through its review loop, with what it spent carried over. 409 for a task
         in any other status, one with no pull request, or one already sent back as often as allowed."""
-        with app.state.pool.connection() as conn:
+        with app.state.pool.connection() as conn, conn.transaction():
             task, previous = store.drive(
                 conn, task_id, body.action, body.why, body.spent_usd, body.counted, body.complexity, body.after_restart
             )
+            # A start over is new work, which nobody has read. Its author asked for none of it, so nothing counts as
+            # withdrawn.
+            over = body.action == "restart"
+            ended = approving.ended_by(conn, task_id, who, "started it over") if over else ""
+        approving.tell_ended(task_id, ended, who.actor)
         emit_status(task, previous, who.actor)
         events.emit(
             "task_driven",
@@ -1153,8 +1237,15 @@ def create_app(
         fields = {k: v for k, v in body.model_dump().items() if k in settable and v is not None}
         with app.state.pool.connection() as conn:
             before = store.get(conn, task_id)
-            task, previous = store.set_status(conn, task_id, body.status, body.reason, **fields)
+            with conn.transaction():
+                task, previous = store.set_status(conn, task_id, body.status, body.reason, **fields)
+                task, waits = approving.parked(conn, task)
+                # Its pull request was closed on GitHub, or its cancel ended its run.
+                added = approving.left(conn, task_id, who.actor) if task["status"] == "canceled" else []
+        trust.tell(events, added)
         emit_status(task, previous, who.actor)
+        if waits is not None:
+            events.emit("approval_waits", waits, task_id=task_id, actor=who.actor)
         if task["waiting_on"] == "budget" and before.get("waiting_on") != "budget":
             log.info("task %s is held for budget: %s", task_id, task["status_reason"])
             events.emit("budget_hold", {"reason": task["status_reason"] or ""}, task_id=task_id, actor=who.actor)

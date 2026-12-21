@@ -75,6 +75,7 @@ BY_TASK = (
     "scheduler.repo_area_lock",
     "scheduler.task_hold",
     "supervisor.standing",
+    "tasks.approval",
     "tasks.security_review",
     "tasks.task_message",
     "tasks.workflow_change",

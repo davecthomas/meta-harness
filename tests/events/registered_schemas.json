@@ -4810,5 +4810,105 @@
       "change"
     ],
     "type": "object"
+  },
+  "approval_waits v1": {
+    "type": "object",
+    "properties": {
+      "pr_url": {
+        "type": "string"
+      },
+      "head_sha": {
+        "type": "string"
+      },
+      "needs": {
+        "type": "string"
+      },
+      "why": {
+        "type": "string"
+      },
+      "ended": {
+        "type": "string"
+      },
+      "changed": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "pr_url",
+      "head_sha",
+      "needs",
+      "why"
+    ],
+    "additionalProperties": true
+  },
+  "approval_given v1": {
+    "type": "object",
+    "properties": {
+      "pr_url": {
+        "type": "string"
+      },
+      "head_sha": {
+        "type": "string"
+      },
+      "yolo": {
+        "type": "boolean"
+      },
+      "why": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "pr_url",
+      "head_sha",
+      "yolo"
+    ],
+    "additionalProperties": true
+  },
+  "approval_review_asked v1": {
+    "type": "object",
+    "properties": {
+      "pr_url": {
+        "type": "string"
+      },
+      "head_sha": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "pr_url",
+      "head_sha"
+    ],
+    "additionalProperties": true
+  },
+  "approval_sent_back v1": {
+    "type": "object",
+    "properties": {
+      "pr_url": {
+        "type": "string"
+      },
+      "head_sha": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "pr_url",
+      "head_sha"
+    ],
+    "additionalProperties": true
+  },
+  "approval_ended v1": {
+    "type": "object",
+    "properties": {
+      "why": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "why"
+    ],
+    "additionalProperties": true
   }
 }

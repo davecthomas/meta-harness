@@ -54,7 +54,7 @@ MERGE = "merge"
 # review, which merges it as it is or sends it back to its fix run (tasks/service.py, store.get_to_approve). With a
 # task that waits on a person's review, or on a workflow change's approval, an Open the task need is one too. Whoever
 # may approve a goal's changes but not change it is asked these alone (needs.for_reader).
-APPROVALS = (MERGE, "review", "settle_review")
+APPROVALS = (MERGE, "review", "settle_review", "approve_change")
 APPROVAL_WAITS = ("workflow_change", "review", "operator_review")
 
 
@@ -69,6 +69,10 @@ def approves(need: dict, task: dict | None) -> bool:
 # reopen (failures.PULL_LEFT_CLOSED, whose lift it is): its button reopens it and sends the task back through its
 # checks (planner/restart_checks_api.py).
 REOPEN = "reopen_pull_request"
+# A change to Muxxy's own repo that waits for whoever may approve it, and one sent back to its goal's owner
+# (tasks/approval_api.py). Each opens the task's page, where the change and its presses are.
+APPROVE_CHANGE = "approve_change"
+CHANGE_SENT_BACK = "change_sent_back"
 # A watching goal's budget is per month: its owner raises it, or stops watching so no more issues join. Only a raise
 # or the month's first check lifts the hold, so a goal that stopped watching is asked only to raise it.
 WATCH_BUDGET = "raise_or_stop_watching"
@@ -112,6 +116,8 @@ STATE_ACTIONS = (
     "plan_or_run",
     "do_step",
     "choose_repo",
+    APPROVE_CHANGE,
+    CHANGE_SENT_BACK,
 )
 # What lifts each kind of hold (failures.HOLDS): the action a need about an issue it holds offers. Empty for a hold
 # no person's answer lifts, which asks nothing: one that waits on a system outside Muxxy, and one whose parts do
@@ -263,6 +269,29 @@ def lifts_itself(goal: dict, link: dict | None) -> bool:
     return bool(link) and hold in LIFTED_BY_MUXXY
 
 
+def waits_for_another(task: dict | None) -> bool:
+    """Whether the task's change to Muxxy's own repo waits for someone other than whoever is asking, who has it in
+    their own needs. Its row says what this reader may press (tasks/approval_api.py)."""
+    approval = (task or {}).get("approval") or {}
+    asked = approval.get("waits") or failures.review_passed(task or {})
+    return bool(approval.get("needs") and asked and not approval.get("sent_back") and not approval.get("merges"))
+
+
+def for_approver(action: str, task: dict | None) -> str:
+    """The action a task's need offers whoever is asking, for a change to Muxxy's own repo that only some people may
+    merge: the approval for one who may give it, and never a merge for anyone else. "" when nothing is theirs."""
+    approval = (task or {}).get("approval") or {}
+    if approval.get("sent_back"):
+        return CHANGE_SENT_BACK
+    if (task or {}).get("waiting_on") == "workflow_change":
+        return action if not approval or approval.get("merges") else ""
+    if not approval or (approval.get("merges") and not approval.get("needs")):
+        return action
+    if approval.get("waits") or action == MERGE:
+        return APPROVE_CHANGE if approval.get("merges") and approval.get("needs") else ""
+    return "open_task" if action == "settle_review" and not approval.get("merges") else action
+
+
 def actionable(
     needs: list[dict],
     goal: dict,
@@ -360,6 +389,10 @@ def actionable(
         else:
             action = "raise_budget" if goal["status"] == "budget_exhausted" else "open_issue"
         if action in ("edit_issue", "open_issue") and self_filed(link):
+            continue
+        # A change to Muxxy's own repo is asked of whoever may approve it, and of nobody else.
+        action = for_approver(action, task)
+        if not action:
             continue
         # Stop watching is offered only while the goal watches: once it stopped, raising is the one step left.
         if action == "raise_budget" and goal["status"] == "budget_exhausted" and watch.watching(goal):
@@ -1029,10 +1062,13 @@ def moving(task: dict) -> bool:
     waits on a system outside Muxxy. A task the Task Manager's current record asks a person about moves nothing,
     whatever its cause: it is in the goal's needs (waits_on_operator), so a retry it claimed and did not take is a
     person's. A wait for a change the run needs moves while the Task Manager still waits: once that wait went stale
-    (rules.GOES_STALE), a person is asked or the task is set aside. A finished or set-aside task moves nothing."""
+    (rules.GOES_STALE), a person is asked or the task is set aside. A finished or set-aside task moves nothing. A
+    change that waits for someone else's approval moves once they give it."""
     status = task.get("status")
     if status in FINISHED:
         return False
+    if waits_for_another(task):
+        return True
     if status in ("queued", *shown.LIVE) and not task.get("waiting_on"):
         # A task that waits on something (a budget, a review, a workflow change) moves only as its record says.
         return True
@@ -1355,7 +1391,10 @@ def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:
     """Whether the task is the operator's to move. The Task Manager looks at every open task and records who
     has it (`standing`): its word decides, so a failed task it is about to retry, or one of a goal that is
     not running, is not the operator's whatever its status says. Only a task it has not looked at yet is
-    judged by its status and its cause: a failed task whose cause Muxxy waits out is the Task Manager's."""
+    judged by its status and its cause: a failed task whose cause Muxxy waits out is the Task Manager's. A change that
+    waits for someone else's approval is theirs."""
+    if waits_for_another(task):
+        return False
     standing = task.get("standing")
     if standing:
         if moves.behind(standing, task):
@@ -1873,6 +1912,9 @@ ASKS = {
     check_limits.ACTION: "Raise the time limit",
     # Muxxy closed a task's pull request to restart its checks, and GitHub would not reopen it.
     REOPEN: "Reopen the pull request",
+    # A change to Muxxy's own repo that waits for this person's approval, and one its approver sent back.
+    APPROVE_CHANGE: "Approve the change",
+    CHANGE_SENT_BACK: "Read why it was sent back",
     # The operator's GitHub connection lacks a scope Muxxy asks for (github_user.SCOPE).
     "grant_github": "Give a GitHub permission",
     # Muxxy found no repo for a goal that had none (repo_pick.py): its owner chooses them.
@@ -2070,6 +2112,10 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     if action in ("raise_budget", WATCH_BUDGET):
         return _budget_said(goal, action == WATCH_BUDGET)
     pr = _pr(task)
+    if action == APPROVE_CHANGE:
+        return f"{name}: {plain_words.approval_waits((task or {}).get('approval') or {}, pr or 'its pull request')}"
+    if action == CHANGE_SENT_BACK:
+        return f"{name}: {pr or 'its pull request'} was sent back. The comment on the task's page says why."
     if action == "merge" and failures.review_passed(task or {}):
         # Its review passed, and its loop stopped on what its card says: the card's words, which ask for the merge.
         stopped, goes_on = plain_words.failure(task or {})

@@ -99,6 +99,12 @@ def is_own(repo: str) -> bool:
     return repo.strip().lower() == own_one if own_one else any_dev()
 
 
+def holds_changes() -> bool:
+    """Whether a change can wait for a person here: the deployment knows which repo is Muxxy's own, or it has a Muxxy
+    dev. A deployment with neither never reads an approval."""
+    return bool(own_repo()) or any_dev()
+
+
 def any_dev() -> bool:
     """Whether anyone is a Muxxy dev."""
     with db.session(KEEPS, autocommit=True) as conn:

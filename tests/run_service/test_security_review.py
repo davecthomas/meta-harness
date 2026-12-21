@@ -177,7 +177,7 @@ class World:
         self.level, self.heads, self.said, self.merges = "yolo", ["c1"], [], []
         self.files = [_file("deploy/a.sh"), _file("tools/run.py")]
 
-        async def level(goal_id):
+        async def level(goal_id, task_id=""):
             return bool(goal_id) and self.level in ("full", "yolo")
 
         async def files(repo, number):

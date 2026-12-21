@@ -17,7 +17,9 @@ current work: a run before its last fresh start (work_began_at) belongs to work 
 
 import asyncio
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal
+from typing import Any
 
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
@@ -28,6 +30,7 @@ from meta_harness import code_hosts
 from meta_harness.run_service.shared import Attempt, Candidate, PublishResult
 from meta_harness.run_service.task_activities import _task_api_error, _tasks
 from meta_harness.supervisor import failures
+from meta_harness.tasks import approvals
 from meta_harness.tasks.client import TaskApiError
 
 LOOP_TIERS = ("review", "fix")
@@ -107,8 +110,8 @@ def _last_route(task_id: str) -> int:
 
 def last_clean_review(task_id: str) -> tuple[str, str]:
     """The commit the task's last review passed and that verdict in words, or ("", "") when its last review
-    asked for changes, it has had none, or the event service could not be read: the pull request is then
-    reviewed, which costs a review and loses nothing."""
+    asked for changes, it has had none, an approver asked for a new round since (tasks/approvals.py), or the event
+    service could not be read: the pull request is then reviewed, which costs a review and loses nothing."""
     try:
         found = events.client().read(task_id=task_id, event_type="pull_request_reviewed", before_position=LAST, limit=1)
     except Exception as err:  # noqa: BLE001 - unread is the same as none: the loop reviews
@@ -121,7 +124,18 @@ def last_clean_review(task_id: str) -> tuple[str, str]:
     head = str(payload.get("head_sha") or "")
     if payload.get("verdict") != "clean" or not head:
         return "", ""
+    if approvals.round_asked_after(task_id, _when(last)):
+        # An approver asked for a new round of this change, so the verdict before it does not stand in for one.
+        return "", ""
     return head, f"review round {payload.get('round')} by {payload.get('reviewer')} came back clean at {head[:12]}"
+
+
+def _when(event: dict[str, Any] | None) -> datetime | None:
+    """When the event service recorded this event, or None when it does not say."""
+    try:
+        return datetime.fromisoformat(str((event or {}).get("time_utc") or ""))
+    except ValueError:
+        return None
 
 
 def _pair(label: str) -> Candidate | None:

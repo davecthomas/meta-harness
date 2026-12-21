@@ -255,6 +255,9 @@ export type NeedAction =
   | "raise_check_limit"
   // A task's pull request Muxxy closed to restart its checks, and GitHub would not reopen (planner/actions.py REOPEN).
   | "reopen_pull_request"
+  // A change to Muxxy's own repo that waits for this person's approval, and one its approver sent back
+  // (planner/actions.py APPROVE_CHANGE).
+  | "approve_change" | "change_sent_back"
   // A watching goal its month's budget stopped (planner/actions.py WATCH_BUDGET), and a goal whose open issues
   // nothing moves (STUCK), whose button shows the goal's issues.
   | "raise_or_stop_watching" | "stuck_goal"
@@ -445,6 +448,8 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
     case "settle_review":
     case "retry":
     case "reopen_pull_request":
+    case "approve_change":
+    case "change_sent_back":
     case "open_task": {
       const own = task ? <TaskNeedAction taskId={task} action={action} onDone={onDone} prUrl={need.pr_url} /> : showIssues;
       // Where the page draws the served buttons itself, the task's are all that is left, with no read of the issue.
