@@ -275,12 +275,12 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
       {offers && (
         <Group gap={6}>
           {allowed.has("open_fix") && props.issue.held_fix?.to && (
-            <Button size="compact-xs" variant="filled" color="teal" component={Link} to={props.issue.held_fix.to}>
+            <Button size="compact-xs" variant="default" component={Link} to={props.issue.held_fix.to}>
               {props.issue.held_fix.label}
             </Button>
           )}
           {allowed.has("open_fix") && props.issue.held_fix?.href && (
-            <Button size="compact-xs" variant="filled" color="teal" component="a" href={props.issue.held_fix.href} target="_blank" rel="noreferrer">
+            <Button size="compact-xs" variant="default" component="a" href={props.issue.held_fix.href} target="_blank" rel="noreferrer">
               {props.issue.held_fix.label}
             </Button>
           )}
@@ -294,7 +294,7 @@ export function HeldActions(props: { goalId: string; label: string | null; issue
           )}
           {allowed.has("goal_repos") && (
             // The Repos row of the goal's Overview opens the Change goal page at its repos step: a change there places the issue and plans the goal again.
-            <Button size="compact-xs" variant="filled" color="teal" component={Link} to={changeLink(props.goalId, 2)}>
+            <Button size="compact-xs" variant="default" component={Link} to={changeLink(props.goalId, 2)}>
               Change the goal's repos
             </Button>
           )}

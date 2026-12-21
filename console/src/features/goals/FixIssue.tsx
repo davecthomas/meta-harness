@@ -124,7 +124,7 @@ export function FixIssue(props: { goalId: string; issue: FixableIssue; onAccepte
     <div role="presentation" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       <Stack gap={4}>
         <Group gap={6}>
-          <ActionButton size="compact-xs" variant="light" color="grape" leftSection={<IconSparkles size={12} />} action={drafter} doing="Drafting…" run={draft(false)}>
+          <ActionButton size="compact-xs" variant="light" color="violet" leftSection={<IconSparkles size={12} />} action={drafter} doing="Drafting…" run={draft(false)}>
             Fix with AI
           </ActionButton>
         </Group>

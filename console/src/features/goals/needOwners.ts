@@ -58,3 +58,12 @@ export function stopsOf(need: Need): Stage[] | null {
   const stops = (need as StopsNeed).stops;
   return Array.isArray(stops) ? stops : null;
 }
+
+// The plan's own actions that a listed need already offers as a button: the plan panel leaves them out while the
+// need is listed, so the button shows once.
+const OFFERS: Record<string, string[]> = { fix_plan: ["replan"] };
+
+// Whether a listed need already offers this plan action, so no other part of the page draws it again.
+export function offeredByNeed(needs: readonly Pick<Need, "action">[], planAction: string): boolean {
+  return needs.some((need) => (OFFERS[need.action ?? ""] ?? []).includes(planAction));
+}

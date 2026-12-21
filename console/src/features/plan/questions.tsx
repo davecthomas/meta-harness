@@ -72,7 +72,7 @@ export function Questions({ questions, settleAll = "", action, answers }: { ques
       {questions.length > shown.length && <Anchor component="button" size="sm" mt={4} onClick={() => setAll(true)}>Show the other {questions.length - shown.length}</Anchor>}
       {answers && settleAll && (
         <Group justify="flex-end" mt={6}>
-          <ActionButton size="xs" color="teal" variant="light" action={action} doing="Saving…" run={(run) => answers.onSettleAll(gaps, run)}>{settleAll}</ActionButton>
+          <ActionButton size="xs" variant="default" action={action} doing="Saving…" run={(run) => answers.onSettleAll(gaps, run)}>{settleAll}</ActionButton>
         </Group>
       )}
     </Alert>
@@ -93,7 +93,7 @@ function GapButtons({ question, gap, action, answers }: { question: PlanQuestion
       <Stack gap={2} mt={4}>
         <Group gap="xs" wrap="wrap" data-testid="question-answers">
           {question.buttons.map((button, i) => {
-            const look = { size: "xs", color: i === 0 ? "teal" : undefined, variant: i === 0 ? "light" : "default" } as const;
+            const look = { size: "xs", variant: i === 0 ? "filled" : "default" } as const;
             if (button.action === "settle_gap") return <ActionButton key={button.label} action={action} doing="Saving…" run={(run) => answers.onSettle(gap, run)} {...look}>{button.label}</ActionButton>;
             if (button.action === "answer_gap") return <ActionButton key={button.label} action={action} doing="Sending…" run={(run) => answers.onSend(gap, button.answer ?? button.label, run)} {...look}>{button.label}</ActionButton>;
             if (button.action === "write_answer") return <Button key={button.label} disabled={busy} onClick={() => setChanging(true)} {...look}>{button.label}</Button>;

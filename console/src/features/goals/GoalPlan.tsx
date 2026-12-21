@@ -13,6 +13,8 @@ import { OWN, goalSource, refLabel, trackerTitle } from "../trackers/refs";
 import { SIGNED_ISSUES } from "./provenance";
 import { IssueDecisions, LeftOut, OrderOfWork, planSentence, tasksOf } from "./PlanReview";
 import { APPROVE_PLAN, FixFacts, REPLAN } from "./PlannerUpdates";
+import { offeredByNeed } from "./needOwners";
+import { useGoalNeeds } from "../overview/needsYou";
 import { may } from "./moves";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { AiTyping } from "../../components/AiWriting";
@@ -301,6 +303,8 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   const pace = watching || last?.approving ? APPROVING : last?.planning_task_id || last?.decision?.state === "waiting" ? DRAFTING : undefined;
   const read = useData(api.goalPlan(goal.id, pace));
   const shown = read.data;
+  // A Plan again the goal's needs offer is drawn there, once (needOwners.ts).
+  const needsHere = useGoalNeeds()(goal.id);
   // Where each issue stands now: the read the goal's page shares.
   const nowRead = useData(api.goalIssuesChecked(goal.id)).data?.issues;
   useEffect(() => onShown?.(shown), [shown, onShown]);
@@ -488,7 +492,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
               <Button size="xs" variant="default" leftSection={<IconPlus size={14} />} onClick={() => setEditing({ draft: { draft_id: "", repo: goal.repos[0], title: "", body: "\n\n## Acceptance checks\n\n- ", labels: [], depends_on: [] }, isNew: true })}>
                 Add a task
               </Button>
-              {!embedded && offers("replan") && <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} disabled={dirty} onClick={() => setAsking("replan")}>Plan again</Button>}
+              {!embedded && offers("replan") && !offeredByNeed(needsHere, "replan") && <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} disabled={dirty} onClick={() => setAsking("replan")}>Plan again</Button>}
               {!embedded && offers("approve_plan") && <Button size="xs" color="teal" leftSection={<IconCheck size={14} />} disabled={!canApprove} onClick={() => setAsking("approve")}>Approve the plan</Button>}
             </Group>
           )
@@ -777,6 +781,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
     onPlanAgain?.();
   };
   // Only for a person who may change the goal (moves.ts): a sysadmin reading another user's goal reads its plan.
+  const needsHere = useGoalNeeds()(goal.id);
   const replan = (may(goal, "change") && shown?.decision?.buttons.find((b) => b.action === "replan")) || null;
   useEffect(() => {
     if (!replan) return;
@@ -802,7 +807,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
         {(issues.length > 0 || drafts.length > 0) && (
           <Button size="compact-sm" variant="subtle" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? "Hide the plan" : "Show the plan"}</Button>
         )}
-        {onPlanAgain && replan && <Button size="compact-sm" variant="subtle" leftSection={<IconRefresh size={14} />} onClick={() => setAsking(true)}>{replan.label}</Button>}
+        {onPlanAgain && replan && !offeredByNeed(needsHere, "replan") && <Button size="compact-sm" variant="subtle" leftSection={<IconRefresh size={14} />} onClick={() => setAsking(true)}>{replan.label}</Button>}
         {/* The task that wrote this version: approval ends the goal's link to its planning task, and the plan keeps it. */}
         {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="sm">Open the planner task</Anchor>}
       </Group>
