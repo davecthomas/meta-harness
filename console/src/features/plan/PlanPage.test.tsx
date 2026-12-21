@@ -2,20 +2,25 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Goal, GoalPlan as Plan, PlanAsk } from "../../api";
+import type { Goal, GoalPlan as Plan, PlanAsk, PlanQuestion } from "../../api";
 import { readNow } from "../../data";
 import { theme } from "../../theme";
 import { saysOnce } from "../../saysOnce";
 import { sentences } from "../../said";
 import { holdSends, isBusy, pressRefused } from "../../pressTest";
 import { planApi } from "./api";
-import { DecisionBar, Glance, History, LaterWork, ReviewPart, OpenQuestions, WhatChanged } from "./PlanPage";
+import { AfterItShips, DecisionBar, Glance, History, LaterWork, ReviewPart, WaitsOutside, WhatChanged } from "./PlanPage";
+import { Questions, questionsOf } from "./questions";
 import { SHOWN_BEFORE_COUNTING } from "./ReviewFindings";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+
+// A gap the planner wrote, as the service serves it: `buttons` are its answers.
+const asks = (gap: string, buttons: PlanQuestion["buttons"] = [{ action: "settle_gap", label: "Fine as planned" }, { action: "write_answer", label: "Change it" }], note = ""): PlanQuestion =>
+  ({ key: `gap:${gap}`, kind: "gap", says: gap, gap, links: [], buttons, send: "Send to the planner (up to $4)", note });
 
 const shown = (ui: React.ReactNode) => render(<MantineProvider theme={theme}><MemoryRouter>{ui}</MemoryRouter></MantineProvider>);
 
@@ -115,6 +120,27 @@ test("the work a plan leaves for later is listed under its heading, and a plan t
   expect(screen.queryByTestId("plan-later-work")).toBeNull();
 });
 
+// A point for after the release asks nothing, so it is no question and has no button.
+test("the plan's notes are listed under After it ships with no buttons, and a plan with none shows nothing", () => {
+  const { unmount } = shown(<AfterItShips notes={["Check the Table view in Chrome.", "Tell support about the new column."]} />);
+  const part = screen.getByTestId("plan-notes");
+  expect(within(part).getByText("After it ships")).toBeTruthy();
+  expect(part.textContent).toContain("Check the Table view in Chrome.");
+  expect(part.textContent).toContain("Tell support about the new column.");
+  expect(within(part).queryAllByRole("button")).toHaveLength(0);
+  unmount();
+  shown(<AfterItShips notes={[]} />);
+  expect(screen.queryByTestId("plan-notes")).toBeNull();
+});
+
+test("an issue another goal has is named as a wait, with a link to it and no buttons", () => {
+  shown(<WaitsOutside waits={[{ ref: "github:o/r#12", says: 'Build the page waits for #12, which is in the goal "Reports".', links: [{ ref: "github:o/r#12", name: "#12" }] }]} />);
+  const part = screen.getByTestId("plan-waits");
+  expect(part.textContent).toContain('which is in the goal "Reports".');
+  expect(within(part).getByRole("link").getAttribute("href")).toBe("https://github.com/o/r/issues/12");
+  expect(within(part).queryAllByRole("button")).toHaveLength(0);
+});
+
 test("what changed leads with why, then counts each kind, and lists a kind's tasks only when its count is opened", () => {
   shown(<WhatChanged plan={PLAN} undoes />);
 
@@ -151,7 +177,7 @@ test("a plan that changed nothing shows no such part", () => {
 
 test("open questions show a few and count the rest", () => {
   const gaps = Array.from({ length: 8 }, (_, i) => `Question ${i + 1}?`);
-  shown(<OpenQuestions gaps={gaps} />);
+  shown(<Questions questions={gaps.map((gap) => asks(gap))} />);
   const part = screen.getByTestId("plan-questions");
   expect(part.textContent).toContain("Read these before you decide");
   expect(within(part).queryByText(`Question ${SHOWN_BEFORE_COUNTING + 1}?`)).toBeNull();
@@ -267,7 +293,7 @@ test("the review's line is the planner's, with what its fixes changed after it o
 });
 
 test("what to weigh before approving is in the decision's own box, over its buttons", () => {
-  shown(<DecisionBar decision={READY} onAct={() => undefined} gaps={["No task covers the export."]} />);
+  shown(<DecisionBar decision={READY} onAct={() => undefined} questions={[asks("No task covers the export.")]} />);
   const bar = screen.getByTestId("plan-decision");
   const weigh = within(bar).getByTestId("plan-questions");
   const approve = within(bar).getAllByRole("button")[0];
@@ -280,7 +306,7 @@ test("what to weigh before approving is in the decision's own box, over its butt
 });
 
 test("a plan still being worked on shows nothing to weigh: there is nothing to press yet", () => {
-  shown(<DecisionBar decision={{ state: "improving", says: "A second model is checking the plan for problems.", buttons: [] }} onAct={() => undefined} gaps={["No task covers the export."]} />);
+  shown(<DecisionBar decision={{ state: "improving", says: "A second model is checking the plan for problems.", buttons: [] }} onAct={() => undefined} questions={[asks("No task covers the export.")]} />);
   expect(screen.queryByTestId("plan-questions")).toBeNull();
 });
 
@@ -450,6 +476,63 @@ test("the first answer settles the question as planned, with no planning run", a
   fireEvent.click(screen.getByRole("button", { name: "$1 a day, as planned" }));
   await waitFor(() => expect(screen.queryByTestId("plan-questions")).toBeNull());
   expect(posts).toEqual([{ url: "/v1/goals/g-1/plan/gaps/dismiss", body: { version: 3, gap: cap } }]);
+});
+
+// The service decides each question's buttons (planner/plan_questions.py) and the page draws what it is served.
+const WAIT: PlanQuestion = {
+  key: "wait:github:o/r#12",
+  kind: "wait",
+  says: "Build the page and #7 wait for #12, which is open and in no goal.",
+  ref: "github:o/r#12",
+  links: [{ ref: "github:o/r#7", name: "#7" }, { ref: "github:o/r#12", name: "#12" }],
+  buttons: [{ action: "add_waited", label: "Add #12 to this goal" }, { action: "start_without", label: "Start without it" }],
+};
+
+async function openAsked(questions: PlanQuestion[], settleAll = "", more: Partial<Goal> = {}) {
+  const posts = serve([], {}, { ...READY, questions, settle_all: settleAll });
+  const { PlanBody } = await import("./PlanPage");
+  const goal = { id: "g-1", status: "planning", tracker: "none", moves: ["cancel", "change", "follow_up"], ...more } as unknown as Goal;
+  shown(<PlanBody goal={goal} onApproved={() => undefined} onChanged={() => undefined} />);
+  await screen.findByTestId("plan-questions");
+  return posts;
+}
+
+test.each([
+  ["Add #12 to this goal", "/v1/goals/g-1/plan/waits/add"],
+  ["Start without it", "/v1/goals/g-1/plan/waits/without"],
+])("a question about an issue in no goal links the issues it names, and %s settles it with no planning run", async (label, url) => {
+  const posts = await openAsked([WAIT]);
+  const part = screen.getByTestId("plan-questions");
+  expect(within(part).getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+    [expect.stringContaining("7"), "https://github.com/o/r/issues/7"],
+    [expect.stringContaining("12"), "https://github.com/o/r/issues/12"],
+  ]);
+  expect(within(part).getAllByRole("button").map((b) => b.textContent)).toEqual(["Add #12 to this goal", "Start without it"]);
+  fireEvent.click(within(part).getByRole("button", { name: label }));
+  await waitFor(() => expect(posts).toEqual([{ url, body: { ref: "github:o/r#12" } }]));
+});
+
+test("a plan that cannot be approved is drawn with no way to say it is fine as planned", async () => {
+  const gap = "Scoring is capped at $1 a day.";
+  await openAsked([asks(gap, [{ action: "answer_gap", label: "$5 a day", answer: "$5 a day" }, { action: "write_answer", label: "Something else" }], "If you pick an answer, the planner writes the plan again (up to $4).")]);
+  const part = screen.getByTestId("plan-questions");
+  expect(within(part).getAllByRole("button").map((b) => b.textContent)).toEqual(["$5 a day", "Something else"]);
+  expect(within(part).getByText("If you pick an answer, the planner writes the plan again (up to $4).")).toBeTruthy();
+});
+
+test("a reader who may not change the goal sees the question about an issue with no button", async () => {
+  await openAsked([WAIT], "", { mine: false, moves: [] } as Partial<Goal>);
+  expect(screen.getByTestId("plan-questions").textContent).toContain("which is open and in no goal.");
+  expect(within(screen.getByTestId("plan-questions")).queryAllByRole("button")).toHaveLength(0);
+});
+
+// During a deploy the console may read a plan from a planner older than the served questions.
+test("a planner that serves no questions has its plan's gaps drawn, and one that serves none asks nothing", () => {
+  const plan = (decision: Partial<PlanAsk>) => ({ planning_usd: "4.00", decision: { ...READY, ...decision }, plan: { gaps: QUESTIONS, gap_choices: {} } }) as unknown as Plan;
+  const old = questionsOf(plan({}));
+  expect(old.questions.map((q) => [q.gap, q.buttons.map((b) => b.label)])).toEqual(QUESTIONS.map((gap) => [gap, ["Fine as planned", "Change it"]]));
+  expect(old.settleAll).toBe("All fine as planned");
+  expect(questionsOf(plan({ questions: [], settle_all: "" }))).toEqual({ questions: [], settleAll: "" });
 });
 
 // At YOLO Muxxy reviews, fixes and approves the plan itself: the page offered "Approve now" beside a review

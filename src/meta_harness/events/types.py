@@ -1849,6 +1849,24 @@ REGISTRY: list[EventType] = [
             ["goal_id", "version", "gap"],
         ),
     ),
+    # What a plan waits on outside it changed, with no new version (planner/plan_waits.py). asks: the issues its owner
+    # is asked about now. settled: those it no longer waits on, or no longer asks about, by what Muxxy found. added: one
+    # the actor added to the goal. without: one the actor starts the tasks without.
+    EventType(
+        "plan_waits_changed",
+        1,
+        _object(
+            {
+                "goal_id": {"type": "string"},
+                "version": {"type": "integer"},
+                "asks": {"type": "array", "items": {"type": "string"}},
+                "settled": {"type": "array", "items": {"type": "string"}},
+                "added": {"type": "string"},
+                "without": {"type": "string"},
+            },
+            ["goal_id", "version", "asks"],
+        ),
+    ),
     # An operator connected their own GitHub account to the console, or disconnected it (planner/github_api.py).
     # The actor is the operator. Never the token.
     EventType(
@@ -2256,6 +2274,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "plan_step_taken": ("plan",),
     "plan_summarized": (),
     "plan_updated": ("plan", "needs"),
+    "plan_waits_changed": ("plan", "goal", "needs"),
     "provenance_added": (),
     "public_page_changed": ("config",),
     "pull_request_checks": ("task",),

@@ -15,7 +15,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from meta_harness.planner import plan_pass, plans
+from meta_harness.planner import plan_pass, plan_waits, plans
 
 # Who makes a plan version that is the planner's own work.
 PLANNER = "planner"
@@ -112,7 +112,8 @@ def glance(goal: dict, plan: dict, by_size: dict[str, str], parallel: int | None
         "can_start": (min(waiting_for_nothing, parallel) if parallel else waiting_for_nothing)
         if plan_pass.planning(goal)
         else None,
-        "open_questions": len(plan.get("gaps") or []),
+        # Its gaps, and the issues in no goal that its tasks wait on (plan_waits.py).
+        "open_questions": len(plan.get("gaps") or []) + len(plan_waits.asked(goal, plan)),
         "unsized": unsized,
     }
 

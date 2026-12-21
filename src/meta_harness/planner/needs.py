@@ -47,6 +47,7 @@ from meta_harness.planner import (
     goal_moves,
     informs,
     plan_pass,
+    plan_questions,
     planning,
     plans,
     start_after,
@@ -208,8 +209,9 @@ def asks_of(goal: dict) -> bool:
     )
 
 
-# The needs that ask about a goal's plan: its approval, its fix, the planner's fix to it, and its question.
-PLAN_ACTIONS = ("approve_plan", "fix_plan", "accept_fix", "answer_plan")
+# The needs that ask about a goal's plan: its approval, its fix, the planner's fix to it, its question, and an issue
+# its tasks wait on.
+PLAN_ACTIONS = ("approve_plan", "fix_plan", "accept_fix", "answer_plan", "settle_wait")
 
 
 def plan_need(found: list[dict]) -> dict | None:
@@ -506,6 +508,9 @@ def key_of(need: dict) -> str:
     its fields."""
     if need["action"] == "grant_github":
         return f"grant_github:{need['signature']}"
+    if need["action"] == plan_questions.NEED:
+        # The issue is outside the goal, so two goals' plans may each ask about it.
+        return f"{need['action']}:{need['goal_id']}:{need['ref']}"
     about = (
         need.get("task_id")
         or need.get("ref")

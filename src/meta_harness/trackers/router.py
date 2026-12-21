@@ -37,15 +37,16 @@ class WithOwn:
     # The own tracker's issues are told how their tasks go, whatever the goal's tracker asks for itself.
     writes_progress = True
 
-    def __init__(self, primary: Tracker, own: Tracker) -> None:
-        self.primary, self.own = primary, own
+    def __init__(self, primary: Tracker, own: Tracker, whose: Callable[[str], Tracker] | None = None) -> None:
+        """whose: the tracker of any issue by its ref, for one in neither tracker, which a task may still wait on."""
+        self.primary, self.own, self.whose = primary, own, whose
         self.scheme = primary.scheme
 
     def _of(self, ref: str) -> Tracker:
         return self.own if scheme_of(ref) == self.own.scheme else self.primary
 
     def bound(self, source: Source) -> "WithOwn":
-        return WithOwn(self.primary.bound(source), self.own.bound(source))
+        return WithOwn(self.primary.bound(source), self.own.bound(source), self.whose)
 
     async def list_open(self, repo: str, label: str | None) -> list[Issue]:
         found = await self.primary.list_open(repo, label)
@@ -59,7 +60,9 @@ class WithOwn:
         return await self.primary.list_assigned(repo)
 
     async def read(self, ref: str) -> Issue:
-        return await self._of(ref).read(ref)
+        # Reading alone reaches a third tracker: a task waits for an issue there until it is closed (sweep._is_open).
+        elsewhere = self.whose is not None and scheme_of(ref) not in (self.scheme, self.own.scheme)
+        return await (self.whose(ref) if self.whose and elsewhere else self._of(ref)).read(ref)
 
     async def ensure_label(self, repo: str, label: str) -> None:
         await self.primary.ensure_label(repo, label)
@@ -198,7 +201,7 @@ class Trackers:
         if own is None or adapter.scheme == OWN:
             return adapter.bound(source)
         # A tracked goal may still hold tasks its plan kept in the meta-harness.
-        return WithOwn(adapter.bound(source), own.bound(source))
+        return WithOwn(adapter.bound(source), own.bound(source), self.for_ref)
 
     def for_repo(self, repo: str) -> Tracker:
         """With no goal to say, a repo's issues are read from the default tracker, bound to the repo and to what a

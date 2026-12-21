@@ -62,7 +62,7 @@ export interface PlannerUpdatesRead {
 }
 
 // The actions that are about the plan itself.
-const PLAN_ACTIONS: string[] = ["approve_plan", "fix_plan", "answer_plan", "accept_fix"];
+const PLAN_ACTIONS: string[] = ["approve_plan", "fix_plan", "answer_plan", "accept_fix", "settle_wait"];
 
 // The most reasons a fix shows before it counts the rest: a person deciding reads a few, never a page.
 export const FIX_REASONS_SHOWN = 5;

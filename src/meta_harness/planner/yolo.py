@@ -163,7 +163,7 @@ def for_page(goal: dict, plan: dict | None, decision: dict, has_sound: bool = Fa
     mine = goal.get("autonomy") == YOLO and plan_pass.planning(goal) and plan is not None and allowed()
     if mine and not shown.get("buttons") and shown.get("state") != "asks":
         kept = {key: value for key, value in shown.items() if key != "link"}
-        return {**kept, "quiet": True, "review_button": None, "review_again": None}
+        return {**kept, "quiet": True, "review_button": None, "review_again": None, "questions": []}
     return shown
 
 
@@ -224,6 +224,16 @@ def tries(goal_id: str, action: str) -> int:
     with db.session(autocommit=True) as conn:
         row = conn.execute(
             "SELECT count(*) FROM planner.yolo_step WHERE goal_id = %s AND action = %s", (goal_id, action)
+        ).fetchone()
+    return int(row[0]) if row else 0
+
+
+def taken_as(goal_id: str, start: str, version: int) -> int:
+    """How many steps whose action starts with `start` were taken on this version of the plan."""
+    with db.session(autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT count(*) FROM planner.yolo_step WHERE goal_id = %s AND plan_version = %s AND starts_with(action, %s)",
+            (goal_id, version, start),
         ).fetchone()
     return int(row[0]) if row else 0
 

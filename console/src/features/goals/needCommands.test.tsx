@@ -26,6 +26,15 @@ const ISSUE = "github:o/r#7";
 const about = (action: NeedAction, more: Partial<Asked> = {}): Asked => ({ key: `${action}:g-1`, what: "It waits for you.", ref: "", action, goal_id: "g-1", ...more });
 const ofTask = (action: NeedAction) => about(action, { task_id: "t-1" });
 
+// The question a plan asks about an issue in no goal, with the buttons the service gave it.
+const waited = (labels: { add?: string }): Partial<Asked> => ({
+  ref: ISSUE,
+  question: {
+    key: `wait:${ISSUE}`, kind: "wait", says: "Build the page waits for #7, which is open and in no goal.", ref: ISSUE,
+    buttons: [...(labels.add ? [{ action: "add_waited" as const, label: labels.add }] : []), { action: "start_without" as const, label: "Start without it" }],
+  },
+});
+
 // Every action, with the needs to try it on. byHand: the button opens a form or leaves for another site, so
 // its command opens the goal at the need, where the button is, and only the label is the same.
 const CASES: Record<NeedAction, { needs: Asked[]; byHand?: true }> = {
@@ -39,6 +48,7 @@ const CASES: Record<NeedAction, { needs: Asked[]; byHand?: true }> = {
   resume: { needs: [about("resume")] },
   awaited_stopped: { needs: [about("awaited_stopped", { awaited_id: "g-9" }), about("awaited_stopped")] },
   answer_plan: { needs: [about("answer_plan")] },
+  settle_wait: { needs: [about("settle_wait", waited({ add: "Add #7 to this goal" })), about("settle_wait", waited({})), about("settle_wait")] },
   accept_fix: { needs: [about("accept_fix", { changes: ["Adds a task for the tests."] })] },
   merge: { needs: [ofTask("merge"), about("merge")] },
   review: { needs: [ofTask("review")] },
@@ -115,7 +125,8 @@ test.each(all)("the command for $name is NeedButton's first button", async ({ ne
   const drawn = draw(need);
   // The task's row and the issue's served buttons are read first: the buttons are as they stay.
   if (need.task_id) await waitFor(() => expect(drawn.read).toContain("/v1/tasks/t-1"));
-  if (need.ref) await waitFor(() => expect(drawn.read).toContain("/v1/goals/g-1/issues"));
+  // A plan's question is about an issue outside the goal, and its buttons came with it.
+  if (need.ref && !need.question) await waitFor(() => expect(drawn.read).toContain("/v1/goals/g-1/issues"));
   await waitFor(() => expect(drawn.first()?.textContent).toBe(label));
   const button = drawn.first()!;
   if (byHand) return expect("page" in command.runs && command.runs.page(given)).toBe(`/goals/g-1?need=${need.action}&key=${encodeURIComponent(need.key ?? "")}`);

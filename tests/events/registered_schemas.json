@@ -4700,5 +4700,40 @@
       "key"
     ],
     "additionalProperties": true
+  },
+  "plan_waits_changed v1": {
+    "type": "object",
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      },
+      "version": {
+        "type": "integer"
+      },
+      "asks": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "settled": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "added": {
+        "type": "string"
+      },
+      "without": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "goal_id",
+      "version",
+      "asks"
+    ],
+    "additionalProperties": true
   }
 }

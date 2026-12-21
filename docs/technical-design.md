@@ -1876,7 +1876,7 @@ it in (`sweep._take_in_one`), and a planning run plans it there (`issues_found`)
 A planning run is a `task_type: plan` task. It reads the goal, its specification and issues, and a checkout of every repo
 of the goal: the first at `/workspace`, the others read-only at `/repos/<owner>/<name>`. A plan review run reads the same. It changes no file and opens no pull request. Its prompt treats specifications and issues as data. Each
 result or edit is a new plan version. A plan has drafts of new issues, decisions to keep, leave out or split existing
-ones, and gaps it doesn't cover.
+ones, gaps it doesn't cover, and notes for after the release.
 
 `plans.validate` checks the plan, and `planner/draft_sizes.py` sizes its drafts, six at a time, with their starts
 spaced by the sizing pace. Until the plan is saved, `planning.step` holds the step under way (reading the run's drafts,
@@ -2121,7 +2121,7 @@ thing, read from its records by `plan_pass.waits_on`:
 | A running review | Reads it when it has ended, and sends the planner back for what blocks |
 | An approval that is creating its tasks | Nothing |
 | A watching goal's intake whose run is starting (`intake.starting`) | Nothing |
-| Its owner's decision | A YOLO goal's recommended step, and nothing else |
+| Its owner's decision | Looks at the issues its tasks wait on, when one may have changed, and takes a YOLO goal's recommended step |
 
 A goal that has a plan is planned again only by Plan again, a fix its owner accepts, or a bounded step of the
 planner's. The turn starts nothing for a plan that waits on its owner's decision, and every step runs each turn, so a
@@ -2132,12 +2132,64 @@ A System health goal whose newest plan leaves out every issue and adds no task i
 plan, the turn cancels it (`plan_pass.empty_health_plan`), so its need to Plan again ends. A person's goal with that plan
 keeps the need.
 
-**Open questions.** The plan's gaps show in its decision box, above the buttons (`PlanPage.tsx`, `OpenQuestions`).
-Fine as planned takes a gap out of the newest version's gaps and records who did it, and when, in `dismissed_gaps`
-(`POST /v1/goals/{id}/plan/gaps/dismiss`, `plans.dismiss_gap`). A fix the planner suggested only for dismissed gaps
-is dismissed with them (`suggestions.dismiss_gap`). Change it opens a field, and Send to the planner plans again with
-the note "About <gap>: <answer>", up to one planning run's limit. When the planner offered answers (`gap_choices`),
-each is a button: the first settles the question as planned, and any other plans again with that answer.
+**Open questions.** The planner service decides what a plan asks, and with which buttons
+(`plan_questions.served`, inside `actions.plan_decision`). The plan serves them as `decision.questions`, and the Plan
+page draws them in the decision box, above its buttons (`features/plan/questions.tsx`). A plan asks about two things:
+
+- **Its gaps**, which the planner wrote. Fine as planned takes a gap out of the newest version's gaps and records who
+  did it, and when, in `dismissed_gaps` (`POST /v1/goals/{id}/plan/gaps/dismiss`, `plans.dismiss_gap`). A fix the
+  planner suggested only for dismissed gaps is dismissed with them (`suggestions.dismiss_gap`). Change it opens a field,
+  and Send to the planner plans again with the note "About <gap>: <answer>", up to one planning run's limit. When the
+  planner offered answers (`gap_choices`), each is a button: the first settles the question as planned, and any other
+  plans again with that answer.
+- **An issue in no goal that its tasks wait on**, which Muxxy worked out. See "What a plan waits on" below.
+
+An answer always moves the plan on. Fine as planned, an "as planned" answer and All fine as planned show only while the
+plan can be approved as it stands. On any other plan the first button is one that changes it.
+
+**After it ships.** A point for after the release, such as a page to check once it is live, is a note. The planning run
+passes notes apart from its gaps (`plan_summary`'s `notes`, `planner.plan.notes`). The Plan page lists them under After
+it ships with no buttons, and they count in no list of questions or needs. A later version keeps them unless its run
+passes new ones.
+
+**What a plan waits on.** A task may wait on an issue outside its plan: the plan names it in `depends_on`, or a kept
+issue's own `Depends on:` line does (`plans.outside_waits`). `plan_waits.where` is the one place that says where such an
+issue stands. It asks the planner's records first, then the issue's tracker, whichever tracker the goal uses
+(`WithOwn.read`):
+
+| The issue | What Muxxy does |
+|---|---|
+| Done | Drops the wait |
+| In this goal, or has its label | Waits for it and asks nothing |
+| In another open goal | Waits for it. The Plan page names the goal, or says "another person's goal" to a person who may not read it |
+| Could not be read | Keeps the wait, asks nothing, logs a warning once and reads it again |
+| Open and in no goal, at YOLO | Adds it to the goal as its own step (`Waits.add_itself`) |
+| Open and in no goal, at the other levels | Asks, with two buttons: Add it to this goal, and Start without it |
+
+Muxxy looks when a plan is saved, by a run or a person, and on the planner's pass while the plan waits for its owner
+(`Waits.look`). So a question answers itself after a person closes the issue or labels it. A pass reads a tracker only
+when an open question is over two minutes old (`LOOK_AGAIN`) or the planner's records of an issue changed. No page read
+looks. What a look finds stays on the version (`planner.plan.waits`), with a `plan_waits_changed` event. It makes no new
+version, so no planning run starts and the plan needs no second review.
+
+- **Add it to this goal** (`POST /v1/goals/{id}/plan/waits/add`) puts the goal's label on the issue in its tracker, and
+  the goal holds the issue on the same request. The plan then keeps it as a task the others wait for. A goal with no
+  label picks the issue. An outside author's issue still waits for a person to read it.
+- **Start without it** (`.../plan/waits/without`) takes the wait out of the plan and records the choice in
+  `planner.plan.starts_without`. Approving the plan copies it to each issue the plan runs
+  (`planner.issue_link.starts_without`), and the sweep leaves those issues out of what a task waits on
+  (`store.waits_of`), whatever the issue's text says. A person's edit that names the wait again takes the choice back.
+- An epic, an issue the goal can never hold and an issue the plan leaves out offer Start without it alone.
+- At YOLO, Muxxy never adds an issue a person removed from the goal, one it failed to add, or more than ten for one
+  version (`MOST_ADDED`). It asks about those, and approves the plan once its owner has answered. The goal's budget
+  still limits what the added issues spend.
+
+Needs you and the goal's banner offer the same question and buttons, one issue at a time (`settle_wait`,
+`plan_questions.wait_need`).
+
+A run that revises a plan sees its tasks by draft_id, so it may name one an earlier version made. That wait becomes the
+issue, or each part, the task turned into (`planning.named_before`, `plans.with_full_refs`), before the plan is checked.
+A name no version made still stops the approval.
 
 **Splitting.** `planner/split_rule.py` holds one rule for the planner, the sizer and a Split draft. Work is too
 large for one task only when one run can't finish it or one review can't check it. The same edit across many files
@@ -2262,6 +2314,7 @@ or again if another approval was running. Any other refusal leaves the plan for 
   goal's intake does not wait for a plan's own problems (`plans.problems`): it saves the sound part as a new version
   and approves it, and holds the issues the problems are about (`planner/plan_holds.py`). With no sound part, it
   holds every issue of the plan and ends the intake ("The intake").
+- YOLO adds an issue in no goal that a task waits on before it approves the plan (What a plan waits on, above).
 - When YOLO will take the step, the Plan page draws no decision box, and the needs list drops the plan's needs.
   One check decides both, with the step's own rules (`yolo.next_step`, `yolo.for_page`). The buttons come back at
   once when Muxxy's press is refused (`planner.yolo_step.failed`), and after 2 minutes when the step hasn't happened.
@@ -5943,6 +5996,8 @@ name used more than once in the code has its module beside it.
 | `TooLow` | none (dataclass) | A repo's time limits that are too low: each check once, the tasks that wait on them, the goal its need is under and the open issue that raises each. |
 | `Tool` | none (dataclass) | Names one thing Muxxy can find out in a conversation: its schema and what answers a call. |
 | `Who` | none (dataclass) | Identifies an issue's assignee and where the name came from. |
+| `Known` (`planner/plan_waits.py`) | none (dataclass) | What the planner's records say of one issue a plan waits on, before Muxxy reads its tracker. |
+| `Waits` (`planner/plan_waits.py`) | none (dataclass) | Works out where each issue a plan waits on stands, adds one to the goal, and starts the plan's tasks without one. |
 | `Written` (`planner/issue_builder.py`) | none (dataclass) | Returns each issue filed, one or a split's parts in order, and what each one's move and assignment came to. |
 | `Written` (`planner/overview.py`) | none (dataclass) | Returns an Overview report and its cost. |
 | `Written` (`planner/updates.py`) | none (dataclass) | Returns a goal update and its cost. |

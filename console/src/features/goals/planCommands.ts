@@ -53,5 +53,8 @@ export const PLAN = {
     confirm: "Accept",
   })),
   dismiss_fix: asMove("change", sending("goals.dismiss_fix", { label: "Dismiss the planner's fix", short: "Dismiss" }, "Leaves the planner's fix behind, so the plan stands as it is.", ["goal"], sends("dismissFix", (given) => [goal(given)]))),
+  // The issue is one of no goal that the plan's tasks wait on. Neither starts a planning run.
+  add_waited: asMove("change", sending("goals.add_waited", { label: "Add the issue the plan waits for", short: "Add it to this goal" }, "Adds an issue the plan's tasks wait for to the goal, so the goal does it first.", ["goal", "issue"], sends("addWaited", (given) => [goal(given), taken(given, "issue")]))),
+  start_without: asMove("change", sending("goals.start_without", { label: "Start without the issue the plan waits for", short: "Start without it" }, "Starts the plan's tasks without an issue they wait for.", ["goal", "issue"], sends("startWithout", (given) => [goal(given), taken(given, "issue")]))),
   undo_fix: asMove("change", sending("goals.undo_fix", { label: "Undo the planner's fix", short: "Undo the fix" }, "Puts back the plan the planner's fix replaced.", ["goal"], sends("undoFix", (given) => [goal(given)]))),
 };
