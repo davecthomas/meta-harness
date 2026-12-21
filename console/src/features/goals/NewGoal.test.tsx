@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, RouterProvider, Routes, createMemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
@@ -7,6 +8,13 @@ import { changed } from "../../data";
 import { holdSends, isBusy } from "../../pressTest";
 import { CHECK_FIRST } from "../../action";
 import { theme } from "../../theme";
+import { AccessProvider, useServedAccess } from "../../access";
+
+// The access the console reads from GET /v1/me, as App provides every page (access.ts).
+function FromMe({ children }: { children: ReactNode }) {
+  return <AccessProvider value={useServedAccess()}>{children}</AccessProvider>;
+}
+
 
 // The New goal page, one decision at a time (docs/technical-design.md).
 
@@ -60,7 +68,7 @@ function show() {
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={["/goals/new"]}>
         <Routes>
-          <Route path="/goals/new" element={<NewGoal />} />
+          <Route path="/goals/new" element={<FromMe><NewGoal /></FromMe>} />
           <Route path="/goals/:goalId" element={<p>Goal page</p>} />
         </Routes>
       </MemoryRouter>
@@ -1234,7 +1242,7 @@ test("a follow-on goal opens at Describe with the earlier goal's repos and setti
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={["/goals/new?step=3&from=describe&follow=g-0"]}>
         <Routes>
-          <Route path="/goals/new" element={<NewGoal />} />
+          <Route path="/goals/new" element={<FromMe><NewGoal /></FromMe>} />
           <Route path="/goals/:goalId" element={<p>Goal page</p>} />
         </Routes>
       </MemoryRouter>
@@ -1453,7 +1461,7 @@ function showAt(entry: string) {
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={[entry]}>
         <Routes>
-          <Route path="/goals/new" element={<NewGoal />} />
+          <Route path="/goals/new" element={<FromMe><NewGoal /></FromMe>} />
           <Route path="/goals/:goalId" element={<p>Goal page</p>} />
         </Routes>
       </MemoryRouter>

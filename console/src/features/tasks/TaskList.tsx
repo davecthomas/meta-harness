@@ -14,6 +14,7 @@ import { formatRunning } from "../goals/RunningTimer";
 import { statusOf } from "./shownStatus";
 import { waitReason } from "./WaitingToStart";
 import { WaitLine, drawsWaitLine } from "./WaitLine";
+import { Holds, rowLevel } from "../../access";
 
 // One row of a list of tasks: a task, or an issue that has no task yet.
 export type TaskRow = {
@@ -49,6 +50,10 @@ export function runningTime(t: { run_seconds?: number; running_since?: string | 
 }
 
 const isRunning = (t?: Task | null) => !!t?.running_since;
+
+// A slot's controls read the reader's level for the row's task (access.ts Holds), so a task they may only read is
+// drawn none. A row with no task keeps the page's level, such as its goal's.
+const held = (r: TaskRow, node: ReactNode): ReactNode => (r.task && node ? <Holds level={rowLevel(r.task)}>{node}</Holds> : node);
 
 // Every list of tasks in the console, drawn once: a column added here shows on every page. A page picks the
 // optional columns and fills the two slots: select, a leading cell (clearing), and actions, a trailing one.
@@ -159,7 +164,7 @@ export function TaskList(props: {
                   boxShadow: isRunning(r.task) ? "inset 3px 0 0 var(--mantine-color-teal-6)" : undefined,
                 }}
               >
-                {props.select && <Table.Td w={36}>{props.select(r)}</Table.Td>}
+                {props.select && <Table.Td w={36}>{held(r, props.select(r))}</Table.Td>}
                 <NameCell>{c.name}</NameCell>
                 {cols.issueState && <Table.Td>{c.issueState}</Table.Td>}
                 <Table.Td maw={320}>{c.status}</Table.Td>
@@ -169,7 +174,7 @@ export function TaskList(props: {
                 <Table.Td>{c.ran}</Table.Td>
                 {cols.waitsOn && <Table.Td data-testid="waits-on">{c.waitsOn}</Table.Td>}
                 {cols.updated && <Table.Td>{c.updated}</Table.Td>}
-                {props.actions && <Table.Td>{props.actions(r)}</Table.Td>}
+                {props.actions && <Table.Td>{held(r, props.actions(r))}</Table.Td>}
               </Table.Tr>
             );
           })}
@@ -177,7 +182,7 @@ export function TaskList(props: {
       }
       cards={props.rows.map((r, i) => {
         const c = cells(r);
-        const actions = [props.select?.(r), props.actions?.(r)].filter(Boolean);
+        const actions = [props.select?.(r), props.actions?.(r)].filter(Boolean).map((node) => held(r, node));
         return {
           key: r.key,
           name: c.name,

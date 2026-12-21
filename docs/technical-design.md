@@ -5149,7 +5149,7 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   applies the open ask (The VM's size, under Deployment). The planner settles the ask as it starts: done on the asked
   size, failed when three deploys tried it and the VM runs another. Asking for the size the VM runs cancels the open
   ask. A deploy GitHub would not start leaves the ask for the next deploy, and the page says why.
-- **User activity:** the sysadmin's Users page has a User activity tab beside Users and Invite email
+- **User activity:** the sysadmin's Users page has a User activity tab beside Users
   (`console/src/features/admin/UserActivity.tsx`). It reads `GET /v1/sysadmin/users/activity?tz=` (`planner/sysadmin.py`
   and `planner/user_activity.py`, admin only) as `Work.for_deployment`. The answer gives the buckets from the first
   record to today in the viewer's zone, the figures with their labels and units, the goal types, and each user's count
@@ -5184,7 +5184,11 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   whose dialog asks for the reason (`StopGoal.tsx`).
   Each control on the page and its tabs draws only when the row lists its move: the header's buttons by their own
   move, every field, pencil, plan control and issue control by `change`, and What's left's buttons by `follow_up`.
-  Change goal tells a reader without `change` that only the goal's owner can change it. The server holds each
+  On a goal the viewer can only read, one line under its summary says who can change it, as the server's 403 says
+  it: a sysadmin for a goal Muxxy runs on itself, and its owner for any other (`GoalReadOnly.tsx`). Change goal says
+  the same. A teammate's goal whose spend is its owner's alone (`access_levels.SPEND_HIDDEN`) comes with no spend
+  field, so its page has no Spend tab, no Budget row and no spend line, and the Goals page leaves its cost and
+  budget blank and out of the totals (`goalCost.ts` `spendHidden`). The server holds each
   change to the same rule (`owners.may_change`), Stop to `owners.may_stop`, so the page and the server agree. A goal
   from a planner from before, with no `mine`, keeps the old rule for the page's own moves during a deploy: `change`
   while it is open, `follow_up` always, `delete` once it has ended, as only Canceled offers it (`moves.ts`).
@@ -5197,16 +5201,32 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
 
 ### Goals page
 
-The Goals page (`GoalsPage.tsx`) lists `GET /v1/goals` by status tab, a page at a time. A sysadmin's list holds every
-user's goals, with a User column. It shows the owner's first name, or their email when no name is known, and the
-email on hover (`owner_name`, `owner`). Only mine (`?mine=1`, off by default) lists only the goals they may change
-(`mine=true`). Anyone else's list holds their own goals, with no User column and no Only mine. A canceled goal offers
-its delete checkbox only when its row lists `delete`.
+The Goals page (`GoalsPage.tsx`) lists `GET /v1/goals` by status tab, a page at a time. The list of one who reads
+other people's goals (`others_goal` or `team_goal` in `/v1/me`'s `areas`) holds those goals too, with a User column:
+a sysadmin's holds every user's, and a Muxxy dev's the goals the devs share. It shows the owner's first name, or
+their email when no name is known, and the email on hover (`owner_name`, `owner`). Only mine (`?mine=1`, off by
+default) lists only the goals they may change (`mine=true`). Anyone else's list holds their own goals, with no User
+column and no Only mine. System Health Goals lists the goals Muxxy runs on itself: those its viewer changes, and for
+a Muxxy dev, who reads them, the ones they read. A canceled goal offers its delete checkbox only when its row lists
+`delete`.
 
 ### Console rules
 
 - **Needs:** use only `GET /v1/needs`, through `needsYou.ts` and `NeedButton`. Define needs in `planner/actions.py`.
   A send that can change needs names `needs` among the kinds it changes, and the store reads the list again.
+- **Access:** what the viewer may do comes from the server, never from a role (`console/src/access.ts`). App reads
+  `/v1/me`'s `areas` and provides them to every page (`AccessProvider`, `useAccess`). A route, a menu entry and a
+  command name the area they show (`features/types.ts` `area`, `commands.ts` `allowed`): the menu lists an entry for
+  anyone who reads its area, and a route the viewer cannot read says so. The palette and Talk offer a command that
+  changes its area only to whoever changes it, and a goal's move only when the goal's row lists it. When `/v1/me` has no `areas`, as from an edge from
+  before them, an admin in `roles` holds every area at change and anyone else none, the rule from before. A part of
+  a page says the viewer's level for what it shows with `Holds`: the goal's and the task's page by the row's
+  `access`, each row of `TaskList` by its task's, a configuration kind by its area, and Muxxy Health, Invites and
+  Privacy and terms by theirs. `ActionButton`, `ConfirmButton`, `ActionMenu`, `ActionIconButton` and
+  `ActionMultiSelect` draw nothing below change, and `InlineField` shows its value. They still draw a move or a need
+  the server serves the viewer (`Offered`): the goal's header buttons, a task's Cancel and Merge, its move and
+  approval panels, and `NeedButton`. A configuration kind the viewer reads has no Save, Make active or
+  Edit JSON, and keeps the badge that says only a sysadmin changes it. No page checks a role.
 - **Commands:** what the console can do is one list (`console/src/commands.ts`, `features/index.ts` `COMMANDS`). A
   feature declares its commands in a `commands.ts` beside its routes, and every navigation entry is a command that
   opens its page. A command has an id, a label, one sentence that says what it does, what it takes (a

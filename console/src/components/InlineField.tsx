@@ -1,6 +1,7 @@
 import { type FocusEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { ActionIcon, Badge, Box, Checkbox, Code, Group, Loader, NumberInput, Select, Stack, Switch, TagsInput, Text, TextInput, Textarea } from "@mantine/core";
 import { IconPencil } from "@tabler/icons-react";
+import { useMayChange } from "../access";
 import { failureText, useAction, type Run } from "../action";
 import { Details } from "./Said";
 
@@ -99,8 +100,9 @@ function refusal(result: CommitResult): string[] | null {
 // The one way a value edits where it is shown. Hovering shows a pencil; clicking the value or the pencil
 // turns it into its input. Enter or leaving the field commits, Escape cancels, and a multi-line field commits
 // with Ctrl/Cmd+Enter. A switch or checkboxes commit on change. A refused value keeps the input open with
-// the reason under it.
-export function InlineField(props: InlineFieldProps) {
+// the reason under it. On a thing the viewer can only read (access.ts Holds), the field shows its value.
+export function InlineField(given: InlineFieldProps) {
+  const props: InlineFieldProps = useMayChange() || given.readOnly ? given : { ...given, readOnly: true };
   const [editing, setEditing] = useState(false);
   const editingRef = useRef(false);
   const action = useAction();

@@ -2,7 +2,7 @@ import { Alert, Anchor, List, Stack, Text } from "@mantine/core";
 import { IconAlertTriangle } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import type { MhEvent, Task } from "../../api";
-import { useAdmin } from "../../components/Role";
+import { useAccess } from "../../access";
 
 export const TITLES: Record<string, string> = {
   failed: "This task failed",
@@ -17,7 +17,7 @@ function unfinished(events: MhEvent[]): MhEvent[] {
 // A failed or unresolved task says so at the top of its page: why it ended, each run that did not finish, and
 // where its log lines are. Nothing for a task in any other status.
 export function TaskFailure({ task, status, events }: { task: Task; status: string; events: MhEvent[]; onChanged?: () => void }) {
-  const admin = useAdmin();
+  const readsLogs = useAccess().reads("logs");
   const title = TITLES[status];
   if (!title) return null;
   const runs = unfinished(events);
@@ -42,7 +42,7 @@ export function TaskFailure({ task, status, events }: { task: Task; status: stri
             ))}
           </List>
         )}
-        {admin ? (
+        {readsLogs ? (
           <Anchor component={Link} to={`/sysadmin/logs?q=${encodeURIComponent(task.id)}&minutes=1440`} size="sm">
             Warnings and errors logged for this task
           </Anchor>

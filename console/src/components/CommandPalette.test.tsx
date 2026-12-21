@@ -6,6 +6,7 @@ import { forgetNeeds } from "../features/overview/needsYou";
 import { talk } from "../features/speech/talk";
 import { theme } from "../theme";
 import { CommandPalette } from "./CommandPalette";
+import { AccessProvider, accessOf } from "../access";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -25,7 +26,7 @@ function renderShell() {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={["/"]}>
-        <CommandPalette admin={false} />
+        <AccessProvider value={accessOf({ roles: [] })}><CommandPalette /></AccessProvider>
         <Routes>
           <Route path="/" element={<p>home</p>} />
           <Route path="/goals" element={<p>goals page</p>} />
@@ -135,7 +136,7 @@ function renderPalette({ admin = false, needs = [] as object[], refuse = 0, at =
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={[at]}>
-        <CommandPalette admin={admin} />
+        <AccessProvider value={accessOf({ roles: admin ? ["admin"] : [] })}><CommandPalette /></AccessProvider>
         <Where />
       </MemoryRouter>
     </MantineProvider>,

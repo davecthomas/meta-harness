@@ -219,12 +219,20 @@ test("a step whose values differ from the goal says Changed", async () => {
 // A sysadmin reads another user's goal: its row lists no move for them (planner/goal_moves.py), so the page says who
 // may change it and draws no step.
 test("a goal whose row offers no change says only its owner can change it, and draws no step", async () => {
-  stub({ ...GOAL, mine: false, moves: [] });
+  stub({ ...GOAL, owner: "ana@example.com", owner_name: "Ana", mine: false, moves: [] });
   show();
-  expect(await screen.findByText("Only the goal's owner can change it. You can read it on its page.")).toBeTruthy();
+  expect(await screen.findByText("Only its owner, Ana, can change this goal.")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Open the goal's page" }).getAttribute("href")).toBe("/goals/g-1");
   expect(screen.queryByTestId("step-1")).toBeNull();
   expect(screen.queryByRole("button", { name: /Save/ })).toBeNull();
+});
+
+// A Muxxy dev reads a goal Muxxy runs on itself, which only a sysadmin changes.
+test("a goal Muxxy runs on itself, offering its reader no change, says only a sysadmin can change it", async () => {
+  stub({ ...GOAL, audience: "sysadmin", owner: "system", mine: false, access: "read", moves: [] });
+  show();
+  expect(await screen.findByText("Only a sysadmin can change this goal.")).toBeTruthy();
+  expect(screen.queryByTestId("step-1")).toBeNull();
 });
 
 test("a goal that has ended shows the reopen line and no steps", async () => {

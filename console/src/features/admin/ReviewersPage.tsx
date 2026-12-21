@@ -8,6 +8,7 @@ import { usd } from "../../money";
 import { candidateName } from "../tasks/path";
 import type { ReviewerRow } from "./api";
 import { useData } from "../../data";
+import { useAccess } from "../../access";
 
 // The reviewers set up for pull requests, and what became of the problems each one found (GET /v1/reviewers).
 // A reviewer whose problems are often dismissed or never fixed costs fix runs for nothing, and this is where
@@ -33,6 +34,8 @@ export function ReviewersPage() {
   const [days, setDays] = useState("30");
   const { data: found, error, refreshing } = useData(api.reviewers(Number(days)), { keep: true });
   const rows = found?.reviewers ?? null;
+  // The reviewers are set in the task policy: its link is for whoever changes that kind (a sysadmin).
+  const setsReviewers = useAccess().changes("task_policy");
   return (
     <>
       <PageHeader
@@ -40,7 +43,7 @@ export function ReviewersPage() {
         actions={
           <>
             <Refreshing on={refreshing} />
-            <Button component={Link} to="/config?kind=task_policy" size="xs">Change reviewers</Button>
+            {setsReviewers && <Button component={Link} to="/config?kind=task_policy" size="xs">Change reviewers</Button>}
           </>
         }
       />

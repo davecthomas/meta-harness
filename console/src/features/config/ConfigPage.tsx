@@ -3,9 +3,9 @@ import { Navigate, useSearchParams } from "react-router-dom";
 import { Alert, Badge, Button, Center, Code, Group, List, Loader, Modal, Paper, Stack, Table, Tabs, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { IconArrowBackUp, IconCode, IconInfoCircle } from "@tabler/icons-react";
+import { atLeast, Holds, useAccess } from "../../access";
 import { api, ApiError, type ConfigKind, type ConfigSummary, type ConfigVersion } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
-import { useAdmin } from "../../components/Role";
 import { SideScroll } from "../../components/SideScroll";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { DataTable, ErrorAlert, PageHeader, SectionTitle, when, usePageTitle } from "../../components/ui";
@@ -127,7 +127,10 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
   const skillNames = Object.keys(skillsData?.document.skills ?? {}).sort();
   const models = modelsData?.map((model) => model.name) ?? [];
   const classifiers = useClassifierEngines(summary.kind === "ai_models");
-  const admin = useAdmin();
+  // What the person may do with the kind, which is its own area of the access table (access.ts): a reader reads it,
+  // and nothing on the panel changes it.
+  const level = useAccess().level(summary.kind);
+  const changes = atLeast(level, "change");
   // Default overage for a new goal, which the task policy's budget line names: the active Advanced document's value,
   // else the default the service serves. Read only from a service that has the Advanced settings; null until read.
   const advancedDoc = useData(summary.kind === "task_policy" && advanced?.default_overage_percent ? api.config("advanced") : null).data;
@@ -219,13 +222,15 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
     original,
     stage: (path, value) => replace(setIn(document, path, value)),
     reasons: (target) => reasons.filter((r) => reasonTarget(summary.kind, document, r) === target),
-    // The service takes a change only from an admin: everyone else reads the configuration.
-    readOnly: !admin,
+    // The service takes a change only from whoever changes the kind: everyone else reads it.
+    readOnly: !changes,
   };
   const loose = reasons.filter((r) => reasonTarget(summary.kind, document, r) === null);
 
+  // Inside, every shared control reads the kind's level (access.ts Holds): a reader gets no Make active and no field
+  // that edits, and the page draws no Edit JSON and no Save.
   return (
-    <>
+    <Holds level={level}>
       {unsaved.element}
       <Paper mb="lg" p="md">
         <Group justify="space-between" wrap="wrap" gap="md">
@@ -235,7 +240,7 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
               {current.note && current.origin !== "seed" ? ` · ${current.note}` : ""}
             </Text>
           </Stack>
-          {admin ? (
+          {changes ? (
             <Button variant="default" leftSection={<IconCode size={16} />} onClick={() => setEditingJson(true)}>Edit JSON</Button>
           ) : (
             <Badge variant="light" color="gray" tt="none" data-testid="read-only">Only an admin can change this</Badge>
@@ -243,7 +248,7 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
         </Group>
       </Paper>
 
-      {count > 0 && (
+      {changes && count > 0 && (
         <StagedBar count={count} version={current.version} onDiscard={discard} onReview={() => setReviewing(true)} />
       )}
       {loose.length > 0 && (
@@ -314,7 +319,7 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
       <Modal opened={viewing !== null} onClose={() => setViewing(null)} size="xl" title={viewing ? `${summary.title}, version ${viewing.version}` : ""}>
         {viewing && <Code block style={{ maxHeight: "70vh", overflow: "auto" }}>{JSON.stringify(viewing.document, null, 2)}</Code>}
       </Modal>
-      {reviewing && (
+      {changes && reviewing && (
         <ReviewDialog
           version={current.version}
           before={original}
@@ -324,10 +329,10 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
           onSave={save}
         />
       )}
-      {editingJson && (
+      {changes && editingJson && (
         <JsonDialog title={`${summary.title}: version ${current.version}${count ? ` with ${count} unsaved ${count === 1 ? "change" : "changes"}` : ""}`} document={document} check={(d) => shapeProblems(summary.kind, d)} onClose={() => setEditingJson(false)} onApply={replace} />
       )}
-    </>
+    </Holds>
   );
 }
 

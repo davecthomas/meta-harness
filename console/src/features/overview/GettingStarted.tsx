@@ -3,7 +3,7 @@ import { Anchor, Button, Group, Paper, Stack, Text, ThemeIcon } from "@mantine/c
 import { IconCheck } from "@tabler/icons-react";
 import { api } from "../../api";
 import { useData } from "../../data";
-import { useAdmin } from "../../components/Role";
+import { useAccess } from "../../access";
 import { SubTitle } from "../../components/ui";
 import { SetupReminder } from "../setup/Reminder";
 
@@ -23,8 +23,9 @@ interface Step {
 }
 
 export function GettingStarted() {
-  // A user has their own setup, a step at a time (features/setup). This list is the sysadmin's.
-  return useAdmin() ? <DeploymentSteps /> : <SetupReminder />;
+  // A user has their own setup, a step at a time (features/setup). This list is for whoever reads the deployment's
+  // steps (the access table's getting_started area): the sysadmin.
+  return useAccess().reads("getting_started") ? <DeploymentSteps /> : <SetupReminder />;
 }
 
 function DeploymentSteps() {

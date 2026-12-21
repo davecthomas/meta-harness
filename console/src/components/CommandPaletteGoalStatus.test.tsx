@@ -7,6 +7,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { forgetNeeds } from "../features/overview/needsYou";
 import { theme } from "../theme";
 import { CommandPalette } from "./CommandPalette";
+import { AccessProvider, accessOf } from "../access";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -24,7 +25,7 @@ test("a goal the palette finds that stopped after its plan reads Planned", async
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={["/"]}>
-        <CommandPalette admin={false} />
+        <AccessProvider value={accessOf({ roles: [] })}><CommandPalette /></AccessProvider>
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -46,7 +47,7 @@ test("a goal the palette finds that was accepted with findings open reads the pl
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={["/"]}>
-        <CommandPalette admin={false} />
+        <AccessProvider value={accessOf({ roles: [] })}><CommandPalette /></AccessProvider>
       </MemoryRouter>
     </MantineProvider>,
   );

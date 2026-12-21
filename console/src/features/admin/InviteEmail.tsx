@@ -7,12 +7,13 @@ import { copyText } from "../../components/copyText";
 import { TAGLINE } from "../../brand/Splash";
 import { ActionButton } from "../../components/ActionButton";
 import { useAction } from "../../action";
+import { useMayChange } from "../../access";
 
 // The invite an admin sends a new user. This deployment sends no email itself, so the invite goes out from
 // the admin's own mailbox, from a person the invited user knows: the dialog shows the email as it will look,
 // and one button copies it, formatted, and opens a draft addressed to the user. The admin pastes and sends.
 //
-// The sysadmin writes the email's subject and body on the Users page (InviteEmailEditor), the body in
+// The sysadmin writes the email's subject and body on the Invites page (InviteEmailEditor), the body in
 // Markdown, with a preview beside it. The logo, the Muxxy name and the sign-in button are drawn around the
 // text here and are not part of it. Names in braces are filled in for each invite: {inviter},
 // {inviter-firstname}, {email} and {link}. {button}, on a line of its own, is where the Sign in button goes.
@@ -237,6 +238,8 @@ export function InviteEmailEditor() {
   // While one send is out, nothing else on the form changes: the draft stays as it was sent.
   const saving = useAction();
   const restoring = useAction();
+  // A reader reads the words and the preview, and changes nothing (access.ts Holds).
+  const changes = useMayChange();
   const sending = saving.busy || restoring.busy;
   if (!saved) return <ErrorAlert error={error && `The invite email could not be read: ${error}`} />;
   const subject = draft.subject ?? saved.subject;
@@ -253,12 +256,12 @@ export function InviteEmailEditor() {
       <ErrorAlert error={error} />
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
         <Stack gap="sm">
-          <TextInput label="Subject" value={subject} readOnly={sending} onChange={(e) => setDraft({ ...draft, subject: e.currentTarget.value })} maxLength={150} />
+          <TextInput label="Subject" value={subject} readOnly={sending || !changes} onChange={(e) => setDraft({ ...draft, subject: e.currentTarget.value })} maxLength={150} />
           <Textarea
             label="Text of the email"
             description="Plain text. Markdown works: ## for a heading, **bold**, 1. for a numbered list, [words](https://address) for a link."
             value={body}
-            readOnly={sending}
+            readOnly={sending || !changes}
             onChange={(e) => setDraft({ ...draft, body: e.currentTarget.value })}
             autosize
             minRows={14}

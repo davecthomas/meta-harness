@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../theme";
 import { ApiError, call } from "../client";
-import { AdminProvider } from "./Role";
+import { AccessProvider, accessOf } from "../access";
 import { ErrorAlert } from "./ui";
 import { Failed } from "./Failed";
 import { NeedButton } from "../features/goals/needActions";
@@ -26,9 +26,9 @@ const FIELD = "/config?kind=advanced&field=model_calls_day_usd";
 function show(admin: boolean, children: ReactNode) {
   render(
     <MantineProvider theme={theme}>
-      <AdminProvider value={admin}>
+      <AccessProvider value={accessOf({ roles: admin ? ["admin"] : [] })}>
         <MemoryRouter>{children}</MemoryRouter>
-      </AdminProvider>
+      </AccessProvider>
     </MantineProvider>,
   );
 }

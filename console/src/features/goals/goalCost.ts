@@ -12,6 +12,11 @@ export type CostRow = Pick<
 
 export const costOf = (goal: CostRow): number | null => (goal.cost_usd == null ? null : Number(goal.cost_usd));
 
+// Whether the goal's spend is its owner's alone: the planner leaves every spend field out of a teammate's goal for a
+// Muxxy dev (owners.SPEND_HIDDEN), its budget among them, which every other goal carries, if only as null. Each page
+// then draws nothing for its spend, never $0.
+export const spendHidden = (goal: Pick<Goal, "max_usd">): boolean => goal.max_usd === undefined;
+
 // How much of the budget the goal has used, in percent (past 100 when over), or null with no budget or no cost.
 export function usedPercent(goal: CostRow): number | null {
   const cost = costOf(goal);
@@ -41,12 +46,15 @@ export function sortGoals<T extends CostRow>(goals: T[], key: SortKey): T[] {
 }
 
 // What the listed goals cost together, how many costs could not be read, and their budgets together when
-// every one has a budget.
-export function totals(goals: CostRow[]): { cost: number; unknown: number; budget: number | null } {
+// every one has a budget. A goal whose spend is its owner's alone (spendHidden) counts in none of them: hidden says
+// how many those are.
+export function totals(listed: CostRow[]): { cost: number; unknown: number; budget: number | null; hidden: number } {
+  const goals = listed.filter((g) => !spendHidden(g));
   const known = goals.filter((g) => costOf(g) !== null);
   return {
     cost: known.reduce((sum, g) => sum + (costOf(g) ?? 0), 0),
     unknown: goals.length - known.length,
     budget: goals.length && goals.every((g) => g.max_usd) ? goals.reduce((sum, g) => sum + Number(g.max_usd), 0) : null,
+    hidden: listed.length - goals.length,
   };
 }

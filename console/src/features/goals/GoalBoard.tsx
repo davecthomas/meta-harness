@@ -26,6 +26,7 @@ import { SetAsideButton } from "./SetAsideButton";
 import { usd } from "../../money";
 import { day } from "../../display";
 import { IssueOpensProvider, opensPanel, opensTask, useIssueOpens } from "./IssueOpens";
+import { spendHidden } from "./goalCost";
 
 // The board's columns, in order, each with its color in the board and the graph.
 export const COLUMNS = [
@@ -294,6 +295,8 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
         <Text size="xs" c="dimmed">{done} of {counted.length} tasks done{canceled > 0 ? `, ${canceled} canceled` : ""}</Text>
         <Progress value={counted.length ? (100 * done) / counted.length : 0} color="teal" aria-label="Tasks done" />
       </Stack>
+      {/* A teammate's goal whose spend is its owner's alone (spendHidden) shows no spend. */}
+      {!(props.goal && spendHidden(props.goal)) && (
       <Stack gap={2} w={220}>
         <Text size="sm" c="dimmed">
           {usd(spent)} spent{props.goal && perMonth(props.goal) ? " this month" : ""}{budget ? ` of ${usd(budget)}${props.goal ? budgetUnit(props.goal) : ""}` : ""}{words && `: ${words}`}
@@ -309,6 +312,7 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
           <Progress aria-label="Budget used" value={Math.min(100, (100 * spent) / budget)} color={props.goal ? (standing !== "ok" ? budgetColor(standing) : spent >= 0.8 * budget ? "yellow" : "blue") : spent >= budget ? "red" : spent >= 0.8 * budget ? "yellow" : "blue"} />
         )}
       </Stack>
+      )}
     </Group>
   );
 }

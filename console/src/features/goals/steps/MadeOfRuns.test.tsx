@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 // Created by the meta-harness in run t-4c0cc5dcd7dd:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { MantineProvider } from "@mantine/core";
@@ -9,6 +10,13 @@ import { RunsStep } from "./RunsStep";
 import { LOCKED_SENTENCE } from "./locked";
 import { type GoalForm, useGoalForm } from "./useGoalForm";
 import type { Source } from "./sources";
+import { AccessProvider, useServedAccess } from "../../../access";
+
+// The access the console reads from GET /v1/me, as App provides every page (access.ts).
+function FromMe({ children }: { children: ReactNode }) {
+  return <AccessProvider value={useServedAccess()}>{children}</AccessProvider>;
+}
+
 
 vi.mock("../../trackers/GoalTrackerFields", () => ({ GoalTrackerFields: () => <input aria-label="tracker input" /> }));
 vi.mock("../LabelField", () => ({ LabelField: () => <input aria-label="label input" /> }));
@@ -16,7 +24,7 @@ vi.mock("../SpecField", () => ({ SpecField: () => <input aria-label="spec input"
 vi.mock("../StartAfter", () => ({ StartAfter: () => <input aria-label="start after input" /> }));
 vi.mock("../autonomy", async (original) => ({ ...(await original<object>()), AutonomyPicker: () => <input aria-label="autonomy input" /> }));
 
-const wrap = (ui: React.ReactElement) => render(<MantineProvider><MemoryRouter>{ui}</MemoryRouter></MantineProvider>);
+const wrap = (ui: React.ReactElement) => render(<MantineProvider><MemoryRouter><FromMe>{ui}</FromMe></MemoryRouter></MantineProvider>);
 function form(source: Source) {
   const { result } = renderHook(() => useGoalForm(undefined, { source, trackers: [] }));
   return result.current;

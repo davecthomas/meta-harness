@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../theme";
 import { ApiError, call, SIGNED_OUT } from "../client";
 import { SignIn } from "../features/auth/SignIn";
-import { AdminProvider } from "./Role";
+import { AccessProvider, accessOf } from "../access";
 import { ErrorAlert } from "./ui";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -28,9 +28,9 @@ test("someone who is not an admin is told who can read the logs, not sent to a p
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <AdminProvider value={false}>
+        <AccessProvider value={accessOf({ roles: [] })}>
           <ErrorAlert error="GitHub answered 502" />
-        </AdminProvider>
+        </AccessProvider>
       </MemoryRouter>
     </MantineProvider>,
   );

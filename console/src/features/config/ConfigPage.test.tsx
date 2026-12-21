@@ -3,7 +3,7 @@ import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { CHECK_FIRST } from "../../action";
-import { AdminProvider } from "../../components/Role";
+import { AccessProvider, accessOf } from "../../access";
 import { ConfigPage, KindPanel } from "./ConfigPage";
 import { theme } from "../../theme";
 import { forget } from "../../data";
@@ -386,9 +386,9 @@ test("a read-only view of the repositories reads neither the App's repositories 
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <AdminProvider value={false}>
+        <AccessProvider value={accessOf({ roles: [] })}>
           <KindPanel summary={{ kind: "repos", title: "Repositories", description: "Repos.", version: 1, edited_by: "seed", created_at: VERSION.created_at }} maxSandboxes={null} />
-        </AdminProvider>
+        </AccessProvider>
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -399,6 +399,46 @@ test("a read-only view of the repositories reads neither the App's repositories 
   expect(asked.filter((url) => url === "/v1/repos/available" || url.endsWith("/checks"))).toEqual([]);
   expect(screen.queryByText(/could not list the GitHub App's repositories/)).toBeNull();
   expect(screen.queryByText(/Only an admin can list them/)).toBeNull();
+});
+
+// A user and a Muxxy dev read most kinds (the access table gives each kind its own area): the kind shows as a
+// sysadmin sees it, with the badge that says only a sysadmin changes it, and no control that changes it.
+test("one who reads a kind sees its values and versions, the badge, and no Save, Make active or Edit JSON", async () => {
+  const { saved, rolledBack } = stubTwoVersions();
+  render(
+    <MantineProvider theme={theme}>
+      <AccessProvider value={accessOf({ roles: ["operator"], areas: { ai_models: "read" } })}>
+        <MemoryRouter initialEntries={["/config"]}>
+          <ConfigPage />
+        </MemoryRouter>
+      </AccessProvider>
+    </MantineProvider>,
+  );
+  expect(await screen.findByText("thinking medium")).toBeTruthy();
+  expect(screen.getByTestId("read-only")).toBeTruthy();
+  expect(await screen.findByText("v1")).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "View" }).length).toBeGreaterThan(0);
+  for (const name of ["Make active", "Edit JSON", "Save"]) expect(screen.queryByRole("button", { name }), name).toBeNull();
+  expect(screen.queryAllByRole("button", { name: /^Edit / })).toHaveLength(0);
+  expect(saved).toEqual([]);
+  expect(rolledBack).toEqual([]);
+});
+
+// Whoever changes the kind is drawn every control, as before.
+test("one who changes a kind is drawn Make active and Edit JSON, and no badge", async () => {
+  stubTwoVersions();
+  render(
+    <MantineProvider theme={theme}>
+      <AccessProvider value={accessOf({ roles: ["operator", "admin"], areas: { ai_models: "change" } })}>
+        <MemoryRouter initialEntries={["/config"]}>
+          <ConfigPage />
+        </MemoryRouter>
+      </AccessProvider>
+    </MantineProvider>,
+  );
+  expect(await screen.findByRole("button", { name: "Make active" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Edit JSON" })).toBeTruthy();
+  expect(screen.queryByTestId("read-only")).toBeNull();
 });
 
 test("a refused save shows a profile field's reason beside that field, not under the profile name", async () => {
@@ -529,11 +569,11 @@ test("a reader of the Advanced tab sees the values, the badge, and nothing that 
   stubAdvanced();
   render(
     <MantineProvider theme={theme}>
-      <AdminProvider value={false}>
+      <AccessProvider value={accessOf({ roles: [] })}>
         <MemoryRouter initialEntries={["/config?kind=advanced&field=default_task_usd"]}>
           <ConfigPage />
         </MemoryRouter>
-      </AdminProvider>
+      </AccessProvider>
     </MantineProvider>,
   );
   expect(await screen.findByText("$10.00 per task, the default")).toBeTruthy();

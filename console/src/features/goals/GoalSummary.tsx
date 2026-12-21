@@ -15,6 +15,7 @@ import { LOCKED_SENTENCE } from "./steps/locked";
 import { offers } from "./steps/sources";
 import { valuesOf } from "./steps/useGoalForm";
 import { useTakesByLabel } from "./noTasks";
+import { spendHidden } from "./goalCost";
 
 // The step that holds the goal's label: step 3 where the label is what the goal is made of, step 4 for a start
 // that keeps it under More (steps/RunsStep.tsx).
@@ -93,14 +94,19 @@ export function GoalSummary({ goal, changes }: { goal: Goal; changes: boolean })
             </Editable>,
             TIPS.autonomy,
           ],
-          [
-            "Budget",
-            <Stack gap={2}>
-              <Text size="sm">Spent {usd(spentOf(goal))}</Text>
-              <BudgetRow goal={goal} readOnly={!changes} />
-            </Stack>,
-            TIPS.budget,
-          ],
+          // A teammate's goal whose spend is its owner's alone (spendHidden) has no Budget row.
+          ...(spendHidden(goal)
+            ? []
+            : ([
+                [
+                  "Budget",
+                  <Stack gap={2}>
+                    <Text size="sm">Spent {usd(spentOf(goal))}</Text>
+                    <BudgetRow goal={goal} readOnly={!changes} />
+                  </Stack>,
+                  TIPS.budget,
+                ],
+              ] as [string, ReactNode, string][])),
           ["Started", <Text size="sm">{goal.started_at ? when(goal.started_at) : "Not started"}</Text>],
         ]}
       />

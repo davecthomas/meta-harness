@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { InviteDialog, InviteEmailEditor } from "./InviteEmail";
+import { InviteDialog } from "./InviteEmail";
 import { UserActivity } from "./UserActivity";
 import { Badge, Button, Group, Modal, NativeSelect, Paper, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
 import { useSearchParams } from "react-router-dom";
@@ -14,7 +14,8 @@ import { useData } from "../../data";
 import { useAction } from "../../action";
 
 // The console's users, for an admin: invite one, set each one's role, and end one's access. There is always an
-// admin: the last one's row says why it cannot be changed, and the server refuses it too.
+// admin: the last one's row says why it cannot be changed, and the server refuses it too. Who may be invited, and the
+// email an invite sends, are on the Invites page (InvitesPage.tsx).
 
 // A Muxxy dev is a regular user who may also start goals on Muxxy's own repo, whose issues there need no one to read
 // them first (planner/muxxy_devs.py).
@@ -30,9 +31,10 @@ const STATUS_NAME: Record<string, string> = { active: "Active", invited: "Invite
 export function UsersPage() {
   usePageTitle("Users");
   const { data: users, error: usersError, refreshing } = useData(api.users());
-  const { data: savedDomains, error: domainsError } = useData(api.inviteDomains());
+  // The domains an invite may go to, for the address the invite field suggests.
+  const savedDomains = useData(api.inviteDomains()).data;
   const me = useData(api.me()).data?.identity ?? "";
-  const error = usersError ?? domainsError;
+  const error = usersError;
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("user");
   // The user whose Deprovision was clicked once: a second click does it.
@@ -42,16 +44,10 @@ export function UsersPage() {
   const asking = changing && roleChange(changing.email, changing.was, changing.role, me);
   const [params, setParams] = useSearchParams();
   const asked = params.get("tab");
-  const tab = asked === "email" || asked === "activity" ? asked : "users";
-
-  // The domains an invite may go to, as the admin types them, or null to show them as they were last saved.
-  const [typed, setTyped] = useState<string | null>(null);
+  const tab = asked === "activity" ? asked : "users";
   const saved = savedDomains ?? [];
-  const domains = typed ?? saved.join(", ");
-  const typedDomains = domains.split(/[\s,]+/).map((d) => d.trim().toLowerCase().replace(/^@/, "")).filter(Boolean);
-  // The two forms submit by their button or by Enter, and a change of role waits on the dialog's button.
+  // The form submits by its button or by Enter, and a change of role waits on the dialog's button.
   const invite = useAction();
-  const saveDomains = useAction();
   const change = useAction();
 
   const [inviting, setInviting] = useState<ConsoleUser | null>(null);
@@ -114,16 +110,13 @@ export function UsersPage() {
   return (
     <>
       <PageHeader title="Users" actions={tab === "users" && <Refreshing on={refreshing} />} />
-      {/* The people, the email an invite sends them, whose words are the sysadmin's to write here, and how each one
-          uses Muxxy over time. */}
+      {/* The people, and how each one uses Muxxy over time. */}
       <Tabs value={tab} onChange={(value) => setParams(value && value !== "users" ? { tab: value } : {})} keepMounted={false} mb="md">
         <Tabs.List>
           <Tabs.Tab value="users">Users</Tabs.Tab>
-          <Tabs.Tab value="email">Invite email</Tabs.Tab>
           <Tabs.Tab value="activity">User activity</Tabs.Tab>
         </Tabs.List>
       </Tabs>
-      {tab === "email" && <InviteEmailEditor />}
       {tab === "activity" && <UserActivity />}
       {tab === "users" && <ErrorAlert error={error} />}
       {inviting && <InviteDialog email={inviting.email} by={inviting.invited_by} byName={(users ?? []).find((u) => u.email === inviting.invited_by)?.first_name} onClose={() => setInviting(null)} />}
@@ -175,29 +168,6 @@ export function UsersPage() {
           </Group>
           {invite.failed && <Failed failure={invite.failed} />}
           <Text size="sm" c="dimmed" mt="xs">You send the invite from your own mail. After you invite someone, press Email invite on their row. It shows the email, copies it and opens a draft in your mail program.</Text>
-        </form>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void saveDomains.act(async (run) => {
-              await run(api.setInviteDomains(typedDomains));
-              setTyped(null);
-            });
-          }}
-        >
-          <Group gap="sm" align="flex-end" mt="md">
-            <TextInput label="Only allow invites to these email domains" placeholder="example.com, partner.org" value={domains} onChange={(e) => setTyped(e.currentTarget.value)} style={{ flex: 1 }} />
-            <Button
-              type="submit"
-              variant="default"
-              loading={saveDomains.busy}
-              aria-busy={saveDomains.busy || undefined}
-              disabled={typedDomains.length === 0 || typedDomains.join(",") === saved.join(",")}
-            >
-              Save
-            </Button>
-          </Group>
-          {saveDomains.failed && <Failed failure={saveDomains.failed} />}
         </form>
       </Paper>
       {users && users.length === 0 && <Empty>No one has been invited yet. Until someone is, only the admins in the deployment's MH_CONSOLE_ADMINS setting can sign in. Invite an account above to manage access here.</Empty>}

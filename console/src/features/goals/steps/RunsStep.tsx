@@ -70,11 +70,11 @@ export function RunsStep(props: {
   const { source, watching, autonomy, budget, overage, priority, parallel, reviews, startAfter, startNames, chosen, label, untracked, plansOnly, createEpic, trackerSettings, trackerTitle } = form;
   const all = runsFields(form).every((f) => locked.has(f));
   const waits = offers(source, "start_after") && startAfter.length > 0;
-  const { ceiling, sysadmin } = useCeiling();
+  const { ceiling, raises } = useCeiling();
   const atCeiling = ceiling !== null && budget !== "" && Number(budget) >= ceiling;
   // The overage that keeps the budget plus its overage at or below the ceiling (planner/budget.capped).
   const room = ceiling !== null && budget !== "" ? overageRoom(budget, ceiling) : undefined;
-  const budgetNote = <CeilingNote ceiling={ceiling} reached={atCeiling} sysadmin={sysadmin} />;
+  const budgetNote = <CeilingNote ceiling={ceiling} reached={atCeiling} raises={raises} />;
   const budgetText = budget === "" ? "No budget" : usdShort(budget);
   return (
     <StepPanel n={props.n ?? 4} question="How should it run?" answer={form.runsAnswer} open={props.open && !all} done={props.done} locked={all} changed={props.changed} onEdit={props.onEdit}>
@@ -172,7 +172,7 @@ export function RunsStep(props: {
                       description={
                         <>
                           How far over budget the goal may run before stopping. 0 stops exactly at the budget.
-                          {room !== undefined && Number(overage) >= room && <> <CeilingNote ceiling={ceiling} reached sysadmin={sysadmin} /></>}
+                          {room !== undefined && Number(overage) >= room && <> <CeilingNote ceiling={ceiling} reached raises={raises} /></>}
                         </>
                       }
                       suffix="%"

@@ -1,4 +1,5 @@
 import { matchRoutes } from "react-router-dom";
+import type { Access, Area } from "./access";
 import { api, type Stage } from "./api";
 import type { Send } from "./client";
 import type { Need } from "./features/goals/needActions";
@@ -119,8 +120,9 @@ export interface Command {
   changes: boolean;
   // Set when its button asks first.
   asks?: Asks;
-  // Offered to an admin only.
-  admin?: boolean;
+  // The area of the access table it is about (access.ts), or several: it is offered to someone who changes one of
+  // them when it changes something, and to someone who reads one when it opens a page or is a goal's move.
+  area?: Area | readonly Area[];
   // Its keyboard shortcut, each key apart: "g o", "n". A key held with ⌘ on a Mac, or Ctrl, is "mod+.": it
   // works while the person types in a field too, where a plain key is text.
   keys?: string;
@@ -181,7 +183,7 @@ export function heldKey(commands: readonly Command[], key: string): Command | un
 // The command that opens a page, under the page's name. Every navigation entry is one (commandsOf), and a page
 // with no entry declares its own with this, so every page command reads alike. names: the sends the page's forms
 // run (Command.names).
-export function pageCommand(entry: { label: string; to: string; admin?: boolean; keys?: string; names?: readonly SendName[] }): Command {
+export function pageCommand(entry: { label: string; to: string; area?: Area | readonly Area[]; keys?: string; names?: readonly SendName[] }): Command {
   const name = entry.label.toLowerCase().replace(/[^a-z0-9]+/g, "-");
   return {
     id: `pages.${name}`,
@@ -189,7 +191,7 @@ export function pageCommand(entry: { label: string; to: string; admin?: boolean;
     says: `Opens the ${entry.label} page.`,
     takes: [],
     changes: false,
-    admin: entry.admin,
+    area: entry.area,
     keys: entry.keys,
     names: entry.names,
     runs: opens(() => entry.to),
@@ -209,12 +211,20 @@ export function givenBy(features: readonly Feature[], pathname: string): Given {
   return { goal: params.goalId, task: params.taskId };
 }
 
-// The commands a caller may run now: the ones whose every argument it gives, and an admin's only for an admin.
+// Whether this person's access lets them run the command: what they change or read of its area (Command.area). A
+// goal's move is offered by the goal's own row (Command.move), so its area says only who reads such goals.
+export function allowed(command: Command, access: Access): boolean {
+  if (!command.area) return true;
+  const areas: readonly Area[] = typeof command.area === "string" ? [command.area] : command.area;
+  return command.changes && !command.move ? areas.some(access.changes) : access.reads(areas);
+}
+
+// The commands a caller may run now: the ones whose every argument it gives, and that its access allows (allowed).
 // moves: what the row of the goal given says the goal offers now. A command that is one of a goal's moves is
 // offered only when the row lists it, so not before the row is read.
-export function offered(commands: readonly Command[], given: Given, admin: boolean, moves: readonly string[] = []): Command[] {
+export function offered(commands: readonly Command[], given: Given, access: Access, moves: readonly string[] = []): Command[] {
   return commands.filter(
-    (command) => (admin || !command.admin) && command.takes.every((argument) => given[argument] !== undefined) && (!command.move || moves.includes(command.move)),
+    (command) => allowed(command, access) && command.takes.every((argument) => given[argument] !== undefined) && (!command.move || moves.includes(command.move)),
   );
 }
 

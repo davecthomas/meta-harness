@@ -30,6 +30,7 @@ import { stopsOf } from "./needOwners";
 import { SELF_HEALING_START } from "./steps/sources";
 import { PLAN } from "./planCommands";
 import { useData } from "../../data";
+import { Offered } from "../../access";
 
 // The buttons for a need about a task or an issue, from the action the need carries (planner/actions.py decides
 // it from the records): a review no fix settled is merged as is or sent back for another fix right here, a
@@ -321,7 +322,19 @@ export function AwayNeedButton({ need, onDone }: { need: Need & { goal_id?: stri
 // so this draws only the rest.
 // onIssue: the button is drawn on one of the need's own issues (the Board's card, the graph's list of issues that
 // need attention). The place already names that issue, so the need lists none of the issues it holds.
-export function NeedButton({ need, planning, goalId, label, onDone, away = false, heldShown = false, onIssue = false }: { need: Need; planning: boolean; goalId: string; label: string | null; onDone: () => void; away?: boolean; heldShown?: boolean; onIssue?: boolean }) {
+// The server lists a need only for one who may answer it (planner/needs.py), so its button is drawn on a goal or task
+// whose other controls the viewer is not drawn (access.ts Offered).
+export function NeedButton(props: NeedButtonProps) {
+  return (
+    <Offered>
+      <DrawnNeedButton {...props} />
+    </Offered>
+  );
+}
+
+type NeedButtonProps = { need: Need; planning: boolean; goalId: string; label: string | null; onDone: () => void; away?: boolean; heldShown?: boolean; onIssue?: boolean };
+
+function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, heldShown = false, onIssue = false }: NeedButtonProps) {
   const navigate = useNavigate();
   // On the goal's page a press sends its event; away from it, the same press opens the page with that event
   // sent on arrival (GoalPage reads `do`).

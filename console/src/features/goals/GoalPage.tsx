@@ -36,6 +36,9 @@ import { ErrorAlert, PageHeader, StatusBadge, usePageTitle, usePhone } from "../
 import type { Run } from "../../action";
 import { useSent } from "./useSent";
 import { may } from "./moves";
+import { Holds, Offered, rowLevel } from "../../access";
+import { GoalReadOnly } from "./GoalReadOnly";
+import { spendHidden } from "./goalCost";
 
 // How the note of a refresh that failed starts, so the next one that works can take it away.
 const REFRESH_FAILED = "The goal could not be refreshed";
@@ -100,7 +103,8 @@ export function GoalPage() {
   // goal's Spend window, so the board, the budget line and that window never disagree. It is read once the goal
   // has any task. A planning task belongs to no issue, and its runs count too: a goal that only planned showed
   // $0 after them. Until the read answers, the budget line shows the figure the goal came with.
-  const costRead = useData(tasksRead.data?.items.length ? api.goalSpend(goalId) : null);
+  // A teammate's goal whose spend is its owner's alone (spendHidden) is not read for it, and its page has no Spend tab.
+  const costRead = useData(tasksRead.data?.items.length && goalRead.data && !spendHidden(goalRead.data) ? api.goalSpend(goalId) : null);
   const spend = useMemo(() => Object.fromEntries((costRead.data?.tasks ?? []).map((task) => [task.task_id, Number(task.usd) || 0])), [costRead.data]);
   const spentNow = costRead.data ? Number(costRead.data.usd) || 0 : undefined;
   // Each running task's recorded steps, for the board's line that says what it is doing now: read again each time
@@ -247,7 +251,8 @@ export function GoalPage() {
   const changes = may(goal, "change");
   const status = goalStatus(goal);
   const editable = { goal, readOnly: !changes, save: saveField };
-  const active = picked ?? openingTab(goal.status, planning);
+  const tabs = GOAL_TABS.filter((t) => t.id !== "spend" || !spendHidden(goal));
+  const active = picked && tabs.some((t) => t.id === picked) ? picked : openingTab(goal.status, planning);
   shown.current = active;
   const reload = () => void Promise.all([load(), loadProgress()]);
   const tabProps: GoalTabProps = {
@@ -316,12 +321,15 @@ export function GoalPage() {
     });
   }
 
+  // Every shared control on the page reads the viewer's level for the goal (access.ts Holds), so one who may only
+  // read it is drawn none, and a line says who can change it. The header's buttons are the moves the server serves
+  // the viewer, drawn all the same (Offered), such as a sysadmin's Stop on another user's goal.
   return (
-    <>
+    <Holds level={rowLevel(goal)}>
       <PageHeader
         title={<TitleField {...editable} />}
         actions={
-          <>
+          <Offered>
             <Refreshing on={goalRead.refreshing} />
             <RunningTimer goal={goal} />
             {phone ? (
@@ -356,7 +364,7 @@ export function GoalPage() {
             ) : (
               buttons.map((b) => b.node)
             )}
-          </>
+          </Offered>
         }
       />
           <Stack gap={6}>
@@ -383,6 +391,7 @@ export function GoalPage() {
             {changes && <ImproveLink goal={goal} />}
             <Group gap="xs"><StatusBadge status={goalBadge(goal)} label={goalLabel(goal, goalBadge(goal))} /><Text size="sm" c="dimmed" ff="monospace">{goal.id}</Text></Group>
             <StageLine goal={goal} />
+            <GoalReadOnly goal={goal} />
           </Stack>
       <WatchLine goal={goal} changes={changes} onChanged={reload} />
       <WaitsFor goal={goal} />
@@ -405,15 +414,15 @@ export function GoalPage() {
       >
         <SideScroll chosen={active}>
           <Tabs.List mb="md" aria-label="Goal sections" className="mh-tab-scroll" style={{ flexWrap: "nowrap", overflowX: "auto", overflowY: "hidden" }}>
-            {GOAL_TABS.map((t) => <Tabs.Tab key={t.id} value={t.id} rightSection={marks[t.id] ? <NeedMark count={marks[t.id]} /> : undefined}>{t.label}</Tabs.Tab>)}
+            {tabs.map((t) => <Tabs.Tab key={t.id} value={t.id} rightSection={marks[t.id] ? <NeedMark count={marks[t.id]} /> : undefined}>{t.label}</Tabs.Tab>)}
           </Tabs.List>
         </SideScroll>
-        {GOAL_TABS.map((t) => (
+        {tabs.map((t) => (
           <Tabs.Panel key={t.id} value={t.id}>
             <t.component {...tabProps} />
           </Tabs.Panel>
         ))}
       </Tabs>
-    </>
+    </Holds>
   );
 }

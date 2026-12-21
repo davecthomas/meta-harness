@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
@@ -11,6 +12,13 @@ import { talkCommand } from "./commands";
 import { fakeTalk, PCM, type FakeTalk } from "./fakeTalk";
 import { talk, whyNot } from "./talk";
 import { TalkButton } from "./TalkButton";
+import { AccessProvider, useServedAccess } from "../../access";
+
+// The access the console reads from GET /v1/me, as App provides every page (access.ts).
+function FromMe({ children }: { children: ReactNode }) {
+  return <AccessProvider value={useServedAccess()}>{children}</AccessProvider>;
+}
+
 
 afterEach(() => {
   cleanup();
@@ -43,7 +51,7 @@ function show(may: Talk = CAN, roles: string[] = ["operator"], send: (url: strin
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={["/"]}>
-        <TalkButton conversation={fake.conversation} />
+        <FromMe><TalkButton conversation={fake.conversation} /></FromMe>
         <Routes>
           <Route path="/" element={<Go to="/goals/g-1" />} />
           <Route path="/goals/:goalId" element={<p>the goal</p>} />

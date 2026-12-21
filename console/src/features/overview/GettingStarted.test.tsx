@@ -3,7 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { GettingStarted } from "./GettingStarted";
-import { AdminProvider } from "../../components/Role";
+import { AccessProvider, accessOf } from "../../access";
 import { theme } from "../../theme";
 
 // A new deployment says what it needs before any work runs, in order, and stops saying it once it has it all.
@@ -34,9 +34,9 @@ function show(have: { repos?: number; goals?: number; tasks?: number; signedIn?:
   return render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <AdminProvider value={true}>
+        <AccessProvider value={accessOf({ roles: ["admin"] })}>
           <GettingStarted />
-        </AdminProvider>
+        </AccessProvider>
       </MemoryRouter>
     </MantineProvider>,
   );

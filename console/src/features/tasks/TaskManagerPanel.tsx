@@ -15,6 +15,7 @@ import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
 import { Said } from "../../components/Said";
 import type { Run } from "../../action";
+import { Offered } from "../../access";
 
 // The Task Manager, at the head of a task's page: who has the task, what the Task Manager saw, and for a task
 // that waits on a person, the moves it offers as buttons. The moves and their order are the supervisor's
@@ -137,7 +138,9 @@ export function TaskMoves({ task, moves, onChanged }: { task: Task; moves: strin
   };
 
   const spends = offered.some((id) => id === "retry" || id === "retry_stronger");
+  // Only the moves the server serves the reader, so each is drawn on a task they may only approve too.
   return (
+    <Offered>
     <Stack gap={6} mt="xs">
       <Group gap="sm" data-testid="task-manager-moves">
         {offered.map((id) => {
@@ -177,6 +180,7 @@ export function TaskMoves({ task, moves, onChanged }: { task: Task; moves: strin
       </Group>
       {spends && !done && <Text size="xs" c="dimmed">A retry can spend up to {usd(retryLimit(task, false))}.</Text>}
     </Stack>
+    </Offered>
   );
 }
 
