@@ -229,3 +229,24 @@ def test_the_choices_are_bcp_47_tags_and_iana_time_zones():
     assert advanced.check({"locale": "de_DE"}) == [
         'locale must be a value from its list on the Advanced tab, such as "en-US"'
     ]
+
+
+def test_a_value_is_written_in_the_defaults_when_the_settings_cannot_be_read(monkeypatch):
+    """A settings read that raises, as one does while a test swaps advanced.SETTINGS for a list without the display
+    settings, never stops a value being written. The failed read is not held, so the next value reads them again."""
+    from meta_harness.config import advanced
+
+    monkeypatch.setattr(advanced, "SETTINGS", {})
+    assert display.settings() == (display.DEFAULT_LOCALE, display.DEFAULT_TIME_ZONE)
+    assert display.money_whole(1234) == "$1,234"
+    assert display._held is None
+
+    asked: list[str] = []
+
+    def answered(key: str, *, settled: bool = False) -> str:
+        asked.append(key)
+        return {"locale": "de-DE", "time_zone": "Europe/Berlin"}[key]
+
+    monkeypatch.setattr(advanced, "value", answered)
+    assert display.settings() == ("de-DE", "Europe/Berlin")
+    assert asked == ["locale", "time_zone"]
