@@ -3575,6 +3575,7 @@ ERROR_KINDS = {
     "GatewayUnavailable": "run_system_down",
     "ServiceLost": "run_system_down",
     "DiskLimit": "run_disk_limit",
+    "NotAMuxxyDev": "run_not_held",
 }
 
 

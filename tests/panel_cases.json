@@ -1,6 +1,7 @@
 {
   "opens": {
     "operator": "I need you on this one.",
+    "sysadmin": "A sysadmin has the next step.",
     "supervisor": "I have this one.",
     "workflow": "Nothing for you to do: the task is running.",
     "scheduler": "Nothing for you to do: the task is waiting its turn.",

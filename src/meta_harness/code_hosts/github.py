@@ -53,7 +53,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from meta_harness import acting, display, errors, github_app, local_repos, outbound, passes, remote
+from meta_harness import acting, display, errors, github_app, local_repos, logins, outbound, passes, remote
 from meta_harness import work as _work
 from meta_harness.github_app import GitHubAppError, GitHubApps, git_auth_env
 from meta_harness.said import capped
@@ -809,7 +809,22 @@ def _check_summary(output: dict) -> str:
     return text[:CHECK_SUMMARY_CHARS]
 
 
+# What GitHub says of a pull request (mergeable_state) that its rules let merge: every check passed, only checks no
+# rule requires did not, or the repo has a hook that runs before a merge. How often it is asked while it does not know
+# yet, in seconds between the tries, and the merge's answer when it says anything else (merge_pull_request).
+CLEAR_STATES = frozenset({"clean", "unstable", "has_hooks"})
+CLEAR_WAITS = (2.0, 4.0)
+NOT_CLEAR = "not_clear"
+
 MERGE = {"contents": "write", "pull_requests": "write"}
+# A push that changes a workflow file.
+PUSH_WORKFLOWS = {**WRITE_CODE, "workflows": "write"}
+# Every set of permissions a call here asks the App for. System health checks that the App holds them all on Muxxy's
+# own repo (health/checks.py asked).
+APP_ASKS = (
+    READ_CODE, WRITE_CODE, READ_ISSUES, OPEN_PULL_REQUEST, READ_CHECKS, REVIEW, READ_PULL_REQUEST, READ_ACTIONS,
+    READ_CODE_ALERTS, READ_DEPENDENCY_ALERTS, WRITE_ACTIONS, MERGE, PUSH_WORKFLOWS,
+)  # fmt: skip
 
 
 def _when(release: dict[str, Any]) -> datetime | None:
@@ -1124,8 +1139,13 @@ class GitHub:
 
     @property
     def acts_as(self) -> str:
-        """Whose GitHub connection a call uses: the work's operator, or "" for the GitHub App."""
+        """Whose GitHub connection the work names: its operator, or "" for the GitHub App. A call asks `_who`."""
         return (self.work or _work.current()).acts_as
+
+    def _who(self, repo: str) -> str:
+        """Whose GitHub connection a call about the repo uses, or "" for the GitHub App: the work's operator, but
+        never a Muxxy dev's on Muxxy's own repo (acting.for_repo). Every call and every token asks it."""
+        return acting.for_repo(self.acts_as, repo)
 
     async def why_no_workflows(self, repo: str) -> str:
         """Why a goal's access may not push a change to the repo's workflow files, and what to do about it. "" when
@@ -1136,7 +1156,7 @@ class GitHub:
         """
         if is_local(repo):
             return ""
-        if who := self.acts_as:
+        if who := self._who(repo):
             if await asyncio.to_thread(acting.may_change_workflows, who):
                 return ""
             return f"{who}'s GitHub connection was made without that permission. Press Reconnect GitHub in Settings"
@@ -1159,7 +1179,7 @@ class GitHub:
             return
         if checkout_name(repo) is None:
             raise CodeHostError(f"REPO {repo!r} must be owner/name on GitHub, or the path of a bare git repo", False)
-        if self.acts_as:
+        if self._who(repo):
             # The goal acts as its operator, whose own access decides; the repo needs no App.
             return
         try:
@@ -1169,8 +1189,11 @@ class GitHub:
 
     async def _github(self, repo: str, permissions: dict[str, str], method: str, path: str, **kwargs):
         """A REST call for the repo: as the operator the running work acts as (meta_harness.acting), else on the
-        App's installation token with these permissions."""
-        if who := self.acts_as:
+        App's installation token with these permissions. Text written to Muxxy's own repo names people by their
+        GitHub login (meta_harness.logins)."""
+        if "json" in kwargs:
+            kwargs["json"] = await logins.on_repo(repo, kwargs["json"])
+        if who := self._who(repo):
             try:
                 return await acting.call(who, method, path, **kwargs)
             except acting.ActingError as err:
@@ -1199,7 +1222,7 @@ class GitHub:
             page += 1
 
     async def _token(self, repo: str, permissions: dict[str, str]) -> str:
-        if who := self.acts_as:
+        if who := self._who(repo):
             try:
                 return await asyncio.to_thread(acting.token, who)
             except acting.ActingError as err:
@@ -1208,6 +1231,10 @@ class GitHub:
             return await apps().token(repo, permissions)
         except GitHubAppError as err:
             raise app_failed(err, permissions) from err
+
+    async def about(self, repo: str) -> dict[str, Any]:
+        """What GitHub says of the repo itself, such as its description, language and last push."""
+        return await self._github(repo, READ_CODE, "GET", f"/repos/{repo}") or {}
 
     async def tree(self, repo: str) -> dict[str, Any]:
         """The default branch's files as GitHub lists them: `tree` holds each entry's path and type, and `truncated`
@@ -1391,6 +1418,7 @@ class GitHub:
         Every git command names git_dir and the workspace outright, so the
         `.git` file pi could rewrite in the workspace decides nothing.
         """
+        commit_message = await logins.on_repo(repo, commit_message)
         base = await run_git(git_dir, workspace, "rev-parse", "--abbrev-ref", "origin/HEAD")
         base = base.removeprefix("origin/")
         current = await run_git(git_dir, workspace, "rev-parse", "--abbrev-ref", "HEAD")
@@ -1445,12 +1473,12 @@ class GitHub:
                 raise CodeHostSettingError(
                     f"the run changed {', '.join(change.files)}, and Muxxy may not change a workflow file: {why}. "
                     "Then retry the task",
-                    fix_at=None if self.acts_as else "github_app",
+                    fix_at=None if self._who(repo) else "github_app",
                 )
             if not await approved(change):
                 raise ApprovalNeeded(change, branch, base)
             if workflows:
-                permissions = {**WRITE_CODE, "workflows": "write"}
+                permissions = PUSH_WORKFLOWS
         env = None if is_local(repo) else git_auth_env(await self._token(repo, permissions))
         try:
             await run_git(
@@ -2362,6 +2390,7 @@ class GitHub:
         base: str | None = None,
         kind: str = "",
         provenance: Provenance | None = None,
+        merges_as: str = "",
     ) -> tuple[str, str, str, str]:
         """Squash-merges the pull request if its head is still head_sha. Returns (state, merge sha, head, detail).
 
@@ -2376,6 +2405,10 @@ class GitHub:
         merge commit that carries provenance's trailers, and the new head comes back as head_changed, so its checks and review run again before it merges. So no
         pull request merges against a base it was not checked on, though other tasks' pull requests merged
         while it was reviewed.
+
+        merges_as: the sysadmin whose connection makes the merge call, and no other call here
+        (run_service/merge_as.py). GitHub lets a sysadmin merge past the repo's rules, so the state is NOT_CLEAR, and
+        nothing merged, until GitHub says that the rules and required checks hold.
         """
         # A merge whose answer was lost has still merged. Asked again, it must say so: bringing the base into a
         # merged branch, or calling the pull request blocked, would leave its task open with its work on the base.
@@ -2384,6 +2417,8 @@ class GitHub:
             brought = await self._bring_base_in(repo, number, base, head_sha, provenance)
             if brought is not None:
                 return brought
+        if merges_as and not await self._clear_to_merge(repo, number, head_sha):
+            return NOT_CLEAR, "", head_sha, "GitHub does not say yet that its rules and required checks hold"
         merge = {"sha": head_sha, "merge_method": "squash"}
         # The merge commit says what kind of change it is, so a repo that works its version out from its
         # history (as this one does) counts it right: a feature, a fix, or a change that ships nothing.
@@ -2393,13 +2428,13 @@ class GitHub:
         elif version:
             merge["commit_message"] = version[0]
         try:
-            merged = await self._github(repo, MERGE, "PUT", f"/repos/{repo}/pulls/{number}/merge", json=merge)
+            merged = await self._put_merge(repo, number, merge, merges_as)
             return "merged", str(merged.get("sha", "")), head_sha, ""
         except CodeHostError as err:
             if err.status not in (405, 409, 422):
                 raise
             refused = str(err)
-        pull = await self._github(repo, {"pull_requests": "read"}, "GET", f"/repos/{repo}/pulls/{number}")
+        pull = await self._github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}")
         done = _merged(pull, head_sha)
         if done is not None:
             return done
@@ -2409,6 +2444,28 @@ class GitHub:
         if pull.get("mergeable_state") == "dirty" or pull.get("mergeable") is False:
             return "conflict", "", head_sha, refused
         return "blocked", "", head_sha, f"{refused} (mergeable_state {pull.get('mergeable_state')})"
+
+    async def _put_merge(self, repo: str, number: int, merge: dict[str, Any], merges_as: str) -> dict[str, Any]:
+        """The call that merges. merges_as: as merge_pull_request takes it; "" for the work's own access."""
+        path = f"/repos/{repo}/pulls/{number}/merge"
+        if not merges_as:
+            return await self._github(repo, MERGE, "PUT", path, json=merge)
+        try:
+            return await acting.call(merges_as, "PUT", path, json=await logins.on_repo(repo, merge))
+        except acting.ActingError as err:
+            raise CodeHostError(str(err), retryable=err.retryable, status=err.status) from err
+
+    async def _clear_to_merge(self, repo: str, number: int, head_sha: str) -> bool:
+        """Whether GitHub would merge the pull request for the work's own access: the repo's rules and required checks
+        hold at head_sha. GitHub works this out after each push, so it is asked again for a short while."""
+        waits = iter(CLEAR_WAITS)
+        while True:
+            pull = await self._github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}") or {}
+            state = str(pull.get("mergeable_state") or "unknown")
+            if state != "unknown" or pull.get("merged") or (wait := next(waits, None)) is None:
+                break
+            await asyncio.sleep(wait)
+        return state in CLEAR_STATES and str((pull.get("head") or {}).get("sha") or "") == head_sha
 
     async def bring_base_in(
         self, repo: str, number: int, base: str, head_sha: str, provenance: Provenance | None = None

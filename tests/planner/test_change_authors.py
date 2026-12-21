@@ -280,6 +280,54 @@ async def test_a_github_author_is_the_dev_who_connected_the_login_since(own):
     assert await _need(own, task, jira) == Need(SYSADMIN, trust.SYSADMIN_GOAL)
 
 
+def _connect(conn, email: str, login: str, number: int | None) -> None:
+    conn.execute(
+        "INSERT INTO planner.github_connection (identity, login, user_id, state) VALUES (%s, %s, %s, 'connected')",
+        (email, login, number),
+    )
+
+
+async def test_a_github_author_is_known_by_the_accounts_number_whatever_its_login_is_now(own):
+    """Pat wrote the issue and connected their account since, renamed. Someone else took the login it had."""
+    jira = Jira()
+    _record(own, "aaa")
+    _record(own, "aaa", dev=SAM)
+    github = f"github:{OWN}#{uuid.uuid4().int % 10**6}"
+    jira.issues[github] = Issue(github, OWN, 1, "Fix it", "Fix.", [], "open", author="Pat-Old", author_number=42)
+    task = _task(own, SAM, github)
+    assert (await _standing(own, task, jira)).authors == ("github:pat-old#42", SAM)
+    assert await _need(own, task, jira) == Need(SYSADMIN, trust.UNKNOWN_AUTHOR)
+    _connect(own, SAM, "pat-old", 99)
+    assert await _need(own, task, jira) == Need(SYSADMIN, trust.UNKNOWN_AUTHOR), "Sam took the login, not the account"
+    _connect(own, PAT, "pat-new", 42)
+    assert (await _standing(own, task, jira)).authors == (PAT, SAM)
+    assert await _need(own, task, jira) == Need()
+
+
+@pytest.mark.parametrize(
+    "number, authors, needs",
+    [
+        # The login is all Muxxy knew of the account at both times.
+        (None, (PAT,), Need()),
+        # The login may be another account's by the time Pat connected theirs.
+        (42, (PAT, muxxy_devs.UNNAMED), Need(SYSADMIN, trust.UNKNOWN_AUTHOR)),
+    ],
+)
+async def test_a_login_kept_with_no_number_passes_for_nobody_whose_account_number_is_known(own, number, authors, needs):
+    jira = Jira()
+    _record(own, "aaa")
+    ref = jira.add(PAT)
+    muxxy_devs.keep(ref, ["github:pat-gh"], ())
+    _connect(own, PAT, "Pat-GH", number)
+    task = _task(own, PAT, ref)
+    assert (await _standing(own, task, jira)).authors == authors
+    assert await _need(own, task, jira) == needs
+    # In the sysadmin's own goal, where an outsider's words are the sysadmin's, this one may be a dev's.
+    other = jira.add(ROOT_USER)
+    muxxy_devs.keep(other, ["github:pat-gh"], ())
+    assert (await _need(own, _task(own, ROOT_USER, other), jira)).who == SYSADMIN
+
+
 async def test_what_a_page_reads_goes_by_the_authors_kept_and_asks_no_tracker(own):
     jira = Jira()
     _record(own, "aaa")

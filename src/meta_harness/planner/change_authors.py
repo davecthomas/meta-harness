@@ -26,7 +26,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from meta_harness import db, owners
+from meta_harness import db, logins, owners
 from meta_harness.config import trust as settings
 from meta_harness.planner import copies, muxxy_devs, trust
 from meta_harness.planner.tracker import Tracker
@@ -153,16 +153,24 @@ def on_muxxy(task: dict[str, Any]) -> bool:
     )
 
 
-def _connected(conn: psycopg.Connection, names: Iterable[str]) -> dict[str, str]:
-    """The console user behind each author known by a GitHub login alone, for a login someone has connected since."""
-    logins = {name.removeprefix(muxxy_devs.ON_GITHUB): name for name in names if name.startswith(muxxy_devs.ON_GITHUB)}
-    if not logins:
-        return {}
-    rows = conn.execute(
-        "SELECT lower(login), lower(identity) FROM planner.github_connection WHERE lower(login) = ANY(%s)",
-        (sorted(logins),),
-    ).fetchall()
-    return {logins[row[0]]: str(row[1]) for row in rows}
+def _connected(conn: psycopg.Connection, names: Iterable[str]) -> dict[str, list[str]]:
+    """The console users behind each author who was named by their GitHub account, for one someone has connected since.
+
+    A name kept before Muxxy kept account numbers has its login alone. That login is trusted to name someone only
+    while their connection has no number either (logins.people), as it was when the name was kept. A person whose
+    connection has its number may have taken the login over since, or be the one who wrote it, so such a name is
+    UNNAMED: nobody's trust covers it, and a sysadmin's own goal asks about it."""
+    found: dict[str, list[str]] = {}
+    for name in names:
+        account = muxxy_devs.account_of(name)
+        if account is None:
+            continue
+        login, number = account
+        if people := logins.people(login, number, conn):
+            found[name] = people
+        elif number is None and logins.taken(login, conn):
+            found[name] = [muxxy_devs.UNNAMED]
+    return found
 
 
 def judged(
@@ -192,7 +200,7 @@ def judged(
     owner = "" if muxxys or not task["goal_id"] else owners.owner_of(task)
     sysadmins_own = not task["goal_id"] or owner in admins
     # Whoever gave a fix run their own findings wrote part of the change too (tasks/approvals.py steer).
-    written = {behind.get(name, name) for name in names} | set(task["steered_by"])
+    written = {who for name in names for who in behind.get(name, [name])} | set(task["steered_by"])
     written -= admins
     if sysadmins_own or muxxys:
         # The sysadmin read an outsider's issue before it ran here. An author nobody can name may be a Muxxy dev.

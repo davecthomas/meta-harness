@@ -8,7 +8,7 @@ from temporalio.exceptions import ApplicationError
 
 from meta_harness import access_levels, code_hosts, owners
 from meta_harness.planner import muxxy_devs, trust
-from meta_harness.run_service import change_gate, security_review
+from meta_harness.run_service import change_gate, repo_holder, security_review
 from meta_harness.run_service.activities import leaves_it_to_review
 from meta_harness.supervisor import failures
 from meta_harness.tasks import approvals, kinds, pushes
@@ -150,6 +150,19 @@ def test_an_approver_who_lost_what_let_them_approve_no_longer_does_at_the_merge(
     world.approve(task)
     world.conn.execute("UPDATE planner.console_user SET role = 'user' WHERE email = %s", (ROOT_USER,))
     assert world.merge(task).state == "blocked" and world.host.merges == []
+
+
+@pytest.mark.parametrize("by_operator", [False, True])
+def test_an_approved_change_of_someone_who_is_no_muxxy_dev_any_more_does_not_land(world, by_operator):  # noqa: F811
+    """Their role was taken away between the approval and the merge, whoever asks for the merge (repo_holder.py)."""
+    task = world.task()
+    world.approve(task)
+    world.conn.execute("UPDATE planner.console_user SET muxxy_dev = false WHERE email = %s", (PAT,))
+    with pytest.raises(repo_holder.NotHeld, match="nothing was merged"):
+        world.merge(task, by_operator=by_operator, asked_for=True)
+    assert world.host.merges == []
+    world.conn.execute("UPDATE planner.console_user SET muxxy_dev = true WHERE email = %s", (PAT,))
+    _merges(world, task, by_operator=by_operator, asked_for=True)
 
 
 def test_a_change_in_the_sysadmins_goal_that_a_dev_wrote_part_of_waits_for_the_sysadmin(world):  # noqa: F811
@@ -457,6 +470,12 @@ def test_a_path_only_a_sysadmin_merges_covers_the_gate_itself():
     for path in (
         "src/meta_harness/run_service/change_gate.py",
         "src/meta_harness/run_service/change_facts.py",
+        "src/meta_harness/run_service/merge_as.py",
+        "src/meta_harness/run_service/merge_credit.py",
+        "src/meta_harness/run_service/repo_holder.py",
+        "src/meta_harness/acting.py",
+        "src/meta_harness/logins.py",
+        "src/meta_harness/planner/former_devs.py",
         "src/meta_harness/tasks/approvals.py",
         "src/meta_harness/tasks/approval_api.py",
         "src/meta_harness/tasks/pushes.py",

@@ -314,6 +314,10 @@ class CodeHost(Protocol):
     # Raises CodeHostError unless repo is owner/name with a GitHub App, or a local bare git repo the deployment allows.
     def check_repo(self, repo: str) -> None: ...
 
+    # What the host says of the repo itself: its full_name, description, private, default_branch, language and
+    # pushed_at.
+    async def about(self, repo: str) -> dict[str, Any]: ...
+
     # The default branch's files: `tree` holds each entry's path and type, and `truncated` says the list was cut.
     async def tree(self, repo: str) -> dict[str, Any]: ...
 
@@ -535,6 +539,7 @@ class CodeHost(Protocol):
     async def tag_commit(self, repo: str, tag: str) -> str: ...
 
     # Squash-merges the pull request if its head is still head_sha. Returns (state, merge sha, head, detail).
+    # merges_as: the sysadmin whose connection makes the merge call alone, who approved it (run_service/merge_as.py).
     async def merge_pull_request(
         self,
         repo: str,
@@ -543,6 +548,7 @@ class CodeHost(Protocol):
         base: str | None = None,
         kind: str = "",
         provenance: Provenance | None = None,
+        merges_as: str = "",
     ) -> tuple[str, str, str, str]: ...
 
     # Brings the base's newest commits into the pull request's branch, before a review reads it. Returns (state,

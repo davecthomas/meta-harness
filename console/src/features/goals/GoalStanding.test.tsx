@@ -81,6 +81,15 @@ test("a goal a sysadmin stopped says their reason at the top, in the sentence it
   expect(within(shown).queryAllByRole("button")).toHaveLength(0);
 });
 
+test("a goal that waits for a sysadmin says so to a reader who is none, with nothing to press", () => {
+  show(standingOf("waits_sysadmin", "it waits for a sysadmin to give the GitHub App the permission to change workflow files", "It goes on by itself after that.", null));
+  const shown = screen.getByTestId("goal-standing");
+  expect(shown.textContent).toBe("It waits for a sysadmin to give the GitHub App the permission to change workflow files. It goes on by itself after that.");
+  expect(shown.textContent).not.toContain("needs you");
+  expect(within(shown).queryAllByRole("button")).toHaveLength(0);
+  expect(within(shown).queryAllByRole("link")).toHaveLength(0);
+});
+
 test("a goal an outside system holds says what it waits on, and never that it needs you", () => {
   show({ ...waiting, outside: "actions" });
   expect(screen.queryByTestId("goal-standing")).toBeNull();

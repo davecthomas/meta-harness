@@ -116,10 +116,12 @@ from meta_harness.planner import (
     base_fix,
     check_limits,
     follow_ups,
+    former_devs,
     budget_api,
     github_api,
     health_api,
     cancel_issues,
+    cancel_tasks_api,
     cost_facts,
     drafting,
     epics,
@@ -1274,6 +1276,8 @@ def create_app(
                 extra={"problem": "setup", "fix_at": "config:system_health"},
             )
             lines, suggestions = health_rules.Lines(), True
+        # What the App lacks on Muxxy's own repo is logged before a Muxxy dev's task meets it.
+        health_checks.own_repo(muxxy_devs.own_repo(), app_grants())
         health_store.sweep(
             events,
             lambda problem: actions.waits_out(problem, systems),
@@ -1475,6 +1479,8 @@ def create_app(
                 return
             started.append(passes.every("sweep", interval, sweep_turn))
             started.append(passes.once("titling of goals", title_untitled()))
+            # What a former Muxxy dev left on Muxxy's own repo, should the press that took the role away not end it all.
+            started.append(passes.every(former_devs.NAME, former_devs.EVERY_SECONDS, app.state.end_former_devs))
             # Always started: its pace is read before each wait, and at 0 a turn looks at no goal (label_watch.pace).
             started.append(
                 passes.every("label watch", label_watch.pace, lambda: label_watch.turn(app.state.label_watch))
@@ -1607,6 +1613,14 @@ def create_app(
     app.state.reviews_turn = reviews_turn
     # Holds a goal for work that changes it, one at a time (goal_lock).
     app.state.goal_lock = goal_lock
+    # Ends what former Muxxy devs left on Muxxy's own repo, for the pass, the press that takes the role away and tests.
+    app.state.end_former_devs = lambda who="planner": former_devs.turn(tasks, events, goal_lock, who)
+
+    def role_ended(email: str, who: str) -> None:
+        """A sysadmin set the person back to user, or ended their account: what they left on Muxxy's own repo ends."""
+        log.info("%s holds no role on Muxxy's own repo now: their work there ends", email)
+        passes.once(former_devs.NAME, app.state.end_former_devs(who))
+
     app.state.supervisor = supervisor
     app.state.title_untitled = title_untitled
 
@@ -1728,13 +1742,20 @@ def create_app(
         "Press Connect GitHub, then create the goal again"
     )
 
-    async def goal_repos(names: list[str], who: str) -> list[str]:
+    async def goal_repos(names: list[str], who: str, goal: dict | None = None, together: bool = True) -> list[str]:
         """The repos a goal may name, each spelled as the registry or GitHub spells it: one in the registry, or
         one the operator can push to with their own GitHub connection. 422 names each other one and what to do.
         Muxxy's own repo is named only by a Muxxy dev or an admin (muxxy_devs.may_name): 403 for anyone else.
-        An operator's key is the deployment's own, and may name it."""
+        An operator's key is the deployment's own, and may name it. A Muxxy dev's goal adds no repo beside it
+        (muxxy_devs.why_not_together): 422, whoever asks. goal: the goal the repos are for, with its owner and the
+        repos it has; a new goal of the asker's when None. together: False for a list that is no one goal's, such as a
+        person's default repos."""
         if owners.asking() is not None and not await asyncio.to_thread(muxxy_devs.may_name, names, who):
             raise inbound.NotAllowed(muxxy_devs.NOT_YOURS.format(repo=muxxy_devs.own_repo()))
+        if together:
+            owner, held = (owners.owner_of(goal), list(goal["repos"])) if goal is not None else (who, [])
+            if why := await asyncio.to_thread(muxxy_devs.why_not_together, owner, names, held):
+                raise errors.YoursToFix(why)
         found: list[str] = []
         unknown: list[str] = []
         reachable: dict[str, str] | None = None
@@ -1966,7 +1987,7 @@ def create_app(
         except code_hosts.CodeHostError as err:
             raise errors.NotThere(str(err)) from err
         # The rest of this request reads and writes the pull request as the goal's operator, when it has one.
-        work.current().acting(await asyncio.to_thread(acting.of_goal, task.get("goal_id"))).begin()
+        work.current().acting(await asyncio.to_thread(acting.of_task_row, task)).begin()
         return task, repo, number
 
     async def retry_as(task_id: str, who: str) -> None:
@@ -2251,7 +2272,7 @@ def create_app(
     async def save_my_settings(body: settings.UserSettings, who: str = Depends(operator)) -> dict:
         """Save the signed-in user's own settings. Each user writes only their own row. A default repo is one a
         goal of theirs could name: in the registry, or one they can push to with their own connection."""
-        body.planner.repos = await goal_repos(body.planner.repos, who)
+        body.planner.repos = await goal_repos(body.planner.repos, who, together=False)
         # A repo's settings are kept by its name in lower case, as the registry reads names.
         body.overrides.repos = {name.strip().lower(): value for name, value in body.overrides.repos.items()}
         mine = body.overrides.model_dump(mode="json")
@@ -2502,7 +2523,7 @@ def create_app(
         labels = list(dict.fromkeys([name.strip() for name in [*body.labels, body.label or ""] if name.strip()]))
         if not labels and not body.refs:
             return {"needs": []}
-        missing = await asyncio.to_thread(needs.missing_scopes, {"acts_as": who})
+        missing = await asyncio.to_thread(needs.missing_scopes, {"acts_as": who, "owner": who, "repos": body.repos})
         if github_user.WORKFLOW_SCOPE not in missing:
             return {"needs": []}
         names = await readable(body.repos, who)
@@ -2998,7 +3019,8 @@ def create_app(
                 stages.standing(goal, of_goal),
                 stages.stopped(goal),
                 goal.get("sysadmin_stop_reason"),
-                owners.access_of(goal) == access_levels.CHANGE,
+                owners.access_of(goal) == access_levels.CHANGE and muxxy_devs.may_work(goal),
+                functools.partial(needs.left_to_sysadmin, goal, of_goal),
             )
 
     # For each goal no sweep covers: when its issues' states were last read from the tracker, and whether
@@ -3460,9 +3482,8 @@ def create_app(
                 fields[clearable] = getattr(body, clearable)
         # The Self-healing system goal changes only its budget and level, and no other goal takes its label.
         sent = {*fields, *(["adversarial_review"] if review is not None else [])}
-        self_healing.refuse_change(
-            await asyncio.to_thread(load, goal_id, access_levels.CHANGE), sent, fields.get("label")
-        )
+        now = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
+        self_healing.refuse_change(now, sent, fields.get("label"))
         if "max_parallel" in fields and (why := parallel_reason(body.max_parallel)):
             raise errors.YoursToFix(why)
         # Turning merging on without naming a level moves the goal to full, so that is checked too.
@@ -3470,7 +3491,7 @@ def create_app(
         # A bad budget is the request's fault (422), not a clash with the goal's state.
         store.check_budget(fields.get("budget_mode"), fields.get("budget_overage_percent"), fields.get("max_usd"))
         if "repos" in fields:
-            fields["repos"] = await goal_repos(fields["repos"], who)
+            fields["repos"] = await goal_repos(fields["repos"], who, now)
         if fields:
             goal = await asyncio.to_thread(lambda: change(goal_id, who, **fields))
         else:
@@ -3936,8 +3957,9 @@ def create_app(
             ) from err
 
     spec_draft.register(app, operator, spec_issue, spec_drafter)
-    users.register(app, operator, events)
+    users.register(app, operator, events, role_ended)
     trust_api.register(app, operator, events, tracker)
+    cancel_tasks_api.register(app, operator, events, tasks, goal_lock)
     notices.register(app, operator)
     invite_email.register(app, operator, events)
     public_pages.register(app, operator, events)

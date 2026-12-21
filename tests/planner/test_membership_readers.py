@@ -17,6 +17,7 @@ EVERY_TASK = {
     ("planner/budget_api.py", "changed"): "spend: the goal's budget counts every task it paid for",
     ("planner/cancel_issues.py", "with_open_pull_request"): "the goal's lifecycle: an ended goal's open pull requests",
     ("planner/follow_on.py", "merged"): "history: what the goal's merged work left to do",
+    ("planner/former_devs.py", "_end"): "the goal's lifecycle: a former Muxxy dev's work on Muxxy's own repo ends",
     ("planner/narratives.py", "_goal_facts"): "history: the goal's story",
     ("planner/planning_spend.py", "runs"): "spend: the goal's planning runs, and what they cost",
     ("planner/service.py", "goal_cancel_effects"): "the goal's lifecycle: what canceling the goal stops",

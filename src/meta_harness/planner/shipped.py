@@ -132,7 +132,7 @@ async def record(
     tasks: TaskClient,
     host: code_hosts.CodeHost,
     now: datetime | None = None,
-    acts_as_of: Callable[[str | None], str] = acting.of_goal,
+    acts_as_of: Callable[[dict[str, Any]], str] = acting.of_task_row,
 ) -> list[str]:
     """One pass: record the version each waiting merge shipped in, once its release exists. Returns the versions
     recorded. A merge whose task or releases cannot be read now is looked at again on the next pass, so one repo's
@@ -152,8 +152,8 @@ async def record(
             continue
         goal_id = task.get("goal_id") or None
         try:
-            # The code host is read as the task's goal's operator, or the GitHub App for a task of no goal.
-            with work.current().acting(await asyncio.to_thread(acts_as_of, goal_id)).run():
+            # The code host is read with the access the task's own work uses.
+            with work.current().acting(await asyncio.to_thread(acts_as_of, task)).run():
                 found = await shipped_in(reads, repo, merge)
         except errors.OutsideError as err:
             # A repo the code host does not show has no release to find.

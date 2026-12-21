@@ -42,6 +42,11 @@ RECORDED = {
         "ImageMissing: the image harness-pi:old is not on this machine. Build it, or name an image it has in the "
         "harness profile",
     ),
+    "NotAMuxxyDev": (
+        "run_not_held",
+        "NotAMuxxyDev: nothing was pushed: the owner of this task's goal is not a Muxxy dev, and only a Muxxy dev's goal "
+        "changes acme/muxxy, Muxxy's own repo. A sysadmin can make them one on the Users page, then retry the task",
+    ),
     "max_turns": (
         "run_ended_for_good",
         "run 1 on harness:pi/claude:opus ended for good: ended ERROR (max_turns): None",

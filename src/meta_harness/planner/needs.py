@@ -26,6 +26,7 @@ be stuck. The planner's `watch` pass reads the whole list on a pace and tells ea
 
 import asyncio
 import contextvars
+import functools
 import json
 import logging
 import threading
@@ -36,7 +37,7 @@ from typing import Any
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, Field
 
-from meta_harness import access_levels, db, github_user, kept, outside, owners
+from meta_harness import access_levels, acting, db, github_user, kept, outside, owners
 from meta_harness import said as plain_words
 from meta_harness.health import destination
 from meta_harness.planner import membership
@@ -53,7 +54,8 @@ from meta_harness.planner import (
     start_after,
     store,
 )
-from meta_harness.supervisor import failures
+from meta_harness.supervisor import failures, rules
+from meta_harness.work import Work
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -68,7 +70,7 @@ def missing_scopes(goal: dict) -> list[str]:
     """The scopes in `github_user.SCOPE` that the GitHub connection the goal acts as lacks. None for a goal that
     acts as the GitHub App, for one whose operator has no working connection (that is another need), and for a
     deployment with no connection feature."""
-    who = goal.get("acts_as") or ""
+    who = acting.of(goal)
     if not who or github_user.settings() is None:
         return []
     from meta_harness.planner import github_api
@@ -80,12 +82,16 @@ def missing_scopes(goal: dict) -> list[str]:
 
 
 def app_page(goal: dict) -> str:
-    """The GitHub App's permission page for the goal's repos, read at most once an hour (destination.app_pages).
-    Empty for a goal that names a person's connection, when no App is configured or when its page cannot be read."""
+    """The GitHub App's permission page for the goal's repos (app_page_of). Empty for a goal that names a person's
+    connection."""
+    return "" if acting.of(goal) else app_page_of(goal.get("repos") or [])
+
+
+def app_page_of(repos: list[str]) -> str:
+    """The permission page of the GitHub App that serves these repos, read at most once an hour
+    (destination.app_pages). Empty when no App is configured or its page cannot be read."""
     from meta_harness import github_app
 
-    if not actions.acts_as_app(goal):
-        return ""
     try:
         if not github_app.apps_from_env():
             return ""
@@ -94,7 +100,7 @@ def app_page(goal: dict) -> str:
     apps = github_app.GitHubApps()
     # The read runs in a thread that has no event loop, so it blocks nothing else.
     pages = destination.app_pages(lambda: asyncio.run(apps.pages()))
-    return destination.app_page(pages, " ".join(goal.get("repos") or []))
+    return destination.app_page(pages, " ".join(repos))
 
 
 def answers(goal: dict) -> bool:
@@ -105,17 +111,88 @@ def answers(goal: dict) -> bool:
     return access_levels.at_least(owners.access_of(goal), access_levels.APPROVE)
 
 
+# A sysadmin's look at the goals outside their own list that wait for one (sysadmins_part).
+FOR_SYSADMINS = Work.for_deployment("goals that wait for a sysadmin")
+
+
+def for_sysadmins(need: dict) -> bool:
+    """Whether a sysadmin alone answers the need, whoever owns its goal: what the deployment's GitHub App lacks
+    (actions.for_app, actions.to_sysadmin), or a step on GitHub for an owner with no access there."""
+    return need.get(actions.GIVEN_BY) == actions.SYSADMIN
+
+
+# What a goal has that waits for a sysadmin (left_to_sysadmin), each a sentence of goal_standing.WAITS_SYSADMIN.
+WORKFLOWS, THE_APP, ON_GITHUB = "workflows", "the_app", "on_github"
+
+
+def _held_for_access(conn: Any, goal_id: str | None = None) -> list[str]:
+    """The goals, or this one alone, with an open issue held until Muxxy may change a workflow file."""
+    rows = conn.execute(
+        "SELECT DISTINCT goal_id FROM planner.issue_link WHERE held_kind = 'access' AND state = 'open' "
+        "AND task_id IS NULL AND NOT dropped AND (%s::text IS NULL OR goal_id = %s) ORDER BY goal_id",
+        (goal_id, goal_id),
+    ).fetchall()
+    return [str(found) for (found,) in rows]
+
+
+def left_to_sysadmin(goal: dict, tasks: list[dict]) -> str:
+    """What the goal has that waits for a sysadmin, or "" for nothing: an issue that waits until the GitHub App may
+    change a workflow file (WORKFLOWS), a task that stopped on what the App lacks (THE_APP), or a pull request that
+    waits for a step on GitHub (ON_GITHUB). The line at the top of its page says it to a reader the goal asks nothing of
+    (goal_standing.of): a sysadmin is asked instead. tasks: the goal's current ones."""
+    if acting.of(goal):
+        return ""
+    waiting = [task for task in tasks if actions.waits_on_operator(task) and actions.for_sysadmin(goal, task)]
+    if waiting:
+        return THE_APP if any(actions.app_lacked(task) for task in waiting) else ON_GITHUB
+    with db.session(autocommit=True) as conn:
+        return WORKFLOWS if _held_for_access(conn, goal["id"]) else ""
+
+
+def sysadmins_part(listed: set[str], waiting: list[dict]) -> list[dict]:
+    """What a sysadmin alone gives (for_sysadmins) in each open goal outside the sysadmin's own list (`listed`), such as
+    one of a user who works through the GitHub App: its owner is not asked, so without this nobody would be. Read as
+    the deployment's own work, and only these needs of the goal's are kept. waiting: every task that waits on a person,
+    which the list has read already. A sysadmin's holds every user's, and no other task of a goal decides these needs,
+    so this asks the Task API nothing."""
+    stopped: dict[str, list[dict]] = {}
+    for task in waiting:
+        if task.get("goal_id") and (task.get("standing") or {}).get("situation") in rules.FOR_SYSADMIN:
+            stopped.setdefault(str(task["goal_id"]), []).append(task)
+    found: list[dict] = []
+    with FOR_SYSADMINS.run():
+        with db.session(autocommit=True) as conn:
+            goals = [store.get(conn, goal_id) for goal_id in sorted({*_held_for_access(conn), *stopped} - listed)]
+        for goal in goals:
+            if asks_of(goal) and not acting.of(goal):
+                theirs, _ = _needs_part(goal, functools.partial(stopped.get, goal["id"], []))
+                found += [need for need in theirs if for_sysadmins(need)]
+    return found
+
+
 def for_reader(goal: dict, found: list[dict], tasks: list[dict] | None = None) -> list[dict]:
-    """The goal's needs that the person reading them can answer. One who may only read the goal is asked nothing,
-    such as a sysadmin reading another user's goal, whose needs are its owner's, and one who may approve its changes
-    but not change it is asked only for those approvals (actions.approves, by the goal's tasks). A need for a GitHub
-    permission is theirs only when the goal acts as their connection (`acts_as`). Its button connects the GitHub
-    account of whoever presses it. For anyone else that changes nothing, and the need stays (First principles 6). A
-    project's pick-up status is chosen only by a sysadmin, in Issue trackers: the goal's plan tells anyone else why it
-    waits (actions.PICKUP_SAID). Work that names nobody, such as the planner's watch, reads every need."""
-    reader = owners.asking()
-    if reader is None:
+    """The goal's needs that the person reading them can answer. What a sysadmin alone gives (for_sysadmins), such as a
+    permission of the GitHub App, is asked of each sysadmin reading the goal, whoever owns it, and of nobody else. The
+    rest go by what the reader may do with the goal (_by_access). Work that names nobody, such as the planner's watch,
+    reads every need."""
+    if owners.asking() is None:
         return found
+    theirs = _by_access(goal, found, tasks)
+    if not owners.asking_admin():
+        return theirs
+    return [need for need in found if for_sysadmins(need) or need in theirs]
+
+
+def _by_access(goal: dict, found: list[dict], tasks: list[dict] | None = None) -> list[dict]:
+    """The needs whoever is asking can answer by what they may do with the goal. One who may only read the goal is
+    asked nothing, such as a sysadmin reading another user's goal, whose needs are its owner's, and one who may approve
+    its changes but not change it is asked only for those approvals (actions.approves, by the goal's tasks). A need for
+    a scope of a GitHub connection is theirs only when the goal acts as their connection (acting.of). Its button
+    connects the GitHub account of whoever presses it. For anyone else that changes nothing, and the need stays (First
+    principles 6). One a sysadmin alone answers is nobody's here (for_reader). A project's pick-up status is chosen only
+    by a sysadmin, in Issue trackers: the goal's plan tells anyone else why it waits (actions.PICKUP_SAID)."""
+    found = [need for need in found if not for_sysadmins(need)]
+    reader = owners.asking() or ""
     held = owners.access_of(goal)
     if not access_levels.at_least(held, access_levels.APPROVE):
         return []
@@ -125,10 +202,9 @@ def for_reader(goal: dict, found: list[dict], tasks: list[dict] | None = None) -
     # Choosing a pick-up status is a change of the trackers configuration.
     if not owners.changes_area("trackers"):
         found = [need for need in found if need["action"] != actions.CHOOSE_PICKUP]
-    if str(goal.get("acts_as") or "").strip().lower() == reader.strip().lower():
+    if acting.of(goal).strip().lower() == reader.strip().lower():
         return found
-    # The GitHub App's permission page (a `link`) is the same for every reader.
-    return [need for need in found if need["action"] != "grant_github" or need.get("link")]
+    return [need for need in found if need["action"] != "grant_github"]
 
 
 def of_goal(goal: dict, tasks: list[dict], most: int = ALL) -> list[dict]:
@@ -378,21 +454,25 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
                 its_needs, its_held = part.result()
                 found += its_needs
                 held += its_held
+    # Read once, for the tasks of no goal and for what waits for a sysadmin.
+    waiting: list[dict] = []
+    try:
+        waiting = tasks.held_by("operator")
+    except Exception as err:  # noqa: BLE001 - the goals' needs are still the answer
+        log.warning(
+            "could not read the tasks of no goal that wait on the operator: %s", err, extra={"problem": "outside"}
+        )
+    if owners.asking_admin():
+        found += sysadmins_part({goal["id"] for goal in goals}, waiting)
     try:
         for task in tasks.held_by("outside"):
             if not task.get("goal_id") and (system := held_by(task)):
                 held.append(_waits(system, "open_task", task.get("title") or task["id"], None, task_id=task["id"]))
     except Exception as err:  # noqa: BLE001 - the needs are still the answer
         log.info("the tasks of no goal that an outage holds could not be read, and are read again: %s", err)
-    try:
-        alone = [t for t in tasks.held_by("operator") if not t.get("goal_id")]
-    except Exception as err:  # noqa: BLE001 - the goals' needs are still the answer
-        log.warning(
-            "could not read the tasks of no goal that wait on the operator: %s", err, extra={"problem": "outside"}
-        )
-        alone = []
-    for task in alone:
-        found += [{**need, "goal": ""} for need in actions.for_task(task)]
+    for task in waiting:
+        if not task.get("goal_id"):
+            found += [{**need, "goal": ""} for need in actions.for_task(task)]
     if events is not None:
         try:
             found += [{**need, "goal": ""} for need in actions.for_settings(settings_reports(events))]
@@ -414,13 +494,14 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     return [{**need, "key": key_of(need), "said": actions.said_of(need)} for need in found], apart
 
 
-def _goal_part(goal: dict, tasks: Any) -> tuple[list[dict], list[dict]]:
-    """One goal's part of gather_both: its needs, each with the goal's title, and the work an outside system holds
-    of it. A goal that cannot be read is logged and has no part, so the other goals' needs are still listed."""
+def _needs_part(goal: dict, read: Callable[[], list[dict]]) -> tuple[list[dict], list[dict] | None]:
+    """One goal's needs, each with the goal's title, and the goal's current tasks they are worked out from. read: reads
+    those tasks. A goal that cannot be read is logged and has no needs and None, so the other goals' are still
+    listed."""
     title = goal.get("title") or (goal.get("statement") or "")[:120]
     try:
-        its_tasks = membership.current(tasks.list(None, goal["id"], None))
-        needs = of_goal(goal, its_tasks)
+        its_tasks = membership.current(read())
+        return [{**need, "goal": title} for need in of_goal(goal, its_tasks)], its_tasks
     except Exception as err:  # noqa: BLE001 - one goal's trouble does not hide the others' needs
         # Most often the task API did not answer.
         log.warning(
@@ -430,13 +511,21 @@ def _goal_part(goal: dict, tasks: Any) -> tuple[list[dict], list[dict]]:
             err,
             extra={"problem": "outside"},
         )
+        return [], None
+
+
+def _goal_part(goal: dict, tasks: Any) -> tuple[list[dict], list[dict]]:
+    """One goal's part of gather_both: its needs, and the work an outside system holds of it. A goal that cannot be read
+    has no part (_needs_part)."""
+    found, its_tasks = _needs_part(goal, functools.partial(tasks.list, None, goal["id"], None))
+    if its_tasks is None:
         return [], []
     held: list[dict] = []
     try:
         held = waiting_of_goal(goal, its_tasks)
     except Exception as err:  # noqa: BLE001 - the needs are still the answer
         log.info("goal %s: what an outage holds of it could not be read, and is read again: %s", goal["id"], err)
-    return [{**need, "goal": title} for need in needs], held
+    return found, held
 
 
 def unmoved_part(events: Any) -> list[dict]:

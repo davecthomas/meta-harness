@@ -475,6 +475,16 @@ REGISTRY: list[EventType] = [
     ),
     # Someone asked for a run of a change after it was approved, so it waits for an approval again. why: in words.
     EventType("approval_ended", 1, _object({"why": {"type": "string"}}, ["why"])),
+    # A change to Muxxy's own repo merged on a sysadmin's approval, and their own GitHub connection did not make the
+    # merge (run_service/merge_as.py). merged_as: whose did, "" for the GitHub App.
+    EventType(
+        "merged_on_approval",
+        1,
+        _object(
+            {"pr_url": {"type": "string"}, "approved_by": {"type": "string"}, "merged_as": {"type": "string"}},
+            ["pr_url", "approved_by", "merged_as"],
+        ),
+    ),
     EventType("operator_review_released", 1, _object({}, [])),
     EventType(
         "operator_review_submitted",
@@ -2313,6 +2323,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "issue_statuses_chosen": ("issue", "needs"),
     "kill_switch_changed": ("config",),
     "merge_checks": ("repo",),
+    "merged_on_approval": ("task",),
     "model_call": (),
     "model_text": (),
     "narrative_written": ("report",),

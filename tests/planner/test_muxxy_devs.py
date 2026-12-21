@@ -78,10 +78,6 @@ def test_an_admin_and_a_muxxy_dev_steer_muxxy_and_a_user_or_one_who_left_does_no
     )
     with db.connect(autocommit=True) as conn:
         found = {email: users.is_muxxy_dev(conn, email) for email in ("root@example.com", "PAT@example.com", "ana@example.com", "gone@example.com")}  # fmt: skip
-        conn.execute("DELETE FROM planner.github_connection WHERE identity = 'pat@example.com'")
-        conn.execute(
-            "INSERT INTO planner.github_connection (identity, login, state) VALUES ('pat@example.com', 'Pat-GH', 'connected')"
-        )
     assert found == {
         "root@example.com": True,
         "PAT@example.com": True,
@@ -90,9 +86,6 @@ def test_an_admin_and_a_muxxy_dev_steer_muxxy_and_a_user_or_one_who_left_does_no
     }
     devs = muxxy_devs.devs()
     assert {"root@example.com", "pat@example.com"} <= devs.emails and "ana@example.com" not in devs.emails
-    assert "pat-gh" in devs.logins
-    with db.connect(autocommit=True) as conn:
-        conn.execute("DELETE FROM planner.github_connection WHERE identity = 'pat@example.com'")
 
 
 def test_only_a_muxxy_dev_or_an_admin_names_muxxys_own_repo_for_a_goal(users_world, monkeypatch):
@@ -111,8 +104,23 @@ def test_only_a_muxxy_dev_or_an_admin_names_muxxys_own_repo_for_a_goal(users_wor
     assert allowed.status_code != 403, allowed.text
 
 
-def test_who_wrote_an_issue_is_its_trackers_author_and_one_it_does_not_name_is_an_outsiders():
-    found = muxxy_devs.Devs(frozenset({"pat@example.com"}), frozenset({"pat-gh"}))
+@pytest.fixture
+def accounts():
+    """Pat, a Muxxy dev, connected GitHub before Muxxy kept account numbers, and Sam, another, connected account 42."""
+    _people(("pat@example.com", "user", True, "active"), ("sam@example.com", "user", True, "active"))
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM planner.github_connection")
+        conn.execute(
+            "INSERT INTO planner.github_connection (identity, login, user_id, state) VALUES "
+            "('pat@example.com', 'Pat-GH', NULL, 'connected'), ('sam@example.com', 'sam-old', 42, 'connected')"
+        )
+    yield
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM planner.github_connection")
+
+
+def test_who_wrote_an_issue_is_its_trackers_author_and_one_it_does_not_name_is_an_outsiders(accounts):
+    found = muxxy_devs.Devs(frozenset({"pat@example.com"}))
     assert muxxy_devs.wrote(_issue("jira:VL-1", email="Pat@example.com"), found)
     assert not muxxy_devs.wrote(_issue("jira:VL-2", author="Pat Dev", email="mallory@example.com"), found)
     assert not muxxy_devs.wrote(_issue("jira:VL-3", author="Pat Dev"), found), "a hidden email names nobody"
@@ -122,11 +130,23 @@ def test_who_wrote_an_issue_is_its_trackers_author_and_one_it_does_not_name_is_a
     assert muxxy_devs.wrote(_issue("mh:7"), found), "Muxxy's own tracker is written by its goals' plans"
 
 
+async def test_a_renamed_accounts_old_login_writes_no_issue_as_the_dev_who_connected_it(accounts, monkeypatch):
+    """Sam renamed their account, and someone else took its old login: they steer nothing, and Sam still does."""
+    monkeypatch.setattr(muxxy_devs, "own_repo", lambda: OWN)
+    found, goal = muxxy_devs.devs(), {"repos": [OWN]}
+    theirs, other = _issue(f"github:{OWN}#81", author="Sam-New"), _issue(f"github:{OWN}#82", author="sam-old")
+    theirs.author_number, other.author_number = 42, 99
+    assert muxxy_devs.wrote(theirs, found) and not await muxxy_devs.outsider(theirs, goal, found)
+    assert not muxxy_devs.wrote(other, found) and await muxxy_devs.outsider(other, goal, found)
+    assert await muxxy_devs.authors(theirs, None, found) == ("sam@example.com",)
+    assert await muxxy_devs.authors(other, None, found) == ("github:sam-old#99",)
+
+
 async def test_a_goal_on_muxxys_own_repo_reads_a_non_devs_issue_as_an_outsiders_and_any_other_goal_as_before(
     monkeypatch,
 ):
     monkeypatch.setattr(muxxy_devs, "own_repo", lambda: OWN)
-    found = muxxy_devs.Devs(frozenset({"pat@example.com"}), frozenset())
+    found = muxxy_devs.Devs(frozenset({"pat@example.com"}))
     on_muxxy, elsewhere = {"repos": [OWN]}, {"repos": ["acme/web"]}
     collaborator = _issue("github:acme/web#1", author="someone", association="COLLABORATOR")
     assert await muxxy_devs.outsider(_issue("jira:VL-9", email="ana@example.com"), on_muxxy, found)
@@ -135,11 +155,15 @@ async def test_a_goal_on_muxxys_own_repo_reads_a_non_devs_issue_as_an_outsiders_
     assert await muxxy_devs.outsider(_issue("github:acme/web#2", author="x", association="NONE"), elsewhere, found)
 
 
-def test_a_goal_on_muxxys_own_repo_holds_an_issue_no_muxxy_dev_wrote_and_takes_in_a_devs(world, monkeypatch):  # noqa: F811
+def test_a_goal_on_muxxys_own_repo_holds_an_issue_no_muxxy_dev_wrote_and_takes_in_a_devs(
+    world,  # noqa: F811
+    accounts,
+    monkeypatch,
+):
     client, events, tracker, tasks, sizer = world
     goal = _goal(client)
     monkeypatch.setattr(muxxy_devs, "own_repo", lambda: REPO.lower())
-    monkeypatch.setattr(muxxy_devs, "devs", lambda: muxxy_devs.Devs(frozenset(), frozenset({"pat-gh"})))
+    monkeypatch.setattr(muxxy_devs, "devs", lambda: muxxy_devs.Devs(frozenset({"pat@example.com"})))
     theirs = tracker.add(REPO, _number(), body=f"Fix the footer.\n\n{CHECKS}", labels=[goal["label"]])
     tracker.issues[theirs].author, tracker.issues[theirs].author_association = "ana-gh", "COLLABORATOR"
     mine = tracker.add(REPO, _number(), body=f"Fix the header.\n\n{CHECKS}", labels=[goal["label"]])
@@ -170,10 +194,10 @@ def test_a_goal_on_muxxys_own_repo_is_held_only_by_a_muxxy_dev_whatever_route_gi
         with pytest.raises(
             store.GoalError, match="Only a Muxxy dev can start or change a goal that works on acme/muxxy"
         ):
-            store.update(conn, goal["id"], repos=[REPO, OWN])
+            store.update(conn, goal["id"], repos=[OWN])
         conn.execute("UPDATE planner.goal SET owner = 'pat@example.com' WHERE id = %s", (goal["id"],))
-        changed, _ = store.update(conn, goal["id"], repos=[REPO, OWN])
-    assert OWN in changed["repos"]
+        changed, _ = store.update(conn, goal["id"], repos=[OWN])
+    assert changed["repos"] == [OWN]
 
 
 def test_only_a_muxxy_dev_runs_or_adds_an_issue_on_a_goal_on_muxxys_own_repo_though_they_own_it(world, monkeypatch):  # noqa: F811
@@ -215,7 +239,7 @@ class _History:
 async def test_a_devs_jira_issue_another_person_reworded_is_read_first_and_muxxys_own_filings_are_trusted(monkeypatch):
     monkeypatch.setattr(muxxy_devs, "own_repo", lambda: OWN)
     monkeypatch.setattr(muxxy_devs, "_edited", {})
-    found = muxxy_devs.Devs(frozenset({"pat@example.com"}), frozenset(), frozenset({"jira:VL-50"}))
+    found = muxxy_devs.Devs(frozenset({"pat@example.com"}), frozenset({"jira:VL-50"}))
     goal = {"repos": [OWN]}
     assert not await muxxy_devs.outsider(
         _issue("jira:VL-10", email="pat@example.com"), goal, found, _History(["pat@example.com"])

@@ -17,7 +17,7 @@ from typing import Any, Awaitable, Callable, Literal
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, ConfigDict, Field
 
-from meta_harness import access_levels, code_hosts, db, errors, inbound, outbound, work
+from meta_harness import access_levels, code_hosts, db, errors, inbound, outbound, owners, work
 from meta_harness.planner import (
     budget_api,
     cancel_issues,
@@ -26,6 +26,7 @@ from meta_harness.planner import (
     goal_edits,
     issue_repo,
     membership,
+    muxxy_devs,
     plan_review,
     self_healing,
     store,
@@ -147,9 +148,15 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
             new = [name for name in fields["repos"] if name.lower() not in have]
             if new:
                 try:
-                    checked_new = await hooks.goal_repos(new, who)
+                    # Only the new repos are checked for reach. What they may stand beside is read from the whole list.
+                    checked_new = await hooks.goal_repos(new, who, goal, together=False)
                     kept = [name for name in fields["repos"] if name.lower() in have]
                     fields["repos"] = [*kept, *checked_new]
+                    owner = owners.owner_of(goal)
+                    unreachable = (
+                        await asyncio.to_thread(muxxy_devs.why_not_together, owner, fields["repos"], goal["repos"])
+                        or None
+                    )
                 except (errors.YoursToFix, errors.SettingError) as err:
                     unreachable = str(err)
         return fields, unreachable

@@ -23,10 +23,10 @@ from read_only import NAMES, READ_ONLY, SYSADMIN_DOES_IT, example, person, url
 
 pytestmark = pytest.mark.db
 
-# The writes with a check of their own, besides the change load: Stop, which a sysadmin makes to a goal they may not
-# change (access_levels.STOPPERS, owners.may_stop). A Muxxy dev gets 403 from it in its own words, and
-# tests/planner/test_sysadmin_stop.py holds the rest of it.
-OWN_CHECK = {("POST", "/v1/goals/{goal_id}/stop")}
+# The writes with a check of their own, besides the change load: Stop, and the cancel of a goal's tasks on Muxxy's own
+# repo, which a sysadmin makes to a goal they may not change (access_levels.STOPPERS, owners.may_stop). A Muxxy dev
+# gets 403 from each in its own words. tests/planner/test_sysadmin_stop.py and test_cancel_tasks.py hold the rest.
+OWN_CHECK = {("POST", "/v1/goals/{goal_id}/stop"), ("POST", "/v1/goals/{goal_id}/cancel-tasks")}
 
 
 def _as(user: str, role: str = "user") -> dict:
@@ -148,7 +148,7 @@ def test_a_muxxy_dev_reads_another_devs_goal_on_muxxys_repo_and_an_admin_approve
     assert shown.json()["moves"] == [], "a reader is offered no move"
     as_admin = console.get(f"/v1/goals/{goal_id}", headers=_as(admin, "admin"))
     assert as_admin.status_code == 200 and as_admin.json()["access"] == "approve"
-    assert as_admin.json()["moves"] == ["stop"], "a sysadmin stops a running goal they may not change"
+    assert as_admin.json()["moves"] == ["stop", "cancel_tasks"], "a sysadmin stops a running goal they may not change"
     assert console.get(f"/v1/goals/{goal_id}", headers=_as(owner, "muxxy_dev")).json()["access"] == "change"
 
     refused = console.post(f"/v1/goals/{goal_id}/pause", headers=_as(admin, "admin"))
@@ -179,7 +179,9 @@ def test_a_sysadmin_stops_a_goal_the_devs_share_and_a_dev_reading_it_cannot(cons
     assert stopped.status_code == 200, stopped.text
     with db.connect(autocommit=True) as conn:
         assert store.get(conn, goal_id)["status"] == "paused"
-    assert console.get(f"/v1/goals/{goal_id}", headers=_as(admin, "admin")).json()["moves"] == [], "stopped once"
+    assert console.get(f"/v1/goals/{goal_id}", headers=_as(admin, "admin")).json()["moves"] == ["cancel_tasks"], (
+        "stopped once"
+    )
 
 
 def _spend_keys(value: Any, at: str = "") -> list[str]:

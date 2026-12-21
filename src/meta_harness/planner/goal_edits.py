@@ -202,7 +202,7 @@ def _list(text: str) -> list[str]:
 
 
 def register(app: FastAPI, operator: Callable[..., str], goal_repos: Callable[..., Awaitable[Any]]) -> None:
-    """Adds the route. goal_repos(names, who) is the save's check of the repos a person may name."""
+    """Adds the route. goal_repos(names, who, goal) is the save's check of the repos a person may name for the goal."""
 
     def read(goal_id: str, change: Change, unreachable: str | None) -> dict:
         with db.session(autocommit=True) as conn:
@@ -233,7 +233,7 @@ def register(app: FastAPI, operator: Callable[..., str], goal_repos: Callable[..
         unreachable = None
         if change.repos:
             try:
-                await goal_repos(change.repos, who)
+                await goal_repos(change.repos, who, goal)
             except (errors.YoursToFix, errors.SettingError) as err:
                 unreachable = str(err)
         return owners.spend_shown(goal, await asyncio.to_thread(read, goal_id, change, unreachable))

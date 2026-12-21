@@ -180,6 +180,13 @@ export function useWaitingNeeds(): (need: Need, goalId: string) => string | unde
     waiting.find((w) => aboutGoal(w.need, goalId) && (need.task_id ? w.need.task_id === need.task_id : !w.need.task_id && w.need.action === need.action && w.need.ref === need.ref))?.system;
 }
 
+// The page outside Muxxy that a task's need opens, as the planner serves it, such as the GitHub App's own page for a
+// sysadmin. Undefined when the task has no such need for this person.
+export function useTaskLink(taskId: string): string | undefined {
+  const { items } = useNeedsYou();
+  return items?.find((i) => i.need.task_id === taskId)?.need.link;
+}
+
 // The outside system a goal waits on, when all the list holds about it is waiting. Undefined otherwise.
 export function useWaitingGoals(): (goalId: string) => string | undefined {
   const { items, waiting } = useNeedsYou();

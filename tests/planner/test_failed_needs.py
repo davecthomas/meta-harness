@@ -43,6 +43,9 @@ def _expected(lift: str, standing: bool) -> list[tuple[str, str]]:
     if lift == failures.WAIT:
         # Only once what it waited for is back does the Task Manager ask a person, and then a new run can pass.
         return [("retry", "t-1")] if standing else []
+    if lift == "install_app" and not standing:
+        # What the GitHub App lacks is a sysadmin's to give, at the App's page (tests/planner/test_sysadmins_step.py).
+        return [("grant_github", "t-1")]
     return [("retry" if lift == failures.RUN else "open_task", "t-1")]
 
 

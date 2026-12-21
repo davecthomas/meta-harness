@@ -319,6 +319,37 @@ def test_reaching_trusted_is_recorded_once_ever(people):
     assert trust.level(PAT) == trust.TRUSTED and notes() == 1
 
 
+def _started_over(conn, dev: str) -> int:
+    return [entry["outcome"] for entry in trust.entries(conn, dev)].count(trust.STARTED_OVER)
+
+
+@pytest.mark.parametrize("through_admin", [False, True])
+def test_a_record_starts_over_once_as_the_role_ends_and_what_closes_after_it_is_no_decision(world, through_admin):
+    client, _, conn = world
+
+    def role(name: str) -> None:
+        assert client.patch(f"/v1/admin/users/{PAT}", json={"role": name}, headers=OPERATOR).status_code == 200
+
+    _record(conn, "aaa")
+    if through_admin:
+        role("admin")
+        assert _started_over(conn, PAT) == 0
+    role("user")
+    assert _started_over(conn, PAT) == 1
+    role("user")
+    # Muxxy cancels what waits for a review, now that its goal's owner is no Muxxy dev (former_devs.py).
+    assert trust.decided(conn, PAT, trust.WITHDRAWN, ROOT_USER, "t-left", _pull(9), trust.NEW_DEV) == []
+    assert client.delete(f"/v1/admin/users/{PAT}", headers=OPERATOR).status_code == 200
+    assert _started_over(conn, PAT) == 1 and trust.entries(conn, PAT)[-1]["outcome"] == trust.STARTED_OVER
+    # Invited again as a Muxxy dev, they are New.
+    conn.execute(
+        "INSERT INTO planner.console_user (email, role, muxxy_dev, status, invited_by) VALUES (%s, 'user', true, 'active', "
+        "'x') ON CONFLICT (email) DO UPDATE SET role = 'user', muxxy_dev = true, status = 'active'",
+        (PAT,),
+    )
+    assert trust.level(PAT) == trust.NEW and trust.standing_entries(trust.entries(conn, PAT)) == []
+
+
 def test_a_dev_made_a_user_or_removed_starts_over_and_one_made_an_admin_does_not(world):
     client, _, conn = world
     for dev in (PAT, SAM):

@@ -3,12 +3,13 @@ a fake code host holds, and the planner's own answer on whose change it is, work
 
 import asyncio
 import uuid
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
 from temporalio.testing import ActivityEnvironment
 
-from meta_harness import clients, code_hosts, db
+from meta_harness import acting, clients, code_hosts, db
 from meta_harness.planner import change_authors, muxxy_devs, trust
 from meta_harness.run_service import activities, change_gate
 from meta_harness.run_service.shared import ApprovalDue, ApprovalRequest, MergeRequest, MergeResult
@@ -74,7 +75,7 @@ class Host:
     async def parent_of(self, repo: str, sha: str) -> str:
         return self.parents[sha]
 
-    async def merge_pull_request(self, repo, number, head_sha, base=None, kind="", provenance=None):
+    async def merge_pull_request(self, repo, number, head_sha, base=None, kind="", provenance=None, merges_as=""):
         if self.base_in:
             self.head, self.base_in = self.base_in, None
             return "head_changed", "", self.head, f"{code_hosts.BROUGHT} main into the branch: 1 new commits"
@@ -83,6 +84,62 @@ class Host:
         self.merges.append(head_sha)
         self.state = "merged"
         return "merged", "m" * 40, head_sha, ""
+
+
+APP = "the App"
+# GitHub's own merge of a pull request, which `world` replaces with the fake host's.
+MERGE_PULL_REQUEST = code_hosts.GitHub.merge_pull_request
+
+
+class Wire:
+    """GitHub itself, at the calls Muxxy makes to merge the change `host` holds: whose access made each, and what it
+    says. A person here holds the connection that `connect` gave them."""
+
+    def __init__(self, host: Host) -> None:
+        self.host = host
+        # Each call: whose access made it, its method and its path, and the body of each that writes.
+        self.calls: list[tuple[str, str, str]] = []
+        self.bodies: list[dict[str, Any]] = []
+        self.behind = 0
+        # What GitHub says of the pull request each time it is asked, the last answer for good.
+        self.states = ["clean"]
+        # Why GitHub refuses a person, by their identity: the status it answers, and whether a later try may work.
+        self.refuses: dict[str, tuple[int | None, bool]] = {}
+
+    @property
+    def writes(self) -> list[tuple[str, str]]:
+        """Who made each call that writes, and what it was: `merge` or `bring the base in`."""
+        said = {"PUT": "merge", "POST": "bring the base in"}
+        return [(who, said[method]) for who, method, _ in self.calls if method != "GET"]
+
+    async def app(self, repo: str, permissions: dict, method: str, path: str, **sent: Any) -> Any:
+        return self._answer(APP, method, path, sent)
+
+    async def person(self, who: str, method: str, path: str, transport: Any = None, **sent: Any) -> Any:
+        if refused := self.refuses.get(who):
+            self.calls.append((who, method, path))
+            raise acting.ActingError(f"GitHub answered {refused[0]}", retryable=refused[1], status=refused[0])
+        return self._answer(who, method, path, sent)
+
+    def _answer(self, who: str, method: str, path: str, sent: dict) -> Any:
+        self.calls.append((who, method, path))
+        host = self.host
+        if method == "GET" and "/compare/" in path:
+            return {"behind_by": self.behind, "files": []}
+        if method == "GET":
+            state = self.states.pop(0) if len(self.states) > 1 else self.states[0]
+            pull = {"state": "open", "head": {"sha": host.head, "ref": "mh/t"}, "mergeable_state": state}
+            return {**pull, "merged": True, "merge_commit_sha": "m" * 40} if host.state == "merged" else pull
+        self.bodies.append(sent["json"])
+        if method == "POST":
+            self.behind, host.head = 0, host.commit(host.commits[host.head], host.head)
+            return {"sha": host.head}
+        # A sysadmin may merge past the repo's rules, and the App may not.
+        if host.state == "merged" or (who == APP and self.states[0] == "blocked"):
+            raise code_hosts.CodeHostError("GitHub answered 405: not mergeable", status=405)
+        host.merges.append(sent["json"]["sha"])
+        host.state = "merged"
+        return {"sha": "m" * 40}
 
 
 class World:
@@ -174,12 +231,19 @@ class World:
         ).fetchall()
         return [(row[0], bool(row[1])) for row in rows]
 
+    def connect(self, who: str, login: str, number: int | None = 7, state: str = "connected") -> None:
+        """The person connected this GitHub account, under the email their sign-in gave."""
+        self.conn.execute(
+            "INSERT INTO planner.github_connection (identity, login, user_id, state) VALUES (%s, %s, %s, %s)",
+            (who, login, number, state),
+        )
+
     def told(self, kind: str) -> list[dict]:
         return [payload for name, payload in self.events if name == kind]
 
 
 @pytest.fixture
-def world(people, monkeypatch) -> World:
+def world(people, monkeypatch) -> Iterator[World]:
     """Muxxy's own repo is OWN, PAT and SAM are new Muxxy devs, and nothing is drawn for a spot check."""
     host, jira = Host(), Jira()
     jira.adapter = lambda scheme: jira if scheme == "jira" else None  # type: ignore[attr-defined]
@@ -206,7 +270,39 @@ def world(people, monkeypatch) -> World:
         monkeypatch.setattr(code_hosts.GitHub, name, staticmethod(getattr(host, name)))
     monkeypatch.setattr(activities.events, "emit", lambda kind, payload=None, **k: made.events.append((kind, payload)))
     people.execute("DELETE FROM planner.github_connection")
+    yield made
+    people.execute("DELETE FROM planner.github_connection")
+
+
+@pytest.fixture
+def wire(world, monkeypatch) -> Wire:
+    """The world with GitHub answering at each call, so a test sees whose access made it."""
+    made = Wire(world.host)
+
+    class Apps:
+        call = staticmethod(made.app)
+
+    monkeypatch.setattr(code_hosts.GitHub, "merge_pull_request", MERGE_PULL_REQUEST)
+    monkeypatch.setattr(code_hosts.github, "apps", Apps)
+    monkeypatch.setattr(code_hosts.github, "CLEAR_WAITS", (0.0, 0.0))
+    monkeypatch.setattr(acting, "call", made.person)
+    monkeypatch.setattr(acting, "connected", lambda who: True)
     return made
 
 
-__all__ = ["NOT_READ", "OWN", "PAT", "PROTECTED", "READ", "ROOT_USER", "SAM", "Host", "World", "_record", "world"]
+__all__ = [
+    "APP",
+    "NOT_READ",
+    "OWN",
+    "PAT",
+    "PROTECTED",
+    "READ",
+    "ROOT_USER",
+    "SAM",
+    "Host",
+    "Wire",
+    "World",
+    "_record",
+    "wire",
+    "world",
+]

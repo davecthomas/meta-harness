@@ -116,7 +116,7 @@ async def pass_at(events: Events, host: Host, minutes: int, tasks: Tasks | None 
         tasks or Tasks({"t-1": {"id": "t-1", "repo": "o/r", "goal_id": "g-1"}}),
         host,
         now=events.now,
-        acts_as_of=lambda goal_id: "pat" if goal_id == "g-1" else "",
+        acts_as_of=lambda task: "pat" if task.get("goal_id") == "g-1" else "",
     )
 
 

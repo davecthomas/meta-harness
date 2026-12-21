@@ -4,6 +4,7 @@ An issue's ref is `github:<owner>/<repo>#<number>`. Every call goes through the 
 `issues: read` to read and `issues: write` to create, comment or close.
 """
 
+import asyncio
 import logging
 import re
 from dataclasses import replace
@@ -11,7 +12,7 @@ from typing import Any
 from urllib.parse import quote
 
 from meta_harness import outbound
-from meta_harness import acting
+from meta_harness import acting, logins
 from meta_harness.github_app import GitHubAppError, GitHubApps
 from meta_harness.code_hosts import CodeHostSettingError, app_failed
 from meta_harness.issue_text import acceptance_checks, issue_paths
@@ -48,6 +49,8 @@ SCHEME = "github"
 READ_ISSUES = {"issues": "read"}
 # Creating a plan's issues and the goal's label for them, commenting, and closing.
 WRITE_ISSUES = {"issues": "write"}
+# Every set of permissions a call here asks the App for (health/checks.py asked).
+APP_ASKS = (READ_ISSUES, WRITE_ISSUES)
 REF = re.compile(r"^github:(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
 # "Depends on: #12, owner/repo#13" lines in an issue body.
 DEPENDS_LINE = re.compile(r"^\s*depends on:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
@@ -106,6 +109,7 @@ def _issue(repo: str, data: dict) -> Issue:
         updated_at=data.get("updated_at") or "",
         paths=issue_paths(body),
         author=(data.get("user") or {}).get("login") or "",
+        author_number=(data.get("user") or {}).get("id"),
         author_association=data.get("author_association") or "",
         # GitHub says why an issue closed: completed, or not planned.
         closed_as={"completed": CLOSED_DONE, "not_planned": CLOSED_WONT_DO}.get(data.get("state_reason") or "", "")
@@ -167,7 +171,10 @@ class GitHubTracker:
                 raise
 
     async def _call(self, repo: str, permissions: dict[str, str], method: str, path: str, **kwargs):
-        """One GitHub call, its failure as a TrackerError, so no caller needs to know the tracker is GitHub."""
+        """One GitHub call, its failure as a TrackerError, so no caller needs to know the tracker is GitHub. Text
+        written to Muxxy's own repo names people by their GitHub login (meta_harness.logins)."""
+        if "json" in kwargs:
+            kwargs["json"] = await logins.on_repo(repo, kwargs["json"])
         try:
             return await acting.github(self.apps, repo, permissions, method, path, **kwargs)
         except GitHubAppError as err:
@@ -180,7 +187,8 @@ class GitHubTracker:
         """The open issues with the label. With a limit of repos, one list call for each repo. With none, one
         search for each account of the repos the work's owner can push to, keeping only issues in those repos:
         an issue in a repo the owner cannot push to never reaches the goal. Searches are spaced by the turn's
-        spacer; list calls are not."""
+        spacer; list calls are not. Muxxy's own repo is listed by itself for a Muxxy dev, since the App reads it for
+        them and a search made as the App would leave out their other repos."""
         if repos:
             return [issue for repo in repos for issue in await self.list_open(repo, label)]
         from meta_harness import work
@@ -196,10 +204,13 @@ class GitHubTracker:
         pushable = {
             str(r["name"]).lower(): str(r["name"]) for r in offered.get("repos") or [] if r.get("access") == "write"
         }
+        by_app = [name for name in pushable.values() if not await asyncio.to_thread(acting.for_repo, who, name)]
+        for name in by_app:
+            del pushable[name.lower()]
         accounts: dict[str, str] = {}
         for name in pushable.values():
             accounts.setdefault(name.split("/")[0].lower(), name)
-        found: list[Issue] = []
+        found: list[Issue] = [issue for name in by_app for issue in await self.list_open(name, label)]
         for repo in accounts.values():
             account = repo.split("/")[0]
             for item in await self._search(

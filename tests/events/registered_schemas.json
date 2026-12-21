@@ -4910,5 +4910,25 @@
       "why"
     ],
     "additionalProperties": true
+  },
+  "merged_on_approval v1": {
+    "additionalProperties": true,
+    "properties": {
+      "approved_by": {
+        "type": "string"
+      },
+      "merged_as": {
+        "type": "string"
+      },
+      "pr_url": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "pr_url",
+      "approved_by",
+      "merged_as"
+    ],
+    "type": "object"
   }
 }

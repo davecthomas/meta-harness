@@ -181,6 +181,7 @@ async def call(
         raise GitHubUserError(f"GitHub answered {err.status} to {method} {path}: {capped(err.body)}") from err
 
 
-async def login_of(token: str, transport: httpx.AsyncBaseTransport | None = None) -> str:
-    """The GitHub login the token is for."""
-    return str((await call(token, "GET", "/user", transport))["login"])
+async def account_of(token: str, transport: httpx.AsyncBaseTransport | None = None) -> tuple[str, int | None]:
+    """The GitHub account the token is for: its login, and its number, which stays when the login changes."""
+    found = await call(token, "GET", "/user", transport)
+    return str(found["login"]), int(found["id"]) if found.get("id") else None
