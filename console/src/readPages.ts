@@ -3,6 +3,25 @@ import type { Page } from "./api";
 import type { Read } from "./client";
 import { shown, useData } from "./data";
 
+// The scroll check of a list that reads ahead: calls `more` whenever the sentinel (put it after the last row) comes
+// within a screen of view. on: whether there is more to read. again: changes when more rows land, so a sentinel
+// still in view asks for the next page.
+export function useNearEnd(more: () => void, on: boolean, again: unknown) {
+  const sentinel = useRef<HTMLDivElement | null>(null);
+  const ask = useRef(more);
+  ask.current = more;
+  useEffect(() => {
+    const node = sentinel.current;
+    if (!node || !on) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) ask.current();
+    }, { rootMargin: "100% 0px" });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [on, again]);
+  return sentinel;
+}
+
 // A list read through the store as one read of every row on the page: a page at first, and a page more each time
 // the end of the list comes within a screen of view, up to `most` rows, the most one read of the list may ask
 // for. The store reads it again when a row changes, so a status that moved shows in place and the reader keeps
@@ -18,16 +37,7 @@ export function useReadPages<T>(described: (offset: number, limit: number) => Re
   const items = page?.items ?? [];
   const total = page?.total ?? null;
   const done = total !== null && (items.length >= total || rows >= most);
-  const sentinel = useRef<HTMLDivElement | null>(null);
   const ready = now.data !== null && !now.refreshing;
-  useEffect(() => {
-    const node = sentinel.current;
-    if (!node || !ready || done) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting)) setAsked({ key, rows: rows + pageSize });
-    }, { rootMargin: "100% 0px" });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [key, rows, pageSize, ready, done]);
+  const sentinel = useNearEnd(() => setAsked({ key, rows: rows + pageSize }), ready && !done, `${key}:${rows}`);
   return { items, total, error: now.error, refreshing: now.refreshing, sentinel, done };
 }

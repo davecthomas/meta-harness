@@ -220,12 +220,13 @@ function HeadCell({ head }: { head: Head }) {
 }
 
 // A table in a bordered, scrolling container, with the header row given as labels or [name, info] pairs.
-export function DataTable(props: { head: Head[]; children: ReactNode; minWidth?: number }) {
+// sorted: each heading's aria-sort, for a table whose headings sort its rows.
+export function DataTable(props: { head: Head[]; children: ReactNode; minWidth?: number; sorted?: (("ascending" | "descending" | "none") | undefined)[] }) {
   return (
     <Table.ScrollContainer minWidth={props.minWidth ?? 720} type="native">
       <Table withTableBorder>
         <Table.Thead>
-          <Table.Tr>{props.head.map((h, i) => <Table.Th key={i}><HeadCell head={h} /></Table.Th>)}</Table.Tr>
+          <Table.Tr>{props.head.map((h, i) => <Table.Th key={i} aria-sort={props.sorted?.[i]}><HeadCell head={h} /></Table.Th>)}</Table.Tr>
         </Table.Thead>
         <Table.Tbody>{props.children}</Table.Tbody>
       </Table>
