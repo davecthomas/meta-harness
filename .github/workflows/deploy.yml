@@ -405,14 +405,15 @@ jobs:
           gcloud compute instances start mh-vm --zone "$ZONE" --project "$PROJECT"
       - name: update the running VM in place
         if: steps.release_plan.outputs.boots == 'false'
-        timeout-minutes: 30
+        # Longer than the login's six tries and the connection's 20 minutes, so the step itself ends first.
+        timeout-minutes: 40
         run: |
           source deploy/vm_ssh.sh
           vm_login
           # The startup script, from the metadata the apply just set: it checks the commit out and swaps the services
           # onto it one at a time, in a unit of its own. A dropped or timed-out connection leaves it running, and the
           # next step reads how it went from the VM's report either way, so the checks after it still run.
-          vm_startup "mh-update-${GITHUB_RUN_ID}" update ||
+          VM_STARTUP_SECONDS=1200 vm_startup "mh-update-${GITHUB_RUN_ID}" update ||
             echo "::warning::The SSH connection ended before the update did. The next step reads how it went from the VM's report."
       - name: wait for the VM to boot the commit
         id: wait
@@ -434,7 +435,8 @@ jobs:
         # skipped, when no task may start; unreachable or unknown, when nothing says whether task runs work, which
         # fails the deploy and puts nothing back.
         id: smoke
-        timeout-minutes: 28
+        # Longer than the login's six tries and the smoke script's two tries of 10 minutes each.
+        timeout-minutes: 40
         env:
           BOOTED: ${{ steps.release_plan.outputs.boots }}
         run: |
@@ -489,7 +491,8 @@ jobs:
         if: >-
           failure() && (steps.smoke.outputs.result == 'failed' ||
           (steps.release_plan.outputs.boots == 'true' && startsWith(steps.wait.outputs.result, format('failed {0}', github.sha))))
-        timeout-minutes: 40
+        # Longer than the login's six tries, the connection's 20 minutes and the 15 minutes it waits for the report.
+        timeout-minutes: 55
         env:
           BACK: ${{ steps.before.outputs.commit }}
           FOR: ${{ steps.smoke.outputs.result == 'failed' && 'smoke' || 'boot' }}
