@@ -1,3 +1,4 @@
+import { ConfigLink } from "../../components/ConfigLink";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Anchor, Group, Text } from "@mantine/core";
@@ -152,7 +153,7 @@ export function Remedies({ diagnosis, tasks, retry: mayRetry = true, issueRef, o
         </ActionButton>
       )}
       {diagnosis.remedies.includes("config") && (
-        <Anchor component={Link} to={`/config?kind=${config[0]}`} size="sm">Configuration, {config[1]}</Anchor>
+        <ConfigLink kind={config[0]} what={`${config[1]} in Configuration`} />
       )}
       {diagnosis.remedies.includes("task") && tasks.length === 1 && (
         <Anchor component={Link} to={`/tasks/${tasks[0].id}`} size="sm">Open the task</Anchor>

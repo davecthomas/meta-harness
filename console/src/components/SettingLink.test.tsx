@@ -8,6 +8,7 @@ import { ApiError, call } from "../client";
 import { AccessProvider, accessOf } from "../access";
 import { ErrorAlert } from "./ui";
 import { Failed } from "./Failed";
+import { ConfigLink } from "./ConfigLink";
 import { NeedButton } from "../features/goals/needActions";
 import { forget } from "../data";
 
@@ -84,4 +85,37 @@ test("a task the disk stopped links Disk per run beside its buttons, for a sysad
   cleanup();
   show(false, <NeedButton need={need} planning={false} goalId="g-1" label={null} onDone={() => undefined} />);
   expect(links()).toEqual([]);
+});
+
+// The shared link to a configuration kind: Change for whoever changes it, See for a reader, nothing for the rest.
+function showKind(areas: Record<string, "none" | "read" | "approve" | "change">) {
+  render(
+    <MantineProvider theme={theme}>
+      <AccessProvider value={accessOf({ areas })}>
+        <MemoryRouter>
+          <ConfigLink kind="planning" what="the percentage" />
+        </MemoryRouter>
+      </AccessProvider>
+    </MantineProvider>,
+  );
+}
+
+test("the shared configuration link says Change to a viewer who changes the kind", () => {
+  showKind({ planning: "change" });
+  const link = screen.getByRole("link", { name: "Change the percentage" });
+  expect(link.getAttribute("href")).toBe("/config?kind=planning");
+});
+
+test("the shared configuration link says See to a reader", () => {
+  showKind({ planning: "read" });
+  expect(screen.getByRole("link", { name: "See the percentage" }).getAttribute("href")).toBe("/config?kind=planning");
+  expect(screen.queryByText(/Change/)).toBeNull();
+});
+
+test("the shared configuration link is not drawn for a viewer with no access", () => {
+  showKind({ planning: "none" });
+  expect(screen.queryByTestId("config-link")).toBeNull();
+  cleanup();
+  showKind({});
+  expect(screen.queryByTestId("config-link")).toBeNull();
 });

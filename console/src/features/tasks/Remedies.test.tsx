@@ -3,6 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
+import { AccessProvider, accessOf } from "../../access";
 import type { Diagnosis } from "../../api";
 import { Remedies, RetryAll, retryAllPlan, retryLimit, type Retryable } from "./Remedies";
 
@@ -23,7 +24,7 @@ const TASKS: Retryable[] = [
   { id: "t-2", task: { max_usd: "20.00" } },
 ];
 
-function show(tasks: Retryable[], diagnosis: Diagnosis = SPEND_LIMIT) {
+function show(tasks: Retryable[], diagnosis: Diagnosis = SPEND_LIMIT, viewer = accessOf({ roles: ["admin"] })) {
   const asked: { url: string; body: any }[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     asked.push({ url, body: JSON.parse(String(init?.body ?? "{}")) });
@@ -31,9 +32,11 @@ function show(tasks: Retryable[], diagnosis: Diagnosis = SPEND_LIMIT) {
   });
   render(
     <MantineProvider theme={theme}>
-      <MemoryRouter>
-        <Remedies diagnosis={diagnosis} tasks={tasks} />
-      </MemoryRouter>
+      <AccessProvider value={viewer}>
+        <MemoryRouter>
+          <Remedies diagnosis={diagnosis} tasks={tasks} />
+        </MemoryRouter>
+      </AccessProvider>
     </MantineProvider>,
   );
   return { asked };
@@ -253,4 +256,12 @@ test("Retry all refused after two retries says two went through, and never that 
   expect(failed.textContent).toContain("Muxxy retried 2 of 3 tasks, then stopped. Press Retry all again for the rest.");
   expect(failed.textContent).not.toContain("Nothing changed");
   expect(failed.textContent).not.toContain("That did not happen");
+});
+
+test("the Configuration remedy says Change to a viewer who changes the kind and See to one who reads it", () => {
+  const CONFIG: Diagnosis = { kind: "refused_no_checks", summary: "s", cause: "c", fix: "f", remedies: ["config"], detail: "" };
+  show(TASKS, CONFIG, accessOf({ areas: { repos: "read" } }));
+  const link = screen.getByTestId("config-link");
+  expect(link.textContent).toBe("See Repositories in Configuration");
+  expect(link.getAttribute("href")).toBe("/config?kind=repos");
 });
