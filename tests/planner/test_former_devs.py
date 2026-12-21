@@ -44,7 +44,7 @@ class Hub:
     async def answer(self, who: str, method: str, path: str, body: dict) -> object:
         self.calls.append((who, method, path))
         if self.down:
-            raise code_hosts.CodeHostError("GitHub did not answer", 502)
+            raise code_hosts.CodeHostError("GitHub did not answer", status=502)
         if method == "GET" and "/pulls/" in path:
             return self.pulls[int(path.rsplit("/", 1)[1])]
         if method == "PATCH":

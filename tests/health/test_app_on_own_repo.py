@@ -65,12 +65,13 @@ def test_a_missing_permission_is_named_once_with_where_to_grant_it(caplog):
     assert checks.own_repo(OWN, {"Acme": lacking}) == {"workflows": "write", "issues": "write"}
     [line] = _lines(caplog)
     assert "acme/muxxy, its own repo: issues: write, workflows: write" in line.getMessage()
-    assert line.problem == "setup" and line.fix_at == "github_app:issues=write,workflows=write"
-    cause = causes.grants(line.fix_at)
+    fix_at = getattr(line, "fix_at", "")
+    assert getattr(line, "problem", "") == "setup" and fix_at == "github_app:issues=write,workflows=write"
+    cause = causes.grants(fix_at)
     assert cause == {"issues": "write", "workflows": "write"}, "its card names each one"
 
     # Its card holds until every one is granted.
-    problem = {"kind": rules.SETUP, "fix_at": line.fix_at, "message": line.getMessage()}
+    problem = {"kind": rules.SETUP, "fix_at": fix_at, "message": line.getMessage()}
     for grants, fails in ((lacking, True), (full, False)):
         found = checks.checker(lambda grants=grants: {"Acme": grants}, lambda: None)(problem)
         assert found is not None and found.fails is fails
