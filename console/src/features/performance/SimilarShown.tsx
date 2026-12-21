@@ -34,7 +34,7 @@ export function SimilarShown() {
       <SectionTitle>Similar goals shown</SectionTitle>
       <Text size="sm" c="dimmed" mb="sm">
         When someone writes a new goal, Muxxy shows them existing goals that are at least {Math.round(found.cutoff * 100)}% similar. This table lists each goal
-        shown and what the person answered. The percentage is set in the planning configuration.{" "}
+        shown and what the person answered. The planning configuration holds this percentage.{" "}
         <ConfigLink kind="planning" what="the percentage" />
       </Text>
       <Table>
