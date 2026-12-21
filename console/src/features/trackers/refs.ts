@@ -65,3 +65,37 @@ export function issueUrl(ref: string): string | null {
 export function goalSource(goal: { tracker?: string | null; tracker_settings?: Record<string, string> | null }): IssueSource {
   return { tracker: goal.tracker ?? "github", settings: goal.tracker_settings ?? undefined };
 }
+
+// A piece of a text: words, or a ticket with the words that name it and its ref.
+export type TicketPart = string | { ticket: string; ref: string };
+
+const KEY = "[A-Z][A-Z0-9_]+-\\d+";
+const REPO = "[\\w.-]+\\/[\\w.-]+#\\d+";
+const TICKET = new RegExp(
+  [
+    `(?<![\\w:/.#-])((?:github|jira):(?:${REPO}|${KEY})|mh:[\\w-]+)(?![\\w])`,
+    `(?<![\\w./#-])(${REPO})(?![\\w])`,
+    `(?<![\\w:/.#-])(${KEY})(?![\\w])`,
+  ].join("|"),
+  "g",
+);
+
+// Splits a text into words and tickets: a full ref (jira:VL-12), owner/repo#12, and a bare key (VL-12) whose project
+// a tracker lists. UTF-8 and the key of an unlisted project stay words. The address of a ticket is issueUrl's.
+export function ticketsIn(text: string): TicketPart[] {
+  const projects = new Set((known?.trackers ?? []).flatMap((t) => t.project_keys ?? []));
+  const out: TicketPart[] = [];
+  let last = 0;
+  for (const m of text.matchAll(TICKET)) {
+    let ref: string;
+    if (m[1] !== undefined) ref = m[1];
+    else if (m[2] !== undefined) ref = `github:${m[2]}`;
+    else if (projects.has(m[3].slice(0, m[3].lastIndexOf("-")))) ref = `jira:${m[3]}`;
+    else continue;
+    if (m.index > last) out.push(text.slice(last, m.index));
+    out.push({ ticket: m[0], ref });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}

@@ -667,3 +667,11 @@ def test_a_jira_task_with_a_branch_from_before_the_key_is_linked_at_that_branch(
     task.update(status="running", pr_url=pr)
     client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
     assert ("branch", ref, f"https://github.com/{task['repo']}/tree/{old['name']}") in _unsigned(jira.told)
+
+
+def test_the_trackers_list_the_project_keys_of_a_jira_tracker(world):
+    client, _, _, _, document = world
+    document["trackers"]["jira"] = {"site": "https://example.atlassian.net", "projects": {"VL": {}, "OPS": {}}}
+    by = {t["scheme"]: t for t in client.get("/v1/trackers", headers=OPERATOR).json()["trackers"]}
+    assert by["jira"]["project_keys"] == ["OPS", "VL"]
+    assert by["github"]["project_keys"] == [] and by["mh"]["project_keys"] == []
