@@ -1,6 +1,6 @@
 import type { MhEvent } from "../../api";
 import { money, moneyText } from "../../display";
-import { say, sayInline, sayServed, type Served } from "../../said";
+import { cap, say, sayInline, sayServed, type Served } from "../../said";
 import type { ChecksPayload, DrivenPayload, MergeChecksPayload, RemedyPayload, StatusPayload } from "./api";
 import { provenanceLine } from "./provenanceHeaders";
 import { writingLine } from "./writing";
@@ -155,8 +155,7 @@ const checksAgain = (e: MhEvent, p: RemedyPayload): boolean => CHECKS_AGAIN.incl
 export function checksAgainWords(e: MhEvent): string | null {
   const p = (e.payload ?? {}) as RemedyPayload;
   // A remedy's words are clauses, each a sentence here, starting with a capital.
-  const capital = (part: string) => part.charAt(0).toUpperCase() + part.slice(1);
-  return checksAgain(e, p) ? joinSentences(capital(String(p.because ?? "")), capital(String(p.did ?? ""))) : null;
+  return checksAgain(e, p) ? joinSentences(cap(String(p.because ?? "")), cap(String(p.did ?? ""))) : null;
 }
 // The title of such a step: the checks run again, whatever stopped or failed them, which its words say.
 export const CHECKS_AGAIN_TITLE = "Checks started again";

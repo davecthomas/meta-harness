@@ -1055,11 +1055,22 @@ def _tone(text: str, tone: str) -> str:
     return text
 
 
+# A first word that is written one way only: an address, a path or a code name. console/src/said.ts holds the same rule,
+# and tests/said_cases.json holds both to it.
+_WRITTEN_ONE_WAY = re.compile(r"\S*(?:[@/\\_`]|\w[.:#]\w|[a-z][A-Z])")
+
+
+def capitalized(text: str) -> str:
+    """The text with a capital first, unless its first word is an address, a path or a code name, which stays as it
+    is."""
+    return text if _WRITTEN_ONE_WAY.match(text) else text[:1].upper() + text[1:]
+
+
 def _sentence(text: str) -> str:
     """Capitalized, ending in a stop."""
     if not text:
         return text
-    text = text[0].upper() + text[1:]
+    text = capitalized(text)
     return text if text[-1] in ".?!…" else text + "."
 
 
@@ -2234,8 +2245,7 @@ _ENDED = re.compile(r"[.!?…][\"”’')]?$")
 def standing_served(reason: str, ask: str = "") -> dict[str, Any]:
     """The sentence for where a goal stands, from the reason and the ask its standing records: one sentence the
     page draws, with the reason as written in `raw` (Muxxy's, so a page hides it) for Details."""
-    first = reason.strip()
-    first = first[:1].upper() + first[1:]
+    first = capitalized(reason.strip())
     # A reason that ends in a quote whose words end with a stop has its end already, as a sysadmin's own words may.
     if first and not _ENDED.search(first):
         first += "."
