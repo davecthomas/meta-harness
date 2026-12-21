@@ -232,3 +232,28 @@ def test_a_user_reads_only_their_own_goals_tasks_sorted_or_not(api, events):  # 
         assert {t["id"] for t in found["tasks"]} == set(own)
         assert found["total"] == 2
         assert other not in [t["id"] for t in found["tasks"]]
+
+
+def test_two_running_time_reads_with_no_run_ending_read_the_events_once(api, events, monkeypatch):  # noqa: F811
+    from meta_harness import kept
+
+    goal = _goal()
+    _ran(events, _made(api, goal), 10)
+    monkeypatch.setattr(kept, "heard_recently", lambda: True)
+    read: list[str] = []
+    real = events.read
+
+    def reading(*args, **filters):
+        read.append(filters.get("task_id", ""))
+        return real(*args, **filters)
+
+    monkeypatch.setattr(events, "read", reading)
+    _made(api, goal)
+    # A page of one task reads its own events; the reading of every visible task names more than one.
+    _list(api, goal, "&sort=running_time&limit=1")
+    after_first = len([ids for ids in read if "," in ids])
+    _list(api, goal, "&sort=running_time&limit=1")
+    read = [ids for ids in read if "," in ids]
+
+    assert after_first > 0
+    assert len(read) == after_first

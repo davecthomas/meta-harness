@@ -30,7 +30,7 @@ from fastapi import Depends, FastAPI, Query, Response
 from pydantic import BaseModel, Field
 
 from meta_harness import inbound
-from meta_harness import said, shown, sorting
+from meta_harness import kept, passes, said, shown, sorting
 from meta_harness import access_levels, auth, budget_request, db, display, local_repos, owners, prompts
 from meta_harness import code_hosts
 from meta_harness.scheduler import holds
@@ -428,9 +428,12 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.pool = db.pool(database_url)
+        # This copy's kept answers, so the run times kept for a sort stay until a run ends.
+        hearing = passes.every("kept answers", kept.EVERY_SECONDS, lambda: kept.follow(events), everywhere=True)
         try:
             yield
         finally:
+            hearing.cancel()
             app.state.pool.close()
 
     # Every route is held to the access table (auth.held_to_table).
@@ -672,7 +675,7 @@ def create_app(
             with app.state.pool.connection() as every:
                 return store.matching_ids(every, owner, None, None, smoke=True)
 
-        read = ran.get(every_task)
+        read = ran.get(owner, every_task)
         now = datetime.now(timezone.utc)
         ordered = sorting.by_value(matched, lambda i: run_times.seconds_run(read.get(i), now), descending)
         page = ordered[offset : offset + limit]

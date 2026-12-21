@@ -69,8 +69,9 @@ class Kept:
         self._events = events
         self._answers = kept.Answers()
 
-    def get(self, every_task: Callable[[], list[str]]) -> dict[str, dict[str, Any]]:
-        """Each task's reading (`for_tasks`), for the tasks `every_task` lists when nothing is kept."""
+    def get(self, owner: str | None, every_task: Callable[[], list[str]]) -> dict[str, dict[str, Any]]:
+        """Each task's reading (`for_tasks`), for the tasks `every_task` lists when nothing is kept. `owner` is part of the key, since the list
+        is the owner's tasks."""
 
         def build() -> tuple[dict[str, dict[str, Any]], bool]:
             found = for_tasks(self._events, every_task())
@@ -78,5 +79,5 @@ class Kept:
 
         seen = work.current()
         return self._answers.answer(
-            ("task run times",), kept.audience(seen.role, seen.for_user or ""), build, kinds=("task",)
+            ("task run times", owner or ""), kept.audience(seen.role, seen.for_user or ""), build, kinds=("task",)
         )
