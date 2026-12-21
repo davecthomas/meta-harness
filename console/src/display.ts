@@ -206,6 +206,11 @@ export function date(value: Moment): string {
   return dated("date", { dateStyle: "medium" }, value);
 }
 
+// The days a chart or a total covers, first to last: "Dec 15, 2026 to Dec 21, 2026"; de-DE "15.12.2026 to 21.12.2026".
+export function dateRange(from: Moment, to: Moment): string {
+  return `${date(from)} to ${date(to)}`;
+}
+
 // A time of day: "3:04 PM"; de-DE "15:04".
 export function time(value: Moment): string {
   return dated("time", { timeStyle: "short" }, value);

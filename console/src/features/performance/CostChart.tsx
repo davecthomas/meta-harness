@@ -1,7 +1,7 @@
 import { SeriesChart, bucketLabel, seriesColor } from "../../components/SeriesChart";
 import type { Costs } from "./api";
 import { SizeMarks, markPlace } from "./SizeMarks";
-import { money, moneyTick } from "../../display";
+import { dateRange, money, moneyTick } from "../../display";
 
 // Cost over time, drawn by the console's one chart (SeriesChart): stacked areas (the default), stacked columns or a
 // table, picked by the buttons under it, and the browser keeps the pick. The legend's chips hide a series, and the
@@ -21,7 +21,7 @@ export function CostChart({ costs, order, label, hide }: { costs: Costs; order: 
   const detail = line
     ? { at: line.hours.map((h) => (Date.parse(h) + HOUR_MS - startMs) / DAY_MS - 0.5), series: line.series.map((s) => ({ key: s.key, values: s.usd })) }
     : null;
-  const span = `Cost per ${costs.bucket} from ${costs.from} to ${costs.to}`;
+  const span = `Cost per ${costs.bucket} from ${dateRange(costs.from, costs.to)}`;
   // With every series shown the trend is the server's (series.trend), so every client draws the same line; with one
   // hidden the chart fits it again through the totals of the rest.
   const trend = costs.series.some((s) => hide.hidden.includes(s.key)) ? undefined : costs.trend;

@@ -5,7 +5,7 @@ import { useData } from "../../data";
 import { ReadFailed } from "../../components/ReadFailed";
 import { SeriesChart, countText, perBucket, seriesColor, summed } from "../../components/SeriesChart";
 import { StatTile } from "../../components/StatTile";
-import { date } from "../../display";
+import { date, dateRange } from "../../display";
 
 // The All repos view's one series: every repo's merges added up.
 const ALL = "all";
@@ -61,7 +61,7 @@ export function Merged() {
               label={(key) => (key === ALL ? "All repos" : key)}
               color={(key) => seriesColor(key, order)}
               show={countText}
-              title={(totals) => `Pull requests merged per ${per} from ${found.from} to ${found.to}, ${totals.reduce((sum, t) => sum + t, 0)} in all`}
+              title={(totals) => `Pull requests merged per ${per} from ${dateRange(found.from, found.to)}, ${totals.reduce((sum, t) => sum + t, 0)} in all`}
               caption={`Pull requests merged per ${per}`}
               guides={perBucket(per)}
               hide={byRepo ? { hidden, onChange: setHidden } : undefined}
