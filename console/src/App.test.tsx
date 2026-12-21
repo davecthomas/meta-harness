@@ -453,6 +453,9 @@ test("a sysadmin views Muxxy as a Muxxy dev from the account menu, sees that rol
   const strip = await screen.findByTestId("view-as-banner");
   expect(strip.textContent).toContain("You are viewing Muxxy as a Muxxy dev.");
   expect((await screen.findByTestId("my-trust")).textContent).toContain("New");
+  // The menu of the admin pages has the name that role reads.
+  expect(screen.getByRole("button", { name: "System settings" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Sysadmin" })).toBeNull();
   second.unmount();
   read.length = 0;
   renderAt("/sysadmin/users");

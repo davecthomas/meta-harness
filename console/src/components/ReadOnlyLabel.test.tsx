@@ -1,6 +1,6 @@
 // Created by Muxxy in run t-8b5ab10ef1e8:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { expect, test } from "vitest";
@@ -10,7 +10,7 @@ import { theme } from "../theme";
 import { PageHeader } from "./ui";
 
 const goal = (extra: Partial<Goal> = {}) => ({ id: "g-1", owner: "ana@example.com", owner_name: "Ana", created_by: "ana@example.com", ...extra }) as Goal;
-const task = (access: string) => ({ id: "t-1", goal_id: "g-1", access }) as unknown as Task;
+const task = (access: string, extra: object = {}) => ({ id: "t-1", goal_id: "g-1", access, ...extra }) as unknown as Task;
 
 function show(shown: Shown, areas: Record<string, "read" | "change"> = {}) {
   render(
@@ -54,6 +54,17 @@ test("a task says what its goal says, and says nothing until the goal is read", 
 test("a task of a system goal says an admin", () => {
   show({ task: task("read"), goal: goal({ audience: "sysadmin" }) });
   expect(label()).toBe("Read only. Only an admin can change this");
+});
+
+test.each([
+  ["a change that waits for them", { approval: { presses: ["merge"] } }],
+  ["a workflow change to push", { standing: { moves: ["approve_workflow_change"] } }],
+])("a task is not read only to whoever may approve %s, and is once there is nothing to approve", (_what, extra) => {
+  show({ task: task("approve", extra), goal: goal({ access: "approve" }) });
+  expect(label()).toBeUndefined();
+  cleanup();
+  show({ task: task("approve", { approval: { presses: [] }, standing: { moves: [] } }), goal: goal({ access: "approve" }) });
+  expect(label()).toBe("Read only. Only its owner, Ana, can change this");
 });
 
 test("a task whose goal is not read yet shows no label", () => {

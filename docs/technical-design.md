@@ -5625,7 +5625,8 @@ gets only what its run needs. Local development doesn't have the VM's separate L
 - **Admins:** they need the `admin` role. If `MH_SYSADMINS` isn't empty, it must also name them.
 - **Read-only label and menu name:** a page the viewer can read and not change says so in one strip under its
   title, "Read only. Only an admin can change this", or for another person's goal "Only its owner, NAME, can change
-  this". A task says what its goal says. `Holds` in `console/src/access.ts` writes the words and `PageHeader` draws
+  this". A task says what its goal says, and nothing to a reader its row serves a button, such as one who may approve
+  its change. `Holds` in `console/src/access.ts` writes the words and `PageHeader` draws
   them. The menu of the admin pages is named by `useAccess().adminMenu`: "Sysadmin" for whoever changes the `users`
   area, and "System settings" for everyone else, with no role checked. The pages keep their addresses.
 - **Roles:** each user is an `admin` (the sysadmin), a `muxxy_dev` or a `user` (`planner/users.py`). The edge sends

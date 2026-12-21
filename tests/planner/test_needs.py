@@ -219,6 +219,8 @@ RAW_FIELD_RULES_ALLOWED = {
     "features/tasks/SpendReport.tsx": OTHER + "how a run ended",
     "features/tasks/api.ts": DISPLAY
     + "which list shows a served task: the status filter its query sends, so the store moves a row as the service lists it",
+    "features/tasks/ChangeApproval.tsx": DISPLAY
+    + "which panel a change that waits for an approval gets: a workflow change that is not pushed yet has its own",
     "features/tasks/TaskFailure.tsx": DISPLAY
     + "red for a failed task and orange for an unresolved one, and how a run ended; drawn only for a task nothing holds",
     "features/tasks/TaskManagerPanel.tsx": DISPLAY
