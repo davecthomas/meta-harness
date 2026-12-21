@@ -406,3 +406,60 @@ def test_a_check_that_stopped_twice_at_a_roomy_limit_gets_a_fix_task_told_its_li
     assert "tests stopped at its 20-minute time limit twice (https://" in issue.body
     assert 'It usually takes 5 minutes. When it stopped, it was running the step "Run e2e".' in issue.body
     assert "Do not raise the time limit." in issue.body and "failed again" not in issue.body
+
+
+def _healthy_again(
+    goal: dict, tracker, events, tasks, monkeypatch
+) -> tuple[list[str], list[tuple[str, str]], list[str]]:
+    """Looks once after the base passes again: what the look said, each comment made and each issue closed."""
+    told: list[tuple[str, str]] = []
+    closed: list[str] = []
+
+    async def comment(ref: str, text: str) -> str:
+        told.append((ref, str(text)))
+        return ""
+
+    async def close_unplanned(ref: str) -> bool:
+        closed.append(ref)
+        return True
+
+    async def check_runs(repo: str, sha: str) -> list[code_hosts.CheckRun]:
+        return []
+
+    monkeypatch.setattr(tracker, "comment", comment, raising=False)
+    monkeypatch.setattr(tracker, "close_unplanned", close_unplanned, raising=False)
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(check_runs))
+    _base("c2", state="healthy")
+    return _look(goal, tracker, events, tasks)[1], told, closed
+
+
+def test_a_base_that_passes_again_removes_its_fix_issue_that_no_task_started(world, monkeypatch):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _base("c1", goal_id=goal["id"])
+    [ref] = _look(goal, tracker, events, tasks)[0]
+
+    errors, told, closed = _healthy_again(goal, tracker, events, tasks, monkeypatch)
+
+    assert errors == [] and closed == [ref]
+    [(on, text)] = told
+    assert on == ref and "Closed as won't do" in text
+    with db.connect(autocommit=True) as conn:
+        link = goal_store.link(conn, ref)
+    assert link["dropped"] and link["state"] == "closed"
+    assert base_fix.row_of(REPO) is None
+
+
+def test_a_base_that_passes_again_leaves_a_fix_task_that_is_running(world, monkeypatch):  # noqa: F811
+    client, events, tracker, tasks = world
+    goal = _goal(client)
+    _base("c1", goal_id=goal["id"])
+    [ref] = _look(goal, tracker, events, tasks)[0]
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.issue_link SET task_id = 't-running' WHERE ref = %s", (ref,))
+
+    errors, told, closed = _healthy_again(goal, tracker, events, tasks, monkeypatch)
+
+    assert errors == [] and closed == [] and told == []
+    with db.connect(autocommit=True) as conn:
+        assert not goal_store.link(conn, ref)["dropped"]
