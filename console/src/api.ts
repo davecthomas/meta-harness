@@ -324,6 +324,8 @@ export interface Task {
   acceptance_checks: string[];
   created_at: string;
   updated_at: string;
+  // When its status last changed; with a page's own time for the row, what Last updated shows.
+  status_changed_at?: string | null;
   // Seconds the task's finished runs took in all (0 for one that never ran), from its events.
   run_seconds?: number;
   // When the run going now started; null when none is going.
