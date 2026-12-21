@@ -30,7 +30,7 @@ from fastapi import Depends, FastAPI, Query, Response
 from pydantic import BaseModel, Field
 
 from meta_harness import inbound
-from meta_harness import said, shown
+from meta_harness import kept, passes, said, shown, sorting
 from meta_harness import access_levels, auth, budget_request, db, display, local_repos, owners, prompts
 from meta_harness import code_hosts
 from meta_harness.scheduler import holds
@@ -428,14 +428,19 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.pool = db.pool(database_url)
+        # This copy's kept answers, so the run times kept for a sort stay until a run ends.
+        hearing = passes.every("kept answers", kept.EVERY_SECONDS, lambda: kept.follow(events), everywhere=True)
         try:
             yield
         finally:
+            hearing.cancel()
             app.state.pool.close()
 
     # Every route is held to the access table (auth.held_to_table).
     app = FastAPI(title="meta-harness task service", lifespan=lifespan, dependencies=[Depends(auth.held_to_table)])
     said.install_scrubber(app)
+    # Every task's run times, kept until a run ends, for the sort by running time (run_times.Kept).
+    ran = run_times.Kept(events)
 
     def within_ceiling(max_usd: Decimal | None) -> None:
         """Refuse a spend limit above the task policy's ceiling for one task, naming the ceiling."""
@@ -647,6 +652,37 @@ def create_app(
         """Every run_prompt and attempt_finished of the task, for whether a run is in progress (steering)."""
         return pages.every(events.read, task_id=task_id, event_type=",".join(steering.EVENT_TYPES))
 
+    def by_run_time(
+        conn: psycopg.Connection,
+        owner: str | None,
+        statuses: list[str] | None,
+        goal_id: str | None,
+        limit: int,
+        offset: int,
+        descending: bool,
+        pr: bool | None,
+        q: str | None,
+        waiting: bool | None,
+        smoke: bool,
+        has_it: str | None,
+        filters: dict,
+    ) -> tuple[list[dict], int]:
+        """One page of the tasks the filters match, sorted by the seconds each has run. The event service holds
+        run times, so the whole matching list is ordered here, then only the page's rows are read in full."""
+        matched = store.matching_ids(conn, owner, statuses, goal_id, pr, q, waiting, smoke, has_it, **filters)
+
+        def every_task() -> list[str]:
+            with app.state.pool.connection() as every:
+                return store.matching_ids(every, owner, None, None, smoke=True)
+
+        read = ran.get(owner, every_task)
+        now = datetime.now(timezone.utc)
+        ordered = sorting.by_value(matched, lambda i: run_times.seconds_run(read.get(i), now), descending)
+        page = ordered[offset : offset + limit]
+        found, _ = store.list_tasks(conn, owner, None, None, max(len(page), 1), smoke=True, ids=page)
+        by_id = {task["id"]: task for task in found}
+        return [by_id[i] for i in page if i in by_id], len(matched)
+
     @app.get("/v1/tasks")
     def find_or_list(
         external_ref: str | None = None,
@@ -661,6 +697,9 @@ def create_app(
         ids: str | None = Query(default=None, max_length=8000),
         limit: int = Query(100, ge=1, le=1000),
         offset: int = Query(0, ge=0),
+        sort: Literal["title", "status", "why_waiting", "repo", "pull_request", "running_time", "last_updated"]
+        | None = None,
+        descending: bool = False,
         who: Caller = Depends(caller),
     ) -> dict:
         owner = None if who.service else who.label
@@ -672,23 +711,33 @@ def create_app(
             statuses = status.split(",") if status else None
             # Who has a task is who its page says (moves.has_it), not only who its record names.
             claimed = claims_passed(conn) if has_it else None
-            tasks, total = store.list_tasks(
-                conn,
-                owner,
-                statuses,
-                goal_id,
-                limit,
-                offset,
-                pr,
-                q,
-                waiting,
-                smoke,
-                has_it,
-                stages=stage.split(",") if stage else None,
-                claimed=claimed,
+            filters = {
+                "stages": stage.split(",") if stage else None,
+                "claimed": claimed,
                 # Comma-separated task ids: only these. Empty: none.
-                ids=[i for i in ids.split(",") if i] if ids is not None else None,
-            )
+                "ids": [i for i in ids.split(",") if i] if ids is not None else None,
+            }
+            if sort == store.RUN_TIME_SORT:
+                tasks, total = by_run_time(
+                    conn, owner, statuses, goal_id, limit, offset, descending, pr, q, waiting, smoke, has_it, filters
+                )
+            else:
+                tasks, total = store.list_tasks(
+                    conn,
+                    owner,
+                    statuses,
+                    goal_id,
+                    limit,
+                    offset,
+                    pr,
+                    q,
+                    waiting,
+                    smoke,
+                    has_it,
+                    sort=sort,
+                    descending=descending,
+                    **filters,
+                )
         return {"tasks": rows(tasks), "total": total, "offset": offset, "limit": limit}
 
     @app.get("/v1/tasks/unnamed")

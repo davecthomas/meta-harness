@@ -123,6 +123,13 @@ def stage_sql(stages: list[str], alias: str = "") -> str:
     return f"({' OR '.join(rules)})" if rules else "false"
 
 
+def stage_place_sql(alias: str = "") -> str:
+    """A SQL number for a task's place in STAGES, from the same table as `stage_sql`, so a sort by stage and
+    a filter by stage cannot disagree. A task no rule places is Queued, as `stage` says."""
+    whens = " ".join(f"WHEN {stage_sql([name], alias)} THEN {place}" for place, name in enumerate(STAGES))
+    return f"(CASE {whens} ELSE 0 END)"
+
+
 def working(task: dict[str, Any]) -> bool:
     """Whether a model works on the task now: it runs, holds for nothing, and its status records work or no kind."""
     return (

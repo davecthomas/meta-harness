@@ -739,7 +739,17 @@ nor waiting, and a page that reads a task's status as `running` to place it.
 **One row for a task, one for a goal.** Every page shows a task the same way, so one function builds its row from its
 stored record: `rows` in `tasks/service.py` adds its hold, its standing with its moves, its stage, its run times and
 whether it can be cleared. `GET /v1/tasks` and `GET /v1/tasks/{id}` both serve that row. The task's own read adds
-`retry`, which only its page shows. A person's send on a task answers with the row as it then stands: cancel, retry,
+`retry`, which only its page shows. `GET /v1/tasks` takes `sort` (`title`, `status`, `why_waiting`, `repo`,
+`pull_request`, `running_time` or `last_updated`) and `descending`. The sort covers every task the filters match and
+runs before the page is taken, so the page holds the first rows of the whole sorted list; a name outside that list is a
+422. `sorting.py` turns the table of names and their SQL (`SORTS` in `tasks/store.py`) into an `ORDER BY`: a task with
+nothing to sort by goes last in both directions, and tasks that tie go newest change first, then by id. `status` orders
+by the stage's place in `shown.STAGES` (`shown.stage_place_sql`, from the table the stage filter reads), then the stored
+status. `why_waiting` puts blocked tasks first, then queued tasks by the kind of their hold. Run times live in the event
+service, so `running_time` orders the matching ids in the route: it reads every visible task's run times once and keeps
+them until a run ends (`run_times.Kept`, as `planner/goal_costs.py` keeps each goal's cost), counts a run going now up to
+the read, and puts a task that has not run last. Only the page's tasks get a full row, and any other sort reads run
+events for that page alone. With no `sort`, the order is priority, then oldest first, as before. A person's send on a task answers with the row as it then stands: cancel, retry,
 restart, merge, clear, a budget answer, a count of attempts, a review claimed, released, decided or sent on, a
 dismissed finding and an approved workflow change. `rows` in `planner/service.py` builds a goal's row: its standing,
 its cost, its moves, the stage it is in and how it ended (`goal_types.give`). `goal_types` works the stage out from
