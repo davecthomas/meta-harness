@@ -1,3 +1,4 @@
+import { newestFirst } from "./newestFirst";
 import { useState, type ReactNode } from "react";
 import { TIPS } from "../help/tips";
 import { WaitLine } from "../tasks/WaitLine";
@@ -315,12 +316,6 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
       )}
     </Group>
   );
-}
-
-// Newest change first; a card with no date goes last.
-function newestFirst(a: IssueProgress, b: IssueProgress): number {
-  const at = (i: IssueProgress) => (i.changed_at ? new Date(i.changed_at).getTime() : -Infinity);
-  return at(b) === at(a) ? 0 : at(b) > at(a) ? 1 : -1;
 }
 
 // actions: what a card offers beyond opening its task, such as Run anyway and Split on an issue the planner held.
