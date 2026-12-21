@@ -200,8 +200,9 @@ def test_numbers_nobody_can_use_trust_nobody(people, monkeypatch):
     trust.forget()
     with pytest.raises(settings.BadNumbers, match="Configuration, Trust"):
         trust.level(PAT)
-    with pytest.raises(settings.BadNumbers):
-        trust.is_trusted(PAT)
+    # What a page offers still answers, with nothing for them to approve.
+    assert not trust.is_trusted(PAT)
+    assert access_levels.level(access_levels.MUXXY_DEV, access_levels.TEAM_GOAL, PAT) != access_levels.APPROVE
 
 
 def test_a_trusted_muxxy_dev_is_trusted_only_while_they_are_a_muxxy_dev(people):
