@@ -293,6 +293,9 @@ class PullRequest:
     # The branch it merges into; empty when the host does not say. Whose a failed check is reads it
     # (run_service/base_failures.py).
     base: str = ""
+    # Who merged it on the code host, by their login: a person who merged it by hand, or the account Muxxy merged as.
+    # Empty while it is open, or when the host does not say.
+    merged_by: str = ""
 
 
 # What GitHub says of a pull request's approving reviews (its reviewDecision): APPROVED, REVIEW_REQUIRED (the repo's

@@ -1302,7 +1302,8 @@ async def _watch_canceled_pull_requests(
     goal: dict | None, tasks: TaskClient, events: Events, host: code_hosts.CodeHost, result: SweepResult
 ) -> None:
     """Record the end of each pull request an ended task left open, which no workflow and no other watch
-    reads: one merged or closed by hand after its task was canceled or failed. That task stays as it ended.
+    reads: one merged or closed by hand after its task was canceled or failed. A failed task whose pull request merged
+    closes as merged, since its work is on the base; any other stays as it ended.
     A goal that is no longer swept (met, canceled, paused, stalled) has no other watch on its parked tasks
     either, so their pull requests are read here too, and one that ended closes or cancels its task as the
     sweep of an active goal does. Each pull request is read until its end is recorded, then never again; a task
@@ -1323,9 +1324,15 @@ async def _watch_canceled_pull_requests(
     with_pull = [task for task in ended_tasks if task.get("pr_url")]
     if not with_pull:
         return
-    ended = await asyncio.to_thread(_ended, {task["id"]: task["pr_url"] for task in with_pull})
+    held = {task["id"]: task["pr_url"] for task in with_pull}
+    ended = await asyncio.to_thread(_ended, held)
+    merged = await asyncio.to_thread(_merged, held)
     for task in with_pull:
         if task["id"] in ended:
+            if task["status"] == "failed" and task["id"] in merged:
+                # Its merge was recorded while a failed task stayed failed: its work is on the base, so it closes now,
+                # with the merge's event already on its timeline.
+                await _close_merged(task, tasks, result)
             continue
         try:
             repo, number = code_hosts.pr_number(task["pr_url"])
@@ -1338,7 +1345,10 @@ async def _watch_canceled_pull_requests(
             continue
         if pull.state in ("open", "draft"):
             continue
-        if task["status"] in AT_PULL_REQUEST:
+        # A failed task's pull request that a person merged holds its work: the task closes as merged, as one parked at
+        # its pull request does, and stops asking anyone. A canceled task, and a failed one whose pull request closed
+        # without merging, stay as they ended.
+        if task["status"] in AT_PULL_REQUEST or (task["status"] == "failed" and pull.state == "merged"):
             try:
                 await end_by_pull_request(goal, task, pull, tasks, events, result)
             except TaskApiError as err:
@@ -1410,6 +1420,9 @@ def _emit_end(goal: dict | None, task: dict, pull: PullRequest, events: Events) 
     if pull.state == "merged":
         event_type = "pull_request_merged"
         payload = {"pr_url": task["pr_url"], "head_sha": pull.head_sha, "merge_sha": pull.merge_sha}
+        if pull.merged_by:
+            # Who merged it on GitHub: the planner only found the merge, and the timeline names that person.
+            payload["merged_by"] = pull.merged_by
     else:
         event_type = "pull_request_closed"
         payload = {"pr_url": task["pr_url"], "head_sha": pull.head_sha}
@@ -1544,6 +1557,23 @@ def _set_title(ref: str, title: str) -> None:
 def _set_labels(ref: str, labels: list[str]) -> None:
     with db.session(autocommit=True) as conn:
         store.set_link_labels(conn, ref, labels)
+
+
+async def _close_merged(task: dict, tasks: TaskClient, result: SweepResult) -> None:
+    """Close a failed task whose pull request's merge is recorded already, as end_by_pull_request closes one."""
+    status, reason = pulls.end_of("merged")
+    try:
+        await asyncio.to_thread(tasks.set_status, task["id"], status, reason)
+    except TaskApiError as err:
+        result.errors.append(f"{task['id']}: {err}")
+        return
+    result.merged.append(task["id"])
+
+
+def _merged(held: dict[str, str]) -> set[str]:
+    """Which of these tasks, each given with the pull request it holds now, have that pull request's merge recorded."""
+    with db.session(autocommit=True) as conn:
+        return store.merged_pull_requests(conn, held)
 
 
 def _ended(held: dict[str, str]) -> set[str]:

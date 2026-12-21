@@ -217,6 +217,13 @@ export function over(step: Step, now = Date.now()): number {
   return (step.end ? Date.parse(step.end) : now) - Date.parse(step.first ?? step.start);
 }
 
+// Who merged a pull request: the person GitHub names, when the planner found a merge made on GitHub. The planner only
+// found it, so it is never named as the one who merged it (planner/sweep.py _emit_end).
+export function mergedBy(e: MhEvent, p: Record<string, unknown>): string {
+  if (p.merged_by) return `by ${String(p.merged_by)} on GitHub`;
+  return e.actor && e.actor !== "planner" ? `by ${actorName(e.actor)}` : "";
+}
+
 // Who an actor was, as a reader names them: the service's own work is the planner's.
 export function actorName(actor: string | null | undefined, fallback = "An operator"): string {
   if (!actor) return fallback;
@@ -694,7 +701,7 @@ export function steps(events: MhEvent[]): Step[] {
         note(summaryLine(p));
         break;
       case "pull_request_merged":
-        add({ key: `p${e.position}`, kind: "merged", column: 4, title: "Merged", detail: e.actor ? `by ${actorName(e.actor)}` : "", raw: `as ${String(p.merge_sha ?? "").slice(0, 12)}`, tone: "ok", start: time, end: time, url: String(p.pr_url ?? pull) });
+        add({ key: `p${e.position}`, kind: "merged", column: 4, title: "Merged", detail: mergedBy(e, p), raw: `as ${String(p.merge_sha ?? "").slice(0, 12)}`, tone: "ok", start: time, end: time, url: String(p.pr_url ?? pull) });
         break;
       case "merged_on_approval":
         note(mergedOnApproval(p));
