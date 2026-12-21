@@ -133,7 +133,8 @@ export function TaskNeedAction({ taskId, action, onDone, prUrl = "" }: { taskId:
 }
 
 // The command of each later stop a goal that stopped after a stage may go on to: the same moves as the goal page's.
-const STOP_COMMANDS: Record<Stage, Sends<"goalAction"> | Sends<"nextStage">> = {
+// A goal that merges by its stop never stops after a stage and waits (planner/goal_types.py ending), so merge has none.
+const STOP_COMMANDS: Partial<Record<Stage, Sends<"goalAction"> | Sends<"nextStage">>> = {
   review: GOAL.improve_document,
   improve: GOAL.improve_document,
   plan: GOAL.plan_document,
@@ -375,7 +376,7 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
       const stops = stopsOf(need) ?? [action === "improve_document" ? "improve" : "plan"];
       return (
         <Group gap="xs" wrap="wrap" data-testid="stop-buttons">
-          {stops.map((stop) => <BuildPlan key={stop} goalId={goalId} onDone={onDone} command={STOP_COMMANDS[stop]} />)}
+          {stops.flatMap((stop) => (STOP_COMMANDS[stop] ? [<BuildPlan key={stop} goalId={goalId} onDone={onDone} command={STOP_COMMANDS[stop]} />] : []))}
         </Group>
       );
     }

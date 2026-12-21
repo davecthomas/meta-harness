@@ -181,7 +181,9 @@ def replannable(goal: dict) -> bool:
     rule for Plan again's button (actions.plan_decision), its route (plan_api.replan), a saved change
     (goal_changes_apply) and the planner's move back to planning (service.plan_again), so the page offers Plan
     again exactly where the route takes it. A goal paused by its owner starts no planning run, since no task of a
-    paused goal starts."""
+    paused goal starts. A pull request goal never plans: its one task is made from the goal (goal_types.adopts)."""
+    if goal_types.adopts(goal):
+        return False
     at_work = goal.get("status") in ("active", "stalled")
     return (at_work and bool(goal.get("plan_approved_at"))) or planned_only(goal)
 

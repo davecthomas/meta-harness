@@ -50,6 +50,18 @@ GOAL_MOVES = {
 }
 
 
+# The stops that say whether a goal of a type with a merge stage merges (goal_types.MERGE, goal_types.BUILD).
+MERGE_STOP, BUILD_STOP = "merge", "build"
+
+
+def _merges_by_stop(goal: dict[str, Any]) -> bool:
+    """Whether the goal's type merges by its stop, not its autonomy (goal_types.merges_by_stop)."""
+    # goal_types imports this module: it is imported where it is used.
+    from meta_harness.planner import goal_types
+
+    return goal_types.merges_by_stop(goal_types.type_from(goal, goal_types.kept_in(goal)))
+
+
 def started(goal: dict[str, Any]) -> str:
     """The status a goal starts in: reviewing while its stage is review, active once its plan is approved, planning
     until then (goal_types.started_status). Every start, resume, reopen and raised budget asks this, so no goal works
@@ -66,7 +78,7 @@ GOAL_COLUMNS = (
     "budget_mode, budget_overage_percent, spent_usd, budget_reached_usd, budget_resume_to, strict_issues, tracker, "
     "tracker_settings, planned, provenance, autonomy, plan_base_version, adversarial_review, acts_as, owner, "
     "create_epic, epic_ref, source, audience, repo_reasons, start_after, start_after_refs, watch, intake_at, "
-    "budget_reached_month, sysadmin_stop_reason"
+    "budget_reached_month, sysadmin_stop_reason, pull_request"
 )
 # The goal's type, the stage it stops after, the stage it is in, and how the stage it stopped after ended. The store
 # writes them and holds them on every goal row it reads, only goal_types reads them, and goal_types.give takes them off
@@ -195,6 +207,8 @@ class NewGoal:
     goal_type: str | None = None
     stops_after: str | None = None
     stage: str | None = None
+    # For a pull request goal (goal_types.PULL_REQUEST): the URL of the pull request it reviews and fixes.
+    pull_request: str | None = None
 
 
 def _default_overage() -> int:
@@ -281,10 +295,10 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
             f"auto_merge, max_usd, priority, status, started_at, title, max_parallel, budget_mode, "
             f"budget_overage_percent, strict_issues, tracker, tracker_settings, planned, provenance, owner, "
             f"create_epic, source, audience, start_after, start_after_refs, watch, goal_type, stops_after, "
-            f"stage) "
+            f"stage, pull_request) "
             f"VALUES (%s, %s, %s, %s, %s, %s, "
             f"'operator', %s, %s, %s, %s, CASE WHEN %s IN ('active', 'reviewing') THEN now() END, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
-            f"%s, %s, %s, %s, %s, %s, %s, %s) "
+            f"%s, %s, %s, %s, %s, %s, %s, %s, %s) "
             f"RETURNING {ROW_COLUMNS}",
             (
                 goal_id,
@@ -320,6 +334,7 @@ def create(conn: psycopg.Connection, created_by: str, goal: NewGoal) -> dict:
                 goal.goal_type,
                 goal.stops_after,
                 goal.stage,
+                goal.pull_request,
             ),
         )
         return _goal(cur.fetchone())
@@ -595,7 +610,14 @@ def update(
         # autonomy and auto_merge say one thing between them: full is auto_merge on. Whichever is sent sets
         # the other, so an older caller that only knows auto_merge still moves the goal between the levels.
         row["autonomy"] = autonomy_of(row)
-        if "autonomy" in fields:
+        if _merges_by_stop(row):
+            # A type with a merge stage merges by its stop, whatever its autonomy (goal_types.merging): a new stop sets
+            # auto_merge, and an older caller's auto_merge moves the stop.
+            if "stops_after" in fields:
+                fields["auto_merge"] = fields["stops_after"] == MERGE_STOP
+            elif "auto_merge" in fields:
+                fields["stops_after"] = MERGE_STOP if fields["auto_merge"] else BUILD_STOP
+        elif "autonomy" in fields:
             fields["auto_merge"] = fields["autonomy"] in MERGES_ITSELF
         elif "auto_merge" in fields:
             # Turning merging on keeps a yolo goal yolo; turning it off keeps a goal that asks asking.

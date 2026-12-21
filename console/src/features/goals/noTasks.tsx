@@ -18,6 +18,8 @@ export function useTakesByLabel(goal: Goal): boolean {
 // same thing. status: the goal's status as the operator sees it (goalStatus), which tells not started from the rest.
 export function noTasksSaid(goal: Goal, status: string, byLabel = true): ReactNode {
   if (status === "not_started") return "No tasks yet. They appear when the goal starts.";
+  // A pull request goal's one task is made at its first sweep: it takes no issue.
+  if (goal.pull_request) return goal.ended ? "The goal ended before its task was made." : "Muxxy is making the task that reviews the pull request.";
   if (watching(goal) && goal.status === "active" && !planningOf(goal)) {
     const label = goal.label ?? "its label";
     return labelRead(goal) ? `Watching ${label}. No open issues.` : `Watching ${label}. Reading its issues.`;

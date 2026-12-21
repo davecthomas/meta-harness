@@ -277,10 +277,16 @@ export function NewGoal() {
   // them as it saves the goal. A goal over issues or a picked specification issue names them, and so does one
   // given a label: the label takes issues in the goal's repos (the planner's repos_may_be_left_out).
   const picksRepos = (source === "describe" || (source === "spec" && !(spec && "ref" in spec))) && !label.trim();
-  const whereReady = (chosen.length > 0 || picksRepos || watching) && missing.length === 0 && ((source !== "issues" && !watching) || !untracked) && (source !== "spec" || !spec || !("ref" in spec) || !untracked);
+  // A pull request goal names the one repo its pull request is in, and asks for no tracker.
+  const pulled = source === "pull_request";
+  const whereReady = pulled
+    ? chosen.length === 1
+    : (chosen.length > 0 || picksRepos || watching) && missing.length === 0 && ((source !== "issues" && !watching) || !untracked) && (source !== "spec" || !spec || !("ref" in spec) || !untracked);
   const madeReady =
     watching
       ? Boolean(label.trim())
+      : pulled
+      ? Boolean(form.pull && form.pull.repo.toLowerCase() === (chosen[0] ?? "").toLowerCase())
       : source === "issues"
       ? Boolean(label.trim() || refs.length || takesAssigned)
       : source === "spec"
@@ -293,6 +299,8 @@ export function NewGoal() {
   const improves = stopsAfter === "improve";
   const startLabel = watching
     ? "Start watching"
+    : pulled
+      ? stopsAfter === "build" ? "Save, review, and fix" : "Save, review, fix, and merge"
     : stopsBeforePlan
       ? improves ? "Save, review, and improve" : "Save and review"
       : reviewsFirst
@@ -434,6 +442,7 @@ export function NewGoal() {
     // Another source makes panel 3's answer another question: it starts again, and says so.
     if (next !== source) {
       setSpec(null);
+      form.setPull(null);
       setLabel("");
       setRefs([]);
       setDraftError(null);
@@ -460,9 +469,11 @@ export function NewGoal() {
     : selfHealing && !canHeal
       ? "Open the goal that step 1 links to."
     : !selfHealing && !whereReady
-      ? "Choose the goal's repositories and tracker in step 2."
+      ? pulled ? "Choose the pull request's repository in step 2." : "Choose the goal's repositories and tracker in step 2."
       : !selfHealing && !madeReady
-        ? source === "issues" ? "Choose the goal's issues in step 3." : source === "spec" ? "Choose the spec in step 3." : "Describe the goal in step 3."
+        ? source === "issues" ? "Choose the goal's issues in step 3." : source === "spec" ? "Choose the spec in step 3." : pulled ? "Choose the pull request in step 3." : "Describe the goal in step 3."
+        : pulled
+          ? null
         : watching
           ? budget === "" || !(Number(budget) > 0)
             ? `Set a budget per month in step ${runsAt}.`
@@ -521,7 +532,21 @@ export function NewGoal() {
     }
     // The Self-healing system card sends its preset, the budget per month and the level: the server sets the rest
     // (planner/self_healing.py). Its source is the preset's name.
-    const goal = await run(api.createGoal(selfHealing ? { watch: { preset: source }, max_usd: String(budget), autonomy } : {
+    // A pull request goal sends its pull request, its one repo and what to check, and no tracker or issues: the server
+    // refuses those beside it (planner/pull_request_goal.py). Left empty, what to check says to review and fix it.
+    const pick = form.pull;
+    const goal = await run(api.createGoal(selfHealing ? { watch: { preset: source }, max_usd: String(budget), autonomy } : pulled && pick ? {
+      statement: statement.trim() || `Review and fix pull request #${pick.number}.`,
+      repos: [pick.repo],
+      pull_request: pick.url,
+      max_usd: budget === "" ? null : String(budget),
+      autonomy,
+      start: started,
+      ...(follow ? { follows: follow } : {}),
+      ...(started && waits ? { start_after: startAfter } : {}),
+      ...(stopsAfter ? { stops_after: stopsAfter } : {}),
+      modality: "fix",
+    } : {
       // A watching goal takes its title and words from its label: the server refuses any other.
       ...(title.trim() && !watching ? { title: title.trim() } : {}),
       statement: watching ? `Fix each open issue labeled ${label.trim()} as it appears.` : statement,
@@ -697,6 +722,24 @@ export function NewGoal() {
     </>
   );
 
+  // What a pull request goal asks of its pull request, in place of a description: optional, since the pull request's
+  // own description says what it is for.
+  const pullText = (
+    <Textarea
+      label="What to check or fix"
+      description="Optional. Left empty, Muxxy reviews the change as the pull request's description explains it."
+      autosize
+      minRows={2}
+      maxLength={4000}
+      value={statement}
+      onChange={(e) => {
+        setStatement(e.currentTarget.value);
+        setStatementOwn(Boolean(e.currentTarget.value.trim()));
+      }}
+      data-testid="pull-text"
+    />
+  );
+
   return (
     <>
       {/* The goal's title is the page's title: "New goal" until one is written from what the goal is. */}
@@ -771,7 +814,7 @@ export function NewGoal() {
               parent={parent}
               asksEpic={asksEpic}
               specStarts={params.get("spec") === "issue" ? "issue" : "repo"}
-              describing={describing}
+              describing={pulled ? pullText : describing}
             />
           )}
 
@@ -803,6 +846,8 @@ export function NewGoal() {
               <Text size="sm" c="dimmed" ta="right" data-testid="plan-note">
                 {watching
                   ? "Start watching makes the goal active at once. Muxxy plans each issue as it comes in. Stop watching on the goal's page lets the goal finish what it holds and end."
+                  : pulled
+                  ? `${startLabel} starts at once, with no plan. Muxxy waits for the pull request's checks and has another model review it. A fix runs for each failed check, conflict and finding until the review passes. ${stopsAfter === "build" ? "Then you merge it." : "Then Muxxy merges it."} Muxxy never closes the pull request or deletes its branch.`
                   : stopsBeforePlan
                   ? `${startLabel} starts Muxxy's review of the document. ${improves ? "When a finding blocks, Muxxy fixes the document in a pull request and reviews it again. " : ""}The findings show on the goal's page. Muxxy plans nothing until you press Plan or Plan and build there.`
                   : approvesItself(autonomy)

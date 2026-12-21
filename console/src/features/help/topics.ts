@@ -183,6 +183,7 @@ export const TOPICS: Topic[] = [
           ["A document", "Muxxy reviews a document, an epic or an issue, fixes it when the review asks, plans it into tasks and builds them. You pick where it stops."],
           ["I'll describe it", "A planner splits your description into tasks."],
           ["Watch a label", "Muxxy takes in each open issue with the label, and plans and fixes it. See A goal that watches a label, below."],
+          ["A pull request", "Muxxy reviews an open pull request in one of your repos and fixes what its checks and review find. Stop after Review and fix leaves the merge to you. Stop after Merge has Muxxy merge it once its checks and review pass, whatever the goal's autonomy. Muxxy never closes the pull request or deletes its branch."],
           ["Self-healing system", "Only a sysadmin sees this card. Muxxy fixes the problems System health finds in Muxxy itself. See Self-healing system, below."],
         ],
       },

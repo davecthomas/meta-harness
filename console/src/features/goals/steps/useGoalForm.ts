@@ -1,11 +1,12 @@
 // Created by the meta-harness in run t-0390fb18f7ff:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { useMemo, useState } from "react";
-import { api, type Goal, type LabelIssue, type Stage, type Tracker, STAGE_LABEL, STAGES } from "../../../api";
+import { api, type Goal, type LabelIssue, type Stage, type Tracker, STAGES, stageLabel } from "../../../api";
 import { useData } from "../../../data";
 import { type Autonomy, AUTONOMY } from "../autonomy";
 import { type GoalSpec } from "../SpecField";
 import { specName } from "../SpecDraft";
+import { pullOf, type PullPick } from "../PullRequestPick";
 import { moneyShort } from "../../../display";
 import { offers, type Source } from "./sources";
 
@@ -29,6 +30,8 @@ export interface Values {
   statement: string;
   statementOwn: boolean;
   spec: GoalSpec | null;
+  // A pull request goal's pull request (PullRequestPick).
+  pull: PullPick | null;
   createEpic: boolean;
   // The stage the person picked under Stop after. Null: none picked, so the goal stops after its type's last stage.
   stopAfter: Stage | null;
@@ -57,6 +60,7 @@ const EMPTY: Values = {
   statement: "",
   statementOwn: false,
   spec: null,
+  pull: null,
   createEpic: true,
   stopAfter: null,
   autonomy: "standard",
@@ -73,6 +77,7 @@ const EMPTY: Values = {
 // prompt each leave their mark, and anything else was made of issues. A watch only a sysadmin sees is the
 // Self-healing system: only its card makes a sysadmin goal that watches (planner/self_healing.py).
 function sourceOf(goal: Goal): Source {
+  if (goal.pull_request) return "pull_request";
   if (goal.watch) return goal.audience === "sysadmin" ? "self_healing" : "watch";
   if (goal.spec) return "spec";
   if (goal.source?.includes("prompt") || (!goal.source?.length && !goal.label)) return "describe";
@@ -96,6 +101,7 @@ export function valuesOf(goal: Goal): Values {
     statement: goal.statement,
     statementOwn: Boolean(goal.statement.trim()),
     spec: goal.spec ? { name: goal.spec.name, text: "" } : null,
+    pull: goal.pull_request ? pullOf(goal.pull_request, goal.title ?? "") : null,
     createEpic: goal.create_epic ?? true,
     stopAfter: STAGES.includes(goal.stop as Stage) ? (goal.stop as Stage) : null,
     autonomy: goal.autonomy ?? "standard",
@@ -131,6 +137,7 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   // Whether the operator wrote or changed the description: a drafted one is written again as its issues change.
   const [statementOwn, setStatementOwn] = useState(start.statementOwn);
   const [spec, setSpec] = useState<GoalSpec | null>(start.spec);
+  const [pull, setPull] = useState<PullPick | null>(start.pull);
   const [createEpic, setCreateEpic] = useState(start.createEpic);
   const [stopAfter, setStopAfter] = useState<Stage | null>(start.stopAfter);
   const [autonomy, setAutonomy] = useState<Autonomy>(start.autonomy);
@@ -166,12 +173,18 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   const kind = types.data?.types?.find((type) => type.name === source);
   // Why the list of goal types could not be read, while it never was: Stop after says so above its choices.
   const typesFailed = !types.data && types.error ? { error: types.error, more: types.more } : null;
-  // The type's stages in order, or every stage while the list is not read.
-  const stages: readonly Stage[] = kind?.stages ?? STAGES;
+  // The type's stages in order, or while the list is not read every stage the type could have: merge only for a pull
+  // request goal, the one type that merges by its stop (planner/goal_types.py).
+  const fallback: readonly Stage[] = source === "pull_request" ? ["build", "merge"] : STAGES.filter((stage) => stage !== "merge");
+  const stages: readonly Stage[] = kind?.stages ?? fallback;
   // Stop after offers the stages the type may stop after, and shows only when it offers more than one. While the
   // list cannot be read it offers every stage, and the planner refuses one the type lacks. A watching goal plans
   // each issue as it comes, so it is offered none then. Until the first read ends it offers none.
-  const stopChoices = kind ? STAGES.filter((stage) => kind.may_stop_after.includes(stage)) : typesFailed && source && !watching ? STAGES : [];
+  const stopChoices = kind ? STAGES.filter((stage) => kind.may_stop_after.includes(stage)) : typesFailed && source && !watching ? fallback : [];
+  // Each stage's name as the type says it: a pull request goal's build is Review and fix (stageLabel).
+  const stageLabels = kind?.labels ?? null;
+  // Whether the type merges by its stop, not by its autonomy: it has a merge stage (goal_types.merges_by_stop).
+  const mergesByStop = stages.includes("merge");
   // Whether the goal's document is reviewed before it is planned: its type's first stage is review. While the list
   // is not read, a goal from a document is.
   const reviewsFirst = kind ? kind.stages[0] === "review" : source === "spec";
@@ -188,15 +201,17 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   const viaLabel = useMemo(() => (labeled ?? []).filter((i) => !i.held_by).map((i) => i.ref), [labeled]);
   const takesAssigned = asked.some((s) => s.name === "assigned" && s.kind === "switch") && trackerSettings.assigned === "yes";
 
-  const whereAnswer = `${chosen.length ? chosen.join(", ") : "Muxxy picks the repos"}${untracked ? " · no issue tracker" : ` · ${trackerTitle}`}${asked.filter((s) => s.required).map((s) => (trackerSettings[s.name] ? ` ${trackerSettings[s.name]}` : "")).join("")}`;
+  const whereAnswer = source === "pull_request" ? chosen.join(", ") : `${chosen.length ? chosen.join(", ") : "Muxxy picks the repos"}${untracked ? " · no issue tracker" : ` · ${trackerTitle}`}${asked.filter((s) => s.required).map((s) => (trackerSettings[s.name] ? ` ${trackerSettings[s.name]}` : "")).join("")}`;
   const madeAnswer = watching
     ? `label ${label.trim()}`
     : source === "issues"
       ? [label.trim() && `label ${label.trim()}${labeled ? ` (${viaLabel.length} open)` : ""}`, refs.length && `${refs.length} picked`, takesAssigned && "assigned to Muxxy"].filter(Boolean).join(" · ")
       : source === "spec"
         ? spec ? specName(spec) : ""
-        : statement.trim().slice(0, 90);
-  const runsAnswer = `${stopsAfter && stopsAfter !== lastStage ? `Stop after ${STAGE_LABEL[stopsAfter]} · ` : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget ${moneyShort(budget)}${watching ? " per month" : ""}`}`;
+        : source === "pull_request"
+          ? pull ? `#${pull.number} ${pull.title}`.trim() : ""
+          : statement.trim().slice(0, 90);
+  const runsAnswer = `${stopsAfter && stopsAfter !== lastStage ? `Stop after ${stageLabel(stopsAfter, stageLabels)} · ` : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget ${moneyShort(budget)}${watching ? " per month" : ""}`}`;
 
   // Fills every value from a goal row.
   function fromGoal(goal: Goal): void {
@@ -214,6 +229,7 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
     setStatement(v.statement);
     setStatementOwn(v.statementOwn);
     setSpec(v.spec);
+    setPull(v.pull);
     setCreateEpic(v.createEpic);
     setStopAfter(v.stopAfter);
     setAutonomy(v.autonomy);
@@ -246,10 +262,10 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   return {
     source, setSource, chosen, setChosen, tracker, setTracker, trackerSettings, setTrackerSettings, label, setLabel,
     refs, setRefs, drop, setDrop, text, setText, title, setTitle, titleOwn, setTitleOwn, statement, setStatement, statementOwn, setStatementOwn,
-    spec, setSpec, createEpic, setCreateEpic, stopAfter, setStopAfter, autonomy, setAutonomy, budget, setBudget,
+    spec, setSpec, pull, setPull, createEpic, setCreateEpic, stopAfter, setStopAfter, autonomy, setAutonomy, budget, setBudget,
     overage, setOverage, overageDefault, priority, setPriority, parallel, setParallel, reviews, setReviews, startAfter, setStartAfter,
     startNames, setStartNames, labeled, setLabeled,
-    watching, asked, untracked, trackerTitle, typesFailed, stages, stopChoices, stopsAfter, plansOnly, stopsBeforePlan, reviewsFirst, reviewing, viaLabel, takesAssigned,
+    watching, asked, untracked, trackerTitle, typesFailed, stages, stopChoices, stageLabels, mergesByStop, stopsAfter, plansOnly, stopsBeforePlan, reviewsFirst, reviewing, viaLabel, takesAssigned,
     whereAnswer, madeAnswer, runsAnswer, fromGoal, followOn,
   };
 }
