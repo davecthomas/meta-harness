@@ -12,7 +12,7 @@ from meta_harness.supervisor import failures
 MERGED_REASON = "its pull request merged"
 CLOSED_REASON = "its pull request was closed without merging"
 # How old the end of a held pull request must be before the Task Manager acts on it. Muxxy's own merge is known by an
-# event that may still be on its way (supervisor/loop.py _merged_it), and a restart of a pull request's checks closes
+# event that may still be on its way (merged_by_muxxy), and a restart of a pull request's checks closes
 # it for a moment before it reopens it: the Task Manager's, a person's or the run's wait for its checks
 # (run_service/checks_again.py restart). A queued or running task's end is read again before the Task Manager acts on
 # it, so a read kept from that moment never stops its run (supervisor/loop.py _facts).
@@ -30,7 +30,8 @@ BACK_TO_PULL_REQUEST = ("merge", "review")
 # it finished. checks_missing: a check its base branch requires has no run on its head at all. base_failing: every
 # check that failed on its head fails on the base too, and the base has not passed them yet. review_required: GitHub
 # blocks it for an approving review its repo's rules want (code_hosts.ReviewNeed), and changes_requested: for a
-# reviewer's request for changes, each of which the Task Manager reads of a blocked one (loop._how_mergeable).
+# reviewer's request for changes, each of which the Task Manager reads of a blocked one (loop._how_mergeable), and
+# review_unread: GitHub blocks it and did not say why when asked, with nothing said before at that head.
 # unknown: the code host has not worked it out, or was not asked.
 MERGEABLE = (
     "clean",
@@ -43,6 +44,7 @@ MERGEABLE = (
     "blocked",
     "review_required",
     "changes_requested",
+    "review_unread",
     "unknown",
 )
 # GitHub's mergeable_state values under which a merge is worth asking for. behind is one: the merge step
@@ -129,6 +131,14 @@ def of_pull_request(recorded: list[dict[str, Any]], pr_url: str) -> list[dict[st
     pull request merged, or started over after a person closed it, has that end recorded too, and it is not the end
     of the pull request its new work opened."""
     return [event for event in recorded if (event.get("payload") or {}).get("pr_url") == pr_url]
+
+
+def merged_by_muxxy(events: Any, task: dict) -> bool:
+    """Whether Muxxy merged the task's pull request itself: its run records pull_request_merged as it merges. The
+    goal sweep and the Task Manager record the same event for a merge they found, which is not Muxxy's own. Only
+    a merge of the pull request the task holds now counts: a reopened task's earlier one may have been Muxxy's."""
+    found = events.read(0, 50, task_id=task["id"], event_type="pull_request_merged").get("events") or []
+    return any(event.get("source") == "run" for event in of_pull_request(found, task["pr_url"]))
 
 
 def ended_while_held(pull: Any, task: dict, now: datetime) -> bool:

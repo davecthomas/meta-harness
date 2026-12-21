@@ -146,7 +146,7 @@ from meta_harness.code_hosts import CodeHostError, PullRequest
 from meta_harness.run_service import base_failures
 from meta_harness.run_service.events import CHECKS_VERSION, checks_id, checks_payload
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
-from meta_harness.supervisor import pulls
+from meta_harness.supervisor import failures, pulls
 from meta_harness.tasks import kinds
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import shown, work
@@ -1329,7 +1329,11 @@ async def _watch_canceled_pull_requests(
     merged = await asyncio.to_thread(_merged, held)
     for task in with_pull:
         if task["id"] in ended:
-            if task["status"] == "failed" and task["id"] in merged:
+            if (
+                task["status"] == "failed"
+                and task["id"] in merged
+                and await asyncio.to_thread(_merged_by_hand, task, events)
+            ):
                 # Its merge was recorded while a failed task stayed failed: its work is on the base, so it closes now,
                 # with the merge's event already on its timeline.
                 await _close_merged(task, tasks, result)
@@ -1345,16 +1349,24 @@ async def _watch_canceled_pull_requests(
             continue
         if pull.state in ("open", "draft"):
             continue
-        # A failed task's pull request that a person merged holds its work: the task closes as merged, as one parked at
-        # its pull request does, and stops asking anyone. A canceled task, and a failed one whose pull request closed
-        # without merging, stay as they ended.
-        if task["status"] in AT_PULL_REQUEST or (task["status"] == "failed" and pull.state == "merged"):
+        if task["status"] in AT_PULL_REQUEST:
             try:
                 await end_by_pull_request(goal, task, pull, tasks, events, result)
             except TaskApiError as err:
                 result.errors.append(f"{task['id']}: {err}")
             continue
         await record_pull_request_end(goal, task, pull, events)
+        # A failed task's pull request that a person merged holds its work: the task closes as merged, as one parked at
+        # its pull request does, and stops asking anyone. A canceled task, a failed one whose pull request closed
+        # without merging, and one Muxxy merged itself before it failed on the merge commit's checks, stay as they
+        # ended: that failure is its own to retry or ask about.
+        if (
+            task["status"] == "failed"
+            and pull.state == "merged"
+            and await asyncio.to_thread(_merged_by_hand, task, events)
+        ):
+            await _close_merged(task, tasks, result)
+            continue
         result.ended.append(task["id"])
 
 
@@ -1559,11 +1571,18 @@ def _set_labels(ref: str, labels: list[str]) -> None:
         store.set_link_labels(conn, ref, labels)
 
 
+def _merged_by_hand(task: dict, events: Events) -> bool:
+    """Whether a failed task's merged pull request is someone else's merge: not one Muxxy made itself before the task
+    failed on the merge commit's checks, by the kind it failed with or by the run's own record of the merge."""
+    return not failures.after_own_merge(task.get("reason_kind")) and not pulls.merged_by_muxxy(events, task)
+
+
 async def _close_merged(task: dict, tasks: TaskClient, result: SweepResult) -> None:
-    """Close a failed task whose pull request's merge is recorded already, as end_by_pull_request closes one."""
+    """Close a failed task whose pull request a person merged, as end_by_pull_request closes one parked at it. Only a
+    task still failed moves: one retried since is left to its new run."""
     status, reason = pulls.end_of("merged")
     try:
-        await asyncio.to_thread(tasks.set_status, task["id"], status, reason)
+        await asyncio.to_thread(tasks.set_status, task["id"], status, reason, only_from="failed")
     except TaskApiError as err:
         result.errors.append(f"{task['id']}: {err}")
         return

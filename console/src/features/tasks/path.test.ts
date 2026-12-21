@@ -703,7 +703,7 @@ test("a merge the planner found on GitHub names who merged it there, and never t
 test("a pull request that waits for a reviewer on GitHub is never titled Ready to merge", () => {
   // Muxxy said "Ready to merge pull request #135" while GitHub wanted an approving review (t-ff5a9592cbe1).
   const waiting = "GitHub needs an approving review of pull request #257 before it merges.";
-  for (const [kind, title] of [["merge_waits_for_review", "Waiting for an approving review"], ["merge_changes_requested", "Changes requested on GitHub"], ["merge_review_unread", "Checking whether it needs a review"]]) {
+  for (const [kind, title] of [["merge_waits_for_review", "Waiting for an approving review"], ["merge_changes_requested", "Changes requested on GitHub"], ["merge_review_unread", "Checking with GitHub"]]) {
     const path = steps([
       ...START(), ...OPENED(), REVIEWED(1, "clean", 0),
       ev("task_status_changed", { from: "running", to: "ready", reason: waiting, reason_kind: kind, said: said(waiting, kind) }, 1),

@@ -111,6 +111,8 @@ class Wire:
         # past the rule.
         self.review: str | None = None
         self.bypass = False
+        # What GitHub says of the merge now (mergeStateStatus): BLOCKED while a rule holds it.
+        self.merge_state = "BLOCKED"
 
     @property
     def writes(self) -> list[tuple[str, str]]:
@@ -134,6 +136,7 @@ class Wire:
             # A read of the pull request's review decision (GitHub.review_needed): none wanted unless a test says.
             pull = {
                 "reviewDecision": self.review,
+                "mergeStateStatus": self.merge_state,
                 "viewerCanMergeAsAdmin": self.bypass,
                 "reviewRequests": {"nodes": []},
             }

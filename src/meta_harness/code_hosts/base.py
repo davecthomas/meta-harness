@@ -317,21 +317,26 @@ class ReviewNeed:
     reviewers: tuple[str, ...] = ()
     code_owner: bool = False
     bypass: bool = False
+    # GitHub says its rules block the merge now (mergeStateStatus BLOCKED). A request for changes on a repo with no
+    # review rule leaves it unblocked: then no reviewer holds it.
+    blocked: bool = False
 
     @property
     def approval(self) -> bool:
-        """The rules want an approving review this pull request lacks."""
-        return self.decision == "REVIEW_REQUIRED"
+        """The rules hold the merge for an approving review this pull request lacks."""
+        return self.decision == "REVIEW_REQUIRED" and self.blocked
 
     @property
     def changes(self) -> bool:
-        """A reviewer asked for changes, so a fix comes before any approval."""
-        return self.decision == "CHANGES_REQUESTED"
+        """The rules hold the merge for a reviewer's request for changes, so a fix comes before any approval."""
+        return self.decision == "CHANGES_REQUESTED" and self.blocked
 
     @property
     def required(self) -> bool:
-        """The rules keep it from merging until a reviewer approves it, whoever may merge past them: Muxxy never does
-        on its own, and a person with `bypass` decides for themselves."""
+        """The one rule of whether a reviewer holds the merge: the decision wants a review and GitHub blocks the
+        merge for it. Whoever may merge past it, Muxxy never does on its own; a person with `bypass` may for an
+        approval, and no one is offered Merge over a request for changes (merge_pr, run_service/task_activities.py,
+        supervisor/rules.py _review_holds read this)."""
         return self.approval or self.changes
 
 

@@ -205,7 +205,9 @@ async def _as_github_stands(request: TaskStatusRequest) -> TaskStatusRequest:
         activity.logger.info("set_task_status: could not read whether %s needs a review: %s", request.pr_url, err)
         kind, facts = failures.REVIEW_UNREAD, {**request.reason_facts, "number": number}
     else:
-        if not need.required or need.bypass:
+        # A person who may merge past the rule keeps Merge for a missing approval, never over a request for changes
+        # (code_hosts.ReviewNeed.required, supervisor/rules.py _review_holds).
+        if not need.required or (need.bypass and not need.changes):
             return request
         kind = failures.CHANGES_ASKED if need.changes else failures.REVIEW_WAIT
         facts = {

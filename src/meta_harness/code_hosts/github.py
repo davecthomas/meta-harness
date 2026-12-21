@@ -817,13 +817,13 @@ def _check_summary(output: dict) -> str:
 CLEAR_STATES = frozenset({"clean", "unstable", "has_hooks"})
 CLEAR_WAITS = (2.0, 4.0)
 NOT_CLEAR = "not_clear"
-# What GitHub's GraphQL API says of a pull request's approving reviews (review_needed): its reviewDecision, whether the
-# access asking may merge past the rule, and whether a code owner was asked. No team's fields: those need read:org,
+# What GitHub's GraphQL API says of a pull request's approving reviews (review_needed): its reviewDecision, whether its
+# rules block the merge now, whether the access asking may merge past them, and whether a code owner was asked. No team's fields: those need read:org,
 # which a person's connection does not grant. Who was asked is read from REST (requested_reviewers).
 REVIEW_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { "
-    "pullRequest(number: $number) { reviewDecision viewerCanMergeAsAdmin reviewRequests(first: 20) { nodes { "
-    "asCodeOwner } } } } }"
+    "pullRequest(number: $number) { reviewDecision mergeStateStatus viewerCanMergeAsAdmin reviewRequests(first: 20) { "
+    "nodes { asCodeOwner } } } } }"
 )
 
 MERGE = {"contents": "write", "pull_requests": "write"}
@@ -2255,7 +2255,14 @@ class GitHub:
         code_owner = any(
             (node or {}).get("asCodeOwner") for node in (pull.get("reviewRequests") or {}).get("nodes") or []
         )
-        asked = await self._github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}/requested_reviewers")
+        try:
+            asked = await self._github(
+                repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}/requested_reviewers"
+            )
+        except CodeHostError as err:
+            # Who was asked only names them: the decision stands without it.
+            log.info("%s#%s: could not read who was asked for a review: %s", repo, number, err)
+            asked = {}
         asked = asked or {}
         reviewers = [str(u["login"]) for u in asked.get("users") or [] if u.get("login")]
         reviewers += [f"{owner}/{t['slug']}" for t in asked.get("teams") or [] if t.get("slug")]
@@ -2264,6 +2271,7 @@ class GitHub:
             reviewers=tuple(reviewers),
             code_owner=code_owner,
             bypass=bool(pull.get("viewerCanMergeAsAdmin")),
+            blocked=pull.get("mergeStateStatus") == "BLOCKED",
         )
 
     async def post_review(

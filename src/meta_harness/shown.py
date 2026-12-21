@@ -54,11 +54,14 @@ WAITS = {"review": "review_window", "operator_review": "person_reviewing", "work
 # that review, or a reviewer asked for changes.
 WAITS_FOR_REVIEW = "waits_for_review"
 CHANGES_REQUESTED = "changes_requested"
+# GitHub has not said yet whether a reviewer holds it.
+CHECKING_REVIEW = "checking_review"
 # Every name `of_task` can return beyond a task's own statuses, for the test that each has a label.
 NAMES = (
     "waits_outside",
     WAITS_FOR_REVIEW,
     CHANGES_REQUESTED,
+    CHECKING_REVIEW,
     "paused_with_goal",
     "pausing",
     "raising_budget",
@@ -212,7 +215,8 @@ def of_task(task: dict[str, Any], goal_status: str | None = None) -> str:
     if status == "ready" and (hold := review_hold(task)):
         from meta_harness.supervisor import failures
 
-        return CHANGES_REQUESTED if hold == failures.CHANGES_ASKED else WAITS_FOR_REVIEW
+        names = {failures.CHANGES_ASKED: CHANGES_REQUESTED, failures.REVIEW_UNREAD: CHECKING_REVIEW}
+        return names.get(hold, WAITS_FOR_REVIEW)
     if status != "running":
         return status
     if waits := waiting(task):

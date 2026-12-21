@@ -38,6 +38,14 @@ class Events:
         self.events.append({"event_type": event_type, "payload": payload or {}, **fields})
         return fields.get("event_id", "id")
 
+    def read(self, from_position=0, limit=500, before_position=None, **filters):
+        types = [t for t in str(filters.get("event_type") or "").split(",") if t]
+        task = filters.get("task_id")
+        found = [
+            e for e in self.events if (not types or e["event_type"] in types) and (not task or e.get("task_id") == task)
+        ]
+        return {"events": found[:limit]}
+
 
 class Tasks:
     def __init__(self, *tasks):
@@ -52,7 +60,9 @@ class Tasks:
         found = self.list(statuses, goal_id, len(self.tasks))
         return {"tasks": found[offset : offset + limit], "total": len(found), "offset": offset, "limit": limit}
 
-    def set_status(self, task_id, status, reason=None, **fields):
+    def set_status(self, task_id, status, reason=None, only_from=None, **fields):
+        if only_from and self.tasks[task_id]["status"] != only_from:
+            raise TaskApiError(409, f"the task is {self.tasks[task_id]['status']} now, not {only_from}")
         self.moves.append((task_id, status, reason))
         self.tasks[task_id]["status"] = status
         return self.tasks[task_id]
@@ -238,6 +248,38 @@ async def test_a_failed_task_whose_merge_was_recorded_already_closes_without_rea
     result = await _watch_canceled(tasks, host, Events())
 
     assert tasks.tasks["t-r"]["status"] == "closed" and result.merged == ["t-r"] and host.reads == []
+
+
+@pytest.mark.parametrize("kind", ["merge_checks_rounds_used", "merge_checks_fix_nothing", "merge_checks_pending"])
+async def test_a_task_muxxy_merged_and_that_failed_on_the_merge_commits_checks_stays_failed(ends, kind):
+    """Muxxy merged it itself, then its merge commit's checks failed: that failure is the task's to retry or ask about,
+    so neither its kind nor the run's own record of the merge lets the sweep close it."""
+    by_kind = {**_task("t-k", 41, "failed"), "reason_kind": kind}
+    by_event = _task("t-e", 42, "failed")
+    tasks = Tasks(by_kind, by_event)
+    host = Host({41: _pull(41, "merged", merge="m41"), 42: _pull(42, "merged", merge="m42")})
+    events = Events()
+    events.emit("pull_request_merged", {"pr_url": _url(42)}, task_id="t-e", source="run")
+
+    result = await _watch_canceled(tasks, host, events)
+
+    assert tasks.tasks["t-k"]["status"] == tasks.tasks["t-e"]["status"] == "failed" and result.merged == []
+    ends[("t-k", _url(41))] = ends[("t-e", _url(42))] = "merged"
+    again = await _watch_canceled(tasks, host, events)
+    assert again.merged == [] and tasks.moves == [], "a merge recorded already does not close it either"
+
+
+async def test_a_failed_task_retried_before_the_sweep_closes_it_is_left_to_its_new_run(ends):
+    tasks = Tasks(_task("t-q", 43, "failed"))
+
+    class Retried(Host):
+        async def read_pull_request(self, repo, number):
+            tasks.tasks["t-q"]["status"] = "queued"
+            return await super().read_pull_request(repo, number)
+
+    result = await _watch_canceled(tasks, Retried({43: _pull(43, "merged", merge="m43")}), Events())
+
+    assert tasks.tasks["t-q"]["status"] == "queued" and result.merged == [] and tasks.moves == []
 
 
 async def test_a_reopened_tasks_second_pull_request_has_its_end_recorded_beside_the_first(ends):

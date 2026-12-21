@@ -144,6 +144,12 @@ class Host:
     async def pull_request(self, repo, number):
         return {"head": {"sha": f"head-{number}"}, **self.raw[number]}
 
+    async def review_needed(self, repo, number):
+        # No review rule holds any pull request here, unless a test says so.
+        from meta_harness.code_hosts import ReviewNeed
+
+        return ReviewNeed()
+
     async def check_runs(self, repo, sha):
         return self.checks.get(int(sha.removeprefix("head-")), [])
 
@@ -434,7 +440,7 @@ async def test_a_pull_request_that_needs_an_approving_review_waits_for_it_with_n
     from meta_harness.code_hosts import ReviewNeed
 
     supervisor, tasks, _, _, host = world
-    need = {"now": ReviewNeed("REVIEW_REQUIRED", ("sarath-cat",))}
+    need = {"now": ReviewNeed("REVIEW_REQUIRED", ("sarath-cat",), blocked=True)}
 
     async def review_needed(repo, number):
         return need["now"]
@@ -472,6 +478,25 @@ async def test_a_pull_request_that_needs_an_approving_review_waits_for_it_with_n
         assert [(t, a) for t, a, _, _ in tasks.driven] == [(task["id"], "merge")]
     else:
         assert (_standing(task["id"])["owner"], _standing(task["id"])["situation"]) == ("operator", "ready")
+
+
+async def test_a_failed_review_read_with_nothing_said_before_waits_and_offers_no_merge(world):
+    """GitHub blocks it, and the read of its reviews fails with nothing read before at that head: the merge waits for
+    GitHub's answer, whoever merges it, and nothing says it is ready."""
+    supervisor, tasks, _, _, host = world
+
+    async def fails(repo, number):
+        raise CodeHostError("GitHub answered 502")
+
+    host.review_needed = fails
+    task = tasks.add("ready", pr_url=f"https://github.com/{REPO}/pull/36", goal_id=_goal("active"))
+    host.pulls, host.raw = {36: "open"}, {36: {"mergeable": True, "mergeable_state": "blocked"}}
+    host.checks = {36: [CheckRun("ci", "completed", PASSED, "")]}
+
+    await supervisor.pass_once()
+
+    found = _standing(task["id"])
+    assert (found["owner"], found["situation"]) == ("supervisor", "merge_review_unread") and not tasks.driven
 
 
 async def test_a_pull_request_the_code_host_would_take_is_merged_once_per_commit_whatever_the_tries(world):

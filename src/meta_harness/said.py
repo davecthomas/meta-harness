@@ -517,6 +517,12 @@ KINDS: dict[str, Kind] = {
         "GitHub needs an approving review of {pr} before it merges.",
         "Muxxy waits for {approver} to approve it on GitHub, and goes on by itself once they do.",
     ),
+    # GitHub blocks the merge and did not say yet whether a reviewer holds it: the Task Manager's wait for its answer,
+    # and the move to ready's status when GitHub did not answer in time (run_service/task_activities.py).
+    failures.REVIEW_UNREAD: Kind(
+        "GitHub has not said yet whether {pr} needs an approving review before it merges.",
+        "Muxxy asks again, and goes on by itself once GitHub answers.",
+    ),
     # That wait gone a day with no approval (supervisor/rules.py GOES_STALE): the goal's owner is asked.
     failures.REVIEW_STALE: Kind(
         "Nobody has approved {pr} in a day, and GitHub needs that approval before it merges.",
@@ -600,12 +606,6 @@ KINDS: dict[str, Kind] = {
     "attempts_to_pick": Kind("{count} attempts finished.", "Compare them and pick one to go on with."),
     "security_checking": Kind(
         "The task changed {files}.", "Another model checks the change for security before it is pushed."
-    ),
-    # A move to ready whose pull request GitHub did not say of in time: whether it needs a reviewer is read again by
-    # the Task Manager (run_service/task_activities.py, failures.REVIEW_KINDS).
-    failures.REVIEW_UNREAD: Kind(
-        "GitHub has not said yet whether {pr} needs an approving review before it merges.",
-        "Muxxy asks again, and goes on by itself once GitHub answers.",
     ),
     "security_fixing": Kind(
         "A security review did not pass the change to {files}.", "A fix run is working on what it found."

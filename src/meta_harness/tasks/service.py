@@ -122,6 +122,8 @@ class StatusIn(BaseModel):
     # The kind of change and its facts (said.py KINDS), which say what a person reads.
     reason_kind: str | None = Field(default=None, max_length=64)
     reason_facts: dict | None = None
+    # The status the move is for: a task that has left it since is not moved (store.StatusChanged).
+    only_from: str | None = None
 
 
 class NameIn(BaseModel):
@@ -1314,7 +1316,7 @@ def create_app(
         with app.state.pool.connection() as conn:
             before = store.get(conn, task_id)
             with conn.transaction():
-                task, previous = store.set_status(conn, task_id, body.status, body.reason, **fields)
+                task, previous = store.set_status(conn, task_id, body.status, body.reason, body.only_from, **fields)
                 task, waits = approving.parked(conn, task)
                 # Its pull request was closed on GitHub, or its cancel ended its run.
                 added = approving.left(conn, task_id, who.actor) if task["status"] == "canceled" else []

@@ -220,6 +220,7 @@ def test_every_kind_recorded_has_its_sentence_and_every_sentence_is_recorded():
         # A pull request that waits for a reviewer on GitHub (failures.REVIEW_KINDS).
         failures.REVIEW_WAIT,
         failures.CHANGES_ASKED,
+        failures.REVIEW_UNREAD,
     }
     run = _kinds_in(WORKFLOWS, "_task_status") | set(workflows.ERROR_KINDS.values()) | {workflows.UNKNOWN_ERROR}
     # The kind a held merge records, by who it waits on.

@@ -286,3 +286,12 @@ def test_muxxys_own_merge_waits_for_a_reviewers_approval_and_a_persons_press_may
     assert world.host.merges == [] and (APP, MERGE) not in wire.writes, "nothing asked GitHub to merge it"
     pressed = world.merge(task, asked_for=True, by_operator=True)
     assert pressed.state == "merged", "a person's press may merge past the rule"
+
+
+def test_a_request_for_changes_on_a_repo_with_no_review_rule_does_not_hold_muxxys_merge(world, wire):  # noqa: F811
+    """reviewDecision is CHANGES_REQUESTED after any Request changes review, rule or no rule; only a merge GitHub blocks
+    for it is held (susseau/treadlink#28)."""
+    task = world.task()
+    world.approve(task)
+    wire.review, wire.merge_state = "CHANGES_REQUESTED", "CLEAN"
+    assert world.merge(task).state == "merged"

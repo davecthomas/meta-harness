@@ -192,7 +192,7 @@ function reviewedAfter(events: MhEvent[]): Set<number> {
 export const REVIEW_TITLES: Record<string, string> = {
   merge_waits_for_review: "Waiting for an approving review",
   review_wait_stale: "Waiting for an approving review",
-  merge_review_unread: "Checking whether it needs a review",
+  merge_review_unread: "Checking with GitHub",
   merge_changes_requested: "Changes requested on GitHub",
 };
 const PARKED: Record<string, string> = {

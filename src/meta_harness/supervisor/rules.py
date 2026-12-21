@@ -152,6 +152,7 @@ ENDS_ITSELF = {
     "such wait a person is asked",
     "failure_unread": "the model that reads failures, asked again each pass; while the model gateway is down the task "
     "waits on it",
+    failures.REVIEW_UNREAD: "GitHub's answer of the pull request's reviews, asked again each time its state is read",
 }
 
 
@@ -1685,8 +1686,9 @@ def _start_over(situation: str, why: str, kind: str, facts: Facts) -> Decision:
     return Decision("supervisor", situation, why, action="start_over", kind=kind, facts=_named(facts))
 
 
-# How a reviewed pull request stands when GitHub merges it only once a reviewer approves it (pulls.MERGEABLE).
-REVIEW_STATES = ("review_required", "changes_requested")
+# How a reviewed pull request stands when GitHub merges it only once a reviewer approves it, or blocks it and did not
+# say why when asked (pulls.MERGEABLE).
+REVIEW_STATES = ("review_required", "changes_requested", "review_unread")
 
 
 def _review_facts(facts: Facts) -> dict[str, Any]:
@@ -1714,6 +1716,16 @@ def _review_holds(facts: Facts) -> Decision | None:
             kind=failures.CHANGES_ASKED,
             facts=_review_facts(facts),
         )
+    if facts.mergeable == "review_unread":
+        # GitHub blocks it and did not say why: the merge waits, and the next read says which (ENDS_ITSELF).
+        return Decision(
+            "supervisor",
+            failures.REVIEW_UNREAD,
+            f"GitHub blocks {_pr(facts)} and has not said yet whether it needs an approving review",
+            action="wait",
+            kind=failures.REVIEW_UNREAD,
+            facts=_named(facts),
+        )
     if facts.mergeable != "review_required":
         return None
     merges_itself = facts.auto_merge and facts.goal in SWEPT
@@ -1727,14 +1739,13 @@ def _waits_for_review(facts: Facts) -> Decision:
     review_required). Nobody in Muxxy has a step: whoever GitHub asked, a code owner, or anyone with write access,
     approves it on GitHub. So no Merge is offered and nothing is said to be ready, whoever merges it. The Task Manager
     reads it again on each pass: once it is approved, it merges when its goal merges by itself (_to_merge), and is ready
-    with Merge when a person merges it."""
+    with Merge when a person merges it. A goal's owner who may merge past the rule (Facts.review_bypass) is asked, with
+    Merge offered, since Muxxy itself never merges past it."""
+    why = f"GitHub needs an approving review of {_pr(facts)} before it merges"
+    if facts.review_bypass:
+        return Decision("operator", failures.REVIEW_WAIT, why, kind=failures.REVIEW_WAIT, facts=_review_facts(facts))
     return Decision(
-        "supervisor",
-        failures.REVIEW_WAIT,
-        f"GitHub needs an approving review of {_pr(facts)} before it merges",
-        action="wait",
-        kind=failures.REVIEW_WAIT,
-        facts=_review_facts(facts),
+        "supervisor", failures.REVIEW_WAIT, why, action="wait", kind=failures.REVIEW_WAIT, facts=_review_facts(facts)
     )
 
 
@@ -2082,7 +2093,8 @@ RULES: dict[str, Rule] = {
     "merge_blocked_sysadmin": Rule(("merge_blocked_sysadmin",), _OP),
     "merge_wait_stale": Rule(("merge_wait_stale",), _OP),
     "merge_waiting": Rule(("merge_waiting",), _SUP),
-    failures.REVIEW_WAIT: Rule((failures.REVIEW_WAIT,), _SUP),
+    failures.REVIEW_WAIT: Rule((failures.REVIEW_WAIT,), (*_SUP, *_OP)),
+    failures.REVIEW_UNREAD: Rule((failures.REVIEW_UNREAD,), _SUP),
     failures.REVIEW_STALE: Rule((failures.REVIEW_STALE,), _OP),
     failures.CHANGES_ASKED: Rule((failures.CHANGES_ASKED,), _OP),
     "merge_refused": Rule(("merge_refused",), _OP),

@@ -487,6 +487,13 @@ REVIEW_UNREAD = "merge_review_unread"
 REVIEW_KINDS = (REVIEW_WAIT, REVIEW_STALE, CHANGES_ASKED, REVIEW_UNREAD)
 
 
+def after_own_merge(kind: str | None) -> bool:
+    """Whether a run's kind is one it records after Muxxy merged the pull request itself: the merge commit's checks
+    failed, waited or were being fixed (merge_checks_*, merge_fix_*). Such a task's failure is its own to retry or ask
+    about, whatever became of the pull request since."""
+    return str(kind or "").startswith(("merge_checks_", "merge_fix_"))
+
+
 # The endings a run records that are no stop (run_service/workflows.py): nothing stopped the work, so no cause is read
 # for them.
 NOT_STOPS = (

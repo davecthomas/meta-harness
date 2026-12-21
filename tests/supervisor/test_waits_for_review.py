@@ -83,7 +83,9 @@ class _Tasks:
         return {"status": status}
 
 
-@pytest.mark.parametrize("need", [ReviewNeed("REVIEW_REQUIRED", ("sarath-cat",)), ReviewNeed("APPROVED"), None])
+@pytest.mark.parametrize(
+    "need", [ReviewNeed("REVIEW_REQUIRED", ("sarath-cat",), blocked=True), ReviewNeed("APPROVED"), None]
+)
 async def test_a_ready_status_says_how_the_pull_request_stands_on_github(monkeypatch, need):
     tasks = _Tasks()
     monkeypatch.setattr(task_activities, "_tasks", lambda: tasks)
@@ -124,6 +126,7 @@ async def test_github_says_the_decision_who_was_asked_and_whether_a_code_owner_w
             "repository": {
                 "pullRequest": {
                     "reviewDecision": "REVIEW_REQUIRED",
+                    "mergeStateStatus": "BLOCKED",
                     "viewerCanMergeAsAdmin": False,
                     "reviewRequests": {"nodes": [{"asCodeOwner": True}]},
                 }
@@ -142,7 +145,15 @@ async def test_github_says_the_decision_who_was_asked_and_whether_a_code_owner_w
 
 async def test_an_answer_with_errors_beside_its_data_still_says_the_decision(monkeypatch):
     partial = {
-        "data": {"repository": {"pullRequest": {"reviewDecision": "CHANGES_REQUESTED", "reviewRequests": None}}},
+        "data": {
+            "repository": {
+                "pullRequest": {
+                    "reviewDecision": "CHANGES_REQUESTED",
+                    "mergeStateStatus": "BLOCKED",
+                    "reviewRequests": None,
+                }
+            }
+        },
         "errors": [{"message": "Resource not accessible by integration", "path": ["reviewRequests"]}],
     }
     answers = {"/graphql": partial, "/repos/acme/api/pulls/135/requested_reviewers": {}}
@@ -189,11 +200,11 @@ def test_no_path_offers_merge_or_a_paid_fix_while_github_wants_an_approval(facts
     assert (decision.situation, decision.action) == ("merge_waits_for_review", "wait"), decision
 
 
-def test_a_person_who_may_merge_past_the_rule_keeps_merge_and_muxxy_still_waits():
+def test_a_person_who_may_merge_past_the_rule_keeps_merge_and_muxxy_never_merges_past_it():
     by_person = decide(_waiting(False, review_bypass=True))
     assert (by_person.owner, by_person.situation) == ("operator", "ready") and "merge" in by_person.moves
     itself = decide(_waiting(True, review_bypass=True))
-    assert (itself.situation, itself.action) == ("merge_waits_for_review", "wait"), "Muxxy never merges past it"
+    assert itself.action == "" and itself.owner == "operator", "Muxxy never merges past it: a person may"
 
 
 def test_a_code_owner_or_several_reviewers_are_named_as_github_asked_them():
@@ -271,3 +282,57 @@ def test_a_task_of_no_goal_or_on_muxxys_own_repo_with_no_app_asks_a_sysadmin(mon
     assert failures.of({**goal_task, "goal_id": None}).permission == "github_app", "no person to act as"
     own = {**goal_task, "repo": "davecthomas/meta-harness"}
     assert failures.of(own).permission == "github_app", "a Muxxy dev's work on Muxxy's repo is the App's"
+
+
+async def test_a_request_for_changes_on_a_repo_with_no_review_rule_holds_nothing(monkeypatch):
+    """A Request changes review sets reviewDecision on a repo with no review rule too, where GitHub still merges it
+    (susseau/treadlink#28): only a merge GitHub blocks is held."""
+    clean = {
+        "data": {"repository": {"pullRequest": {"reviewDecision": "CHANGES_REQUESTED", "mergeStateStatus": "CLEAN"}}}
+    }
+    answers = {"/graphql": clean, "/repos/acme/api/pulls/9/requested_reviewers": {}}
+    monkeypatch.setattr(code_hosts.GitHub, "_github", _github(answers))
+    need = await code_hosts.GitHub().review_needed("acme/api", 9)
+    assert need.decision == "CHANGES_REQUESTED" and not need.required
+
+
+async def test_who_was_asked_is_only_named_and_a_failed_read_of_it_keeps_the_decision(monkeypatch):
+    blocked = {
+        "data": {"repository": {"pullRequest": {"reviewDecision": "REVIEW_REQUIRED", "mergeStateStatus": "BLOCKED"}}}
+    }
+
+    async def github(self, repo, permissions, method, path, **kwargs):
+        if path == "/graphql":
+            return blocked
+        raise code_hosts.CodeHostError("GitHub answered 403", status=403)
+
+    monkeypatch.setattr(code_hosts.GitHub, "_github", github)
+    need = await code_hosts.GitHub().review_needed("acme/api", 9)
+    assert need.approval and need.reviewers == ()
+
+
+def test_an_owner_who_may_merge_past_the_rule_is_offered_merge_when_the_goal_merges_by_itself():
+    waits = decide(_waiting(True, review_bypass=True))
+    assert (waits.owner, waits.situation) == ("operator", "merge_waits_for_review") and waits.moves[0] == "merge"
+    assert decide(_waiting(True, review_bypass=True, stale=True)).situation == "merge_waits_for_review", (
+        "asked at once, so it never goes stale"
+    )
+    assert decide(_waiting(True)).owner == "supervisor", "with no bypass, Muxxy waits and offers nothing"
+
+
+def test_a_failed_read_with_nothing_said_before_waits_whoever_merges_it():
+    for auto in (False, True):
+        facts = Facts("ready", pull="open", goal="active", auto_merge=auto, mergeable="review_unread", number=1)
+        decision = decide(facts)
+        assert (decision.owner, decision.situation, decision.action) == ("supervisor", "merge_review_unread", "wait")
+
+
+def test_the_acting_lookup_runs_inside_the_errors_interceptor():
+    """The first interceptor is outermost, so a failure of the acting lookup is logged and marked like any
+    activity's (run_service/errors_interceptor.py)."""
+    from pathlib import Path
+
+    from meta_harness.run_service import worker
+
+    source = Path(worker.__file__).read_text(encoding="utf-8")
+    assert "interceptors=[ErrorsInterceptor(), ActingInterceptor()]" in source

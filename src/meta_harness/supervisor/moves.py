@@ -198,8 +198,12 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
         return ("open_pull_request", "merge", "cancel")
     if situation == "merge_wait_stale":
         return ("restart_checks", "merge", "start_over")
+    if situation == failures.REVIEW_WAIT:
+        # Asked only of a person who may merge past the rule: Merge is theirs, or a review asked for on GitHub.
+        return ("merge", "open_pull_request")
     if situation == failures.REVIEW_STALE:
-        # Only an approving review on GitHub lets it merge: its pull request is where a person asks for one.
+        # Only an approving review on GitHub lets it merge: its pull request is where a person asks for one. A person
+        # who may merge past the rule is asked at once, with Merge (failures.REVIEW_WAIT), so this wait is never theirs.
         return ("open_pull_request", "cancel")
     if situation == failures.CHANGES_ASKED:
         # A reviewer asked for changes on GitHub: the change is made there, or the work is done again from the issue.
