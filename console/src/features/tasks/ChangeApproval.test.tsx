@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { ChangeApproval as Shown, Task, TaskApproval } from "../../api";
-import { changed, forget } from "../../data";
+import { api, type ChangeApproval as Shown, type Task, type TaskApproval } from "../../api";
+import { changed, forget, useData } from "../../data";
 import { theme } from "../../theme";
 import { ChangeApproval } from "./ChangeApproval";
 import { TaskActions } from "./TaskActions";
@@ -36,15 +36,17 @@ const change: Shown = {
 
 // The Task API: the change it answers now, and the answer to a press.
 function served(first: Partial<Shown> = {}, press: () => { body: unknown; status?: number } = () => ({ body: task({ ...waiting, waits: false, presses: [] }) })) {
-  const api = { now: { ...change, ...first } as Shown, sent: [] as { url: string; body: unknown }[] };
+  const service = { now: { ...change, ...first } as Shown, row: task(waiting), sent: [] as { url: string; body: unknown }[] };
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     const post = init?.method === "POST";
-    if (post) api.sent.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
-    const { body, status = 200 } = post ? press() : url === "/v1/tasks/t-1/approval" ? { body: api.now } : { body: { detail: "not stubbed" }, status: 404 };
+    if (post) service.sent.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+    const { body, status = 200 } = post ? press() : url === "/v1/tasks/t-1/approval" ? { body: service.now } : url === "/v1/tasks/t-1" ? { body: service.row } : { body: { detail: "not stubbed" }, status: 404 };
     return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
   });
-  return api;
+  return service;
 }
+// The task's row as its page reads it, beside the approval.
+const Row = () => <span data-testid="row">{useData(api.task("t-1")).data?.status}</span>;
 const page = (of: Task) => (
   <MantineProvider theme={theme} env="test">
     <MemoryRouter>
@@ -109,6 +111,14 @@ test("a change with no one named to approve it yet, and no reason, shows neither
   expect(screen.getByTestId("approval").textContent).toContain("Muxxy has not reviewed it yet");
 });
 
+test("a change that waits for a sysadmin with no reason given says only that, to its approver too", async () => {
+  served({ needs: "sysadmin", why: "" });
+  show(task({ ...waiting, needs: "sysadmin", why: "" }));
+  await screen.findByTestId("approval-presses");
+  expect(fact("Who can approve it")).toBe("A sysadmin");
+  expect(fact("Why it waits")).toBeUndefined();
+});
+
 test("a change that does not wait shows nothing, and asks nothing", async () => {
   const asked = vi.fn(() => Promise.reject(new Error("nothing to read")));
   vi.stubGlobal("fetch", asked);
@@ -140,66 +150,88 @@ test("each finding of the review, a failed check and a refused security review a
 });
 
 test("YOLO says what it does and asks first, and names the commit the page shows", async () => {
-  const api = served();
+  const service = served();
   show();
   fireEvent.click(await screen.findByRole("button", { name: "YOLO" }));
   const asks = await screen.findByRole("dialog", { name: "YOLO this change?" });
   expect(asks.textContent).toContain("Muxxy reviews the change once more, fixes anything it finds, then merges it. It counts as your approval.");
-  expect(api.sent).toEqual([]);
+  expect(service.sent).toEqual([]);
   fireEvent.click(within(asks).getByRole("button", { name: "YOLO" }));
-  await waitFor(() => expect(api.sent).toEqual([{ url: "/v1/tasks/t-1/approval/yolo", body: { head: HEAD } }]));
+  await waitFor(() => expect(service.sent).toEqual([{ url: "/v1/tasks/t-1/approval/yolo", body: { head: HEAD } }]));
 });
 
 test("Merge now and Review again name the commit the page shows", async () => {
-  const api = served();
+  const service = served();
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Merge now" }));
   const asks = await screen.findByRole("dialog", { name: "Merge this change now?" });
   fireEvent.click(within(asks).getByRole("button", { name: "Merge now" }));
-  await waitFor(() => expect(api.sent).toEqual([{ url: "/v1/tasks/t-1/merge", body: { head: HEAD } }]));
+  await waitFor(() => expect(service.sent).toEqual([{ url: "/v1/tasks/t-1/merge", body: { head: HEAD } }]));
   fireEvent.click(await screen.findByRole("button", { name: "Review again" }));
-  await waitFor(() => expect(api.sent[1]).toEqual({ url: "/v1/tasks/t-1/approval/review", body: { head: HEAD } }));
+  await waitFor(() => expect(service.sent[1]).toEqual({ url: "/v1/tasks/t-1/approval/review", body: { head: HEAD } }));
 });
 
 test("Send back takes a comment, and sends nothing without one", async () => {
-  const api = served();
+  const service = served();
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
   const asks = await screen.findByRole("dialog", { name: "Send this change back?" });
   fireEvent.click(within(asks).getByRole("button", { name: "Send back" }));
   expect(await within(asks).findByText(/Write the comment first\./)).toBeTruthy();
-  expect(api.sent).toEqual([]);
+  expect(service.sent).toEqual([]);
   fireEvent.change(within(asks).getByRole("textbox", { name: /Comment/ }), { target: { value: " Count it once. " } });
   fireEvent.click(within(asks).getByRole("button", { name: "Send back" }));
-  await waitFor(() => expect(api.sent).toEqual([{ url: "/v1/tasks/t-1/approval/send-back", body: { head: HEAD, comment: "Count it once." } }]));
+  await waitFor(() => expect(service.sent).toEqual([{ url: "/v1/tasks/t-1/approval/send-back", body: { head: HEAD, comment: "Count it once." } }]));
 });
 
 test("a commit that came after the page loaded is said, and the press that met it says so and reads the change again", async () => {
   const refused = "The pull request got a new commit after this page loaded. Reload the page, read the change, then press again";
-  const api = served({}, () => ({ body: { detail: refused }, status: 409 }));
+  const service = served({}, () => ({ body: { detail: refused }, status: 409 }));
   show();
   const again = await screen.findByRole("button", { name: "Review again" });
-  api.now = { ...api.now, head_sha: "aaaaaaa", lines_added: 60 };
+  service.now = { ...service.now, head_sha: "aaaaaaa", lines_added: 60 };
   fireEvent.click(again);
   expect(await screen.findByText("The pull request got a new commit after this page loaded. Read the change before you press.")).toBeTruthy();
   expect(fact("Size")).toBe("2 files, 60 lines added, 9 removed");
-  expect(api.sent).toEqual([{ url: "/v1/tasks/t-1/approval/review", body: { head: HEAD } }]);
+  expect(service.sent).toEqual([{ url: "/v1/tasks/t-1/approval/review", body: { head: HEAD } }]);
   fireEvent.click(screen.getByRole("button", { name: "Review again" }));
-  await waitFor(() => expect(api.sent[1].body).toEqual({ head: "aaaaaaa" }));
+  await waitFor(() => expect(service.sent[1].body).toEqual({ head: "aaaaaaa" }));
+});
+
+test("a press on a change that waits no more is refused, and the page shows where the change stands", async () => {
+  const refused = "This change does not wait for an approval any more. Reload the page to see where it stands";
+  const service = served({}, () => ({ body: { detail: refused }, status: 409 }));
+  render(<><Row />{page(task(waiting))}</>);
+  const press = await screen.findByRole("button", { name: "Review again" });
+  service.now = { ...service.now, state: "approved", presses: [] };
+  service.row = task({ ...waiting, waits: false, presses: [] }, { status: "queued" });
+  fireEvent.click(press);
+  await waitFor(() => expect(screen.getByTestId("row").textContent).toBe("queued"));
+  await waitFor(() => expect(screen.queryByTestId("approval-presses")).toBeNull());
 });
 
 test("an approval from someone else takes the buttons away with no reload", async () => {
-  const api = served();
+  const service = served();
   const { rerender } = show();
   await screen.findByTestId("approval-presses");
-  api.now = { ...api.now, presses: [] };
+  service.now = { ...service.now, presses: [] };
   await act(() => changed({ kinds: ["task"], task: "t-1" }));
   await waitFor(() => expect(screen.queryByTestId("approval-presses")).toBeNull());
   rerender(page(task({ ...waiting, waits: false, presses: [] })));
   expect(screen.queryByTestId("approval")).toBeNull();
 });
 
-test("a change that was sent back shows the comment, who wrote it, and no way to approve it", async () => {
+test("a change that was sent back shows its approver the buttons that are still served, once, and no Send back", async () => {
+  const left = ["yolo", "merge", "review"];
+  served({ state: "sent_back", presses: left, sent_back: { by: "dave@example.com", at: "2026-12-02T10:00:00Z", comment: "Count it once." } });
+  show(task({ ...waiting, waits: false, sent_back: true, presses: left }));
+  expect(await screen.findByRole("heading", { name: "Sent back" })).toBeTruthy();
+  await screen.findByTestId("approval-presses");
+  expect(buttons()).toEqual(["YOLO", "Merge now", "Review again"]);
+  expect(screen.queryByRole("button", { name: "Merge" })).toBeNull();
+});
+
+test("a change that was sent back shows its author the comment, who wrote it, and no way to approve it", async () => {
   served({ state: "sent_back", presses: [], sent_back: { by: "dave@example.com", at: "2026-12-02T10:00:00Z", comment: "Count it once." } });
   const back = task({ ...waiting, waits: false, sent_back: true, presses: [] }, {});
   back.standing = { ...back.standing!, moves: ["edit_issue", "start_over", "open_pull_request", "cancel"], recommended: "edit_issue" };

@@ -97,9 +97,10 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-// Why it waits, and who can approve it, each once the service says it.
+// Why it waits, and who can approve it, each once the service says it. may: the reader has buttons for it, so who can
+// is left out, unless no reason is given, as when the trust numbers cannot be used: then it is all there is to say.
 function why(needs: string | undefined, reason: string | undefined, may = false): [string, ReactNode][] {
-  const said: [string, string][] = [["Why it waits", whyHeld(reason)], ["Who can approve it", may ? "" : approvers(needs)]];
+  const said: [string, string][] = [["Why it waits", whyHeld(reason)], ["Who can approve it", may && reason ? "" : approvers(needs)]];
   return said.filter(([, words]) => words).map(([label, words]) => [label, <Text size="sm">{words}</Text>]);
 }
 
@@ -168,7 +169,8 @@ function Presses({ taskId, head, presses, comment, onComment }: { taskId: string
     try {
       await go(run);
     } catch (err) {
-      void readNow(api.taskApproval(taskId));
+      // A press is refused when the change moved on: a new commit, or somebody else's press. The page then shows both.
+      void Promise.all([readNow(api.task(taskId)), readNow(api.taskApproval(taskId))]);
       throw err;
     }
   };

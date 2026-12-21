@@ -44,12 +44,12 @@ export const MERGES = ["merge", "resolve_and_merge", "merge_as_is"];
 // The moves a person is offered for this task, best first, as the server serves them (moves.served): the ones
 // the supervisor ranked for a task it handed to a person or set aside, and what a person may always do. A step
 // Muxxy takes itself is not among them, and work an outside system holds has none. Every page that draws a
-// button for a task's move reads them here. A change that waits for an approval is merged from its own panel alone
-// (ChangeApproval.tsx), where the person reads it first, so no merge is among its moves.
+// button for a task's move reads them here. A change that waits for an approval, or was sent back, is merged from its
+// own panel alone (ChangeApproval.tsx), where the person reads it first, so no merge is among its moves.
 export function offeredMoves(task: Pick<Task, "standing" | "approval">): string[] {
   if (heldBy(task)) return [];
   const moves = task.standing?.moves ?? [];
-  return task.approval?.waits ? moves.filter((move) => !MERGES.includes(move)) : moves;
+  return task.approval?.waits || task.approval?.sent_back ? moves.filter((move) => !MERGES.includes(move)) : moves;
 }
 
 // Whether this task's served moves offer the move: what a panel with its own form asks before it shows.

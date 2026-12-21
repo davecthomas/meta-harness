@@ -178,7 +178,12 @@ test("Trust score draws a line per Muxxy dev who has one, and one at the score t
   const scores = screen.getByTestId("trust-chart");
   const lines = () => new Set([...scores.querySelectorAll("path[data-series]")].map((path) => path.getAttribute("data-series")));
   expect(lines()).toEqual(new Set(["ana@example.com", "dee@example.com"]));
-  expect(scores.querySelector('[data-guide="average"]')).toBeTruthy();
+  // The line lies as far between Dee's 60 and Ana's 80 as the served 75 does.
+  const height = (user: string) => Number(scores.querySelector(`path[data-series="${user}"]`)!.getAttribute("d")!.trim().split(/[\s,LM]+/).at(-1));
+  const [low, high] = [height("dee@example.com"), height("ana@example.com")];
+  const guide = scores.querySelector('[data-guide="average"]')!;
+  expect(Number(guide.getAttribute("y1"))).toBeCloseTo(low + (high - low) * 0.75, 1);
+  expect(guide.getAttribute("y2")).toBe(guide.getAttribute("y1"));
   expect(screen.getByTestId("trust-legend").textContent).toContain("Trusted at 75%");
   // Scores do not add up: the table gives each one, and no total.
   fireEvent.click(screen.getByRole("button", { name: "Show as a table" }));
