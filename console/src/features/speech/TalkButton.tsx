@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { useLocation } from "react-router-dom";
 import { ActionIcon, Popover, Tooltip } from "@mantine/core";
+import { useAccess } from "../../access";
 import { api } from "../../api";
 import { givenBy, keysShown } from "../../commands";
 import { useData } from "../../data";
@@ -53,15 +54,15 @@ export function TalkPicture({ faint, height = 20 }: { faint: "person" | "robot" 
 export function TalkButton({ conversation = talk }: { conversation?: Conversation }) {
   const now = useSyncExternalStore(conversation.watch, conversation.shown);
   // Both stay on show, so a press reads them as they are now (talk.ts).
-  const me = useData(api.me()).data;
+  useData(api.me());
   const may = useData(speechApi.talk()).data;
   const { pathname } = useLocation();
-  const admin = (me?.roles ?? []).includes("admin");
+  const access = useAccess();
 
   // Muxxy is told the commands this person can run, and has the console run them as the palette does. A send under
   // way shows as its line in the panel. No press makes these runs.
   const { runCommand } = useCommandRunner({ pressed: false });
-  const commands = useMemo(() => spoken(COMMANDS, admin), [admin]);
+  const commands = useMemo(() => spoken(COMMANDS, access), [access]);
   useEffect(() => conversation.can({ commands, run: runCommand }), [conversation, commands, runCommand]);
 
   // Muxxy is told the open page, and told again when the page or its title changes: a goal's page takes its
@@ -89,7 +90,7 @@ export function TalkButton({ conversation = talk }: { conversation?: Conversatio
   const on = now.state === "opening" || now.state === "listening" || now.state === "speaking";
   const open = now.state !== "off";
   // What keeps this person from talking. A conversation that is on is ended by a press whatever it says.
-  const barred = on ? null : whyNot(may, admin);
+  const barred = on ? null : whyNot(may, access.changes("ai_models"));
   const label = barred ? barred.tip : on ? "End the conversation" : talkCommand.label;
   const tip = barred || !talkCommand.keys ? label : `${label} (${keysShown(talkCommand.keys)})`;
   // The robot dims while the person speaks, and the person while Muxxy does.

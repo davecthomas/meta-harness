@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { AdminProvider } from "../../components/Role";
+import { AccessProvider, accessOf } from "../../access";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -123,7 +123,7 @@ test.each([true, false])("Activity is a tab with its own address, for a sysadmin
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={["/repos?tab=activity"]}>
-        <AdminProvider value={admin}><ReposPage /><Where /></AdminProvider>
+        <AccessProvider value={accessOf({ roles: admin ? ["admin"] : [] })}><ReposPage /><Where /></AccessProvider>
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -174,9 +174,9 @@ test("a user who is not a sysadmin sees each repo's health and their own way to 
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={["/repos?tab=settings"]}>
-        <AdminProvider value={false}>
+        <AccessProvider value={accessOf({ roles: [] })}>
           <ReposPage />
-        </AdminProvider>
+        </AccessProvider>
       </MemoryRouter>
     </MantineProvider>,
   );

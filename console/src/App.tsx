@@ -26,6 +26,7 @@ import {
 } from "@mantine/core";
 import { useDisclosure, useHotkeys } from "@mantine/hooks";
 import { IconEye, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconMoon, IconPlus, IconSettings, IconSun } from "@tabler/icons-react";
+import { AccessProvider, useServedAccess, type Access } from "./access";
 import { api } from "./api";
 import { SIGNED_OUT } from "./client";
 import { SignIn, signOut } from "./features/auth/SignIn";
@@ -34,7 +35,6 @@ import { FEATURES } from "./features";
 import { CommandPalette } from "./components/CommandPalette";
 import { TalkButton } from "./features/speech/TalkButton";
 import { AdminMenu } from "./components/AdminMenu";
-import { AdminProvider } from "./components/Role";
 import { loadTrackers } from "./features/trackers/refs";
 import { KillSwitchBanner, KillSwitchButton } from "./components/KillSwitch";
 import { Late } from "./components/Late";
@@ -59,8 +59,8 @@ import { ActionIconButton } from "./components/ActionIconButton";
 import { ActionButton } from "./components/ActionButton";
 import { ActionMenu } from "./components/ActionMenu";
 
-// The navigation's entries, from the features, in order; admin entries only for an admin. The Admin section's
-// entries go in one menu at the bottom of the pane.
+// The navigation's entries, from the features, in order; an entry that names an area of the access table only for
+// someone who reads it (access.ts). The Admin section's entries go in one menu at the bottom of the pane.
 // Entries with a history (Goals, Tasks) come after the plain links, so their long lists don't push the links down.
 // New goal, which sits just above Goals in the pane.
 const NEW_GOAL = (
@@ -76,8 +76,8 @@ const NEW_GOAL = (
   />
 );
 
-function navItems(admin: boolean, section: "Operate" | "Admin" | "Help") {
-  const items = FEATURES.flatMap((f) => f.nav).filter((n) => (admin || !n.admin) && n.section === section);
+function navItems(access: Access, section: "Operate" | "Admin" | "Help") {
+  const items = FEATURES.flatMap((f) => f.nav).filter((n) => (!n.area || access.reads(n.area)) && n.section === section);
   const placed = items.filter((n) => !n.last);
   return [...placed.filter((n) => !n.history), ...placed.filter((n) => n.history), ...items.filter((n) => n.last)];
 }
@@ -127,7 +127,8 @@ export function App() {
   // Who is signed in. A read that fails keeps the identity it had, so a session that ends says it ended.
   const me = useData(api.me());
   const identity = me.data?.identity ?? null;
-  const admin = (me.data?.roles ?? []).includes("admin");
+  // What the person may do: each area's level, as GET /v1/me serves it. Every page reads it (access.ts).
+  const access = useServedAccess();
   // A sysadmin's view: their own, or the console as a regular user sees it. Null for everyone else.
   const view = me.data?.view ?? null;
   // Refused (403) is not the same as unreachable: each says what to do. A read that fails once someone is
@@ -208,6 +209,7 @@ export function App() {
 
   return (
     <DisplayLocale signedIn={identity !== null}>
+    <AccessProvider value={access}>
     <AppShell header={{ height: HEADER_HEIGHT + (view === "user" ? VIEW_BANNER_HEIGHT : 0) }} navbar={{ width: navWidth, breakpoint: "sm", collapsed: { mobile: !opened, desktop: hidden } }} padding="lg">
       <SkipLink />
       <RouteFocus />
@@ -224,8 +226,8 @@ export function App() {
           </Group>
           <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
             {who && <Box visibleFrom="sm"><NewVersion /></Box>}
-            {who && admin && <KillSwitchButton />}
-            {who && <CommandPalette admin={admin} />}
+            {who && access.changes("kill_switch") && <KillSwitchButton />}
+            {who && <CommandPalette />}
             {who && <TalkButton />}
             {who && <Inbox />}
             <ColorSchemeToggle />
@@ -237,7 +239,7 @@ export function App() {
       <AppShell.Navbar p="sm">
         <NavResizeHandle width={navWidth} onChange={setNavWidth} />
         <AppShell.Section grow component={ScrollArea}>
-          {navItems(admin, "Operate").map((item) => (
+          {navItems(access, "Operate").map((item) => (
             <Fragment key={item.to}>
               {item.to === "/goals" && NEW_GOAL}
               {item.history && who && !refused ? (
@@ -251,7 +253,7 @@ export function App() {
                   onToggle={() => setShut({ ...shut, [item.to]: !shut[item.to] })}
                   bold
                 >
-                  <AdminProvider value={admin}><item.history /></AdminProvider>
+                  <item.history />
                 </TreeItem>
               ) : (
                 <NavLink
@@ -269,7 +271,7 @@ export function App() {
           ))}
         </AppShell.Section>
         <AppShell.Section pt="xs">
-          {navItems(admin, "Help").map((item) => (
+          {navItems(access, "Help").map((item) => (
             <NavLink
               key={item.to}
               component={RouterLink}
@@ -281,7 +283,7 @@ export function App() {
               style={{ borderRadius: "var(--mantine-radius-md)" }}
             />
           ))}
-          <AdminMenu items={navItems(admin, "Admin")} />
+          <AdminMenu items={navItems(access, "Admin")} />
         </AppShell.Section>
       </AppShell.Navbar>
 
@@ -306,17 +308,17 @@ export function App() {
         ) : who === null ? (
           <Center h={240}><Loader /></Center>
         ) : (
-          <AdminProvider value={admin}>
+          <>
           <Late />
-          <KillSwitchBanner admin={admin} />
+          <KillSwitchBanner />
           <OutsideNotice />
           <Routes>
             {FEATURES.flatMap((f) => f.routes).map((r) => (
-              <Route key={r.path} path={r.path} element={r.admin && !admin ? <AdminOnly viewing={view === "user"} /> : r.element} />
+              <Route key={r.path} path={r.path} element={r.area && !access.reads(r.area) ? <AdminOnly viewing={view === "user"} /> : r.element} />
             ))}
             <Route path="*" element={<NoSuchRecord kind="page" id={location.pathname} />} />
           </Routes>
-          </AdminProvider>
+          </>
         )}
         </Box>
         {who !== null && <Announcer />}
@@ -324,11 +326,12 @@ export function App() {
         <Footer version={who !== null} />
       </AppShell.Main>
     </AppShell>
+    </AccessProvider>
     </DisplayLocale>
   );
 }
 
-// An admin page opened by someone who is not one now: the page is not drawn, since every call it makes would be
+// A page opened by someone who reads none of its areas now: the page is not drawn, since every call it makes would be
 // refused. A sysadmin viewing as a regular user is offered the way back.
 function AdminOnly({ viewing }: { viewing: boolean }) {
   return (

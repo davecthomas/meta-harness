@@ -705,20 +705,20 @@ export const TOPICS: Topic[] = [
       {
         kind: "steps",
         items: [
-          "Open [Users](/sysadmin/users) from the Sysadmin menu.",
+          "Open [Invites](/sysadmin/invites) from the Sysadmin menu.",
           "Check that the person's email domain is under Only allow invites to these email domains. If it isn't, add it and press Save.",
-          "Enter their email address under Invite a user, choose a role and press Invite.",
+          "Open [Users](/sysadmin/users). Enter their email address under Invite a user, choose a role and press Invite.",
           "Press Email invite on their row.",
           "Press Copy and open Gmail, or Copy and open my mail app. Paste the email into the draft and send it.",
         ],
       },
-      { kind: "text", text: "To change the invitation, open the Invite email tab. Press Save to use your text for the next invite." },
+      { kind: "text", text: "To change the invitation, edit it on the [Invites](/sysadmin/invites) page. Press Save to use your text for the next invite." },
       {
         kind: "terms",
         items: [
           ["Regular user", "Creates and runs their own goals."],
           ["Muxxy dev", "A regular user who can also start goals on Muxxy's own repository. Muxxy works on the issues they write there right away. An issue anyone else writes there waits until a Muxxy dev reads it and presses Run as written."],
-          ["Admin", "Can also open the sysadmin pages, save configuration and use the kill switch. An admin can do what a Muxxy dev does. When `MH_SYSADMINS` is set, it must list their account too."],
+          ["Admin", "Can also change configuration and the other sysadmin pages, and use the kill switch. Everyone else can read some of those pages. An admin can do what a Muxxy dev does. When `MH_SYSADMINS` is set, it must list their account too."],
           ["End access", "The person can no longer use Muxxy. It also pauses their goals that are planning or active, and removes their model keys and GitHub connection. Before someone first signs in, the button is Remove. Muxxy asks you to confirm."],
         ],
       },

@@ -5,6 +5,10 @@ import { afterEach, expect, test, vi } from "vitest";
 import { GoalsPage } from "./GoalsPage";
 import { budgetLine, sortGoals, totals, usedPercent, type CostRow } from "./goalCost";
 import { theme } from "../../theme";
+import { AccessProvider, accessOf } from "../../access";
+
+// A user, who reads their own goals: the list has no User column.
+const USER = accessOf({ roles: ["operator"], areas: { own_goal: "change" } });
 
 // Issue #296: each goal's cost beside its budget on the Goals page, with how much of the budget is used.
 
@@ -47,8 +51,11 @@ test("goals sort by cost or by budget used, with unknown costs and no budgets la
 });
 
 test("the totals add the known costs, count the unknown, and add budgets only when every goal has one", () => {
-  expect(totals([row("a", "1.50", "10.00"), row("b", "2.25", "5.00")])).toEqual({ cost: 3.75, unknown: 0, budget: 15 });
-  expect(totals([row("a", "1.50", "10.00"), row("b", null, null)])).toEqual({ cost: 1.5, unknown: 1, budget: null });
+  expect(totals([row("a", "1.50", "10.00"), row("b", "2.25", "5.00")])).toEqual({ cost: 3.75, unknown: 0, budget: 15, hidden: 0 });
+  expect(totals([row("a", "1.50", "10.00"), row("b", null, null)])).toEqual({ cost: 1.5, unknown: 1, budget: null, hidden: 0 });
+  // A teammate's goal whose spend fields the planner left out counts in none of them, and is counted as hidden.
+  const { max_usd: _budget, cost_usd: _cost, cost_unknown: _unknown, ...hidden } = row("c", "9.00", "9.00");
+  expect(totals([row("a", "1.50", "10.00"), hidden as unknown as CostRow])).toEqual({ cost: 1.5, unknown: 0, budget: 10, hidden: 1 });
 });
 
 test("the Goals page shows each goal's cost and budget used, an unknown cost with why, and a total", async () => {
@@ -67,7 +74,7 @@ test("the Goals page shows each goal's cost and budget used, an unknown cost wit
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={["/goals?show=all"]}>
         <Routes>
-          <Route path="/goals" element={<GoalsPage />} />
+          <Route path="/goals" element={<AccessProvider value={USER}><GoalsPage /></AccessProvider>} />
         </Routes>
       </MemoryRouter>
     </MantineProvider>,
@@ -101,7 +108,7 @@ test("the Goals page shows a card for each goal, hidden from sm up, beside the u
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={["/goals?show=all"]}>
         <Routes>
-          <Route path="/goals" element={<GoalsPage />} />
+          <Route path="/goals" element={<AccessProvider value={USER}><GoalsPage /></AccessProvider>} />
         </Routes>
       </MemoryRouter>
     </MantineProvider>,

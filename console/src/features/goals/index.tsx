@@ -14,12 +14,13 @@ export const feature: Feature = {
     { path: "/goals/new", element: <NewGoal /> },
     { path: "/goals/:goalId/change", element: <ChangeGoalPage /> },
     { path: "/goals/:goalId", element: <GoalPage /> },
-    { path: SYSTEM_GOALS, element: <GoalsPage system />, admin: true },
+    { path: SYSTEM_GOALS, element: <GoalsPage system />, area: "system_goal" },
   ],
   nav: [
     { section: "Operate", label: "Goals", to: "/goals", icon: IconTarget, history: GoalHistory, keys: "g g" },
-    // The sysadmin's alone: the goals System health started, drawn by the same list and page as every goal.
-    { section: "Operate", label: "System Health Goals", to: SYSTEM_GOALS, icon: IconHeartbeat, history: SystemHealthGoals, admin: true },
+    // The goals System health started, for whoever reads them (a sysadmin, a Muxxy dev), drawn by the same list and
+    // page as every goal.
+    { section: "Operate", label: "System Health Goals", to: SYSTEM_GOALS, icon: IconHeartbeat, history: SystemHealthGoals, area: "system_goal" },
   ],
   commands,
 };

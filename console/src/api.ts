@@ -3,6 +3,7 @@ import type { Served } from "./said";
 // In the cloud the edge needs a Google sign-in session (/auth); locally it names the operator itself.
 
 import { ApiError, call, listed, query, read, send, shows, type Kind } from "./client";
+import type { Level } from "./access";
 import { adminApi } from "./features/admin/api";
 import { performanceApi } from "./features/performance/api";
 import { trackersApi } from "./features/trackers/api";
@@ -128,6 +129,8 @@ export interface Goal {
   // Whether the person viewing the goal may change it (owners.changeable): the lists of their own goals hold only
   // these. False on another user's goal a sysadmin reads.
   mine?: boolean;
+  // What the person viewing the goal may do with it (owners.give): change, approve or read (access.ts rowLevel).
+  access?: Level;
   // How the goal stands against its budget now, with the alert's heading and sentence (goal_moves.budget_alert).
   budget_alert?: BudgetAlertServed;
   // Whether the goal is over (met or canceled), and whether it is being planned: which phase its page shows.
@@ -343,6 +346,8 @@ export interface Task {
   // Whether its reader may change it: whoever may change its goal. False for a sysadmin reading another user's
   // task, whose page draws none of its controls (ReadOnly). Not served by a Task API from before.
   mine?: boolean;
+  // What its reader may do with it, by their level for its goal: change, approve or read (access.ts rowLevel).
+  access?: Level;
   // What a task held for budget asks for, as numbers; null for any other task and for a hold with no amounts.
   budget_request?: BudgetRequest | null;
   // The operator who took the task's review over; the round waits for their verdict. Null: no one has.
@@ -522,8 +527,10 @@ export const api = {
   // A deploy restarts the service that sends the stream, so the stream opens again and this is read with
   // everything else shown (data.ts).
   version: () => read<{ version: string; commit: string | null }>("/v1/version", { on: [] }),
-  // view: for a sysadmin only, whether they see the console as themselves or as a regular user.
-  me: () => read<{ identity: string; roles?: string[]; view?: "user" | "sysadmin" }>("/v1/me", { on: ["account", "users"] }),
+  // role and areas: the person's role and their level for each area of the access table, which access.ts reads (an
+  // edge from before them serves `roles` alone). view: for a sysadmin only, whether they see the console as themselves
+  // or as a regular user.
+  me: () => read<{ identity: string; roles?: string[]; role?: string; areas?: Record<string, Level>; view?: "user" | "sysadmin" }>("/v1/me", { on: ["account", "users"] }),
   // A sysadmin switches between the console as a regular user sees it and their own.
   viewAs: (to: "user" | "sysadmin") => send<{ identity: string; view: string }>("/auth/view", { method: "POST", body: JSON.stringify({ as: to }) }, { changes: [{ kinds: ["account"] }] }),
   // The newest `limit` events of these types, oldest first.

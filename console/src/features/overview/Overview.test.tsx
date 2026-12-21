@@ -117,3 +117,27 @@ test("See what to do is a link to #needs-you and puts focus on the first item", 
   fireEvent.click(tile);
   await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("needs-you-approve_plan:g-1")));
 });
+
+// Needs you is the planner's list, decided in one place (planner/needs.py), which asks a person only what they may
+// answer: a Muxxy dev reads a goal Muxxy runs on itself, and its needs are a sysadmin's. The console adds no need of
+// its own from what it reads of a goal, however stuck the goal looks.
+test("a Muxxy dev's Needs you holds none of a system goal's needs, though the goal they read is stopped at its budget", async () => {
+  const stopped = {
+    id: "g-9", title: "Fix the planner's crash", statement: "", repos: ["o/a"], status: "budget_exhausted", audience: "sysadmin", owner: "system",
+    mine: false, access: "read", moves: [], budget_state: "blocked", budget_alert: { state: "blocked", words: "stopped by its budget", title: "Over budget", says: "It stopped at its budget." },
+  };
+  const failed = { id: "t-9", title: "Guard the plan's length", status: "failed", goal_id: "g-9", mine: false, access: "read", standing: { moves: [] } };
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/needs")) return Promise.resolve(json({ needs: [], waiting: [], informs: [], count: 0 }));
+    if (url.startsWith("/v1/overview/report")) return Promise.resolve(json({ report: null, written: false }));
+    if (url.startsWith("/v1/supervisor")) return Promise.resolve(json({ every_seconds: 60, last_pass: null }));
+    if (url.startsWith("/v1/goals")) return Promise.resolve(json({ goals: [stopped], total: 1 }));
+    if (url.startsWith("/v1/tasks")) return Promise.resolve(json({ tasks: [failed], total: 1 }));
+    return Promise.resolve(json({ detail: "not here" }, 404));
+  });
+  render(<MantineProvider theme={theme}><MemoryRouter><Overview /></MemoryRouter></MantineProvider>);
+  expect((await screen.findAllByText(/^Nothing needs you\./)).length).toBeGreaterThan(0);
+  expect(screen.queryByTestId("needs-you-list")).toBeNull();
+  expect(screen.queryByTestId("needs-you-failures")).toBeNull();
+  expect(screen.queryAllByTestId(/^needs-you-(goal|task)-/)).toEqual([]);
+});

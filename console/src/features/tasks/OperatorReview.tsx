@@ -7,6 +7,7 @@ import { ActionButton } from "../../components/ActionButton";
 import { useAction, type Run } from "../../action";
 import { useData } from "../../data";
 import { offers } from "./TaskManagerPanel";
+import { Offered } from "../../access";
 
 // An operator's own review of a task's pull request, in place of leaving the round to the agent.
 //
@@ -33,12 +34,15 @@ export function TakeOverReview(props: { task: Task; onChanged?: (task: Task) => 
     const claimed = await run(api.claimReview(props.task.id));
     props.onChanged?.(claimed);
   };
+  // A served move: drawn for whoever may approve the task's changes (access.ts Offered).
   return (
-    <Group gap="xs">
-      <ActionButton size={props.size ?? "xs"} variant={props.variant} color="violet" leftSection={<IconUserCheck size={14} />} doing="Taking over…" run={claim}>
-        Take over this review
-      </ActionButton>
-    </Group>
+    <Offered>
+      <Group gap="xs">
+        <ActionButton size={props.size ?? "xs"} variant={props.variant} color="violet" leftSection={<IconUserCheck size={14} />} doing="Taking over…" run={claim}>
+          Take over this review
+        </ActionButton>
+      </Group>
+    </Offered>
   );
 }
 
@@ -77,7 +81,9 @@ export function OperatorReview({ task, rounds }: { task: Task; rounds: ReviewRou
     }));
   const edit = (i: number, change: Partial<Own>) => setOwn((now) => now.map((f, n) => (n === i ? { ...f, ...change } : f)));
 
+  // Its verdict and its release are served moves: drawn for whoever may approve the task's changes (access.ts Offered).
   return (
+    <Offered>
     <Alert color="violet" title={waiting ? `This review is waiting for ${who}'s verdict` : `${who} took over this review`} icon={<IconUserCheck size={18} />} mb="md" role="alert" data-testid="operator-review">
       <Stack gap="sm">
         {!waiting ? (
@@ -144,5 +150,6 @@ export function OperatorReview({ task, rounds }: { task: Task; rounds: ReviewRou
         </Group>
       </Stack>
     </Alert>
+    </Offered>
   );
 }

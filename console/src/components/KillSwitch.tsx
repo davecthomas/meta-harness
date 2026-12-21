@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Group, Modal, Stack, Text, TextInput, Tooltip } from "@mantine/core";
 import { IconAlertTriangle, IconHourglass, IconPlayerPlay, IconPlayerStop } from "@tabler/icons-react";
+import { useAccess } from "../access";
 import { api } from "../api";
 import { forget as forgetData, readNow, useData } from "../data";
 import { Details, Said } from "./Said";
@@ -9,8 +10,9 @@ import { when } from "./ui";
 import { useAction } from "../action";
 import { Failed } from "./Failed";
 
-// The kill switch on every page: a Stop everything button in the header for an admin, and while it is on, or a
-// deploy drains, a banner over every page saying so, with who did it, when and why, and the way back.
+// The kill switch on every page: a Stop everything button in the header for whoever changes it (a sysadmin, by the
+// access table's kill_switch area), and while it is on, or a deploy drains, a banner over every page saying so, with
+// who did it, when and why, and the way back.
 
 // One reading shared by the header button and the banner (data.ts), read again on the pace its description gives.
 // Reads the switch again now: after a change made on the Kill switch page.
@@ -124,7 +126,8 @@ export function KillSwitchButton() {
 }
 
 // The banner over every page while the switch is on or a deploy drains. Nothing while it is off.
-export function KillSwitchBanner({ admin }: { admin: boolean }) {
+export function KillSwitchBanner() {
+  const changes = useAccess().changes("kill_switch");
   const { state, error, more, readAt } = useKillSwitch();
   const [change, setChange] = useState<Change | null>(null);
   if (error && !state) {
@@ -158,7 +161,7 @@ export function KillSwitchBanner({ admin }: { admin: boolean }) {
               </div>
             )}
           </Stack>
-          {admin ? (
+          {changes ? (
             <Button size="xs" color="teal" onClick={() => setChange(state.engaged ? "lift" : "end-drain")}>
               {state.engaged ? "Lift the kill switch" : "Let tasks start again"}
             </Button>

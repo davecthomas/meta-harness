@@ -6,7 +6,7 @@ import { IconChevronDown, IconChevronRight, IconInfoCircle } from "@tabler/icons
 import { issueUrl, refLabel } from "../api";
 import { ApiError, SIGNED_OUT, sessionEnded } from "../client";
 import { statusWords } from "./status";
-import { useAdmin } from "./Role";
+import { useAccess } from "../access";
 import { errorText } from "./ReadFailed";
 import { SettingLink } from "./SettingLink";
 import { Details } from "./Said";
@@ -136,7 +136,8 @@ export function StatusBadge({ status, label }: { status: string; label?: string 
 // field: the Advanced setting the error names (the read's `fixField`); an ApiError carries its own. A sysadmin sees a
 // link to its field under the error.
 export function ErrorAlert({ error: given, more, next, retry = true, field }: { error: string | Error | null; more?: string; next?: ReactNode; retry?: boolean; field?: string | null }) {
-  const admin = useAdmin();
+  // Whoever reads the logs is shown where the warning that names the error is.
+  const readsLogs = useAccess().reads("logs");
   if (!given) return null;
   // An error object is said by errorText; another type than ApiError keeps its message under Details.
   const error = typeof given === "string" ? given : errorText(given);
@@ -159,7 +160,7 @@ export function ErrorAlert({ error: given, more, next, retry = true, field }: { 
             {typeof next === "string" ? <Text size="xs">{next}</Text> : next}
             <Group gap="xs">
               {retry && <Button size="compact-sm" variant="white" color="red" onClick={() => window.location.reload()}>Reload to try again</Button>}
-              {admin ? (
+              {readsLogs ? (
                 <Text size="xs">
                   If it fails again, <Anchor component={Link} to={`/sysadmin/logs?q=${encodeURIComponent(error.slice(0, 60))}&minutes=60`} size="xs">Sysadmin, Logs</Anchor>{" "}
                   has the warning that names it.

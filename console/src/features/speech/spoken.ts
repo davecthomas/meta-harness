@@ -1,5 +1,6 @@
+import type { Access } from "../../access";
 import { unsent, type Failure } from "../../action";
-import type { Argument, Command, Given } from "../../commands";
+import { allowed, type Argument, type Command, type Given } from "../../commands";
 
 // The commands a person can have Muxxy run by saying so, and how one goes over a conversation's socket. The
 // planner's side is src/meta_harness/planner/talk_commands.py. The list of commands is handed in: it holds this
@@ -15,11 +16,11 @@ const SAY = {
 type Said = keyof typeof SAY;
 const sayable = (argument: Argument): argument is Said => argument in SAY;
 
-// The commands this person can have run: an admin's only for an admin, and only one that takes nothing a person
-// cannot say, such as an issue's row. One the console does itself (`does`) is left out: Talk is one, and running
-// it would end the conversation that asked for it.
-export function spoken(commands: readonly Command[], admin: boolean): Command[] {
-  return commands.filter((command) => (admin || !command.admin) && !("does" in command.runs) && command.takes.every(sayable));
+// The commands this person can have run: those their access allows (commands.ts allowed), and only one that takes
+// nothing a person cannot say, such as an issue's row. One the console does itself (`does`) is left out: Talk is one,
+// and running it would end the conversation that asked for it.
+export function spoken(commands: readonly Command[], access: Access): Command[] {
+  return commands.filter((command) => allowed(command, access) && !("does" in command.runs) && command.takes.every(sayable));
 }
 
 // The commands that run as soon as they are said: another command puts each back, or it loses nothing and starts no

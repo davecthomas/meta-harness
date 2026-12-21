@@ -1,3 +1,4 @@
+import { accessOf } from "../../access";
 import { api } from "../../api";
 import { shown } from "../../data";
 import { speechApi, type Talk } from "./api";
@@ -7,16 +8,17 @@ import { browserSound } from "./sound";
 // The console's one conversation with Muxxy, on a real socket and the browser's sound. The header's Talk button
 // shows it (TalkButton.tsx), and the button, the shortcut and the command palette all press it (commands.ts).
 
-// Where an admin chooses the model for the job, and where anyone adds a key of their own.
+// Where a sysadmin chooses the model for the job, and where anyone adds a key of their own.
 const MODELS = { label: "Choose a model", to: "/config?kind=ai_models" };
 const KEYS = { label: "Add a model key", to: "/settings#model-keys" };
 
 // What keeps this person from talking, or null when nothing does. Before Muxxy has said whether they can, nothing
-// is held against them: a press is answered by the planner, which says why it opened no conversation.
-export function whyNot(talk: Talk | null, admin: boolean): Barred | null {
+// is held against them: a press is answered by the planner, which says why it opened no conversation. choosesModels:
+// whether they change the AI models configuration, where the model is chosen.
+export function whyNot(talk: Talk | null, choosesModels: boolean): Barred | null {
   if (!talk || talk.enabled) return null;
   if (!talk.chosen) {
-    return admin
+    return choosesModels
       ? { tip: "Talk with Muxxy: choose a model for it", said: "Talking with Muxxy needs a model. Choose one for the job Talk with Muxxy.", fix: MODELS }
       : { tip: "Talk with Muxxy: an admin has to choose a model for it", said: "Talking with Muxxy needs a model. Ask an admin to choose one for the job Talk with Muxxy.", fix: null };
   }
@@ -26,7 +28,7 @@ export function whyNot(talk: Talk | null, admin: boolean): Barred | null {
 
 export const talk = converse({
   // What the store last read: the Talk button keeps both reads on show, so they are current at a press.
-  barred: () => whyNot(shown(speechApi.talk()), (shown(api.me())?.roles ?? []).includes("admin")),
+  barred: () => whyNot(shown(speechApi.talk()), accessOf(shown(api.me())).changes("ai_models")),
   ticket: () => api.ticket("talk"),
   socket: (address, hears) => {
     const socket = new WebSocket(address);

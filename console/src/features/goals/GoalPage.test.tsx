@@ -1298,3 +1298,71 @@ test.each(["active", "paused", "planning", "canceled"])("a %s goal served with n
   expect(screen.queryAllByRole("button", { name: /^Edit / })).toHaveLength(0);
   expect(sent).toEqual([]);
 });
+
+// What the person may do with a goal comes from its row (`access`, owners.give): one who may only read it, such as a
+// Muxxy dev on a goal Muxxy runs on itself, is drawn no control that changes it, and a line says who can.
+// Every button on the page and in any dialog it opens is pressed, and none sends anything.
+async function pressEveryButton(): Promise<void> {
+  for (const button of screen.queryAllByRole("button")) {
+    if (!button.isConnected) continue;
+    fireEvent.click(button);
+    for (const dialog of screen.queryAllByRole("dialog")) for (const inner of within(dialog).queryAllByRole("button")) fireEvent.click(inner);
+  }
+  await settle();
+}
+
+// Lets the page draw what its reads answered.
+const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
+
+// A goal as the planner serves it to a reader, with a task of its own the reader reads too.
+function readOnly(more: Record<string, unknown>) {
+  const read = { ...goal("active"), title: "Fix the planner's crash", statement: "Stop the planner crashing on a long plan.", max_usd: "10", issues: [], mine: false, access: "read", moves: [], ...more };
+  const sent: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method && init.method !== "GET") sent.push(`${init.method} ${url}`);
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [{ id: "t-1", title: "Guard the plan's length", status: "failed", goal_id: "g-1", mine: false, access: "read", standing: { moves: [] } }], total: 1 });
+    if (url === "/v1/needs") return respond({ needs: [], waiting: [], informs: [] });
+    if (url.startsWith("/v1/goals?")) return respond({ goals: [], total: 0 });
+    return respond(read);
+  });
+  renderAt("/goals/g-1", <GoalPage />);
+  return sent;
+}
+
+test("on a goal Muxxy runs on itself, a Muxxy dev reads it all, is drawn nothing that changes it, and is told a sysadmin can", async () => {
+  const sent = readOnly({ audience: "sysadmin", owner: "system", owner_name: "Muxxy", created_by: "system" });
+  expect(await screen.findByRole("heading", { name: "Fix the planner's crash" })).toBeTruthy();
+  expect(screen.getByTestId("goal-read-only").textContent).toBe("Only a sysadmin can change this goal.");
+  expect(screen.getByText("Stop the planner crashing on a long plan.")).toBeTruthy();
+  for (const name of ["Change goal", "Cancel goal", "Pause", "Stop", "Get 1 task moving"]) expect(screen.queryByRole("button", { name }), name).toBeNull();
+  for (const tab of ["Overview", "Plan", "Work", "Spend", "Settings"]) {
+    fireEvent.click(screen.getByRole("tab", { name: tab }));
+    await settle();
+    await pressEveryButton();
+  }
+  expect(screen.queryAllByRole("button", { name: /^Edit / })).toHaveLength(0);
+  expect(sent).toEqual([]);
+});
+
+// A Muxxy dev reads a teammate's goal on Muxxy's repo: its spend is its owner's alone, so the planner leaves out every
+// spend field, and the page draws nothing where they would be, never $0.
+test("on a teammate's goal, a Muxxy dev is told its owner can change it, and sees no spend", async () => {
+  // A field left undefined is left out of the answer.
+  const sent = readOnly({ max_usd: undefined, cost_usd: undefined, spent_usd: undefined, owner: "ana@example.com", owner_name: "Ana" });
+  expect(await screen.findByRole("heading", { name: "Fix the planner's crash" })).toBeTruthy();
+  expect(screen.getByTestId("goal-read-only").textContent).toBe("Only its owner, Ana, can change this goal.");
+  expect(screen.queryByRole("tab", { name: "Spend" })).toBeNull();
+  expect(screen.queryByText(/\$/)).toBeNull();
+  expect(within(screen.getByTestId("goal-summary")).queryByText("Budget")).toBeNull();
+  expect(sent).toEqual([]);
+});
+
+test("on their own goal the owner is drawn every control as before, and no line about who can change it", async () => {
+  vi.stubGlobal("fetch", (url: string) => (url.startsWith("/v1/tasks") ? respond({ tasks: [], total: 0 }) : respond({ ...goal("active"), mine: true, access: "change" })));
+  renderAt("/goals/g-1", <GoalPage />);
+  expect(await screen.findByRole("button", { name: "Pause" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Change goal" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Cancel goal" })).toBeTruthy();
+  expect(screen.queryByTestId("goal-read-only")).toBeNull();
+  expect(screen.getByRole("tab", { name: "Spend" })).toBeTruthy();
+});

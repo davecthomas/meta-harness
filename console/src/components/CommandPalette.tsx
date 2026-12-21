@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { Badge, Group, Kbd, Loader, Modal, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { IconSearch } from "@tabler/icons-react";
+import { useAccess } from "../access";
 import { api, goalLabel, goalStatus } from "../api";
 import { bind, givenBy, heldKey, keysShown, offered, type Command } from "../commands";
 import { COMMANDS, FEATURES } from "../features";
@@ -48,8 +49,9 @@ export function shortcuts(commands: readonly Command[]): [string, string][] {
 // search finds. A command that opens a page opens it; one that sends runs through useAction, after its question
 // when its button asks first, so the answer shows on every page as it does after a press; and one the console
 // does itself runs the function its button runs.
-export function CommandPalette({ admin }: { admin: boolean }) {
+export function CommandPalette() {
   const { pathname } = useLocation();
+  const access = useAccess();
   const [open, setOpen] = useState(false);
   const [help, setHelp] = useState(false);
   const [q, setQ] = useState("");
@@ -69,7 +71,7 @@ export function CommandPalette({ admin }: { admin: boolean }) {
   const held = useData(named.task ? api.task(named.task) : null).data?.mine === false;
   const given = useMemo(() => (held ? { ...named, task: undefined } : named), [named, held]);
   const moves = useData(given.goal ? api.goal(given.goal) : null).data?.moves;
-  const mine = useMemo(() => offered(COMMANDS, given, admin, moves).map((command) => bind(command, given)), [given, admin, moves]);
+  const mine = useMemo(() => offered(COMMANDS, given, access, moves).map((command) => bind(command, given)), [given, access, moves]);
   const asked = useMemo(() => (needs ?? []).flatMap((item) => needCommand(item) ?? []), [needs]);
 
   const shut = () => {

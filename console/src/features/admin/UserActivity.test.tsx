@@ -188,10 +188,10 @@ test("an answer from a planner from before this read is a failed read, not an em
   expect(screen.queryByTestId("no-activity")).toBeNull();
 });
 
-test("the Users page has a User activity tab beside Users and Invite email", async () => {
+test("the Users page has a User activity tab beside Users", async () => {
   vi.stubGlobal("fetch", (url: string) => json(url.startsWith("/v1/sysadmin/users/activity") ? ACTIVITY : url === "/v1/me" ? { identity: "dave@example.com" } : { users: [], domains: [] }));
   render(<MantineProvider theme={theme}><MemoryRouter initialEntries={["/sysadmin/users?tab=activity"]}><UsersPage /></MemoryRouter></MantineProvider>);
-  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Users", "Invite email", "User activity"]);
+  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Users", "User activity"]);
   expect(screen.getByRole("tab", { name: "User activity" }).getAttribute("aria-selected")).toBe("true");
   await screen.findByTestId("activity-chart");
 });

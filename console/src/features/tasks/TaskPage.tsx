@@ -47,6 +47,7 @@ import { errorMore, errorText, ReadFailed } from "../../components/ReadFailed";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { Refreshing } from "../../components/Refreshing";
 import { fresh, useData } from "../../data";
+import { Holds, Offered, rowLevel } from "../../access";
 
 const FIRST = 400;
 
@@ -290,12 +291,15 @@ export function TaskPage() {
   // A goal's planning run, or its plan's review: both are tasks of type plan, told apart by their ref.
   const planner = task.task_type === "plan" ? ((task.external_ref ?? "").startsWith("plan-review") ? PLAN_REVIEW_TASK : PLANNER_TASK) : null;
 
+  // Every shared control on the page reads the reader's level for the task (access.ts Holds), so a reader is drawn
+  // none. The moves the server serves the reader are drawn all the same (Offered): Cancel and Merge up here, and the
+  // panels each move has of its own.
   return (
-    <>
+    <Holds level={rowLevel(task)}>
       <PageHeader
         title={planner ? planner : taskName(task)}
         actions={
-          <>
+          <Offered>
             {/* The task's Cancel (taskCommands.ts), with what stopping it does where it is now. */}
             {cancellable && (
               <ConfirmButton
@@ -313,7 +317,7 @@ export function TaskPage() {
               task={task}
               merged={events.some((e) => e.event_type === "pull_request_merged")}
             />
-          </>
+          </Offered>
         }
       />
           <Stack gap={6}>
@@ -479,6 +483,6 @@ export function TaskPage() {
       </Paper>
       </>
       )}
-    </>
+    </Holds>
   );
 }

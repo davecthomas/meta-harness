@@ -52,6 +52,7 @@ import { useAction, type Run } from "../../action";
 import { CeilingRefused } from "./budget";
 import { Failed } from "../../components/Failed";
 import { usdShort } from "../../money";
+import { useAccess } from "../../access";
 
 // A new goal, one decision at a time (docs/technical-design.md): where the work comes from, where it
 // is, what the goal is made of, and how it runs. Each panel opens once the one before is answered, and folds to
@@ -72,10 +73,11 @@ export function NewGoal() {
   // Which panel is open, and the source chosen, live in the address: Back steps back one panel.
   const [params, setParams] = useSearchParams();
   const step = Math.min(4, Math.max(1, Number(params.get("step")) || 1));
-  // Only a sysadmin sees a sysadmin's card, such as the Self-healing system's, so for anyone else an address that
-  // names it names no start. The cards are step 1's, from the list of goal types.
-  const sysadmin = (useData(api.me()).data?.roles ?? []).includes("admin");
-  const offered = cardsFor(cardsOf(useData(api.goalTypes()).data?.types), sysadmin);
+  // Only one who changes the goals Muxxy runs on itself (a sysadmin) sees a sysadmin's card, such as the Self-healing
+  // system's, so for anyone else an address that names it names no start. The cards are step 1's, from the list of
+  // goal types.
+  const startsSystemGoals = useAccess().changes("system_goal");
+  const offered = cardsFor(cardsOf(useData(api.goalTypes()).data?.types), startsSystemGoals);
   const from = params.get("from");
   const source = isSource(from) && offered.some((card) => card.value === from) ? from : null;
   function go(next: number, from: Source | null = source) {
@@ -105,7 +107,7 @@ export function NewGoal() {
   // The Self-healing system card sets what steps 2 and 3 ask, so its page asks only how the goal runs, as step 2.
   // Its goal starts only while no open goal watches System health's label: the card links to that one instead.
   const selfHealing = source === "self_healing";
-  const healing = useData(sysadmin ? adminApi.selfHealing() : null);
+  const healing = useData(startsSystemGoals ? adminApi.selfHealing() : null);
   const running = healing.data?.goal ?? null;
   const canHeal = selfHealing && healing.data !== null && !running;
   const runsAt = selfHealing ? 2 : 4;
@@ -731,7 +733,7 @@ export function NewGoal() {
       {unsaved.element}
       <form onSubmit={submit}>
         <Stack gap="sm">
-          <SourceStep form={form} locked={NONE_LOCKED} open={open(1) || !source || (selfHealing && !canHeal)} onEdit={() => go(1)} onChoose={chooseSource} trackersRead={trackersRead} hasTracker={realTrackers.length > 0} sysadmin={sysadmin} running={running} />
+          <SourceStep form={form} locked={NONE_LOCKED} open={open(1) || !source || (selfHealing && !canHeal)} onEdit={() => go(1)} onChoose={chooseSource} trackersRead={trackersRead} hasTracker={realTrackers.length > 0} startsSystemGoals={startsSystemGoals} running={running} />
 
           {reached >= 2 && source && !selfHealing && (
             <WhereStep

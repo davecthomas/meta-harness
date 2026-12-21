@@ -6,6 +6,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
 import { NeedButton } from "../goals/needActions";
 import { HealthPage } from "./HealthPage";
+import { AccessProvider, accessOf } from "../../access";
 import { shortWhen } from "./healthTime";
 import type { HealthList, HealthProblem } from "./api";
 import { counts, DEFAULTS, matches, servicesOf, shown } from "./healthQuery";
@@ -969,4 +970,26 @@ test("a problem that no longer applies says why, with no buttons and no next ste
   // One that went quiet says since when in the reader's own time, as its counts line does.
   expect(within(plain).getByTestId("health-applies").textContent).toBe(`Not seen since ${shortWhen(quiet.last_seen)}.`);
   expect(within(plain).queryByRole("button", { name: "Dismiss" })).toBeNull();
+});
+
+// A Muxxy dev reads Muxxy Health (the access table's health area) and changes none of it: every problem shows, with
+// no File issue, Send, Dismiss or kind control, and no link to the logs, which are a sysadmin's.
+test("a Muxxy dev reads every problem, and is drawn nothing that changes one and no link to the logs", async () => {
+  const sent: { url: string; method: string; body: unknown }[] = [];
+  const held = problem({ signature: "sig-held", buttons: ["send", "file_issue", "dismiss", "open_logs"], held: "o/muxxy#4" });
+  serve(sent, () => ({ ...LIST, problems: [...LIST.problems, held] }));
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/sysadmin/health?view=all"]}>
+        <AccessProvider value={accessOf({ roles: ["operator"], areas: { health: "read", system_health: "read", system_goal: "read" } })}>
+          <HealthPage />
+        </AccessProvider>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect((await screen.findAllByTestId("health-problem")).map((row) => row.getAttribute("data-signature"))).toEqual(["sig-a", "sig-held", "sig-setup", "sig-work"]);
+  for (const name of [/^File/, /^Send/, "Dismiss", /^More for the /]) expect(screen.queryAllByRole("button", { name }), String(name)).toEqual([]);
+  expect(screen.queryAllByTestId("health-open-logs")).toEqual([]);
+  for (const button of screen.queryAllByRole("button")) fireEvent.click(button);
+  expect(sent).toEqual([]);
 });

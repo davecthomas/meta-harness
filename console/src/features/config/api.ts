@@ -1,6 +1,9 @@
 import { listed, query, read, send, shows } from "../../client";
 
-export type ConfigKind = "ai_models" | "tiers" | "profiles" | "repos" | "trackers" | "skills" | "planning" | "task_policy" | "advanced" | "system_health" | "other_harnesses" | "machine_prices";
+// The configuration kinds the console shows. Each is an area of the access table by its name (access.ts), which says
+// who reads and who changes it.
+export const CONFIG_KINDS = ["ai_models", "tiers", "profiles", "repos", "trackers", "skills", "planning", "task_policy", "advanced", "system_health", "other_harnesses", "machine_prices"] as const;
+export type ConfigKind = (typeof CONFIG_KINDS)[number];
 
 // A skill as the skills configuration keeps it: what it is for, where it came from, and its files.
 export interface SkillEntry {

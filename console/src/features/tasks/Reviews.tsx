@@ -10,6 +10,7 @@ import { ActionButton } from "../../components/ActionButton";
 import { CommandButton } from "../../components/CommandButton";
 import { TASK } from "./taskCommands";
 import type { Run } from "../../action";
+import { Offered } from "../../access";
 
 function repoOf(prUrl: string | null): string | null {
   const m = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(prUrl ?? "");
@@ -70,7 +71,8 @@ export function Reviews({ task, rounds }: { task: Task; rounds: ReviewRound[] })
             <Text size="sm"><Said served={task.said} raw={task.status_reason} inline /></Text>
             <Text size="sm">Dismiss any wrong finding and say why. The fix run handles the rest; if none are left, the round counts as clean.</Text>
             <Group gap="sm">
-              <CommandButton command={TASK.proceed_review} given={{ task: task.id, round: held }} size="xs" doing="Sending…" />
+              {/* A served move: drawn for whoever may approve the task's changes (access.ts Offered). */}
+              <Offered><CommandButton command={TASK.proceed_review} given={{ task: task.id, round: held }} size="xs" doing="Sending…" /></Offered>
             </Group>
           </Stack>
         </Alert>

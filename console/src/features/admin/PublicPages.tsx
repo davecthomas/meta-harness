@@ -9,12 +9,14 @@ import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { errorOpen } from "../../components/ReadFailed";
 import { ActionButton } from "../../components/ActionButton";
 import { useAction } from "../../action";
+import { Holds, useAccess, useMayChange } from "../../access";
 import { useLatestAction } from "../goals/useLatestAction";
 
 // The privacy policy and the terms of service: the two pages anyone can read without signing in, at /privacy
 // and /terms. Google's sign-in screen links to them. The sysadmin writes each one here, in Markdown, with the
 // page as a visitor will see it beside the text. The planner draws the page, for the preview and for visitors
-// alike, so the two cannot differ.
+// alike, so the two cannot differ. Everyone else reads each page here (the access table's public_pages area), with
+// the published page beside it and nothing to change.
 
 export type { PublicPage };
 
@@ -28,7 +30,7 @@ export function PublicPagesPage() {
   const [params, setParams] = useSearchParams();
   const shown = pages?.find((p) => p.name === params.get("page")) ?? pages?.[0];
   return (
-    <>
+    <Holds level={useAccess().level("public_pages")}>
       <PageHeader title="Privacy and terms" actions={<Refreshing on={refreshing} />} />
       <ErrorAlert error={error && `The pages could not be read: ${error}`} />
       {pages && shown && (
@@ -44,7 +46,7 @@ export function PublicPagesPage() {
           <PageEditor key={shown.name} page={shown} limit={found?.max_chars ?? 20000} />
         </>
       )}
-    </>
+    </Holds>
   );
 }
 
@@ -60,10 +62,13 @@ function PageEditor({ page, limit }: { page: PublicPage; limit: number }) {
   const saving = useAction();
   const restoring = useAction();
   const sending = saving.busy || restoring.busy;
+  // A reader's text never changes, so the preview beside it is the published page, and nothing is sent.
+  const changes = useMayChange();
   // The preview is sent as the sysadmin types, so a send may start while an older one is out.
   const { busy: drawing, start: draw } = useLatestAction();
   // The preview follows the text, a moment after the typing stops. An answer to older text is dropped.
   useEffect(() => {
+    if (!changes) return;
     if (!body.trim()) {
       setHtml("");
       setUnpreviewed(null);
@@ -86,7 +91,7 @@ function PageEditor({ page, limit }: { page: PublicPage; limit: number }) {
       current = false;
       clearTimeout(waiting);
     };
-  }, [page.name, body, draw]);
+  }, [page.name, body, draw, changes]);
   const changed = body !== page.body;
   // Each send's answer is the page as it now stands, which the page shows before the draft goes.
   const settle = (said: string) => {
@@ -102,7 +107,7 @@ function PageEditor({ page, limit }: { page: PublicPage; limit: number }) {
             label={`Text of the ${page.title.toLowerCase()}`}
             description="Plain text. Markdown works: # and ## for headings, **bold**, - for a list, [words](https://address) for a link."
             value={body}
-            readOnly={sending}
+            readOnly={sending || !changes}
             onChange={(e) => setBody(e.currentTarget.value)}
             maxLength={limit}
             autosize
@@ -159,7 +164,7 @@ function PageEditor({ page, limit }: { page: PublicPage; limit: number }) {
           <Text size="xs" c="dimmed">
             Anyone can read this page at <Anchor href={page.path} target="_blank" rel="noreferrer" size="xs" data-testid="public-page-address">{address}</Anchor>
           </Text>
-          <iframe title={`The ${page.title.toLowerCase()} page`} srcDoc={html} sandbox="" style={{ width: "100%", height: "70vh", border: "1px solid var(--mantine-color-default-border)", borderRadius: 8, background: "#ffffff" }} />
+          <iframe title={`The ${page.title.toLowerCase()} page`} {...(changes ? { srcDoc: html } : { src: page.path })} sandbox="" style={{ width: "100%", height: "70vh", border: "1px solid var(--mantine-color-default-border)", borderRadius: 8, background: "#ffffff" }} />
         </Stack>
       </SimpleGrid>
     </Paper>

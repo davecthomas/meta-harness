@@ -1,12 +1,13 @@
 import { useId, type ReactNode } from "react";
 import { Button, Loader, Stack, type ButtonProps } from "@mantine/core";
+import { useMayChange } from "../access";
 import { useAction, type Action, type Run } from "../action";
 import { Failed } from "./Failed";
 
 // A button whose click sends something to a service. From the click until the page shows the result it takes no
 // second click, shows a spinner and says what it is doing ("Pausing…"), so a click never looks lost and is never
 // sent twice (action.ts). A failure shows under it with what to do next. data.test.tsx fails a file that runs a
-// described send any other way.
+// described send any other way. On a thing the viewer can only read (access.ts Holds), it is not drawn.
 export function ActionButton(props: ButtonProps & {
   // What the button sends, each send through `run`, and what the page does with the answer.
   run: (run: Run) => Promise<unknown> | unknown;
@@ -22,10 +23,12 @@ export function ActionButton(props: ButtonProps & {
   const me = useId();
   const own = useAction();
   const action = given ?? own;
+  const drawn = useMayChange();
   // A press the page made itself names no control, so every button sharing the action shows it.
   const mine = action.by === null || action.by === me;
   const busy = action.busy && mine;
   const failed = mine ? action.failed : null;
+  if (!drawn) return null;
   const control = (
     <Button
       {...button}

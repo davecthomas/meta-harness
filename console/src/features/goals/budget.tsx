@@ -15,17 +15,19 @@ import { ReadFailed } from "../../components/ReadFailed";
 import { Failed } from "../../components/Failed";
 import { useAction } from "../../action";
 import { usd, usdShort } from "../../money";
+import { Offered, useAccess } from "../../access";
 
 // A goal's budget in the console: where the goal stands against it, the two fields that say what it does when
 // it is reached, the alert for a goal past it, and the one-step Resume that raises it.
 
-// The most one goal may spend, for a field that sets a budget, and whether the person may raise it. A ceiling not
-// read yet, or that failed to read, is none: the server still refuses a budget above it on Save.
-export function useCeiling(): { ceiling: number | null; sysadmin: boolean } {
+// The most one goal may spend, for a field that sets a budget, and whether the person may raise it: the ceiling is
+// in the task policy, so whoever changes that kind (a sysadmin). A ceiling not read yet, or that failed to read, is
+// none: the server still refuses a budget above it on Save.
+export function useCeiling(): { ceiling: number | null; raises: boolean } {
   const read = useData(api.budgetCeiling()).data;
-  const me = useData(api.me()).data;
+  const raises = useAccess().changes("task_policy");
   const ceiling = read ? Number(read.ceiling_usd) : NaN;
-  return { ceiling: Number.isFinite(ceiling) && ceiling > 0 ? ceiling : null, sysadmin: (me?.roles ?? []).includes("admin") };
+  return { ceiling: Number.isFinite(ceiling) && ceiling > 0 ? ceiling : null, raises };
 }
 
 // How far past a budget the goal may be allowed to run, in percent, and still stop at or below the ceiling.
@@ -34,29 +36,29 @@ export function overageRoom(budget: number | string, ceiling: number): number {
   return amount > 0 ? Math.max(0, Math.floor((ceiling / amount - 1) * 100)) : 0;
 }
 
-// A sysadmin gets the link to the setting. Anyone else is told who can raise it.
-export function RaiseCeiling({ sysadmin }: { sysadmin: boolean }) {
-  return sysadmin ? (
+// Whoever may raise it gets the link to the setting. Anyone else is told who can raise it.
+export function RaiseCeiling({ raises }: { raises: boolean }) {
+  return raises ? (
     <Anchor component={Link} to="/config?kind=task_policy" size="xs" data-testid="raise-ceiling">Raise the most one goal may spend</Anchor>
   ) : (
     <Text span size="xs" data-testid="raise-ceiling">A sysadmin can raise it.</Text>
   );
 }
 
-// Beside a save error that names the ceiling: the link for a sysadmin, who is the one who can act on it.
+// Beside a save error that names the ceiling: the link for whoever may raise it, who is the one who can act on it.
 export function CeilingRefused({ said }: { said: string }) {
-  const { sysadmin } = useCeiling();
-  if (!sysadmin || !said.includes("most one goal may spend")) return null;
-  return <RaiseCeiling sysadmin />;
+  const { raises } = useCeiling();
+  if (!raises || !said.includes("most one goal may spend")) return null;
+  return <RaiseCeiling raises />;
 }
 
 // The line under a budget field: what the most is, and once the field is at it, how to raise it.
-export function CeilingNote({ ceiling, reached, sysadmin }: { ceiling: number | null; reached: boolean; sysadmin: boolean }) {
+export function CeilingNote({ ceiling, reached, raises }: { ceiling: number | null; reached: boolean; raises: boolean }) {
   if (ceiling === null) return null;
   return (
     <Text span size="xs" data-testid="ceiling-note">
       {reached ? "That is the most one goal may spend. " : `Up to ${usdShort(ceiling)}. `}
-      {reached && <RaiseCeiling sysadmin={sysadmin} />}
+      {reached && <RaiseCeiling raises={raises} />}
     </Text>
   );
 }
@@ -216,7 +218,7 @@ export function RaiseGoalBudget(props: { goalId: string; onResumed?: (answer: Bu
   const to = typed ?? (goal ? suggested(goal) : "");
   // A failed raise is said under the field, with what to do next (action.ts).
   const { busy, failed, act } = useAction();
-  const { ceiling, sysadmin } = useCeiling();
+  const { ceiling, raises } = useCeiling();
   if (!goal) return read.error ? <ReadFailed what="the goal's budget" error={read.error} more={read.more} /> : null;
   const from = Number(goal.max_usd ?? 0);
 
@@ -237,7 +239,7 @@ export function RaiseGoalBudget(props: { goalId: string; onResumed?: (answer: Bu
           description={
             <>
               {`Now ${usd(from)}, and the goal has spent ${usd(spentOf(goal))}${goal.budget_block_at ? `; it stops at ${usd(goal.budget_block_at)}` : ""}. `}
-              <CeilingNote ceiling={ceiling} reached={ceiling !== null && Number(to) >= ceiling} sysadmin={sysadmin} />
+              <CeilingNote ceiling={ceiling} reached={ceiling !== null && Number(to) >= ceiling} raises={raises} />
             </>
           }
           prefix="$"
@@ -267,7 +269,8 @@ export function BudgetAlert({ goal, onResumed }: { goal: Goal; onResumed: () => 
     <Alert color={budgetColor(alert.state)} title={alert.title} icon={<IconCoin size={18} />} mb="md" role="alert" data-testid="budget-alert">
       <Stack gap="sm" align="flex-start">
         <Text size="sm">{alert.says}</Text>
-        {goal.moves?.includes("raise_budget") && <ResumeBudget goalId={goal.id} goal={goal} onResumed={onResumed} size="xs" />}
+        {/* A served move, drawn for whoever the server serves it (access.ts Offered). */}
+        {goal.moves?.includes("raise_budget") && <Offered><ResumeBudget goalId={goal.id} goal={goal} onResumed={onResumed} size="xs" /></Offered>}
       </Stack>
     </Alert>
   );
