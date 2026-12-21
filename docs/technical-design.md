@@ -2054,7 +2054,7 @@ refuses it. Approving it there would close the intake and leave its run uncollec
 that window, the intake opened before the new process started (`intake.SINCE`). No start is in flight for it
 (`intake.stranded`). The next sweep starts its run again with the same `intake_at`. The run's `external_ref` finds
 the task the stopped planner may have made. The result is the
-next plan version. `plans.problems` accepts an intake plan that leaves out every issue. YOLO approves it with
+next plan version. `plans.problems` accepts an intake plan that leaves out every issue. A task in a plan may wait on an issue outside the plan in any tracker (`jira:VL-12`, `github:owner/repo#12`, `mh:i-0123456789ab`): `trackers/refs.py` asks each adapter's `parse_ref`. `plans.save` writes a plain `owner/repo#12` or `VL-12` as its full ref. Each problem names the drafts and issue refs it is about, and none for a problem of the whole plan. YOLO approves it with
 `yolo.step`; at the other levels the owner approves it from Needs you or the Plan page. Approving applies the plan,
 clears `intake_at` and sweeps the goal, with no status move (`service.activate`). Plan again on a watching goal
 reruns the intake with the note and moves no status (`intake.again`). A Plan again whose run does not start

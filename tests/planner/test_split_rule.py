@@ -35,7 +35,7 @@ def test_a_plan_that_splits_one_issue_past_the_limit_cannot_be_approved():
     reasons = plans.problems(drafts, ["o/r"], items, ISSUE, max_parts=8)
 
     assert len(reasons) == 1
-    model, person = reasons[0]
+    _, model, person = reasons[0]
     assert model.startswith("jira:VL-1: is split into 32 tasks, and an issue becomes at most 8")
     assert person == "The plan splits VL-1 into 32 tasks, more than the 8 one issue may become."
 

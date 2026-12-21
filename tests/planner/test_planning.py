@@ -1316,7 +1316,7 @@ def test_a_persons_step_is_read_from_the_plans_reason_with_where_it_is_done():
 
     item = {"ref": "o/r#1", "decision": "leave_out", "reason": "Needs a person: Where: github_app"}
     refused = plans.problems([], ["o/r"], [item], [{"ref": "o/r#1", "repo": "o/r", "title": "x"}])
-    assert any("without saying what they do" in person for _, person in refused), refused
+    assert any("without saying what they do" in person for _, _, person in refused), refused
 
 
 def test_a_plans_reasons_are_saved_after_the_writing_pass_and_approving_acts_on_each_decisions_kind(

@@ -22,18 +22,17 @@ checks a plan and stores its versions; it calls nothing outside the database.
 import re
 from datetime import datetime
 from collections.abc import Collection
-from typing import Any
+from typing import Any, NamedTuple
 
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness.planner import person_steps, split_rule
-from meta_harness.trackers import registry as tracker_registry
+from meta_harness.trackers import refs as tracker_refs, registry as tracker_registry
 from meta_harness.issue_text import checks_as_written, is_command, issue_paths
 
 DRAFT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
-EXISTING_REF = re.compile(r"^(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
 PLAN_COLUMNS = (
     "goal_id, version, drafts, invalid, source, task_id, note, created, created_by, created_at, items, summary, "
     "gaps, issues, tracked, stopped_at, dismissed_gaps, gap_choices, invalid_facts, later"
@@ -474,7 +473,7 @@ def validate(
     The reasons are written for the planning model, which is sent back with them: they name its draft ids
     and the exact form it got wrong. A person reads `said` instead.
     """
-    return [model for model, _ in problems(drafts, repos, items, issues, max_parts, intake, may_be_empty)]
+    return [p.model for p in problems(drafts, repos, items, issues, max_parts, intake, may_be_empty)]
 
 
 # What a plan is told that leaves out every issue and adds no task (the planner cancels a System health goal for it).
@@ -503,6 +502,15 @@ def listed(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
+class Problem(NamedTuple):
+    """One reason a plan cannot be approved: the draft ids and issue refs it is about (none for a problem of the
+    whole plan), what the planning model is told, and what a person reads."""
+
+    names: list[str]
+    model: str
+    plain: str
+
+
 def problems(
     drafts: list[dict[str, Any]],
     repos: list[str],
@@ -511,8 +519,9 @@ def problems(
     max_parts: int = split_rule.DEFAULT_MAX_PARTS,
     intake: bool = False,
     may_be_empty: bool = False,
-) -> list[tuple[str, str]]:
-    """Why the plan cannot be approved, each as (what the planning model is told, what a person reads). The
+) -> list[Problem]:
+    """Why the plan cannot be approved, each with the names it is about, what the planning model is told and
+    what a person reads. The
     person's reason names a new task by its title and an issue by its key, never an internal id, and says
     what went wrong in plain words. One fact is told once to a person, however many ids it touched."""
     items, issues = items or [], issues or []
@@ -523,17 +532,19 @@ def problems(
     if not drafts and not kept and not stays and not (intake and issues) and not may_be_empty:
         if issues:
             return [
-                (
+                Problem(
+                    [],
                     DOES_NOTHING,
                     "The plan leaves out every issue and adds no new task, so it would do nothing.",
                 )
             ]
-        return [("the plan has no drafts", "The plan has no tasks.")]
-    found: list[tuple[str, str]] = []
+        return [Problem([], "the plan has no drafts", "The plan has no tasks.")]
+    found: list[Problem] = []
     for item in items:
         if left_for_person(item) and not person_steps.step(item["reason"])[0]:
             found.append(
-                (
+                Problem(
+                    [item["ref"]],
                     f"{item['ref']}: its reason says a person does its work but not the step: say the step",
                     f"The plan leaves {item['ref']} for a person without saying what they do.",
                 )
@@ -543,7 +554,8 @@ def problems(
     by_id = {d["draft_id"]: d for d in drafts}
     for draft_id in sorted({i for i in ids if ids.count(i) > 1}):
         found.append(
-            (
+            Problem(
+                [draft_id],
                 f"draft id {draft_id!r} is used by {ids.count(draft_id)} drafts",
                 f"The planner wrote {ids.count(draft_id)} tasks under one name, so Muxxy can't tell them apart.",
             )
@@ -555,19 +567,21 @@ def problems(
         """Whatever a task names: a new task by its title, an issue by its key."""
         return _draft_name(by_id[ref]) if ref in by_id else issue_name(ref, issues)
 
-    def waits_on(name: str, said: str, dep: str) -> None:
+    def waits_on(who: str, name: str, said: str, dep: str) -> None:
         if dep in out:
             how = "leaves out" if out[dep] == LEAVE_OUT else "splits: wait on the tasks that replace it"
             plainly = "leaves out" if out[dep] == LEAVE_OUT else "splits into other tasks"
             found.append(
-                (
+                Problem(
+                    [who],
                     f"{name}: waits on {dep}, which the plan {how}",
                     f"{said} waits on {named(dep)}, which the plan {plainly}.",
                 )
             )
-        elif dep not in known and dep not in refs and not EXISTING_REF.match(dep):
+        elif dep not in known and dep not in refs and not tracker_refs.is_ref(tracker_refs.full(dep)):
             found.append(
-                (
+                Problem(
+                    [who],
                     f"{name}: depends on {dep}, which is no draft and no issue (owner/repo#number)",
                     f"{said} waits on something that isn't in the plan.",
                 )
@@ -575,60 +589,70 @@ def problems(
 
     for draft in drafts:
         name = draft["draft_id"] or "(no id)"
+        who = [draft["draft_id"]] if draft["draft_id"] else []
         said = _draft_name(draft)
         if not DRAFT_ID.match(draft["draft_id"]):
             found.append(
-                (
+                Problem(
+                    who,
                     f"{name}: a draft id is lowercase letters, digits and hyphens, at most 40",
                     f"The planner wrote {said} in a form Muxxy can't read.",
                 )
             )
         if not draft["title"]:
-            found.append((f"{name}: needs a title", "A new task has no title."))
+            found.append(Problem(who, f"{name}: needs a title", "A new task has no title."))
         # Its checks are read as an issue's are (issue_text.lacking): a list under any heading of CHECK_HEADINGS.
         checks = checks_as_written(draft["body"])
         if not checks:
             found.append(
-                (
+                Problem(
+                    who,
                     f"{name}: its body needs a '## Acceptance checks' section",
                     f"{said} doesn't say how to check it's done.",
                 )
             )
         if checks and all(not is_command(c) and MANUAL_CHECK.search(c) for c in checks):
-            found.append((f"{name}: {MANUAL_ONLY}", MANUAL_ONLY))
+            found.append(Problem(who, f"{name}: {MANUAL_ONLY}", MANUAL_ONLY))
         if draft["repo"].lower() not in allowed:
             where = (
                 f"is for {draft['repo']}, which isn't one of this goal's repos" if draft["repo"] else "names no repo"
             )
             found.append(
-                (
+                Problem(
+                    who,
                     f"{name}: repo {draft['repo'] or '(none)'} is not one of the goal's ({', '.join(repos)})",
                     f"{said} {where}.",
                 )
             )
         for dep in draft["depends_on"]:
             if dep == draft["draft_id"]:
-                found.append((f"{name}: depends on itself", f"{said} waits on itself."))
+                found.append(Problem(who, f"{name}: depends on itself", f"{said} waits on itself."))
             else:
-                waits_on(name, said, dep)
+                waits_on(who[0] if who else "", name, said, dep)
     seen: set[str] = set()
     for item in items:
         ref = item["ref"] or "(no ref)"
         said = issue_name(item["ref"], issues) if item["ref"] else "an issue"
         if item["ref"] not in refs:
             found.append(
-                (
+                Problem(
+                    [item["ref"]] if item["ref"] else [],
                     f"{ref}: is not one of the goal's issues, so the plan cannot decide on it",
                     f"The plan decides on {said}, which isn't one of this goal's issues.",
                 )
             )
             continue
         if item["ref"] in seen:
-            found.append((f"{ref}: has more than one decision", f"The plan decides on {said} more than once."))
+            found.append(
+                Problem(
+                    [item["ref"]], f"{ref}: has more than one decision", f"The plan decides on {said} more than once."
+                )
+            )
         seen.add(item["ref"])
         if item["decision"] not in DECISIONS:
             found.append(
-                (
+                Problem(
+                    [item["ref"]],
                     f"{ref}: its decision is {item['decision']!r}, not one of {', '.join(DECISIONS)}",
                     f"The plan doesn't say whether to keep {said}, split it or leave it out.",
                 )
@@ -636,14 +660,16 @@ def problems(
         if item["decision"] == SPLIT:
             if not item["replaced_by"]:
                 found.append(
-                    (
+                    Problem(
+                        [item["ref"]],
                         f"{ref}: is split, so name the new tasks that replace it",
                         f"The planner split {said} but didn't say which tasks replace it.",
                     )
                 )
             if len(item["replaced_by"]) > max_parts:
                 found.append(
-                    (
+                    Problem(
+                        [item["ref"]],
                         f"{ref}: is split into {len(item['replaced_by'])} tasks, and an issue becomes at most "
                         f"{max_parts}. Merge its tasks into {max_parts} or fewer, each the largest change one run "
                         "can finish",
@@ -653,7 +679,8 @@ def problems(
                 )
             missing = [d for d in item["replaced_by"] if d not in known]
             found += [
-                (
+                Problem(
+                    [item["ref"]],
                     f"{ref}: is replaced by {d}, which is no draft of the plan",
                     f"The plan splits {said} into tasks it doesn't have. Plan again to fix it.",
                 )
@@ -663,18 +690,19 @@ def problems(
             continue
         for dep in item["depends_on"]:
             if dep == item["ref"]:
-                found.append((f"{ref}: depends on itself", f"{said} waits on itself."))
+                found.append(Problem([item["ref"]], f"{ref}: depends on itself", f"{said} waits on itself."))
             else:
-                waits_on(ref, said, dep)
+                waits_on(item["ref"], ref, said, dep)
     if cycle := _cycle(drafts, kept):
         loop = list(dict.fromkeys(named(node) for node in cycle))
         found.append(
-            (
+            Problem(
+                list(dict.fromkeys(cycle)),
                 f"the plan's tasks depend on each other in a cycle: {' -> '.join(cycle)}",
                 f"{listed(loop)} wait on each other in a loop, so none of them can start.",
             )
         )
-    return [(model, plain[:1].upper() + plain[1:]) for model, plain in found]
+    return [Problem(p.names, p.model, p.plain[:1].upper() + p.plain[1:]) for p in found]
 
 
 # The reasons a plan is saved with that do not come from `problems`, each saved with its kind and facts beside
@@ -721,7 +749,7 @@ def said(plan: dict[str, Any] | None, repos: list[str]) -> list[str]:
     drafts = [clean(d) for d in plan.get("drafts") or []]
     items = [clean_item(i) for i in plan.get("items") or []]
     issues = [clean_issue(i) for i in plan.get("issues") or []]
-    plain = dict(problems(drafts, repos, items, issues))
+    plain = {p.model: p.plain for p in problems(drafts, repos, items, issues)}
     facts = plan.get("invalid_facts") or {}
     # A plan saved before reasons had facts still records the limit its planning run stopped at.
     stopped = {"kind": "stopped", "limit": plan["stopped_at"], "tasks": len(drafts)} if plan.get("stopped_at") else None
@@ -791,6 +819,23 @@ def hold_goal(conn: psycopg.Connection, goal_id: str) -> None:
     conn.execute("SELECT id FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,))
 
 
+def with_full_refs(
+    drafts: list[dict[str, Any]], items: list[dict[str, Any]], issues: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The drafts and items with each wait on an issue outside the plan written as its full ref, so the sweep
+    reads it: a plain owner/repo#12 becomes github:owner/repo#12 and VL-12 becomes jira:VL-12. A wait on a draft
+    or an issue of the plan stays as it is."""
+    inside = {d["draft_id"] for d in drafts} | {i["ref"] for i in issues}
+
+    def waits(entry: dict[str, Any]) -> dict[str, Any]:
+        if "depends_on" not in entry:
+            return entry
+        deps = [dep if dep in inside else tracker_refs.full(dep) for dep in entry["depends_on"]]
+        return {**entry, "depends_on": list(dict.fromkeys(deps))}
+
+    return [waits(d) for d in drafts], [waits(i) for i in items]
+
+
 def save(
     conn: psycopg.Connection,
     goal_id: str,
@@ -814,6 +859,7 @@ def save(
     each reason in `invalid` that the plan's own validation did not make, by the reason (`said` reads them).
     later: the work the plan leaves for later (later_work.py). None keeps what the version before named, so an
     edit, a fix or a revision that says nothing of it never ends the goal with that work unplanned."""
+    drafts, items = with_full_refs(drafts, items or [], issues or [])
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT id FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,))
         cur.execute("SELECT coalesce(max(version), 0) AS v FROM planner.plan WHERE goal_id = %s", (goal_id,))
