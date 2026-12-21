@@ -91,6 +91,7 @@ test("Save of the domains is busy from the press, and a refusal shows beside it"
 // A user and a Muxxy dev read who may be invited and what the invite says (the access table's invites area).
 test("one who only reads invites sees the domains and the email, and nothing that changes them", async () => {
   const sent = show("read");
+  expect((await screen.findByTestId("read-only")).textContent).toBe("Read only. Only an admin can change this");
   const field = (await screen.findByLabelText("Only allow invites to these email domains")) as HTMLInputElement;
   await waitFor(() => expect(field.value).toBe("example.com"));
   expect(field.readOnly).toBe(true);

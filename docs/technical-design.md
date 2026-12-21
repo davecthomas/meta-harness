@@ -5327,11 +5327,14 @@ a Muxxy dev, who reads them, the ones they read. A canceled goal offers its dele
   before them, an admin in `roles` holds every area at change and anyone else none, the rule from before. A part of
   a page says the viewer's level for what it shows with `Holds`: the goal's and the task's page by the row's
   `access`, each row of `TaskList` by its task's, a configuration kind by its area, and Muxxy Health, Invites and
-  Privacy and terms by theirs. `ActionButton`, `ConfirmButton`, `ActionMenu`, `ActionIconButton` and
+  Privacy and terms by theirs. `Holds` takes the area, goal or task the part shows, so it also works out who can
+  change it: `PageHeader` draws the read-only label (`ReadOnlyLabel.tsx`, built on `StateLabel`) when the viewer can
+  only read, and a configuration tab draws it at its top (`ReadOnlyNotice`). `Holds` holds the words, and a row of
+  `TaskList` holds a level alone and says none. `ActionButton`, `ConfirmButton`, `ActionMenu`, `ActionIconButton` and
   `ActionMultiSelect` draw nothing below change, and `InlineField` shows its value. They still draw a move or a need
   the server serves the viewer (`Offered`): the goal's header buttons, a task's Cancel and Merge, its move and
   approval panels, and `NeedButton`. A configuration kind the viewer reads has no Save, Make active or
-  Edit JSON, and keeps the badge that says only a sysadmin changes it. No page checks a role.
+  Edit JSON. No page checks a role.
 - **Commands:** what the console can do is one list (`console/src/commands.ts`, `features/index.ts` `COMMANDS`). A
   feature declares its commands in a `commands.ts` beside its routes, and every navigation entry is a command that
   opens its page. A command has an id, a label, one sentence that says what it does, what it takes (a
@@ -5503,6 +5506,11 @@ gets only what its run needs. Local development doesn't have the VM's separate L
 - **Sign-in:** Google must verify the email, and the planner's user list must allow it. Users need an invitation and
   an allowed domain. Removing a domain doesn't remove its users. `edge/directory.py` covers the first users.
 - **Admins:** they need the `admin` role. If `MH_SYSADMINS` isn't empty, it must also name them.
+- **Read-only label and menu name:** a page the viewer can read and not change says so in one strip under its
+  title, "Read only. Only an admin can change this", or for another person's goal "Only its owner, NAME, can change
+  this". A task says what its goal says. `Holds` in `console/src/access.ts` writes the words and `PageHeader` draws
+  them. The menu of the admin pages is named by `useAccess().adminMenu`: "Sysadmin" for whoever changes the `users`
+  area, and "System settings" for everyone else, with no role checked. The pages keep their addresses.
 - **Roles:** each user is an `admin` (the sysadmin), a `muxxy_dev` or a `user` (`planner/users.py`). The edge sends
   the role as `X-MH-Role` on every request, and sends `user` for a sysadmin viewing the console as a regular user.
   A service passes the role on: `X-MH-For-Admin` for an admin, `X-MH-For-Role` for a Muxxy dev, and neither for a

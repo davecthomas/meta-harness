@@ -221,7 +221,7 @@ test("a step whose values differ from the goal says Changed", async () => {
 test("a goal whose row offers no change says only its owner can change it, and draws no step", async () => {
   stub({ ...GOAL, owner: "ana@example.com", owner_name: "Ana", mine: false, moves: [] });
   show();
-  expect(await screen.findByText("Only its owner, Ana, can change this goal.")).toBeTruthy();
+  expect(await screen.findByText("Only its owner, Ana, can change this")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Open the goal's page" }).getAttribute("href")).toBe("/goals/g-1");
   expect(screen.queryByTestId("step-1")).toBeNull();
   expect(screen.queryByRole("button", { name: /Save/ })).toBeNull();
@@ -231,7 +231,7 @@ test("a goal whose row offers no change says only its owner can change it, and d
 test("a goal Muxxy runs on itself, offering its reader no change, says only a sysadmin can change it", async () => {
   stub({ ...GOAL, audience: "sysadmin", owner: "system", mine: false, access: "read", moves: [] });
   show();
-  expect(await screen.findByText("Only a sysadmin can change this goal.")).toBeTruthy();
+  expect(await screen.findByText("Only an admin can change this")).toBeTruthy();
   expect(screen.queryByTestId("step-1")).toBeNull();
 });
 

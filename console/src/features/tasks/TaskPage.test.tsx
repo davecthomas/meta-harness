@@ -184,6 +184,7 @@ test("the owner's running task draws its Cancel and its question box", async () 
 test("a running task its reader may not change draws none of its controls", async () => {
   open({ ...running, mine: false, standing: standing({ ...working, moves: [] }) });
   await screen.findByTestId("task-manager-panel");
+  expect((await screen.findByTestId("read-only")).textContent).toMatch(/^Read only\. Only /);
   expect(cancels()).toHaveLength(0);
   expect(retries()).toHaveLength(0);
   expect(screen.queryByLabelText("Question about the task")).toBeNull();

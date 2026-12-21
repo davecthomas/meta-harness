@@ -3,6 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { retries } from "../../client";
+import { AccessProvider, accessOf } from "../../access";
 import { theme } from "../../theme";
 import { PublicPagesPage, type PublicPage } from "./PublicPages";
 
@@ -16,11 +17,13 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const PRIVACY: PublicPage = { name: "privacy", title: "Privacy policy", path: "/privacy", body: "# Privacy policy\n\nMuxxy keeps your email.\n", shipped: true, saved_by: null, saved_at: null };
 const TERMS: PublicPage = { name: "terms", title: "Terms of service", path: "/terms", body: "# Terms of service\n", shipped: true, saved_by: null, saved_at: null };
 
-function show(at = "/sysadmin/pages") {
+function show(at = "/sysadmin/pages", level: "read" | "change" = "change") {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter initialEntries={[at]}>
-        <PublicPagesPage />
+        <AccessProvider value={accessOf({ areas: { public_pages: level } })}>
+          <PublicPagesPage />
+        </AccessProvider>
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -199,4 +202,14 @@ test("a preview that fails says why beside it and to keep typing, and the next o
   previews.give(1);
   await waitFor(() => expect(screen.queryByTestId("public-page-preview-failed")).toBeNull());
   expect((screen.getByTitle("The privacy policy page") as HTMLIFrameElement).getAttribute("srcdoc")).toBe("<p># Again\n</p>");
+});
+
+test("one who only reads the pages is told only an admin can change them; one who changes them is told nothing", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(json({ pages: [PRIVACY, TERMS], max_chars: 20000 })));
+  show("/sysadmin/pages", "read");
+  expect((await screen.findByTestId("read-only")).textContent).toBe("Read only. Only an admin can change this");
+  cleanup();
+  show();
+  await screen.findByRole("tab", { name: "Privacy policy" });
+  expect(screen.queryByTestId("read-only")).toBeNull();
 });

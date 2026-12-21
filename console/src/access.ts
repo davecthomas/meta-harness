@@ -1,5 +1,5 @@
 import { createContext, createElement, useContext, useMemo, type ReactNode } from "react";
-import { api } from "./api";
+import { api, type Goal, type Task } from "./api";
 import { useData } from "./data";
 
 // What the signed-in person may do, as the server says it (access_levels.py, docs/technical-design.md "Users"). The
@@ -37,6 +37,9 @@ export interface Access {
   reads: (area: Area | readonly Area[]) => boolean;
   // Whether they change the area.
   changes: (area: Area) => boolean;
+  // What the menu of the admin pages is called: whoever changes the users is a sysadmin, so it says Sysadmin to them
+  // and System settings to everyone else, who read some of its pages.
+  adminMenu: string;
 }
 
 function access(level: (area: Area) => Level): Access {
@@ -44,6 +47,7 @@ function access(level: (area: Area) => Level): Access {
     level,
     reads: (area) => (typeof area === "string" ? [area] : area).some((one) => atLeast(level(one), "read")),
     changes: (area) => atLeast(level(area), "change"),
+    adminMenu: atLeast(level("users"), "change") ? "Sysadmin" : "System settings",
   };
 }
 
@@ -81,12 +85,53 @@ export function rowLevel(row: { access?: Level; mine?: boolean } | null | undefi
   return row?.mine === false ? "read" : "change";
 }
 
+// Who can change a goal, for a reader who may not: a sysadmin for a goal Muxxy runs on itself, and its owner for any
+// other. The one place these words are written (the label of a read-only page, Change goal).
+export function whoChanges(goal: Pick<Goal, "audience" | "owner" | "owner_name" | "created_by">): string {
+  if (goal.audience === "sysadmin") return AN_ADMIN;
+  return `Only its owner, ${goal.owner_name || goal.owner || goal.created_by}, can change this`;
+}
+
+export const AN_ADMIN = "Only an admin can change this";
+
+// What a `Holds` is told the part of the page shows: an area of the access table, a goal, or a task (with its goal, once
+// read). Or only a level, for a part such as a row of a list, which says nothing of who can change it.
+export type Shown =
+  | { area: Area; goal?: undefined; task?: undefined; level?: undefined }
+  | { goal: Goal; area?: undefined; task?: undefined; level?: undefined }
+  | { task: Task; goal?: Goal | null; area?: undefined; level?: undefined }
+  | { level: Level; area?: undefined; goal?: undefined; task?: undefined };
+
 // The viewer's level for the thing the part of the page inside shows. Outside every `Holds`, a control changes what it
 // sits on (a person's own settings, the shell's own controls).
 const Holding = createContext<Level>("change");
 
-export function Holds({ level, children }: { level: Level; children: ReactNode }) {
-  return createElement(Holding.Provider, { value: level }, children);
+// Who can change the thing the part inside shows, when the viewer cannot: what the read-only label says (PageHeader).
+const Saying = createContext<string | null>(null);
+
+// Tells the part inside what it shows. `Holds` works out the viewer's level for it and, for a viewer who cannot change
+// it, who can. A page's header draws that as the read-only label (components/ReadOnly.tsx).
+export function Holds({ children, ...shown }: Shown & { children: ReactNode }) {
+  const access = useAccess();
+  let level: Level;
+  let says: string = AN_ADMIN;
+  if (shown.area !== undefined) level = access.level(shown.area);
+  else if (shown.task) {
+    level = rowLevel(shown.task);
+    if (shown.goal) says = whoChanges(shown.goal);
+    // Its goal is still being read: say nothing until its owner is known.
+    else if (shown.task.goal_id) says = "";
+  } else if (shown.goal) {
+    level = rowLevel(shown.goal);
+    says = whoChanges(shown.goal);
+  } else level = shown.level ?? "change";
+  const label = shown.level === undefined && !atLeast(level, "change") && says ? says : null;
+  return createElement(Holding.Provider, { value: level }, createElement(Saying.Provider, { value: label }, children));
+}
+
+// Who can change what the page shows, when the viewer may only read it; null when they may change it.
+export function useReadOnlySays(): string | null {
+  return useContext(Saying);
 }
 
 // The controls the server lists for the viewer on a thing they may otherwise only read: a move its row lists (a
