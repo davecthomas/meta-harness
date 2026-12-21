@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from meta_harness import shown
+from meta_harness.tasks import kinds
 from meta_harness.supervisor import failures
 
 if TYPE_CHECKING:
@@ -463,6 +464,9 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
     # A closed or canceled task cannot be canceled, so no button offers it. A review is given back only while
     # someone holds it, which is read from the task below.
     offered = [move for move in offered if (move != "cancel" or status in CANCELABLE) and move != "release_review"]
+    # A pull request Muxxy did not open is never closed to start its task over (tasks/kinds.py adopted).
+    if kinds.adopted(task):
+        offered = [move for move in offered if move != "start_over"]
     # Only a move the supervisor ranked for a person is recommended: the ones always open to a person are not. A
     # task that failed on its own work, asked of a person or set aside, has none: its sentence says the step that
     # lets it go on (said.py STOPS), so none is marked as the one to press. A claim that ran out marks its first move.

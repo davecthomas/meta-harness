@@ -43,14 +43,21 @@ export function WhereStep(props: {
   const reposLocked = props.locked.has("repos");
   const trackerLocked = props.locked.has("tracker");
   const settings = Object.entries(trackerSettings).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join(", ");
+  // A pull request goal works in its pull request's one repo and files no issue, so it asks for no tracker.
+  const pulled = source === "pull_request";
+  const done = reposLocked && (trackerLocked || pulled);
   return (
-    <StepPanel n={2} question="Which repositories and issue tracker?" answer={form.whereAnswer} open={props.open && !(reposLocked && trackerLocked)} done={props.done} locked={reposLocked && trackerLocked} changed={props.changed} onEdit={props.onEdit}>
+    <StepPanel n={2} question={pulled ? "Which repository?" : "Which repositories and issue tracker?"} answer={form.whereAnswer} open={props.open && !done} done={props.done} locked={done} changed={props.changed} onEdit={props.onEdit}>
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl">
         {reposLocked ? (
           <LockedValue lead="Repositories.">{chosen.length ? chosen.join(", ") : "Picked by Muxxy"}</LockedValue>
         ) : (
           <Stack gap="xs">
+          {pulled ? (
+            <RepoPick one offered={props.offered} value={chosen} onChange={form.setChosen} label="Repository" required description="The repo the pull request is in." />
+          ) : (
           <RepoPick removed={props.marks?.removed} added={props.marks?.added} reasons={props.reasons} offered={props.offered} value={chosen} onChange={form.setChosen} label="Repositories" required={!props.picksRepos && !watching} description={props.picksRepos && !chosen.length ? "Muxxy picks the repos when you save the goal." : watching ? "Optional. Pick repos to limit the goal." : undefined} placeholder={watching ? "Every repo you can push to" : undefined} />
+          )}
           {props.pickAgain && (
             <Stack gap={4} align="flex-start" data-testid="pick-again">
               <Button size="compact-sm" variant="light" loading={props.pickAgain.busy} onClick={props.pickAgain.onPick}>Let Muxxy pick again</Button>
@@ -62,7 +69,7 @@ export function WhereStep(props: {
           </Stack>
         )}
         {!reposLocked && <FailingBases repos={chosen} />}
-        {trackerLocked ? (
+        {pulled ? null : trackerLocked ? (
           <LockedValue lead="Issue tracker.">{[trackerTitle, settings].filter(Boolean).join(", ")}</LockedValue>
         ) : (
           <Stack gap="xs">

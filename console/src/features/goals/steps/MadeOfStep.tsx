@@ -5,11 +5,12 @@ import { stopAfterTip } from "../../help/tips";
 import { Anchor, Button, Checkbox, Group, SegmentedControl, Stack, Text, Textarea } from "@mantine/core";
 import { IconArrowRight, IconListCheck } from "@tabler/icons-react";
 import type { ReactNode } from "react";
-import { type IssueSource, type Stage, type Tracker, STAGE_LABEL } from "../../../api";
+import { type IssueSource, type Stage, type Tracker, stageLabel } from "../../../api";
 import { GoalTrackerFields } from "../../trackers/GoalTrackerFields";
 import { speaking } from "../../speech/SpeakButton";
 import { LabelField } from "../LabelField";
 import { SpecField } from "../SpecField";
+import { PullRequestPick } from "../PullRequestPick";
 import { specName } from "../SpecDraft";
 import { LabelIssues } from "./LabelIssues";
 import { StepPanel } from "./StepPanel";
@@ -23,7 +24,7 @@ const MAX_TEXT = 4000;
 // The fields step 3 shows for a start: the ones a person can lock. The fields it shows depend on the source.
 export function madeOfFields(form: GoalForm, asksEpic: boolean): string[] {
   const { source, watching } = form;
-  const own = watching ? ["label"] : source === "issues" ? ["label", "issues"] : source === "spec" ? ["spec"] : ["description"];
+  const own = watching ? ["label"] : source === "issues" ? ["label", "issues"] : source === "spec" ? ["spec"] : source === "pull_request" ? ["pull", "description"] : ["description"];
   return [
     ...own,
     ...(asksEpic ? ["createEpic"] : []),
@@ -74,7 +75,7 @@ export function MadeOfStep(props: {
   const all = !asksChange && madeOfFields(form, props.asksEpic).every((f) => locked.has(f));
   // The tracker's switches, which a locked tracker shows as they were saved.
   const switches = asked.filter((s) => !s.required && s.name !== "parent");
-  const question = watching ? "Which label?" : source === "issues" ? "Which issues?" : source === "spec" ? "Which document?" : "What should it do?";
+  const question = watching ? "Which label?" : source === "issues" ? "Which issues?" : source === "spec" ? "Which document?" : source === "pull_request" ? "Which pull request?" : "What should it do?";
   return (
     <StepPanel n={3} question={question} answer={form.madeAnswer} open={props.open && !all} done={props.done} locked={all} changed={props.changed} hint={asksChange ? "Open it to add issues or describe a change." : undefined} onEdit={props.onEdit}>
       {locked.has("title") && <LockedValue lead="Title.">{title}</LockedValue>}
@@ -160,6 +161,16 @@ export function MadeOfStep(props: {
           />
         ))}
       {source === "describe" && (locked.has("description") ? <LockedValue lead="Description.">{statement}</LockedValue> : props.describing)}
+      {source === "pull_request" && (
+        <Stack gap="md" data-testid="pull-request">
+          {locked.has("pull") ? (
+            <LockedValue lead="Pull request.">{form.pull ? `#${form.pull.number} ${form.pull.title}`.trim() : "None"}</LockedValue>
+          ) : (
+            <PullRequestPick repo={form.chosen[0]} value={form.pull} onChange={form.setPull} />
+          )}
+          {locked.has("description") ? <LockedValue lead="What to check or fix.">{statement}</LockedValue> : props.describing}
+        </Stack>
+      )}
       {asksChange && (
         <Textarea
           label="What should change"
@@ -184,13 +195,13 @@ export function MadeOfStep(props: {
           While the list of goal types cannot be read, it says why and offers every stage. */}
       {stopsAfter &&
         (locked.has("stopAfter") ? (
-          <LockedValue lead="Stop after.">{STAGE_LABEL[stopsAfter]}</LockedValue>
+          <LockedValue lead="Stop after.">{stageLabel(stopsAfter, form.stageLabels)}</LockedValue>
         ) : (
           <Stack gap={4}>
-            <LabelTip label="Stop after" info={stopAfterTip(form.stopChoices)} />
+            <LabelTip label="Stop after" info={stopAfterTip(form.stopChoices, source)} />
             {form.typesFailed && <ReadFailed what="where the goal may stop" error={form.typesFailed.error} more={form.typesFailed.more} />}
             <SegmentedControl
-              data={form.stopChoices.map((stage) => ({ value: stage, label: STAGE_LABEL[stage] }))}
+              data={form.stopChoices.map((stage) => ({ value: stage, label: stageLabel(stage, form.stageLabels) }))}
               value={stopsAfter}
               onChange={(value) => {
                 const next = value as Stage;

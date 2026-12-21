@@ -97,7 +97,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
@@ -280,6 +280,11 @@ RETRIED = (
 # tier's model goes on from its work (RunTask._step_up). Behind the patch of the same name.
 STEP_UP = "step_up"
 STEP_UP_PATCH = "run-step-up"
+# A task on a pull request Muxxy did not open (task_kinds.PULL_REQUEST): every start goes to the review loop on that
+# pull request, with no coding run (RunTask._resume). Asked for only by such a task, so no other history meets it.
+ADOPT_PATCH = "adopted-pull-request"
+# The outcome of such a task whose pull request was closed without merging: it ends canceled, with no run.
+CLOSED_UNMERGED = "closed_unmerged"
 
 
 @dataclass
@@ -379,6 +384,9 @@ class RunTask:
         # workflow that started before every task stored its kind.
         self._task_kind: str | None = None
         self._only_path = ""
+        # Whether the task works on a pull request Muxxy did not open (task_kinds.PULL_REQUEST), behind ADOPT_PATCH:
+        # set once, where the run loop asks.
+        self._adopts = False
         # The repos the task's runs read besides their own (TaskSpec.reads).
         self._reads: list[str] = []
         # An operator's words on a review held for them, as they came: "dismiss:<round>:<n>:<why>", "proceed:<round>".
@@ -652,6 +660,10 @@ class RunTask:
             await self._task_status("review_unresolved", result.outcome_reason, pr_url, kind=kind, facts=facts)
         elif result.outcome in ("merged", "planned", ALREADY_DONE, NEEDS_PERSON):
             await self._task_status("closed", result.outcome_reason, pr_url, kind=kind, facts=facts)
+        elif result.outcome == CLOSED_UNMERGED:
+            # A person closed the pull request Muxxy was asked to work on: the task's own state, at INFO.
+            workflow.logger.info("%s ended canceled: %s", self._where(), result.outcome_reason)
+            await self._task_status("canceled", result.outcome_reason, pr_url, kind=kind, facts=facts)
         elif result.outcome == "merge_checks_failed":
             workflow.logger.info("%s failed: %s", self._where(), result.outcome_reason)
             await self._task_status("failed", capped(result.outcome_reason), pr_url, kind=kind, facts=facts)
@@ -947,7 +959,11 @@ class RunTask:
         limit = Decimal(request.spend_limit_usd)
         spent = Decimal(0)
         attempts: list[Attempt] = []
-        if request.resume and self._task_id:
+        # A pull request Muxxy did not open is the task's work from its first start, so every start picks it up there.
+        self._adopts = (
+            bool(self._task_id) and request.task_kind == task_kinds.PULL_REQUEST and workflow.patched(ADOPT_PATCH)
+        )
+        if (request.resume or self._adopts) and self._task_id:
             # An operator sent the task back: pick up at its open pull request, or close it if that merged.
             # Otherwise a new first run follows, its runs numbered after the earlier ones.
             resumed, attempts = await self._resume(request, prepared, limit)
@@ -1516,6 +1532,8 @@ class RunTask:
                 asked=asked,
                 checks=list(checks),
                 review_round=review_round,
+                # A pull request Muxxy did not open has its author's branch, not mh/<task>: a fix is pushed there.
+                branch=fixer.published.branch if self._adopts and fixer is not None else "",
             ),
             fixer,
         )
@@ -1786,7 +1804,15 @@ class RunTask:
             merged = f"its pull request {state.published.pr_url} had merged"
             self._because("merged_before")
             return result("merged", merged, state.published, Decimal(0)), attempts
-        if request.resume == "restart":
+        if self._adopts:
+            # Not Muxxy's pull request: never closed to start over, so a restart reads as a review, and no first run
+            # is made. One closed without merging ends the task canceled, with no run.
+            if state.pr_state != "open" or state.published is None:
+                pr_url = state.published.pr_url if state.published is not None else ""
+                self._because("pull_closed_before")
+                closed = f"its pull request {pr_url} was closed without merging"
+                return result(CLOSED_UNMERGED, closed, state.published, Decimal(0)), attempts
+        elif request.resume == "restart":
             # An operator started the task over: its pull request is closed and its branch deleted, and a new
             # first run starts from the current base. A new resume value, so no earlier history reaches here.
             if state.pr_state == "open" and state.published is not None:
@@ -1802,27 +1828,40 @@ class RunTask:
                     retry_policy=CODE_HOST_RETRY,
                 )
             return None, attempts
-        if state.pr_state != "open" or state.published is None or state.author is None:
+        if not self._adopts and (state.pr_state != "open" or state.published is None or state.author is None):
             # Sent back after a failure that was not the work's: the new first run goes on from the last try's
             # work. A new resume value, asked for only here, so no earlier history reaches the patch.
             if request.resume == failures.GOES_ON and workflow.patched("retry-keeps-work"):
                 self._go_on = await self._kept_work(request, prepared, state)
             return None, attempts
-        loop = _Loop(request, prepared, state.author, state.published, limit, Decimal(0), attempts, None)
-        fixes_by, fixes, routed = await self._fix_author(loop, request, prepared, state)
+        published = cast(PublishResult, state.published)
         # Whether the last review passed at the pull request's head, so that verdict stands and only its checks run
         # again (`passed` below): the status says so (back_to_checks), and back_to_review is for a resume that reviews.
         # Data only: the same status write runs with other words, so a recorded history replays as it ran.
-        keeps = request.resume != "merge" and bool(state.clean_head) and state.clean_head == loop.head
-        await self._task_status(
-            "running",
-            "its pull request is open again, back to its checks"
-            + ("; its last review passed at this commit and stands" if keeps else " and review")
-            + fixes_by,
-            loop.published.pr_url,
-            kind="back_to_checks" if keeps else "back_to_review",
-            facts=fixes,
-        )
+        keeps = request.resume != "merge" and bool(state.clean_head) and state.clean_head == published.commit
+        if self._adopts:
+            # No run of Muxxy's wrote it, so the route's first pair makes its fix runs, and never reviews it.
+            fixer, thinking, routed = await self._adopted_fixer(request, prepared)
+            loop = _Loop(request, prepared, fixer, published, limit, Decimal(0), attempts, thinking)
+            await self._task_status(
+                "running",
+                "its pull request is open, and Muxxy waits for its checks",
+                published.pr_url,
+                kind="waiting_for_checks",
+            )
+        else:
+            author = cast(Candidate, state.author)
+            loop = _Loop(request, prepared, author, published, limit, Decimal(0), attempts, None)
+            fixes_by, fixes, routed = await self._fix_author(loop, request, prepared, state)
+            await self._task_status(
+                "running",
+                "its pull request is open again, back to its checks"
+                + ("; its last review passed at this commit and stands" if keeps else " and review")
+                + fixes_by,
+                loop.published.pr_url,
+                kind="back_to_checks" if keeps else "back_to_review",
+                facts=fixes,
+            )
         if request.resume == "merge":
             asked = f"an operator asked for the merge at {loop.head[:12]}"
             merged = await self._merge(loop, asked, asked_for=True)
@@ -1862,6 +1901,20 @@ class RunTask:
         if outcome == "merged" and loop.merge_sha:
             outcome, reason = await self._after_merge(loop, reason)
         return result(outcome, reason, loop.published, loop.spent), attempts
+
+    async def _adopted_fixer(
+        self, request: RunTaskInput, prepared: PreparedRun
+    ) -> tuple[Candidate, str | None, RouteResult | None]:
+        """The pair that makes the fix runs on a pull request Muxxy did not open, its thinking level and the route
+        that gave it: the task's pin, else the first candidate the router gives at the task's floor (_route, which
+        records the route). Routed on every start, so a retry with a stronger model gets a stronger fixer. A route
+        with no candidate fails the task, as a run loop's does."""
+        if prepared.pinned:
+            return prepared.pinned, None, None
+        routed = await self._route(prepared.prompt, request.floor, request.ceiling)
+        if not routed.candidates:
+            raise _failed(f"the router gave tier {routed.tier} no model to fix the pull request with", [])
+        return routed.candidates[0], routed.thinking, routed
 
     async def _kept_work(self, request: RunTaskInput, prepared: PreparedRun, state: ResumeState) -> _GoOn | None:
         """The run a retried task goes on from, and the pair that made it: its last coding run, once that run's
@@ -2892,7 +2945,7 @@ class RunTask:
                 branch=loop.published.branch,
                 base=loop.published.base,
                 head_sha=loop.head,
-                kind=version_kind(loop.request.task_type) if loop.merge_fix is False else "fix",
+                kind=version_kind(loop.request.task_type, self._adopts) if loop.merge_fix is False else "fix",
                 asked_for=asked_for,
                 by_operator=by_operator,
                 goal_id=loop.request.goal_id,
@@ -3884,11 +3937,12 @@ class _Loop:
         )
 
 
-def version_kind(task_type: str) -> str:
+def version_kind(task_type: str, adopted: bool = False) -> str:
     """What kind of change a task's merge is, for a version worked out from history: a feature task is a
     feature, a docs or test task ships nothing, and any other task of the Task API is a fix. A task with no
-    type (one started by hand, outside the Task API) says nothing, and the commit's subject decides."""
-    if not task_type:
+    type (one started by hand, outside the Task API) says nothing, and the commit's subject decides. So does a pull
+    request Muxxy did not open (adopted): its author's title says what kind of change it is."""
+    if not task_type or adopted:
         return ""
     if task_type == "feature":
         return "feature"

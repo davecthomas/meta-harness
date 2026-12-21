@@ -327,7 +327,7 @@ test("when the list of goal types cannot be read, step 1 says why and still offe
 
   const failed = await screen.findByTestId("read-failed");
   expect(failed.textContent).toContain("Could not read the kinds of goal");
-  expect(screen.getAllByTestId(/^source-/).map((card) => card.getAttribute("data-testid"))).toEqual(["source-issues", "source-spec", "source-describe", "source-watch"]);
+  expect(screen.getAllByTestId(/^source-/).map((card) => card.getAttribute("data-testid"))).toEqual(["source-issues", "source-spec", "source-describe", "source-watch", "source-pull_request"]);
   expect(screen.getByTestId("source-spec").textContent).toBe("A document");
 
   await pick("describe");

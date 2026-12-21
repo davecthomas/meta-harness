@@ -16,7 +16,7 @@ principles.
 
 import logging
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -705,6 +705,12 @@ KINDS: dict[str, Kind] = {
         "{Pr} closed outside Muxxy without merging.",
         "Muxxy stopped the task's run and canceled the task.",
         "Retry the task to take the work up again.",
+    ),
+    # A pull request Muxxy did not open was closed before the task's run reached it (run_service/workflows.py _resume).
+    "pull_closed_before": Kind(
+        "{Pr} was closed without merging.",
+        "Muxxy canceled the task and ran nothing on it.",
+        "Reopen the pull request, then retry the task.",
     ),
     "run_error": Kind(
         "The task's run stopped on an error Muxxy did not expect.", "The Task Manager reads it and takes the next step."
@@ -2422,11 +2428,28 @@ GOAL_TYPE_CARDS = {
         "Muxxy takes in each open issue with a label, now and later, and plans and fixes it. The goal stays open after "
         "its issues close. You set a budget for each month.",
     ),
+    "pull_request": (
+        "A pull request",
+        "Muxxy reviews an open pull request and fixes what its checks and review find. You pick whether Muxxy merges "
+        "it.",
+    ),
     "self_healing": (
         "Self-healing system",
         "Muxxy fixes the problems System health finds in Muxxy itself, and tests that each fix worked.",
     ),
 }
+
+# Each stage's name where a goal's stages show: Stop after in New goal, and the stage line on its page
+# (goal_types.served, goal_types.give). A type may name a stage its own way, where the usual name would mislead: a pull
+# request goal's build is its review and its fixes.
+STAGE_LABELS = {"review": "Review", "improve": "Improve", "plan": "Plan", "build": "Build", "merge": "Merge"}
+TYPE_STAGE_LABELS = {"pull_request": {"build": "Review and fix"}}
+
+
+def stage_labels(type_name: str, stages: Iterable[str]) -> dict[str, str]:
+    """Each of a goal type's stages by the name its pages show it."""
+    own = TYPE_STAGE_LABELS.get(type_name, {})
+    return {stage: own.get(stage) or STAGE_LABELS.get(stage, stage) for stage in stages}
 
 
 # How a goal that stopped after a stage ended, as its page and every list show it (goal_types.ending).

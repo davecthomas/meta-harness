@@ -85,12 +85,20 @@ def test_each_of_todays_goals_gets_the_type_it_works_as_from_its_fields(fields, 
 
 
 def test_the_spec_type_reviews_first_and_only_the_watching_ones_never_stop_after_the_plan():
-    assert [kind.name for kind in goal_types.TYPES] == ["issues", "spec", "describe", "watch", "self_healing"]
+    assert [kind.name for kind in goal_types.TYPES] == [
+        "issues",
+        "spec",
+        "describe",
+        "watch",
+        "pull_request",
+        "self_healing",
+    ]
     assert {kind.name: kind.stages for kind in goal_types.TYPES} == {
         "issues": ("plan", "build"),
         "spec": ("review", "improve", "plan", "build"),
         "describe": ("plan", "build"),
         "watch": ("plan", "build"),
+        "pull_request": ("build", "merge"),
         "self_healing": ("plan", "build"),
     }
     assert {kind.name: kind.may_stop_after for kind in goal_types.TYPES} == {
@@ -98,10 +106,16 @@ def test_the_spec_type_reviews_first_and_only_the_watching_ones_never_stop_after
         "spec": ("review", "improve", "plan", "build"),
         "describe": ("plan", "build"),
         "watch": ("build",),
+        "pull_request": ("build", "merge"),
         "self_healing": ("build",),
     }
-    assert {kind.last for kind in goal_types.TYPES} == {"build"}
+    assert {kind.name: kind.last for kind in goal_types.TYPES} == {
+        **{kind.name: "build" for kind in goal_types.TYPES},
+        "pull_request": "merge",
+    }
     assert [kind.name for kind in goal_types.TYPES if kind.sysadmin] == ["self_healing"]
+    # Only a type with a merge stage merges by its stop; every other type merges as its autonomy says.
+    assert [kind.name for kind in goal_types.TYPES if goal_types.merges_by_stop(kind)] == ["pull_request"]
 
 
 def test_each_goal_type_has_one_card_for_new_goals_step_1_and_the_list_serves_it():
@@ -143,7 +157,9 @@ def test_a_request_asks_for_its_stop_and_an_older_pages_plan_only_asks_for_plan(
 
 
 def test_the_stop_a_request_may_name_is_one_of_the_stages():
-    assert typing.get_args(goal_types.Stop) == goal_types.SPEC.stages
+    assert typing.get_args(goal_types.Stop) == goal_types.STAGE_ORDER
+    for kind in goal_types.TYPES:
+        assert list(kind.stages) == [stage for stage in goal_types.STAGE_ORDER if stage in kind.stages], kind.name
 
 
 @pytest.mark.parametrize(
@@ -255,15 +271,18 @@ def test_the_planner_serves_every_goal_type_in_the_order_new_goal_offers_them(wo
 
     assert served.status_code == 200, served.text
     types = served.json()["types"]
-    assert [t["name"] for t in types] == ["issues", "spec", "describe", "watch", "self_healing"]
+    assert [t["name"] for t in types] == ["issues", "spec", "describe", "watch", "pull_request", "self_healing"]
     assert types[1] == {
         "name": "spec",
         "label": "A document",
         "says": said.GOAL_TYPE_CARDS["spec"][1],
         "stages": ["review", "improve", "plan", "build"],
         "may_stop_after": ["review", "improve", "plan", "build"],
+        "labels": {"review": "Review", "improve": "Improve", "plan": "Plan", "build": "Build"},
         "sysadmin": False,
     }
+    # A pull request goal's build is its review and its fixes, and its merge is a stop of its own.
+    assert types[4]["labels"] == {"build": "Review and fix", "merge": "Merge"}
     assert [t["name"] for t in types if t["sysadmin"]] == ["self_healing"]
     assert client.get("/v1/goals/types").status_code in (401, 403)
 

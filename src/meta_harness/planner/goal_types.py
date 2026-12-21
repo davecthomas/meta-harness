@@ -56,8 +56,12 @@ from meta_harness.health import settings as health_settings
 from meta_harness.planner import store
 from meta_harness.run_service.paths import REPO_ROOT
 
-# The stages, in the order a goal's work goes through them.
-REVIEW, IMPROVE, PLAN, BUILD = "review", "improve", "plan", "build"
+# The stages, in the order a goal's work goes through them. merge: Muxxy merges each pull request that passes its checks
+# and review. A type with a merge stage decides merging by its stop (merges_by_stop): a goal that stops after build
+# leaves its pull requests for a person to merge, whatever its autonomy. A type without one merges as its autonomy says.
+REVIEW, IMPROVE, PLAN, BUILD, MERGE = "review", "improve", "plan", "build", "merge"
+# Every stage, in that order: each type's stages are some of them, in this order.
+STAGE_ORDER = (REVIEW, IMPROVE, PLAN, BUILD, MERGE)
 # How a goal that stopped after a stage ended, while it waits there. reviewed: its document's review found nothing
 # that blocks. improved: its document was fixed in a pull request as its review asked, and nothing blocks now.
 # accepted: its owner accepted the document as it is, with findings that block still open. unreviewed: its owner
@@ -71,7 +75,7 @@ REVIEWING = "reviewing"
 # The stages the stage column says, since no status tells them: plan and build follow the status and the plan.
 KEPT_STAGES = (REVIEW, IMPROVE)
 # A stop as a request names it (stops_after): one of the stages, which the goal's type must offer (for_new).
-Stop = Literal["review", "improve", "plan", "build"]
+Stop = Literal["review", "improve", "plan", "build", "merge"]
 # Where `advance` takes a goal that ends at the stage it stops after, in place of a next stage: it pauses there,
 # keeping how the stage ended.
 STOP = "stop"
@@ -113,9 +117,12 @@ SPEC = GoalType("spec", (REVIEW, IMPROVE, PLAN, BUILD), (REVIEW, IMPROVE, PLAN, 
 DESCRIBE = GoalType("describe", (PLAN, BUILD), (PLAN, BUILD))
 # Each open issue with a label, now and later (watch.py). It never stops after its plan.
 WATCH = GoalType("watch", (PLAN, BUILD), (BUILD,))
+# A pull request Muxxy did not open, which its one task reviews and fixes (sweep.py, tasks/kinds.py PULL_REQUEST). It
+# starts with an empty plan its creator approved, as a watch does, so no planning run spends on it.
+PULL_REQUEST = GoalType("pull_request", (BUILD, MERGE), (BUILD, MERGE))
 # The issues System health files, watched by the Self-healing system goal (self_healing.py).
 SELF_HEALING = GoalType("self_healing", (PLAN, BUILD), (BUILD,), sysadmin=True)
-TYPES = (ISSUES, SPEC, DESCRIBE, WATCH, SELF_HEALING)
+TYPES = (ISSUES, SPEC, DESCRIBE, WATCH, PULL_REQUEST, SELF_HEALING)
 _BY_NAME = {kind.name: kind for kind in TYPES}
 # The types whose issues come in as they come, by a watch of a label, through an intake (intake.py).
 WATCHING = (WATCH, SELF_HEALING)
@@ -180,10 +187,12 @@ def is_self_healing(goal: Mapping[str, Any]) -> bool:
 
 
 def worked_out(goal: Mapping[str, Any], has_spec: bool) -> GoalType:
-    """The type a new goal's fields make it (for_new): a watch of System health's label on a sysadmin goal is the
-    Self-healing system, and any other watch watches a label. A goal with a specification is planned from it, one
+    """The type a new goal's fields make it (for_new): a goal that names a pull request reviews and fixes it. A watch
+    of System health's label on a sysadmin goal is the Self-healing system, and any other watch watches a label. A goal with a specification is planned from it, one
     with a planned modality from its description, and the rest work on issues that exist. has_spec: whether the goal
     is being saved with a specification."""
+    if goal.get("pull_request"):
+        return PULL_REQUEST
     if goal.get("watch"):
         return SELF_HEALING if is_self_healing(goal) else WATCH
     if has_spec:
@@ -263,6 +272,24 @@ def takes_in(goal: Mapping[str, Any]) -> bool:
     its type one of those before a specification could (worked_out), so the row says it. Whether the watch is on now
     is the goal's state, which goal_moves.watching says."""
     return type_from(goal, kept_in(goal)) in WATCHING
+
+
+def merges_by_stop(kind: GoalType) -> bool:
+    """Whether a goal of this type merges by its stop, not its autonomy: its type has a merge stage (MERGE)."""
+    return MERGE in kind.stages
+
+
+def merging(kind: GoalType, stop: str) -> bool:
+    """Whether a goal of a type that merges by its stop merges its clean pull requests: it stops after merge. The goal's
+    auto_merge holds the answer, so every reader of auto_merge (the run service's merge, the Task Manager, what needs a
+    person) follows the stop (store.update)."""
+    return stop == MERGE
+
+
+def adopts(goal: Mapping[str, Any]) -> bool:
+    """Whether the goal reviews and fixes a pull request Muxxy did not open (PULL_REQUEST): it holds no issue, takes
+    nothing in by a label and runs no planning, and its one task is made from the goal itself (sweep.py)."""
+    return type_from(goal, kept_in(goal)) is PULL_REQUEST
 
 
 def plans_from_text(modality: str | None, has_spec: bool) -> bool:
@@ -388,6 +415,7 @@ def give(goals: list[dict[str, Any]]) -> None:
     for goal in goals:
         kept = kept_in(goal)
         goal["stages"] = runs(goal, kept)
+        goal["stage_labels"] = said.stage_labels(type_from(goal, kept).name, goal["stages"])
         goal["stop"] = stop_from(goal, kept)
         goal.update(stage_and_ending(goal))
         for column in store.TYPE_COLUMNS:
@@ -557,6 +585,7 @@ def served(kind: GoalType) -> dict[str, Any]:
         "says": says,
         "stages": list(kind.stages),
         "may_stop_after": list(kind.may_stop_after),
+        "labels": said.stage_labels(kind.name, kind.stages),
         "sysadmin": kind.sysadmin,
     }
 

@@ -1025,17 +1025,19 @@ def save(
         return _plan(cur.fetchone())
 
 
-# The source of a watching goal's first plan (save_watching).
+# The source of a watching goal's first plan, and of a pull request goal's one plan (save_approved_empty).
 WATCHING = "watch"
+PULL_REQUEST = "pull_request"
 
 
-def save_watching(conn: psycopg.Connection, goal_id: str, who: str) -> dict:
-    """Saves a watching goal's first plan, empty and approved by `who`, the person who started the goal. Its
-    issues come as the label watch adds them, so no planning run spends on a goal with none yet. `problems`
-    refuses an empty plan from any planning run but the one that found a goal's later work built
+def save_approved_empty(conn: psycopg.Connection, goal_id: str, source: str, who: str) -> dict:
+    """Saves a goal's first plan, empty and approved by `who`, the person who started the goal: a watching goal's,
+    whose issues come as the label watch adds them, so no planning run spends on a goal with none yet, and a pull
+    request goal's, whose one task is made from the goal itself (goal_types.PULL_REQUEST). source names which.
+    `problems` refuses an empty plan from any planning run but the one that found a goal's later work built
     (later_work.py)."""
     with conn.transaction():
-        plan = save(conn, goal_id, [], [], WATCHING, who)
+        plan = save(conn, goal_id, [], [], source, who)
         set_approved(conn, goal_id)
     return plan
 

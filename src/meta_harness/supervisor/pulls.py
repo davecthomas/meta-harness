@@ -6,6 +6,7 @@ from typing import Any
 
 from meta_harness import code_hosts, errors
 from meta_harness.supervisor import failures
+from meta_harness.tasks import kinds
 
 # Why a task ends when its pull request merged, and when it was closed without merging. A task with the second
 # reason is not taken up again (planner/sweep.py), and its issue is not counted as having one open.
@@ -102,6 +103,13 @@ def mergeable(pull: dict[str, Any], checks: str) -> str:
     if state == "blocked":
         return "checks_pending" if checks == "none" else "blocked"
     return "unknown"
+
+
+def closes(task: dict[str, Any]) -> bool:
+    """Whether Muxxy may close the task's pull request and delete its branch, as a start over, a former Muxxy dev's
+    goal and a repo taken off a goal do: only one Muxxy opened. A pull request Muxxy was asked to review and fix
+    (tasks/kinds.py adopted) is its author's: its task is canceled and the pull request is left as it is."""
+    return not kinds.adopted(task)
 
 
 def end_of(state: str) -> tuple[str, str]:

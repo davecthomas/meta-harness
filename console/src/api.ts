@@ -49,6 +49,8 @@ export interface Goal {
   said?: string[];
   // The specification the goal was planned from, by name and length, when it has one.
   spec?: { name: string; chars: number } | null;
+  // A pull request goal's pull request, by its address (planner/pull_request_goal.py); null for any other goal.
+  pull_request?: string | null;
   // The goal's short name. Null until the operator or the planner's model gives it one: goalTitle covers that.
   title: string | null;
   // The goal's description: what it is, which the planner reads.
@@ -84,6 +86,8 @@ export interface Goal {
   ending_said?: string;
   // Its type's stages in order, the stage it is in, and the one it stops after (planner/goal_types.py give).
   stages?: Stage[];
+  // Each stage's name as the goal's type says it (said.TYPE_STAGE_LABELS): read through stageLabel.
+  stage_labels?: Partial<Record<string, string>>;
   // stage: as the planner works it out (goal_types.stage_and_ending).
   stage?: Stage;
   stop?: Stage;
@@ -189,10 +193,16 @@ export interface HealthProblem {
 // follow_up: What's left's buttons. delete: a canceled goal's delete on the Goals page.
 export type GoalMove = "build" | "improve_document" | "plan_document" | "plan_build_document" | "start" | "resume" | "raise_budget" | "reopen" | "sweep" | "pause" | "cancel" | "change" | "follow_up" | "delete" | "stop" | "cancel_tasks";
 
-// A goal's stages, in the order a goal from a document goes through them (planner/goal_types.py), and their names.
-export type Stage = "review" | "improve" | "plan" | "build";
-export const STAGES: Stage[] = ["review", "improve", "plan", "build"];
-export const STAGE_LABEL: Record<Stage, string> = { review: "Review", improve: "Improve", plan: "Plan", build: "Build" };
+// A goal's stages, in the order a goal's work goes through them (planner/goal_types.py), and their names. merge: Muxxy
+// merges each pull request that passes, for a type with that stage; a goal of that type that stops after build leaves
+// its pull requests for a person to merge.
+export type Stage = "review" | "improve" | "plan" | "build" | "merge";
+export const STAGES: Stage[] = ["review", "improve", "plan", "build", "merge"];
+export const STAGE_LABEL: Record<Stage, string> = { review: "Review", improve: "Improve", plan: "Plan", build: "Build", merge: "Merge" };
+// A stage's name as a goal's type says it, where the type names it its own way (said.TYPE_STAGE_LABELS): a pull
+// request goal's build is its review and its fixes. labels: the type's (GET /v1/goals/types) or the goal's
+// (stage_labels), else the usual name.
+export const stageLabel = (stage: Stage, labels?: Partial<Record<string, string>> | null): string => labels?.[stage] ?? STAGE_LABEL[stage] ?? stage;
 // How a goal that stopped after a stage ended (planner/goal_types.py ending).
 export type Ending = "reviewed" | "accepted" | "unreviewed" | "improved" | "planned";
 
@@ -311,6 +321,8 @@ export interface Task {
   external_ref: string;
   repo: string;
   task_type: string;
+  // What it is for beside its type (tasks/kinds.py): "" for an ordinary task, pull_request for a pull request goal's.
+  kind?: string;
   title: string;
   // Its short name, from the planner; null until it has one.
   name?: string | null;

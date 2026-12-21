@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import access_levels, db, errors, owners, work
 from meta_harness.config import store as config_store
-from meta_harness.planner import goal_moves, goal_types, plans, store
+from meta_harness.planner import goal_moves, goal_types, store
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -203,29 +203,6 @@ def refuse_change(conn: psycopg.Connection, goal_id: str, fields: dict[str, Any]
     if goal["status"] in store.OPEN_GOAL_STATUSES and _label(goal) == _label(after):
         return
     refuse_taken(conn, after, who)
-
-
-def start(conn: psycopg.Connection, goal: dict[str, Any], who: str) -> tuple[dict[str, Any], int, dict[str, Any]]:
-    """Gives a new watching goal its empty approved plan, in the caller's transaction, and makes it active
-    when it was started. Returns the goal, the plan's version and the fields that changed with their old
-    values, for `announce_start` once the transaction commits."""
-    plan = plans.save_watching(conn, goal["id"], who)
-    if goal["status"] != "planning":
-        # Saved without starting: resuming it makes it active, since its plan is approved (store.started).
-        return store.get(conn, goal["id"]), plan["version"], {}
-    moved, changed = store.update(conn, goal["id"], status="active")
-    return moved, plan["version"], changed
-
-
-def announce_start(events: Any, goal: dict[str, Any], version: int, changed: dict[str, Any], who: str) -> None:
-    """Records what `start` did: the plan's approval, and the goal's move to active."""
-    events.emit(
-        "plan_approved",
-        {"goal_id": goal["id"], "version": version, "issues": []},
-        actor=who,
-        tags={"goal_id": goal["id"]},
-    )
-    goal_moves.record_change(events, goal, changed, who)
 
 
 def last_taken(read: Callable[..., dict[str, Any]], goal_id: str) -> dict[str, Any] | None:

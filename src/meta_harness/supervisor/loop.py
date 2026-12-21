@@ -1102,7 +1102,10 @@ def last_tier(events: Events, task_id: str) -> str:
 def _start_over_left(task: dict, events: Events | None = None) -> bool:
     """Whether the supervisor may still start the task over: the task policy's tries, less those in the ledger,
     and room under the task's spend limit for a run that costs what its last one did. A start over keeps what
-    the task spent, so one with no room would only be held for budget at its first run."""
+    the task spent, so one with no room would only be held for budget at its first run. Never for a pull request
+    Muxxy did not open, which a start over would close (tasks/kinds.py adopted)."""
+    if kinds.adopted(task):
+        return False
     if ledger.tries(task["id"], "start_over") >= remedy_tries(routing.task_policy(), "start_over"):
         return False
     if ledger.gave_way(task["id"], "start_over"):

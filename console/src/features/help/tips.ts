@@ -52,7 +52,14 @@ const STOP_TIPS: Record<Stage, string> = {
   improve: "Improve fixes the document in a pull request.",
   plan: "Plan makes the issues and builds nothing.",
   build: "Build makes the issues and builds them.",
+  merge: "Merge also has Muxxy merge each pull request once its checks and review pass, whatever the goal's autonomy.",
+};
+// A stage a goal type names its own way (said.TYPE_STAGE_LABELS) says what it does its own way too.
+const TYPE_STOP_TIPS: Partial<Record<string, Partial<Record<Stage, string>>>> = {
+  pull_request: { build: "Review and fix reviews the pull request and fixes what its checks and review find, then leaves the merge to you." },
 };
 
-// Stop after's tip: what picking a stage does, and what each stage offered does.
-export const stopAfterTip = (stages: readonly Stage[]): string => [TIPS.stopAfter, ...stages.map((stage) => STOP_TIPS[stage])].join(" ");
+// Stop after's tip: what picking a stage does, and what each stage offered does. type: the goal type, for a stage it
+// says its own way.
+export const stopAfterTip = (stages: readonly Stage[], type?: string | null): string =>
+  [TIPS.stopAfter, ...stages.map((stage) => TYPE_STOP_TIPS[type ?? ""]?.[stage] ?? STOP_TIPS[stage])].join(" ");

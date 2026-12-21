@@ -33,6 +33,7 @@ from meta_harness.planner import (
     tracker_progress,
 )
 from meta_harness.run_service import provenance
+from meta_harness.supervisor import pulls
 
 log = logging.getLogger(__name__)
 
@@ -173,7 +174,7 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
         """Close the task's open pull request with the comment that says why. Returns the pull request's URL when
         this call closed it: one already closed, or merged, is left as it is and not counted."""
         url, repo = str(task.get("pr_url") or ""), str(task.get("repo") or "")
-        if not url or code_hosts.is_local(repo):
+        if not url or code_hosts.is_local(repo) or not pulls.closes(task):
             return None
         said = f"Closed because {who} moved the goal {goal.get('title') or goal['id']} off {repo}."
         body = await outbound.prepare(said, outbound.Context(outbound.GITHUB, outbound.COMMENT, outbound.FIXED))

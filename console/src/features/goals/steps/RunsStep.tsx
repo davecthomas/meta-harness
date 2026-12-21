@@ -80,7 +80,7 @@ export function RunsStep(props: {
     <StepPanel n={props.n ?? 4} question="How should it run?" answer={form.runsAnswer} open={props.open && !all} done={props.done} locked={all} changed={props.changed} onEdit={props.onEdit}>
       {props.sets}
       {/* Written by Muxxy from the issues or the spec: shown here, where the goal is looked over before it is saved. */}
-      {source !== "describe" && !watching && props.describing}
+      {source !== "describe" && source !== "pull_request" && !watching && props.describing}
       {props.asksEpic && createEpic && (
         <Text size="sm" data-testid="creates-epic">Approving the plan creates an epic in {(trackerSettings.project ?? "").trim() || trackerTitle}, with the plan's tasks under it.</Text>
       )}
@@ -93,6 +93,9 @@ export function RunsStep(props: {
         <div>
           <Text size="sm" fw={500} mb={4}><LabelTip label="How much Muxxy does without asking" info={TIPS.autonomy} /></Text>
           <AutonomyPicker label="How much Muxxy does without asking" value={autonomy} onChange={form.setAutonomy} />
+          {form.mergesByStop && (
+            <Text size="sm" c="dimmed" mt={4} data-testid="merges-by-stop">Stop after decides whether Muxxy merges this goal's pull requests, whatever this level says.</Text>
+          )}
         </div>
       )}
       {watching &&

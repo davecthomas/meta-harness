@@ -73,6 +73,7 @@ from meta_harness.code_hosts.base import (
     CheckRun,
     ChecksState,
     PullRequest,
+    OpenPull,
     REVIEW_DECISIONS,
     ReviewNeed,
     Release,
@@ -478,6 +479,33 @@ async def committed_files(git_dir: Path, workspace: Path, commit_message: str) -
         brought = set(merged.split("\0"))
         added = [name for name in added if name not in brought]
     return added
+
+
+# The most open pull requests open_pull_requests lists: one page of GitHub's.
+OPEN_PULLS = 100
+
+
+def _open_pull(repo: str, pull: dict[str, Any]) -> OpenPull:
+    """One open pull request as GitHub lists it. Its head is in the repo itself when GitHub names that repo as the
+    head's, in any case: a fork's, or one whose fork was deleted (no head repo), is not."""
+    head = pull.get("head") or {}
+    head_repo = str((head.get("repo") or {}).get("full_name") or "")
+    base = pull.get("base") or {}
+    branch = str(head.get("ref") or "")
+    return OpenPull(
+        number=int(pull["number"]),
+        url=str(pull.get("html_url") or f"https://github.com/{repo}/pull/{pull['number']}"),
+        title=str(pull.get("title") or ""),
+        author=str((pull.get("user") or {}).get("login") or ""),
+        branch=branch,
+        same_repo=bool(head_repo) and head_repo.lower() == repo.lower(),
+        draft=bool(pull.get("draft")),
+        muxxys=branch.startswith("mh/")
+        or any(str(label.get("name") or "") == PR_LABEL for label in pull.get("labels") or []),
+        updated_at=str(pull.get("updated_at") or ""),
+        base=str(base.get("ref") or ""),
+        default_branch=str((base.get("repo") or {}).get("default_branch") or ""),
+    )
 
 
 def pr_number(pr_url: str) -> tuple[str, int]:
@@ -2232,6 +2260,29 @@ class GitHub:
     async def pull_request(self, repo: str, number: int) -> dict:
         """The pull request as the code host returns it: its state, whether it merged, and its head and base."""
         return await self._github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}") or {}
+
+    async def open_pull_requests(self, repo: str) -> list[OpenPull]:
+        """The repo's open pull requests, the most recently changed first, at most OPEN_PULLS: what a person picks a
+        pull request goal's pull request from. A local repo has none, since its pull requests are Muxxy's own files.
+        Read only, with `pull_requests: read`."""
+        if is_local(repo):
+            return []
+        found = await self._github(
+            repo,
+            READ_PULL_REQUEST,
+            "GET",
+            f"/repos/{repo}/pulls",
+            params={"state": "open", "sort": "updated", "direction": "desc", "per_page": OPEN_PULLS},
+        )
+        return [_open_pull(repo, pull) for pull in found or []]
+
+    async def branch_protected(self, repo: str, branch: str) -> bool:
+        """Whether the branch is protected, as GitHub says of it, so no push goes to it unreviewed. A local repo's
+        never is. Read only."""
+        if is_local(repo):
+            return False
+        found = await self._github(repo, READ_CODE, "GET", f"/repos/{repo}/branches/{quote(branch, safe='')}")
+        return bool((found or {}).get("protected"))
 
     async def review_needed(self, repo: str, number: int) -> ReviewNeed:
         """What the pull request still needs from a reviewer before its repo's rules let it merge (ReviewNeed), from
