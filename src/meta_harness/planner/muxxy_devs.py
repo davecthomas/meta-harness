@@ -261,7 +261,7 @@ async def authors(issue: Issue, source: Any | None, found: Devs | None = None) -
         names = {*(before or ()), await asyncio.to_thread(_writer, issue)}
     editors = await _editors(issue, source) if source is not None else ()
     if editors is None:
-        raise Unread(f"who changed {issue.ref} could not be read from its tracker. Try again in a few minutes")
+        raise Unread(f"who changed {issue.ref} could not be read from its tracker. Try again once the tracker answers")
     names |= {email.lower() or UNNAMED for email in editors}
     return tuple(sorted(names - found.sysadmins))
 

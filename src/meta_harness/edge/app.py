@@ -679,7 +679,7 @@ def create_app(
             "identity": who,
             "roles": roles,
             "role": role,
-            "areas": access_levels.levels_of(role, who, trusted=users.trusted(who)),
+            "areas": access_levels.levels_of(role, who, trusted=users.is_trusted(who)),
         }
         if is_admin(who) and verify is not None:
             # A sysadmin may view the console as a regular user, and is told when they are.

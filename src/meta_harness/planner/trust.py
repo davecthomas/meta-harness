@@ -229,7 +229,7 @@ def _insert(
         row = conn.execute(
             "INSERT INTO planner.trust_record (dev, outcome, task_id, change, why, reason, decided_by, yolo) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-            (dev, outcome, task_id, change, why, reason[:2000], by, yolo),
+            (dev, outcome, task_id, change, why, reason, by, yolo),
         ).fetchone()
     assert row is not None
     forget()

@@ -152,7 +152,7 @@ class Directory:
             return "user"
         return "muxxy_dev" if self.users[who]["role"] == "muxxy_dev" else "user"
 
-    def trusted(self, who: str) -> bool:
+    def is_trusted(self, who: str) -> bool:
         """Whether the users' record says this person is a trusted Muxxy dev (planner/trust.py), as last read. The
         edge has no database, so it reads the level with the users. It decides only what the console offers: each
         service asks the record itself."""
