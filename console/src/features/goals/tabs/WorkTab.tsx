@@ -25,7 +25,9 @@ import { refLabel, trackerTitle } from "../../../api";
 import { DataTable, Empty, IssueLink, ScrollFold, SectionTitle, when } from "../../../components/ui";
 import { useInfinite } from "../../../hooks";
 import { useNow } from "../../../clock";
+import type { IssueProgress } from "../../../api";
 import type { GoalTabProps } from "./types";
+import { newestFirst } from "../newestFirst";
 import { changeLink } from "../changeLink";
 import { noTasksSaid, useTakesByLabel } from "../noTasks";
 
@@ -72,10 +74,22 @@ export function WorkTab(props: GoalTabProps) {
   // A goal's issues are all in one response; the table reads ahead through them 50 at a time.
   const issues = useMemo(() => withTasks(goal.issues ?? [], tasks) ?? [], [goal, tasks]);
   const drawn = issues.length + own.length;
+  // Issues and the goal's own tasks together, newest change first; a row with no time keeps its place at the end.
+  // Sorted before the slicing, so the first 50 rows are the 50 newest.
+  const ordered = useMemo(() => {
+    const at = (key: string) => byRef.get(key) ?? own.find((t) => t.ref === key);
+    const rows = [
+      ...issues.map((i) => ({ key: i.ref, issue: i, task: undefined as (typeof own)[number] | undefined })),
+      ...own.map((t) => ({ key: t.ref, issue: undefined, task: t })),
+    ];
+    const times = new Map(rows.map((r) => [r.key, at(r.key)]));
+    const blank = {} as IssueProgress;
+    return rows.sort((a, b) => newestFirst(times.get(a.key) ?? blank, times.get(b.key) ?? blank));
+  }, [issues, own, byRef]);
   const shown = useInfinite(
-    async (offset, limit) => ({ items: issues.slice(offset, offset + limit), total: issues.length }),
+    async (offset, limit) => ({ items: ordered.slice(offset, offset + limit), total: ordered.length }),
     50,
-    `${goal.id}:${issues.length}`,
+    `${goal.id}:${ordered.map((r) => r.key).join(",")}`,
   );
   return (
     <>
@@ -171,21 +185,34 @@ export function WorkTab(props: GoalTabProps) {
         <TaskList
           needed={needed}
           columns={{ issueState: true, waitsOn: true }}
-          rows={[...shown.items.map((i) => {
+          rows={shown.items.map((row) => {
+            if (row.task) {
+              // The goal's own task, which no issue holds: it opens its task, with its stage under the title.
+              const t = row.task;
+              return {
+                key: t.ref,
+                testId: `issue-row-${t.ref}`,
+                task: t.task_id ? tasks[t.task_id] : undefined,
+                title: t.title ?? undefined,
+                shown: t.shown ?? undefined,
+                note: <Text size="xs" c="dimmed" data-testid="row-stage">{t.stage}</Text>,
+              };
+            }
+            const i = row.issue!;
             const read = byRef.get(i.ref);
             // A split issue whose parts run in its place has no card (hasCard): its row opens its parts, with no task
             // or status of its own, as its Graph node does.
-            const own = !read || hasCard(read);
+            const mine = !read || hasCard(read);
             return {
               key: i.ref,
               testId: `issue-row-${i.ref}`,
-              task: own && i.task_id ? tasks[i.task_id] : undefined,
+              task: mine && i.task_id ? tasks[i.task_id] : undefined,
               // The task's title, else the progress read's, else the label queue's, which has it before progress loads.
               title: read?.title || waiting?.find((w) => w.ref === i.ref)?.title,
               issueRef: i.ref,
               issueState: i.state,
-              shown: own ? (read?.shown ?? undefined) : undefined,
-              refusedReason: own ? i.refused_reason : null,
+              shown: mine ? (read?.shown ?? undefined) : undefined,
+              refusedReason: mine ? i.refused_reason : null,
               dependsOn: i.depends_on,
               wasSplit: !!read?.was_split,
               // The served rule for what its box opens: a task's row opens the task, any other opens the panel.
@@ -199,16 +226,7 @@ export function WorkTab(props: GoalTabProps) {
                 </>
               ),
             };
-          }),
-          // The goal's own tasks, which no issue holds: each opens its task, with its stage under the title.
-          ...own.map((t) => ({
-            key: t.ref,
-            testId: `issue-row-${t.ref}`,
-            task: t.task_id ? tasks[t.task_id] : undefined,
-            title: t.title ?? undefined,
-            shown: t.shown ?? undefined,
-            note: <Text size="xs" c="dimmed" data-testid="row-stage">{t.stage}</Text>,
-          }))]}
+          })}
           actions={(row) => {
             const read = byRef.get(row.key);
             if (!read && row.key.startsWith("task:")) return null;

@@ -241,3 +241,28 @@ test("a goal's own task, which no issue holds, is drawn on the Board, the Graph 
   expect(table.getByText("Review the document: exports.md")).toBeTruthy();
   expect(table.getByTestId("row-stage").textContent).toBe("Review");
 });
+
+test("the Table lists issues and the goal's own tasks newest change first, and a row with no time last", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  const issue = (n: number) => ({ ref: `github:o/r#${n}`, task_id: null, state: "open", depends_on: [], refused_reason: null });
+  const read = (n: number, changed_at: string | null) => ({ ...issue(n), repo: "o/r", title: `Issue ${n}`, card: true, changed_at });
+  const props = {
+    // Linked order is 1, 2, 3, so the time alone must reorder them.
+    goal: { id: "g-1", status: "met", ended: false, tracker: "github", issues: [issue(1), issue(2), issue(3)] },
+    tasks: {}, open: true, changes: true, followUp: true, status: "met", spend: {}, taskSteps: {}, waiting: null, states: null,
+    progress: [read(1, "2026-01-01T00:00:00Z"), read(2, null), read(3, "2026-03-01T00:00:00Z")],
+    ownTasks: [{ ref: "task:t-9", task_id: null, title: "Review the plan", stage: "review", changed_at: "2026-02-01T00:00:00Z" }],
+    refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
+  } as unknown as GoalTabProps;
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <WorkTab {...props} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click(await screen.findByText("Table"));
+  await screen.findByTestId("rows-table");
+  const order = screen.getAllByTestId(/^issue-row-/).map((r) => r.getAttribute("data-testid"));
+  expect(order).toEqual(["issue-row-github:o/r#3", "issue-row-task:t-9", "issue-row-github:o/r#1", "issue-row-github:o/r#2"]);
+});
