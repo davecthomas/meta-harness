@@ -2893,7 +2893,8 @@ itself.
   goal, such as a page a dev reads.
 - One call goes by neither (`run_service/merge_as.py`): the merge of a dev's change that a sysadmin approved. It uses
   that sysadmin's connection, so GitHub shows the merge as theirs. When a trusted dev approved the change, or nobody
-  had to, the App merges it. GitHub lets a sysadmin merge past the repo's rules. So Muxxy first asks GitHub, as the
+  had to, the App merges it. GitHub lets a sysadmin merge past the repo's rules, for an emergency merge by hand. The App
+  must hold every one of them, so it is never a bypass actor in the repo's ruleset. So Muxxy first asks GitHub, as the
   App, whether the rules and required checks hold. While they do not, the App asks for the merge, and GitHub refuses
   it as for any change. The App also merges it when the sysadmin has no connection that works, and the task's timeline
   names who approved it (`merged_on_approval`). When GitHub itself fails, Muxxy tries the merge again.
@@ -5393,8 +5394,8 @@ component takes `GoalTabProps`: the goal and what the page has read about it.
   own repo they get Cancel tasks too. Each one's dialog asks for the reason (`StopGoal.tsx`).
   Each control on the page and its tabs draws only when the row lists its move: the header's buttons by their own
   move, every field, pencil, plan control and issue control by `change`, and What's left's buttons by `follow_up`.
-  On a goal the viewer can only read, one line under its summary says who can change it, as the server's 403 says
-  it: a sysadmin for a goal Muxxy runs on itself, and its owner for any other (`GoalReadOnly.tsx`). Change goal says
+  On a goal the viewer can only read, the read-only label under its title says who can change it ([Users](#users)), as
+  the server's 403 says it: a sysadmin for a goal Muxxy runs on itself, and its owner for any other. Change goal says
   the same. A teammate's goal whose spend is its owner's alone (`access_levels.SPEND_HIDDEN`) comes with no spend
   field, so its page has no Spend tab, no Budget row and no spend line, and the Goals page leaves its cost and
   budget blank and out of the totals (`goalCost.ts` `spendHidden`). The server holds each
@@ -5674,7 +5675,7 @@ gets only what its run needs. Local development doesn't have the VM's separate L
   | Invite domains and invite email, privacy and terms (`/v1/admin/pages`) | read | read |
   | Audit's configuration and kill switch changes | read | read |
   | Logs, `/v1/admin/deploys`, Getting started, Users, User statistics and activity, the Inbox's informs | none | none |
-  | Audit's user invited, role changed and access ended | none | none |
+  | Audit's user invited, role changed, access ended and trust record changed | none | none |
   | Costs, Scale and cost, the comparison with other harnesses, `/v1/repos/available` | none | none |
 
   A request names its area by its path, and its method names the level it needs: read for a GET and change for
@@ -5762,21 +5763,24 @@ nobody knows. An issue that is gone from its tracker stays so.
 | Every author Trusted | nobody |
 
 **Trust** (`planner/trust.py`). Each decision on a dev's change that deploys is an entry of `planner.trust_record`: an
-approval of the change as first shown, or a change sent back, withdrawn while it waited, or reverted later. The level is
-the share approved among the newest entries: New until a sysadmin decided the first few, Reviewed below the bar and
-Trusted at it. The four numbers are the `trust` configuration kind. A spot check is drawn once for each task from a
-secret of the deployment's, so a restart draws the same. A sysadmin reads the record at
+approval of the change as first shown, or a change sent back, withdrawn while it waited, or reverted later. A change
+counts once, and for its goal's owner alone, whoever else is an author. A YOLO is an approval when its review passes the
+change as it is, and adds nothing when a fix came first. A change is reverted when a later merge gives every file it
+changed its old lines back (`undoes`), or when a sysadmin marks it. The level is the share approved among the newest
+entries: New until a sysadmin decided the first few, Reviewed below the bar and Trusted at it. The four numbers are the
+`trust` configuration kind. A spot check is drawn once for each task from a secret of the deployment's, so a restart
+draws the same. One sent back starts the dev's record over. A sysadmin reads the record at
 `/v1/admin/users/{email}/trust`, starts it over and marks a merge as reverted (`planner/trust_api.py`). A dev reads
 their own level, and nothing it is worked out from, at `GET /v1/me/trust`.
 
 **Where trust shows.** The Users page has a Trust column with each Muxxy dev's level and score. Pressing it opens the
-dev's record (`features/admin/TrustRecord.tsx`): each entry with its outcome, the reason for its review and who decided, and
-the merges nobody reviewed. Mark as reverted, Remove the mark and Start over are there. User activity charts each score
-over time. A dev's Settings show their level and what it means for their changes (`MyTrust.tsx`,
-`components/TrustLevel.tsx`). No page they can open gives a number, a count or the rule behind the level. Nor
-does their Help: the topic on scores and their numbers shows only to who reads the Users page. Both pages
-change as the record does: a new entry's event, `trust_entry_added`, reaches sysadmins alone, and `trust_level_changed`
-reaches only the dev whose level moved and says no more than that.
+dev's record (`features/admin/TrustRecord.tsx`): each entry with its outcome, the reason for its review and who decided,
+and the merges nobody reviewed. Mark as reverted, Remove the mark and Start over are there, and Audit lists each one
+beside the role changes. User activity charts each score over time. A dev's Settings show their level and what it means
+for their changes (`MyTrust.tsx`, `components/TrustLevel.tsx`). No page they can open gives a number, a count or the
+rule behind the level. Nor does their Help: the topic on scores and their numbers shows only to who reads the Users
+page. Both pages change as the record does: a new entry's event, `trust_entry_added`, reaches sysadmins alone, and
+`trust_level_changed` reaches only the dev whose level moved and says no more than that.
 
 **The gate** (`run_service/change_gate.py`). `merge_pr` asks it at the commit it is about to merge, for every task on
 the repo and every kind of merge: a person's press, a goal's own, the Task Manager's, a document's fix and the repair
@@ -5799,7 +5803,9 @@ and the change waits again with what changed, when:
   Muxxy's last push is not;
 - the approver may no longer approve it, which each merge checks again.
 
-**The presses** (`tasks/approval_api.py`) are on the task's page, whose facts come from `GET /v1/tasks/{id}/approval`.
+**The presses** (`tasks/approval_api.py`) are on the task's page, whose facts come from `GET /v1/tasks/{id}/approval`:
+the authors, why the change waits, its files and lines, each held path it touches, its checks and what changed since an
+earlier approval. Muxxy's code works these out, and no model does. The latest review stands beside them.
 Each works out again who may make it, and is for the commit the person was shown: another commit answers 409. A press
 that names no commit is for the last one Muxxy kept of the change, and answers 409 when it kept none. So while GitHub
 does not answer for a change Muxxy has not read yet, the page offers no press and reads again on a pace. A security
@@ -5823,7 +5829,8 @@ can. A press that is refused reads the task and the change again, so the page sh
   task. No agent's prompt and no event holds it, so an approver writes no part of what they approve. It answers 409
   when the change doesn't wait any more, as when someone pressed Merge now while this press read GitHub.
 
-Each press takes the task's row and then its approval's, so two at once go one after the other.
+Each press takes the task's row and then its approval's, so two at once go one after the other. A press is a person's, so
+its review uses none of the task's `drives`.
 
 While an approval stands, only the approver decides on the change's reviews.
 

@@ -50,7 +50,7 @@ export function ActsAs({ goal, readOnly }: { goal: Goal; readOnly: boolean }) {
       {system && <WaitsOnOutside system={system} size="xs" />}
       {stopped && (
         <Stack gap={4}>
-          <Text size="sm" c="red">The goal will stop the next time it needs GitHub.{found.mine ? " Reconnect to carry on." : " Its owner can reconnect in Settings, or you can take it over."}</Text>
+          <Text size="sm" c="red">The goal will stop the next time it needs GitHub.{found.mine ? " Reconnect to carry on." : ` Its owner can reconnect in Settings${!readOnly && found.can_take ? ", or you can take it over" : ""}.`}</Text>
           {found.mine && <ConnectButton label="Reconnect GitHub" size="xs" />}
         </Stack>
       )}

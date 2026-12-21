@@ -51,6 +51,17 @@ test("a takeover shows at once, and a later change to whose access the goal uses
   await waitFor(() => expect(screen.getByTestId("acts-as").textContent).toContain("GitHub refused the connection"));
 });
 
+test("a goal whose owner's connection broke offers to be taken over only to someone who may take it", async () => {
+  const broken = { acts_as: "sam", login: "octo-sam", state: "broken", mine: false };
+  let now = { ...broken, can_take: false };
+  vi.stubGlobal("fetch", () => json(now));
+  show();
+  expect((await screen.findByTestId("acts-as")).textContent).toContain("Its owner can reconnect in Settings.");
+  now = { ...broken, can_take: true };
+  await act(() => changed({ kinds: ["account"] }));
+  await waitFor(() => expect(screen.getByTestId("acts-as").textContent).toContain("Its owner can reconnect in Settings, or you can take it over."));
+});
+
 test("whose access the goal uses that cannot be read says why once, and that the page tries again", async () => {
   vi.stubGlobal("fetch", () => json({ detail: "The planner is restarting. Try again." }, 503));
   show();

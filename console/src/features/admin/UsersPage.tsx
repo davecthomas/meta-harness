@@ -216,6 +216,11 @@ export function UsersPage() {
   );
 }
 
+// What ends on Muxxy's own repo when someone who may work there becomes a regular user (planner/former_devs.py).
+function workEnds(their: string, repo: string): string {
+  return `Muxxy pauses ${their} goals on ${repo}, cancels ${their} tasks there and closes ${their} open pull requests there.`;
+}
+
 // What the dialog asks before a role changes: what the user gains or loses. Either way a slip of the select
 // changes nothing until the admin confirms, and an admin who takes their own role away is told they lose this page.
 // loses: whether the change takes something away, which the confirm button shows in red.
@@ -236,18 +241,19 @@ function roleChange(
   const dev = "start goals that change Muxxy's own code, and Muxxy works on the issues they write there";
   if (was === "admin") {
     const loses = "no longer be able to change the configuration, use the kill switch or open the sysadmin pages.";
-    const keeps = role === "muxxy_dev" ? ` They can still ${dev}.` : "";
+    const their = email === me ? "your" : "their";
+    const then = role === "muxxy_dev" ? ` They can still ${dev}.` : ` ${workEnds(their, "its own repo")}`;
     const confirm = role === "muxxy_dev" ? "Make Muxxy dev" : "Make regular user";
     if (email === me) {
       return {
         title: role === "muxxy_dev" ? "Make yourself a Muxxy dev?" : "Make yourself a regular user?",
-        says: `You will ${loses}${keeps} You lose this page, and only another admin can make you an admin again.`,
+        says: `You will ${loses}${then} You lose this page, and only another admin can make you an admin again.`,
         confirm,
         loses: true,
       };
     }
     const title = role === "muxxy_dev" ? "Make this admin a Muxxy dev?" : "Make this user a regular user?";
-    return { title, says: `${email} will ${loses}${keeps}`, confirm, loses: true };
+    return { title, says: `${email} will ${loses}${then}`, confirm, loses: true };
   }
   if (role === "muxxy_dev") {
     return {
@@ -259,7 +265,7 @@ function roleChange(
   }
   return {
     title: "Make this Muxxy dev a regular user?",
-    says: `${email} will no longer be able to start goals on Muxxy's own repo. Issues they write there will wait for a Muxxy dev to read them.`,
+    says: `${email} will no longer be able to start goals on Muxxy's own repo. ${workEnds("their", "that repo")} Issues they write there will wait for a Muxxy dev to read them. Their trust starts over.`,
     confirm: "Make regular user",
     loses: true,
   };
