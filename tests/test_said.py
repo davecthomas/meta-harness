@@ -387,8 +387,9 @@ def test_a_goal_with_no_sweep_time_promises_no_time() -> None:
 
 def _waits_cases() -> dict:
     """Every wait as the Task API serves it, with no reason: the console's tests draw these (holdFixture.ts)."""
-    details = {"goal_status": {"status": "paused"}, "goal_restarting": {"status": "active"}}
-    kinds = {"goal_restarting": "goal_status"}
+    pull = {"holders": ["t-1"], "pull_requests": {"t-1": "https://github.com/o/r/pull/7"}}
+    details = {"goal_status": {"status": "paused"}, "goal_restarting": {"status": "active"}, "repo_area_pulls": pull}
+    kinds = {"goal_restarting": "goal_status", "repo_area_pulls": "repo_area"}
     return {
         name: said.waits_served("", kinds.get(name, name), details.get(name, {}), name == "goal_restarting")
         for name in said.WAITS
@@ -417,6 +418,20 @@ def test_a_hold_is_served_by_its_kind_with_the_schedulers_reason_as_its_raw():
     # A kind the table lacks is the scheduler's reason, cleaned.
     unknown = said.waits_served("the lane is closed", "some_new_kind")
     assert unknown["kind"] is None and unknown["text"] == "The lane is closed." and unknown["short"] == "waiting"
+
+
+def test_a_task_that_waits_for_open_pull_requests_on_its_files_names_and_links_each():
+    pulls = {f"t-{n}": f"https://github.com/o/r/pull/{n}" for n in (7, 9)}
+    one = said.waits_served("", "repo_area", {"holders": ["t-7"], "pull_requests": {"t-7": pulls["t-7"]}})
+    assert one["text"] == "Pull request #7 is open on the same files. This one starts once it merges or closes."
+    assert one["refs"] == [{"type": "pull_request", "label": "#7", "address": pulls["t-7"]}]
+    two = said.waits_served("", "repo_area", {"holders": list(pulls), "pull_requests": pulls})
+    assert two["text"].startswith("Pull requests #7 and #9 are open on the same files.") and len(two["refs"]) == 2
+    # A task that is still writing holds the files too: the task's own end comes first, and no pull request does.
+    both = said.waits_served("", "repo_area", {"holders": ["t-7", "t-8"], "pull_requests": {"t-7": pulls["t-7"]}})
+    assert both["kind"] == "waits_repo_area" and both["refs"] == []
+    odd = said.waits_served("", "repo_area", {"holders": ["t-1"], "pull_requests": {"t-1": "not a pull request"}})
+    assert odd["kind"] == "waits_repo_area"
 
 
 def test_the_planner_panels_sentences_are_served_and_the_consoles_cases_are_the_servers():

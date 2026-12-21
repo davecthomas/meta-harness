@@ -6,8 +6,8 @@
 Each notice is a row of `planner.user_notice`, kept under its person, whose row rule lets each person read only
 their own (row_rules.py). It is due from when it is added until a console marks it seen, on whichever device the
 person opens a page first, so it shows once. `milestones.py` adds a person's milestones: their first merged pull
-request and their first goal met. A sysadmin's Stop of one of their goals adds a notice that names the reason
-(goal_moves.stop). Every other notice for one person is added the same way (`add`), with its kind in KINDS, and the
+request and their first goal met. `trust.py` adds the one a Muxxy dev gets the first time they are trusted. A
+sysadmin's Stop of one of their goals adds a notice that names the reason (goal_moves.stop). Every other notice for one person is added the same way (`add`), with its kind in KINDS, and the
 console reads it with the same read and marks it with the same send.
 
 Each kind says the line that names it and whether the console celebrates it, with the octopus and confetti
@@ -33,6 +33,8 @@ from meta_harness.work import Work
 # The milestones, each a kind of notice and its key: a person has one of each.
 FIRST_MERGE = "first_merge"
 FIRST_GOAL_MET = "first_goal_met"
+# A Muxxy dev is trusted for the first time (trust.py tell). One who drops and climbs back has this one already.
+TRUSTED = "trusted"
 # A sysadmin stopped one of the person's goals: its key names the goal and the stop, so each stop is told.
 GOAL_STOPPED = "goal_stopped"
 # A notice is added for its person by whatever finds it, such as a pass that acts for nobody or a sysadmin's
@@ -56,6 +58,7 @@ class Kind:
 KINDS: dict[str, Kind] = {
     FIRST_MERGE: Kind("Your first pull request on Muxxy merged:", True),
     FIRST_GOAL_MET: Kind("You met your first goal on Muxxy:", True),
+    TRUSTED: Kind("You are a trusted Muxxy dev. Your changes to Muxxy now merge on their own at YOLO.", True),
     GOAL_STOPPED: Kind(lambda facts: said.sysadmin_stopped(str(facts.get("reason") or "")), False),
 }
 

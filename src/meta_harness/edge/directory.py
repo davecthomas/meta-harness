@@ -152,6 +152,12 @@ class Directory:
             return "user"
         return "muxxy_dev" if self.users[who]["role"] == "muxxy_dev" else "user"
 
+    def is_trusted(self, who: str) -> bool:
+        """Whether the users' record says this person is a trusted Muxxy dev (planner/trust.py), as last read. The
+        edge has no database, so it reads the level with the users. It decides only what the console offers: each
+        service asks the record itself."""
+        return self.role(who) == "muxxy_dev" and (self.users or {})[who].get("trust_level") == "trusted"
+
     def signed_in(self, who: str, first_name: str | None = None) -> None:
         """Tells the planner of a sign-in, so an invited user becomes active and the sign-in shows on the Users
         page. A planner that cannot be reached is told after the next read that reaches it, since a session

@@ -130,6 +130,10 @@ def of(
             return _standing("held", *stage.works, moving, system, named)
     if status in HELD:
         return _standing("held", *HELD[status], moving, system)
+    if moving and (waits := sum(1 for task in tasks if actions.waits_for_another(task))) == moving:
+        # Its last work is written, and someone else approves it: a change to Muxxy's own repo.
+        waiting = _count(waits, "pull request waits", "pull requests wait")
+        return _standing("moving", f"{waiting} for someone else's approval", "", moving, system)
     if moving:
         return _standing(
             "moving",

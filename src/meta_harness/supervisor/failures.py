@@ -483,6 +483,9 @@ NOT_STOPS = (
     "held_for_operator",
     # A document's fix whose pull request changes other files too waits on its owner (planner/document_improve.py).
     "improve_held",
+    # A change to Muxxy's own repo waits on whoever may approve it, or its owner has it back (tasks/approvals.py).
+    "held_for_approval",
+    "sent_back",
     "merge_refused_by_github",
     # Closed: the work merged or was done already, the run had nothing more to do, or the issue waits for a person.
     "smoke_finished",
@@ -527,7 +530,16 @@ _HELD_WITHIN = (("Muxxy may not change a workflow file", "access"), ("changed it
 # owner, for the fix of its document that changes other files too (run_service/document_fix.py).
 HELD_OPERATOR = "operator"
 HELD_IMPROVE = "improve"
-HELD_KINDS = {HELD_OPERATOR: "held_for_operator", HELD_IMPROVE: "improve_held"}
+# A change to Muxxy's own repo that waits for a person who may approve it (run_service/change_gate.py), and one that
+# person sent back to its owner (tasks/approval_api.py). Each is a person's, so the Task Manager makes no move on it.
+HELD_APPROVAL = "approval"
+HELD_SENT_BACK = "sent_back"
+HELD_KINDS = {
+    HELD_OPERATOR: "held_for_operator",
+    HELD_IMPROVE: "improve_held",
+    HELD_APPROVAL: "held_for_approval",
+    HELD_SENT_BACK: "sent_back",
+}
 # The task's own kinds (said.py KINDS) that each say one thing a page or a rule reads, and the words that said it
 # before kinds were recorded (run_service/shared.py NO_REVIEWER, run_service/activities.py HELD_FOR_OPERATOR,
 # run_service/shared.py ALREADY_DONE_REASON).
@@ -610,8 +622,9 @@ class Read:
     # No model could review the pull request (said.py `unreviewed`).
     unreviewed: bool = False
     # Who the merge Muxxy held waits on (HELD_KINDS): an operator, for files that run with Muxxy's own access
-    # (`held_for_operator`), or the goal's owner, for its document's fix that changes other files too
-    # (`improve_held`). Empty when nothing held it.
+    # (`held_for_operator`), the goal's owner, for its document's fix that changes other files too (`improve_held`), a
+    # person who may approve a change to Muxxy's own repo (`held_for_approval`), or that change's owner once it was
+    # sent back (`sent_back`). Empty when nothing held it.
     held: str = ""
     # A security review refused the pull request after the one fix run a refusal gets (`security_refused`): a
     # person decides, and nothing sends the task back.

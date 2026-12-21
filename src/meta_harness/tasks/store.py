@@ -422,6 +422,21 @@ def get(conn: psycopg.Connection, task_id: str) -> dict:
     return _jsonable(row)
 
 
+def hold(conn: psycopg.Connection, task_id: str) -> dict:
+    """The task's status and pull request now, its row held until the caller's transaction ends, for a press that
+    decides by them. Whatever moves a task takes its row first and its approval's (approvals.py) after it, so two
+    presses at once go one after the other.
+
+    Raises:
+        NotFound: There is no such task.
+    """
+    with conn.cursor(row_factory=dict_row) as cur:
+        row = cur.execute("SELECT status, pr_url FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,)).fetchone()
+    if row is None:
+        raise NotFound(task_id)
+    return row
+
+
 def get_to_change(conn: psycopg.Connection, task_id: str) -> dict:
     """The task, for whoever is asking to change it: cancel, retry, restart, message, answer its review or its budget.
     Every write that names a task loads it here, since the row rules hold reads only (row_rules.py).
@@ -867,31 +882,41 @@ def requeue(
     with a new first run otherwise (retried_from). action merge: from ready or review_unresolved, with a pull
     request; the workflow merges it and waits for the merge commit's checks. max_usd, when given, is the task's
     new spend limit; either way the new workflow's runs start from nothing spent. complexity, when given, is
-    set on the task, so its next runs route to a stronger tier (high: complex).
+    set on the task, so its next runs route to a stronger tier (high: complex). action review: from ready or
+    review_unresolved, with a pull request, which goes back through its review loop: an approver's press on a change
+    to Muxxy's own repo (approval_api.py).
     """
     if complexity is not None and complexity not in COMPLEXITIES:
         raise TaskError(f"complexity {complexity!r} is not one of {sorted(COMPLEXITIES)}")
-    allowed = {"retry": RETRYABLE, "merge": MERGEABLE, "restart": RESTARTABLE}[action]
+    allowed = {"retry": RETRYABLE, "merge": MERGEABLE, "restart": RESTARTABLE, "review": MERGEABLE}[action]
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(f"SELECT {RETRY_COLUMNS} FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
         row = cur.fetchone()
         if row is None:
             raise NotFound(task_id)
         if row["status"] not in allowed:
-            done = {"retry": "retried", "merge": "merged", "restart": "started over"}[action]
+            done = {"retry": "retried", "merge": "merged", "restart": "started over", "review": "reviewed again"}[
+                action
+            ]
             raise TaskError(f"a {row['status']} task cannot be {done}. Reload the page to see where it stands")
         if action == "merge" and not row["pr_url"]:
             raise TaskError("the task has no pull request to merge")
+        if action == "review" and not row["pr_url"]:
+            raise TaskError("the task has no pull request to review. Reload the page to see where it stands")
         if action == "restart" and not row["pr_url"]:
             raise TaskError("the task has no pull request to start over from: retry it instead")
-        resume, carries = _next_work(row, action if action in ("merge", "restart") else retried_from(row, complexity))
+        resume, carries = _next_work(row, action if action != "retry" else retried_from(row, complexity))
         what = {
             "merge": "asked for its pull request's merge",
             "restart": "started it over from the current default branch",
             "retry": "retried it",
+            "review": "sent its pull request through its review again",
         }[action]
         if complexity:
             what += " with a stronger model"
+        if action == "review":
+            # A new round is its reviewer's: a claim left on an earlier one would hold it for that person's verdict.
+            carries += "review_claimed_by = NULL, "
         cur.execute(
             "UPDATE tasks.task SET status = 'queued', status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = %s, resume_by = 'operator', "
             f"{carries}"

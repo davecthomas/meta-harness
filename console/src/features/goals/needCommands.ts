@@ -149,6 +149,8 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
     case "reopen_pull_request":
       return ofTask(NEED.reopen_pull_request);
     case "review":
+    case "approve_change":
+    case "change_sent_back":
     case "open_task":
       return ofTask(NEED.open_task);
     case "split_or_run":

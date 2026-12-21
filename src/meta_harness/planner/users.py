@@ -32,6 +32,7 @@ from pydantic import BaseModel, Field
 from meta_harness import errors
 from meta_harness import work
 from meta_harness.events.client import stable_event_id
+from meta_harness.planner import trust
 
 ROLES = ("admin", "muxxy_dev", "user")
 Role = Literal["admin", "muxxy_dev", "user"]
@@ -313,8 +314,11 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
 
     @app.get("/v1/admin/users")
     def users(who: str = Depends(operator)) -> dict:
+        """Every user, each Muxxy dev's with their trust level and share (trust_api.with_levels)."""
+        from meta_harness.planner import trust_api
+
         with app.state.pool.connection() as conn:
-            return {"users": list_users(conn)}
+            return {"users": trust_api.with_levels(conn, list_users(conn))}
 
     @app.post("/v1/admin/users", status_code=201)
     def invite_user(body: InviteIn, who: str = Depends(operator)) -> dict:
@@ -366,11 +370,17 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
 
     @app.patch("/v1/admin/users/{email}")
     def change_role(email: str, body: RoleIn, who: str = Depends(operator)) -> dict:
+        added = []
         try:
-            with app.state.pool.connection() as conn:
+            with app.state.pool.connection() as conn, conn.transaction():
                 user, before = set_role(conn, email, body.role)
+                if before == "muxxy_dev" and user["role"] == "user":
+                    # One added back starts as new. One made an admin needs no trust record.
+                    added = trust.start_over(conn, user["email"], who, "Their role changed to user")
         except (UserError, NotFound) as err:
             raise refused(err) from err
+        trust.forget()
+        trust.tell(events, added)
         if before != user["role"]:
             changed = {"email": user["email"], "from": before, "to": user["role"]}
             events.emit("user_role_changed", changed, actor=who)
@@ -379,10 +389,13 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
     @app.delete("/v1/admin/users/{email}")
     def deprovision_user(email: str, who: str = Depends(operator)) -> dict:
         try:
-            with app.state.pool.connection() as conn:
+            with app.state.pool.connection() as conn, conn.transaction():
                 user = deprovision(conn, email)
+                added = trust.start_over(conn, user["email"], who, "Their access ended")
         except (UserError, NotFound) as err:
             raise refused(err) from err
+        trust.forget()
+        trust.tell(events, added)
         events.emit("user_deprovisioned", {"email": user["email"]}, actor=who)
         # Ending sign-in alone left their goals running and merging as them, with their keys and GitHub token
         # still stored. A failure here is logged with what to do and does not undo the deprovision.

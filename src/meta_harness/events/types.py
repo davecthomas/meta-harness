@@ -431,6 +431,50 @@ REGISTRY: list[EventType] = [
             ["digest", "files"],
         ),
     ),
+    # A change to Muxxy's own repo waits for a person who may approve it (run_service/change_gate.py): who that is
+    # (needs), why, and, when an approval it had no longer covers it, why (ended) and which files changed since.
+    EventType(
+        "approval_waits",
+        1,
+        _object(
+            {
+                "pr_url": {"type": "string"},
+                "head_sha": {"type": "string"},
+                "needs": {"type": "string"},
+                "why": {"type": "string"},
+                "ended": {"type": "string"},
+                "changed": {"type": "array", "items": {"type": "string"}},
+            },
+            ["pr_url", "head_sha", "needs", "why"],
+        ),
+    ),
+    # What that person pressed (tasks/approval_api.py): Merge now or YOLO, Review again, or Send back. The comment of a
+    # change sent back is no part of its event, since a model reads some events: the task's own page shows it.
+    EventType(
+        "approval_given",
+        1,
+        _object(
+            {
+                "pr_url": {"type": "string"},
+                "head_sha": {"type": "string"},
+                "yolo": {"type": "boolean"},
+                "why": {"type": "string"},
+            },
+            ["pr_url", "head_sha", "yolo"],
+        ),
+    ),
+    EventType(
+        "approval_review_asked",
+        1,
+        _object({"pr_url": {"type": "string"}, "head_sha": {"type": "string"}}, ["pr_url", "head_sha"]),
+    ),
+    EventType(
+        "approval_sent_back",
+        1,
+        _object({"pr_url": {"type": "string"}, "head_sha": {"type": "string"}}, ["pr_url", "head_sha"]),
+    ),
+    # Someone asked for a run of a change after it was approved, so it waits for an approval again. why: in words.
+    EventType("approval_ended", 1, _object({"why": {"type": "string"}}, ["why"])),
     EventType("operator_review_released", 1, _object({}, [])),
     EventType(
         "operator_review_submitted",
@@ -1254,6 +1298,33 @@ REGISTRY: list[EventType] = [
         _object({"email": {"type": "string"}, "from": {"type": "string"}, "to": {"type": "string"}}, ["email", "to"]),
     ),
     EventType("user_deprovisioned", 1, _object({"email": {"type": "string"}}, ["email"])),
+    # A Muxxy dev's trust record gained an entry (planner/trust.py). It names no goal, task or owner, so only
+    # sysadmins receive it (owners.event_clause).
+    EventType(
+        "trust_entry_added",
+        1,
+        _object({"email": {"type": "string"}, "outcome": {"type": "string"}}, ["email", "outcome"]),
+    ),
+    # A Muxxy dev's trust level moved. It names only them, whose console alone is told, and not the level: their own
+    # read says it (GET /v1/me/trust).
+    EventType("trust_level_changed", 1, _object({"owner": {"type": "string"}}, ["owner"])),
+    # What a sysadmin did to a dev's trust record, for the Audit page: started it over, marked a merged change as
+    # reverted, or removed that mark. change: the change's pull request.
+    EventType(
+        "trust_started_over",
+        1,
+        _object({"email": {"type": "string"}, "reason": {"type": "string"}}, ["email"]),
+    ),
+    EventType(
+        "trust_change_marked_reverted",
+        1,
+        _object({"email": {"type": "string"}, "change": {"type": "string"}}, ["email", "change"]),
+    ),
+    EventType(
+        "trust_mark_removed",
+        1,
+        _object({"email": {"type": "string"}, "change": {"type": "string"}}, ["email", "change"]),
+    ),
     # A user signed in for the first time since they were invited (planner/users.py signed_in). Every sysadmin's
     # Inbox tells of it (planner/informs.py). first_name: the one Google gave, or none.
     EventType(
@@ -2171,6 +2242,11 @@ def by_key() -> dict[tuple[str, int], EventType]:
 # a type whose only effect on a page is the answer to the request that sent it, or a cost counted at the next
 # harvest. tests/events/test_changes.py holds the declarations.
 CHANGES: dict[str, tuple[str, ...]] = {
+    "approval_ended": ("task", "needs"),
+    "approval_given": ("task", "needs"),
+    "approval_review_asked": ("task", "needs"),
+    "approval_sent_back": ("task", "needs"),
+    "approval_waits": ("task", "needs"),
     "attempt_chosen": ("task",),
     # A run's end: the task's row carries its run times (tasks/run_times.py), and its cost is the task's spend.
     "attempt_finished": ("task", "spend"),
@@ -2325,6 +2401,12 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "post_withheld": (),
     "tool_call": (),
     "tool_result": (),
+    "trust_change_marked_reverted": ("users",),
+    "trust_entry_added": ("users",),
+    # What the dev may approve moves with their level, and so do their needs.
+    "trust_level_changed": ("account", "needs"),
+    "trust_mark_removed": ("users",),
+    "trust_started_over": ("users",),
     "turn_finished": (),
     "turn_started": (),
     "user_deprovisioned": ("users",),

@@ -63,6 +63,17 @@ def kept(conn: psycopg.Connection, task_id: str, subject: str) -> Verdict | None
     return Verdict(bool(row[0]), row[1], list(row[2]), row[3]) if row else None
 
 
+def verdicts(conn: psycopg.Connection, task_id: str) -> list[dict[str, Any]]:
+    """Every verdict kept for the task, oldest first, for its page."""
+    rows = conn.execute(
+        "SELECT passed, summary, findings, reviewer, reviewed_at FROM tasks.security_review WHERE task_id = %s "
+        "ORDER BY reviewed_at",
+        (task_id,),
+    ).fetchall()
+    names = ("passed", "summary", "findings", "reviewer", "reviewed_at")
+    return [dict(zip(names, row, strict=True)) for row in rows]
+
+
 def keep(conn: psycopg.Connection, task_id: str, subject: str, verdict: Verdict) -> None:
     """Keeps a verdict. The first one this prompt gives a subject stands: asking again until one passes is no
     review. It takes the place of an earlier prompt's."""

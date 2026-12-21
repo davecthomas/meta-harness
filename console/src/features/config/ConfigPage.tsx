@@ -17,6 +17,7 @@ import { PlanningView } from "./PlanningView";
 import { SystemHealthView } from "./SystemHealthView";
 import { OtherHarnessesView } from "./OtherHarnessesView";
 import { MachinePricesView } from "./MachinePricesView";
+import { TrustView } from "./TrustView";
 import { ReposView } from "./ReposView";
 import { ProfilesView } from "./ProfilesView";
 import { SkillsView } from "./SkillsView";
@@ -274,6 +275,7 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
       {summary.kind === "system_health" && <SystemHealthView staging={staging} />}
       {summary.kind === "other_harnesses" && <OtherHarnessesView staging={staging} />}
       {summary.kind === "machine_prices" && <MachinePricesView staging={staging} />}
+      {summary.kind === "trust" && <TrustView staging={staging} />}
 
       <SectionTitle>Version history</SectionTitle>
       <DataTable head={["Version", "Change", "By", "When", "Note", ""]} minWidth={760}>
@@ -349,5 +351,6 @@ const KIND_NAMES: Record<ConfigKind, string> = {
   system_health: "System health settings",
   other_harnesses: "other harnesses",
   machine_prices: "machine prices",
+  trust: "trust settings",
 };
 

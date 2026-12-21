@@ -82,6 +82,7 @@ def test_every_kind_is_seeded_from_its_file_on_first_read(client):
         "profiles",
         "skills",
         "system_health",
+        "trust",
         "machine_prices",
         "other_harnesses",
         "advanced",
@@ -878,9 +879,9 @@ def _as(role: str) -> dict[str, str]:
 def test_each_role_reads_the_kinds_the_access_table_gives_it_and_only_a_sysadmin_changes_one(as_planner, client):
     """A user and a Muxxy dev read most kinds, their versions and notes, and change none. The machine prices and
     the other harnesses' prices are the sysadmin's alone, and the Self-healing settings are for a Muxxy dev too.
-    The list of kinds holds the kinds the asker reads."""
+    Nobody but a sysadmin is told there are trust numbers. The list of kinds holds the kinds the asker reads."""
     every = set(kinds.KINDS)
-    user_reads = every - {"other_harnesses", "machine_prices", "system_health"}
+    user_reads = every - {"other_harnesses", "machine_prices", "system_health", "trust"}
     for role, reads in (("user", user_reads), ("muxxy_dev", user_reads | {"system_health"}), ("admin", every)):
         listed = as_planner.get("/v1/config", headers=_as(role))
         assert listed.status_code == 200, (role, listed.text)
@@ -888,7 +889,8 @@ def test_each_role_reads_the_kinds_the_access_table_gives_it_and_only_a_sysadmin
         for name in every:
             for path in (f"/v1/config/{name}", f"/v1/config/{name}/versions"):
                 answer = as_planner.get(path, headers=_as(role))
-                assert answer.status_code == (200 if name in reads else 403), (role, path, answer.text)
+                hidden = 404 if name == "trust" else 403
+                assert answer.status_code == (200 if name in reads else hidden), (role, path, answer.text)
         changed = as_planner.put("/v1/config/repos", json={"document": {}}, headers=_as(role))
         if role == "admin":
             assert changed.status_code != 403, changed.text

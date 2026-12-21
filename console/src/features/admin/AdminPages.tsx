@@ -31,7 +31,7 @@ export function DeploysPage() {
   );
 }
 
-const AUDITED = ["config_changed", "kill_switch_changed", "user_invited", "user_role_changed", "user_deprovisioned"];
+const AUDITED = ["config_changed", "kill_switch_changed", "user_invited", "user_role_changed", "user_deprovisioned", "trust_change_marked_reverted", "trust_mark_removed", "trust_started_over"];
 
 export function AuditPage() {
   usePageTitle("Audit");
@@ -79,6 +79,9 @@ export function describeAudit(e: MhEvent): string {
   if (e.event_type === "user_invited") return `Invited ${p.email} as ${AS_ROLE[String(p.role)] ?? "a regular user"}`;
   if (e.event_type === "user_role_changed") return `Made ${p.email} ${AS_ROLE[String(p.to)] ?? "a regular user"}`;
   if (e.event_type === "user_deprovisioned") return `Ended ${p.email}'s access`;
+  if (e.event_type === "trust_change_marked_reverted") return `Marked a merged change of ${p.email}'s as reverted: ${p.change}`;
+  if (e.event_type === "trust_mark_removed") return `Removed the reverted mark from a change of ${p.email}'s: ${p.change}`;
+  if (e.event_type === "trust_started_over") return `Started ${p.email}'s trust record over`;
   if (e.event_type === "kill_switch_changed") return `${p.engaged ? "Turned the kill switch on" : "Turned the kill switch off"}`;
   const verb = p.origin === "rollback" ? `Rolled ${p.kind} back to version ${p.rolled_back_from}, saved as` : `Saved ${p.kind}`;
   return `${verb} version ${p.version}${p.note ? `: ${p.note}` : ""}`;

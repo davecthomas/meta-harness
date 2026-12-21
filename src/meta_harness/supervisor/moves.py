@@ -186,6 +186,13 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
         return ("open_pull_request", "merge")
     if situation in ("merge_held", "merge_refused", "improve_merge_held"):
         return ("merge", "open_pull_request")
+    if situation == "merge_needs_approval":
+        # A change to Muxxy's own repo: its approver reads it first. Whoever may not approve it is not served its merge
+        # (tasks/service.py).
+        return ("merge", "open_pull_request", "cancel")
+    if situation == "change_sent_back":
+        # The issue is what its next run reads, so it is changed first.
+        return ("edit_issue", "start_over", "open_pull_request", "cancel")
     if situation == "security_refused":
         # Reading the change comes first, so no one press merges every such task of a goal (planner/unstick_api.py).
         return ("open_pull_request", "merge", "cancel")

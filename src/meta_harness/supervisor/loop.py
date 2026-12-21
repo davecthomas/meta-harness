@@ -480,6 +480,7 @@ class Supervisor:
                 waiting_on=task.get("waiting_on") or "",
                 cancel_requested=bool(task.get("cancel_requested")),
                 held=failures.of(task).held,
+                approval=_approval(task),
                 security_refused=failures.of(task).security_refused,
                 unreviewed=failures.of(task).unreviewed,
                 # A planning task is taken up with Plan again, from its goal.
@@ -1215,6 +1216,15 @@ def _admitted() -> set[str]:
     """The tasks the scheduler holds a place for: it started a workflow for each."""
     with db.session(autocommit=True) as conn:
         return {row[0] for row in conn.execute("SELECT DISTINCT task_id FROM scheduler.repo_area_lock").fetchall()}
+
+
+def _approval(task: dict) -> dict[str, Any] | None:
+    """What the hold of a change to Muxxy's own repo names in its sentence (said.py merge_needs_approval,
+    change_sent_back), from the task's record; None for any other task."""
+    if failures.of(task).held not in (failures.HELD_APPROVAL, failures.HELD_SENT_BACK):
+        return None
+    facts = task.get("reason_facts") or {}
+    return {key: facts[key] for key in ("needs", "why", "yolo_ended", "who") if facts.get(key)}
 
 
 def _goal_state(goal: dict | None, task: dict) -> str:

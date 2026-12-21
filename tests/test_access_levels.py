@@ -52,9 +52,15 @@ def test_a_role_that_reads_anyone_elses_goal_reads_every_area_and_its_spend():
             assert access_levels.sees_spend(role, area), (role, area)
 
 
-def test_a_muxxy_dev_approves_only_once_trusted_and_no_one_is_trusted_yet():
-    assert access_levels.is_trusted(ANA) is False
+def test_a_muxxy_dev_approves_only_once_trusted(monkeypatch):
+    """The level comes from the dev's trust record (planner/trust.py), whose own tests cover it."""
+    from meta_harness.planner import trust
+
+    monkeypatch.setattr(trust, "is_trusted", lambda user: False)
     assert access_levels.level(MUXXY_DEV, access_levels.TEAM_GOAL, ANA) == READ
+    monkeypatch.setattr(trust, "is_trusted", lambda user: user == ANA)
+    assert access_levels.level(MUXXY_DEV, access_levels.TEAM_GOAL, ANA) == APPROVE
+    assert access_levels.level(MUXXY_DEV, access_levels.TEAM_GOAL, "bo@example.com") == READ
     assert access_levels.level(ADMIN, access_levels.TEAM_GOAL, ANA) == APPROVE
 
 

@@ -464,6 +464,13 @@ KINDS: dict[str, Kind] = {
         "{pr} fixes this goal's document and changes other files too, so a person merges it.",
         "Press Merge if the change is right.",
     ),
+    # A change to Muxxy's own repo that waits for a person's approval, and one its approver sent back
+    # (tasks/approval_api.py).
+    "merge_needs_approval": Kind("{pr} waits for {approvers} to approve it.", "{waits_why}"),
+    "change_sent_back": Kind(
+        "{who} sent {pr} back.",
+        "Edit the issue as the comment on the task's page asks, then start the task over.",
+    ),
     "security_refused": Kind(
         "A security review still refused {pr} after its one fix run.",
         "Press Merge if the change is right, or cancel the task.",
@@ -783,6 +790,12 @@ KINDS: dict[str, Kind] = {
     "improve_held": Kind(
         "{pr} fixes this goal's document and changes other files too, so Muxxy does not merge it.",
         "Press Merge if the change is right.",
+    ),
+    # The same two for the run's own record (merge_needs_approval, change_sent_back).
+    "held_for_approval": Kind("{pr} waits for {approvers} to approve it.", "{waits_why}"),
+    "sent_back": Kind(
+        "{who} sent {pr} back.",
+        "Edit the issue as the comment on the task's page asks, then start the task over.",
     ),
     "merge_refused_by_github": Kind(
         "The review of {pr} passed, and GitHub would not merge it.", "The Task Manager handles the merge next."
@@ -1322,6 +1335,36 @@ CHECK_WORDS: dict[str, Callable[[dict[str, Any]], str]] = {
     "stopped_how": lambda f: _stopped_how(f),
     "ended": lambda f: _ended(f),
 }
+# Why a change to Muxxy's own repo waits for an approval, by the reason its hold keeps (planner/change_authors.py Need).
+WAITS_WHY = {
+    "new_dev": "A sysadmin reads a new Muxxy dev's changes before they merge.",
+    "not_trusted": "Another person reads its author's changes before they merge.",
+    "spot_check": "This is a spot check.",
+    "protected_file": "It changes files that run with Muxxy's own access once merged.",
+    "sysadmin_goal": "A Muxxy dev wrote part of its issue, and the work is a sysadmin's.",
+    "unknown_author": "Part of its issue is from someone Muxxy does not know as a Muxxy dev.",
+    "outside_push": "Someone pushed to its branch on GitHub, outside Muxxy.",
+}
+YOLO_ENDED = "YOLO ended: Muxxy's review could not get it ready to merge."
+
+
+def approvers(needs: str) -> str:
+    """Who may approve a change to Muxxy's own repo, by what it needs (planner/change_authors.py Need.who)."""
+    return "a sysadmin or a trusted Muxxy dev" if needs == "trusted" else "a sysadmin"
+
+
+def approval_waits(approval: dict[str, Any], pr: str) -> str:
+    """What a change that waits for an approval asks of the person who may give it: who may, and why it waits.
+    approval: its `needs` and `why`, as its task's row serves them (tasks/approval_api.py). pr: its pull request."""
+    why = WAITS_WHY.get(str(approval.get("why") or ""), "")
+    return f"{pr} waits for {approvers(str(approval.get('needs') or ''))} to approve it. {why}".rstrip()
+
+
+# The words a sentence about a change that waits for an approval names, from what its hold keeps.
+APPROVAL_WORDS: dict[str, Callable[[dict[str, Any]], str]] = {
+    "approvers": lambda f: approvers(str(f.get("needs") or "")),
+    "waits_why": lambda f: YOLO_ENDED if f.get("yolo_ended") else WAITS_WHY.get(str(f.get("why") or ""), ""),
+}
 # The one wording of a check whose time limit is too low (supervisor/failures.py of_check, CHECK_LIMIT_LOW): the
 # task's record and the Task Manager's wait ({limit_low}), the repo's need, and the issue that raises the limit all
 # say it through limit_too_low, so each says the same thing.
@@ -1425,6 +1468,8 @@ class _Facts(dict):
             return _ON.get(str(self.get("on") or ""), "its checks")
         if key in CHECK_WORDS:
             return CHECK_WORDS[key](self)
+        if key in APPROVAL_WORDS:
+            return APPROVAL_WORDS[key](self)
         if key == "gave_no_verdict":
             return _NO_VERDICT.get(str(self.get("cause") or ""), "gave no verdict")
         if key == "asked_for":
@@ -1728,6 +1773,8 @@ SAYS_WHAT = frozenset(
         "run_canceled",
         "pull_merged_outside",
         "pull_closed_outside",
+        "merge_needs_approval",
+        "held_for_approval",
         "checks_missing_waiting",
         "ready_off_hours",
         "spend_limit_used",
@@ -1971,6 +2018,8 @@ def held_served(raw: str | None, hold: str, raw_by: str | None = None, watching:
 WAITS: dict[str, Kind] = {
     "next": Kind("This task is next to start.", "Nothing is needed from you."),
     "repo_area": Kind("Another task is changing the same files.", "This one starts when that task finishes."),
+    # The same, when only open pull requests hold the files (scheduler/admission.py): each is linked.
+    "repo_area_pulls": Kind("{opened} on the same files.", "This one starts once {ends}."),
     "goal_parallel": Kind(
         "Its goal already has as many tasks running as it allows.", "This one starts when one finishes."
     ),
@@ -1986,6 +2035,7 @@ WAITS: dict[str, Kind] = {
 WAITS_SHORT: dict[str, str] = {
     "next": "next to start",
     "repo_area": "waiting for a task that changes the same files",
+    "repo_area_pulls": "waiting for a pull request on the same files",
     "goal_parallel": "waiting for a running task to finish",
     "system_parallel": "waiting for a running task to finish",
     "goal_unread": "waiting to read its goal",
@@ -2006,6 +2056,21 @@ def waits_kind(kind: str, restarting: bool = False) -> str:
     return kind
 
 
+def _and(names: list[str]) -> str:
+    """Names as a sentence lists them: "a", "a and b", "a, b and c"."""
+    return " and ".join(part for part in (", ".join(names[:-1]), *names[-1:]) if part)
+
+
+def _pulls_waited(kind: str, detail: dict[str, Any]) -> dict[str, str]:
+    """The pull requests that alone hold the files a queued task changes, each number with its address, by what the
+    scheduler kept of the hold (scheduler/admission.py). Empty when a task that is still writing holds them too."""
+    held = detail.get("pull_requests") or {}
+    if kind != "repo_area" or not held or set(detail.get("holders") or []) - set(held):
+        return {}
+    found = {str(url): re.search(r"/pull/(\d+)$", str(url)) for url in held.values()}
+    return {f"#{number[1]}": url for url, number in found.items() if number}
+
+
 def waits_served(
     raw: str | None,
     kind: str,
@@ -2016,14 +2081,21 @@ def waits_served(
     """What a page draws for a queued task's wait, in `served`'s shape with `short` beside it: the sentence for its
     kind at every voice, and the scheduler's reason whole as `raw`. A kind `WAITS` lacks is the reason cleaned."""
     raw = (raw or "").strip()
-    name = waits_kind(kind, restarting)
+    pulls = _pulls_waited(kind, detail or {})
+    name = "repo_area_pulls" if pulls else waits_kind(kind, restarting)
     known = WAITS.get(name)
     if known is None:
         return {**served(raw, raw_by=raw_by), "kind": None, "short": "waiting"}
     status = str((detail or {}).get("status") or "not active")
+    one = len(pulls) == 1
+    about = {
+        "status": status,
+        "opened": f"Pull request{'' if one else 's'} {_and(list(pulls))} {'is' if one else 'are'} open",
+        "ends": "it merges or closes" if one else "they merge or close",
+    }
 
     def text(tone: str) -> str:
-        parts = (known.what.format(status=status), known.next.format(status=status))
+        parts = (known.what.format(**about), known.next.format(**about))
         return _tone(" ".join(_sentence(part) for part in parts if part), tone)
 
     every = {f"{tone}.{detail_}": text(tone) for tone in voice_settings.TONES for detail_ in voice_settings.DETAILS}
@@ -2034,7 +2106,7 @@ def waits_served(
         "kind": f"waits_{name}",
         "wordings": every,
         "until": None,
-        "refs": [],
+        "refs": [{"type": "pull_request", "label": label, "address": url} for label, url in pulls.items()],
         "short": WAITS_SHORT[name].format(status=status),
     }
 

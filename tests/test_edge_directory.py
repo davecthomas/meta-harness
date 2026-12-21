@@ -347,12 +347,12 @@ USER_READS = {
     *[
         ("GET", f"/v1/config/{kind}")
         for kind in KINDS
-        if kind not in ("system_health", "other_harnesses", "machine_prices")
+        if kind not in ("system_health", "other_harnesses", "machine_prices", "trust")
     ],
     *[
         ("GET", f"/v1/config/{kind}/versions")
         for kind in KINDS
-        if kind not in ("system_health", "other_harnesses", "machine_prices")
+        if kind not in ("system_health", "other_harnesses", "machine_prices", "trust")
     ],
     ("GET", "/v1/config/ai-models"),
     ("GET", "/v1/admin/invite-domains"),
@@ -386,7 +386,7 @@ OPEN_CONFIG = [
 
 def test_each_role_reaches_the_areas_the_access_table_gives_it_and_is_told_who_can_reach_the_rest(tmp_path) -> None:
     """A user and a Muxxy dev read what the table gives them, and get 403 on every other area and on every change,
-    with who can do it: a sysadmin. GET /v1/config/skills/source is a change, since it reads any URL it is given. The
+    with who can do it: a sysadmin. The trust numbers answer 404. GET /v1/config/skills/source is a change, since it reads any URL it is given. The
     lists a configuration form picks from stay open. A sysadmin reaches every one. A refused request reaches no
     service."""
     planner = Planner(
@@ -420,6 +420,11 @@ def test_each_role_reaches_the_areas_the_access_table_gives_it_and_is_told_who_c
             if (method, path) in reads:
                 if answered.status_code != 200:
                     wrong.append(f"{method} {path} answered {answered.status_code}, and {who} reads it")
+                continue
+            if path.startswith("/v1/config/trust"):
+                # Nobody but a sysadmin is told that there are trust numbers.
+                if answered.status_code != 404 or "trust" in answered.text or forwarded:
+                    wrong.append(f"{method} {path} answered {answered.status_code} {answered.text[:120]} to {who}")
                 continue
             detail = answered.json().get("detail", "") if answered.status_code == 403 else ""
             told = detail in (

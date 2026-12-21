@@ -403,6 +403,33 @@ async def test_a_diff_that_cannot_be_read_whole_is_never_called_the_same(monkeyp
     assert not await code_hosts.of().same_diff("o/r", "main", "old", "new")
 
 
+LOGO = {"filename": "logo.png", "status": "modified", "sha": "b1"}
+MOVED = {"filename": "docs/new.md", "status": "renamed", "previous_filename": "docs/old.md", "sha": "c1"}
+
+
+async def test_a_file_with_no_patch_is_the_same_while_its_content_and_its_path_are(monkeypatch):
+    """GitHub gives no patch for a picture, a large file or a pure rename, and one such file said nothing of the rest."""
+    _compares(monkeypatch, {"old": [APP, LOGO, MOVED], "new": [dict(APP), dict(LOGO), dict(MOVED)]})
+    assert await code_hosts.of().moved_files("o/r", "main", "old", "new") == []
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        [APP, {**LOGO, "sha": "b2"}, MOVED],  # another picture
+        [APP, {**LOGO, "status": "removed"}, MOVED],
+        [APP, LOGO, {**MOVED, "previous_filename": "docs/other.md"}],  # moved from elsewhere
+        [APP, LOGO, {**MOVED, "sha": "c2"}],  # moved, and its content is another
+        [APP, LOGO],  # not moved any more
+        [APP, {**LOGO, "patch": "@@ -1 +1 @@\n-a\n+b"}, MOVED],
+    ],
+)
+async def test_a_file_with_no_patch_that_changed_leaves_the_change_unread(monkeypatch, new):
+    _compares(monkeypatch, {"old": [APP, LOGO, MOVED], "new": new})
+    assert await code_hosts.of().moved_files("o/r", "main", "old", "new") is None
+    assert not await code_hosts.of().same_diff("o/r", "main", "old", "new")
+
+
 async def test_merge_pr_holds_a_change_to_ci_or_deploy_files_for_an_operator(monkeypatch):
     """A workflow runs with the repo's secrets and a deploy applies as the project's owner, so a pull request
     that changes one does not merge on a model's review alone; an operator's own merge goes through."""
@@ -461,18 +488,33 @@ def test_the_files_that_define_the_controls_are_held_with_the_controls():
         "src/meta_harness/run_service/security_review.py",
         "src/meta_harness/prompts.py",
         "src/meta_harness/tasks/workflow_changes.py",
+        "src/meta_harness/tasks/approvals.py",
+        "src/meta_harness/tasks/approval_api.py",
+        "src/meta_harness/tasks/pushes.py",
+        "src/meta_harness/run_service/change_gate.py",
+        "src/meta_harness/run_service/change_facts.py",
         "src/meta_harness/run_service/sandbox.py",
         "src/meta_harness/run_service/workflows.py",
         "src/meta_harness/tasks/service.py",
         "src/meta_harness/owners.py",
         "src/meta_harness/auth.py",
+        "src/meta_harness/access_levels.py",
+        "src/meta_harness/acting.py",
+        "src/meta_harness/planner/muxxy_devs.py",
+        "src/meta_harness/planner/change_authors.py",
+        "src/meta_harness/planner/trust.py",
+        "src/meta_harness/planner/trust_api.py",
+        "src/meta_harness/planner/users.py",
         "src/meta_harness/supervisor/rules.py",
         "src/meta_harness/supervisor/remedies/raise_limit.py",
         "src/meta_harness/planner/store.py",
         "images/",
         "samples/temporal-run-task/Makefile",
         "samples/temporal-run-task/egress-proxy/",
+        "samples/temporal-run-task/stack.sh",
         "config/",
+        "src/meta_harness/config/kinds.py",
+        "src/meta_harness/config/trust.py",
     }
     assert all(activities.HELD_PATHS.values()), "each held path names the control it holds"
     root = Path(meta_harness.__file__).parents[2]

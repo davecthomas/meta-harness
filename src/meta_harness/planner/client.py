@@ -41,6 +41,11 @@ class GoalsClient:
         """Whose keys pay for a task's runs: `{owner, profile_id}`. 409 when the goal's owner has set no key."""
         return self._call("GET", "/v1/payer", params={"task_id": task_id})
 
+    def change_standing(self, task_id: str) -> dict:
+        """Whose change the task's pull request is and who must approve it, worked out afresh for a merge
+        (planner/change_authors.py Standing). For a service's own work: a person's request is refused."""
+        return self._call("GET", f"/v1/trust/changes/{task_id}")
+
     def repo_guidance_seen(self, repo: str, blob: str, text: str, task_id: str = "") -> list[dict]:
         """Keeps the repo's AGENTS.md as a coding run read it; returns the rules waiting to go into it, with the ones
         already proposed with the run's task."""

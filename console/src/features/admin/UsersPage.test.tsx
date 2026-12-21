@@ -142,6 +142,10 @@ test("each change to a user reads plainly in the audit", () => {
   expect(describeAudit(event("user_invited", { email: "pat@example.com", role: "muxxy_dev" }))).toBe("Invited pat@example.com as a Muxxy dev");
   expect(describeAudit(event("user_role_changed", { email: "pat@example.com", to: "muxxy_dev" }))).toBe("Made pat@example.com a Muxxy dev");
   expect(describeAudit(event("user_deprovisioned", { email: "pat@example.com" }))).toBe("Ended pat@example.com's access");
+  const change = { email: "pat@example.com", change: "https://github.com/acme/muxxy/pull/9" };
+  expect(describeAudit(event("trust_change_marked_reverted", change))).toBe("Marked a merged change of pat@example.com's as reverted: https://github.com/acme/muxxy/pull/9");
+  expect(describeAudit(event("trust_mark_removed", change))).toBe("Removed the reverted mark from a change of pat@example.com's: https://github.com/acme/muxxy/pull/9");
+  expect(describeAudit(event("trust_started_over", { email: "pat@example.com" }))).toBe("Started pat@example.com's trust record over");
 });
 
 test("each user also shows as a card with every column and every row button", async () => {

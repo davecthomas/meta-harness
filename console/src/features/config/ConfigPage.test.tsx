@@ -640,11 +640,12 @@ const ALL_KINDS: [string, string][] = [
   ["profiles", "Harness profiles"],
   ["skills", "Skills"],
   ["system_health", "System health"],
+  ["trust", "Trust"],
   ["machine_prices", "Machine prices"],
   ["other_harnesses", "Other harnesses"],
   ["advanced", "Advanced"],
 ];
-const TAB_TITLES = ["Issue trackers", "Planning", "Task policy", "AI models", "Harness profiles", "Skills", "System health", "Machine prices", "Other harnesses", "Advanced"];
+const TAB_TITLES = ["Issue trackers", "Planning", "Task policy", "AI models", "Harness profiles", "Skills", "System health", "Trust", "Machine prices", "Other harnesses", "Advanced"];
 
 // The list of kinds alone: each tab's own reads are not served, so its panel shows why, which these tests ignore.
 function stubAllKinds() {

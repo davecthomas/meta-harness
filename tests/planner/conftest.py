@@ -54,7 +54,7 @@ def nothing_kept():
 def filed_without_a_database(monkeypatch) -> dict[str, dict]:
     """filings with no database: each filing is made at once (test_filings.py covers filing once), and what the
     issue builder keeps on a filing is kept in memory. Returns what is kept, by the filing's key."""
-    from meta_harness.planner import filings
+    from meta_harness.planner import filings, muxxy_devs
 
     kept: dict[str, dict] = {}
 
@@ -64,4 +64,10 @@ def filed_without_a_database(monkeypatch) -> dict[str, dict]:
     monkeypatch.setattr(filings, "once", lambda key, writer, repo, create, *a, **k: create())
     monkeypatch.setattr(filings, "kept", kept_of)
     monkeypatch.setattr(filings, "keep", lambda key, **values: kept.setdefault(key, {}).update(values))
+
+    # Whose words each issue holds is read and kept in the database (test_issue_authors.py covers it).
+    async def keep_filed(ref: str, goal_id: str, split_from: str = "", source: object = None) -> None:
+        return None
+
+    monkeypatch.setattr(muxxy_devs, "keep_filed", keep_filed)
     return kept

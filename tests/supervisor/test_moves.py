@@ -2,7 +2,9 @@
 
 import dataclasses
 
-from meta_harness.supervisor import moves
+import pytest
+
+from meta_harness.supervisor import moves, rules
 from meta_harness.supervisor.rules import Facts, decide
 
 from .test_rules import _every
@@ -64,8 +66,9 @@ def test_a_ready_task_is_offered_its_merge_and_one_the_code_host_refuses_its_pul
     assert decide(refused).moves == ("open_pull_request", "merge")
 
 
-def test_every_move_offered_is_a_known_one_and_only_an_operator_is_offered_any():
-    for facts in _every():
+@pytest.mark.parametrize("goal", rules.GOALS)
+def test_every_move_offered_is_a_known_one_and_only_an_operator_is_offered_any(goal):
+    for facts in _every(goal):
         decision = decide(facts)
         assert set(decision.moves) <= set(moves.MOVES), f"{facts}: {decision.moves}"
         if decision.owner != "operator":
@@ -199,9 +202,10 @@ def test_unstick_takes_no_step_for_a_closed_task_with_a_stale_record():
     assert unstick_api.plan([task])["moves"] == []
 
 
-def test_the_standings_step_owner_is_the_owner_of_every_situation_the_rules_return():
+@pytest.mark.parametrize("goal", rules.GOALS)
+def test_the_standings_step_owner_is_the_owner_of_every_situation_the_rules_return(goal):
     seen = set()
-    for facts in _every():
+    for facts in _every(goal):
         decision = decide(facts)
         if (decision.owner, decision.situation) in seen:
             continue
