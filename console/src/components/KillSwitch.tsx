@@ -6,9 +6,9 @@ import { api } from "../api";
 import { forget as forgetData, readNow, useData } from "../data";
 import { Details, Said } from "./Said";
 import { openText, retriesOf } from "./ReadFailed";
-import { when } from "./ui";
 import { useAction } from "../action";
 import { Failed } from "./Failed";
+import { dateTimeWithZone } from "../display";
 
 // The kill switch on every page: a Stop everything button in the header for whoever changes it (a sysadmin, by the
 // access table's kill_switch area), and while it is on, or a deploy drains, a banner over every page saying so, with
@@ -139,7 +139,7 @@ export function KillSwitchBanner() {
     );
   }
   if (!state || (!state.engaged && !state.draining)) return null;
-  const by = `${state.changed_by}, ${when(state.changed_at)}`;
+  const by = `${state.changed_by}, ${dateTimeWithZone(state.changed_at)}`;
   return (
     <>
       <Alert
@@ -155,7 +155,7 @@ export function KillSwitchBanner() {
             {error && (
               <div data-testid="kill-switch-stale">
                 <Text size="xs">
-                  Muxxy could not read this again{readAt ? ` (last read ${when(new Date(readAt).toISOString())})` : ""}, so it may have changed: {openText(error)}. {retriesOf(api.killSwitch())}
+                  Muxxy could not read this again{readAt ? ` (last read ${dateTimeWithZone(new Date(readAt).toISOString())})` : ""}, so it may have changed: {openText(error)}. {retriesOf(api.killSwitch())}
                 </Text>
                 {more && <Details>{more}</Details>}
               </div>

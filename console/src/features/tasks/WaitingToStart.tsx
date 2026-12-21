@@ -6,10 +6,11 @@ import { Alert, Anchor, Group, Stack, Text } from "@mantine/core";
 import { IconHourglass } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api, type IssueProgress, type Task } from "../../api";
-import { IssueLink, StatusBadge, when } from "../../components/ui";
+import { IssueLink, StatusBadge } from "../../components/ui";
 import { RaiseGoalBudget } from "../goals/budget";
 import { TaskName } from "../../components/TaskName";
 import { readNow, useData } from "../../data";
+import { dateTimeWithZone } from "../../display";
 
 // A task that has not started says why at the top of its page in a sentence, and what would start it: the action
 // when it is the operator's to take, or that nothing is needed. A blocked task shows each issue it waits on.
@@ -97,7 +98,7 @@ export function WaitingToStart({ task }: { task: Task }) {
         <Stack gap="xs" align="flex-start">
           <Text size="sm" component="div"><HoldLine held={task.held} inline={false} /></Text>
           <Action task={task} />
-          <Text size="sm" c="dimmed">{task.held?.yours ? "" : "Nothing for you to do. "}Waiting since {when(task.held!.since)}.</Text>
+          <Text size="sm" c="dimmed">{task.held?.yours ? "" : "Nothing for you to do. "}Waiting since {dateTimeWithZone(task.held!.since)}.</Text>
         </Stack>
       ) : (
         <Text size="sm"><Said served={task.starts} inline /></Text>

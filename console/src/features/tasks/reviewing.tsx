@@ -7,6 +7,7 @@ import { api, type MhEvent, type Task } from "../../api";
 import { PrLink, TitleLink } from "../../components/ui";
 import { TakeOverReview } from "./OperatorReview";
 import { runsGoing } from "./runsGoing";
+import { ago } from "../../display";
 
 // An agent's review of a pull request, while it runs. The operator stays in the loop: the console says a review
 // is under way wherever they are (the Overview, the task's page, the inbox), and one click opens the diff, where
@@ -31,11 +32,6 @@ export function reviewsInProgress(events: MhEvent[]): ReviewRun[] {
     open.set(run.task_id, { task_id: run.task_id, run_id: run.run_id, since: run.since });
   }
   return [...open.values()];
-}
-
-export function ago(iso: string, now = Date.now()): string {
-  const minutes = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
-  return minutes < 1 ? "just now" : minutes === 1 ? "1 minute ago" : `${minutes} minutes ago`;
 }
 
 // The link that puts the operator in the review: the task's diff, where line comments post to the pull request.

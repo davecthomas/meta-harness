@@ -8,6 +8,7 @@ import { describe as terminalLine } from "../../terminal";
 import { theme } from "../../theme";
 import { Checks, checksLabel, checksLine, useChecks } from "./Checks";
 import { NowLine } from "./TaskPath";
+import { timeWithSeconds } from "../../display";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -25,7 +26,7 @@ const CHECKS: PullChecks = {
 const NOW = Date.parse("2026-11-18T23:37:10Z");
 
 test("the checks read in one line: how many passed, the slowest still going, and how long it usually takes", () => {
-  expect(checksLine(CHECKS, NOW)).toBe("2 of 4 passed, sandbox running 2m 10s and 1 more, usually about 4m in all");
+  expect(checksLine(CHECKS, NOW)).toBe("2 of 4 passed, sandbox running 2 min 10 s and 1 more, usually about 4 min in all");
   const failed = { ...CHECKS, state: "failed" as const, passed: 3, failed: ["tests"], checks: CHECKS.checks.map((c) => ({ ...c, status: "completed", seconds: 100 })) };
   expect(checksLine(failed, NOW)).toBe("3 of 4 passed, failed: tests");
   expect(checksLine({ ...CHECKS, total: 0, checks: [] }, NOW)).toBe("Waiting for GitHub to start the checks");
@@ -34,7 +35,7 @@ test("the checks read in one line: how many passed, the slowest still going, and
   const ended = { ...CHECKS, passed: 2, total: 2, waiting_to_start: true, checks: [check("tests"), check("scan")] };
   expect(checksLine(ended, NOW)).toBe("Waiting for GitHub to start the checks. 2 passed so far");
   // A check of the default branch that does not run here, such as a deploy, does not lengthen "usually".
-  expect(checksLine({ ...CHECKS, usual_seconds: 462 }, NOW)).toContain("usually about 4m in all");
+  expect(checksLine({ ...CHECKS, usual_seconds: 462 }, NOW)).toContain("usually about 4 min in all");
 });
 
 test("a check that fails on the default branch too is named apart from the change's own, with no alarm", () => {
@@ -45,7 +46,7 @@ test("a check that fails on the default branch too is named apart from the chang
   expect(checksLine(both, NOW)).toBe("2 of 4 passed, failed: tests. e2e and sandbox fail on the default branch too");
   // While others run, the default branch's failures come after what still runs.
   const running = { ...CHECKS, inherited: ["lint"] };
-  expect(checksLine(running, NOW)).toBe("2 of 4 passed, sandbox running 2m 10s and 1 more, usually about 4m in all. lint fails on the default branch too");
+  expect(checksLine(running, NOW)).toBe("2 of 4 passed, sandbox running 2 min 10 s and 1 more, usually about 4 min in all. lint fails on the default branch too");
 
   render(<MantineProvider theme={theme}><Checks checks={onBase} error={null} retries={READS_AGAIN} /></MantineProvider>);
   expect(screen.getByTestId("check-e2e").textContent).toContain("Fails on the default branch too");
@@ -58,18 +59,18 @@ test("the Checks tab lists each check with its state, its time counted by the se
   vi.setSystemTime(NOW);
   render(<MantineProvider theme={theme}><Checks checks={CHECKS} error={null} retries={READS_AGAIN} /></MantineProvider>);
 
-  expect(screen.getByTestId("checks-summary").textContent).toContain("2 of 4 passed, sandbox running 2m 10s");
+  expect(screen.getByTestId("checks-summary").textContent).toContain("2 of 4 passed, sandbox running 2 min 10 s");
   expect(screen.getByTestId("checks-summary").textContent).toContain("pull request #9's newest commit, d778a19");
   const sandbox = screen.getByTestId("check-sandbox").textContent ?? "";
   expect(sandbox).toContain("Running");
-  expect(sandbox).toContain("2m 10s so far");
-  expect(sandbox).toContain("4m");
-  expect(screen.getByTestId("check-tests").textContent).toContain("Passed1m 40s");
+  expect(sandbox).toContain("2 min 10 s so far");
+  expect(sandbox).toContain("4 min");
+  expect(screen.getByTestId("check-tests").textContent).toContain("Passed1 min 40 s");
   expect(screen.getByTestId("check-scan").textContent).toContain("Skipped");
   expect(screen.getAllByRole("link", { name: "Log" })[0].getAttribute("href")).toBe("https://github.com/o/r/runs/sandbox");
 
   act(() => void vi.advanceTimersByTime(5000));
-  expect(screen.getByTestId("check-sandbox").textContent).toContain("2m 15s so far");
+  expect(screen.getByTestId("check-sandbox").textContent).toContain("2 min 15 s so far");
 });
 
 test("checks that cannot be read say why, and a later failure keeps the last ones on show", () => {
@@ -128,10 +129,10 @@ test("the line above the terminal, and a board's card, say the task waits for ch
     ev("pull_request_opened", "2026-11-18T23:35:00Z", { pr_url: "https://github.com/o/r/pull/9", files: ["a"] }),
   ];
   const { rerender } = render(<MantineProvider theme={theme}><NowLine events={events} checks={CHECKS} /></MantineProvider>);
-  expect(screen.getByTestId("now-line").textContent).toBe("Waiting for the pull request's checks, 2m 10s so far. 2 of 4 passed, sandbox running 2m 10s and 1 more, usually about 4m in all");
+  expect(screen.getByTestId("now-line").textContent).toBe("Waiting for the pull request's checks, 2 min 10 s so far. 2 of 4 passed, sandbox running 2 min 10 s and 1 more, usually about 4 min in all");
 
   rerender(<MantineProvider theme={theme}><NowLine events={events} compact /></MantineProvider>);
-  expect(screen.getByTestId("now-line").textContent).toBe("Waiting for the pull request's checks, 2m 10s");
+  expect(screen.getByTestId("now-line").textContent).toBe("Waiting for the pull request's checks, 2 min 10 s");
 
   // Once the checks are in, nothing is going until the review's run records its start.
   rerender(<MantineProvider theme={theme}><NowLine events={[...events, ev("pull_request_checks", "2026-11-18T23:39:00Z", { state: "passed", failed: [] })]} compact /></MantineProvider>);
@@ -139,7 +140,8 @@ test("the line above the terminal, and a board's card, say the task waits for ch
 });
 
 test("the terminal says when a wait for checks starts and how it ends", () => {
-  const text = (type: string, payload: Record<string, unknown>) => terminalLine(ev(type, "2026-11-18T23:35:00Z", payload))?.text.slice(9);
+  const at = "2026-11-18T23:35:00Z";
+  const text = (type: string, payload: Record<string, unknown>) => terminalLine(ev(type, at, payload))?.text.slice(timeWithSeconds(at).length + 1);
   expect(text("pull_request_opened", { pr_url: "https://github.com/o/r/pull/9" })).toBe("pull request https://github.com/o/r/pull/9 opened. Waiting for the code host's checks: several minutes with nothing to print");
   expect(text("attempt_finished", { attempt: 3, tier: "fix", candidate: "harness:a/b:c", decision: "finished", spent_usd: "0.1" })).toContain("the code host's checks run on them");
   expect(text("attempt_finished", { attempt: 1, tier: "standard", candidate: "harness:a/b:c", decision: "finished", spent_usd: "0.1" })).toBe("attempt 1 on harness:a/b:c: finished, $0.10");

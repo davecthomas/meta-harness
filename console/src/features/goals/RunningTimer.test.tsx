@@ -4,7 +4,7 @@ import { act, render, screen } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
-import { RunningTimer, formatRunning } from "./RunningTimer";
+import { RunningTimer } from "./RunningTimer";
 
 type Fields = { id: string; status: string; running_seconds: number | null; running_since: string | null; running_as_of: string | null };
 const base: Fields = { id: "g1", status: "active", running_seconds: 6128, running_since: "2026-01-01T00:00:00Z", running_as_of: "2026-01-01T00:01:00Z" };
@@ -20,43 +20,37 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("formats the time", () => {
-  expect(formatRunning(6128)).toBe("1h 42m 08s");
-  expect(formatRunning(65)).toBe("1m 05s");
-  expect(formatRunning(11520, true)).toBe("3h 12m");
-});
-
 test("a running goal counts up each second", () => {
   show({});
-  expect(text()).toBe("1h 42m 08s");
+  expect(text()).toBe("1 h 42 min 08 s");
   act(() => { vi.advanceTimersByTime(3000); });
-  expect(text()).toBe("1h 42m 11s");
+  expect(text()).toBe("1 h 42 min 11 s");
 });
 
 test("a paused goal holds its total", () => {
   show({ status: "paused", running_since: null });
   act(() => { vi.advanceTimersByTime(5000); });
-  expect(text()).toBe("1h 42m 08s");
+  expect(text()).toBe("1 h 42 min 08 s");
 });
 
 test("a met goal shows Took", () => {
   show({ status: "met", running_seconds: 11520, running_since: null });
-  expect(text()).toBe("Took 3h 12m");
+  expect(text()).toBe("Took 3 h 12 min");
 });
 
 test("a clock hours off shows the server's time", () => {
   vi.setSystemTime(new Date("2031-06-01T12:00:00Z"));
   show({});
-  expect(text()).toBe("1h 42m 08s");
+  expect(text()).toBe("1 h 42 min 08 s");
   act(() => { vi.advanceTimersByTime(2000); });
-  expect(text()).toBe("1h 42m 10s");
+  expect(text()).toBe("1 h 42 min 10 s");
 });
 
 test("a new figure from a live update replaces the count", () => {
   const view = show({});
   act(() => { vi.advanceTimersByTime(4000); });
   view.rerender(<MantineProvider theme={theme}><RunningTimer goal={{ ...base, running_seconds: 7200, running_as_of: "2026-01-01T00:02:00Z" }} /></MantineProvider>);
-  expect(text()).toBe("2h 00m 00s");
+  expect(text()).toBe("2 h 00 min 00 s");
 });
 
 test("no figure shows no timer", () => {
@@ -77,9 +71,9 @@ test("a goal being planned shows its total, not the time since planning was aske
   const fetched = vi.fn();
   vi.stubGlobal("fetch", fetched);
   show({ status: "planning" });
-  expect(text()).toBe("1h 42m 08s");
+  expect(text()).toBe("1 h 42 min 08 s");
   act(() => { vi.advanceTimersByTime(3000); });
-  expect(text()).toBe("1h 42m 11s");
+  expect(text()).toBe("1 h 42 min 11 s");
   expect(fetched).not.toHaveBeenCalled();
 });
 

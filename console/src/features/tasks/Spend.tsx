@@ -1,6 +1,6 @@
 import { Badge, Code, Group, Stack, Text, Tooltip } from "@mantine/core";
 import type { MhEvent } from "../../api";
-import { usd as money } from "../../money";
+import { money, numberShort } from "../../display";
 
 // What a task's model calls cost, live: the total, the tokens, the cost by model and by attempt, and what the
 // run under way has cost so far (the model calls since the last attempt finished).
@@ -43,10 +43,6 @@ export function spendOf(events: MhEvent[]): TaskSpend {
   return out;
 }
 
-function tokens(n: number): string {
-  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
-}
-
 // The task's cost, with the model breakdown on hover and each finished attempt's cost.
 // total: what the task's runs have spent, as its Spend tab and its spend limit count it (the Task API's spend
 // report), so the header, the tab and the path say one number. While a run is under way, what it has cost so far
@@ -72,7 +68,7 @@ export function SpendLine({ spend, turn, total, running, model }: { spend: TaskS
         {total !== undefined && running && spend.underWay > 0 && (
           <Text size="xs" c="dimmed" data-testid="task-spend-under-way">+ {money(spend.underWay)} in the run under way</Text>
         )}
-        <Text size="xs" c="dimmed">{tokens(spend.input)} in · {tokens(spend.output)} out</Text>
+        <Text size="xs" c="dimmed">{numberShort(spend.input)} in · {numberShort(spend.output)} out</Text>
       </Group>
       {running && model && <Text size="xs" c="dimmed">Run under way on <Code>{model}</Code></Text>}
       {spend.byAttempt.length > 1 && (

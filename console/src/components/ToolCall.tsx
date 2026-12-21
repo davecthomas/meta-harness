@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Code, SegmentedControl, Stack, UnstyledButton, Text } from "@mantine/core";
 import { callBody, outputText } from "../toolCalls";
+import { number } from "../display";
 
 const WRAP = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;
 
@@ -31,7 +32,7 @@ export function ToolCall({ tool, args, output, error = false }: { tool: string; 
             <Code block c={color} style={WRAP}>
               {out.first.length === 0 && out.cut === 0 ? "(no output)" : out.first.join("\n")}
               {more && out.rest.length > 0 ? `\n${out.rest.join("\n")}` : ""}
-              {(more || out.rest.length === 0) && out.cut > 0 ? `\n… ${out.cut.toLocaleString()} more characters were not kept` : ""}
+              {(more || out.rest.length === 0) && out.cut > 0 ? `\n… ${number(out.cut)} more characters were not kept` : ""}
             </Code>
           )}
           {!more && out.rest.length > 0 && (

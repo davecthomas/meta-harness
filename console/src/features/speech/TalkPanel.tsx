@@ -7,7 +7,7 @@ import { api } from "../../api";
 import { buttonLabel, type Given } from "../../commands";
 import { Failed } from "../../components/Failed";
 import { useData } from "../../data";
-import { usd, usdShort } from "../../money";
+import { money, moneyShort } from "../../display";
 import { NO, YES, type Asked, type Did, type Line, type Shown } from "./conversation";
 
 // What shows under the Talk button while a conversation is on and after it ends: whose turn it is, what both
@@ -103,7 +103,7 @@ function Question({ asked, say }: { asked: Asked; say: (words: string) => void }
   const [pressed, setPressed] = useState("");
   const rows: [string, string][] = [];
   if (about) rows.push([given.task ? "Task" : "Goal", about]);
-  if (given.amount !== undefined) rows.push(["Amount", usdShort(given.amount)]);
+  if (given.amount !== undefined) rows.push(["Amount", moneyShort(given.amount)]);
   if (given.words) rows.push(["Words", given.words]);
   const press = (answer: string) => {
     setPressed(answer);
@@ -145,7 +145,7 @@ function Over({ talk, close }: { talk: Shown; close: () => void }) {
     );
   }
   if (talk.ended) {
-    const cost = Number(talk.ended.usd) > 0 ? ` It cost ${usd(talk.ended.usd)}.` : "";
+    const cost = Number(talk.ended.usd) > 0 ? ` It cost ${money(talk.ended.usd)}.` : "";
     return <Text size="sm" role="status" data-testid="talk-ended">{talk.ended.says}{cost}</Text>;
   }
   // The person ended it, and the planner's last frame, with the cost, is on its way.

@@ -22,11 +22,12 @@ import { SplitNote } from "../SplitNote";
 import { IssueOpensProvider, opensPanel } from "../IssueOpens";
 import { originals } from "../splits";
 import { refLabel, trackerTitle } from "../../../api";
-import { DataTable, Empty, IssueLink, ScrollFold, SectionTitle, when } from "../../../components/ui";
+import { DataTable, Empty, IssueLink, ScrollFold, SectionTitle } from "../../../components/ui";
 import { useNow } from "../../../clock";
 import type { GoalTabProps } from "./types";
 import { changeLink } from "../changeLink";
 import { noTasksSaid, useTakesByLabel } from "../noTasks";
+import { dateTimeWithZone, duration } from "../../../display";
 
 // When the board last refreshed, counted up each second, or why its latest refresh failed.
 function Refreshed({ at, error }: { at: number | null; error: string | null }) {
@@ -35,8 +36,7 @@ function Refreshed({ at, error }: { at: number | null; error: string | null }) {
   const down = useOutside();
   if (error) return <Text size="xs" c={down.length ? "dimmed" : "red"} data-testid="refreshed">not refreshed: {error}</Text>;
   if (at === null) return null;
-  const seconds = Math.max(0, Math.round((now - at) / 1000));
-  return <Text size="xs" c="dimmed" data-testid="refreshed">updated {seconds < 2 ? "just now" : `${seconds} seconds ago`}</Text>;
+  return <Text size="xs" c="dimmed" data-testid="refreshed">updated {now - at < 1500 ? "just now" : `${duration(now - at)} ago`}</Text>;
 }
 
 // The goal's issues in a box that scrolls and folds once there are some; an empty goal's one line needs no box.
@@ -90,7 +90,7 @@ export function WorkTab(props: GoalTabProps) {
                 <Table.Tr key={i.ref}>
                   <Table.Td><IssueLink issueRef={i.ref} /></Table.Td>
                   <Table.Td><Text size="sm">{i.title}</Text></Table.Td>
-                  <Table.Td><Text size="sm" c="dimmed">{when(i.updated_at)}</Text></Table.Td>
+                  <Table.Td><Text size="sm" c="dimmed">{dateTimeWithZone(i.updated_at)}</Text></Table.Td>
                   <Table.Td>
                     {i.held_by && <HolderLink id={i.held_by} size="xs" />}
                   </Table.Td>
@@ -112,7 +112,7 @@ export function WorkTab(props: GoalTabProps) {
             <Group gap="md">
             {states && (
               <Text size="xs" c="dimmed" data-testid="states-checked">
-                {states.complete ? "issue states read from " + trackerTitle(goal.tracker ?? "github") : "some issue states could not be read from " + trackerTitle(goal.tracker ?? "github") + "; last tried"} {when(states.at)}
+                {states.complete ? "issue states read from " + trackerTitle(goal.tracker ?? "github") : "some issue states could not be read from " + trackerTitle(goal.tracker ?? "github") + "; last tried"} {dateTimeWithZone(states.at)}
               </Text>
             )}
             <Refreshed at={refreshed} error={refreshError} />

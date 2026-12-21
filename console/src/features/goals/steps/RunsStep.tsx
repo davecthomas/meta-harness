@@ -7,7 +7,7 @@ import { Collapse, Group, NumberInput, Stack, Switch, Text, UnstyledButton } fro
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 import type { IssueSource } from "../../../api";
-import { usdShort } from "../../../money";
+import { dollarInput, moneyShort, percent, percentInput } from "../../../display";
 import { AUTONOMY, AutonomyPicker, approvesItself } from "../autonomy";
 import { LabelField } from "../LabelField";
 import { PARALLEL_HELP } from "../parallel";
@@ -75,7 +75,7 @@ export function RunsStep(props: {
   // The overage that keeps the budget plus its overage at or below the ceiling (planner/budget.capped).
   const room = ceiling !== null && budget !== "" ? overageRoom(budget, ceiling) : undefined;
   const budgetNote = <CeilingNote ceiling={ceiling} reached={atCeiling} raises={raises} />;
-  const budgetText = budget === "" ? "No budget" : usdShort(budget);
+  const budgetText = budget === "" ? "No budget" : moneyShort(budget);
   return (
     <StepPanel n={props.n ?? 4} question="How should it run?" answer={form.runsAnswer} open={props.open && !all} done={props.done} locked={all} changed={props.changed} onEdit={props.onEdit}>
       {props.sets}
@@ -103,7 +103,7 @@ export function RunsStep(props: {
             label="Budget per month"
             description={<>The most the goal spends in a month. It stops taking in issues when it reaches this. {budgetNote}</>}
             required
-            prefix="$"
+            {...dollarInput()}
             min={0}
             max={ceiling ?? undefined}
             decimalScale={2}
@@ -153,7 +153,7 @@ export function RunsStep(props: {
                   <NumberInput
                     label="Budget"
                     description={<>Leave empty for no budget: each task still stops at its own spend limit. {budgetNote}</>}
-                    prefix="$"
+                    {...dollarInput()}
                     min={0}
                     max={ceiling ?? undefined}
                     decimalScale={2}
@@ -165,7 +165,7 @@ export function RunsStep(props: {
                 )}
                 {budget !== "" &&
                   (locked.has("overage") ? (
-                    <LockedValue lead="Allowed overage.">{overage === "" ? "The default" : `${overage}%`}</LockedValue>
+                    <LockedValue lead="Allowed overage.">{overage === "" ? "The default" : percent(overage)}</LockedValue>
                   ) : (
                     <NumberInput
                       label="Allowed overage"
@@ -175,7 +175,7 @@ export function RunsStep(props: {
                           {room !== undefined && Number(overage) >= room && <> <CeilingNote ceiling={ceiling} reached raises={raises} /></>}
                         </>
                       }
-                      suffix="%"
+                      {...percentInput()}
                       min={0}
                       max={room}
                       allowDecimal={false}

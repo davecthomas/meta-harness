@@ -3,7 +3,7 @@ import { Card, Group, SimpleGrid, Text, Tooltip } from "@mantine/core";
 import { api } from "../../api";
 import { ErrorAlert } from "../../components/ui";
 import { pressKeys } from "../../components/press";
-import { dollarHours, usd } from "../../money";
+import { dollarHours, money, number, share } from "../../display";
 import type { Both } from "./api";
 import { BoardChart, RankCard } from "./Leaderboard";
 import { MetricDialog, type ChartedFigure } from "./MetricChart";
@@ -72,17 +72,17 @@ function FigureCard(props: { label: string; testid: string; onOpen: () => void; 
 // costs answer's scope), so the words say the figures are theirs. GET /v1/performance decides which tasks count.
 export function KeyNumbers({ from, to, own = false }: { from: string; to: string; own?: boolean }) {
   const { data: found, error } = useData(api.performance({ from, to }), { keep: true });
-  const money = (value: number | null) => (value === null ? "none" : usd(value));
-  const tries = (value: number | null) => (value === null ? "none" : value.toFixed(value % 1 ? 1 : 0));
+  const cost = (value: number | null) => (value === null ? "none" : money(value));
+  const tries = (value: number | null) => (value === null ? "none" : number(value, value % 1 ? 1 : 0));
   const first = found?.first_try_green;
   const [open, setOpen] = useState<ChartedFigure | null>(null);
   const FIGURES: Record<string, ChartedFigure> = {
     dollar_hours_per_completed_task: { metric: "dollar_hours_per_completed_task", label: "Dollar-hours per successful task", show: dh },
     tries_to_green: { metric: "tries_to_green", label: "Tries until merged", show: tries },
-    first_try_green: { metric: "first_try_green", label: "Merged on the first try", show: (v) => (v === null ? "none" : `${Math.round(v * 100)}%`) },
-    cost_per_task: { metric: "cost_per_task", label: "Cost per task", show: money },
-    cost_per_pull_request: { metric: "cost_per_pull_request", label: "Cost per pull request", show: money },
-    cost_per_goal: { metric: "cost_per_goal", label: "Cost per goal", show: money },
+    first_try_green: { metric: "first_try_green", label: "Merged on the first try", show: (v) => (v === null ? "none" : share(v)) },
+    cost_per_task: { metric: "cost_per_task", label: "Cost per task", show: cost },
+    cost_per_pull_request: { metric: "cost_per_pull_request", label: "Cost per pull request", show: cost },
+    cost_per_goal: { metric: "cost_per_goal", label: "Cost per goal", show: cost },
   };
   if (error) return <ErrorAlert error={error} />;
   if (!found) return null;
@@ -97,18 +97,18 @@ export function KeyNumbers({ from, to, own = false }: { from: string; to: string
           <Tooltip label="The share of merged tasks whose first run's pull request merged with no fix run." multiline maw={360}>
             <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Merged on the first try</Text>
           </Tooltip>
-          <Text fz={32} fw={700} lh={1.1} mt={6}>{first?.rate == null ? "none" : `${Math.round(first.rate * 100)}%`}</Text>
+          <Text fz={32} fw={700} lh={1.1} mt={6}>{first?.rate == null ? "none" : share(first.rate)}</Text>
           <Text size="xs" c="dimmed" mt={6}>{first?.of ? `${first.count} of ${first.of} merged tasks` : "No merged tasks in this range"}</Text>
         </FigureCard>
-        <Big testid="cost-per-task" label="Cost per task" both={found.cost_per_task} show={money} of="tasks" onOpen={() => setOpen(FIGURES.cost_per_task)} />
-        <Big testid="cost-per-pr" label="Cost per pull request" both={found.cost_per_pull_request} show={money} of="pull requests" onOpen={() => setOpen(FIGURES.cost_per_pull_request)} />
-        <Big testid="cost-per-goal" label="Cost per goal" both={found.cost_per_goal} show={money} of="goals" onOpen={() => setOpen(FIGURES.cost_per_goal)} />
+        <Big testid="cost-per-task" label="Cost per task" both={found.cost_per_task} show={cost} of="tasks" onOpen={() => setOpen(FIGURES.cost_per_task)} />
+        <Big testid="cost-per-pr" label="Cost per pull request" both={found.cost_per_pull_request} show={cost} of="pull requests" onOpen={() => setOpen(FIGURES.cost_per_pull_request)} />
+        <Big testid="cost-per-goal" label="Cost per goal" both={found.cost_per_goal} show={cost} of="goals" onOpen={() => setOpen(FIGURES.cost_per_goal)} />
       </SimpleGrid>
       {found.leaderboard && <BoardChart board={found.leaderboard} own={own} />}
       {/* A deploy's test tasks belong to no goal, so they are never among a person's own. */}
       <Text size="sm" c="dimmed" mb="lg" data-testid="key-numbers-note">
-        {found.tasks} tasks{own ? " of your goals" : ""} finished in this range, {found.merged} merged. {usd(Number(found.total_usd))} spent:{" "}
-        {usd(Number(found.review_loop_usd))} in review and fix runs, {usd(Number(found.planning_usd ?? 0))} on planning, and {usd(Number(found.wasted_usd))} on
+        {found.tasks} tasks{own ? " of your goals" : ""} finished in this range, {found.merged} merged. {money(Number(found.total_usd))} spent:{" "}
+        {money(Number(found.review_loop_usd))} in review and fix runs, {money(Number(found.planning_usd ?? 0))} on planning, and {money(Number(found.wasted_usd))} on
         tasks that did not merge.{own ? "" : " These numbers leave out the test tasks a deploy runs."}
       </Text>
       {open && <MetricDialog figure={open} from={from} to={to} onClose={() => setOpen(null)} />}

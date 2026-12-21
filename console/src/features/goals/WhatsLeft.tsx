@@ -13,7 +13,7 @@ import { SettingLink } from "../../components/SettingLink";
 import { IssueLink, PrLink, StatusBadge } from "../../components/ui";
 import { VoiceMark } from "../../components/Voice";
 import { useData } from "../../data";
-import { usd } from "../../money";
+import { money } from "../../display";
 import { beingWritten } from "../narratives/api";
 import { joined } from "../tasks/HolderLine";
 import { AUTONOMY, approvesItself, type Autonomy } from "./autonomy";
@@ -51,7 +51,7 @@ export function startSays(how: How, autonomy: Autonomy, budget: string, planning
         : "Muxxy starts the tasks once you approve the plan.";
   // A planning run always has a spend limit (config/kinds.py check_planning): null is one the planner could not
   // read, so no figure is named.
-  const costs = planning ? `The new goal's budget is ${usd(budget)}, and its planning run may spend up to ${usd(planning)}.` : `The new goal's budget is ${usd(budget)}.`;
+  const costs = planning ? `The new goal's budget is ${money(budget)}, and its planning run may spend up to ${money(planning)}.` : `The new goal's budget is ${money(budget)}.`;
   return `${does} ${costs}`;
 }
 

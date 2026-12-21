@@ -4,9 +4,8 @@ import { Anchor, Button, Center, Group, Loader, Paper, SimpleGrid, Stack, Table,
 import { IconPlus } from "@tabler/icons-react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, goalLabel, goalStatus, type RepoHealth } from "../../api";
-import { ErrorAlert, PageHeader, StatusBadge, when, usePageTitle } from "../../components/ui";
+import { ErrorAlert, PageHeader, StatusBadge, usePageTitle } from "../../components/ui";
 import { KindPanel } from "../config/ConfigPage";
-import { span } from "../tasks/path";
 import { issueUrl } from "../trackers/refs";
 import { Activity } from "./Activity";
 import { BaseBadge } from "./RepoMarker";
@@ -14,6 +13,7 @@ import { useReposHealth } from "./health";
 import { useRepoTabs } from "./tabs";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { READS_AGAIN, useData } from "../../data";
+import { dateTimeWithZone, duration } from "../../display";
 
 // Everything about the repos Muxxy works in, in one place: how each one's own checks and deploy stand (Health),
 // the pull requests Muxxy opened in each (Activity), and the settings Muxxy keeps for it (Settings). Goals stay
@@ -118,7 +118,7 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
           </Stack>
           <Stack gap={2}>
             <Label>How long the checks take</Label>
-            <Text size="sm">{repo.usual_seconds ? `Usually ${span(repo.usual_seconds * 1000)}` : "Not known yet"}</Text>
+            <Text size="sm">{repo.usual_seconds ? `Usually ${duration(repo.usual_seconds * 1000)}` : "Not known yet"}</Text>
             {!held && repo.reruns.map((r) => <Text key={r.check} size="xs" c="dimmed">{r.check} was run again {count(r.times, "time", "times")} this week</Text>)}
           </Stack>
           <Stack gap={2}>
@@ -129,14 +129,14 @@ function RepoBox({ repo }: { repo: RepoHealth }) {
                 <Text size="sm" lineClamp={2}>{repo.deployed.title || repo.deployed.sha.slice(0, 7)}</Text>
                 <Text size="xs" c={repo.deployed.state === "failed" && !held ? "red" : "dimmed"}>
                   {DEPLOY_WORDS[repo.deployed.state] ?? "Deploying now"}
-                  {repo.deployed.at ? `, ${when(repo.deployed.at)}` : ""}
+                  {repo.deployed.at ? `, ${dateTimeWithZone(repo.deployed.at)}` : ""}
                   {repo.deployed.url && <> · <Anchor href={repo.deployed.url} target="_blank" rel="noreferrer" size="xs">Deploy log</Anchor></>}
                 </Text>
               </>
             ) : repo.live ? (
               <>
                 <Anchor component={Link} to={`/tasks/${repo.live.task_id}`} size="sm" lineClamp={2}>{repo.live.title || repo.live.task_id}</Anchor>
-                {repo.live.at && <Text size="xs" c="dimmed">{when(repo.live.at)}</Text>}
+                {repo.live.at && <Text size="xs" c="dimmed">{dateTimeWithZone(repo.live.at)}</Text>}
               </>
             ) : repo.deploy_check ? (
               <Text size="sm" c="dimmed">The deploy job has not run on the newest commit yet.</Text>

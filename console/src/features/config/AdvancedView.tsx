@@ -4,7 +4,7 @@ import { IconPlus } from "@tabler/icons-react";
 import { InlineField, type DraftProps } from "../../components/InlineField";
 import { PickedName } from "../../components/PickedName";
 import { Facts, SectionTitle } from "../../components/ui";
-import { usd, usdWhole } from "../../money";
+import { decimal, money, moneyWhole, number, percent, type Amount } from "../../display";
 import { LabelOption, useLabelSuggestions } from "../goals/LabelField";
 import { api } from "../../api";
 import { Details } from "../../components/Said";
@@ -41,20 +41,18 @@ const WHOLE: AdvancedType[] = ["whole_dollars", "whole_number", "percent", "seco
 
 const isSet = (value: unknown) => value !== undefined && value !== null && value !== "";
 
-// A count as people read it: "3,600", "0.5".
-const count = (value: unknown) => Number(value).toLocaleString("en-US", { maximumFractionDigits: 2 });
-
 // A count with its unit, in the singular for 1: "1 day", "300 seconds".
-const counted = (value: unknown, unit: string) => `${count(value)} ${Number(value) === 1 ? unit : `${unit}s`}`;
+const counted = (value: unknown, unit: string) => `${number(value as Amount)} ${Number(value) === 1 ? unit : `${unit}s`}`;
 
-// A number of a type as a field shows it.
+// A number of a type as a field shows it, written with display.ts.
 function formatted(type: AdvancedType, value: unknown): string {
-  if (type === "amount") return usd(value as string | number);
-  if (type === "whole_dollars") return usdWhole(value as string | number);
-  if (type === "percent") return `${count(value)}%`;
+  const amount = value as Amount;
+  if (type === "amount") return money(amount);
+  if (type === "whole_dollars") return moneyWhole(amount);
+  if (type === "percent") return percent(amount);
   if (type === "seconds") return counted(value, "second");
   if (type === "days") return counted(value, "day");
-  return count(value);
+  return number(amount);
 }
 
 // What follows a number: the setting's rate, such as "per task", or its unit, such as "GB", in the singular for 1.
@@ -68,7 +66,7 @@ function after(setting: AdvancedSetting, value: unknown): string {
 // An end of a range as an error or a tip says it: an amount in whole dollars when it has no cents, and a number
 // with its unit, but not its rate.
 function limitText(type: AdvancedType, setting: AdvancedSetting, value: string): string {
-  const shown = type === "amount" && Number.isInteger(Number(value)) ? usdWhole(value) : formatted(type, value);
+  const shown = type === "amount" && Number.isInteger(Number(value)) ? moneyWhole(value) : formatted(type, value);
   return setting.per?.startsWith("per ") ? shown : `${shown}${after(setting, value)}`;
 }
 
@@ -104,7 +102,7 @@ function outside(type: AdvancedType, setting: AdvancedSetting, value: number, kn
 
 // A number as the document stores it: an amount as text to the cent, as the service's examples write it.
 function stored(type: AdvancedType, value: number): string | number {
-  if (type === "amount") return value.toFixed(2);
+  if (type === "amount") return decimal(value, 2);
   return WHOLE.includes(type) ? Math.round(value) : value;
 }
 
@@ -143,7 +141,7 @@ function numberField(s: Staging, setting: AdvancedSetting, type: AdvancedType, k
       label={setting.label}
       value={value}
       decimalScale={type === "amount" || type === "days" ? 2 : 0}
-      prefix={type === "amount" || type === "whole_dollars" ? "$" : undefined}
+      unit={type === "amount" || type === "whole_dollars" ? "dollars" : undefined}
       allowEmpty
       opened={open}
       display={<Text size="sm" fw={600}>{shown}</Text>}
@@ -187,7 +185,7 @@ function sizesField(s: Staging, setting: AdvancedSetting, type: AdvancedType, kn
             label={`${setting.label}, ${size}`}
             value={value}
             decimalScale={type === "amount" ? 2 : 0}
-            prefix={type === "amount" ? "$" : undefined}
+            unit={type === "amount" ? "dollars" : undefined}
             allowEmpty
             opened={open && i === 0}
             display={<Text size="sm" fw={600}>{shown}</Text>}

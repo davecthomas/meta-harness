@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { MhEvent } from "../../api";
-import { STEP_EVENTS, candidateName, linkLabel, mergeChecksTitle, onBaseToo, rows, span, steps, totals, withBaseFailures, withWait } from "./path";
+import { STEP_EVENTS, candidateName, linkLabel, mergeChecksTitle, onBaseToo, rows, steps, totals, withBaseFailures, withWait } from "./path";
 import { leaks } from "../../said";
 
 let n = 0;
@@ -128,8 +128,7 @@ test("a run its goal's pause stopped is no failure: it says the next run goes on
   expect(path[1].detail).toBe("Its goal paused, so it stopped after its turn. The next run goes on from its work");
 });
 
-test("lengths of time and candidates read short", () => {
-  expect([4_000, 372_000, 3_720_000, 183_600_000].map(span)).toEqual(["4s", "6m 12s", "1h 2m", "2d 3h"]);
+test("candidates read short", () => {
   expect(candidateName("harness:pi-careful/claude:claude-opus-5-5")).toBe("pi-careful · claude-opus-5-5");
   expect(candidateName("someone")).toBe("someone");
 });

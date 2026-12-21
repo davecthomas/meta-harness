@@ -4,7 +4,7 @@ import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { DataTable, ErrorAlert, SectionTitle } from "../../components/ui";
-import { usd } from "../../money";
+import { money, share } from "../../display";
 import { seriesColor } from "../../components/SeriesChart";
 import type { GoalCosts as Found } from "./api";
 import { useData } from "../../data";
@@ -55,8 +55,7 @@ export function GoalCosts({ from, to }: { from: string; to: string }) {
   const over = done.length ? done : found.goals;
   const parts = composition(over);
   const average = over.reduce((sum, g) => sum + g.total, 0) / over.length;
-  const percent = (share: number) => `${Math.round(share * 100)}%`;
-  const cell = (value: number | undefined) => (value ? usd(value) : <Text span c="dimmed">none</Text>);
+  const cell = (value: number | undefined) => (value ? money(value) : <Text span c="dimmed">none</Text>);
   return (
     <Paper p="md" mb="lg" withBorder data-testid="goal-costs">
       <SectionTitle>Goal Cost Composition</SectionTitle>
@@ -70,10 +69,10 @@ export function GoalCosts({ from, to }: { from: string; to: string }) {
           size={190}
           thickness={26}
           aria-label="The share of a goal's cost that goes to each stage"
-          sections={parts.filter((p) => p.share > 0).map((p) => ({ value: p.share * 100, color: seriesColor(p.stage, STAGES), tooltip: `${STAGE_NAMES[p.stage]}: ${percent(p.share)}` }))}
+          sections={parts.filter((p) => p.share > 0).map((p) => ({ value: p.share * 100, color: seriesColor(p.stage, STAGES), tooltip: `${STAGE_NAMES[p.stage]}: ${share(p.share)}` }))}
           label={
             <Stack gap={0} align="center">
-              <Text fz={22} fw={700} lh={1.1}>{usd(average)}</Text>
+              <Text fz={22} fw={700} lh={1.1}>{money(average)}</Text>
               <Text size="xs" c="dimmed">per goal</Text>
             </Stack>
           }
@@ -83,8 +82,8 @@ export function GoalCosts({ from, to }: { from: string; to: string }) {
             <Group key={p.stage} gap="sm" wrap="nowrap" title={STAGE_HELP[p.stage]} data-testid={`stage-${p.stage}`}>
               <span style={{ width: 12, height: 12, borderRadius: 3, background: seriesColor(p.stage, STAGES), flex: "none" }} />
               <Text size="sm" w={110}>{STAGE_NAMES[p.stage]}</Text>
-              <Text size="sm" fw={700} w={48} ta="right">{percent(p.share)}</Text>
-              <Text size="sm" c="dimmed">{usd(p.usd)}</Text>
+              <Text size="sm" fw={700} w={48} ta="right">{share(p.share)}</Text>
+              <Text size="sm" c="dimmed">{money(p.usd)}</Text>
             </Group>
           ))}
         </Stack>
@@ -103,7 +102,7 @@ export function GoalCosts({ from, to }: { from: string; to: string }) {
               <Table.Td>
                 <Anchor component={Link} to={`/goals/${goal.goal_id}`} size="sm">{goal.title}</Anchor>
               </Table.Td>
-              <Table.Td><Text size="sm" fw={600}>{usd(goal.total)}</Text></Table.Td>
+              <Table.Td><Text size="sm" fw={600}>{money(goal.total)}</Text></Table.Td>
               {STAGES.map((s) => <Table.Td key={s}><Text size="sm">{cell(goal.parts[s])}</Text></Table.Td>)}
             </Table.Tr>
           ))}

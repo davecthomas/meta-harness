@@ -7,6 +7,7 @@ import { ReadFailed } from "../../components/ReadFailed";
 import { useData } from "../../data";
 import { useOutside } from "../../components/Outside";
 import { Said } from "../../components/Said";
+import { ago } from "../../display";
 
 // The Needs you list is the supervisor's: what it found an operator to have. So the Overview says when the
 // supervisor itself is not keeping up (off, late, or failing), and when a goal's sweep cannot finish, since
@@ -20,7 +21,7 @@ export function supervisorTrouble(state: SupervisorState, now = Date.now()): str
   // Whether it is late is the planner's to say (late); the minutes are only said.
   const at = pass?.at ? Date.parse(pass.at) : NaN;
   if (state.late && (!pass || Number.isNaN(at))) trouble.push("The Task Manager has not finished checking the tasks yet.");
-  else if (state.late) trouble.push(`The Task Manager last finished checking the tasks ${Math.round((now - at) / 60000)} minutes ago. It should check every ${state.every_seconds} seconds.`);
+  else if (state.late) trouble.push(`The Task Manager last finished checking the tasks ${ago(at, now)}. It should check every ${state.every_seconds} seconds.`);
   for (const error of pass?.errors ?? []) trouble.push(`The Task Manager could not check a task: ${error}`);
   return trouble;
 }

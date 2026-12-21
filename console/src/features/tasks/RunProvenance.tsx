@@ -1,8 +1,8 @@
 import { Anchor, Group, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import type { MhEvent } from "../../api";
-import { when } from "../../components/ui";
 import { CandidateName } from "./words";
+import { dateTimeWithZone, timeWithZone } from "../../display";
 
 // Where each of a task's runs came from, as the run service recorded it before the run started (the
 // run_provenance event): its kind, the pair that ran it, the run it followed on from, and which of the task's
@@ -68,13 +68,13 @@ export function runSpan(origin: RunOrigin, events: MhEvent[]): string {
   const last = events
     .filter((e) => (e.run_id ?? e.payload?.run_id) === origin.runId && e.position > origin.position)
     .sort((a, b) => b.position - a.position)[0];
-  if (!last) return `${when(start.time_utc)} to now, still running`;
+  if (!last) return `${dateTimeWithZone(start.time_utc)} to now, still running`;
   const from = new Date(start.time_utc);
   const to = new Date(last.time_utc);
   const end = sameDay(from, to)
-    ? to.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZoneName: "short" })
-    : when(last.time_utc);
-  return `${when(start.time_utc)} to ${end}`;
+    ? timeWithZone(to)
+    : dateTimeWithZone(last.time_utc);
+  return `${dateTimeWithZone(start.time_utc)} to ${end}`;
 }
 
 export function RunProvenance({ events }: { events: MhEvent[] }) {

@@ -5,7 +5,7 @@ import { InlineField } from "../../components/InlineField";
 import { Facts } from "../../components/ui";
 import { MOST_TRIES, REMEDIES, remedySays, remedyTries } from "./remedies";
 import { isChanged, setIn, type Path } from "./staging";
-import { usd, usdWhole } from "../../money";
+import { decimal, money, moneyWhole, percent } from "../../display";
 import type { SpendCeilings } from "./api";
 
 // A kind's view edits in place against a staged copy of its document. Every commit stages; nothing saves
@@ -120,7 +120,7 @@ function ceilingRow(s: Staging, key: keyof SpendCeilings, label: string, per: st
   const known = ceilings?.[key];
   const set = s.document[key];
   const amount = set === undefined || set === null || set === "" ? null : Number(set);
-  const shown = amount !== null ? `${usd(amount)} ${per}` : known ? `${usd(known.default)} ${per}, the default` : "The default";
+  const shown = amount !== null ? `${money(amount)} ${per}` : known ? `${money(known.default)} ${per}, the default` : "The default";
   const now = ceilingIn(s.document, key, known);
   const saved = ceilingIn(s.original, key, known);
   const lower = lowered && now !== null && saved !== null && now < saved;
@@ -132,21 +132,21 @@ function ceilingRow(s: Staging, key: keyof SpendCeilings, label: string, per: st
         label={label}
         value={amount}
         decimalScale={2}
-        prefix="$"
+        unit="dollars"
         allowEmpty
         display={<Text size="sm" fw={600}>{shown}</Text>}
         changed={changed(s, [key])}
         reasons={s.reasons(key)}
         readOnly={s.readOnly}
         onCommit={(v) => {
-          if (v !== null && v <= 0) return "Set an amount above $0";
-          if (v !== null && known && v > Number(known.most)) return `At most ${usdWhole(known.most)}`;
-          s.stage([key], v === null ? undefined : v.toFixed(2));
+          if (v !== null && v <= 0) return `Set an amount above ${moneyWhole(0)}`;
+          if (v !== null && known && v > Number(known.most)) return `At most ${moneyWhole(known.most)}`;
+          s.stage([key], v === null ? undefined : decimal(v, 2));
         }}
       />
       {lower && <Text size="sm" c="orange">{lowered}</Text>}
     </Stack>,
-    known ? `${tip} Up to ${usdWhole(known.most)}.` : tip,
+    known ? `${tip} Up to ${moneyWhole(known.most)}.` : tip,
   ];
 }
 
@@ -211,7 +211,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, ceilings, overag
             />
             <Text size="sm" c="dimmed">
               {doc.budget_policy !== "track"
-                ? `A task stops at its spend limit. A goal stops when it has spent its budget plus its allowed overage, which is ${overage === null ? "the default overage on Advanced" : `${overage}%`} unless the goal sets another.`
+                ? `A task stops at its spend limit. A goal stops when it has spent its budget plus its allowed overage, which is ${overage === null ? "the default overage on Advanced" : percent(overage)} unless the goal sets another.`
                 : "Muxxy records spend but does not stop a goal at its budget or a task at its own spend limit. A task still stops at the most any one task may spend. This applies to tasks that start after you save. A running task keeps its limit."}
             </Text>
           </Stack>,

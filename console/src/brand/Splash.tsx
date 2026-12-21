@@ -6,6 +6,7 @@ import { reducedMotion } from "./motion";
 import { FLAIL_SECONDS } from "./octopus";
 import { spawner, spawnSeconds } from "./spawn";
 import "./splash.css";
+import { cssPercent } from "../display";
 
 export const NAME = "Muxxy";
 export const TAGLINE = "The Open Meta-Harness for Converting Ideas to Deployed Code, at Scale";
@@ -136,7 +137,7 @@ export function Splash({ where }: { where: string }) {
               <span
                 key={i}
                 className="splash-bubble"
-                style={{ left: `${b.left}%`, width: b.size, height: b.size, animationDuration: `${b.rise}s`, animationDelay: `${b.delay}s` }}
+                style={{ left: cssPercent(b.left), width: b.size, height: b.size, animationDuration: `${b.rise}s`, animationDelay: `${b.delay}s` }}
               />
             ))}
           </div>

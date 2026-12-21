@@ -9,7 +9,7 @@ import { useMediaQuery } from "@mantine/hooks";
 import { IconArrowRight, IconTrendingDown, IconTrendingUp } from "@tabler/icons-react";
 import { api, type CostFilter, type Costs } from "../../api";
 import { SimilarShown } from "./SimilarShown";
-import { DataTable, Empty, ErrorAlert, FoldSection, PageHeader, when, usePageTitle } from "../../components/ui";
+import { DataTable, Empty, ErrorAlert, FoldSection, PageHeader, usePageTitle } from "../../components/ui";
 import { GoalCosts } from "./GoalCosts";
 import { useOutside } from "../../components/Outside";
 import { SideScroll } from "../../components/SideScroll";
@@ -19,7 +19,7 @@ import { KeyNumbers } from "./KeyNumbers";
 import { RecordsStart } from "./RecordsStart";
 import { CostChart } from "./CostChart";
 import { seriesColor } from "../../components/SeriesChart";
-import { usd } from "../../money";
+import { cssPercent, dateTimeWithZone, money, percentChange, share } from "../../display";
 import { StatGrid, StatTile } from "../../components/StatTile";
 
 // Performance: what Muxxy costs over time, where the money goes, and where it is heading. An admin
@@ -354,7 +354,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
           <StatGrid data-testid="cost-stats">
             <StatTile
               label="Total"
-              value={usd(costs.total)}
+              value={money(costs.total)}
               note={
                 <>
                   <Rate value={costs.rates?.total} per={per} />
@@ -365,7 +365,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
             />
             <StatTile
               label="Cost per delivered task"
-              value={costs.per_delivered === null ? "–" : usd(costs.per_delivered)}
+              value={costs.per_delivered === null ? "–" : money(costs.per_delivered)}
               explains={costs.per_delivered === null}
               note={
                 costs.delivered === null
@@ -383,24 +383,24 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
             />
             <StatTile
               label="Daily average"
-              value={usd(costs.daily_average)}
+              value={money(costs.daily_average)}
               note={<Rate value={costs.rates?.daily_average} per={per} />}
               info="The total divided by the number of days. The arrow says how fast it moves at the trend."
             />
             <StatTile
               label={`Change from the ${spanDays(costs)} days before`}
-              value={costs.change_percent === null ? "–" : `${costs.change_percent > 0 ? "+" : ""}${costs.change_percent}%`}
+              value={costs.change_percent === null ? "–" : percentChange(costs.change_percent)}
               explains={costs.change_percent === null}
               note={
                 costs.change_percent === null
-                  ? `${usd(costs.previous_total)} in the ${spanDays(costs)} days before: too little to compare`
-                  : `${usd(costs.previous_total)} in the ${spanDays(costs)} days before`
+                  ? `${money(costs.previous_total)} in the ${spanDays(costs)} days before: too little to compare`
+                  : `${money(costs.previous_total)} in the ${spanDays(costs)} days before`
               }
               info="The change against the same number of days just before. It is the total less the one before, divided by the one before."
             />
             <StatTile
               label="Per month at this trend"
-              value={costs.projected_month === null ? "–" : usd(costs.projected_month)}
+              value={costs.projected_month === null ? "–" : money(costs.projected_month)}
               explains={!trend}
               note={trend ? <Rate value={costs.rates?.projected_month} per={per} /> : `Needs at least two ${per}s to show a trend`}
               info="The trend line's last value, as an amount per day, times 30. The trend line is the straight line that fits the chart's totals best. The arrow says how fast this figure moves at the trend."
@@ -425,11 +425,11 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
                         <Text size="sm" lineClamp={1}>{label(s.key)}</Text>
                       )}
                       <Text size="sm" fw={600} style={{ whiteSpace: "nowrap" }}>
-                        {usd(s.total)} <Text span size="xs" c="dimmed" fw={400}>{shownTotal ? Math.round((100 * s.total) / shownTotal) : 0}%</Text>
+                        {money(s.total)} <Text span size="xs" c="dimmed" fw={400}>{share(shownTotal ? s.total / shownTotal : 0)}</Text>
                       </Text>
                     </Group>
                     <div style={{ height: 6, borderRadius: 3, background: "var(--mantine-color-default-border)", marginTop: 4 }}>
-                      <div style={{ height: 6, borderRadius: 3, width: `${shownTotal ? (100 * s.total) / shownTotal : 0}%`, background: seriesColor(s.key, order) }} />
+                      <div style={{ height: 6, borderRadius: 3, width: cssPercent(shownTotal ? (100 * s.total) / shownTotal : 0), background: seriesColor(s.key, order) }} />
                     </div>
                   </div>
                 ))}
@@ -437,7 +437,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
                 {shownSeries.length > 0 && (
                   <Group justify="space-between" pt={6} style={{ borderTop: "1px solid var(--mantine-color-default-border)" }} data-testid="cost-breakdown-total">
                     <Text size="sm" fw={650}>Total</Text>
-                    <Text size="sm" fw={650}>{usd(shownTotal)}</Text>
+                    <Text size="sm" fw={650}>{money(shownTotal)}</Text>
                   </Group>
                 )}
               </Stack>
@@ -449,12 +449,12 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
                   {costs.top_tasks.map((t) => (
                     <Table.Tr key={t.task_id}>
                       <Table.Td><Anchor component={Link} to={`/tasks/${t.task_id}?tab=spend`} size="sm">{t.title ?? t.task_id}</Anchor></Table.Td>
-                      <Table.Td><Text size="sm" fw={600}>{usd(t.usd)}</Text></Table.Td>
+                      <Table.Td><Text size="sm" fw={600}>{money(t.usd)}</Text></Table.Td>
                     </Table.Tr>
                   ))}
                   <Table.Tr data-testid="top-tasks-total" style={{ borderTop: "2px solid var(--mantine-color-default-border)" }}>
                     <Table.Td><Text size="sm" fw={650}>Total of these {costs.top_tasks.length}</Text></Table.Td>
-                    <Table.Td><Text size="sm" fw={650}>{usd(costs.top_tasks.reduce((all, t) => all + t.usd, 0))}</Text></Table.Td>
+                    <Table.Td><Text size="sm" fw={650}>{money(costs.top_tasks.reduce((all, t) => all + t.usd, 0))}</Text></Table.Td>
                   </Table.Tr>
                 </DataTable>
               ) : null}
@@ -467,7 +467,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
                 {Object.entries(costs.sources).filter(([name]) => category === "all" || (name === "model") === (category === "ai")).map(([name, s]) => (
                   <Text key={name} size="sm">
                     <Text span fw={600}>{NAMES[name] ?? name[0].toUpperCase() + name.slice(1)}</Text>: {s.note}
-                    {s.harvested_at && <Text span c="dimmed"> Last read {when(s.harvested_at)}.</Text>}
+                    {s.harvested_at && <Text span c="dimmed"> Last read {dateTimeWithZone(s.harvested_at)}.</Text>}
                     {s.error && <Text span c="red"> The last read failed: <Said raw={s.error} inline /></Text>}
                   </Text>
                 ))}
@@ -493,7 +493,7 @@ export function Rate({ value, per }: { value: number | null | undefined; per: st
       <Text span c={flat ? "dimmed" : value > 0 ? "red" : "teal"} style={{ display: "inline-flex" }} aria-hidden>
         <Icon size={16} stroke={2.25} />
       </Text>
-      {flat ? "Flat" : `${value > 0 ? "Rising" : "Falling"} ${usd(Math.abs(value))} per ${per}`}
+      {flat ? "Flat" : `${value > 0 ? "Rising" : "Falling"} ${money(Math.abs(value))} per ${per}`}
     </Group>
   );
 }

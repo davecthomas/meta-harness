@@ -6,8 +6,9 @@ import { ReadFailed, retriesOf } from "../../components/ReadFailed";
 import { readNow, useData } from "../../data";
 import { useNow } from "../../clock";
 import { DataTable, Empty } from "../../components/ui";
-import { span, withBaseFailures } from "./path";
+import { withBaseFailures } from "./path";
 import { WaitsOnOutside } from "../../components/Outside";
+import { duration } from "../../display";
 
 // How often the checks are read again while any is still going, and once they have all ended.
 
@@ -52,12 +53,12 @@ function counted(checks: PullChecks, now: number): string {
   const slowest = [...going].sort((a, b) => (b.usual_seconds ?? 0) - (a.usual_seconds ?? 0))[0];
   if (slowest) {
     const took = ran(slowest, now);
-    parts.push(`${slowest.name} ${took === null ? "waiting to start" : `running ${span(took)}`}${going.length > 1 ? ` and ${going.length - 1} more` : ""}`);
+    parts.push(`${slowest.name} ${took === null ? "waiting to start" : `running ${duration(took)}`}${going.length > 1 ? ` and ${going.length - 1} more` : ""}`);
   }
   // How long this commit's own checks usually take: the slowest of them. Not every check of the default
   // branch runs on a pull request (a deploy does not), so only the ones here count.
   const usual = Math.max(0, ...checks.checks.map((c) => c.usual_seconds ?? 0));
-  if (going.length && usual) parts.push(`usually about ${span(usual * 1000)} in all`);
+  if (going.length && usual) parts.push(`usually about ${duration(usual * 1000)} in all`);
   return parts.join(", ");
 }
 
@@ -151,8 +152,8 @@ export function Checks({ checks, error, more, retries, system = null, onNewest }
                   )}
                 </Table.Td>
                 <Table.Td><StateBadge check={check} held={!!system} onBase={onBase.has(check.name)} /></Table.Td>
-                <Table.Td><Text size="sm" ff="monospace">{took === null ? "" : `${span(took)}${ended(check) ? "" : " so far"}`}</Text></Table.Td>
-                <Table.Td><Text size="sm" c="dimmed" ff="monospace">{check.usual_seconds === null ? "" : span(check.usual_seconds * 1000)}</Text></Table.Td>
+                <Table.Td><Text size="sm" ff="monospace">{took === null ? "" : `${duration(took)}${ended(check) ? "" : " so far"}`}</Text></Table.Td>
+                <Table.Td><Text size="sm" c="dimmed" ff="monospace">{check.usual_seconds === null ? "" : duration(check.usual_seconds * 1000)}</Text></Table.Td>
                 <Table.Td>{check.url && <Group justify="flex-end"><Anchor href={check.url} target="_blank" size="sm">Log</Anchor></Group>}</Table.Td>
               </Table.Tr>
             );

@@ -1,6 +1,6 @@
 import { ApiError, SAVES_NOTHING, listed, query, read, send, shows } from "../../client";
-import { viewerZone } from "../../clock";
 import type { SizeMark } from "../performance/api";
+import { viewerZone } from "../../display";
 
 // One log entry, as the Logs page shows it, with the whole Cloud Logging entry.
 export interface LogEntry {

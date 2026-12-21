@@ -7,9 +7,9 @@ import { theme } from "../../theme";
 import { NeedButton } from "../goals/needActions";
 import { HealthPage } from "./HealthPage";
 import { AccessProvider, accessOf } from "../../access";
-import { shortWhen } from "./healthTime";
 import type { HealthList, HealthProblem } from "./api";
 import { counts, DEFAULTS, matches, servicesOf, shown } from "./healthQuery";
+import { timeOrDay } from "../../display";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -450,8 +450,8 @@ test("a card's top line says its priority, kind and state, its counts and dates 
   expect(within(card).getByRole("button", { name: "More for the planner problem" })).toBeTruthy();
   const seen = within(card).getByTestId("health-seen");
   // Dates are drawn as the reader's clock shows them, so the expected words come from the same call.
-  expect(seen.textContent).toBe(`43 in the last week · 43 in the last day · 2 in the last hour · first seen ${shortWhen(first)} · last seen ${shortWhen(NOW)}`);
-  expect(within(seen).getByText(shortWhen(first)).getAttribute("title")).toContain("2026");
+  expect(seen.textContent).toBe(`43 in the last week · 43 in the last day · 2 in the last hour · first seen ${timeOrDay(first)} · last seen ${timeOrDay(NOW)}`);
+  expect(within(seen).getByText(timeOrDay(first)).getAttribute("title")).toContain("2026");
   fireEvent.click(within(card).getByRole("button", { name: "Show all" }));
   expect(within(card).getByRole("button", { name: "Show less" })).toBeTruthy();
 });
@@ -501,8 +501,8 @@ test("a dismissed card keeps its issue and goal links, and its Undo dismissal is
   serve([], () => ({ ...LIST, problems: [dismissed] }));
   draw();
   const card = await screen.findByTestId("health-problem");
-  expect(card.textContent).toContain(`Dismissed until ${shortWhen(until)}`);
-  expect(within(card).getByText(`Dismissed until ${shortWhen(until)}`).closest("[title]")?.getAttribute("title")).toContain("2026");
+  expect(card.textContent).toContain(`Dismissed until ${timeOrDay(until)}`);
+  expect(within(card).getByText(`Dismissed until ${timeOrDay(until)}`).closest("[title]")?.getAttribute("title")).toContain("2026");
   expect(within(card).getByRole("link", { name: "VL-9" })).toBeTruthy();
   expect(card.textContent).toContain("closed");
   expect(within(card).getByRole("link", { name: "Goal g-1" })).toBeTruthy();
@@ -968,7 +968,7 @@ test("a problem that no longer applies says why, with no buttons and no next ste
   expect(plain.textContent).toContain("No longer applies");
   expect(plain.textContent).not.toContain("Suggested for a fix");
   // One that went quiet says since when in the reader's own time, as its counts line does.
-  expect(within(plain).getByTestId("health-applies").textContent).toBe(`Not seen since ${shortWhen(quiet.last_seen)}.`);
+  expect(within(plain).getByTestId("health-applies").textContent).toBe(`Not seen since ${timeOrDay(quiet.last_seen)}.`);
   expect(within(plain).queryByRole("button", { name: "Dismiss" })).toBeNull();
 });
 

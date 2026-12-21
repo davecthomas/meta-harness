@@ -62,7 +62,7 @@ they used to make the goal.
   (`useUnsavedChanges`, as New goal does). The save button reads "Save and plan again (up to {planning_usd})"
   when `plan` is `now`, and "Save" otherwise. It is off until something changes, while the running tasks wait for
   a choice, and while `refused` holds a reason. Beside the buttons, when `plan` is `now`: "One save, one new plan,
-  however many steps you change." `console/src/money.ts` writes every amount.
+  however many steps you change." `console/src/display.ts` writes every amount.
 - **Saving** sends `POST /v1/goals/{id}/change` through `useAction`. The send's `about` names the goal's row and
   the kinds the save changes: goal, issue, task, plan and needs. When the save succeeds, the goal's page opens and
   says each line of `said` and of `done.errors` (`sayEach`). A failure shows beside the button with what to do

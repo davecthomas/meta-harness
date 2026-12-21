@@ -3,9 +3,9 @@ import { Box, Center, Loader, NativeSelect, Paper, Text } from "@mantine/core";
 import { api, type ActivityFigure, type UserFigures } from "../../api";
 import { useData } from "../../data";
 import { ReadFailed } from "../../components/ReadFailed";
-import { SeriesChart, countText, longDay, perBucket, seriesColor, summed, type ChartSeries } from "../../components/SeriesChart";
+import { SeriesChart, countText, perBucket, seriesColor, summed, type ChartSeries } from "../../components/SeriesChart";
 import { StatGrid, StatTile } from "../../components/StatTile";
-import { usd, usdTick } from "../../money";
+import { date, money, moneyTick } from "../../display";
 
 // The views of a figure: all users as one series, one series for each user, or one for each goal type.
 const ALL = "all";
@@ -49,7 +49,7 @@ export function UserActivity() {
     if (by === BY_TYPE && f.by_type) return sum(eachType(f, shownUsers).filter((s) => !hidden.includes(s.key)).map((s) => sum(s.values)));
     return sum(shownUsers.map((u) => sum(u.values[f.key] ?? [])));
   };
-  const show = (f: ActivityFigure) => (f.unit === "usd" ? (value: number) => usd(value) : countText);
+  const show = (f: ActivityFigure) => (f.unit === "usd" ? (value: number) => money(value) : countText);
 
   const per = found?.bucket ?? "day";
   const views = [
@@ -95,8 +95,8 @@ export function UserActivity() {
               label={label}
               color={(key) => seriesColor(key, order)}
               show={show(figure)}
-              tick={figure.unit === "usd" ? usdTick : undefined}
-              title={() => `${figure.label} per ${per} from ${longDay(found.from)} to ${longDay(found.to)}, ${show(figure)(total(figure))} in all`}
+              tick={figure.unit === "usd" ? moneyTick : undefined}
+              title={() => `${figure.label} per ${per} from ${date(found.from)} to ${date(found.to)}, ${show(figure)(total(figure))} in all`}
               caption={`${figure.label} per ${per}`}
               guides={perBucket(per)}
               hide={by === ALL ? undefined : { hidden, onChange: setHidden }}

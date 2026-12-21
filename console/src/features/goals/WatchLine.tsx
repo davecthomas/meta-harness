@@ -3,10 +3,10 @@
 import { Badge, Group, Text } from "@mantine/core";
 import { IconEye, IconEyeOff } from "@tabler/icons-react";
 import { CommandButton } from "../../components/CommandButton";
-import { when } from "../../components/ui";
 import type { Goal } from "../../api";
 import { GOAL } from "./goalCommands";
 import { labelRead } from "./watch";
+import { dateTimeWithZone } from "../../display";
 
 export const EVERY_REPO = "Every repo you can push to";
 
@@ -23,7 +23,7 @@ export function WatchLine({ goal, changes, onChanged }: { goal: Goal; changes: b
   const holds = `It holds ${held} ${held === 1 ? "issue" : "issues"}.`;
   // The line counts what the board holds. When the goal holds issues it never says it took in none.
   const taken = watch.last
-    ? ` Took in ${count} ${count === 1 ? "issue" : "issues"} on ${when(watch.last.at)}.${held ? ` ${holds}` : ""}`
+    ? ` Took in ${count} ${count === 1 ? "issue" : "issues"} on ${dateTimeWithZone(watch.last.at)}.${held ? ` ${holds}` : ""}`
     : watch.unread
       ? ` Could not read what it took in.${held ? ` ${holds}` : ""}`
       : held

@@ -2,10 +2,11 @@ import { useState } from "react";
 import { Anchor, Group, SegmentedControl, Table, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api, type MhEvent } from "../../api";
-import { DataTable, ErrorAlert, when } from "../../components/ui";
+import { DataTable, ErrorAlert } from "../../components/ui";
 import { candidateName } from "../tasks/path";
 import { useData } from "../../data";
 import { Refreshing } from "../../components/Refreshing";
+import { dateTimeWithZone, share } from "../../display";
 
 // The decisions a model or Muxxy's own rules made about the work, newest first: which model a task was sent
 // to, what a reviewer said of a pull request, and what was done to get a stuck task moving. Each row says who
@@ -34,7 +35,7 @@ export function decisionOf(e: MhEvent): Decision {
   switch (e.event_type) {
     case "task_routed": {
       const first = Array.isArray(p.candidates) && p.candidates.length ? candidateName(String(p.candidates[0])) : "";
-      const sure = p.method === "classifier" && typeof p.confidence === "number" ? `, ${Math.round(p.confidence * 100)}% sure` : "";
+      const sure = p.method === "classifier" && typeof p.confidence === "number" ? `, ${share(p.confidence)} sure` : "";
       // The classifier that picked the tier, by name: a fallback answers when the main one cannot. A route from
       // before Muxxy recorded it says only that the classifier did.
       const named = typeof p.classifier === "string" ? p.classifier : "";
@@ -82,7 +83,7 @@ export function Decisions() {
             return (
               <Table.Tr key={e.event_id} data-testid="decision">
                 {/* The short columns stay on one line, so the decision itself has the width. */}
-                <Table.Td style={{ whiteSpace: "nowrap" }}><Text size="sm" c="dimmed">{when(e.time_utc)}</Text></Table.Td>
+                <Table.Td style={{ whiteSpace: "nowrap" }}><Text size="sm" c="dimmed">{dateTimeWithZone(e.time_utc)}</Text></Table.Td>
                 <Table.Td style={{ whiteSpace: "nowrap" }}>{e.task_id ? <Anchor component={Link} to={`/tasks/${e.task_id}`} size="sm" ff="monospace">{e.task_id}</Anchor> : <Text size="sm" c="dimmed">No task</Text>}</Table.Td>
                 <Table.Td style={{ whiteSpace: "nowrap" }}><Text size="sm">{decided.kind}</Text></Table.Td>
                 <Table.Td style={{ whiteSpace: "nowrap" }}><Text size="sm" fw={500}>{decided.by}</Text></Table.Td>

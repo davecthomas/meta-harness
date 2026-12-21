@@ -32,8 +32,8 @@ export const CONFETTI = (() => {
     rise: Math.round(-80 - random() * 160),
     fall: Math.round(70 + random() * 25),
     spin: Math.round((random() - 0.5) * 1440),
-    delay: Number((random() * 0.5).toFixed(2)),
-    seconds: Number((2.2 + random() * 1.2).toFixed(2)),
+    delay: Math.round(random() * 50) / 100,
+    seconds: Math.round(220 + random() * 120) / 100,
     color: COLORS[i % COLORS.length],
     wide: random() > 0.5,
   }));

@@ -8,7 +8,7 @@ import { AccessProvider, accessOf, type Access } from "../../access";
 
 // Who is looking: null shows the page as a sysadmin sees it.
 let viewer: Access | null = null;
-import { PlannerUpdates, since } from "./PlannerUpdates";
+import { PlannerUpdates } from "./PlannerUpdates";
 import { CHECK_FIRST } from "../../action";
 
 function respond(body: unknown, status = 200) {
@@ -220,14 +220,6 @@ test("a closed goal keeps its last update and offers no new one", async () => {
 
   expect(await screen.findByTestId("planner-headline")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Ask for an update" })).toBeNull();
-});
-
-test("an update's age reads as a person would say it", () => {
-  const now = Date.parse(NOW);
-  expect(since(NOW, now)).toBe("just now");
-  expect(since("2026-11-19T11:59:00Z", now)).toBe("1 minute ago");
-  expect(since("2026-11-19T11:15:00Z", now)).toBe("45 minutes ago");
-  expect(since("2026-11-19T09:00:00Z", now)).toBe("3 hours ago");
 });
 
 test("an ended goal's last update asks for nothing: no need, no button, no next step", async () => {

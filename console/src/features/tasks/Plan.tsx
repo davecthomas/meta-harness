@@ -1,8 +1,8 @@
 import { Badge, Group, Paper, Progress, Stack, Text } from "@mantine/core";
 import { IconCircle, IconCircleCheck, IconLoader2, IconPlayerPause } from "@tabler/icons-react";
 import type { MhEvent } from "../../api";
-import { ago } from "./reviewing";
 import { SubTitle } from "../../components/ui";
+import { ago } from "../../display";
 
 export interface PlanStep {
   step: string;

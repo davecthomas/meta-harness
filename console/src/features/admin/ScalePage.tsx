@@ -4,11 +4,11 @@ import { Anchor, Center, Group, Loader, Paper, Slider, Stack, Text, UnstyledButt
 import { api, type Scale, type ScaleSize, type SizeRestart } from "../../api";
 import { useData } from "../../data";
 import { ActionButton } from "../../components/ActionButton";
-import { ErrorAlert, PageHeader, usePageTitle, when } from "../../components/ui";
+import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { Refreshing } from "../../components/Refreshing";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { bucketLabel } from "../../components/SeriesChart";
-import { usd, usdWhole } from "../../money";
+import { cssPercent, dateTimeWithZone, money, moneyWhole } from "../../display";
 
 // Scale and cost: what Muxxy would cost per month and per task on each machine type its VM can run on, and how many
 // runs each holds (GET /v1/costs/scale, costs/scale.py). The slider and the rows pick a size to model, and only
@@ -92,19 +92,19 @@ export function ScalePage() {
           <StatGrid data-testid="scale-figures">
             <StatTile
               label="Per month at this size"
-              value={usdWhole(size.per_month)}
-              note={now ? fromNow(size.per_month, now.per_month, usdWhole, "per month") : undefined}
+              value={moneyWhole(size.per_month)}
+              note={now ? fromNow(size.per_month, now.per_month, moneyWhole, "per month") : undefined}
               info="The last 7 full days' AI and Google Cloud cost per day apart from Compute Engine, plus this machine's price for a day, times 30.4."
             />
             <StatTile
               label="Per task at this size"
-              value={size.per_task === null ? "–" : usd(size.per_task)}
+              value={size.per_task === null ? "–" : money(size.per_task)}
               explains={size.per_task === null}
               note={
                 size.per_task === null
                   ? "No task's pull request merged in these days."
                   : now?.per_task != null
-                    ? fromNow(size.per_task, now.per_task, usd, "per task")
+                    ? fromNow(size.per_task, now.per_task, money, "per task")
                     : undefined
               }
               info="This size's cost for the 7 days, divided by the tasks whose pull request merged in them."
@@ -114,7 +114,7 @@ export function ScalePage() {
               value={found.busiest ? waits(size, busiest) : "None ran"}
               note={
                 found.busiest
-                  ? `${busiest} ${busiest === 1 ? "task" : "tasks"} at once, ${when(found.busiest.at)}${now ? `. Now: ${waits(now, busiest).toLowerCase()}` : ""}`
+                  ? `${busiest} ${busiest === 1 ? "task" : "tasks"} at once, ${dateTimeWithZone(found.busiest.at)}${now ? `. Now: ${waits(now, busiest).toLowerCase()}` : ""}`
                   : undefined
               }
               info="The most tasks that ran at once in the 7 days, against this size's slots."
@@ -153,12 +153,12 @@ export function ScalePage() {
                     <Text size="sm" c="dimmed">{s.machine_type}</Text>
                   </span>
                   <span style={{ display: "flex", gap: 2, height: 22 }}>
-                    <span title={`VM ${usdWhole(s.vm_per_day * MONTH)} per month`} style={{ width: `${((s.vm_per_day * MONTH) / widest) * 100}%`, background: VM_COLOR }} />
-                    <span title={`AI and other cloud ${usdWhole(other)} per month`} style={{ width: `${(other / widest) * 100}%`, background: OTHER_COLOR, borderRadius: "0 4px 4px 0" }} />
+                    <span title={`VM ${moneyWhole(s.vm_per_day * MONTH)} per month`} style={{ width: cssPercent(((s.vm_per_day * MONTH) / widest) * 100), background: VM_COLOR }} />
+                    <span title={`AI and other cloud ${moneyWhole(other)} per month`} style={{ width: cssPercent((other / widest) * 100), background: OTHER_COLOR, borderRadius: "0 4px 4px 0" }} />
                   </span>
                   <span style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
-                    <Text>{usdWhole(s.per_month)} per month</Text>
-                    <Text size="sm" c="dimmed">{s.per_task === null ? "No cost per task" : `${usd(s.per_task)} per task`}</Text>
+                    <Text>{moneyWhole(s.per_month)} per month</Text>
+                    <Text size="sm" c="dimmed">{s.per_task === null ? "No cost per task" : `${money(s.per_task)} per task`}</Text>
                   </span>
                 </UnstyledButton>
               ))}
@@ -169,9 +169,9 @@ export function ScalePage() {
 
           <Text size="sm" c="dimmed" data-testid="scale-basis">
             From {span}: {found.delivered === null ? "" : `${found.delivered} ${found.delivered === 1 ? "task" : "tasks"} merged, `}
-            {usd(found.ai_usd)} of AI
+            {money(found.ai_usd)} of AI
             {found.cloud_connected
-              ? ` and ${usd(found.cloud_usd)} of Google Cloud, ${usd(found.compute_engine_usd)} of it Compute Engine`
+              ? ` and ${money(found.cloud_usd)} of Google Cloud, ${money(found.compute_engine_usd)} of it Compute Engine`
               : ". Google Cloud is not connected, so the model counts AI alone"}
             .{found.delivered === null && " The merged tasks could not be read."}{" "}
             Machine prices for {found.region} come from{" "}

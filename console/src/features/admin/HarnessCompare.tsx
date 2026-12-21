@@ -8,7 +8,7 @@ import { ChartTable } from "../../components/ChartTable";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { Empty, ErrorAlert, FoldSection } from "../../components/ui";
 import { axisTicks, bucketLabel } from "../../components/SeriesChart";
-import { usd, usdAsSet, usdTick } from "../../money";
+import { money, moneyAsSet, moneyTick, share } from "../../display";
 import { SizeMarks, markPlace } from "../performance/SizeMarks";
 import type { SizeMark } from "../performance/api";
 
@@ -26,9 +26,8 @@ const harnessColor = (at: number) => `var(--series-${((at + 1) % 8) + 1})`;
 // How a harness's total stands against Muxxy's, from its `more`.
 export function moreWords(more: number | null): string {
   if (more === null) return "–";
-  const percent = Math.round(Math.abs(more) * 100);
-  if (percent === 0) return "The same";
-  return `${percent}% ${more > 0 ? "more" : "less"}`;
+  if (Math.round(Math.abs(more) * 100) === 0) return "The same";
+  return `${share(Math.abs(more))} ${more > 0 ? "more" : "less"}`;
 }
 
 const seats = (n: number) => `${n} ${n === 1 ? "seat" : "seats"}`;
@@ -42,7 +41,7 @@ function formula(h: HarnessCost): string {
   return (
     `${h.name}'s total divided by Muxxy's, less one. ${h.name}'s total is Muxxy's tokens at ${h.model}'s prices ` +
     `and the planner's other AI calls at what they cost. It adds ${seats(h.seats)} of ${h.plan || h.name} at ` +
-    `${usdAsSet(h.seat_month_usd)} per seat per month.`
+    `${moneyAsSet(h.seat_month_usd)} per seat per month.`
   );
 }
 
@@ -73,7 +72,7 @@ export function HarnessCompare({ from, to, withCloud }: { from: string; to: stri
   const muxxyNote = !withCloud
     ? "AI calls only"
     : found.cloud_connected
-      ? `AI ${usd(found.muxxy.ai)} and Google Cloud ${usd(found.muxxy.cloud)}`
+      ? `AI ${money(found.muxxy.ai)} and Google Cloud ${money(found.muxxy.cloud)}`
       : "AI only: Google Cloud is not connected";
   return (
     <FoldSection id="costs-harnesses" title={title} right={right} folded data-testid="harness-compare">
@@ -84,7 +83,7 @@ export function HarnessCompare({ from, to, withCloud }: { from: string; to: stri
           <StatGrid data-testid="harness-stats">
             <StatTile
               label="Muxxy"
-              value={usd(found.muxxy.total)}
+              value={money(found.muxxy.total)}
               note={muxxyNote}
               info={
                 withCloud
@@ -99,7 +98,7 @@ export function HarnessCompare({ from, to, withCloud }: { from: string; to: stri
                   key={h.name}
                   label={h.name}
                   value={moreWords(h.more)}
-                  note={`${usd(h.total)} for the same work`}
+                  note={`${money(h.total)} for the same work`}
                   info={formula(h)}
                 />
               ))}
@@ -172,7 +171,7 @@ function RunningChart({ days, lines, marks }: { days: string[]; lines: Line[]; m
   const ends = lines.map((line) => ({ ...line, at: y(line.points[n - 1] ?? 0) })).sort((a, b) => a.at - b.at);
   for (let i = 1; i < ends.length; i++) ends[i].at = Math.max(ends[i].at, ends[i - 1].at + 15);
   const tipLeft = hover === null ? 0 : Math.min(Math.max(x(hover) + 12, 0), Math.max(width - 230, 0));
-  const said = lines.map((line) => `${line.name} ${usd(line.points[n - 1] ?? 0)}`).join(", ");
+  const said = lines.map((line) => `${line.name} ${money(line.points[n - 1] ?? 0)}`).join(", ");
   return (
     <div>
       <div ref={ref} style={{ position: "relative" }} data-testid="harness-chart">
@@ -181,7 +180,7 @@ function RunningChart({ days, lines, marks }: { days: string[]; lines: Line[]; m
             <g key={t}>
               <line x1={PAD.left} x2={PAD.left + plotW} y1={y(t)} y2={y(t)} stroke="var(--mantine-color-default-border)" strokeWidth={1} opacity={t === 0 ? 1 : 0.5} />
               <text x={PAD.left - 8} y={y(t) + 4} textAnchor="end" fontSize={11} fill="var(--mantine-color-dimmed)">
-                {usdTick(t, top)}
+                {moneyTick(t, top)}
               </text>
             </g>
           ))}
@@ -214,7 +213,7 @@ function RunningChart({ days, lines, marks }: { days: string[]; lines: Line[]; m
           {labeled &&
             ends.map((line) => (
               <text key={line.key} x={PAD.left + plotW + 8} y={line.at + 4} fontSize={12} fill="var(--mantine-color-text)">
-                <tspan fontWeight={600}>{usd(line.points[n - 1] ?? 0)}</tspan> {line.name}
+                <tspan fontWeight={600}>{money(line.points[n - 1] ?? 0)}</tspan> {line.name}
               </text>
             ))}
           {/* Each day's whole column is its hit target, wider than the lines. It reads its values as an image's name. */}
@@ -228,7 +227,7 @@ function RunningChart({ days, lines, marks }: { days: string[]; lines: Line[]; m
               fill="transparent"
               role="img"
               tabIndex={0}
-              aria-label={`${bucketLabel(day, "day")}: ${lines.map((line) => `${line.name} ${usd(line.points[i])}`).join(", ")}`}
+              aria-label={`${bucketLabel(day, "day")}: ${lines.map((line) => `${line.name} ${money(line.points[i])}`).join(", ")}`}
               onPointerEnter={() => setHover(i)}
               onPointerLeave={() => setHover((now) => (now === i ? null : now))}
               onFocus={() => setHover(i)}
@@ -273,7 +272,7 @@ function RunningChart({ days, lines, marks }: { days: string[]; lines: Line[]; m
               .map((line) => (
                 <div key={line.key} style={{ display: "flex", alignItems: "center", gap: 6, lineHeight: 1.6 }}>
                   <span style={{ width: 8, height: 8, borderRadius: 2, background: line.color, flexShrink: 0 }} />
-                  <strong>{usd(line.points[hover])}</strong>
+                  <strong>{money(line.points[hover])}</strong>
                   <span style={{ color: "var(--mantine-color-dimmed)" }}>{line.name}</span>
                 </div>
               ))}
@@ -283,7 +282,7 @@ function RunningChart({ days, lines, marks }: { days: string[]; lines: Line[]; m
       <ChartTable
         caption={`Running total from ${days[0]} to ${days[n - 1]}`}
         columns={["Day", ...lines.map((line) => line.name)]}
-        rows={days.map((day, i) => [bucketLabel(day, "day"), ...lines.map((line) => usd(line.points[i]))])}
+        rows={days.map((day, i) => [bucketLabel(day, "day"), ...lines.map((line) => money(line.points[i]))])}
       />
     </div>
   );

@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { type Goal, type GoalPlan as Plan, type PlanAsk, type PlanGlance, type PlanVersion } from "../../api";
 import { planApi } from "./api";
 import { covered } from "../../covered";
-import { ErrorAlert, PageHeader, SectionTitle, when, usePageTitle } from "../../components/ui";
+import { ErrorAlert, PageHeader, SectionTitle, usePageTitle } from "../../components/ui";
 import { ApprovedPlan, GoalPlan, replanSaying, useTrackNewTasks } from "../goals/GoalPlan";
 import { APPROVE_PLAN, FixFacts, REPLAN } from "../goals/PlannerUpdates";
 import { EVENT_BY_DO } from "../goals/needActions";
@@ -20,7 +20,7 @@ import { PartlyDone, useAction, type Action, type Run } from "../../action";
 import type { Send } from "../../client";
 import { useData } from "../../data";
 import { may } from "../goals/moves";
-import { usdShort } from "../../money";
+import { dateTimeWithZone, moneyShort } from "../../display";
 import { FindingCard, ReviewFindings, SHOWN_BEFORE_COUNTING } from "./ReviewFindings";
 
 // The plan's page. A plan is what the operator decides on before any work starts, so it has a page of its own,
@@ -146,10 +146,10 @@ export function Glance({ glance }: { glance: PlanGlance }) {
   const repos = glance.repos.length === 1 ? glance.repos[0].split("/").pop()! : `${glance.repos.length} repos`;
   const known = glance.may_spend_usd !== null;
   const over = known && !!glance.budget_usd && Number(glance.may_spend_usd) > Number(glance.budget_usd);
-  const budget = !glance.budget_usd ? "" : over ? `, more than your ${usdShort(glance.budget_usd)} budget` : ` of your ${usdShort(glance.budget_usd)} budget`;
+  const budget = !glance.budget_usd ? "" : over ? `, more than your ${moneyShort(glance.budget_usd)} budget` : ` of your ${moneyShort(glance.budget_usd)} budget`;
   const parts = [
     `${glance.tasks} task${glance.tasks === 1 ? "" : "s"}${glance.unsized ? ` (${glance.unsized} with no size yet)` : ""} in ${repos}`,
-    known ? `may spend up to ${usdShort(glance.may_spend_usd)}${budget}` : `the spend limit shows once every task has a size${glance.budget_usd ? `; your budget is ${usdShort(glance.budget_usd)}` : ""}`,
+    known ? `may spend up to ${moneyShort(glance.may_spend_usd)}${budget}` : `the spend limit shows once every task has a size${glance.budget_usd ? `; your budget is ${moneyShort(glance.budget_usd)}` : ""}`,
     ...(glance.can_start === null ? [] : [`${glance.can_start} can start right away`]),
   ];
   return (
@@ -366,7 +366,7 @@ function QuestionActions({ gap, action, onSend, onDismiss, planningUsd, options 
   const [answer, setAnswer] = useState("");
   const text = answer.trim();
   const offered = options && options.length >= 2 ? options : null;
-  const again = planningUsd ? ` (up to ${usdShort(planningUsd)})` : "";
+  const again = planningUsd ? ` (up to ${moneyShort(planningUsd)})` : "";
   if (!changing) {
     return (
       <Stack gap={2} mt={4}>
@@ -410,7 +410,7 @@ export function History({ versions }: { versions: PlanVersion[] }) {
         {[...versions].reverse().map((v) => (
           <Timeline.Item key={v.version} title={<Text size="sm" fw={600}>Version {v.version}</Text>}>
             <Text size="sm" c="dimmed">
-              {MADE_BY[v.source] ?? v.source}{v.source === "edited" ? ` by ${v.created_by}` : ""} · {v.tasks} task{v.tasks === 1 ? "" : "s"} · {when(v.created_at)}
+              {MADE_BY[v.source] ?? v.source}{v.source === "edited" ? ` by ${v.created_by}` : ""} · {v.tasks} task{v.tasks === 1 ? "" : "s"} · {dateTimeWithZone(v.created_at)}
               {v.stopped_at ? ` · stopped at its ${v.stopped_at} limit` : ""}
             </Text>
           </Timeline.Item>
@@ -546,7 +546,7 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
         <DecisionBar decision={decision} onAct={act} gaps={planning ? plan?.plan?.gaps ?? [] : []} planningUsd={plan?.planning_usd} readOnly />
       ))}
       {/* The figures once: not under a decision whose sentence already says what the plan may spend. */}
-      {plan?.glance && !(decision && plan.glance.may_spend_usd !== null && decision.says.includes(usdShort(plan.glance.may_spend_usd))) && <Glance glance={plan.glance} />}
+      {plan?.glance && !(decision && plan.glance.may_spend_usd !== null && decision.says.includes(moneyShort(plan.glance.may_spend_usd))) && <Glance glance={plan.glance} />}
       {/* A review that still asks something (it is running, or left a problem open) comes before the tasks.
           One that is done and settled comes after them: the tasks are what the operator reads to decide. */}
       {reviewFirst && review}

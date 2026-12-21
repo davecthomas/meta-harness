@@ -41,7 +41,7 @@ test("the goal's Table view shows Running time, and keeps Issue state, Waits on,
   const table = within(await screen.findByTestId("rows-table"));
   const heads = table.getAllByRole("columnheader").map((h) => h.textContent);
   expect(heads).toEqual(["Task", "Issue state", "Status", "Pull request", "Running time", "Waits on", "Last updated", ""]);
-  expect(table.getByText("1h 02m 00s")).toBeTruthy();
+  expect(table.getByText("1 h 02 min 00 s")).toBeTruthy();
   expect(table.getByTestId("waits-on").textContent).toContain("#7");
   expect(table.getByRole("button", { name: /Remove/ })).toBeTruthy();
   expect(table.queryByText("Remove from goal", { selector: "a, button" })).toBeNull();

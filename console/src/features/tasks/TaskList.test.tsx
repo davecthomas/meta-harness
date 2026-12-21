@@ -61,10 +61,10 @@ test("a running task's time counts up, an ended one stays still and a never-run 
     row({ id: "t-new", status: "queued" }, { key: "t-new" }),
   ]);
   const table = within(screen.getByTestId("rows-table"));
-  expect(table.getByText("2m 00s")).toBeTruthy();
+  expect(table.getByText("2 min 00 s")).toBeTruthy();
   act(() => void vi.advanceTimersByTime(5000));
-  expect(table.getByText("2m 05s")).toBeTruthy();
-  expect(table.getByText("1h 02m 00s")).toBeTruthy();
+  expect(table.getByText("2 min 05 s")).toBeTruthy();
+  expect(table.getByText("1 h 02 min 00 s")).toBeTruthy();
   expect(table.getByText("–")).toBeTruthy();
 });
 

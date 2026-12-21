@@ -51,7 +51,7 @@ test("the path is drawn in rows, with the return a review's findings caused and 
   expect(screen.getByTestId("path-totals").textContent).toMatch(/2 runs|3 runs/);
   const line = screen.getByTestId("path-totals").textContent ?? "";
   expect(line).toMatch(/: .* working, .* waiting|: .* working ·/);
-  expect(screen.getByText(/10m · \$3\.50/)).toBeTruthy();
+  expect(screen.getByText(/10 min · \$3\.50/)).toBeTruthy();
 });
 
 test("the drop line and the return connector's right border cover the same pixels", () => {
@@ -125,12 +125,12 @@ test("a step that is still going counts its time by the second", () => {
   vi.setSystemTime(new Date("2026-11-11T18:16:05Z"));
   show();
   const going = () => screen.getAllByText(/so far$/).map((e) => e.textContent);
-  expect(going()).toContain("5s so far");
+  expect(going()).toContain("5 s so far");
 
   act(() => void vi.advanceTimersByTime(3000));
-  expect(going()).toContain("8s so far");
+  expect(going()).toContain("8 s so far");
   act(() => void vi.advanceTimersByTime(60_000));
-  expect(going()).toContain("1m 8s so far");
+  expect(going()).toContain("1 min 8 s so far");
 });
 
 

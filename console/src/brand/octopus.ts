@@ -1,3 +1,5 @@
+import { decimal } from "../display";
+
 // The octopus, alive. Every point of every path of the symbol is moved by one field of motion that follows
 // each arm's centerline, so the three color layers stay in register and nothing is cut apart. An arm bends
 // along its length: a wave of curl travels from where it joins the body out to its tip.
@@ -307,7 +309,7 @@ export function createOctopus(svg: SVGSVGElement): Octopus {
             x += (nx - x) * pull;
             y += (ny - y) * pull;
           }
-          d += (n ? " " : "") + x.toFixed(1) + " " + y.toFixed(1);
+          d += (n ? " " : "") + decimal(x, 1) + " " + decimal(y, 1);
         }
       }
       shape.path.setAttribute("d", d);

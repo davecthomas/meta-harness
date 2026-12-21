@@ -1,7 +1,7 @@
 import { SeriesChart, bucketLabel, seriesColor } from "../../components/SeriesChart";
 import type { Costs } from "./api";
 import { SizeMarks, markPlace } from "./SizeMarks";
-import { usd, usdTick } from "../../money";
+import { money, moneyTick } from "../../display";
 
 // Cost over time, drawn by the console's one chart (SeriesChart): stacked areas (the default), stacked columns or a
 // table, picked by the buttons under it, and the browser keeps the pick. The legend's chips hide a series, and the
@@ -34,12 +34,12 @@ export function CostChart({ costs, order, label, hide }: { costs: Costs; order: 
       looks={{ key: VIEW_KEY, offered: ["area", "bar", "table"] }}
       label={label}
       color={(key) => seriesColor(key, order)}
-      show={usd}
-      tick={usdTick}
+      show={money}
+      tick={moneyTick}
       title={(totals) => {
         const total = totals.reduce((all, t) => all + t, 0);
         const last = totals.length - 1;
-        return `${span}, ${usd(total)} in all${last < 0 ? "" : `, latest ${costs.bucket} ${bucketLabel(costs.buckets[last], costs.bucket)} ${usd(totals[last])}`}`;
+        return `${span}, ${money(total)} in all${last < 0 ? "" : `, latest ${costs.bucket} ${bucketLabel(costs.buckets[last], costs.bucket)} ${money(totals[last])}`}`;
       }}
       caption={span}
       guides={{ trend: { label: "Trend", value: trend } }}

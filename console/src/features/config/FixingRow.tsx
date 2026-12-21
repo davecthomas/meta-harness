@@ -2,7 +2,7 @@ import { Anchor, Button, Group, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { statusLabel } from "../../components/status";
 import { useData } from "../../data";
-import { usd } from "../../money";
+import { money } from "../../display";
 import { adminApi } from "../admin/api";
 import { AUTONOMY } from "../goals/autonomy";
 import { SELF_HEALING_START } from "../goals/steps/sources";
@@ -26,7 +26,7 @@ export function FixingRow() {
     );
   }
   const progress = goal.in_progress === null ? null : `${goal.in_progress} ${goal.in_progress === 1 ? "issue" : "issues"} in progress`;
-  const spend = goal.max_usd ? `${usd(goal.spent_usd ?? 0)} of ${usd(goal.max_usd)} this month` : null;
+  const spend = goal.max_usd ? `${money(goal.spent_usd ?? 0)} of ${money(goal.max_usd)} this month` : null;
   const facts = [statusLabel(goal.status), AUTONOMY[goal.autonomy].label, progress, spend].filter(Boolean).join(" · ");
   return (
     <Text size="sm" data-testid="fixing-goal">

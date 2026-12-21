@@ -6,6 +6,7 @@ import { RepoPick } from "./RepoPick";
 import { ChoiceField } from "../trackers/GoalTrackerFields";
 import { ReadFailed } from "../../components/ReadFailed";
 import { useAsked, useData } from "../../data";
+import { number } from "../../display";
 
 // The most a specification holds, as the planner accepts it (planner/specs.py).
 export const SPEC_MAX_CHARS = 200_000;
@@ -175,7 +176,7 @@ export function SpecField({ value, onChange, repos = [], tracker, project, asksP
     if (!text.trim()) return setError(`${file.name} is empty. Choose the file that holds the specification.`);
     if (text.includes("\u0000")) return setError(`${file.name} is not a text file. Save the specification as Markdown or plain text, then choose that file.`);
     if (text.length > SPEC_MAX_CHARS) {
-      return setError(`${file.name} is ${text.length.toLocaleString()} characters, and the limit for a specification is ${SPEC_MAX_CHARS.toLocaleString()}. Split it into one file per goal.`);
+      return setError(`${file.name} is ${number(text.length)} characters, and the limit for a specification is ${number(SPEC_MAX_CHARS)}. Split it into one file per goal.`);
     }
     onChange({ name: file.name, text, source: "upload" });
   }
@@ -211,7 +212,7 @@ export function SpecField({ value, onChange, repos = [], tracker, project, asksP
           <>
             {loaded ? (
               <Text size="sm" data-testid="spec-loaded">
-                {loaded.name}, {loaded.text.length.toLocaleString()} characters.{" "}
+                {loaded.name}, {number(loaded.text.length)} characters.{" "}
                 <Anchor component="button" type="button" size="sm" onClick={() => onChange(null)}>Remove</Anchor>
               </Text>
             ) : (

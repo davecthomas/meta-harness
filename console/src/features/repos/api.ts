@@ -1,6 +1,6 @@
 import type { GoalShown } from "../../api";
 import { ApiError, query, read } from "../../client";
-import { viewerZone } from "../../clock";
+import { viewerZone } from "../../display";
 
 // One repo's health, from GET /v1/repos/health: how its base stands, how long its checks usually take and which
 // were re-run for failing by chance, the work there, what went live last, and its settings.
