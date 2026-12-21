@@ -27,8 +27,8 @@ def people(monkeypatch):
     monkeypatch.setattr(muxxy_devs, "own_repo", lambda: OWN)
     with db.connect(autocommit=True) as conn:
         migrations.apply(conn)
+        conn.execute("DELETE FROM planner.github_connection")
         for email in (PAT, SAM):
-            conn.execute("DELETE FROM planner.github_connection WHERE identity = %s", (email,))
             conn.execute("DELETE FROM planner.console_user WHERE email = %s", (email,))
             conn.execute(
                 "INSERT INTO planner.console_user (email, role, status, invited_by) VALUES (%s, 'user', 'active', 'x')",

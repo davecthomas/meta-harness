@@ -2458,10 +2458,11 @@ class GitHub:
     async def _clear_to_merge(self, repo: str, number: int, head_sha: str) -> bool:
         """Whether GitHub would merge the pull request for the work's own access: the repo's rules and required checks
         hold at head_sha. GitHub works this out after each push, so it is asked again for a short while."""
-        for wait in (*CLEAR_WAITS, None):
+        waits = iter(CLEAR_WAITS)
+        while True:
             pull = await self._github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}") or {}
             state = str(pull.get("mergeable_state") or "unknown")
-            if state != "unknown" or pull.get("merged") or wait is None:
+            if state != "unknown" or pull.get("merged") or (wait := next(waits, None)) is None:
                 break
             await asyncio.sleep(wait)
         return state in CLEAR_STATES and str((pull.get("head") or {}).get("sha") or "") == head_sha

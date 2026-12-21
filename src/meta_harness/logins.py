@@ -15,7 +15,7 @@ import asyncio
 import html
 import re
 from collections.abc import Iterable, Mapping
-from typing import Any
+from typing import Any, LiteralString
 from urllib.parse import quote
 
 from meta_harness import db
@@ -147,7 +147,7 @@ def taken(login: str, conn: Any = None) -> bool:
     return bool(_read(query, (login,), conn))
 
 
-def _read(query: str, params: tuple[Any, ...], conn: Any) -> list[Any]:
+def _read(query: LiteralString, params: tuple[Any, ...], conn: Any) -> list[Any]:
     if conn is not None:
         return conn.execute(query, params).fetchall()
     with db.session(WORK, autocommit=True) as mine:

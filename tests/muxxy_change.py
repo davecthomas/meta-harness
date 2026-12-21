@@ -3,6 +3,7 @@ a fake code host holds, and the planner's own answer on whose change it is, work
 
 import asyncio
 import uuid
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -242,7 +243,7 @@ class World:
 
 
 @pytest.fixture
-def world(people, monkeypatch) -> World:
+def world(people, monkeypatch) -> Iterator[World]:
     """Muxxy's own repo is OWN, PAT and SAM are new Muxxy devs, and nothing is drawn for a spot check."""
     host, jira = Host(), Jira()
     jira.adapter = lambda scheme: jira if scheme == "jira" else None  # type: ignore[attr-defined]
@@ -269,7 +270,8 @@ def world(people, monkeypatch) -> World:
         monkeypatch.setattr(code_hosts.GitHub, name, staticmethod(getattr(host, name)))
     monkeypatch.setattr(activities.events, "emit", lambda kind, payload=None, **k: made.events.append((kind, payload)))
     people.execute("DELETE FROM planner.github_connection")
-    return made
+    yield made
+    people.execute("DELETE FROM planner.github_connection")
 
 
 @pytest.fixture
