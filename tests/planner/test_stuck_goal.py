@@ -233,7 +233,7 @@ def test_a_set_aside_issue_held_for_a_plan_problem_is_a_need_and_in_needs_attent
     links = [_issue("jira:VL-1", "Add a cache", "t-1"), held]
     tasks = [_task("t-1", "running")]
 
-    [need] = actions.for_goal(goal, links, tasks)
+    [need] = actions.for_goal(goal, links, tasks, now=LATER)
     assert (need["ref"], need["action"]) == ("jira:VL-2", "edit_issue")
     assert actions.held_view(held)["held_buttons"] == ["plan_again_issue", "open_issue"]
 
@@ -248,4 +248,4 @@ def test_a_set_aside_issue_muxxy_lifts_itself_is_not_a_need():
     after_plan = _issue(
         "jira:VL-2", "Fix the login", held_reason="it joined after the plan", held_kind="after_plan", set_aside="x"
     )
-    assert actions.for_goal({**GOAL, "autonomy": "full"}, [after_plan], [_task("t-1", "running")]) == []
+    assert actions.for_goal({**GOAL, "autonomy": "full"}, [after_plan], [_task("t-1", "running")], now=LATER) == []
