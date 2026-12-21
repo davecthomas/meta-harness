@@ -1,16 +1,18 @@
 """Whom the merge commit of a change to Muxxy's own repo credits (run_service/merge_credit.py): its goal's owner in
 `Meta-Harness-By`, and each Muxxy dev who wrote it as a co-author, by GitHub login and never by email."""
 
+import asyncio
+
 import pytest
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness import owners
 from meta_harness.planner import muxxy_devs
-from meta_harness.run_service import activities, provenance
+from meta_harness.run_service import activities, merge_credit, provenance
 from meta_harness.run_service.shared import MergeRequest
 from meta_harness.tasks import approvals
 
-from muxxy_change import PAT, ROOT_USER, SAM, Wire, World, _record, wire, world  # noqa: F401
+from muxxy_change import OWN, PAT, ROOT_USER, SAM, Wire, World, _record, wire, world  # noqa: F401
 from planner.test_planner import migrated  # noqa: F401
 from planner.test_trust import people  # noqa: F401
 
@@ -118,7 +120,7 @@ def test_whose_change_it_is_is_worked_out_once_for_a_merge(connected, monkeypatc
 
 
 async def test_a_merge_to_any_other_repo_credits_nobody(connected):
-    _, wire = connected  # noqa: F811
+    world, wire = connected  # noqa: F811
     request = MergeRequest(
         task_id="", repo="acme/api", pr_url="https://github.com/acme/api/pull/7", branch="mh/t-1", base="main",
         head_sha=wire.host.head, goal_id="", asked_for=True, by_operator=True, kind="fix",
@@ -126,3 +128,6 @@ async def test_a_merge_to_any_other_repo_credits_nobody(connected):
     assert (await ActivityEnvironment().run(activities.merge_pr, request)).state == "merged"
     message = wire.bodies[-1]["commit_message"]
     assert "Meta-Harness-By" not in message and provenance.CO_AUTHOR_TRAILER not in message
+    standing = await asyncio.to_thread(activities.change_gate.ask_standing, world.task())
+    ours, other = [await merge_credit.signed(repo, "t-1", standing) for repo in (OWN, "acme/api")]
+    assert (ours.by, ours.co_authors) == ("pat-gh", (PATS,)) and (other.by, other.co_authors) == ("", ())

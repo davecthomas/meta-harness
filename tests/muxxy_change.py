@@ -102,8 +102,8 @@ class Wire:
         self.behind = 0
         # What GitHub says of the pull request each time it is asked, the last answer for good.
         self.states = ["clean"]
-        # Why GitHub refuses a person, by their identity, as the status it answers.
-        self.refuses: dict[str, int] = {}
+        # Why GitHub refuses a person, by their identity: the status it answers, and whether a later try may work.
+        self.refuses: dict[str, tuple[int | None, bool]] = {}
 
     @property
     def writes(self) -> list[tuple[str, str]]:
@@ -115,9 +115,9 @@ class Wire:
         return self._answer(APP, method, path, sent)
 
     async def person(self, who: str, method: str, path: str, transport: Any = None, **sent: Any) -> Any:
-        if status := self.refuses.get(who):
+        if refused := self.refuses.get(who):
             self.calls.append((who, method, path))
-            raise acting.ActingError(f"GitHub answered {status}", retryable=status >= 500, status=status)
+            raise acting.ActingError(f"GitHub answered {refused[0]}", retryable=refused[1], status=refused[0])
         return self._answer(who, method, path, sent)
 
     def _answer(self, who: str, method: str, path: str, sent: dict) -> Any:

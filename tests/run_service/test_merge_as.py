@@ -3,11 +3,13 @@ the call that merges and no other, else the GitHub App's."""
 
 import ast
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from temporalio.exceptions import ApplicationError
 
-from meta_harness import acting
+from meta_harness import acting, code_hosts
+from meta_harness.run_service import merge_as, provenance
 from meta_harness.supervisor import failures
 from meta_harness.tasks import approvals
 from meta_harness.work import Work
@@ -70,7 +72,7 @@ def test_a_sysadmin_whose_connection_does_not_work_is_named_on_the_timeline_and_
     if why == "unreadable":
         monkeypatch.setattr(acting, "connected", lambda who: False)
     if isinstance(why, int):
-        wire.refuses[ROOT_USER] = why
+        wire.refuses[ROOT_USER] = (why, False)
     task = world.task()
     world.approve(task)
     assert world.merge(task).state == "merged"
@@ -81,14 +83,27 @@ def test_a_sysadmin_whose_connection_does_not_work_is_named_on_the_timeline_and_
     assert kinds.index("merged_on_approval") > kinds.index("pull_request_merged"), "it is a note on the merge"
 
 
-def test_a_failure_of_github_itself_is_tried_again_and_the_app_does_not_step_in(world, wire):  # noqa: F811
+@pytest.mark.parametrize(
+    "answered, again",
+    [
+        (502, True),
+        # The answer was lost on its way, so the merge may have landed.
+        (None, True),
+        # GitHub asked for fewer calls, which it says with the same status as an account with no access.
+        (403, True),
+        # GitHub did not understand the call, which says nothing of whose access it was.
+        (400, False),
+    ],
+)
+def test_a_failure_that_is_not_of_their_access_is_raised_and_the_app_does_not_step_in(world, wire, answered, again):  # noqa: F811
     world.connect(ROOT_USER, "root-gh")
-    wire.refuses[ROOT_USER] = 502
+    wire.refuses[ROOT_USER] = (answered, again)
     task = world.task()
     world.approve(task)
     with pytest.raises(ApplicationError) as failed:
         world.merge(task)
-    assert not failed.value.non_retryable and wire.writes == [(ROOT_USER, MERGE)] and world.host.merges == []
+    assert failed.value.non_retryable is not again
+    assert wire.writes == [(ROOT_USER, MERGE)] and world.host.merges == []
 
 
 def test_a_sysadmins_connection_never_merges_past_the_repos_rules(world, wire):  # noqa: F811
@@ -141,7 +156,7 @@ def test_a_devs_change_in_a_sysadmins_goal_is_merged_by_the_sysadmin_who_approve
         assert {who for who, method, _ in wire.calls if method == "GET"} == {ROOT_USER}
     # Ada's connection stopped working: the goal's own access merges it, and the timeline says whose approval it was.
     world.host.state, wire.calls = "open", []
-    wire.refuses[ADA] = 401
+    wire.refuses[ADA] = (401, False)
     task = world.task(ROOT_USER, PAT, acts_as=ROOT_USER)
     world.approve(task, ADA)
     with Work(acts_as=ROOT_USER).run():
@@ -149,6 +164,46 @@ def test_a_devs_change_in_a_sysadmins_goal_is_merged_by_the_sysadmin_who_approve
     assert wire.writes == [(ADA, MERGE), (ROOT_USER, MERGE)]
     [told_now] = world.told("merged_on_approval")
     assert (told_now["approved_by"], told_now["merged_as"]) == (ADA, ROOT_USER)
+
+
+def test_a_sysadmins_own_goal_is_theirs_at_every_call_and_asks_github_nothing_more(world, wire):  # noqa: F811
+    """GitHub answers a merge in their own goal as it did before anyone's approval was asked for."""
+    world.connect(ROOT_USER, "root-gh")
+    task = world.task(ROOT_USER, PAT, acts_as=ROOT_USER)
+    world.approve(task)
+    wire.states = ["unknown"]
+    with Work(acts_as=ROOT_USER).run():
+        assert world.merge(task).state == "merged"
+    assert wire.writes == [(ROOT_USER, MERGE)] and world.told("merged_on_approval") == []
+
+
+async def test_a_connection_merges_only_the_head_github_said_is_clear(world, wire):  # noqa: F811
+    before = world.host.head
+    world.host.push({"src/other.py": "+more"})
+    answer = await code_hosts.GitHub().merge_pull_request(OWN, 7, before, merges_as=ROOT_USER)
+    assert answer[0] == code_hosts.NOT_CLEAR and wire.writes == []
+
+
+async def test_a_merge_with_a_connection_names_people_by_login(world, wire):  # noqa: F811
+    world.connect(PAT, "pat-gh", 8)
+    signed = provenance.Provenance(provenance.COMMIT, by=PAT)
+    answer = await code_hosts.GitHub().merge_pull_request(
+        OWN, 7, world.host.head, kind="fix", provenance=signed, merges_as=ROOT_USER
+    )
+    assert answer[0] == "merged" and wire.writes == [(ROOT_USER, MERGE)]
+    assert "pat-gh" in wire.bodies[-1]["commit_message"] and "example.com" not in wire.bodies[-1]["commit_message"]
+
+
+async def test_an_approval_gives_its_connection_to_muxxys_own_repo_alone(world, wire):  # noqa: F811
+    world.connect(ROOT_USER, "root-gh")
+    row = {"approved_by": ROOT_USER, "approved_as": approvals.SYSADMIN}
+    gate = SimpleNamespace(approved=True, row=row, change=SimpleNamespace(state="open"))
+    request = SimpleNamespace(head_sha=world.host.head, base=None, kind="fix", pr_url="", task_id="t")
+    signed = provenance.Provenance(provenance.COMMIT)
+    for repo, merged_by in (("acme/api", APP), (OWN, ROOT_USER)):
+        world.host.state = "open"
+        made = await merge_as.merge(request, gate, repo, 7, signed)
+        assert made.answer[0] == "merged" and wire.writes[-1] == (merged_by, MERGE)
 
 
 def test_the_operator_key_merges_as_the_sysadmin_its_label_names(world, wire):  # noqa: F811
