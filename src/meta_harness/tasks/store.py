@@ -9,7 +9,7 @@ import psycopg
 from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import access_levels, auth, owners, said, shown
+from meta_harness import access_levels, auth, owners, said, shown, sorting
 from meta_harness.supervisor import failures
 from meta_harness.tasks import kinds
 from meta_harness import display
@@ -493,35 +493,40 @@ def find(conn: psycopg.Connection, caller: str | None, external_ref: str) -> dic
     return _jsonable(row)
 
 
-def list_tasks(
-    conn: psycopg.Connection,
+# What `GET /v1/tasks` sorts by: each name and the SQL it orders by (sorting.py). The Tasks page's columns. A sort
+# by running_time is not here: run times come from the event service, so the route works that one out (service.py).
+SORTS: dict[str, sorting.Column] = {
+    "title": "lower(NULLIF(title, ''))",
+    "status": (shown.stage_place_sql(), "status"),
+    # Blocked tasks, then queued ones by the kind of the scheduler's hold. Any other task has no reason to wait.
+    "why_waiting": (
+        "(CASE status WHEN 'blocked' THEN 0 WHEN 'queued' THEN 1 END)",
+        "(SELECT kind FROM scheduler.task_hold WHERE task_id = tasks.task.id)",
+    ),
+    "repo": "NULLIF(repo, '')",
+    "pull_request": "CAST(substring(pr_url FROM '/pull/([0-9]+)$') AS numeric)",
+    "last_updated": "status_changed_at",
+}
+RUN_TIME_SORT = "running_time"
+# Rows that tie: the newest change first, then the id, so a row is on one page only.
+TIE_ORDER = "status_changed_at DESC NULLS LAST, id"
+
+
+def _filtered(
     caller: str | None,
     statuses: list[str] | None,
     goal_id: str | None,
-    limit: int,
-    offset: int = 0,
-    pr: bool | None = None,
-    q: str | None = None,
-    waiting: bool | None = None,
-    smoke: bool = False,
-    has_it: str | None = None,
-    stages: list[str] | None = None,
-    claimed: list[str] | None = None,
-    ids: list[str] | None = None,
-) -> tuple[list[dict], int]:
-    """One page of tasks, highest priority then oldest first, and how many match in all.
-
-    pr True: only tasks with a pull request; False: only tasks without one; None: either.
-    q: text in the title, the name, the id or the issue ref, any case.
-    waiting True: only tasks waiting on an operator (waiting_on set); False: only those that are not.
-    smoke: also list deploys' smoke tasks, which a list for a person leaves out.
-    has_it: only tasks the supervisor found this owner to have (operator, supervisor, workflow, scheduler or
-    planner), longest in their situation first. A closed task is nobody's.
-    stages: only tasks in these stages (shown.STAGES), as every page that shows tasks by stage reads them.
-    claimed: the tasks a person has though their record names another owner, since a step the Task Manager claimed
-    ran out untaken (moves.has_it): has_it counts them as the operator's and as no one else's.
-    ids: only these tasks, such as the ones the planner's list of needs asks about (the Tasks page's Waits on you).
-    """
+    pr: bool | None,
+    q: str | None,
+    waiting: bool | None,
+    smoke: bool,
+    has_it: str | None,
+    stages: list[str] | None,
+    claimed: list[str] | None,
+    ids: list[str] | None,
+) -> tuple[str, list, str]:
+    """The WHERE text, its values and the order of the tasks the filters match (list_tasks says what each
+    means). Both the page and the ids of a sort the database cannot do read the same filters."""
     clauses, params = [], []
     if ids is not None:
         clauses.append("id = ANY(%s)")
@@ -561,6 +566,44 @@ def list_tasks(
         params += [has_it, claimed or []]
         order = "(SELECT since FROM supervisor.standing WHERE task_id = tasks.task.id), id"
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    return where, params, order
+
+
+def list_tasks(
+    conn: psycopg.Connection,
+    caller: str | None,
+    statuses: list[str] | None,
+    goal_id: str | None,
+    limit: int,
+    offset: int = 0,
+    pr: bool | None = None,
+    q: str | None = None,
+    waiting: bool | None = None,
+    smoke: bool = False,
+    has_it: str | None = None,
+    stages: list[str] | None = None,
+    claimed: list[str] | None = None,
+    ids: list[str] | None = None,
+    sort: str | None = None,
+    descending: bool = False,
+) -> tuple[list[dict], int]:
+    """One page of tasks, highest priority then oldest first, and how many match in all.
+
+    pr True: only tasks with a pull request; False: only tasks without one; None: either.
+    q: text in the title, the name, the id or the issue ref, any case.
+    waiting True: only tasks waiting on an operator (waiting_on set); False: only those that are not.
+    smoke: also list deploys' smoke tasks, which a list for a person leaves out.
+    has_it: only tasks the supervisor found this owner to have (operator, supervisor, workflow, scheduler or
+    planner), longest in their situation first. A closed task is nobody's.
+    stages: only tasks in these stages (shown.STAGES), as every page that shows tasks by stage reads them.
+    claimed: the tasks a person has though their record names another owner, since a step the Task Manager claimed
+    ran out untaken (moves.has_it): has_it counts them as the operator's and as no one else's.
+    ids: only these tasks, such as the ones the planner's list of needs asks about (the Tasks page's Waits on you).
+    sort: a name in SORTS: the whole list is ordered by it before the page is taken, in place of the order above.
+    """
+    where, params, order = _filtered(caller, statuses, goal_id, pr, q, waiting, smoke, has_it, stages, claimed, ids)
+    if sort:
+        order = sorting.order_by(SORTS, sort, descending, TIE_ORDER)
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"SELECT {COLUMNS} FROM tasks.task {where} ORDER BY {order} LIMIT %s OFFSET %s",
@@ -569,6 +612,28 @@ def list_tasks(
         rows = [_jsonable(row) for row in cur.fetchall()]
         cur.execute(f"SELECT count(*) AS n FROM tasks.task {where}", params)
         return rows, cur.fetchone()["n"]
+
+
+def matching_ids(
+    conn: psycopg.Connection,
+    caller: str | None,
+    statuses: list[str] | None,
+    goal_id: str | None,
+    pr: bool | None = None,
+    q: str | None = None,
+    waiting: bool | None = None,
+    smoke: bool = False,
+    has_it: str | None = None,
+    stages: list[str] | None = None,
+    claimed: list[str] | None = None,
+    ids: list[str] | None = None,
+) -> list[str]:
+    """The id of every task the filters match (list_tasks says what each means), in TIE_ORDER, for a sort the
+    database cannot do."""
+    where, params, _ = _filtered(caller, statuses, goal_id, pr, q, waiting, smoke, has_it, stages, claimed, ids)
+    with conn.cursor() as cur:
+        cur.execute(f"SELECT id FROM tasks.task {where} ORDER BY {TIE_ORDER}", params)
+        return [row[0] for row in cur.fetchall()]
 
 
 def claimable(conn: psycopg.Connection) -> list[dict]:
