@@ -167,7 +167,7 @@ function SignIn({ tracker }: { tracker: Tracker }) {
       ))}
       <Text size="sm" c="dimmed">
         Checked {dateTime(login.checked_at)}. Muxxy checks again every {durationWords(login.every_seconds * 1000)}, and
-        soon after you save this page.
+        when you save this page.
       </Text>
     </Stack>
   );
