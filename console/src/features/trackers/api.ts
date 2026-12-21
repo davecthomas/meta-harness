@@ -19,6 +19,16 @@ export interface TrackerSetting {
   empty?: string;
 }
 
+// What the planner's last check of a tracker's sign-in found (trackers/accounts.py). account: who Muxxy signs in as,
+// null for a tracker with no sign-in of Muxxy's own (GitHub, Muxxy's own); person: whether it is a person's own
+// account, so what Muxxy writes there shows under their name. missing: each thing Muxxy needs there that the account
+// can't do. failed: why the check could not be made, "" when it was.
+export interface TrackerLogin {
+  account: { id: string; name: string; person: boolean } | null;
+  missing: string[];
+  failed: string;
+}
+
 // A tracker the meta-harness supports, from GET /v1/trackers.
 export interface Tracker {
   scheme: string;
@@ -38,6 +48,8 @@ export interface Tracker {
   built_in?: boolean;
   signed_in: boolean;
   missing_credentials: string[];
+  // The last check of its sign-in; null before one, and for a tracker that is not set up.
+  login?: TrackerLogin | null;
   // Whether the planner tells it how an issue's task is going.
   writes_progress: boolean;
   // The start of an issue's address, which the issue's key follows; null when the address depends on the repo.

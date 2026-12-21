@@ -7,7 +7,9 @@ from typing import cast
 from meta_harness.trackers import registry
 from meta_harness.trackers.base import (
     DONE,
+    Account,
     Issue,
+    Login,
     MakesEpics,
     Pickup,
     Ready,
@@ -157,6 +159,13 @@ class WithOwn:
 
     def url(self, ref: str) -> str | None:
         return self._of(ref).url(ref)
+
+    async def account(self) -> Account | None:
+        # The goal's tracker's: the own tracker has no sign-in.
+        return await self.primary.account()
+
+    async def login(self) -> Login:
+        return await self.primary.login()
 
     def __getattr__(self, name: str):
         # What only the goal's tracker has, such as an adapter's `choices`.

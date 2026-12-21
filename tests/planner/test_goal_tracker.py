@@ -298,6 +298,8 @@ def test_the_trackers_are_listed_as_their_adapters_describe_them_and_issue_lists
     assert [s["name"] for s in by["jira"]["settings"]] == ["site", "projects", "default_project"]
     assert by["jira"]["configured"] and not by["jira"]["signed_in"]
     assert by["jira"]["missing_credentials"] == ["MH_JIRA_TOKEN"] and by["jira"]["writes_progress"]
+    # Who it signs in as comes from the planner's check of each sign-in, which a planner with no sweeps never makes.
+    assert by["jira"]["login"] is None
 
     label = f"mh:{uuid.uuid4().hex[:8]}"
     jira.add_key("VL-77", [label])

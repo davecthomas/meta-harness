@@ -216,6 +216,7 @@ from meta_harness.planner.sweep import (
     still_as_read,
 )
 from meta_harness.planner.tracker import Tracker, TrackerError, parse_ref
+from meta_harness.trackers import accounts as tracker_accounts
 from meta_harness.trackers import jira as jira_tracker
 from meta_harness.trackers import registry as tracker_registry
 from meta_harness.trackers.base import ASSIGNEE, Source, read_each
@@ -1451,6 +1452,15 @@ def create_app(
             started.append(
                 passes.every("repo health", repo_health.RENEW_SECONDS, app.state.renew_repo_health, everywhere=True)
             )
+            # Whether each tracker's sign-in can do what Muxxy needs there, which this copy's configuration page shows.
+            started.append(
+                passes.every(
+                    "tracker sign-in check",
+                    tracker_accounts.CHECK_SECONDS,
+                    lambda: tracker_accounts.check(tracker),
+                    everywhere=True,
+                )
+            )
         # System health's issue type and assignee, checked against the tracker's lists once the planner serves: a
         # name the tracker lacks turns System health off, and Needs you says so (health/settings.py).
         health_settings.install_report(lambda: events.emit("settings_checked", fallback.checked("planner")))
@@ -2420,6 +2430,8 @@ def create_app(
                     # Signed in: every secret its sign-in needs is in the planner's environment.
                     "signed_in": not missing,
                     "missing_credentials": missing,
+                    # Who it signs in as and what that account can't do there, from the last check (trackers/accounts.py).
+                    "login": tracker_accounts.kept(scheme),
                     "writes_progress": spec.writes_progress,
                     # The start of an issue's address, when the tracker's issues have one place: the console
                     # adds the issue's key. Null for a tracker whose address depends on the repo.

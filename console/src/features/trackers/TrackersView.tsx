@@ -108,6 +108,7 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
                 </Text>
               </Alert>
             )}
+            {isSetUp && tracker.signed_in && tracker.login && <SignIn tracker={tracker} />}
             <Reasons reasons={s.reasons(`tracker:${tracker.scheme}`)} />
             {isSetUp && tracker.goal_settings.length > 0 && (
               <Text size="sm" c="dimmed" mt="sm">
@@ -131,6 +132,34 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
           </Paper>
         );
       })}
+    </Stack>
+  );
+}
+
+// Who Muxxy signs in to the tracker as, and what that account can't do there, from the planner's last check. A
+// tracker with no sign-in of Muxxy's own shows nothing.
+function SignIn({ tracker }: { tracker: Tracker }) {
+  const login = tracker.login;
+  if (!login) return null;
+  return (
+    <Stack gap={4} mt="sm" data-testid="tracker-login">
+      {login.account && (
+        <Text size="sm">
+          Muxxy signs in as {login.account.name}
+          {login.account.person ? `, a person's own account, so what Muxxy writes in ${tracker.title} shows under their name.` : "."}
+        </Text>
+      )}
+      {login.failed && <Text size="sm" c="dimmed">Muxxy couldn't check its sign-in: {login.failed}</Text>}
+      {login.missing.length > 0 && (
+        <Alert color="orange" p="xs" title={`Muxxy's ${tracker.title} account can't do everything Muxxy needs`}>
+          <Stack gap={4}>
+            {login.missing.map((line) => (
+              <Text key={line} size="sm">{line}</Text>
+            ))}
+            <Text size="sm">A {tracker.title} admin grants these. Muxxy checks again every hour.</Text>
+          </Stack>
+        </Alert>
+      )}
     </Stack>
   );
 }

@@ -181,6 +181,50 @@ class Listing:
 
 
 @dataclass(frozen=True)
+class Account:
+    """The account Muxxy signs in to a tracker with, as the tracker names it. `id` stays the same for as long as
+    the account does, such as Jira's account id, and is what code compares: an email may be hidden, and a service
+    account's is not a person's. `name` is what people see beside what Muxxy writes there. person: whether it is a
+    person's own account, as a deployment's first sign-in often is, so what Muxxy writes there shows under that
+    person's name; False for an account made for Muxxy, such as a service account."""
+
+    id: str
+    name: str
+    person: bool = True
+
+
+# What Muxxy does in a tracker, each in the words for what it could not do (`Login.missing`, `cannot`). An adapter
+# maps each to its tracker's own permission.
+ABILITIES = {
+    "read": "read issues",
+    "create": "create issues",
+    "edit": "edit an issue's title, description and labels",
+    "comment": "comment on issues",
+    "move": "change an issue's status",
+    "assign": "assign issues",
+    "link": "link a pull request to an issue",
+}
+
+
+@dataclass(frozen=True)
+class Login:
+    """What a tracker says of the account Muxxy signs in with (`Tracker.login`): who it is, and each thing Muxxy
+    needs there that it can't do, in plain words. account is None for a tracker Muxxy has no sign-in of its own on:
+    GitHub, where Muxxy works with each goal's own access, and Muxxy's own tracker."""
+
+    account: Account | None = None
+    missing: tuple[str, ...] = ()
+
+
+def cannot(title: str, where: str, abilities: Sequence[str]) -> str:
+    """One line of `Login.missing`: what Muxxy's account in the tracker named by title can't do in one place, such as
+    a project, by the names in ABILITIES."""
+    said = [ABILITIES[ability] for ability in abilities]
+    listed = said[0] if len(said) == 1 else f"{', '.join(said[:-1])} or {said[-1]}"
+    return f"In {where}, Muxxy's {title} account can't {listed}."
+
+
+@dataclass(frozen=True)
 class Source:
     """Where a goal's issues come from within its tracker: the goal's repos, which its issues' work is done
     in, and the settings the tracker asks of a goal (for Jira, its project)."""
@@ -331,6 +375,24 @@ class Tracker(Protocol):
 
     def url(self, ref: str) -> str | None:
         """Where a person reads the issue, or None for a ref that is not this tracker's."""
+        ...
+
+    async def account(self) -> Account | None:
+        """The account Muxxy signs in to this tracker with, as the tracker names it; None for a tracker with no
+        sign-in of Muxxy's own. Code that tells Muxxy's own changes from a person's compares this account's `id`.
+
+        Raises:
+            TrackerError: The tracker could not say.
+        """
+        ...
+
+    async def login(self) -> Login:
+        """Checks the account Muxxy signs in with: who it is, and what Muxxy needs to do there (ABILITIES) that it
+        can't, in each place Muxxy works in this tracker. Writes nothing.
+
+        Raises:
+            TrackerError: The tracker could not be asked, or refused the sign-in itself.
+        """
         ...
 
     def repo_of(self, ref: str) -> str:
