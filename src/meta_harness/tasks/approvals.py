@@ -37,6 +37,7 @@ AS_SYSADMIN = frozenset({SYSADMIN, OPERATOR_KEY})
 
 KEEPS = Work.for_deployment("what a change to Muxxy's own repo waits for")
 REWORDED = "The issue's words changed after it was approved."
+NO_LONGER = "This change does not wait for an approval any more. Reload the page to see where it stands"
 
 
 class ApprovalError(errors.NotNow, RuntimeError):
@@ -100,8 +101,15 @@ def for_tasks(conn: psycopg.Connection, task_ids: Sequence[str]) -> dict[str, di
     return {row["task_id"]: row for row in rows}
 
 
+def waited(row: dict[str, Any] | None, pr_url: str) -> bool:
+    """Whether this pull request has waited for a person, so everyone who reads its task was told that it does, and
+    why. Before that only whoever may approve it is told (approval_api.py)."""
+    return row is not None and row["pr_url"] == pr_url and row["waits_since"] is not None
+
+
 def _locked(conn: psycopg.Connection, task_id: str) -> dict[str, Any]:
-    """The task's row, made when it has none, held until the caller's transaction ends."""
+    """The task's row here, made when it has none, held until the caller's transaction ends. A press takes the task's
+    own row before it (store.hold, store.requeue)."""
     conn.execute("INSERT INTO tasks.approval (task_id) VALUES (%s) ON CONFLICT (task_id) DO NOTHING", (task_id,))
     with conn.cursor(row_factory=dict_row) as cur:
         row = cur.execute("SELECT * FROM tasks.approval WHERE task_id = %s FOR UPDATE", (task_id,)).fetchone()
@@ -110,15 +118,25 @@ def _locked(conn: psycopg.Connection, task_id: str) -> dict[str, Any]:
 
 
 def _show(conn: psycopg.Connection, task_id: str, shown: Shown) -> None:
-    """Keeps what the approver is shown. A new pull request is a new change, which nobody has sent back."""
+    """Keeps what the approver is shown. A new pull request is a new change, which has not waited and which nobody has
+    sent back."""
     kept = [
         {key: file.get(key) for key in ("path", "previous_path", "status", "additions", "deletions")}
         for file in shown.files
     ]
     conn.execute(
         "UPDATE tasks.approval SET pr_url = %s, head_sha = %s, files = %s, protected_files = %s, "
-        "sent_back_at = CASE WHEN pr_url = %s THEN sent_back_at END, updated_at = now() WHERE task_id = %s",
-        (shown.pr_url, shown.head_sha, Jsonb(kept), list(shown.protected), shown.pr_url, task_id),
+        "sent_back_at = CASE WHEN pr_url = %s THEN sent_back_at END, "
+        "waits_since = CASE WHEN pr_url = %s THEN waits_since END, updated_at = now() WHERE task_id = %s",
+        (
+            shown.pr_url,
+            shown.head_sha,
+            Jsonb(kept),
+            list(shown.protected),
+            shown.pr_url,
+            shown.pr_url,
+            task_id,
+        ),
     )
 
 
@@ -153,6 +171,15 @@ def wait(
         if ended:
             _end(conn, task_id, ended, changed)
         return not same
+
+
+def begin(conn: psycopg.Connection, task_id: str, needs: str, why: str, authors: Collection[str], shown: Shown) -> None:
+    """Puts a change nothing was decided on to wait, as its approver presses on it before its review passed: from then
+    on its author is told that it waits, and closing it counts as closing any other that does."""
+    with db.step_as(conn, KEEPS):
+        row = _locked(conn, task_id)
+        if row["state"] == OPEN or row["pr_url"] != shown.pr_url:
+            wait(conn, task_id, needs, why, authors, shown)
 
 
 def approve(
@@ -210,9 +237,15 @@ def ask_round(conn: psycopg.Connection, task_id: str) -> None:
 
 
 def send_back(conn: psycopg.Connection, task_id: str, who: str, comment: str, shown: Shown) -> None:
-    """An approver sent the change that waits back to its author, with why."""
+    """An approver sent the change that waits back to its author, with why.
+
+    Raises:
+        ApprovalError: It does not wait any more: someone approved it or sent it back since the press was made.
+    """
     with db.step_as(conn, KEEPS):
-        _locked(conn, task_id)
+        row = _locked(conn, task_id)
+        if row["state"] != WAITING or row["pr_url"] != shown.pr_url:
+            raise ApprovalError(NO_LONGER)
         _show(conn, task_id, shown)
         conn.execute(
             "UPDATE tasks.approval SET state = %s, sent_back_at = now(), sent_back_by = %s, sent_back_comment = %s "
@@ -357,7 +390,11 @@ async def standing_for(
     if row["state"] not in (SAID_YES, MERGED):
         return Held(False)
     if not may_still:
-        return Held(False, f"{row['approved_by'] or 'Its approver'} may no longer approve it.")
+        who = row["approved_by"] or "Its approver"
+        if not row["needs"]:
+            # They asked for the merge of a change that waited for nobody then.
+            return Held(False, f"{who} asked for the merge, and someone else has to approve it first.")
+        return Held(False, f"{who} may no longer approve it.")
     if words != row["approved_words"]:
         return Held(False, REWORDED)
     if row["yolo"] and row["approved_as"] not in AS_SYSADMIN:

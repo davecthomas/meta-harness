@@ -53,6 +53,9 @@ CREATE INDEX IF NOT EXISTS muxxy_change_dev ON planner.muxxy_change (dev, merged
 CREATE TABLE IF NOT EXISTS planner.issue_authors (
     ref text PRIMARY KEY,
     authors text[] NOT NULL DEFAULT '{}',
+    -- The issues still to be read before every author is known: ones it was written from whose tracker did not answer,
+    -- or itself. Empty once all are.
+    unread text[] NOT NULL DEFAULT '{}',
     kept_at timestamptz NOT NULL DEFAULT now()
 );
 -- The issues Muxxy filed before it kept their authors: the goal's owner when that is a Muxxy dev, else nobody but

@@ -149,7 +149,7 @@ class Draft:
     sized: sizing.Sized | None = None
     # The ref of the issue a goal took in, which `take_in` makes ready in place; "" for an issue to file.
     ref: str = ""
-    # The ref of the issue whose words this one holds a part of, whose authors are then its own (muxxy_devs.of_draft);
+    # The ref of the issue whose words this one holds a part of, whose authors are then its own (muxxy_devs.keep_filed);
     # "" for one written from its goal. The parts of an issue a goal took in (`ref`) hold that issue's.
     split_from: str = ""
 
@@ -282,8 +282,7 @@ async def _write(
         return await _write_parts(draft, split[0], writer, events, filed)
     if new or await asyncio.to_thread(muxxy_devs.kept, issue.ref) is None:
         # Before any goal is told of it: who wrote the words it holds decides who approves the change that comes of it.
-        whose = await asyncio.to_thread(muxxy_devs.of_draft, draft.goal_id, draft.split_from or draft.ref)
-        await asyncio.to_thread(muxxy_devs.keep, issue.ref, whose)
+        await muxxy_devs.keep_filed(issue.ref, draft.goal_id, draft.split_from or draft.ref, writer)
     if filed is not None:
         await filed(issue, part)
     if draft.epic or getattr(issue, "state", "open") != "open":

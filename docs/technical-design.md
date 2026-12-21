@@ -5588,6 +5588,11 @@ A sysadmin is left out, so a sysadmin's own changes and Muxxy's system goals mer
 read counts as an author nobody knows. The names are kept, so an author stays one when the issue's history no longer
 shows them.
 
+An issue Muxxy files has the authors of the issues its goal holds. One of those with no authors kept, such as one closed
+long ago, is read from its tracker as the new issue is filed. When the tracker doesn't answer, `planner.issue_authors`
+keeps that issue as still to be read. The next filing and the merge read it again, and until then its author is one
+nobody knows. An issue that is gone from its tracker stays so.
+
 **Who approves it** (`Standing.need`). The first row that fits decides, at every level of autonomy:
 
 | The change | Who approves |
@@ -5622,7 +5627,9 @@ they stay inside those files and touch no held path. A YOLO holds through every 
 and the change waits again with what changed, when:
 
 - an author asks for a run (a retry, a start over or a message), or the issue's words change;
-- an update reaches past what the approval covers;
+- an update reaches past what the approval covers. GitHub gives no patch for a picture, a large file or a file that
+  only moved, so these are compared by their content's hash and old path (`GitHub.moved_files`), and an approval that
+  is no YOLO ends when one changed;
 - someone else pushes to the branch. `tasks.pushed` keeps each commit Muxxy pushed with the one it built on
   (`tasks/pushes.py`), and a commit these don't lead to is someone else's. A commit with exactly the change of
   Muxxy's last push is not;
@@ -5638,13 +5645,22 @@ Each works out again who may make it, and is for the commit the person was shown
   press approves nothing that waits, since the person was not shown the change. The operator key counts as a sysadmin.
 - **Review again** (`/approval/review`): one new review round, at the same commit too, and then it waits again.
 - **Send back** (`/approval/send-back`): it goes back to its author with a comment. People read the comment on the
-  task. No agent's prompt and no event holds it, so an approver writes no part of what they approve.
+  task. No agent's prompt and no event holds it, so an approver writes no part of what they approve. It answers 409
+  when the change doesn't wait any more, as when someone pressed Merge now while this press read GitHub.
+
+Each press takes the task's row and then its approval's, so two at once go one after the other.
 
 While an approval stands, only the approver decides on the change's reviews.
 
 **The wait** is a person's hold (`failures.HELD_APPROVAL`, kinds `held_for_approval` and `merge_needs_approval`). The
 Task Manager makes no move on it and spends no tries. Needs you lists it for each person who may approve, and its
 sentence says who that is and links the pull request. An author sees that their change waits, and no Merge.
+
+Before a change waits, its row and its page say who it will wait for, and why, only to a person who may approve it
+(`Approvals.offered`). Otherwise an author could see a spot check coming, close the change for nothing, and draw again
+with a new task. An author who asks for the merge of such a change is answered as for any other, and the gate then
+puts it to wait. A sysadmin's press puts it to wait at once. While the trust numbers can't be used, a dev's change
+shows as waiting for a sysadmin, and every list still answers.
 
 ### Credentials
 

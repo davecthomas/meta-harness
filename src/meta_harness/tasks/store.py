@@ -422,6 +422,21 @@ def get(conn: psycopg.Connection, task_id: str) -> dict:
     return _jsonable(row)
 
 
+def hold(conn: psycopg.Connection, task_id: str) -> dict:
+    """The task's status and pull request now, its row held until the caller's transaction ends, for a press that
+    decides by them. Whatever moves a task takes its row first and its approval's (approvals.py) after it, so two
+    presses at once go one after the other.
+
+    Raises:
+        NotFound: There is no such task.
+    """
+    with conn.cursor(row_factory=dict_row) as cur:
+        row = cur.execute("SELECT status, pr_url FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,)).fetchone()
+    if row is None:
+        raise NotFound(task_id)
+    return row
+
+
 def get_to_change(conn: psycopg.Connection, task_id: str) -> dict:
     """The task, for whoever is asking to change it: cancel, retry, restart, message, answer its review or its budget.
     Every write that names a task loads it here, since the row rules hold reads only (row_rules.py).

@@ -20,7 +20,7 @@ word, as on any repo. In a Muxxy dev's goal the dev read it, so its writer count
 
 import asyncio
 from collections.abc import Iterable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 import psycopg
@@ -37,8 +37,6 @@ from meta_harness.work import Work
 READS = Work.for_deployment("whose change a pull request on Muxxy's own repo is")
 # Who a change needs the approval of: nobody, any sysadmin, or a sysadmin or a trusted Muxxy dev who is no author.
 NOBODY, SYSADMIN, TRUSTED_DEV = "", "sysadmin", "trusted"
-# The tracker's answers for an issue that is not there any more: what Muxxy kept of its authors stands.
-GONE = (404, 410)
 
 
 @dataclass(frozen=True)
@@ -68,13 +66,19 @@ class Standing:
     spot_check: bool = False
     # A hash of the issue's words now, "" when it has no issue Muxxy can read.
     words: str = ""
+    # Whether the trust numbers could be used. While they cannot, nobody's level is known and a sysadmin approves the
+    # change. Only a page is told so (`known`): a merge's standing raises instead.
+    levels_known: bool = True
 
     def need(self, protected: bool) -> Need:
         """Who must approve the change. protected: whether it touches a file only a sysadmin merges."""
         if not self.on_muxxy or not self.authors:
             return Need()
         if self.sysadmins_own:
-            return Need(SYSADMIN, trust.SYSADMIN_GOAL)
+            unnamed = set(self.authors) == {muxxy_devs.UNNAMED}
+            return Need(SYSADMIN, trust.UNKNOWN_AUTHOR if unnamed else trust.SYSADMIN_GOAL)
+        if not self.levels_known:
+            return Need(SYSADMIN)
         levels = [self.levels.get(author) for author in self.authors]
         if None in levels:
             return Need(SYSADMIN, trust.UNKNOWN_AUTHOR)
@@ -86,6 +90,11 @@ class Standing:
         if protected:
             return Need(SYSADMIN, trust.PROTECTED_FILE)
         return Need() if trusted else Need(TRUSTED_DEV, trust.NOT_TRUSTED)
+
+    def untold(self) -> "Standing":
+        """The standing as someone who may not approve the change reads it before it waits: with no word of a spot
+        check, so nobody closes a change that was drawn for one to have another drawn in its place."""
+        return replace(self, spot_check=False)
 
     def as_answer(self) -> dict[str, Any]:
         """The standing as the planner answers it to another service."""
@@ -107,6 +116,7 @@ class Standing:
             levels={str(name): str(level) for name, level in answer["levels"].items()},
             spot_check=bool(answer["spot_check"]),
             words=str(answer["words"]),
+            levels_known=bool(answer["levels_known"]),
         )
 
 
@@ -155,12 +165,15 @@ def _connected(conn: psycopg.Connection, names: Iterable[str]) -> dict[str, str]
     return {logins[row[0]]: str(row[1]) for row in rows}
 
 
-def judged(conn: psycopg.Connection, task: dict[str, Any], names: Iterable[str], words: str = "") -> Standing:
+def judged(
+    conn: psycopg.Connection, task: dict[str, Any], names: Iterable[str], words: str = "", for_page: bool = False
+) -> Standing:
     """The standing of a task's change (`task_of`) whose issue has these authors, by the records now. The read of the
     issue is the caller's: `standing` reads its tracker, and `known` goes by the authors Muxxy kept.
 
     Raises:
-        settings.BadNumbers: The trust numbers cannot be used, so nobody's level is known.
+        settings.BadNumbers: The trust numbers cannot be used, so nobody's level is known. for_page: the standing
+            says so instead (levels_known).
     """
     if not on_muxxy(task):
         return Standing(task["id"])
@@ -186,8 +199,14 @@ def judged(conn: psycopg.Connection, task: dict[str, Any], names: Iterable[str],
         unnamed = set() if task["read_by_owner"] else {muxxy_devs.UNNAMED}
         written &= devs | (once - admins) | unnamed
     authors = tuple(sorted(written if sysadmins_own or muxxys else {*written, owner or muxxy_devs.UNNAMED}))
-    levels = {name: found.level for name, found in trust.levels(conn, [a for a in authors if a in devs]).items()}
-    drawn = bool(authors) and trust.spot_check(conn, task["id"], settings.numbers().spot_check_one_in)
+    levels, drawn, levels_known = {}, False, True
+    try:
+        levels = {name: found.level for name, found in trust.levels(conn, [a for a in authors if a in devs]).items()}
+        drawn = bool(authors) and trust.spot_check(conn, task["id"], settings.numbers().spot_check_one_in)
+    except settings.BadNumbers:
+        if not for_page:
+            raise
+        levels_known = False
     return Standing(
         task_id=task["id"],
         on_muxxy=True,
@@ -197,19 +216,19 @@ def judged(conn: psycopg.Connection, task: dict[str, Any], names: Iterable[str],
         levels=levels,
         spot_check=drawn,
         words=words,
+        levels_known=levels_known,
     )
 
 
 def known(conn: psycopg.Connection, task: dict[str, Any]) -> Standing:
     """The standing by what Muxxy has kept alone, with no read of the tracker: what a page offers a person. A merge
-    and a press go by `standing`."""
+    and a press go by `standing`. It answers while the trust numbers cannot be used, so one change nobody can judge
+    never stops a list."""
     if not on_muxxy(task):
         return Standing(task["id"])
     with db.step_as(conn, READS):
-        row = conn.execute(
-            "SELECT authors FROM planner.issue_authors WHERE ref = %s", (task["external_ref"],)
-        ).fetchone()
-    return judged(conn, task, row[0] if row else ())
+        row = muxxy_devs.kept_of(conn, [str(task["external_ref"] or "")]).get(str(task["external_ref"] or ""))
+    return judged(conn, task, row.names if row else (), for_page=True)
 
 
 def _has_issue(task: dict[str, Any], tracker: Tracker) -> bool:
@@ -249,11 +268,7 @@ async def _written(ref: str, tracker: Tracker) -> tuple[tuple[str, ...], str]:
     try:
         issue = await source.read(ref)
     except TrackerError as err:
-        if err.status not in GONE:
+        if err.status not in muxxy_devs.GONE:
             raise
-        before = await asyncio.to_thread(muxxy_devs.kept, ref)
-        return (before if before is not None else (muxxy_devs.UNNAMED,)), ""
-    names = await muxxy_devs.authors(issue, source)
-    # Kept so the page says the same of the change, and so a name stays though the words change again.
-    await asyncio.to_thread(muxxy_devs.keep, ref, names)
-    return names, copies.text_hash(issue.title, issue.body)
+        return await muxxy_devs.authors_of_gone(ref, source), ""
+    return await muxxy_devs.authors(issue, source), copies.text_hash(issue.title, issue.body)

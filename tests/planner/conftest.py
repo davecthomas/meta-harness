@@ -64,7 +64,10 @@ def filed_without_a_database(monkeypatch) -> dict[str, dict]:
     monkeypatch.setattr(filings, "once", lambda key, writer, repo, create, *a, **k: create())
     monkeypatch.setattr(filings, "kept", kept_of)
     monkeypatch.setattr(filings, "keep", lambda key, **values: kept.setdefault(key, {}).update(values))
+
     # Whose words each issue holds is read and kept in the database (test_issue_authors.py covers it).
-    monkeypatch.setattr(muxxy_devs, "of_draft", lambda goal_id, split_from="": ())
-    monkeypatch.setattr(muxxy_devs, "keep", lambda ref, authors: None)
+    async def keep_filed(ref: str, goal_id: str, split_from: str = "", source: object = None) -> None:
+        return None
+
+    monkeypatch.setattr(muxxy_devs, "keep_filed", keep_filed)
     return kept

@@ -20,6 +20,8 @@ from planner.test_trust import people  # noqa: F401
 pytestmark = pytest.mark.db
 
 SYSADMIN, TRUSTED = "sysadmin", "trusted"
+# GitHub's own comparison of two commits, which `world` replaces.
+MOVED_FILES = code_hosts.GitHub.moved_files
 
 
 def _waits(world: World, task: str, needs: str, why: str) -> None:  # noqa: F811
@@ -75,6 +77,44 @@ def test_a_trusted_devs_approval_counts_for_a_reviewed_devs_change_and_for_no_ot
     _waits(world, task, TRUSTED, trust.NOT_TRUSTED)
     world.approve(task, SAM, approvals.TRUSTED_DEV)
     _merges(world, task)
+
+
+def test_an_approval_of_a_change_with_a_picture_holds_as_main_moves_and_ends_with_another_picture(
+    world,  # noqa: F811
+    monkeypatch,
+):
+    """GitHub gives a picture no patch, so the approval goes by its content."""
+
+    async def github(host, repo, permissions, method, path, **kwargs):
+        change = world.host.commits[path.rsplit("...", 1)[-1]]
+        return {
+            "files": [
+                {"filename": file, "status": "modified", "sha": lines, **({} if file == logo else {"patch": lines})}
+                for file, lines in change.items()
+            ]
+        }
+
+    logo = "console/public/logo.png"
+    monkeypatch.setattr(code_hosts.GitHub, "moved_files", MOVED_FILES)
+    monkeypatch.setattr(code_hosts.GitHub, "_github", github)
+    task = world.task()
+    world.fix(task, {READ: "+one", logo: "blob-1"})
+    world.approve(task)
+    # Main moved, and Muxxy brought it in: the same change on another commit.
+    world.fix(task, {READ: "+one", logo: "blob-1"})
+    _merges(world, task)
+
+    world.host.state, world.host.merges = "open", []
+    other = world.task()
+    world.approve(other)
+    # Nothing says what changed inside the picture, so this ends it though Muxxy pushed it and the approver read the
+    # file.
+    world.fix(other, {READ: "+one", logo: "blob-2"})
+    assert world.merge(other).state == "blocked" and world.host.merges == []
+    assert "could not read what they changed" in world.row(other)["ended_why"]
+    world.approve(other)
+    world.fix(other, {READ: "+one", logo: "blob-2", NOT_READ: "+two"})
+    assert world.merge(other).state == "blocked" and world.row(other)["changed_since"] == [NOT_READ]
 
 
 @pytest.mark.parametrize("as_", [approvals.TRUSTED_DEV, approvals.OWNER, approvals.SYSADMIN])

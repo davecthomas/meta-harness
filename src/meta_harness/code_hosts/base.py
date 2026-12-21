@@ -552,13 +552,15 @@ class CodeHost(Protocol):
         self, repo: str, number: int, base: str, head_sha: str, provenance: Provenance | None = None
     ) -> tuple[str, str, str, str]: ...
 
-    # The pull request's own change at head_sha: each file it changes against where it left base, with its patch.
-    # None when it cannot be read whole: too many files, or a file with no patch (binary, or too large).
+    # The pull request's own change at head_sha: each file it changes against where it left base, with its patch, or
+    # its old path and its content's blob for one with none (a picture, a file too large, one only moved). None when
+    # it cannot be read whole: too many files, or a file with neither.
     async def pull_request_diff(self, repo: str, base: str, head_sha: str) -> dict[str, str] | None: ...
 
     # The files whose change differs at after from what it was at before, ignoring where in each file the change
     # sits: when the base was brought in and only shifted the lines above a change, it is the same change. Empty
-    # when the pull request changes the same lines; None when either diff cannot be read whole.
+    # when the pull request changes the same lines; None when either diff cannot be read whole, or a file with no
+    # patch has other content now, since nothing says what changed in it.
     async def moved_files(self, repo: str, base: str, before: str, after: str) -> list[str] | None: ...
 
     # Whether the pull request changes the same lines at after as at before, as it does when the base was brought

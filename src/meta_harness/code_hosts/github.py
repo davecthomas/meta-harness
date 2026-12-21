@@ -839,6 +839,15 @@ LEFT_MERGED = "the pull request had already merged"
 _HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", re.MULTILINE)
 
 
+# What stands in a pull request's diff for the patch of a file GitHub gives none for (pull_request_diff).
+NO_PATCH = "no patch: "
+
+
+def _no_patch(change: str) -> bool:
+    """Whether this is the change of a file GitHub gives no patch for."""
+    return change.partition("\n")[2].startswith(NO_PATCH)
+
+
 def _unplaced(patch: str) -> str:
     """A file's patch without where its hunks sit: the lines it changes and their context, wherever they are."""
     return _HUNK_HEADER.sub("@@", patch)
@@ -2458,29 +2467,36 @@ class GitHub:
 
     async def pull_request_diff(self, repo: str, base: str, head_sha: str) -> dict[str, str] | None:
         """The pull request's own change at head_sha: each file it changes against where it left base, with its
-        patch. None when it cannot be read whole: too many files, or a file with no patch (binary, or too large)."""
+        patch. One GitHub gives no patch for (a picture, a file too large, one only moved) has its old path and its
+        content's blob in place of it, so the same file reads the same and any other content does not. None when it
+        cannot be read whole: too many files, or a file with neither."""
         compare = await self._github(repo, READ_CODE, "GET", f"/repos/{repo}/compare/{base}...{head_sha}") or {}
         files = compare.get("files")
         if files is None or len(files) >= COMPARE_FILES:
             return None
         diff: dict[str, str] = {}
         for changed in files:
-            if changed.get("patch") is None:
-                return None
-            diff[str(changed["filename"])] = f"{changed.get('status')}\n{changed['patch']}"
+            what = changed.get("patch")
+            if what is None:
+                if not changed.get("sha"):
+                    return None
+                what = f"{NO_PATCH}{changed.get('previous_filename') or ''} {changed['sha']}"
+            diff[str(changed["filename"])] = f"{changed.get('status')}\n{what}"
         return diff
 
     async def moved_files(self, repo: str, base: str, before: str, after: str) -> list[str] | None:
         """The files whose change differs at after from what it was at before, ignoring where in each file the
         change sits: when the base was brought in and only shifted the lines above a change, it is the same change.
-        Empty when the pull request changes the same lines; None when either diff cannot be read whole."""
+        Empty when the pull request changes the same lines; None when either diff cannot be read whole, or a file
+        with no patch has other content now, since nothing says what changed in it."""
         old = await self.pull_request_diff(repo, base, before)
         if old is None:
             return None
         new = await self.pull_request_diff(repo, base, after)
         if new is None:
             return None
-        return sorted(f for f in old.keys() | new.keys() if _unplaced(old.get(f, "")) != _unplaced(new.get(f, "")))
+        moved = sorted(f for f in old.keys() | new.keys() if _unplaced(old.get(f, "")) != _unplaced(new.get(f, "")))
+        return None if any(_no_patch(diff.get(file, "")) for file in moved for diff in (old, new)) else moved
 
     async def same_diff(self, repo: str, base: str, before: str, after: str) -> bool:
         """Whether the pull request changes the same lines at after as at before, as it does when the base was

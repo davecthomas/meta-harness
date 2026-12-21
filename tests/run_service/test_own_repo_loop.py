@@ -87,6 +87,28 @@ async def test_a_merge_the_gate_holds_ends_the_task_as_the_wait_does(env):  # no
     assert (ended.reason_facts["needs"], ended.reason_facts["why"]) == ("trusted", "not_trusted")
 
 
+@pytest.mark.parametrize("asked", ["once its review passed", "at the merge"])
+async def test_a_repair_of_a_failed_merge_that_waits_is_a_persons_and_not_a_failure_to_mend(env, asked):  # noqa: F811
+    """The change merged, its merge commit's checks failed, and the pull request that repairs them waits for approval."""
+    held = MergeResult(
+        state="blocked", head_sha="c1", detail="held for approval", held=failures.HELD_APPROVAL,
+        approval={"needs": "sysadmin", "why": "new_dev"},
+    )  # fmt: skip
+    approved = ApprovalDue("approved", "sysadmin", "new_dev")
+    passed = asked == "once its review passed"
+    script = Script(
+        verdicts=[CLEAN, CLEAN], auto_merge=True, own_repo=True, merge_checks=["failed"],
+        dues=[approved, WAITS if passed else approved],
+        merges=[MergeResult(state="merged", merge_sha="m1", head_sha="c0"), *([] if passed else [held])],
+    )  # fmt: skip
+    ended = (await _ran(env, script))[-1]
+    assert len(script.dues_asked) == 2 and len(script.merge_requests) == (1 if passed else 2)
+    assert (ended.status, ended.reason_kind) == ("ready", "held_for_approval")
+    assert (ended.reason_facts["needs"], ended.reason_facts["why"]) == ("sysadmin", "new_dev")
+    read = failures.of({"status": ended.status, "reason_kind": ended.reason_kind, "reason_facts": ended.reason_facts})
+    assert read.held == failures.HELD_APPROVAL, "so the Task Manager makes no move and spends no try"
+
+
 async def test_a_held_review_asks_the_yolo_on_this_task_too(env):  # noqa: F811
     script = Script(
         verdicts=[CHANGES, CLEAN], fix_commits=["c1"], hold_minutes=30, nobody=True, own_repo=True,

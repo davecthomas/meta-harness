@@ -189,7 +189,8 @@ _known: dict[str, tuple[float, bool]] = {}
 
 def is_trusted(user: str) -> bool:
     """Whether this person is a Muxxy dev now and trusted, for the access table (access_levels.level): what a page
-    offers them. Answered from memory for a few seconds."""
+    offers them. Answered from memory for a few seconds. Nobody is while the trust numbers cannot be used, and every
+    list still answers."""
     dev = _name(user)
     read_at, known = _known.get(dev, (float("-inf"), False))
     if time.monotonic() - read_at < KNOWN_SECONDS:
@@ -197,7 +198,7 @@ def is_trusted(user: str) -> bool:
     from meta_harness.planner import users
 
     with db.session(READS, autocommit=True) as conn:
-        found = users.role_of(conn, dev) == "muxxy_dev" and score(conn, dev).level == TRUSTED
+        found = users.role_of(conn, dev) == "muxxy_dev" and _level_now(conn, dev) == TRUSTED
     _known[dev] = (time.monotonic(), found)
     return found
 

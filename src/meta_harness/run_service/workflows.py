@@ -2463,8 +2463,9 @@ class RunTask:
             if outcome != "merged" or not loop.merge_sha:
                 if outcome == "merged":
                     outcome = "merge_checks_failed"
-                # A refusal of the security review keeps its kind: a person merges such a task, at every level.
-                if not (self._why and self._why[0] == "security_refused"):
+                # A refusal of the security review and a merge held for a person keep their kinds: a person merges such a
+                # task, at every level, and the Task Manager spends no try on it.
+                if not (self._why and self._why[0] in ("security_refused", *failures.HELD_KINDS.values())):
                     # The cause the fix's own loop ended on, which the table reads (failures.RECORDS_CAUSE).
                     cause = failures.wrapped_cause(*(self._why or ("", {})))
                     self._because("merge_fix_unresolved", checks=failed, cause=cause, **_pr_facts(merged_pr))

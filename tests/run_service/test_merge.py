@@ -403,6 +403,33 @@ async def test_a_diff_that_cannot_be_read_whole_is_never_called_the_same(monkeyp
     assert not await code_hosts.of().same_diff("o/r", "main", "old", "new")
 
 
+LOGO = {"filename": "logo.png", "status": "modified", "sha": "b1"}
+MOVED = {"filename": "docs/new.md", "status": "renamed", "previous_filename": "docs/old.md", "sha": "c1"}
+
+
+async def test_a_file_with_no_patch_is_the_same_while_its_content_and_its_path_are(monkeypatch):
+    """GitHub gives no patch for a picture, a large file or a pure rename, and one such file said nothing of the rest."""
+    _compares(monkeypatch, {"old": [APP, LOGO, MOVED], "new": [dict(APP), dict(LOGO), dict(MOVED)]})
+    assert await code_hosts.of().moved_files("o/r", "main", "old", "new") == []
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        [APP, {**LOGO, "sha": "b2"}, MOVED],  # another picture
+        [APP, {**LOGO, "status": "removed"}, MOVED],
+        [APP, LOGO, {**MOVED, "previous_filename": "docs/other.md"}],  # moved from elsewhere
+        [APP, LOGO, {**MOVED, "sha": "c2"}],  # moved, and its content is another
+        [APP, LOGO],  # not moved any more
+        [APP, {**LOGO, "patch": "@@ -1 +1 @@\n-a\n+b"}, MOVED],
+    ],
+)
+async def test_a_file_with_no_patch_that_changed_leaves_the_change_unread(monkeypatch, new):
+    _compares(monkeypatch, {"old": [APP, LOGO, MOVED], "new": new})
+    assert await code_hosts.of().moved_files("o/r", "main", "old", "new") is None
+    assert not await code_hosts.of().same_diff("o/r", "main", "old", "new")
+
+
 async def test_merge_pr_holds_a_change_to_ci_or_deploy_files_for_an_operator(monkeypatch):
     """A workflow runs with the repo's secrets and a deploy applies as the project's owner, so a pull request
     that changes one does not merge on a model's review alone; an operator's own merge goes through."""

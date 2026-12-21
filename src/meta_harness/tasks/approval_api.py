@@ -60,8 +60,16 @@ class Press:
     need: Need
     change: Change
 
+    def begin(self, conn: psycopg.Connection) -> None:
+        """Puts the change to wait when its approver presses before it did. Each press calls it in the transaction
+        that moves the task, once it holds the task's row."""
+        if self.approver is not None and self.need.who:
+            need = self.need
+            approvals.begin(conn, self.task_id, need.who, need.why, self.standing.authors, self.change.shown)
+
     def keep(self, conn: psycopg.Connection, yolo: bool = False) -> None:
-        """Records the approval, in the transaction that queues the task."""
+        """Records the approval, in the transaction that queues the task, once it holds the task's row."""
+        self.begin(conn)
         if self.approver is not None:
             shown, words, need = self.change.shown, self.standing.words, self.need
             approvals.approve(
@@ -116,15 +124,17 @@ def shown_author(author: str) -> str:
     return author
 
 
-def presses(conn: psycopg.Connection, need: Need, authors: Sequence[str]) -> list[str]:
+def presses(need: Need, authors: Sequence[str], row: dict[str, Any] | None) -> list[str]:
     """The presses to offer whoever is asking on a change that waits. What a page offers, by what Muxxy keeps: each
-    press works it out again."""
+    press works it out again. row: the change's approval. One that was given, or sent back, is not sent back again."""
     person = (owners.asking() or "").strip().lower()
+    undecided = row is None or row["state"] in (approvals.OPEN, approvals.WAITING)
+    offered = [press for press in PRESSES if press != SEND_BACK or undecided]
     if owners.asking() is None or owners.asking_admin():
-        return list(PRESSES)
+        return offered
     if need.who != change_authors.TRUSTED_DEV or person in authors or not trust.is_trusted(person):
         return []
-    return [press for press in PRESSES if press != YOLO]
+    return [press for press in offered if press != YOLO]
 
 
 class Approvals:
@@ -171,16 +181,34 @@ class Approvals:
         with inbound.reading("the pull request from GitHub", "Try again in a minute"):
             need = await change_gate.need_of(task_id, standing, change)
         approver = approver_of(who, standing)
+        waited = approvals.waited(row, task["pr_url"])
+        if (
+            need.why == trust.SPOT_CHECK
+            and not waited
+            and not await asyncio.to_thread(self._may, approver, standing, need)
+        ):
+            # Nothing tells them that it is drawn before it waits. The merge they ask for is what puts it to wait: the
+            # gate before it takes this press for no approval (approvals.standing_for).
+            standing = standing.untold()
+            need = await change_gate.need_of(task_id, standing, change)
         # A change that waits is approved where the person was shown it. A button that asks for many things at once,
         # which a service passes on, approves none.
         shown_it = not who.service or who.from_browser
-        await asyncio.to_thread(self._held, press, approver if shown_it or not need.who else None, standing, need)
+        pressing = approver if shown_it or not need.who else None
+        await asyncio.to_thread(self._held, press, pressing, standing, need, waited)
         if standing.authors:
             await asyncio.to_thread(self._same, task_id, row, change, head)
         return Press(task_id, approver, standing, need, change)
 
-    def _held(self, press: str, approver: Approver | None, standing: Standing, need: Need) -> None:
-        """Refuses a press this person may not make, saying who can."""
+    def _may(self, approver: Approver | None, standing: Standing, need: Need) -> bool:
+        """Whether this person may approve the change (change_gate.may_approve). A service with nobody asking may not."""
+        if approver is None:
+            return False
+        with self.app.state.pool.connection() as conn:
+            return change_gate.may_approve(conn, approver, standing, need)
+
+    def _held(self, press: str, approver: Approver | None, standing: Standing, need: Need, waited: bool) -> None:
+        """Refuses a press this person may not make, saying who can. waited: whether the change waits for them yet."""
         if not need.who:
             if press != MERGE:
                 raise ApprovalError(
@@ -198,13 +226,13 @@ class Approvals:
             )
         if press == YOLO and not approver.sysadmin:
             raise inbound.NotAllowed("Only a sysadmin can press YOLO on this change.", "Ask a sysadmin.")
-        with self.app.state.pool.connection() as conn:
-            if change_gate.may_approve(conn, approver, standing, need):
-                return
+        if self._may(approver, standing, need):
+            return
         wrote = "You wrote part of this change, so you" if approver.who in standing.authors else "You"
-        raise inbound.NotAllowed(
-            f"{wrote} cannot approve it.", f"Ask {who_may(need)}. It is on their Needs you list already."
+        listed = (
+            "is on their Needs you list already" if waited else "goes on their Needs you list once its review passes"
         )
+        raise inbound.NotAllowed(f"{wrote} cannot approve it.", f"Ask {who_may(need)}. It {listed}.")
 
     def _same(self, task_id: str, row: dict[str, Any] | None, change: Change, head: str) -> None:
         """Refuses a press for another commit than the pull request has now, and shows its new one from then on."""
@@ -310,7 +338,8 @@ class Approvals:
     def offered(self, conn: psycopg.Connection, tasks: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
         """What each task's row says of its approval, by task, for the parked tasks whose pull request is on Muxxy's
         own repo: whether it waits for one, who for and why, the presses to offer whoever is asking, and whether
-        they may merge it at all."""
+        they may merge it at all. Before it waits, only a person who may approve it is told who it will wait for and
+        why, so an author never learns of a spot check in time to close the change for nothing."""
         parked = [task for task in tasks if task["status"] in store.MERGEABLE and task["pr_url"]]
         pushes = [task for task in tasks if task["waiting_on"] == "workflow_change"]
         if not (parked or pushes) or not muxxy_devs.holds_changes():
@@ -323,7 +352,7 @@ class Approvals:
         found = {task["id"]: dict(push) for task in pushes if change_authors.on_muxxy(task)}
         for task in parked:
             row = rows.get(task["id"])
-            kept = row if row is not None and row["pr_url"] == task["pr_url"] and row["needs"] else None
+            kept = row if row is not None and approvals.waited(row, task["pr_url"]) and row["needs"] else None
             if kept is None and not change_authors.on_muxxy(task):
                 continue
             standing = self._known(conn, task["id"]) if kept is None else None
@@ -331,18 +360,23 @@ class Approvals:
                 standing.need(False) if standing is not None else Need(kept["needs"], kept["why"]) if kept else Need()
             )
             authors = standing.authors if standing is not None else kept["authors"] if kept else ()
+            may = presses(need, authors, kept) if need.who else []
+            if standing is not None and not _tells(standing, may):
+                need = standing.untold().need(False)
+                told = Need()
+            else:
+                told = need
             # Its review passed, or the sysadmin's YOLO came back: a change waits for nobody before that.
             passed = task["status"] == "ready" or task["reason_kind"] == failures.HELD_KINDS[failures.HELD_APPROVAL]
             sent_back = kept is not None and kept["state"] == approvals.SENT_BACK
             approved = kept is not None and kept["state"] in (approvals.SAID_YES, approvals.MERGED)
-            may = presses(conn, need, authors) if need.who else []
             found[task["id"]] = {
-                "waits": bool(need.who) and passed and not sent_back and not approved,
+                "waits": bool(told.who) and passed and not sent_back and not approved,
                 "sent_back": sent_back,
-                "needs": need.who,
-                "why": need.why,
+                "needs": told.who,
+                "why": told.why,
                 "yolo": approvals.is_yolo(kept),
-                "presses": may,
+                "presses": may if told.who else [],
                 "merges": MERGE in may if need.who else everything or not (standing and standing.sysadmins_own),
             }
         return found
@@ -391,15 +425,14 @@ class Approvals:
             )
         rounds = reviews.rounds(task, recorded)
 
-        def offered() -> list[str]:
-            with self.app.state.pool.connection() as conn:
-                return presses(conn, need, authors) if need.who and task["status"] in store.MERGEABLE else []
-
+        may = await asyncio.to_thread(presses, need, authors, row) if need.who else []
+        # Before it waits only whoever may approve it is told what it will wait for, as on its row (offered).
+        told = need if approvals.waited(row, task["pr_url"]) or _tells(standing, may) or not who.service else Need()
         return {
             "task_id": task_id,
             "state": row["state"] if row is not None else approvals.OPEN,
-            "needs": need.who,
-            "why": need.why,
+            "needs": told.who,
+            "why": told.why,
             "authors": [shown_author(author) for author in authors],
             "pr_url": shown.pr_url,
             "head_sha": shown.head_sha,
@@ -417,8 +450,15 @@ class Approvals:
             "sent_back": _sent_back(row),
             "review": rounds[-1] if rounds else None,
             "security_review": verdicts[-1] if verdicts else None,
-            "presses": await asyncio.to_thread(offered),
+            "presses": may if told.who and task["status"] in store.MERGEABLE else [],
         }
+
+
+def _tells(standing: Standing, may: Sequence[str]) -> bool:
+    """Whether whoever is asking is told who a change will wait for, and why, before it waits: a person who may approve
+    it (may: the presses they are offered). Everyone is while the trust numbers cannot be used, since the change then
+    waits for a sysadmin whoever wrote it."""
+    return bool(may) and owners.asking() is not None or not standing.levels_known
 
 
 def _approved(row: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -461,11 +501,14 @@ def register(
 
     def queue(task_id: str, press: Press, who: inbound.Caller, yolo: bool) -> dict[str, Any]:
         with app.state.pool.connection() as conn, conn.transaction():
+            # The task's row first, as every press takes it: a press that landed while this one read GitHub has moved
+            # the task, and this one then changes nothing.
+            task, previous = store.requeue(conn, task_id, "review", None, who.actor)
             if yolo:
                 press.keep(conn, yolo=True)
             else:
+                press.begin(conn)
                 approvals.ask_round(conn, task_id)
-            task, previous = store.requeue(conn, task_id, "review", None, who.actor)
         emit_status(task, previous, who.actor)
         if yolo:
             press.tell(events, who.actor, yolo=True)
@@ -504,7 +547,8 @@ def register(
     @app.post("/v1/tasks/{task_id}/approval/send-back", status_code=202)
     async def send_back(task_id: str, body: SendBackIn, who: inbound.Caller = Depends(caller)) -> dict[str, Any]:
         """Send the change back to its author with why. It stays parked until someone who may change it starts a run,
-        and it waits for an approval again after that. The comment is for people: no run reads it."""
+        and it waits for an approval again after that. The comment is for people: no run reads it. 409 for a change
+        that does not wait any more, as when someone merged it meanwhile."""
         press = await approving.pressing(task_id, who, SEND_BACK, body.head)
         assert press is not None and press.approver is not None
         approver, change, standing = press.approver, press.change, press.standing
@@ -512,6 +556,12 @@ def register(
 
         def keep() -> tuple[dict[str, Any], list[trust.Added]]:
             with app.state.pool.connection() as conn, conn.transaction():
+                # The task's row first, as Merge now takes it. One that landed while this press read GitHub has queued
+                # the task, and it stands.
+                now = store.hold(conn, task_id)
+                if now["status"] not in store.MERGEABLE:
+                    raise ApprovalError(approvals.NO_LONGER)
+                press.begin(conn)
                 approvals.send_back(conn, task_id, approver.who, comment, change.shown)
                 added: list[trust.Added] = []
                 if standing.owner and trust.deploys(change.shown.paths):
@@ -528,7 +578,7 @@ def register(
                 task, _ = store.set_status(
                     conn,
                     task_id,
-                    store.get(conn, task_id)["status"],
+                    now["status"],
                     f"{approver.who} sent its change back",
                     reason_kind=failures.HELD_KINDS[failures.HELD_SENT_BACK],
                     reason_facts={"who": approver.who, "number": number},

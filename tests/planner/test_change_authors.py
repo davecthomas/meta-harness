@@ -195,8 +195,11 @@ async def test_an_author_nobody_can_name_waits_for_the_sysadmin(own):
             assert await _need(own, _task(own, PAT, ref, vouched=vouched), jira) == Need(SYSADMIN, trust.UNKNOWN_AUTHOR)
     # In the sysadmin's goal a hidden name may be a dev's, until the sysadmin has read the issue.
     hidden = jira.add("")
-    assert await _need(own, _task(own, ROOT_USER, hidden), jira) == Need(SYSADMIN, trust.SYSADMIN_GOAL)
+    assert await _need(own, _task(own, ROOT_USER, hidden), jira) == Need(SYSADMIN, trust.UNKNOWN_AUTHOR)
     assert await _need(own, _task(own, ROOT_USER, hidden, vouched=True), jira) == Need()
+    # Beside a dev's name, the dev is why.
+    both = jira.add("", PAT)
+    assert await _need(own, _task(own, ROOT_USER, both), jira) == Need(SYSADMIN, trust.SYSADMIN_GOAL)
 
 
 async def test_someone_who_is_no_muxxy_dev_any_more_waits_for_the_sysadmin(own):
