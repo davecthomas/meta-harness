@@ -140,7 +140,7 @@ export function TrackersView({ staging: s }: { staging: Staging }) {
 // tracker with no sign-in of Muxxy's own shows nothing.
 function SignIn({ tracker }: { tracker: Tracker }) {
   const login = tracker.login;
-  if (!login) return null;
+  if (!login || (!login.account && !login.failed && login.missing.length === 0)) return null;
   return (
     <Stack gap={4} mt="sm" data-testid="tracker-login">
       {login.account && (

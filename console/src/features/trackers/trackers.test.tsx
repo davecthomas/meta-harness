@@ -135,7 +135,8 @@ test("a signed-in tracker says whose account Muxxy signs in as and each thing th
   const document = { default: "jira", trackers: { github: {}, jira: { site: "https://example.atlassian.net", default_project: "VL", projects: { VL: {} } } } };
   const missing = "In the project VL, Muxxy's Jira account can't comment on issues.";
   const person = { account: { id: "acc-1", name: "Dave Thomas", person: true }, missing: [missing], failed: "" };
-  show(document, [], [], [GITHUB, { ...JIRA, configured: true, signed_in: true, missing_credentials: [], login: person }]);
+  const none = { account: null, missing: [], failed: "" };
+  show(document, [], [], [{ ...GITHUB, login: none }, { ...JIRA, configured: true, signed_in: true, missing_credentials: [], login: person }]);
 
   const jira = within(await screen.findByTestId("tracker-jira"));
   const login = within(jira.getByTestId("tracker-login"));

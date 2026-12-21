@@ -25,11 +25,13 @@ class Atlassian:
         self.asked: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        assert request.headers["authorization"].startswith("Basic "), "every call signs in"
         url = str(request.url).split("?")[0]
         self.asked.append(f"{request.method} {url}")
         if url == f"{SITE}/_edge/tenant_info":
+            # A site names its cloud id to anyone, so no sign-in is sent for it.
+            assert "authorization" not in request.headers
             return httpx.Response(200, json=self.tenant)
+        assert request.headers["authorization"].startswith("Basic "), "every other call signs in"
         for base, answers in ((GATEWAY, self.gateway), (SITE, self.site)):
             if url.startswith(base + jira.REST):
                 answer = answers.get(url[len(base + jira.REST) :], {})
@@ -106,6 +108,18 @@ async def test_a_token_refused_at_both_says_what_to_check_and_the_gateway_is_not
     with pytest.raises(TrackerError):
         await tracker.read("jira:VL-7")
     assert site.asked == [f"GET {SITE}/rest/api/2/issue/VL-7"]
+
+
+async def test_a_gateway_that_did_not_answer_is_asked_again_at_the_next_call():
+    busy = httpx.Response(503, text="try later")
+    site = Atlassian(site={"/issue/VL-7": REFUSED}, gateway={"/myself": busy})
+    tracker = adapter(site)
+    with pytest.raises(TrackerError, match="the token may have expired"):
+        await tracker.read("jira:VL-7")
+
+    site.gateway = {"/myself": ME, "/issue/VL-7": {"key": "VL-7", "fields": {"summary": "Fix it"}}}
+    assert (await tracker.read("jira:VL-7")).title == "Fix it"
+    assert site.asked[-1] == f"GET {GATEWAY}/rest/api/2/issue/VL-7"
 
 
 async def test_a_site_that_names_no_cloud_id_keeps_its_own_refusal():

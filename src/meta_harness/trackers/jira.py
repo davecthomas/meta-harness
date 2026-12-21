@@ -763,30 +763,34 @@ class JiraTracker:
         cannot be asked. An API token with scopes, the only kind a service account has, works only there. So a
         deployment switches to one by changing MH_JIRA_EMAIL and MH_JIRA_TOKEN alone. What is found is kept for the
         sign-in, and a refusal for GATEWAY_RETRY_SECONDS, so a token that is wrong everywhere is not tried at the
-        gateway on every call."""
+        gateway on every call. A site or gateway that did not answer is not a refusal: the next call asks again."""
         signed = self._signed(site)
         if time.monotonic() - self.sign_ins.refused_at.get(signed, -GATEWAY_RETRY_SECONDS) < GATEWAY_RETRY_SECONDS:
             return ""
         try:
-            tenant = await self._send("GET", f"{site}/_edge/tenant_info")
+            # The site names its cloud id to anyone: no sign-in goes with the question.
+            tenant = await self._send("GET", f"{site}/_edge/tenant_info", signed=False)
             cloud = str((tenant or {}).get("cloudId") or "")
             if not CLOUD_ID.match(cloud):
                 raise TrackerError(f"{site} did not name its cloud id", retryable=False)
             gateway = f"{GATEWAY}/{cloud}"
             await self._send("GET", f"{gateway}{REST}/myself")
-        except TrackerError:
-            self.sign_ins.refused_at[signed] = time.monotonic()
+        except TrackerError as err:
+            # Only a refusal is kept: a site or gateway that did not answer is asked again at the next call.
+            if not err.retryable:
+                self.sign_ins.refused_at[signed] = time.monotonic()
             return ""
         self.sign_ins.routes[signed] = gateway
         log.info("Jira: %s takes Muxxy's sign-in through Atlassian's gateway, %s", site, gateway)
         return gateway
 
-    async def _send(self, method: str, url: str, **kwargs: Any) -> Any:
-        """One request to Jira with this sign-in, its failure as a TrackerError that says what to check."""
+    async def _send(self, method: str, url: str, signed: bool = True, **kwargs: Any) -> Any:
+        """One request to Jira, with this sign-in unless not signed, its failure as a TrackerError that says what to
+        check."""
+        if signed:
+            kwargs["auth"] = (self.email, self.token)
         try:
-            data = await self.connections.client(self.transport).call(
-                method, url, auth=(self.email, self.token), **kwargs
-            )
+            data = await self.connections.client(self.transport).call(method, url, **kwargs)
         except remote.Unreachable as err:
             cause = err.__cause__
             log.warning(
