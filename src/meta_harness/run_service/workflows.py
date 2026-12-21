@@ -3260,6 +3260,8 @@ class RunTask:
         self._outside = ""
         # The run's result when it stopped after its turn on an operator's word, kept where the result is in hand.
         stopped: HarnessResult | None = None
+        # The same for a run still going at its turn checkpoint (STEP_UP).
+        handed: HarnessResult | None = None
         # A deploy that stops the worker under the run spends none of its tries: run_harness keeps Temporal's
         # retries, whose next attempt goes on from the last heartbeat, with WORKER_RESTARTS more of them for stops
         # (_through_stops). Behind a patch: a workflow from before it gave the run three tries, and replays so.
@@ -3301,6 +3303,7 @@ class RunTask:
                 )
                 await self._stop_if_canceled(run_id, candidate, left, attempt, attempt_tier)
                 stopped = harness if harness.end_reason == STOPPED_BY_OPERATOR else None
+                handed = harness if harness.end_reason == STEP_UP else None
                 if harness.status != "FINISHED" and stopped is None:
                     answer = failures.of_run("", harness.end_reason or "", harness.error or "")
                     if self._take_up_again(answer, run_id, restarts):
@@ -3389,9 +3392,9 @@ class RunTask:
             return stopped, "paused", f"{detail}: its goal was paused", run_spent
         if harness.status == "FINISHED":
             return harness, "finished", detail, run_spent
-        if harness.end_reason == STEP_UP and workflow.patched(STEP_UP_PATCH):
+        if handed is not None and workflow.patched(STEP_UP_PATCH):
             # Still going at its turn checkpoint, which only a run that may step up has: no failure of anyone's.
-            return harness, STEP_UP, f"{detail}: {harness.error}", run_spent
+            return handed, STEP_UP, f"{detail}: {handed.error}", run_spent
         answer = failures.of_run("", harness.end_reason or "", harness.error or "")
         decision = self._decide(answer, failures.earlier_step("", harness.end_reason or ""))
         return harness, decision, f"{detail}: {harness.error}", run_spent
