@@ -113,6 +113,10 @@ Rules for a new task:
   src/meta_harness/code_hosts/: the push gate and every write to the code host
   src/meta_harness/run_service/security_review.py: the security review a held change needs at Assertive
   src/meta_harness/run_service/repo_holder.py: whose changes may reach Muxxy's own repo
+  src/meta_harness/run_service/merge_as.py: whose GitHub access merges a change a sysadmin approved
+  src/meta_harness/run_service/merge_credit.py: whom a merge to Muxxy's own repo credits
+  src/meta_harness/planner/former_devs.py: what ends when a person stops being a Muxxy dev
+  src/meta_harness/logins.py: which person a GitHub account is
   src/meta_harness/prompts.py: where every prompt, the security review's among them, is read from
   src/meta_harness/tasks/workflow_changes.py: a person's approval of a workflow change
   src/meta_harness/tasks/approvals.py: a person's approval of a Muxxy dev's change to Muxxy's own repo

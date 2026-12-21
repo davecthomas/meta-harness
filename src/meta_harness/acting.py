@@ -14,6 +14,9 @@ What a goal records is not always what it uses. `of` is the one rule that decide
 `for_repo` holds the first rule again at each call to GitHub, for work that names a person and not a goal, such as a
 page a Muxxy dev reads.
 
+One call goes by neither: the merge of a change to Muxxy's own repo that a sysadmin approved is made as that sysadmin
+(`for_approved_merge`, run_service/merge_as.py).
+
 The token is read from the planner's store each time it is needed, never kept here, never logged and never put
 in an event.
 """
@@ -92,6 +95,23 @@ def for_repo(identity: str, repo: str) -> str:
     if not identity or not muxxy_devs.on_muxxy([repo]):
         return identity
     return "" if _role(identity) == access_levels.MUXXY_DEV else identity
+
+
+def for_approved_merge(who: str) -> str:
+    """The GitHub connection of the sysadmin who approved a change to Muxxy's own repo, for the one call that merges
+    it; "" when they are no sysadmin now, or have no connection that works. Only run_service/merge_as.py asks, once the
+    gate said whose approval lets the change merge. Every other call goes by `of` and `for_repo`."""
+    from meta_harness.planner import muxxy_devs
+
+    with db.session(autocommit=True) as conn:
+        if who.lower() not in muxxy_devs.sysadmins(conn):
+            return ""
+        # A connection is kept under the email the console signed them in with, in any case.
+        row = conn.execute(
+            "SELECT identity FROM planner.github_connection WHERE lower(identity) = lower(%s) AND state = 'connected'",
+            (who,),
+        ).fetchone()
+    return str(row[0]) if row and connected(str(row[0])) else ""
 
 
 def of_goal(goal_id: str | None) -> str:

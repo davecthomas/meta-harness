@@ -60,6 +60,7 @@ if TYPE_CHECKING:
         merge_check_as_judged as merge_check_as_judged,
         checkout as checkout,
         BROUGHT as BROUGHT,
+        NOT_CLEAR as NOT_CLEAR,
         LEFT_MERGED as LEFT_MERGED,
         recorded_head as recorded_head,
         local_changed as local_changed,

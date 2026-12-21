@@ -1,7 +1,7 @@
 import type { MhEvent } from "./api";
 import { money, moneyText, number, timeWithSeconds } from "./display";
 import { callText, modelCallText, modelName, outputText, sent } from "./toolCalls";
-import { checksAgainWords, withBaseFailures } from "./features/tasks/path";
+import { checksAgainWords, mergedOnApproval, withBaseFailures } from "./features/tasks/path";
 import type { ChecksPayload, MergeChecksPayload } from "./features/tasks/api";
 
 export type LineKind =
@@ -106,6 +106,7 @@ export function describe(e: MhEvent): Line | null {
     case "pull_request_reviewed": return line("status", `review round ${p.round}: ${p.verdict === "clean" ? "clean" : `${p.findings} finding${p.findings === 1 ? "" : "s"}, changes asked`}`);
     case "security_reviewed": return line(p.passed ? "status" : "error", `security review ${p.passed ? "passed" : "did not pass"}: ${p.summary ?? ""}`);
     case "pull_request_merged": return line("status", `merged as ${String(p.merge_sha ?? "").slice(0, 7)}. Waiting for the merge commit's checks`);
+    case "merged_on_approval": return line("status", mergedOnApproval(p));
     case "merge_checks": return line(p.state === "failed" ? "error" : "status", `merge commit's checks ${p.state}${checksFound(p as MergeChecksPayload)}`);
     case "shipped_version": return line("status", `shipped in ${p.version}: ${p.url}`);
     case "task_cancel_requested": return line("warn", `cancel requested: ${p.reason}`);

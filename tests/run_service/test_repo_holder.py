@@ -1,5 +1,5 @@
 """A former Muxxy dev's change to Muxxy's own repo is never pushed and never merged (run_service/repo_holder.py), by
-anyone, whatever the run was started with."""
+anyone, whatever the run was started with. tests/run_service/test_change_gate.py has the merge itself."""
 
 import uuid
 
@@ -11,7 +11,7 @@ from meta_harness import code_hosts, db, migrations, owners
 from meta_harness.planner import muxxy_devs
 from meta_harness.run_service import activities, repo_holder
 from meta_harness.run_service.errors_interceptor import as_activity
-from meta_harness.run_service.shared import MergeRequest, PublishRequest
+from meta_harness.run_service.shared import PublishRequest
 from meta_harness.supervisor import failures
 
 import goal_rows
@@ -106,37 +106,6 @@ async def test_the_role_taken_away_while_the_task_runs_stops_its_push(people, mo
     with pytest.raises(repo_holder.NotHeld, match="nothing was pushed"):
         await ActivityEnvironment().run(activities.publish, _publish(goal))
     assert pushed == [OWN]
-
-
-@pytest.mark.parametrize("by_operator", [False, True])
-async def test_the_role_taken_away_between_the_approval_and_the_merge_stops_the_merge(people, monkeypatch, by_operator):
-    """Whoever asks for the merge: the goal's own, the Task Manager or the sysadmin's press."""
-    merged: list[int] = []
-
-    async def merge(self: code_hosts.GitHub, repo: str, number: int, head: str, *args: object, **kwargs: object):  # noqa: ANN202
-        merged.append(number)
-        return "merged", "m1", head, ""
-
-    async def files(self: code_hosts.GitHub, repo: str, number: int) -> list[dict]:
-        return [{"path": "src/app.py", "previous_path": None}]
-
-    monkeypatch.setattr(code_hosts.GitHub, "merge_pull_request", merge)
-    monkeypatch.setattr(code_hosts.GitHub, "pull_request_files", files)
-    monkeypatch.setattr(activities.events, "emit", lambda *args, **kwargs: None)
-    goal = _goal(PAT)
-    request = MergeRequest(
-        task_id=_task_of(goal), repo=OWN, pr_url=f"https://github.com/{OWN}/pull/7", branch="mh/t-1", base="main",
-        head_sha="abc", goal_id=goal, asked_for=True, by_operator=by_operator,
-    )  # fmt: skip
-    with db.connect(autocommit=True) as conn:
-        conn.execute("UPDATE planner.console_user SET muxxy_dev = false WHERE email = %s", (PAT,))
-    with pytest.raises(repo_holder.NotHeld, match="nothing was merged"):
-        await ActivityEnvironment().run(activities.merge_pr, request)
-    assert merged == []
-
-    with db.connect(autocommit=True) as conn:
-        conn.execute("UPDATE planner.console_user SET muxxy_dev = true WHERE email = %s", (PAT,))
-    assert (await ActivityEnvironment().run(activities.merge_pr, request)).state == "merged" and merged == [7]
 
 
 def test_the_refusal_is_not_tried_again_and_only_a_sysadmin_lifts_it():

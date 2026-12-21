@@ -82,6 +82,12 @@ export function mergeChecksTitle(p: MergeChecksPayload): string {
   return `Merge commit's checks ${p.state}`;
 }
 
+// Whose approval a merge to Muxxy's own repo rests on, when that sysadmin's GitHub connection did not make it
+// (run_service/merge_as.py).
+export function mergedOnApproval(p: Record<string, unknown>): string {
+  return `${String(p.approved_by)} approved this merge, and ${p.merged_as ? `${String(p.merged_as)}'s GitHub connection` : "the GitHub App"} made it`;
+}
+
 // What a step's link opens, as its label says.
 export function linkLabel(step: Pick<Step, "kind">): string {
   if (step.kind === "planning") return "Open the plan";
@@ -93,7 +99,7 @@ export function linkLabel(step: Pick<Step, "kind">): string {
 // Every event type the path is drawn from. The task page reads all of them for the task, however old.
 export const STEP_EVENTS = [
   "task_created", "task_status_changed", "task_cancel_requested", "attempt_finished", "run_prompt", "run_finished",
-  "pull_request_opened", "pull_request_checks", "pull_request_reviewed", "pull_request_merged", "pull_request_closed", "base_brought_in",
+  "pull_request_opened", "pull_request_checks", "pull_request_reviewed", "pull_request_merged", "merged_on_approval", "pull_request_closed", "base_brought_in",
   "merge_checks", "shipped_version", "task_retried", "task_driven", "task_recovered", "task_standing", "task_held", "task_admitted",
   "task_unblocked", "budget_hold", "budget_decision", "review_hold", "review_proceeded", "finding_dismissed",
   "workflow_change_held", "workflow_change_approved", "security_reviewed",
@@ -671,6 +677,9 @@ export function steps(events: MhEvent[]): Step[] {
         break;
       case "pull_request_merged":
         add({ key: `p${e.position}`, kind: "merged", column: 4, title: "Merged", detail: e.actor ? `by ${actorName(e.actor)}` : "", raw: `as ${String(p.merge_sha ?? "").slice(0, 12)}`, tone: "ok", start: time, end: time, url: String(p.pr_url ?? pull) });
+        break;
+      case "merged_on_approval":
+        note(mergedOnApproval(p));
         break;
       case "merge_checks": {
         // Checks that stopped on the merge commit are the default branch's repair's: the status that ends the task

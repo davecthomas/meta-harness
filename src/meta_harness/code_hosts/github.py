@@ -809,6 +809,13 @@ def _check_summary(output: dict) -> str:
     return text[:CHECK_SUMMARY_CHARS]
 
 
+# What GitHub says of a pull request (mergeable_state) that its rules let merge: every check passed, only checks no
+# rule requires did not, or the repo has a hook that runs before a merge. How often it is asked while it does not know
+# yet, in seconds between the tries, and the merge's answer when it says anything else (merge_pull_request).
+CLEAR_STATES = frozenset({"clean", "unstable", "has_hooks"})
+CLEAR_WAITS = (2.0, 4.0)
+NOT_CLEAR = "not_clear"
+
 MERGE = {"contents": "write", "pull_requests": "write"}
 # A push that changes a workflow file.
 PUSH_WORKFLOWS = {**WRITE_CODE, "workflows": "write"}
@@ -2383,6 +2390,7 @@ class GitHub:
         base: str | None = None,
         kind: str = "",
         provenance: Provenance | None = None,
+        merges_as: str = "",
     ) -> tuple[str, str, str, str]:
         """Squash-merges the pull request if its head is still head_sha. Returns (state, merge sha, head, detail).
 
@@ -2397,6 +2405,10 @@ class GitHub:
         merge commit that carries provenance's trailers, and the new head comes back as head_changed, so its checks and review run again before it merges. So no
         pull request merges against a base it was not checked on, though other tasks' pull requests merged
         while it was reviewed.
+
+        merges_as: the sysadmin whose connection makes the merge call, and no other call here
+        (run_service/merge_as.py). GitHub lets a sysadmin merge past the repo's rules, so the state is NOT_CLEAR, and
+        nothing merged, until GitHub says that the rules and required checks hold.
         """
         # A merge whose answer was lost has still merged. Asked again, it must say so: bringing the base into a
         # merged branch, or calling the pull request blocked, would leave its task open with its work on the base.
@@ -2405,6 +2417,8 @@ class GitHub:
             brought = await self._bring_base_in(repo, number, base, head_sha, provenance)
             if brought is not None:
                 return brought
+        if merges_as and not await self._clear_to_merge(repo, number, head_sha):
+            return NOT_CLEAR, "", head_sha, "GitHub does not say yet that its rules and required checks hold"
         merge = {"sha": head_sha, "merge_method": "squash"}
         # The merge commit says what kind of change it is, so a repo that works its version out from its
         # history (as this one does) counts it right: a feature, a fix, or a change that ships nothing.
@@ -2414,7 +2428,7 @@ class GitHub:
         elif version:
             merge["commit_message"] = version[0]
         try:
-            merged = await self._github(repo, MERGE, "PUT", f"/repos/{repo}/pulls/{number}/merge", json=merge)
+            merged = await self._put_merge(repo, number, merge, merges_as)
             return "merged", str(merged.get("sha", "")), head_sha, ""
         except CodeHostError as err:
             if err.status not in (405, 409, 422):
@@ -2430,6 +2444,27 @@ class GitHub:
         if pull.get("mergeable_state") == "dirty" or pull.get("mergeable") is False:
             return "conflict", "", head_sha, refused
         return "blocked", "", head_sha, f"{refused} (mergeable_state {pull.get('mergeable_state')})"
+
+    async def _put_merge(self, repo: str, number: int, merge: dict[str, Any], merges_as: str) -> dict[str, Any]:
+        """The call that merges. merges_as: as merge_pull_request takes it; "" for the work's own access."""
+        path = f"/repos/{repo}/pulls/{number}/merge"
+        if not merges_as:
+            return await self._github(repo, MERGE, "PUT", path, json=merge)
+        try:
+            return await acting.call(merges_as, "PUT", path, json=await logins.on_repo(repo, merge))
+        except acting.ActingError as err:
+            raise CodeHostError(str(err), retryable=err.retryable, status=err.status) from err
+
+    async def _clear_to_merge(self, repo: str, number: int, head_sha: str) -> bool:
+        """Whether GitHub would merge the pull request for the work's own access: the repo's rules and required checks
+        hold at head_sha. GitHub works this out after each push, so it is asked again for a short while."""
+        for wait in (*CLEAR_WAITS, None):
+            pull = await self._github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}") or {}
+            state = str(pull.get("mergeable_state") or "unknown")
+            if state != "unknown" or pull.get("merged") or wait is None:
+                break
+            await asyncio.sleep(wait)
+        return state in CLEAR_STATES and str((pull.get("head") or {}).get("sha") or "") == head_sha
 
     async def bring_base_in(
         self, repo: str, number: int, base: str, head_sha: str, provenance: Provenance | None = None

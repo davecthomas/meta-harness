@@ -539,6 +539,7 @@ class CodeHost(Protocol):
     async def tag_commit(self, repo: str, tag: str) -> str: ...
 
     # Squash-merges the pull request if its head is still head_sha. Returns (state, merge sha, head, detail).
+    # merges_as: the sysadmin whose connection makes the merge call alone, who approved it (run_service/merge_as.py).
     async def merge_pull_request(
         self,
         repo: str,
@@ -547,6 +548,7 @@ class CodeHost(Protocol):
         base: str | None = None,
         kind: str = "",
         provenance: Provenance | None = None,
+        merges_as: str = "",
     ) -> tuple[str, str, str, str]: ...
 
     # Brings the base's newest commits into the pull request's branch, before a review reads it. Returns (state,

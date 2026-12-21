@@ -150,6 +150,7 @@ test("the terminal says when a wait for checks starts and how it ends", () => {
   expect(text("pull_request_reviewed", { round: 1, verdict: "changes", findings: 2 })).toBe("review round 1: 2 findings, changes asked");
   expect(text("pull_request_merged", { merge_sha: "58e544902fca" })).toBe("merged as 58e5449. Waiting for the merge commit's checks");
   expect(text("merge_checks", { state: "passed", failed: [] })).toBe("merge commit's checks passed");
+  expect(text("merged_on_approval", { approved_by: "root@example.com", merged_as: "" })).toBe("root@example.com approved this merge, and the GitHub App made it");
 });
 
 test("a merged task's run that a newer merge canceled shows the newer run, and says the checks run at the same time", () => {
