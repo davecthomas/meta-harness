@@ -623,3 +623,19 @@ def test_the_github_apps_permission_page_is_read_for_a_goal_that_acts_as_the_app
     monkeypatch.setattr(github_app, "apps_from_env", lambda: {})
     assert needs.app_page({"acts_as": None, "repos": []}) == "", "no App is configured"
     monkeypatch.setattr(destination, "_pages", None)
+
+
+@pytest.mark.parametrize("autonomy", ["cautious", "full"])
+def test_a_set_aside_issue_held_for_a_plan_problem_is_listed_at_every_level(autonomy: str):
+    goal = {"id": "g-1", "status": "active", "label": "mh:g-1", "autonomy": autonomy}
+    held = {
+        "ref": "jira:VL-2",
+        "state": "open",
+        "title": "Fix the login",
+        "held_reason": "Muxxy could not plan it: it waits on a step the plan does not have.",
+        "held_kind": "plan_problem",
+        "set_aside": "it waits on a step the plan does not have",
+    }
+    [need] = actions.for_goal(goal, [held], [])
+    assert (need["ref"], need["goal_id"]) == ("jira:VL-2", "g-1")
+    assert actions.held_view(held)["held_buttons"] == ["plan_again_issue", "open_issue"]
