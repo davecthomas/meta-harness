@@ -16,12 +16,23 @@ A commit ends with git trailers instead, which `git log --format=%(trailers)` re
     Meta-Harness-Run: run-task-t-12:run-1
 
 The line is added after the writing pass, so the pass never rewrites it, and `parse` reads it back.
+
+A comment on a tracker where Muxxy signs in with a person's account (outbound/stages.py `says_posted_by`) ends with
+one readable line instead, since the tracker shows that person as its author:
+
+    Posted by Muxxy for task "Fix the login page" (https://<console>/tasks/t-12)
+
+as a Markdown link, which the tracker's adapter converts.
+
+The link carries the task's id. With only a goal it names the goal the same way, with neither only Muxxy, and with
+no console address to link to it names the id. Nothing reads it back: Muxxy reads no comments of such a tracker.
 """
 
 import re
 from dataclasses import dataclass
 
 import meta_harness
+from meta_harness import console_links
 
 PULL_REQUEST = "pull_request"
 REVIEW = "review"
@@ -45,6 +56,10 @@ VERSION_TRAILER = "Meta-Harness-Version"
 # The trailer GitHub reads a co-author from.
 CO_AUTHOR_TRAILER = "Co-authored-by"
 LINE = re.compile(r"^Provenance:[ \t]*meta-harness[ \t]+(\S+)(.*)$", re.MULTILINE)
+# Who a comment under a person's account says posted it, and the line that says it (`posted_line`), new or as an
+# older version wrote it.
+POSTED_BY = "Posted by Muxxy"
+POSTED_LINE = re.compile(r"^Posted by Muxxy(?: for (?:task|goal) .+)?$", re.MULTILINE)
 TRAILER = re.compile(r"^(Meta-Harness-[A-Za-z]+):[ \t]*(\S.*?)[ \t]*$", re.MULTILINE)
 
 
@@ -101,6 +116,45 @@ def stamp(text: str, p: Provenance) -> str:
     if LINE.fullmatch(last[-1].strip()):
         body = last[0].rstrip() if len(last) > 1 else ""
     return f"{body}\n\n{line(p)}" if body else line(p)
+
+
+def subject(p: Provenance | None) -> tuple[str, str]:
+    """What a posted line names: ("task", its id) when the post has a task, else ("goal", its id), else ("", "")."""
+    for what in ("task", "goal"):
+        named = _clean(getattr(p, what, "") or "")
+        if named:
+            return what, named
+    return "", ""
+
+
+def posted_line(p: Provenance | None, name: str = "") -> str:
+    """The line a comment posted under a person's account ends with: Muxxy as the one who posted it, and the task it
+    is for, else its goal, by its name in quotes and a link to its page in the console. name: the name as it may be
+    posted (outbound/stages.py prepares it); none, or no console address to link to, names the id."""
+    what, ident = subject(p)
+    if not ident:
+        return POSTED_BY
+    link = console_links.page(what, ident)
+    if not link:
+        return f"{POSTED_BY} for {what} {ident}"
+    # A double quote inside the name would end the quotes early: it reads as a single one. The link is written as a
+    # Markdown link, which the tracker's adapter converts, so the closing parenthesis is never taken as part of it.
+    shown = " ".join(name.replace('"', "'").split())
+    named = f'"{shown}"' if shown else ident
+    return f"{POSTED_BY} for {what} {named} ([{link}]({link}))"
+
+
+def sign(text: str, p: Provenance | None, name: str = "") -> str:
+    """The text ending with its posted line (`posted_line`), in place of any provenance or posted line already at
+    its end, so a text signed twice carries one."""
+    body = text.rstrip()
+    while body:
+        head, _, last = body.rpartition("\n")
+        if not (LINE.fullmatch(last.strip()) or POSTED_LINE.fullmatch(last.strip())):
+            break
+        body = head.rstrip()
+    end = posted_line(p, name)
+    return f"{body}\n\n{end}" if body else end
 
 
 def trailers(p: Provenance) -> list[str]:

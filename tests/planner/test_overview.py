@@ -22,6 +22,7 @@ from meta_harness.config import kinds
 from meta_harness.costs import model_source
 from meta_harness.planner import overview, planning, updates
 from meta_harness.planner.service import create_app
+from meta_harness.shown import task_name
 from meta_harness.run_service import writing
 
 from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
@@ -210,7 +211,7 @@ def test_a_report_is_built_from_the_goals_recorded_updates(world, monkeypatch):
     assert given["goal_id"] == goal["id"]
     assert given["latest_update"]["headline"] == "The plan is half drafted.", "the planner's recorded update"
     assert given["changes_since_last_report"] == [
-        {"task": overview._name(plan_task), "what": "task_status_changed", "from": "queued", "to": "running"}
+        {"task": task_name(plan_task), "what": "task_status_changed", "from": "queued", "to": "running"}
     ], "what its tasks recorded"
     [moving] = written["report"]["moving"]
     assert (moving["goal_id"], moving["goal"]) == (goal["id"], given["title"]), "each point names its goal"

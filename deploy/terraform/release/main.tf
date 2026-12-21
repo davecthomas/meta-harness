@@ -106,6 +106,10 @@ resource "google_compute_instance" "vm" {
   metadata = {
     mh-ref                  = var.commit
     enable-guest-attributes = "TRUE"
+    # The console's addresses, the one people are given first, as the edge has them (MH_CONSOLE_ORIGIN below): the
+    # services link a task's or a goal's page in what they write in a tracker (src/meta_harness/console_links.py).
+    # try(): a release applied against a platform state from before the console's new addresses.
+    mh-console-origin = join(",", try(local.platform.console_origins, [local.platform.console_origin]))
     # The deploy workflow reaches the VM over IAP SSH as its service account, through OS Login.
     enable-oslogin = "TRUE"
     startup-script = file("${path.module}/../../vm/startup.sh")
