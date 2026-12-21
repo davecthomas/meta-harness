@@ -202,7 +202,8 @@ export function WorkTab(props: GoalTabProps) {
               title: read?.title || waiting?.find((w) => w.ref === i.ref)?.title,
               issueRef: i.ref,
               issueState: i.state,
-              shown: mine ? (read?.shown ?? undefined) : undefined,
+              // A canceled issue shows as Canceled, as the Board's column says (planner/board.py).
+              shown: mine ? (read?.column === "canceled" ? "canceled" : (read?.shown ?? undefined)) : undefined,
               refusedReason: mine ? i.refused_reason : null,
               dependsOn: i.depends_on,
               wasSplit: !!read?.was_split,

@@ -364,8 +364,8 @@ def test_an_issue_with_no_task_is_done_when_closed_or_merged_and_a_hand_merge_af
     assert _column(_row(pr_url=PR, pr_state="merged")) == "done"
     assert _column(_row(pr_url=PR, pr_state="open")) == "review"
     assert _column(_merged(state="closed", task_status="canceled", pr_url=None, pr_state=None)) == "done"
-    for status in ("failed", "canceled"):
-        assert _column(_merged(task_status=status)) == "stopped"
+    assert _column(_merged(task_status="failed")) == "stopped"
+    assert _column(_merged(task_status="canceled")) == "canceled"
 
 
 def test_a_split_issue_is_not_done_while_one_of_its_parts_still_works_after_its_merge():
@@ -605,7 +605,7 @@ def test_a_queued_issue_with_no_task_opens_why_it_waits():
 
 def test_a_task_the_goals_cancel_ended_is_not_done_even_when_cancel_closed_its_issue():
     ended = {"task_status": "canceled", "state": "closed", "task_status_reason": "its goal was canceled"}
-    assert _column(_merged(pr_url=None, pr_state=None, **ended)) == "stopped"
+    assert _column(_merged(pr_url=None, pr_state=None, **ended)) == "canceled"
     elsewhere = {"task_status": "canceled", "state": "closed", "task_status_reason": "its issue #5 was closed"}
     assert _column(_merged(pr_url=None, pr_state=None, **elsewhere)) == "done"
 
@@ -644,3 +644,33 @@ def test_the_issues_route_serves_changed_at(world):  # noqa: F811
     assert again[waiting]["task_id"] is None
     assert datetime.fromisoformat(again[waiting]["changed_at"]) == seen
     assert again[started]["changed_at"] == "2024-05-06T07:08:09+00:00"
+
+
+def test_a_canceled_task_is_in_canceled_and_a_failed_or_set_aside_one_is_in_stopped():
+    canceled = _row("github:o/r#1", task_id="t1", task_status="canceled", task_status_reason="a person canceled it")
+    failed = _row("github:o/r#2", task_id="t2", task_status="failed")
+    aside = _row("github:o/r#3", task_id="t3", task_status="canceled", set_aside="it failed twice")
+    unplanned = _row("github:o/r#4", set_aside="it has gaps")
+    found = _place(
+        [canceled, failed, aside, unplanned],
+        [_task("t1", "canceled"), _task("t2", "failed"), _task("t3", "canceled")],
+    )
+    assert board.COLUMNS[-2:] == ("stopped", "canceled")
+    assert (found["github:o/r#1"]["column"], found["github:o/r#1"]["says"]) == ("canceled", "Canceled")
+    assert [found[f"github:o/r#{n}"]["column"] for n in (2, 3, 4)] == ["stopped"] * 3
+
+
+def test_a_task_the_goals_cancel_ended_is_canceled_and_one_canceled_for_a_closed_issue_is_done():
+    by_cancel = _row(
+        "github:o/r#1",
+        state="closed",
+        task_id="t1",
+        task_status="canceled",
+        task_status_reason=board.GOAL_CANCELED_REASON,
+    )
+    elsewhere = _row(
+        "github:o/r#2", state="closed", task_id="t2", task_status="canceled", task_status_reason="its issue closed"
+    )
+    found = _place([by_cancel, elsewhere], [_task("t1", "canceled"), _task("t2", "canceled")], status="canceled")
+    assert found["github:o/r#1"]["column"] == "canceled"
+    assert found["github:o/r#2"]["column"] == "done"

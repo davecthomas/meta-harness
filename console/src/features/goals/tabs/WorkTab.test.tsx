@@ -322,3 +322,27 @@ test("a row with no time is last when Last updated sorts either way", async () =
   fireEvent.click(table.getByRole("button", { name: "Last updated" }));
   expect(last()).toBe("issue-row-github:o/r#1");
 });
+
+test("the Table shows a canceled issue as Canceled, as the Board's column does", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  const task = {
+    id: "t-1", title: "Fix the crash", repo: "o/r", task_type: "code", status: "canceled", external_ref: "github:o/r#8",
+    created_at: "2026-11-08T20:00:00Z", updated_at: "2026-11-08T20:50:00Z", run_seconds: 60, pr_url: null,
+  };
+  const props = {
+    goal: { id: "g-1", status: "active", ended: false, tracker: "github", issues: [{ ref: "github:o/r#8", task_id: "t-1", state: "open", depends_on: [], refused_reason: null }] },
+    tasks: { "t-1": task }, open: true, changes: true, followUp: true, status: "active",
+    progress: [{ ref: "github:o/r#8", task_id: "t-1", state: "open", depends_on: [], refused_reason: null, repo: "o/r", removable: false, card: true, column: "canceled", says: "Canceled", task_status: "canceled" }],
+    spend: {}, taskSteps: {}, waiting: null, states: null, refreshed: null, refreshError: null, reload: () => {}, showSpend: () => {},
+  } as unknown as GoalTabProps;
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <WorkTab {...props} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  fireEvent.click(await screen.findByText("Table"));
+  const table = within(await screen.findByTestId("rows-table"));
+  expect(table.getByText("Canceled")).toBeTruthy();
+});

@@ -773,8 +773,10 @@ and a goal read alone reads only its own open tasks for its standing. `tests/tas
 rule, served as each issue's column (`finished` in `planner/board.py`). An issue with a task is Done only when the task
 has ended as done. After its pull request merges, the task stays In review while it waits for the merge commit's checks
 or fixes them. An issue is in Needs attention only when `GET /v1/needs` asks about it, by its ref or its task. Its card
-and the Graph show that need's button (`needOf` in `GoalBoard.tsx`). A task that failed or was canceled, with no need,
-is in Stopped, which shows only when it has a card. An issue with no task is Done when it is closed or its pull request
+and the Graph show that need's button (`needOf` in `GoalBoard.tsx`). A task that failed, or an issue the goal set aside, with no need,
+is in Stopped. A task someone canceled, the goal's Cancel included, is in Canceled, the seventh column after Stopped.
+A task canceled because its issue closed elsewhere stays in Done. Stopped and Canceled show only when they have a
+card, so the Board fits its columns in one row on a laptop. An issue with no task is Done when it is closed or its pull request
 has merged. A card offers no Fix with AI once its pull request has merged. Nor does an issue no plan decided on: the
 issue builder completes it itself (`board.fix_offer`). A task Muxxy holds for its repo's time limit for a check
 (`actions.held_by_muxxy`) sits in In review, as work an outside system holds does, with the Task Manager's sentence. A
