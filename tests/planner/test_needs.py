@@ -510,11 +510,13 @@ def test_the_scopes_a_goals_connection_lacks_are_read_from_its_row(monkeypatch, 
     )
 
 
-def test_a_github_permission_need_is_served_only_to_the_person_whose_connection_lacks_it():
+def test_a_github_permission_need_is_served_only_to_the_person_whose_connection_lacks_it(monkeypatch):
     """Anyone who could read the goal was offered Give the permission. Its button connects the GitHub account of
     the person who presses it, so for anyone else it changed nothing and the need stayed."""
-    from meta_harness import work
+    from meta_harness import acting, work
 
+    # Nobody here is a sysadmin of the console, whoever another test left in its list of users.
+    monkeypatch.setattr(acting, "_role", lambda who: "user")
     goal = {"id": "g-1", "acts_as": "Dave@example.com", "owner": "dave@example.com", "repos": ["acme/web"]}
     grant = {"action": "grant_github", "ref": "", "task_id": "", "signature": "github_scope:dave@example.com:workflow"}
     budget = {"action": "raise_budget", "ref": "", "task_id": ""}

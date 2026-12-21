@@ -1223,7 +1223,8 @@ def for_scopes(missing: list[str], held: list[str], who: str) -> list[dict]:
 
 def for_app(held: list[str], page: str) -> dict:
     """The one need of a goal that acts as the GitHub App, for the issues it holds for workflow access: its button
-    opens the App's permission page on GitHub. `signature` is the App's, so goals share one need."""
+    opens the App's permission page on GitHub. `signature` is the App's, so goals share one need. A sysadmin alone is
+    asked it (needs.of_app)."""
     return {
         "what": plain_words.held_text("access"),
         "ref": "",

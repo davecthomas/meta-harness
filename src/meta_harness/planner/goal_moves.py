@@ -63,8 +63,8 @@ MOVES = {
     "follow_up": "Start a goal from what this goal leaves, or close the issues it left.",
     "delete": "Delete the canceled goal from the Goals page.",
     "stop": "Stop another user's goal, for a reason its owner reads: it pauses until they resume it.",
-    "cancel_tasks": "Cancel every task another user's goal has on Muxxy's own repo, for a reason its owner reads: the "
-    "goal pauses too, until they resume it.",
+    "cancel_tasks": "Cancel every task another user's goal has on Muxxy's own repo, for a reason its owner reads. A "
+    "running goal pauses too, until they resume it.",
 }
 ENDED = ("met", "canceled")
 # The statuses a goal may be paused from (store.GOAL_MOVES): it reviews, plans or runs. A pause of another person's

@@ -84,6 +84,7 @@ def team(migrated, registry, configured, monkeypatch):  # noqa: F811
                 (who, login, github_user.encrypt(settings, "gho_secret_token")),
             )
     yield
+    _people()
     acting._held.clear()
     reach._held.clear()
 

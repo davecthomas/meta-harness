@@ -58,9 +58,9 @@ export const GOAL = {
   // A sysadmin's cancel of the tasks of another person's goal on Muxxy's own repo, where a merge deploys: words is the
   // reason, which its owner reads. The goal's row lists the move (planner/goal_moves.py may_cancel_tasks).
   cancel_tasks: {
-    ...asMove("cancel_tasks", sending("goals.cancel_tasks", { label: "Cancel the goal's tasks", short: "Cancel tasks" }, "Cancels every unfinished task of another user's goal on Muxxy's own repo, pauses the goal and tells its owner your reason.", ["goal", "words"], sends("cancelGoalTasks", (given) => [goal(given), taken(given, "words")]), {
+    ...asMove("cancel_tasks", sending("goals.cancel_tasks", { label: "Cancel the goal's tasks", short: "Cancel tasks" }, "Cancels every unfinished task of another user's goal on Muxxy's own repo, pauses the goal if it is running, and tells its owner your reason.", ["goal", "words"], sends("cancelGoalTasks", (given) => [goal(given), taken(given, "words")]), {
       title: "Cancel this goal's tasks?",
-      says: "Every unfinished task ends, one that is ready to merge included. Its pull request stays open. The goal pauses, and its owner gets a notice with your reason and can resume it.",
+      says: "Every unfinished task ends, one that is ready to merge included. Its pull request stays open. If the goal is running, it pauses, and its owner can resume it. Its owner gets a notice with your reason.",
       confirm: "Cancel the tasks",
     })),
     area: "others_goal",

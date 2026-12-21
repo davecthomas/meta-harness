@@ -395,7 +395,8 @@ export interface TaskHold {
 export interface GoalStanding {
   // stopped: the goal stopped after the stage its owner set it to stop after, and goes on to the later stop they pick.
   // sysadmin_stopped: a sysadmin stopped it, for the reason they wrote, and it stays paused until its owner resumes it.
-  state: "moving" | "needs_you" | "outside" | "held" | "stopped" | "sysadmin_stopped" | "idle" | "done";
+  // waits_sysadmin: nothing moves, and what is left waits for a permission of the GitHub App, which a sysadmin gives.
+  state: "moving" | "needs_you" | "outside" | "held" | "stopped" | "sysadmin_stopped" | "waits_sysadmin" | "idle" | "done";
   reason: string;
   ask: string;
   yours: { task_id: string; title: string; reason: string; ask: string; since: string }[];

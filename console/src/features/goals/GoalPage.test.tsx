@@ -1288,6 +1288,8 @@ test("a goal served with Cancel tasks asks for a reason and sends it to its own 
   fireEvent.click(screen.getByRole("button", { name: "Cancel tasks" }));
   const dialog = await screen.findByRole("dialog");
   expect(dialog.textContent).toContain("one that is ready to merge included");
+  // This goal is paused already, so the dialog promises a pause only to one that runs.
+  expect(dialog.textContent).toContain("If the goal is running, it pauses");
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel the tasks" }));
   expect((await within(dialog).findByTestId("confirm-failed")).textContent).toContain("Write the reason first.");
   expect(sent).toEqual([]);
