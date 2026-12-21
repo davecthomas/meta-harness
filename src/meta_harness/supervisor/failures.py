@@ -528,9 +528,10 @@ NOT_STOPS = (
     "merged",
     "run_finished",
     "pull_merged_outside",
-    # Canceled: a person canceled the task, or closed its pull request without merging.
+    # Canceled: a person canceled the task, or closed its pull request without merging, before or during its run.
     "run_canceled",
     "pull_closed_outside",
+    "pull_closed_before",
 )
 
 
