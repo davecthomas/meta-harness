@@ -3596,16 +3596,21 @@ or use those secrets after a merge. Renaming one counts as changing it (`OPERATO
 | `.github/workflows/` | Push | A signed-in person approves the exact change. | Another model's security review must pass. |
 | A held path (`HELD_PATHS`) | Merge | Only an operator's Merge can merge it. | A security review must pass, unless an operator uses Merge. |
 | A document's fix that changes another file ([Improving a document](#improving-a-document)) | Merge | Only its owner's Merge can merge it. | Only its owner's Merge can merge it. |
+| A Muxxy dev's change to Muxxy's own repo ([Muxxy devs](#muxxy-devs)) | Merge, and the push of a workflow file | Someone who may approve it, or nobody once its authors are trusted. | The same. A security review stands in only while a sysadmin's YOLO on the change does. |
 
 **Held paths.** `HELD_PATHS` in `run_service/activities.py` names each path and the control it holds: `.github/`,
 `deploy/`, `versioning.py`, the files that define the gate (`activities.py`, `code_hosts/`, `security_review.py` and
 its prompt, `workflow_changes.py`), the sandbox, `images/`, the egress proxy and its allow list, and `config/`. It
 also names the code that decides merging, approval, autonomy and spending: `run_service/workflows.py`,
 `tasks/service.py`, `owners.py`, `auth.py`, `supervisor/rules.py`, `supervisor/remedies/raise_limit.py` and
-`planner/store.py`. A change to the gate's own files is held, so it cannot loosen the gate on its own merge. A pull request whose file list
+`planner/store.py`. It names what decides a Muxxy dev's change too: `change_gate.py`, `change_facts.py`,
+`tasks/approvals.py`, `tasks/approval_api.py`, `tasks/pushes.py`, `planner/trust.py`, `planner/trust_api.py`,
+`planner/change_authors.py`, `planner/muxxy_devs.py`, `planner/users.py`, `access_levels.py`, `acting.py`,
+`config/kinds.py` and `config/trust.py`. A change to the gate's own files is held, so it cannot loosen the gate on its own merge. A pull request whose file list
 reaches GitHub's 3,000-file limit is held too, since a held file could be past the end of the list.
 
 An operator's Merge doesn't replace the approval before a push. A Task Manager request never counts as an operator's.
+On Muxxy's own repo, a Merge lifts the hold on a held path only when a sysadmin pressed it.
 The push and merge check the approval themselves. For a security review, they also check the current autonomy level.
 
 **Workflow files.** A digest covers the path, mode and contents of every workflow file changed since the branch left
@@ -3618,7 +3623,8 @@ action loaded with `uses: ./`. Each is shown with its diff from the base, to the
 review's prompt. The digest includes those files' modes and contents, so a later change to one holds the push until
 it is approved again. Only one level is read: a script that calls another script does not add that one.
 
-- The person must be able to see the task. Their approval names the digest they saw. An API key or service can't
+- The person must be able to see the task, and on Muxxy's own repo they must be a sysadmin. Their approval names the
+  digest they saw. An API key or service can't
   approve. After a day without approval, the task fails with nothing pushed. Runs outside the Task API can't wait, so
   their push is refused.
 - A user's GitHub connection needs the `workflow` and `repo` scopes. Without an operator, the GitHub App needs
@@ -3846,7 +3852,8 @@ agent's. Only findings that remain go to a fix. If none remain, the round is cle
 ### Merging
 
 A merge needs `auto_merge` at that moment, or a direct request from an operator or the Task Manager. The change must
-also have any approval that [Changes that need approval](#changes-that-need-approval) requires.
+also have any approval that [Changes that need approval](#changes-that-need-approval) requires. On Muxxy's own repo the
+merge asks the gate of [Muxxy devs](#muxxy-devs) first, whoever asked for it.
 
 - **Which commit:** a merge after a clean review uses exactly the reviewed commit. A direct request uses the pull
   request's newest commit when the workflow resumes. An operator can therefore merge an unreviewed pull request. The
@@ -4331,7 +4338,8 @@ who must act on each task, and acts when its rules allow. Stopped work always ha
   to the same files conflict when the second merges. A task going back to its own open pull request waits only
   for a task writing, so two open pull requests never wait for each other. A canceled or failed task holds no
   paths, even with its pull request left open. The hold (`repo_area`) names each holder with its goal, and
-  `detail` lists the holders, their goals and their open pull requests. Tasks with no paths, or only resuming a
+  `detail` lists the holders, their goals and their open pull requests. When only open pull requests hold the files,
+  the task's sentence names and links each (`said.waits_served`). Tasks with no paths, or only resuming a
   merge, skip this check.
 - **Start failure:** the scheduler frees the task's locks and tries again.
 - **Outside system** (hold kind `outside`): while a system a run needs is down, no task starts. `outside.RUN_NEEDS`
@@ -4792,8 +4800,10 @@ direct writes to another package's tables, or joins between schemas. Existing ex
 
 - `owners.py` and the event store read goals or tasks to limit access. `acting.py` also reads both, reads GitHub
   connections or marks them broken, and writes `planner.goal.acts_as`. `overrides.py` reads user settings.
-- The run service reads and writes `tasks.security_review`. It uses owner modules for workflow approvals and rerun
-  remedies.
+- The run service reads and writes `tasks.security_review`. It uses owner modules for workflow approvals, a Muxxy
+  dev's approvals and pushes (`tasks/approvals.py`, `tasks/pushes.py`), their trust record and rerun remedies.
+- `planner/change_authors.py` reads a task with its approval. The task service uses it, and `planner/trust.py`, to say
+  whose change waits and to keep a decision on it.
 - The task service reads `supervisor.standing` and `scheduler.task_hold`. The scheduler reads
   `run_service.goal_grant`.
 - The supervisor reads the scheduler's locks, and planner data through its store.
@@ -5503,8 +5513,10 @@ gets only what its run needs. Local development doesn't have the VM's separate L
   The one exception is Stop: a sysadmin must be able to halt any user's work, so they may stop any goal they may not
   change (`access_levels.STOPPERS`, `owners.may_stop`). Stop pauses a goal that runs, for a reason its owner reads
   ([A sysadmin's Stop](#accounts-github-access-and-keys)), and raises no level in the table.
-  Muxxy trusts no Muxxy dev yet (`access_levels.is_trusted`), so only an admin approves. To approve is to merge a
-  task's pull request, push its workflow change, or decide on a held review of its pull request.
+  A Muxxy dev is trusted by their trust record (`access_levels.is_trusted`, [Muxxy devs](#muxxy-devs)). To approve is
+  to merge a task's pull request, push its workflow change, decide on a held review of its pull request, or press YOLO,
+  Review again or Send back on a change that waits. The gate then holds each press on Muxxy's own repo to who may
+  approve that change.
 
   The same table gives each role a level for every other area. An admin reads each one and changes each that has
   a change. The deployment's credentials are none to everyone: no answer holds one, and no configuration kind
@@ -5558,6 +5570,81 @@ gets only what its run needs. Local development doesn't have the VM's separate L
 - **Paths:** the edge refuses paths that could get past role checks, event writes and service-only task calls
   (`edge/app.py`). Only the edge stops users from submitting tasks. Keep its page policy, which blocks inline scripts
   and framing.
+
+### Muxxy devs
+
+Whoever merges to Muxxy's own repo can reach every credential the deployment holds, since a merge deploys itself. So a
+Muxxy dev's change to it merges once someone who may approve it does, or once the dev is trusted. The rest of this
+section is about that repo alone (`muxxy_devs.own_repo`). When the deployment can't say which repo that is, every repo
+counts as it for as long as there is a Muxxy dev.
+
+**Whose change it is** (`planner/change_authors.py`). Its authors are everyone whose words steered it:
+
+- the owner of its goal, and whoever wrote or changed its issue (`muxxy_devs.authors`). A split part or a filed
+  follow-up keeps the authors of the issue it came from.
+- anyone whose own review findings a fix run was given.
+
+A sysadmin is left out, so a sysadmin's own changes and Muxxy's system goals merge as on any repo. A name that can't be
+read counts as an author nobody knows. The names are kept, so an author stays one when the issue's history no longer
+shows them.
+
+**Who approves it** (`Standing.need`). The first row that fits decides, at every level of autonomy:
+
+| The change | Who approves |
+|---|---|
+| In a sysadmin's own goal, with a Muxxy dev among its authors | a sysadmin, since GitHub shows it as the sysadmin's work |
+| An author Muxxy can't name, or who is no Muxxy dev | a sysadmin |
+| An author whose trust is New | a sysadmin |
+| Every author Trusted, and it is a spot check | a sysadmin |
+| It touches a held path | a sysadmin |
+| Someone pushed to its branch outside Muxxy | a sysadmin |
+| An author whose trust is Reviewed | a sysadmin, or a trusted Muxxy dev who is no author of it |
+| Every author Trusted | nobody |
+
+**Trust** (`planner/trust.py`). Each decision on a dev's change that deploys is an entry of `planner.trust_record`: an
+approval of the change as first shown, or a change sent back, withdrawn while it waited, or reverted later. The level is
+the share approved among the newest entries: New until a sysadmin decided the first few, Reviewed below the bar and
+Trusted at it. The four numbers are the `trust` configuration kind. A spot check is drawn once for each task from a
+secret of the deployment's, so a restart draws the same. A sysadmin reads the record at
+`/v1/admin/users/{email}/trust`, starts it over and marks a merge as reverted (`planner/trust_api.py`). A dev reads
+their own level, and nothing it is worked out from, at `GET /v1/me/trust`.
+
+**The gate** (`run_service/change_gate.py`). `merge_pr` asks it at the commit it is about to merge, for every task on
+the repo and every kind of merge: a person's press, a goal's own, the Task Manager's, a document's fix and the repair
+of a failed merge. It asks the planner whose change it is, reads the files from GitHub, and reads the approval from the
+database. Nothing the workflow or a request says counts as an approval. When any of these can't be read, the activity
+fails and is tried again, and nothing merges. The workflow asks the same gate once a review passed (`approval_due`,
+patch `own-repo-approval`), so a change that waits says so before a merge is tried.
+
+**An approval** is a row of `tasks.approval` (`tasks/approvals.py`): who gave it, the commit, its files and a hash of
+the issue's words. It holds through Muxxy's own updates, such as the base brought in or a failed check fixed, while
+they stay inside those files and touch no held path. A YOLO holds through every update Muxxy makes. Either one ends,
+and the change waits again with what changed, when:
+
+- an author asks for a run (a retry, a start over or a message), or the issue's words change;
+- an update reaches past what the approval covers;
+- someone else pushes to the branch. `tasks.pushed` keeps each commit Muxxy pushed with the one it built on
+  (`tasks/pushes.py`), and a commit these don't lead to is someone else's. A commit with exactly the change of
+  Muxxy's last push is not;
+- the approver may no longer approve it, which each merge checks again.
+
+**The presses** (`tasks/approval_api.py`) are on the task's page, whose facts come from `GET /v1/tasks/{id}/approval`.
+Each works out again who may make it, and is for the commit the person was shown: another commit answers 409.
+
+- **YOLO** (`POST /v1/tasks/{id}/approval/yolo`), a sysadmin's alone: one new review round with its fixes, a security
+  review for a held path, then the merge. When the fix rounds run out, or the security review refuses twice, the
+  change waits for a sysadmin again.
+- **Merge now** (`POST /v1/tasks/{id}/merge`): it merges with no other review. A service that passes on a person's
+  press approves nothing that waits, since the person was not shown the change. The operator key counts as a sysadmin.
+- **Review again** (`/approval/review`): one new review round, at the same commit too, and then it waits again.
+- **Send back** (`/approval/send-back`): it goes back to its author with a comment. People read the comment on the
+  task. No agent's prompt and no event holds it, so an approver writes no part of what they approve.
+
+While an approval stands, only the approver decides on the change's reviews.
+
+**The wait** is a person's hold (`failures.HELD_APPROVAL`, kinds `held_for_approval` and `merge_needs_approval`). The
+Task Manager makes no move on it and spends no tries. Needs you lists it for each person who may approve, and its
+sentence says who that is and links the pull request. An author sees that their change waits, and no Merge.
 
 ### Credentials
 

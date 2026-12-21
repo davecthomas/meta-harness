@@ -315,6 +315,9 @@ def test_a_run_an_author_asks_for_after_the_approval_ends_it(api, world, events,
     assert asked.status_code in (200, 202), asked.text
     assert world.row(task)["ended_at"] is not None and not approvals.is_yolo(world.row(task))
     assert world.merge(task, by_operator=True, asked_for=True).state == "blocked" and world.host.merges == []
+    why = {"retry": f"{PAT} sent it back to its run", "messages": f"{PAT} sent its run a message"}
+    ended = why[route] + " after it was approved." if route in why else "Its task was closed or started over."
+    assert world.told("approval_waits")[-1]["ended"] == ended, "whoever approved it is told why it waits again"
 
 
 def test_a_word_of_the_sysadmins_and_muxxys_own_drive_keep_the_approval(api, world, events):  # noqa: F811
