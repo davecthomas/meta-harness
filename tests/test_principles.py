@@ -217,10 +217,16 @@ def test_every_kind_recorded_has_its_sentence_and_every_sentence_is_recorded():
         *rules.GOES_STALE.values(),
         *failures.CHECKS_WAIT_CAUSES,
         *(kind for kind, _, _ in rules._HELD.values()),
+        # A pull request that waits for a reviewer on GitHub (failures.REVIEW_KINDS).
+        failures.REVIEW_WAIT,
+        failures.CHANGES_ASKED,
     }
     run = _kinds_in(WORKFLOWS, "_task_status") | set(workflows.ERROR_KINDS.values()) | {workflows.UNKNOWN_ERROR}
     # The kind a held merge records, by who it waits on.
     run |= set(failures.CHECKS_WAIT_CAUSES) | set(failures.HELD_KINDS.values())
+    # The kinds of a merge that waits for a reviewer on GitHub, by the merge's answer, and those the move to ready
+    # records as its pull request stands (run_service/task_activities.py).
+    run |= set(failures.REVIEW_KINDS)
     decided = _kinds_in(RULES, "Decision") | named
     assert run - set(said.KINDS) == set(), "kinds a workflow records with no sentence"
     assert decided - set(said.KINDS) == set(), "kinds the Task Manager records with no sentence"

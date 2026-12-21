@@ -408,8 +408,8 @@ def actionable(
                 continue
         elif task and pr and status == "review_unresolved":
             action = "settle_review"
-        elif task and pr and status == "ready" and (task.get("standing") or {}).get("situation") == REVIEW_STALE:
-            # Nobody approved its pull request in a day: the task's page says who to ask, and no Merge is offered.
+        elif task and pr and status == "ready" and shown.review_hold(task):
+            # A reviewer on GitHub is what it waits for: the task's page says who, and no Merge is offered.
             action = "open_task"
         elif task and pr and status == "ready":
             action = "merge"
@@ -1445,11 +1445,6 @@ def for_bases(bases: list[dict]) -> list[dict]:
 # here: tests/supervisor fails one that is not.
 # Read from the Task Manager's one owner table (supervisor/goals.py COUNTS_AS), so the two never disagree.
 ASKED_OF = {owner: counts == "yours" for owner, counts in COUNTS_AS.items()}
-# A ready task whose pull request waits for an approving review its repo requires (said.py KINDS, supervisor/rules.py
-# _waits_for_review): the reviewer's step on GitHub, never a Merge.
-WAITS_FOR_REVIEW = "merge_waits_for_review"
-# That wait gone a day with no approval: the goal's owner is asked to get one (supervisor/rules.py GOES_STALE).
-REVIEW_STALE = "review_wait_stale"
 # The Task Manager's situations of a failed task that stopped on its own work (rules._failed), and none for one it
 # has not looked at yet: its need says what stopped it and the step that lets it go on (said.py STOPS).
 STOPPED_OWN = ("", "failed", "set_aside")
@@ -1471,9 +1466,8 @@ def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:
         asked = ASKED_OF.get(str(standing.get("owner") or ""), False)
         return asked and standing.get("situation") != "goal_not_active"
     status = task.get("status")
-    # A pull request GitHub merges only once an approving review is given is the reviewer's, not a Merge to press.
-    waits_review = task.get("reason_kind") == WAITS_FOR_REVIEW
-    ready = status == "ready" and bool(task.get("pr_url")) and not auto_merge and not waits_review
+    # A pull request GitHub merges only once a reviewer approves it is the reviewer's, not a Merge to press.
+    ready = status == "ready" and bool(task.get("pr_url")) and not auto_merge and not shown.review_hold(task)
     # A failed task, and a review loop that stopped on a cause that left no review's findings, are the operator's by
     # what lifts the cause: one Muxxy waits out is not, such as a check that stopped during a GitHub Actions outage
     # or at a time limit that is too low (failures.Read.lift). A review that left findings always is.

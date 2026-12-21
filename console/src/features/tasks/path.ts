@@ -187,6 +187,14 @@ function reviewedAfter(events: MhEvent[]): Set<number> {
   return found;
 }
 
+// The kinds of a ready task whose pull request waits for a reviewer on GitHub (the services' failures.REVIEW_KINDS), and
+// the title each takes in place of Ready to merge.
+export const REVIEW_TITLES: Record<string, string> = {
+  merge_waits_for_review: "Waiting for an approving review",
+  review_wait_stale: "Waiting for an approving review",
+  merge_review_unread: "Checking whether it needs a review",
+  merge_changes_requested: "Changes requested on GitHub",
+};
 const PARKED: Record<string, string> = {
   ready: "Ready to merge",
   review_unresolved: "Review unresolved",
@@ -407,6 +415,9 @@ export function steps(events: MhEvent[]): Step[] {
           if (ended && endedNext) ended.detail = joinSentences(ended.detail, endedNext);
         }
         else if (status.reason_kind === "held_for_approval") waitFor({ key: `p${e.position}`, column: 4, title: "Waiting for approval", detail: served, served: words, tone: "warn", start: time, url: pull || undefined }, "parked");
+        // A pull request GitHub merges only once a reviewer approves it (the services' failures.REVIEW_KINDS): never
+        // titled Ready to merge.
+        else if (to === "ready" && REVIEW_TITLES[String(status.reason_kind ?? "")]) waitFor({ key: `p${e.position}`, column: 4, title: REVIEW_TITLES[String(status.reason_kind)], detail: served, served: words, tone: "warn", start: time, url: pull || undefined }, "parked");
         // A review loop that stopped with no review's findings standing is titled from its cause, as its card is
         // (summary): only one whose review left findings is "Review unresolved".
         else waitFor({ key: `p${e.position}`, column: 4, title: `${(to === "review_unresolved" && status.summary) || (PARKED[to] ?? to)}${to === "ready" && pullNumber(pull) ? ` pull request #${pullNumber(pull)}` : ""}`, detail: reason, tone: "warn", start: time, url: pull || undefined }, "parked");

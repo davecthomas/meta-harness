@@ -8,6 +8,7 @@ with a fake next interceptor and a patched activity.info(); no test reaches GitH
 """
 
 import dataclasses
+import re
 import inspect
 import typing
 from pathlib import Path
@@ -98,3 +99,35 @@ async def test_a_local_starters_workflow_names_no_task_and_is_not_looked_up(monk
     monkeypatch.setattr(acting_interceptor.activity, "info", lambda: SimpleNamespace(workflow_id="run-task-demo"))
     assert await _acts_as(resume_state, [""]) == ""
     assert asked == [""], "a REF the local starter gave its workflow is no task id"
+
+
+async def test_arguments_that_name_another_task_come_before_the_workflows_own(monkeypatch):
+    """A Merge press's first step names its task, and the interceptor reads it from the argument, not the workflow."""
+    monkeypatch.setattr(acting, "of_task", lambda task_id: {TASK: "rob", "t-other": "ann"}.get(task_id or "", ""))
+    monkeypatch.setattr(acting, "of_goal", lambda goal_id: "")
+    monkeypatch.setattr(acting_interceptor.activity, "info", lambda: SimpleNamespace(workflow_id=TASK))
+    assert await _acts_as(resume_state, ["t-other"]) == "ann", "named_by, not the fallback"
+    assert await _acts_as(resume_state, [""]) == "rob", "the fallback, when the argument names none"
+
+
+# The run service's code that sets whose work it is itself, each with why: it reads Muxxy's own repo, where the App is
+# whose access counts, or names a payer and no access. Any other would set its own access and skip the interceptor.
+SETS_ITS_OWN_WORK = {
+    "change_gate.py": "reads whether a change to Muxxy's own repo may merge, as the deployment",
+    "guidance.py": "claims the writing of a repo's AGENTS.md, as the deployment",
+    "merge_credit.py": "credits a merge to Muxxy's own repo, as the deployment",
+}
+# A call that sets whose access work uses, or makes work of its own.
+OWN_WORK = re.compile(r"\.acting\(|Work\.for_deployment\(|Work\.as_user\(|Work\.for_task\(|Work\.for_goal\(|\bWork\(")
+
+
+def test_no_activity_sets_whose_access_it_uses_but_the_interceptor():
+    folder = WORKER.parent
+    found = {
+        path.name
+        for path in folder.glob("*.py")
+        if path.name != "acting_interceptor.py" and OWN_WORK.search(path.read_text(encoding="utf-8"))
+    }
+    assert found == set(SETS_ITS_OWN_WORK), (
+        "an activity's access is the interceptor's to set (acting.of_activity): name a new exception here with why"
+    )

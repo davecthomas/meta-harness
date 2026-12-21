@@ -499,28 +499,33 @@ KINDS: dict[str, Kind] = {
         "Retry the task to run {check} again, or press Merge.",
     ),
     "merge_blocked": Kind(
-        "Every check {pr} needs passed, and GitHub still refuses the merge.",
+        "Every check {pr} needs passed, and GitHub still blocks the merge.",
         "Give what GitHub wants on the pull request, such as an approval, then press Merge.",
     ),
     "merge_blocked_sysadmin": Kind(
-        "Every check {pr} needs passed, and GitHub still refuses the merge.",
+        "Every check {pr} needs passed, and GitHub still blocks the merge.",
         "It waits for a sysadmin to give what GitHub wants on the pull request, such as an approval, and then press Merge.",
     ),
     "merge_wait_stale": Kind(
         "The merge of {pr} has waited a day on {on}.", "Press Restart checks to run its checks again, or press Merge."
     ),
     "merge_waiting": Kind("The merge of {pr} waits on {on}.", "Muxxy merges it once GitHub says it can."),
-    # The repo's rules want an approving review the pull request does not have yet (supervisor/rules.py
-    # _waits_for_review). The workflow says it too, when it would have said the pull request is ready to merge, and when
-    # GitHub refused a merge for it.
-    "merge_waits_for_review": Kind(
+    # A reviewed pull request GitHub merges only once a reviewer approves it (failures.REVIEW_KINDS): the Task Manager's
+    # wait for an approving review (supervisor/rules.py _review_holds), which the workflow says too where it would have
+    # said the pull request is ready to merge, and where GitHub refused a merge for it.
+    failures.REVIEW_WAIT: Kind(
         "GitHub needs an approving review of {pr} before it merges.",
         "Muxxy waits for {approver} to approve it on GitHub, and goes on by itself once they do.",
     ),
-    # That wait has gone a day with no approval (supervisor/rules.py GOES_STALE): the goal's owner is asked.
-    "review_wait_stale": Kind(
+    # That wait gone a day with no approval (supervisor/rules.py GOES_STALE): the goal's owner is asked.
+    failures.REVIEW_STALE: Kind(
         "Nobody has approved {pr} in a day, and GitHub needs that approval before it merges.",
         "Ask {approver} to approve it on GitHub, and Muxxy goes on by itself once they do.",
+    ),
+    # A reviewer asked for changes on GitHub: nothing merges until the change is made and a reviewer approves it.
+    failures.CHANGES_ASKED: Kind(
+        "A reviewer asked for changes to {pr} on GitHub, so it merges only once a reviewer approves it.",
+        "Make the changes on the pull request, or edit the issue and start the task over.",
     ),
     "merge_refused": Kind(
         "GitHub says {pr} can merge, and refused the merge when Muxxy asked.",
@@ -595,6 +600,12 @@ KINDS: dict[str, Kind] = {
     "attempts_to_pick": Kind("{count} attempts finished.", "Compare them and pick one to go on with."),
     "security_checking": Kind(
         "The task changed {files}.", "Another model checks the change for security before it is pushed."
+    ),
+    # A move to ready whose pull request GitHub did not say of in time: whether it needs a reviewer is read again by
+    # the Task Manager (run_service/task_activities.py, failures.REVIEW_KINDS).
+    failures.REVIEW_UNREAD: Kind(
+        "GitHub has not said yet whether {pr} needs an approving review before it merges.",
+        "Muxxy asks again, and goes on by itself once GitHub answers.",
     ),
     "security_fixing": Kind(
         "A security review did not pass the change to {files}.", "A fix run is working on what it found."
@@ -1511,8 +1522,10 @@ class _Facts(dict):
         if key in APPROVAL_WORDS:
             return APPROVAL_WORDS[key](self)
         if key == "approver":
-            # Who GitHub asked for the review, or who its rule lets give one.
-            return self.get("reviewers") or "someone with write access to the repository"
+            # Who GitHub asked for the review, or who its rule lets give one: a code owner when GitHub asked one.
+            if self.get("reviewers"):
+                return self["reviewers"]
+            return "a code owner" if self.get("code_owner") else "someone with write access to the repository"
         if key == "gave_no_verdict":
             return _NO_VERDICT.get(str(self.get("cause") or ""), "gave no verdict")
         if key == "asked_for":
@@ -1587,7 +1600,8 @@ def _filled(template: str, facts: dict[str, Any]) -> str:
     named = _Facts()
     for key, value in (facts or {}).items():
         if isinstance(value, list | tuple):
-            value = ", ".join(str(v) for v in value if str(v))
+            # Anyone of those asked for a review may give it, so they are said as one or another.
+            value = (" or " if key == "reviewers" else ", ").join(str(v) for v in value if str(v))
         if key in ("what", "needs", "change"):
             # The agent's own words: a sentence's stop is the template's.
             value = str(value or "").strip().rstrip(".!?")

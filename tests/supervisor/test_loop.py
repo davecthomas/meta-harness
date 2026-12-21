@@ -12,7 +12,7 @@ from meta_harness.run_service.shared import NO_REVIEWER, WAITS_FOR_BASE
 from meta_harness import db, migrations
 from meta_harness.planner import store as goal_store
 from meta_harness.check_endings import STOPPED, TIME_LIMIT
-from meta_harness.code_hosts import FAILED, PASSED, CheckRun, PullRequest
+from meta_harness.code_hosts import FAILED, PASSED, CheckRun, CodeHostError, PullRequest
 from meta_harness.supervisor import loop, standing
 from meta_harness.supervisor.loop import GRACE, Supervisor, spent_so_far
 from meta_harness.tasks.client import TaskApiError
@@ -449,7 +449,19 @@ async def test_a_pull_request_that_needs_an_approving_review_waits_for_it_with_n
 
     found = _standing(task["id"])
     assert (found["owner"], found["situation"]) == ("supervisor", "merge_waits_for_review")
-    assert "sarath-cat" in str(found) and not tasks.driven, "nothing is merged and no Merge is asked for"
+    with db.connect(autocommit=True) as conn:
+        [facts] = conn.execute("SELECT facts FROM supervisor.standing WHERE task_id = %s", (task["id"],)).fetchone()
+    assert facts["reviewers"] == ["sarath-cat"] and not tasks.driven, "nothing merged, no Merge asked for"
+
+    # A read of the reviews that fails keeps what the last one said: no flip back to ready, and the wait's day goes on.
+    async def fails(repo, number):
+        raise CodeHostError("GitHub answered 502")
+
+    host.review_needed = fails
+    supervisor._mergeable.clear()
+    await supervisor.pass_once()
+    assert _standing(task["id"])["situation"] == "merge_waits_for_review"
+    host.review_needed = review_needed
 
     need["now"] = ReviewNeed("APPROVED")
     host.raw = {35: {"mergeable": True, "mergeable_state": "clean"}}

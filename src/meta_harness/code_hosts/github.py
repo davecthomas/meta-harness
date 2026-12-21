@@ -55,7 +55,7 @@ from urllib.parse import quote
 
 from meta_harness import acting, display, errors, github_app, local_repos, logins, outbound, passes, remote
 from meta_harness import work as _work
-from meta_harness.github_app import GitHubAppError, GitHubApps, git_auth_env
+from meta_harness.github_app import GRAPHQL, GitHubAppError, GitHubApps, git_auth_env
 from meta_harness.said import capped
 from meta_harness.run_service.provenance import Provenance, commit_message, stamp
 from meta_harness.code_hosts.base import (
@@ -815,15 +815,16 @@ def _check_summary(output: dict) -> str:
 # rule requires did not, or the repo has a hook that runs before a merge. How often it is asked while it does not know
 # yet, in seconds between the tries, and the merge's answer when it says anything else (merge_pull_request).
 CLEAR_STATES = frozenset({"clean", "unstable", "has_hooks"})
-# What GitHub's GraphQL API says of a pull request's approving reviews (review_needed): its reviewDecision, and the
-# people and teams asked to review it.
-REVIEW_QUERY = (
-    "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { "
-    "pullRequest(number: $number) { reviewDecision reviewRequests(first: 20) { nodes { requestedReviewer { "
-    "... on User { login } ... on Team { slug organization { login } } } } } } } }"
-)
 CLEAR_WAITS = (2.0, 4.0)
 NOT_CLEAR = "not_clear"
+# What GitHub's GraphQL API says of a pull request's approving reviews (review_needed): its reviewDecision, whether the
+# access asking may merge past the rule, and whether a code owner was asked. No team's fields: those need read:org,
+# which a person's connection does not grant. Who was asked is read from REST (requested_reviewers).
+REVIEW_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { "
+    "pullRequest(number: $number) { reviewDecision viewerCanMergeAsAdmin reviewRequests(first: 20) { nodes { "
+    "asCodeOwner } } } } }"
+)
 
 MERGE = {"contents": "write", "pull_requests": "write"}
 # A push that changes a workflow file.
@@ -2233,32 +2234,37 @@ class GitHub:
         return await self._github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}") or {}
 
     async def review_needed(self, repo: str, number: int) -> ReviewNeed:
-        """Whether the pull request still needs an approving review its repo requires, from GitHub's reviewDecision,
-        which weighs branch protection, rulesets and code owners together, and who GitHub says was asked for one.
-        Only GitHub's GraphQL API gives reviewDecision. A local repo needs none.
+        """What the pull request still needs from a reviewer before its repo's rules let it merge (ReviewNeed), from
+        GitHub's reviewDecision, which weighs branch protection, rulesets and code owners together. Only GitHub's
+        GraphQL API gives it. An answer with errors beside its data still says the decision, which is read. Who was
+        asked comes from REST, which needs no organization access. A local repo needs none.
 
         Raises:
-            CodeHostError: GitHub could not be asked, or answered with errors.
+            CodeHostError: GitHub could not be asked, or did not say the decision.
         """
         if is_local(repo):
             return ReviewNeed()
         owner, name = repo.split("/", 1)
         query = {"query": REVIEW_QUERY, "variables": {"owner": owner, "name": name, "number": number}}
-        answer = await self._github(repo, READ_PULL_REQUEST, "POST", "/graphql", json=query) or {}
-        if answer.get("errors"):
-            said = "; ".join(str(e.get("message") or e) for e in answer["errors"])
+        answer = await self._github(repo, READ_PULL_REQUEST, "POST", GRAPHQL, json=query) or {}
+        pull = ((answer.get("data") or {}).get("repository") or {}).get("pullRequest")
+        if not pull:
+            said = "; ".join(str(e.get("message") or e) for e in answer.get("errors") or []) or "no pull request"
             raise CodeHostError(f"GitHub did not say whether {repo}#{number} needs a review: {said}", retryable=True)
-        pull = ((answer.get("data") or {}).get("repository") or {}).get("pullRequest") or {}
         decision = str(pull.get("reviewDecision") or "")
-        asked = []
-        for node in (pull.get("reviewRequests") or {}).get("nodes") or []:
-            who = (node or {}).get("requestedReviewer") or {}
-            if who.get("login"):
-                asked.append(str(who["login"]))
-            elif who.get("slug"):
-                org = str((who.get("organization") or {}).get("login") or owner)
-                asked.append(f"{org}/{who['slug']}")
-        return ReviewNeed(decision=decision if decision in REVIEW_DECISIONS else "", reviewers=tuple(asked))
+        code_owner = any(
+            (node or {}).get("asCodeOwner") for node in (pull.get("reviewRequests") or {}).get("nodes") or []
+        )
+        asked = await self._github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}/requested_reviewers")
+        asked = asked or {}
+        reviewers = [str(u["login"]) for u in asked.get("users") or [] if u.get("login")]
+        reviewers += [f"{owner}/{t['slug']}" for t in asked.get("teams") or [] if t.get("slug")]
+        return ReviewNeed(
+            decision=decision if decision in REVIEW_DECISIONS else "",
+            reviewers=tuple(reviewers),
+            code_owner=code_owner,
+            bypass=bool(pull.get("viewerCanMergeAsAdmin")),
+        )
 
     async def post_review(
         self,

@@ -50,15 +50,15 @@ RUN_ENDED = (*OVER, "ready", "review_unresolved")
 # What a running task that holds waits for, by its `waiting_on`. A budget hold has two: Muxxy raising it, or a person.
 WAITS = {"review": "review_window", "operator_review": "person_reviewing", "workflow_change": "needs_approval"}
 
-# A ready task whose pull request GitHub merges only once an approving review its repo requires is given: the Task
-# Manager's wait for it, and the stop that wait becomes after a day (supervisor/rules.py _waits_for_review), or before
-# the Task Manager has looked, the kind its status records (said.py merge_waits_for_review).
-REVIEW_WAITS = ("merge_waits_for_review", "review_wait_stale")
+# A ready task whose pull request GitHub merges only once a reviewer approves it (failures.REVIEW_KINDS): it waits for
+# that review, or a reviewer asked for changes.
 WAITS_FOR_REVIEW = "waits_for_review"
+CHANGES_REQUESTED = "changes_requested"
 # Every name `of_task` can return beyond a task's own statuses, for the test that each has a label.
 NAMES = (
     "waits_outside",
     WAITS_FOR_REVIEW,
+    CHANGES_REQUESTED,
     "paused_with_goal",
     "pausing",
     "raising_budget",
@@ -164,13 +164,17 @@ def held_outside(task: dict[str, Any]) -> bool:
     return task.get("status") == "queued" and (task.get("held") or {}).get("kind") == "outside"
 
 
-def waits_for_review(task: dict[str, Any]) -> bool:
-    """Whether the task's pull request waits for an approving review its repo requires: the Task Manager's word when it
-    has looked, else the kind the task's status records."""
-    situation = (task.get("standing") or {}).get("situation")
-    if situation:
-        return situation in REVIEW_WAITS
-    return task.get("reason_kind") == REVIEW_WAITS[0]
+def review_hold(task: dict[str, Any]) -> str:
+    """Which wait for a reviewer on GitHub holds the task's pull request (failures.REVIEW_KINDS), or "" for none: the
+    Task Manager's word when it has looked since the task last changed, else the kind the task's status records."""
+    from meta_harness.supervisor import failures, moves
+
+    standing = task.get("standing") or {}
+    situation = standing.get("situation")
+    if situation and not moves.behind(standing, task):
+        return situation if situation in failures.REVIEW_KINDS else ""
+    kind = str(task.get("reason_kind") or "")
+    return kind if kind in failures.REVIEW_KINDS else ""
 
 
 def waiting(task: dict[str, Any]) -> str | None:
@@ -205,8 +209,10 @@ def of_task(task: dict[str, Any], goal_status: str | None = None) -> str:
         return "needs_approval"
     if approval.get("sent_back"):
         return "sent_back"
-    if status == "ready" and waits_for_review(task):
-        return WAITS_FOR_REVIEW
+    if status == "ready" and (hold := review_hold(task)):
+        from meta_harness.supervisor import failures
+
+        return CHANGES_REQUESTED if hold == failures.CHANGES_ASKED else WAITS_FOR_REVIEW
     if status != "running":
         return status
     if waits := waiting(task):

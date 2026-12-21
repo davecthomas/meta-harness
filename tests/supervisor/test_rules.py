@@ -255,9 +255,10 @@ def test_a_merge_a_security_review_refused_twice_is_a_persons_at_every_level(aut
 
 
 @pytest.mark.parametrize("autonomy", ["ask", "standard", "full", "yolo"])
-@pytest.mark.parametrize("how", MERGEABLE)
+@pytest.mark.parametrize("how", [how for how in MERGEABLE if how not in rules.REVIEW_STATES])
 def test_a_ready_task_no_model_reviewed_is_a_persons_to_merge_at_every_level(autonomy, how):
-    """It once merged by itself: every ready task was taken to have passed its review."""
+    """It once merged by itself: every ready task was taken to have passed its review. A pull request that waits for a
+    reviewer on GitHub waits for them first (tests/supervisor/test_waits_for_review.py)."""
     from meta_harness.supervisor import moves
 
     auto = autonomy in ("full", "yolo")

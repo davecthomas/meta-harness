@@ -232,10 +232,21 @@ class GitHubApps:
             return await _call(http, method, path, **kwargs)
 
 
+# GitHub's GraphQL API. Muxxy sends it queries only (code_hosts/github.py review_needed), so a repeat of one changes
+# nothing.
+GRAPHQL = "/graphql"
+
+
+def graphql_read(request: httpx.Request) -> bool:
+    """Whether a request that may have been acted on is harmless to send again: a POST to GitHub's GraphQL API, which
+    Muxxy uses only to read."""
+    return request.method == "POST" and request.url.path == GRAPHQL
+
+
 def client(auth: str, transport: httpx.AsyncBaseTransport | None = None) -> remote.Remote:
     """GitHub's REST API, signed with `auth`: an App's JWT, an installation's token or a person's."""
     signed = {"Authorization": auth, "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
-    return remote.connect("github", API, signed, transport=transport)
+    return remote.connect("github", API, signed, transport=transport, repeat=graphql_read)
 
 
 async def _call(http: remote.Remote, method: str, path: str, **kwargs: Any) -> Any:

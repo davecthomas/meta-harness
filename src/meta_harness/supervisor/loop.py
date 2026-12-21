@@ -59,6 +59,7 @@ from meta_harness.config.kinds import max_turns_for, remedy_tries
 from meta_harness.run_service import base_failures, checks_again, routing
 from meta_harness.scheduler.admission import has_open_pull_request
 from meta_harness.supervisor.rules import (
+    REVIEW_STATES,
     GOES_STALE,
     OPEN_STATUSES,
     RETRY_WINDOW,
@@ -216,6 +217,8 @@ class Supervisor:
         self._pulls: dict[str, tuple[float, Any]] = {}
         # How each task's pull request stands for a merge, read at most once every MERGEABLE_SECONDS (_Mergeable).
         self._mergeable: dict[str, _Mergeable] = {}
+        # What GitHub last said of each task's pull request's reviews, and at which head (_review_need).
+        self._reviews: dict[str, tuple[str, Any]] = {}
         # Each repo's default branch head, for the tasks that wait for a change to merge (_base_moved).
         self._bases: dict[str, tuple[float, str]] = {}
         # For each task that waits for its repo's time limit: the default branch head and the pull request head its
@@ -541,7 +544,7 @@ class Supervisor:
                 **missing,
                 **_cause(task, stopped),
                 **self._stopped_facts(task, how),
-                reviewers=self._reviewers(task, how),
+                **self._review_facts(task, how),
                 **(await self._limit_facts(task, pull, limit) if limit is not None else {}),
             ),
             pull,
@@ -700,20 +703,18 @@ class Supervisor:
         if state == pulls.INHERITED and not whose.unfixed:
             state = pulls.FIXED_ON_BASE
         how = pulls.mergeable(raw, state)
-        reviewers: tuple[str, ...] = ()
+        need = None
         no_checks = how == "checks_pending" and state == "none" and raw.get("mergeable_state") == "blocked"
         if how == "blocked" or no_checks:
-            # Blocked with every check it needs passed, or in a repo that runs none: an approving review the repo's
-            # rules want is the usual cause, and GitHub says whether it is. One it could not say stays as it was.
-            try:
-                need = await self.host.review_needed(pull.repo, pull.number)
-            except Exception:  # noqa: BLE001 - still blocked, and the next read asks again
-                need = None
+            # Blocked with every check it needs passed, or in a repo that runs none: a reviewer's approval the repo's
+            # rules want is the usual cause, and GitHub says whether it is. A read that fails keeps what the last read
+            # of this pull request said, so its status and the wait's day do not start over.
+            need = await self._review_need(task, pull, head)
             if need is not None and need.required:
-                how, reviewers = "review_required", tuple(need.reviewers)
+                how = "changes_requested" if need.changes else "review_required"
         stopped = [run for run in checks.unpassed if run.name in checks.stopped]
         self._mergeable[task["id"]] = _Mergeable(
-            time.monotonic(), how, tuple(checks.missing), _named_facts(said.stopped_facts(stopped)), base, reviewers
+            time.monotonic(), how, tuple(checks.missing), _named_facts(said.stopped_facts(stopped)), base, need
         )
         return how
 
@@ -726,11 +727,27 @@ class Supervisor:
             return {}
         return {"cause_facts": cached.stopped}
 
-    def _reviewers(self, task: dict, how: str) -> tuple[str, ...]:
-        """Who GitHub says was asked for the approving review a pull request still needs (mergeable review_required),
-        for its sentence: none for any other state."""
+    def _review_facts(self, task: dict, how: str) -> dict[str, Any]:
+        """What GitHub said of the reviews of a pull request that waits for a reviewer (mergeable review_required or
+        changes_requested), for its decision and sentence: who was asked, whether a code owner was, and whether a
+        person may merge past the rule. Nothing for any other state."""
         cached = self._mergeable.get(task["id"])
-        return cached.reviewers if how == "review_required" and cached is not None else ()
+        need = cached.need if cached is not None else None
+        if how not in REVIEW_STATES or need is None:
+            return {}
+        return {"reviewers": tuple(need.reviewers), "code_owner": need.code_owner, "review_bypass": need.bypass}
+
+    async def _review_need(self, task: dict, pull: Any, head: str) -> Any:
+        """What GitHub says of the pull request's reviews, kept by task and head. A read that fails gives what the
+        last read at that head said, or None when there was none: the pull request then stays blocked, as GitHub says,
+        and never reads as ready."""
+        try:
+            need = await self.host.review_needed(pull.repo, pull.number)
+        except Exception:  # noqa: BLE001 - the last answer stands, and the next read asks again
+            kept = self._reviews.get(task["id"])
+            return kept[1] if kept is not None and kept[0] == head else None
+        self._reviews[task["id"]] = (head, need)
+        return need
 
     async def _base_moved(self, task: dict) -> bool:
         """Whether the task's repo's default branch has moved since the commit its last run started from (that
@@ -952,8 +969,8 @@ class _Mergeable:
     missing: tuple[str, ...]
     stopped: tuple[tuple[str, Any], ...]
     base: str = ""
-    # With how review_required: who GitHub says was asked for the approving review.
-    reviewers: tuple[str, ...] = ()
+    # With how review_required or changes_requested: what GitHub said of its reviews (code_hosts.ReviewNeed).
+    need: Any = None
 
 
 def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.Standing]) -> tuple[str, str]:

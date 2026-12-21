@@ -699,3 +699,16 @@ test("a merge the planner found on GitHub names who merged it there, and never t
   const own = ev("pull_request_merged", { pr_url: "https://github.com/o/r/pull/135" });
   expect(mergedBy(own, own.payload)).toBe("");
 });
+
+test("a pull request that waits for a reviewer on GitHub is never titled Ready to merge", () => {
+  // Muxxy said "Ready to merge pull request #135" while GitHub wanted an approving review (t-ff5a9592cbe1).
+  const waiting = "GitHub needs an approving review of pull request #257 before it merges.";
+  for (const [kind, title] of [["merge_waits_for_review", "Waiting for an approving review"], ["merge_changes_requested", "Changes requested on GitHub"], ["merge_review_unread", "Checking whether it needs a review"]]) {
+    const path = steps([
+      ...START(), ...OPENED(), REVIEWED(1, "clean", 0),
+      ev("task_status_changed", { from: "running", to: "ready", reason: waiting, reason_kind: kind, said: said(waiting, kind) }, 1),
+    ]);
+    expect(path.at(-1)!).toMatchObject({ title, column: 4, tone: "warn" });
+    expect(path.filter((step) => step.title.startsWith("Ready to merge"))).toEqual([]);
+  }
+});

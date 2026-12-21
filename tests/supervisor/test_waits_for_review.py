@@ -16,7 +16,7 @@ from meta_harness.planner import actions
 from meta_harness.run_service import task_activities
 from meta_harness.run_service.shared import MergeResult, TaskStatusRequest
 from meta_harness.run_service.workflows import _refused
-from meta_harness.supervisor import rules
+from meta_harness.supervisor import failures, rules
 from meta_harness.supervisor.rules import Facts, decide
 
 PR = "https://github.com/acme/api/pull/135"
@@ -58,9 +58,9 @@ def test_a_day_with_no_approval_asks_the_goals_owner_to_get_one():
 
 
 def test_a_ready_task_that_waits_for_a_review_is_no_merge_to_press():
-    task = {"id": "t-1", "status": "ready", "pr_url": PR, "reason_kind": actions.WAITS_FOR_REVIEW}
+    task = {"id": "t-1", "status": "ready", "pr_url": PR, "reason_kind": failures.REVIEW_WAIT}
     assert not actions.waits_on_operator(task), "before the Task Manager looks, it is the reviewer's"
-    stale = {**task, "standing": {"owner": "operator", "situation": actions.REVIEW_STALE}}
+    stale = {**task, "standing": {"owner": "operator", "situation": failures.REVIEW_STALE}}
     goal = {"id": "g-1", "status": "active", "label": ""}
     link = {"ref": "VL-1", "task_id": "t-1", "state": "open", "title": "x"}
     [need] = actions.for_goal(goal, [link], [stale])
@@ -98,47 +98,149 @@ async def test_a_ready_status_says_how_the_pull_request_stands_on_github(monkeyp
     await task_activities.set_task_status(request)
     [(status, reason, fields)] = tasks.set
     assert status == "ready"
-    if need is not None and need.required:
+    if need is None:
+        assert fields["reason_kind"] == "merge_review_unread", "GitHub did not say: never said to be ready"
+        assert "ready to merge" not in reason
+    elif need.required:
         assert fields["reason_kind"] == "merge_waits_for_review"
         assert fields["reason_facts"] == {"number": 135, "reviewers": ["sarath-cat"]}
-        assert "ready to merge" not in reason and "sarath-cat" in reason
+        assert reason.startswith("The review passed.") and "ready to merge" not in reason and "sarath-cat" in reason
     else:
-        assert fields["reason_kind"] == "ready_for_merge", "an approved one, or one GitHub did not say of, is as said"
+        assert fields["reason_kind"] == "ready_for_merge", "an approved one is as the run said"
 
 
-async def test_github_says_who_was_asked_for_the_review(monkeypatch):
-    answer = {
+def _github(answers: dict[str, object], asked: list | None = None):
+    async def github(self, repo, permissions, method, path, **kwargs):
+        if asked is not None:
+            asked.append((method, path))
+        return answers[path]
+
+    return github
+
+
+async def test_github_says_the_decision_who_was_asked_and_whether_a_code_owner_was(monkeypatch):
+    graphql = {
         "data": {
             "repository": {
                 "pullRequest": {
                     "reviewDecision": "REVIEW_REQUIRED",
-                    "reviewRequests": {
-                        "nodes": [
-                            {"requestedReviewer": {"login": "sarath-cat"}},
-                            {"requestedReviewer": {"slug": "data", "organization": {"login": "acme"}}},
-                        ]
-                    },
+                    "viewerCanMergeAsAdmin": False,
+                    "reviewRequests": {"nodes": [{"asCodeOwner": True}]},
                 }
             }
         }
     }
-    asked = []
-
-    async def github(self, repo, permissions, method, path, **kwargs):
-        asked.append((method, path, kwargs["json"]["variables"]))
-        return answer
-
-    monkeypatch.setattr(code_hosts.GitHub, "_github", github)
+    reviewers = {"users": [{"login": "sarath-cat"}], "teams": [{"slug": "data"}]}
+    asked: list = []
+    answers = {"/graphql": graphql, "/repos/acme/api/pulls/135/requested_reviewers": reviewers}
+    monkeypatch.setattr(code_hosts.GitHub, "_github", _github(answers, asked))
     need = await code_hosts.GitHub().review_needed("acme/api", 135)
-    assert need.required and need.reviewers == ("sarath-cat", "acme/data")
-    assert asked == [("POST", "/graphql", {"owner": "acme", "name": "api", "number": 135})]
+    assert need.approval and need.code_owner and not need.bypass
+    assert need.reviewers == ("sarath-cat", "acme/data"), "teams by REST, which needs no organization access"
+    assert asked == [("POST", "/graphql"), ("GET", "/repos/acme/api/pulls/135/requested_reviewers")]
 
-    async def errors(self, repo, permissions, method, path, **kwargs):
-        return {"errors": [{"message": "Could not resolve to a PullRequest"}]}
 
-    monkeypatch.setattr(code_hosts.GitHub, "_github", errors)
+async def test_an_answer_with_errors_beside_its_data_still_says_the_decision(monkeypatch):
+    partial = {
+        "data": {"repository": {"pullRequest": {"reviewDecision": "CHANGES_REQUESTED", "reviewRequests": None}}},
+        "errors": [{"message": "Resource not accessible by integration", "path": ["reviewRequests"]}],
+    }
+    answers = {"/graphql": partial, "/repos/acme/api/pulls/135/requested_reviewers": {}}
+    monkeypatch.setattr(code_hosts.GitHub, "_github", _github(answers))
+    need = await code_hosts.GitHub().review_needed("acme/api", 135)
+    assert need.changes and need.required
+
+    nothing = {"/graphql": {"errors": [{"message": "Could not resolve to a PullRequest"}]}}
+    monkeypatch.setattr(code_hosts.GitHub, "_github", _github(nothing))
     with pytest.raises(code_hosts.CodeHostError, match="needs a review"):
         await code_hosts.GitHub().review_needed("acme/api", 135)
+
+
+def test_a_graphql_read_is_safe_to_send_again():
+    import httpx
+
+    from meta_harness import github_app
+
+    assert github_app.graphql_read(httpx.Request("POST", "https://api.github.com/graphql"))
+    assert not github_app.graphql_read(httpx.Request("POST", "https://api.github.com/repos/o/r/pulls"))
+
+
+def test_a_reviewers_request_for_changes_asks_for_them_and_never_waits_for_an_approval():
+    decision = decide(Facts("ready", pull="open", goal="active", mergeable="changes_requested", number=135))
+    assert (decision.owner, decision.situation) == ("operator", "merge_changes_requested")
+    assert decision.moves[0] == "open_pull_request" and "merge" not in decision.moves
+    text = said.kind_text(decision.kind, decision.facts)
+    assert "asked for changes" in text and "to approve it" not in text
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        Facts("ready", pull="open", goal="active", mergeable="review_required", security_refused=True, number=1),
+        Facts("ready", pull="open", goal="active", mergeable="review_required", unreviewed=True, number=1),
+        Facts(
+            "review_unresolved", pull="open", goal="active", mergeable="review_required", clean_review=True, number=1
+        ),
+    ],
+    ids=["a security review refused it", "no model reviewed it", "its review passed but its loop stopped"],
+)
+def test_no_path_offers_merge_or_a_paid_fix_while_github_wants_an_approval(facts):
+    decision = decide(facts)
+    assert (decision.situation, decision.action) == ("merge_waits_for_review", "wait"), decision
+
+
+def test_a_person_who_may_merge_past_the_rule_keeps_merge_and_muxxy_still_waits():
+    by_person = decide(_waiting(False, review_bypass=True))
+    assert (by_person.owner, by_person.situation) == ("operator", "ready") and "merge" in by_person.moves
+    itself = decide(_waiting(True, review_bypass=True))
+    assert (itself.situation, itself.action) == ("merge_waits_for_review", "wait"), "Muxxy never merges past it"
+
+
+def test_a_code_owner_or_several_reviewers_are_named_as_github_asked_them():
+    owner = decide(_waiting(False, code_owner=True))
+    assert "a code owner to approve it" in said.kind_text(owner.kind, owner.facts)
+    two = decide(_waiting(False, reviewers=("ann", "bob")))
+    assert "ann or bob to approve it" in said.kind_text(two.kind, two.facts)
+
+
+async def test_a_ready_status_that_github_is_slow_to_say_of_is_unread_and_keeps_the_runs_opening(monkeypatch):
+    import asyncio
+
+    tasks = _Tasks()
+    monkeypatch.setattr(task_activities, "_tasks", lambda: tasks)
+    monkeypatch.setattr(task_activities, "REVIEW_READ_SECONDS", 0.01)
+
+    async def slow(repo, number):
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(code_hosts, "of", lambda *a, **k: SimpleNamespace(review_needed=slow))
+    reason = "Its checks passed and a review passed. Pull request #135 is ready to merge. Press Merge."
+    request = TaskStatusRequest("t-1", "ready", reason, PR, "ready_for_merge", {"found": "passed"})
+    await task_activities.set_task_status(request)
+    [(status, said_now, fields)] = tasks.set
+    assert status == "ready" and fields["reason_kind"] == "merge_review_unread"
+    assert fields["reason_facts"] == {"found": "passed", "number": 135}
+    assert said_now.startswith("Its checks passed and a review passed.") and "ready to merge" not in said_now
+
+
+def test_the_tracker_and_the_goals_update_never_say_ready_to_merge_while_a_reviewer_has_it():
+    from meta_harness.planner import tracker_progress, updates
+
+    task = {
+        "id": "t-1",
+        "status": "ready",
+        "pr_url": PR,
+        "reason_kind": "merge_waits_for_review",
+        "reason_facts": {"number": 135, "reviewers": ["sarath-cat"]},
+        "status_reason": "The review passed.",
+    }
+    told = tracker_progress.told_for(task)
+    assert told.key == f"in_review:merge_waits_for_review:{PR}" and "ready to merge" not in told.comment
+    assert "sarath-cat" in told.comment
+    approved = {**task, "standing": {"owner": "operator", "situation": "ready"}}
+    assert "ready to merge" in tracker_progress.told_for(approved, told.key).comment, "told again once it is approved"
+    link = {"ref": "VL-1", "state": "open", "task_id": "t-1"}
+    assert "approving review" in updates.stage(link, task, False)
 
 
 def test_the_wait_has_an_end_and_its_words_are_said_once():
@@ -155,3 +257,17 @@ def test_the_task_shows_that_it_waits_for_a_review_until_it_is_approved():
     assert shown.of_task(waiting) == "waits_for_review"
     approved = {**task, "standing": {"owner": "operator", "situation": "ready"}}
     assert shown.of_task(approved) == "ready", "the Task Manager's word that it was approved comes first"
+
+
+def test_a_task_of_no_goal_or_on_muxxys_own_repo_with_no_app_asks_a_sysadmin(monkeypatch):
+    from meta_harness.planner import muxxy_devs
+
+    monkeypatch.setattr(muxxy_devs, "own_repo", lambda: "davecthomas/meta-harness")
+    reason = (
+        "CodeHostError: no GitHub App for stagwell-machine: add stagwell-machine=<app id>:<key file> to MH_GITHUB_APPS"
+    )
+    goal_task = {"status": "failed", "status_reason": reason, "goal_id": "g-1", "repo": "stagwell-machine/x"}
+    assert failures.of(goal_task).permission == "github_connection", "a goal works through its owner's connection"
+    assert failures.of({**goal_task, "goal_id": None}).permission == "github_app", "no person to act as"
+    own = {**goal_task, "repo": "davecthomas/meta-harness"}
+    assert failures.of(own).permission == "github_app", "a Muxxy dev's work on Muxxy's repo is the App's"

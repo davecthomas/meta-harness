@@ -107,6 +107,10 @@ class Wire:
         self.states = ["clean"]
         # Why GitHub refuses a person, by their identity: the status it answers, and whether a later try may work.
         self.refuses: dict[str, tuple[int | None, bool]] = {}
+        # What GitHub says of the pull request's reviews (its reviewDecision), and whether the access asking may merge
+        # past the rule.
+        self.review: str | None = None
+        self.bypass = False
 
     @property
     def writes(self) -> list[tuple[str, str]]:
@@ -127,8 +131,15 @@ class Wire:
         self.calls.append((who, method, path))
         host = self.host
         if path == GRAPHQL:
-            # A read of the pull request's review decision (GitHub.review_needed): no rule wants a review here.
-            return {"data": {"repository": {"pullRequest": {"reviewDecision": None, "reviewRequests": {"nodes": []}}}}}
+            # A read of the pull request's review decision (GitHub.review_needed): none wanted unless a test says.
+            pull = {
+                "reviewDecision": self.review,
+                "viewerCanMergeAsAdmin": self.bypass,
+                "reviewRequests": {"nodes": []},
+            }
+            return {"data": {"repository": {"pullRequest": pull}}}
+        if path.endswith("/requested_reviewers"):
+            return {"users": [{"login": "sam-gh"}] if self.review else [], "teams": []}
         if method == "GET" and "/compare/" in path:
             return {"behind_by": self.behind, "files": []}
         if method == "GET":

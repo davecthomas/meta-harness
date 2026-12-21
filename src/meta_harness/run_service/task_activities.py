@@ -170,29 +170,52 @@ def _only_path(task: dict) -> str:
 
 
 # The kinds a run records when it says its pull request is ready for a person to merge (run_service/workflows.py
-# _merge), and the kind for one GitHub will not merge until it has an approving review (said.py KINDS).
+# _merge). How long the status waits for GitHub to say whether that pull request still needs a reviewer: the move to
+# ready runs in an activity with a short limit, and a GitHub that is slow to answer must not fail it.
 READY_TO_MERGE = ("ready_for_merge", "ready_no_goal")
-WAITS_FOR_REVIEW = "merge_waits_for_review"
+REVIEW_READ_SECONDS = 5.0
+
+
+def _opening(reason: str) -> str:
+    """The sentences of a run's ready reason before the one that says the pull request is ready to merge."""
+    kept = []
+    for sentence in said.sentences(reason or ""):
+        if "ready to merge" in sentence.lower():
+            break
+        kept.append(sentence)
+    return " ".join(kept)
 
 
 async def _as_github_stands(request: TaskStatusRequest) -> TaskStatusRequest:
-    """A ready task's status as its pull request stands on GitHub: one that still needs an approving review its repo
-    requires waits for that review, and is never said to be ready to merge. A code host that does not answer leaves it
-    as the run said it: the Task Manager reads the pull request again on its next pass and says the same
-    (supervisor/rules.py _waits_for_review)."""
+    """A ready task's status as its pull request stands on GitHub: one that a reviewer must still approve, or that a
+    reviewer asked changes of, is said so and never said to be ready to merge, unless the person who merges it may
+    merge past the rule. A GitHub that does not answer within REVIEW_READ_SECONDS leaves it unread: the status says
+    Muxxy asks again, and the Task Manager's next read of the pull request says which (supervisor/rules.py
+    _review_holds). Only the run's sentence about the merge is replaced: what comes before it, and its facts, stay."""
     if request.status != "ready" or request.reason_kind not in READY_TO_MERGE or not request.pr_url:
         return request
     try:
+        # A local repo's pull request is a file, with no reviewer to wait for.
         repo, number = code_hosts.pr_number(request.pr_url)
-        need = await code_hosts.of().review_needed(repo, number)
-    except code_hosts.CodeHostError as err:
+    except code_hosts.CodeHostError:
+        return request
+    try:
+        need = await asyncio.wait_for(code_hosts.of().review_needed(repo, number), REVIEW_READ_SECONDS)
+    except (code_hosts.CodeHostError, TimeoutError) as err:
         activity.logger.info("set_task_status: could not read whether %s needs a review: %s", request.pr_url, err)
-        return request
-    if not need.required:
-        return request
-    facts = {"number": number, **({"reviewers": list(need.reviewers)} if need.reviewers else {})}
-    reason = f"The review passed. {said.kind_text(WAITS_FOR_REVIEW, facts)}"
-    return dataclasses.replace(request, reason=reason, reason_kind=WAITS_FOR_REVIEW, reason_facts=facts)
+        kind, facts = failures.REVIEW_UNREAD, {**request.reason_facts, "number": number}
+    else:
+        if not need.required or need.bypass:
+            return request
+        kind = failures.CHANGES_ASKED if need.changes else failures.REVIEW_WAIT
+        facts = {
+            **request.reason_facts,
+            "number": number,
+            **({"reviewers": list(need.reviewers)} if need.reviewers else {}),
+            **({"code_owner": True} if need.code_owner else {}),
+        }
+    reason = " ".join(part for part in (_opening(request.reason), said.kind_text(kind, facts)) if part)
+    return dataclasses.replace(request, reason=reason, reason_kind=kind, reason_facts=facts)
 
 
 @activity.defn

@@ -299,23 +299,40 @@ class PullRequest:
 
 
 # What GitHub says of a pull request's approving reviews (its reviewDecision): APPROVED, REVIEW_REQUIRED (the repo's
-# rules want an approving review it does not have yet), CHANGES_REQUESTED (a reviewer asked for changes, so one is
-# still wanted), or "" when no rule wants a review.
+# rules want an approving review it does not have yet), CHANGES_REQUESTED (a reviewer asked for changes), or "" when no
+# rule wants a review.
 REVIEW_DECISIONS = ("APPROVED", "REVIEW_REQUIRED", "CHANGES_REQUESTED", "")
 
 
 @dataclass(frozen=True)
 class ReviewNeed:
-    """Whether a pull request still needs an approving review its repo requires before it merges, and who has been
-    asked for one, as GitHub names them (a login, or org/team). Nothing asked of anyone when no rule wants one."""
+    """What a pull request still needs from a reviewer before its repo's rules let it merge, as GitHub says it.
+
+    decision: one of REVIEW_DECISIONS. reviewers: who GitHub asked for a review, by login or org/team. code_owner:
+    GitHub asked a code owner, so a code owner's approval is the one that counts. bypass: the access Muxxy reads with
+    may merge past the rule (an admin, or a ruleset's bypass actor): a person pressing Merge may, and Muxxy's own merge
+    still waits for the review."""
 
     decision: str = ""
     reviewers: tuple[str, ...] = ()
+    code_owner: bool = False
+    bypass: bool = False
+
+    @property
+    def approval(self) -> bool:
+        """The rules want an approving review this pull request lacks."""
+        return self.decision == "REVIEW_REQUIRED"
+
+    @property
+    def changes(self) -> bool:
+        """A reviewer asked for changes, so a fix comes before any approval."""
+        return self.decision == "CHANGES_REQUESTED"
 
     @property
     def required(self) -> bool:
-        """The repo's rules want an approving review this pull request does not have."""
-        return self.decision in ("REVIEW_REQUIRED", "CHANGES_REQUESTED")
+        """The rules keep it from merging until a reviewer approves it, whoever may merge past them: Muxxy never does
+        on its own, and a person with `bypass` decides for themselves."""
+        return self.approval or self.changes
 
 
 @dataclass(frozen=True)

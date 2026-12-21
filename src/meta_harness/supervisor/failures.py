@@ -139,9 +139,9 @@ _RESTART = re.compile(r"WorkerShutdown|worker shutdown", re.IGNORECASE)
 # run_service/activities.py NoModelKey, planner/user_keys_api.py).
 PERMISSIONS = ("github_connection", "model_key", "github_app", "github_app_permission", "sandbox")
 _PERMISSION: tuple[tuple[str, re.Pattern[str]], ...] = (
-    # A person's connection, missing or broken. "no GitHub App for <owner>" is one: the deployment has no App for that
-    # owner at all, so no sysadmin installs one, and the work reaches those repos only through a person's connection
-    # (a goal that names no one falls back to the App, acting.py).
+    # A person's connection, missing or broken. "no GitHub App for <owner>" is one for a goal's work: the deployment
+    # has no App for that owner, and a goal reaches those repos through its owner's connection (a goal that names no
+    # one falls back to the App, acting.py). Work that can only act as the App is a sysadmin's to fix (of, _APP_ONLY).
     (
         "github_connection",
         re.compile(
@@ -476,6 +476,17 @@ RECORDS_CAUSE = (
     "merge_fix_unresolved",
 )
 
+# The kinds of a reviewed pull request that GitHub merges only once a reviewer approves it, one name each (said.py
+# words them): the Task Manager's wait for an approving review its repo's rules want, that wait gone a day with none
+# (rules.GOES_STALE), a reviewer's request for changes, and a ready status written before GitHub said which
+# (run_service/task_activities.py). None offers Merge (planner/actions.py, shown.py, planner/tracker_progress.py).
+REVIEW_WAIT = "merge_waits_for_review"
+REVIEW_STALE = "review_wait_stale"
+CHANGES_ASKED = "merge_changes_requested"
+REVIEW_UNREAD = "merge_review_unread"
+REVIEW_KINDS = (REVIEW_WAIT, REVIEW_STALE, CHANGES_ASKED, REVIEW_UNREAD)
+
+
 # The endings a run records that are no stop (run_service/workflows.py): nothing stopped the work, so no cause is read
 # for them.
 NOT_STOPS = (
@@ -494,8 +505,10 @@ NOT_STOPS = (
     "held_for_approval",
     "sent_back",
     "merge_refused_by_github",
-    # The pull request waits for an approving review its repo requires (supervisor/rules.py _waits_for_review).
-    "merge_waits_for_review",
+    # The pull request waits for a reviewer on GitHub (REVIEW_KINDS), by the merge's answer. REVIEW_UNREAD is the move
+    # to ready's own (run_service/task_activities.py), which no run ends with.
+    REVIEW_WAIT,
+    CHANGES_ASKED,
     # Closed: the work merged or was done already, the run had nothing more to do, or the issue waits for a person.
     "smoke_finished",
     "planned",
@@ -656,6 +669,8 @@ class Read:
     lift: str = RUN
     # The stop counted a run's whole spend limit, so the Task Manager sends it back on no model (Cause.guessed).
     guessed: bool = False
+    # The deployment names no GitHub App for the repo's owner (github_app.py AppNotSet): whose to fix it is (of).
+    no_app: bool = False
 
 
 def cause_of(reason_kind: str | None, facts: dict[str, Any] | None) -> str:
@@ -746,12 +761,33 @@ def waits_for_base(task: dict[str, Any]) -> bool:
     return kind in BASE_KINDS if kind else from_words(task.get("status_reason")).waits_for_base
 
 
+# The words of a deployment that names no GitHub App for a repo's owner (github_app.py AppNotSet).
+_NO_APP = re.compile(r"no GitHub App for", re.IGNORECASE)
+
+
 def of(task: dict[str, Any]) -> Read:
     """What a task's failure comes to, from its recorded reason, kind and facts, and what the model that reads failures
-    read it as when it has (MODEL_READ). Every reader of a task's failure reads it here."""
-    return read(
+    read it as when it has (MODEL_READ). Every reader of a task's failure reads it here.
+
+    A deployment with no GitHub App for the repo's owner asks the goal's owner to connect GitHub, since a goal works
+    through its owner's connection. Work that can only act as the App asks a sysadmin, who sets the App up, as System
+    health asks for the same setting (AppNotSet, environment:MH_GITHUB_APPS): a task of no goal, which has no person to
+    act as, and one on Muxxy's own repo, where a Muxxy dev's work is the App's (acting.for_repo)."""
+    found = read(
         task.get("status_reason"), task.get("reason_kind"), task.get("reason_facts"), str(task.get(MODEL_READ) or "")
     )
+    if found.permission == "github_connection" and found.no_app and _app_only(task):
+        return dataclasses.replace(found, permission="github_app", lift=PERMISSION_LIFTS["github_app"])
+    return found
+
+
+def _app_only(task: dict[str, Any]) -> bool:
+    """Whether the task's work can reach GitHub only as the App: it has no goal, or it is on Muxxy's own repo."""
+    if not task.get("goal_id"):
+        return True
+    from meta_harness.planner import muxxy_devs  # not at module level: this module runs in the workflow sandbox
+
+    return muxxy_devs.on_muxxy([str(task.get("repo") or "")])
 
 
 # The `resume` of a task sent back after a failure that was not its work's (goes_on): its next workflow goes on from
@@ -838,6 +874,7 @@ def from_words(reason: str | None) -> Read:
         found=named[1].groups() if named else (),
         missing=missing[1].strip() if missing else "",
         no_checks=bool(_NO_CHECKS.search(text)),
+        no_app=bool(_NO_APP.search(text)),
         unreviewed=said["unreviewed"],
         held=HELD_OPERATOR if said["held_for_operator"] else "",
         already_done=said["already_done"],

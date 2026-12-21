@@ -226,7 +226,8 @@ async def main() -> None:
         task_queue=TASK_QUEUE,
         workflows=[RunTask],
         workflow_runner=workflow_runner(),
-        interceptors=[ActingInterceptor(), ErrorsInterceptor()],
+        # The first is outermost: the errors interceptor reports a failure of the acting lookup like any activity's.
+        interceptors=[ErrorsInterceptor(), ActingInterceptor()],
         activities=list(ACTIVITIES),
         # A cancel reaches an activity only in the reply to a heartbeat. The SDK holds
         # heartbeats back to 0.8 x the heartbeat timeout by default (8 s here); this

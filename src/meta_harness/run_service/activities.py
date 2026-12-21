@@ -3747,6 +3747,15 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                     # The gate read another commit than the one asked for, so nothing merges until both agree.
                     pushed = f"{gate.change.head[:12]} was pushed after {request.head_sha[:12]}"
                     state, sha, head, detail = "head_changed", "", gate.change.head, pushed
+                elif not request.by_operator and (need := await _review_need(repo, number)).required:
+                    # Muxxy never merges past a reviewer's approval its repo's rules want, even with access that may: a
+                    # person who may presses Merge themselves (supervisor/rules.py _review_holds).
+                    state, sha, head, detail = (
+                        "blocked",
+                        "",
+                        request.head_sha,
+                        "a reviewer has not approved it on GitHub",
+                    )
                 else:
                     made = await merge_as.merge(request, gate, repo, number, merged_by)
                     state, sha, head, detail = made.answer
@@ -3760,7 +3769,9 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                             _base_brought_in(request, head, same, moved)
                 if state == "blocked":
                     checks = await _refused_checks(repo, request.head_sha, request.base)
-                    need = await _review_need(repo, number)
+                    if not need.required:
+                        # GitHub refused it: whether for a reviewer is read again, now that it said no.
+                        need = await _review_need(repo, number)
     except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
     if state == "merged" and gate is not None:
@@ -3792,15 +3803,16 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
         checks=checks.state if checks else "",
         missing=list(checks.missing) if checks else [],
         stopped=list(checks.stopped) if checks and checks.state == "stopped" else [],
-        review="required" if need.required else "",
+        review=("changes" if need.changes else "required") if state == "blocked" and need.required else "",
         reviewers=list(need.reviewers),
+        code_owner=need.code_owner,
     )
 
 
 async def _review_need(repo: str, number: int) -> code_hosts.ReviewNeed:
-    """Whether a merge GitHub refused waits for an approving review its repo requires, and who was asked for one: that
-    refusal is said as that wait (said.py merge_waits_for_review), not as a rule not met. No need read when GitHub does
-    not say: the refusal is then said as it was."""
+    """What GitHub says the pull request still needs from a reviewer: before Muxxy's own merge, which waits for it,
+    and after a refusal, which is then said as that wait (failures.REVIEW_KINDS), not as a rule not met. Nothing needed
+    when GitHub does not say: the merge goes on, and a refusal is said as it was."""
     try:
         return await code_hosts.of().review_needed(repo, number)
     except code_hosts.CodeHostError as err:
