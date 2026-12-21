@@ -179,6 +179,32 @@
    "formal.medium": "Another task is changing the same files. This one starts when that task finishes."
   }
  },
+ "repo_area_pulls": {
+  "kind": "waits_repo_area_pulls",
+  "raw": "",
+  "raw_by": "muxxy",
+  "refs": [
+   {
+    "address": "https://github.com/o/r/pull/7",
+    "label": "#7",
+    "type": "pull_request"
+   }
+  ],
+  "short": "waiting for a pull request on the same files",
+  "text": "Pull request #7 is open on the same files. This one starts once it merges or closes.",
+  "until": null,
+  "wordings": {
+   "balanced.high": "Pull request #7 is open on the same files. This one starts once it merges or closes.",
+   "balanced.low": "Pull request #7 is open on the same files. This one starts once it merges or closes.",
+   "balanced.medium": "Pull request #7 is open on the same files. This one starts once it merges or closes.",
+   "casual.high": "Pull request #7 is open on the same files. This one starts once it merges or closes.",
+   "casual.low": "Pull request #7 is open on the same files. This one starts once it merges or closes.",
+   "casual.medium": "Pull request #7 is open on the same files. This one starts once it merges or closes.",
+   "formal.high": "Pull request #7 is open on the same files. This one starts once it merges or closes.",
+   "formal.low": "Pull request #7 is open on the same files. This one starts once it merges or closes.",
+   "formal.medium": "Pull request #7 is open on the same files. This one starts once it merges or closes."
+  }
+ },
  "start_failed": {
   "kind": "waits_start_failed",
   "raw": "",
