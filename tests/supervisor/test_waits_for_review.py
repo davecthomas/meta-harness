@@ -204,7 +204,9 @@ def test_a_person_who_may_merge_past_the_rule_keeps_merge_and_muxxy_never_merges
     by_person = decide(_waiting(False, review_bypass=True))
     assert (by_person.owner, by_person.situation) == ("operator", "ready") and "merge" in by_person.moves
     itself = decide(_waiting(True, review_bypass=True))
-    assert itself.action == "" and itself.owner == "operator", "Muxxy never merges past it: a person may"
+    assert (itself.owner, itself.situation, itself.action) == ("operator", "merge_review_bypass", ""), (
+        "Muxxy never merges past it: a person may"
+    )
 
 
 def test_a_code_owner_or_several_reviewers_are_named_as_github_asked_them():
@@ -313,10 +315,17 @@ async def test_who_was_asked_is_only_named_and_a_failed_read_of_it_keeps_the_dec
 
 def test_an_owner_who_may_merge_past_the_rule_is_offered_merge_when_the_goal_merges_by_itself():
     waits = decide(_waiting(True, review_bypass=True))
-    assert (waits.owner, waits.situation) == ("operator", "merge_waits_for_review") and waits.moves[0] == "merge"
-    assert decide(_waiting(True, review_bypass=True, stale=True)).situation == "merge_waits_for_review", (
+    assert (waits.owner, waits.situation) == ("operator", "merge_review_bypass") and waits.moves[0] == "merge"
+    text = said.kind_text(waits.kind, waits.facts)
+    assert "may merge past that rule" in text and "Muxxy won't merge past it" in text, "its own sentence"
+    assert decide(_waiting(True, review_bypass=True, stale=True)).situation == "merge_review_bypass", (
         "asked at once, so it never goes stale"
     )
+    task = {"id": "t-1", "status": "ready", "pr_url": PR, "reason_kind": "merge_waits_for_review"}
+    asked = {**task, "standing": {"owner": "operator", "situation": "merge_review_bypass"}}
+    goal = {"id": "g-1", "status": "active", "label": ""}
+    [need] = actions.for_goal(goal, [{"ref": "VL-1", "task_id": "t-1", "state": "open", "title": "x"}], [asked])
+    assert need["action"] == "merge", "the needs list offers its Merge"
     assert decide(_waiting(True)).owner == "supervisor", "with no bypass, Muxxy waits and offers nothing"
 
 
@@ -336,3 +345,18 @@ def test_the_acting_lookup_runs_inside_the_errors_interceptor():
 
     source = Path(worker.__file__).read_text(encoding="utf-8")
     assert "interceptors=[ErrorsInterceptor(), ActingInterceptor()]" in source
+
+
+@pytest.mark.parametrize("bypass", [False, True])
+async def test_a_merge_state_github_has_not_worked_out_is_unread_and_never_ready(monkeypatch, bypass):
+    tasks = _Tasks()
+    monkeypatch.setattr(task_activities, "_tasks", lambda: tasks)
+
+    async def unread(repo, number):
+        return ReviewNeed("REVIEW_REQUIRED", unknown=True, bypass=bypass)
+
+    monkeypatch.setattr(code_hosts, "of", lambda *a, **k: SimpleNamespace(review_needed=unread))
+    await task_activities.set_task_status(TaskStatusRequest("t-1", "ready", "Ready to merge.", PR, "ready_for_merge"))
+    [(status, reason, fields)] = tasks.set
+    assert fields["reason_kind"] == "merge_review_unread" and "ready to merge" not in reason.lower()
+    assert not ReviewNeed("REVIEW_REQUIRED", unknown=True).required, "GitHub settles it at the merge"

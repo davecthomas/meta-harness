@@ -523,6 +523,11 @@ KINDS: dict[str, Kind] = {
         "GitHub has not said yet whether {pr} needs an approving review before it merges.",
         "Muxxy asks again, and goes on by itself once GitHub answers.",
     ),
+    # The same wait in a goal that merges by itself, when its owner may merge past the rule (supervisor/rules.py).
+    failures.REVIEW_BYPASS: Kind(
+        "GitHub needs an approving review of {pr}, and the goal's owner may merge past that rule.",
+        "Muxxy won't merge past it, so press Merge to do it yourself, or wait for {approver} to approve it.",
+    ),
     # That wait gone a day with no approval (supervisor/rules.py GOES_STALE): the goal's owner is asked.
     failures.REVIEW_STALE: Kind(
         "Nobody has approved {pr} in a day, and GitHub needs that approval before it merges.",

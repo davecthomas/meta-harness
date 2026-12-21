@@ -295,3 +295,19 @@ def test_a_request_for_changes_on_a_repo_with_no_review_rule_does_not_hold_muxxy
     world.approve(task)
     wire.review, wire.merge_state = "CHANGES_REQUESTED", "CLEAN"
     assert world.merge(task).state == "merged"
+
+
+@pytest.mark.parametrize("bypass", [False, True])
+def test_an_unworked_out_merge_state_is_githubs_to_settle_unless_muxxys_access_could_merge_past_it(
+    world,  # noqa: F811
+    wire,  # noqa: F811
+    bypass,
+):
+    task = world.task()
+    world.approve(task)
+    wire.review, wire.merge_state, wire.bypass = "REVIEW_REQUIRED", "UNKNOWN", bypass
+    answer = world.merge(task)
+    if bypass:
+        assert answer.state == "blocked" and world.host.merges == [], "never past the rule on Muxxy's own"
+    else:
+        assert answer.state == "merged", "GitHub decides at the merge"

@@ -1743,7 +1743,10 @@ def _waits_for_review(facts: Facts) -> Decision:
     Merge offered, since Muxxy itself never merges past it."""
     why = f"GitHub needs an approving review of {_pr(facts)} before it merges"
     if facts.review_bypass:
-        return Decision("operator", failures.REVIEW_WAIT, why, kind=failures.REVIEW_WAIT, facts=_review_facts(facts))
+        why = f"{why}, and its goal's owner may merge past that rule, which Muxxy never does"
+        return Decision(
+            "operator", failures.REVIEW_BYPASS, why, kind=failures.REVIEW_BYPASS, facts=_review_facts(facts)
+        )
     return Decision(
         "supervisor", failures.REVIEW_WAIT, why, action="wait", kind=failures.REVIEW_WAIT, facts=_review_facts(facts)
     )
@@ -2093,7 +2096,8 @@ RULES: dict[str, Rule] = {
     "merge_blocked_sysadmin": Rule(("merge_blocked_sysadmin",), _OP),
     "merge_wait_stale": Rule(("merge_wait_stale",), _OP),
     "merge_waiting": Rule(("merge_waiting",), _SUP),
-    failures.REVIEW_WAIT: Rule((failures.REVIEW_WAIT,), (*_SUP, *_OP)),
+    failures.REVIEW_WAIT: Rule((failures.REVIEW_WAIT,), _SUP),
+    failures.REVIEW_BYPASS: Rule((failures.REVIEW_BYPASS,), _OP),
     failures.REVIEW_UNREAD: Rule((failures.REVIEW_UNREAD,), _SUP),
     failures.REVIEW_STALE: Rule((failures.REVIEW_STALE,), _OP),
     failures.CHANGES_ASKED: Rule((failures.CHANGES_ASKED,), _OP),

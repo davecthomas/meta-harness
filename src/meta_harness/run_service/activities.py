@@ -3747,7 +3747,10 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                     # The gate read another commit than the one asked for, so nothing merges until both agree.
                     pushed = f"{gate.change.head[:12]} was pushed after {request.head_sha[:12]}"
                     state, sha, head, detail = "head_changed", "", gate.change.head, pushed
-                elif not request.by_operator and (need := await _review_need(repo, number)).required:
+                elif not request.by_operator and (
+                    (need := await _review_need(repo, number)).required or (need.unread and need.bypass)
+                ):
+                    # An unread state is GitHub's to settle at the merge, unless this access may merge past the rule.
                     # Muxxy never merges past a reviewer's approval its repo's rules want, even with access that may: a
                     # person who may presses Merge themselves (supervisor/rules.py _review_holds).
                     state, sha, head, detail = (

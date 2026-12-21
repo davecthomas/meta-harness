@@ -100,6 +100,7 @@ FLIPS: dict[str, tuple] = {
             "actions_down",
             "missing_long",
             "checks_restarted",
+            "review_bypass",
         )
     },
 }
@@ -221,6 +222,7 @@ def test_every_kind_recorded_has_its_sentence_and_every_sentence_is_recorded():
         failures.REVIEW_WAIT,
         failures.CHANGES_ASKED,
         failures.REVIEW_UNREAD,
+        failures.REVIEW_BYPASS,
     }
     run = _kinds_in(WORKFLOWS, "_task_status") | set(workflows.ERROR_KINDS.values()) | {workflows.UNKNOWN_ERROR}
     # The kind a held merge records, by who it waits on.

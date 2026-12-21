@@ -1573,8 +1573,20 @@ def _set_labels(ref: str, labels: list[str]) -> None:
 
 def _merged_by_hand(task: dict, events: Events) -> bool:
     """Whether a failed task's merged pull request is someone else's merge: not one Muxxy made itself before the task
-    failed on the merge commit's checks, by the kind it failed with or by the run's own record of the merge."""
-    return not failures.after_own_merge(task.get("reason_kind")) and not pulls.merged_by_muxxy(events, task)
+    failed on the merge commit's checks, by the kind it failed with or by the run's own record of the merge. An event
+    service that does not answer leaves the task for the next sweep, and the rest of the watch goes on."""
+    if failures.after_own_merge(task.get("reason_kind")):
+        return False
+    try:
+        return not pulls.merged_by_muxxy(events, task)
+    except errors.OutsideError as err:
+        log.warning(
+            "%s: could not read whether Muxxy merged its pull request; the next sweep asks again: %s",
+            task["id"],
+            err,
+            extra={"problem": "outside"},
+        )
+        return False
 
 
 async def _close_merged(task: dict, tasks: TaskClient, result: SweepResult) -> None:

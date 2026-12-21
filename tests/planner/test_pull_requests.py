@@ -282,6 +282,25 @@ async def test_a_failed_task_retried_before_the_sweep_closes_it_is_left_to_its_n
     assert tasks.tasks["t-q"]["status"] == "queued" and result.merged == [] and tasks.moves == []
 
 
+async def test_an_event_service_that_does_not_answer_leaves_the_task_for_the_next_sweep(ends):
+    from meta_harness import errors
+
+    class Down(errors.OutsideError):
+        pass
+
+    class Silent(Events):
+        def read(self, *args, **filters):
+            raise Down("the event service did not answer")
+
+    tasks = Tasks(_task("t-s", 44, "failed"), _task("t-c", 45, "canceled"))
+    host = Host({44: _pull(44, "merged", merge="m44"), 45: _pull(45, "merged", merge="m45")})
+
+    result = await _watch_canceled(tasks, host, Silent())
+
+    assert tasks.tasks["t-s"]["status"] == "failed" and tasks.moves == [], "left for the next sweep"
+    assert "t-c" in result.ended, "the rest of the goal's watch went on"
+
+
 async def test_a_reopened_tasks_second_pull_request_has_its_end_recorded_beside_the_first(ends):
     """A task reopened after its pull request merged opens a second one. When that one merges, its end is recorded
     too: an end kept by task stood for it, and the second one's was dropped."""

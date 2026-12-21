@@ -485,6 +485,9 @@ REVIEW_STALE = "review_wait_stale"
 CHANGES_ASKED = "merge_changes_requested"
 REVIEW_UNREAD = "merge_review_unread"
 REVIEW_KINDS = (REVIEW_WAIT, REVIEW_STALE, CHANGES_ASKED, REVIEW_UNREAD)
+# A goal that merges by itself whose owner may merge past that review rule: they are asked, with Merge, which Muxxy
+# never presses itself. Not a hold: its Merge is offered wherever the task's step is.
+REVIEW_BYPASS = "merge_review_bypass"
 
 
 def after_own_merge(kind: str | None) -> bool:

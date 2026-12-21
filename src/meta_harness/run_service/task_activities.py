@@ -199,10 +199,13 @@ async def _as_github_stands(request: TaskStatusRequest) -> TaskStatusRequest:
         repo, number = code_hosts.pr_number(request.pr_url)
     except code_hosts.CodeHostError:
         return request
+    need = None
     try:
         need = await asyncio.wait_for(code_hosts.of().review_needed(repo, number), REVIEW_READ_SECONDS)
     except (code_hosts.CodeHostError, TimeoutError) as err:
         activity.logger.info("set_task_status: could not read whether %s needs a review: %s", request.pr_url, err)
+    if need is None or need.unread:
+        # GitHub did not answer, or has not worked out yet whether its rules block the merge for the review it wants.
         kind, facts = failures.REVIEW_UNREAD, {**request.reason_facts, "number": number}
     else:
         # A person who may merge past the rule keeps Merge for a missing approval, never over a request for changes

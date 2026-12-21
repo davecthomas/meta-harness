@@ -2272,6 +2272,7 @@ class GitHub:
             code_owner=code_owner,
             bypass=bool(pull.get("viewerCanMergeAsAdmin")),
             blocked=pull.get("mergeStateStatus") == "BLOCKED",
+            unknown=pull.get("mergeStateStatus") == "UNKNOWN",
         )
 
     async def post_review(

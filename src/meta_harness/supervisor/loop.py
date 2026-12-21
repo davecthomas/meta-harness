@@ -309,7 +309,7 @@ class Supervisor:
                     # The version that carries what a person reads at the goal's autonomy (said.py `served`).
                     schema_version=5,
                 )
-            await self._settle_unread(task, decision)
+            await self._settle_unread(task, decision, facts)
             if decision.action == "end_hold" and await asyncio.to_thread(
                 ledger.applied_within, task["id"], "raise_limit", RAISE_SETTLES_MINUTES
             ):
@@ -716,7 +716,7 @@ class Supervisor:
             need, read = await self._review_need(task, pull, head)
             if need is not None and need.required:
                 how = "changes_requested" if need.changes else "review_required"
-            elif not read and need is None:
+            elif (not read and need is None) or (need is not None and need.unread):
                 # Nothing said of its reviews at this head yet: the merge waits, and is never offered.
                 how = "review_unread"
         stopped = [run for run in checks.unpassed if run.name in checks.stopped]
@@ -819,14 +819,15 @@ class Supervisor:
             return named
         return {**named, "workflows_behind": commits}
 
-    async def _settle_unread(self, task: dict, decision: Decision) -> None:
+    async def _settle_unread(self, task: dict, decision: Decision, facts: Facts) -> None:
         """A ready task whose status was written before GitHub said whether its pull request needs a reviewer
         (failures.REVIEW_UNREAD), once this pass read it: its status says what was read, so its timeline and its row
         stop saying that GitHub has not answered. A reviewer's wait keeps its kind, and anything else is said as the
         run would have said it, ready to merge."""
         if task.get("status") != "ready" or task.get("reason_kind") != failures.REVIEW_UNREAD:
             return
-        if decision.kind == failures.REVIEW_UNREAD:
+        if decision.kind == failures.REVIEW_UNREAD or facts.mergeable == "unknown":
+            # GitHub has not answered this pass either, of its reviews or of the pull request itself.
             return
         kind = (
             decision.kind

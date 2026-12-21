@@ -318,8 +318,10 @@ class ReviewNeed:
     code_owner: bool = False
     bypass: bool = False
     # GitHub says its rules block the merge now (mergeStateStatus BLOCKED). A request for changes on a repo with no
-    # review rule leaves it unblocked: then no reviewer holds it.
+    # review rule leaves it unblocked: then no reviewer holds it. unknown: GitHub has not worked the state out yet
+    # (UNKNOWN), so whether a reviewer holds it is not read yet (`unread`).
     blocked: bool = False
+    unknown: bool = False
 
     @property
     def approval(self) -> bool:
@@ -330,6 +332,11 @@ class ReviewNeed:
     def changes(self) -> bool:
         """The rules hold the merge for a reviewer's request for changes, so a fix comes before any approval."""
         return self.decision == "CHANGES_REQUESTED" and self.blocked
+
+    @property
+    def unread(self) -> bool:
+        """The decision wants a review and GitHub has not said yet whether its rules block the merge for it."""
+        return self.decision in ("REVIEW_REQUIRED", "CHANGES_REQUESTED") and self.unknown and not self.blocked
 
     @property
     def required(self) -> bool:

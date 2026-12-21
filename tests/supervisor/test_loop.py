@@ -499,6 +499,35 @@ async def test_a_failed_review_read_with_nothing_said_before_waits_and_offers_no
     assert (found["owner"], found["situation"]) == ("supervisor", "merge_review_unread") and not tasks.driven
 
 
+async def test_a_placeholder_status_is_rewritten_only_once_github_answered(world):
+    """A ready status written before GitHub said whether a reviewer holds the pull request (merge_review_unread) says
+    what GitHub said once the Task Manager reads it, and stays as it is while GitHub still does not answer."""
+    supervisor, tasks, _, _, host = world
+    unread = "GitHub has not said yet whether pull request #37 needs an approving review before it merges."
+    task = tasks.add(
+        "ready",
+        pr_url=f"https://github.com/{REPO}/pull/37",
+        goal_id=_goal("active"),
+        reason_kind="merge_review_unread",
+        status_reason=unread,
+    )
+
+    async def fails(repo, number):
+        raise CodeHostError("GitHub answered 502")
+
+    real = host.pull_request
+    host.pull_request = fails
+    await supervisor.pass_once()
+    assert tasks.tasks[task["id"]]["status_reason"] == unread, "no rewrite while GitHub has not answered"
+
+    host.pull_request = real
+    host.pulls, host.raw = {37: "open"}, {37: {"mergeable": True, "mergeable_state": "clean"}}
+    host.checks = {37: [CheckRun("ci", "completed", PASSED, "")]}
+    supervisor._mergeable.clear()
+    await supervisor.pass_once()
+    assert tasks.tasks[task["id"]]["status_reason"] != unread, "it says what GitHub said once it answered"
+
+
 async def test_a_pull_request_the_code_host_would_take_is_merged_once_per_commit_whatever_the_tries(world):
     """On 2026-11-22 a pull request sat clean for nine hours with its task's tries used up: each try had brought
     the base in and asked for the merge while the new head's required check was still running."""
