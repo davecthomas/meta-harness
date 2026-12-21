@@ -116,10 +116,10 @@ def test_every_reason_a_plan_cannot_be_approved_has_a_plain_form_with_no_draft_i
     for name, drafts, items, issues in CASES:
         found = plans.problems(drafts, REPOS, items, issues)
         assert found, name
-        assert [model for model, _ in found] == plans.validate(drafts, REPOS, items, issues), name
+        assert [p.model for p in found] == plans.validate(drafts, REPOS, items, issues), name
         ids = {d["draft_id"] for d in drafts} | {dep for d in drafts for dep in d["depends_on"]}
         ids |= {r for i in items for r in i["replaced_by"] + i["depends_on"]}
-        for model, plain in found:
+        for _, model, plain in found:
             seen.add(model.split(":")[1] if ":" in model else model)
             assert plain[0].isupper() or plain[0] == '"', (name, plain)
             assert plain.endswith("."), (name, plain)
@@ -140,7 +140,7 @@ def test_a_split_into_tasks_never_written_is_said_once_by_the_issues_key():
 
 def test_a_cycle_names_its_tasks_by_title_and_a_muxxy_task_by_its_title():
     _, drafts, items, issues = CASES[-1]
-    [(_, plain)] = plans.problems(drafts, REPOS, items, issues)
+    [(_, _, plain)] = plans.problems(drafts, REPOS, items, issues)
     assert (
         plain
         == '"Build cyc a", "Build cyc b" and "Kept in Muxxy" wait on each other in a loop, so none of them can start.'

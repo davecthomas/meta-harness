@@ -60,7 +60,7 @@ def test_a_plan_that_only_leaves_an_issue_for_its_repo_is_a_plan():
     plain = plans.clean_item({"ref": "jira:VL-1", "decision": "leave_out", "reason": "Not wanted."})
 
     assert plans.problems([], [A], [_left_out("jira:VL-1")], issues) == []
-    assert [why for why, _ in plans.problems([], [A], [plain], issues)] == [plans.DOES_NOTHING]
+    assert [why for _, why, _ in plans.problems([], [A], [plain], issues)] == [plans.DOES_NOTHING]
 
 
 def test_the_held_issues_buttons_change_the_goals_repos_first_and_offer_no_done():

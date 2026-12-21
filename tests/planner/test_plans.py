@@ -280,7 +280,7 @@ MANUAL = "Open the page.\n\n## Acceptance checks\n\n- Checked in Chrome before t
 def test_the_plan_check_refuses_a_task_whose_acceptance_checks_are_all_manual():
     said = "This task asks for a step only a person can do. Leave it out of the tasks."
     reasons = plans.problems([draft("phone", body=MANUAL), draft("ok")], REPOS)
-    assert reasons == [(f"phone: {said}", said)]
+    assert reasons == [(["phone"], f"phone: {said}", said)]
     mixed = "Build.\n\n## Acceptance checks\n\n- `make test`\n- Checked in Chrome"
     assert plans.validate([draft("mixed", body=mixed)], REPOS) == []
 
@@ -298,7 +298,7 @@ def test_the_plan_check_reads_a_command_check_as_a_command_whatever_words_it_hol
     said = "This task asks for a step only a person can do. Leave it out of the tasks."
     for check in ("Checked in Chrome before the merge", "The owner approves the change"):
         body = f"Build.\n\n## Acceptance checks\n\n- {check}"
-        assert plans.problems([draft("person", body=body)], REPOS) == [(f"person: {said}", said)], check
+        assert plans.problems([draft("person", body=body)], REPOS) == [(["person"], f"person: {said}", said)], check
 
 
 def test_a_plan_drafted_from_an_issue_asking_for_a_chrome_check_has_no_task_for_it_and_names_it_in_gaps():
@@ -345,3 +345,27 @@ def test_a_check_changed_under_any_checks_heading_changes_the_task_and_the_same_
     unchanged = plans.diff(before, {"drafts": [respaced, done]})
     assert unchanged["changed"] == [] and [e["id"] for e in unchanged["reworded"]] == ["api"]
     assert plans.diff_lines(plans.diff(before, before)) == ["No task changes"]
+
+
+def test_a_wait_on_an_issue_of_any_tracker_outside_the_plan_is_no_problem():
+    for ref in ("jira:VL-12", "github:o/r#12", "mh:i-0123456789ab", "o/r#12", "VL-12"):
+        assert plans.problems([draft("a", (ref,))], REPOS) == [], ref
+    [found] = plans.problems([draft("a", ("nonsense",))], REPOS)
+    assert found.names == ["a"]
+
+
+def test_a_plain_ref_a_plan_waits_on_is_saved_as_its_full_ref():
+    drafts, items = plans.with_full_refs(
+        [draft("a", ("o/r#12", "VL-12", "b", "jira:VL-13")), draft("b")],
+        [item("jira:VL-1", depends_on=["o/r#3"])],
+        [{"ref": "jira:VL-1"}],
+    )
+    assert drafts[0]["depends_on"] == ["github:o/r#12", "jira:VL-12", "b", "jira:VL-13"]
+    assert items[0]["depends_on"] == ["github:o/r#3"]
+
+
+def test_a_problem_names_its_draft_and_one_about_the_whole_plan_names_nothing():
+    [found] = plans.problems([draft("a", repo="x/y")], REPOS)
+    assert found.names == ["a"]
+    [found] = plans.problems([], REPOS)
+    assert found.names == []

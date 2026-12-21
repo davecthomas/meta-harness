@@ -111,7 +111,7 @@ def test_a_watching_goal_starts_active_with_an_empty_plan_its_starter_approved(a
 
 
 def test_an_empty_plan_is_still_refused_for_any_other_goal():
-    assert plans.problems([], [REPO]) == [("the plan has no drafts", "The plan has no tasks.")]
+    assert plans.problems([], [REPO]) == [([], "the plan has no drafts", "The plan has no tasks.")]
 
 
 def test_a_watching_goal_saved_without_starting_is_active_once_resumed(api, real_plans):
