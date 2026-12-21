@@ -166,6 +166,16 @@ class Other:
         return self
 
 
+async def test_an_issue_says_which_account_opened_it_by_number():
+    """An account keeps its number when it is renamed, so a person is known by it (logins.people)."""
+    opened = {**ISSUE, "user": {"login": "pat-gh", "id": 42}}
+    tracker = GitHubTracker(Apps({("GET", "/repos/o/r/issues/7"): opened, ("GET", "/repos/o/r/issues/8"): ISSUE}))
+    issue = await tracker.read("github:o/r#7")
+    assert (issue.author, issue.author_number) == ("pat-gh", 42)
+    unsaid = await tracker.read("github:o/r#8")
+    assert (unsaid.author, unsaid.author_number) == ("", None)
+
+
 async def test_the_router_picks_by_ref_by_goal_and_else_the_default():
     apps, other = Apps({("GET", "/repos/o/r/issues/7"): ISSUE}), Other()
     github: Tracker = GitHubTracker(apps)

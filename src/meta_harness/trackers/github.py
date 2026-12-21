@@ -109,6 +109,7 @@ def _issue(repo: str, data: dict) -> Issue:
         updated_at=data.get("updated_at") or "",
         paths=issue_paths(body),
         author=(data.get("user") or {}).get("login") or "",
+        author_number=(data.get("user") or {}).get("id"),
         author_association=data.get("author_association") or "",
         # GitHub says why an issue closed: completed, or not planned.
         closed_as={"completed": CLOSED_DONE, "not_planned": CLOSED_WONT_DO}.get(data.get("state_reason") or "", "")

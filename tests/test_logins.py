@@ -3,6 +3,7 @@
 
 import json
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -67,6 +68,76 @@ async def test_each_console_users_email_becomes_their_login_on_muxxys_own_repo_a
         "title": NAMED, "labels": ["pat-gh"], "draft": True, "parts": [{"body": NAMED}], "at": 3,
     }  # fmt: skip
     assert await logins.on_repo(OWN, STRANGER) == STRANGER and await logins.on_repo(OWN, None) is None
+
+
+PEOPLE = logins.by_domain(
+    [
+        ("pat@example.com", "pat-gh"),
+        ("at@example.com", "at-gh"),
+        ("O'Brien@Example.com", "ob-gh"),
+        ("jo+muxxy@example.com", "jo-gh"),
+        ("pat@example.com.au", "au-gh"),
+        ("root@localhost", "root-gh"),
+    ]
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        # Whatever stands beside it, with or without a space.
+        ("_pat@example.com_ and **pat@example.com**", "_pat-gh_ and **pat-gh**"),
+        ("pat@example.com- and -pat@example.com", "pat-gh- and -pat-gh"),
+        (r"a line\npat@example.com\n\tpat@example.com\r", r"a line\npat-gh\n\tpat-gh\r"),
+        ("a line\npat@example.com\n", "a line\npat-gh\n"),
+        ("?q=owner%3Apat%40example.com%20is%3Aopen", "?q=owner%3Apat-gh%20is%3Aopen"),
+        ("\x1b[1;31mpat@example.com\x1b[0m", "\x1b[1;31mpat-gh\x1b[0m"),
+        ("由pat@example.com提出", "由pat-gh提出"),
+        ("pat@example.compat@example.com", "pat-ghpat-gh"),
+        ("<pat@example.com>,'pat@example.com';mailto:pat@example.com.", "<pat-gh>,'pat-gh';mailto:pat-gh."),
+        # In any case, beside letters whose lower case is longer.
+        ("İİ PAT@Example.COM Pat%40EXAMPLE.com İ", "İİ pat-gh pat-gh İ"),
+        # Characters a link or a page escapes.
+        ("o'brien@example.com O%27Brien%40example.com o'brien%40example.com", "ob-gh ob-gh ob-gh"),
+        ("o&#39;brien@example.com o&#x27;brien@example.com", "ob-gh ob-gh"),
+        ("jo+muxxy@example.com jo%2Bmuxxy%40example.com", "jo-gh jo-gh"),
+        # One email that ends or starts another, a console user's or not.
+        ("at@example.com pat@example.com pat@example.com.au", "at-gh pat-gh au-gh"),
+        ("cat@example.com 7at@example.com spat%40example.com", "cat@example.com 7at@example.com spat%40example.com"),
+        ("root@localhost", "root-gh"),
+        # An email of no console user is part of what the text is about.
+        ("sam@example.com pat@example.org @pat pat%40", "sam@example.com pat@example.org @pat pat%40"),
+        ("", ""),
+    ],
+)
+def test_a_console_users_email_is_replaced_whatever_stands_beside_it(text, said):
+    assert logins.named(text, PEOPLE) == said
+
+
+@pytest.mark.parametrize("run", ["a", "@", "%40", "a.", "pat@", "@example.com", "at@example.com.", "\\n", "İ"])
+def test_the_time_a_text_takes_grows_no_faster_than_the_text(run):
+    """A log or a diff can hold one line of any length."""
+    text = (run * 100_000)[:100_000]
+    started = time.perf_counter()
+    logins.named(f"{text} pat@example.com", PEOPLE)
+    assert time.perf_counter() - started < 0.5
+
+
+def test_a_renamed_accounts_old_login_is_nobodys(people):
+    """An account is known by its number once its connection has one, and by its login until then."""
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO planner.github_connection (identity, login, user_id, state) VALUES (%s, 'sam-old', 42, 'connected')",
+            (SAM,),
+        )
+    assert logins.people("sam-new", 42) == [SAM], "the account was renamed after it was connected"
+    assert logins.people("sam-old", 99) == [], "another account took the old login"
+    assert logins.people("sam-old", None) == [], "nor does a login with no number pass for one that has its number"
+    # A connection from before the number was kept.
+    assert logins.people("Pat-GH", 7) == [PAT] and logins.people("someone", 7) == []
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.github_connection SET state = 'disconnected' WHERE identity = %s", (SAM,))
+    assert logins.people("sam-new", 42) == []
 
 
 async def test_a_text_whose_people_cannot_be_looked_up_is_not_written(sent, monkeypatch):
