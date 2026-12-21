@@ -227,7 +227,17 @@ function parseRun(body: Record<string, unknown>): RunRequest {
 		skills: parseSkills(body.skills),
 		guidance: parseGuidance(body.guidance),
 		needs_work: parseNeedsWork(body.needs_work),
+		step_up_turns: parseStepUpTurns(body.step_up_turns),
 	};
+}
+
+/** The run's turn checkpoint: a whole number of turns of at least 1, absent when the run has none. */
+function parseStepUpTurns(value: unknown): number | undefined {
+	if (value === undefined || value === null) return undefined;
+	if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+		throw new HttpError(400, `"step_up_turns" must be a whole number of at least 1.`);
+	}
+	return value;
 }
 
 /** Whether the control plane reads the needs_work outcome: true or false, false when absent. */

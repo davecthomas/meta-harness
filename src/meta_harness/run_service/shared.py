@@ -104,6 +104,9 @@ class RunTaskInput:
     task_kind: str | None = None
     # For a document's fix (kinds.DOCUMENT_FIX): the one file it edits, its task's one path.
     only_path: str = ""
+    # The task's own max_tier, which no step up passes (TaskSpec.own_ceiling); "" when it has none. None in a
+    # workflow from before it was sent, which cannot tell its max_tier from its size's cap, so its ceiling holds.
+    own_ceiling: str | None = None
 
 
 @dataclass
@@ -168,6 +171,12 @@ class RouteResult:
     # answer. None when no classifier picked it, as on the default tier. A history from before this field reads
     # back with None.
     classifier: str | None = None
+    # The tier above the one picked, its candidates that the payer has a key for, and its thinking level: where a
+    # run still going at its turn checkpoint steps up to, with no second route. "" and none on the top tier, when no
+    # candidate of it has a key, and in a history from before these fields.
+    above: str = ""
+    above_candidates: list[Candidate] = field(default_factory=list)
+    above_thinking: str | None = None
 
 
 @dataclass
@@ -200,6 +209,10 @@ class HarnessRequest:
     # Whether the run is offered the needs_work tool, which ends it when the work needs a change that is not on the
     # base branch yet: a coding task's run, whose end the workflow reads before it publishes (workflows.py _finish).
     needs_work: bool = False
+    # Whether the run may step up: still going at the Advanced setting step_up_turns, it stops, and a stronger
+    # tier's model goes on from its work (workflows.py _may_step_up). The workflow says whether; the run activity
+    # reads how many turns, since a workflow reads no settings.
+    step_up: bool = False
     # The task's type. A docs task's first run may be a document's fix, whose clone gets the document's first commit
     # (run_service/document_fix.py). Empty from a workflow from before it was sent.
     task_type: str = ""
@@ -299,6 +312,29 @@ class HarnessResult:
     # What the agent's needs_work tool reported when the run ended `needs_work`: {"what"}, the change the work needs
     # that is not on the base branch yet. None for any other run.
     needs_work: dict[str, Any] | None = None
+    # The run's last checklist from update_plan, each step {"step", "status"}, from the harness server's record of
+    # the run. Empty when it kept none, and in a result from before it was carried. A step up's brief gives it.
+    plan: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class StepUpRequest:
+    """What the step_up_work activity keeps and tells: the run that stopped at its turn checkpoint, how many turns it
+    used, its checklist and its notes (its summary, or the one Muxxy wrote from its record)."""
+
+    run_id: str
+    turns: int
+    plan: list[dict[str, Any]] = field(default_factory=list)
+    notes: str = ""
+
+
+@dataclass
+class StepUpWork:
+    """The run the stronger model goes on from ("" when the stopped run left no work), and the brief its prompt
+    starts with."""
+
+    from_run: str
+    told: str
 
 
 @dataclass
@@ -380,6 +416,9 @@ class TaskSpec:
     parent_task_id: str = ""
     # The repos its runs read besides their own. A history from before this field reads back with none.
     reads: list[str] = field(default_factory=list)
+    # The task's own max_tier, the ceiling a step up never passes: ceiling may be its size's cap instead, which a
+    # step up does pass. "" when it has none. None in a history from before this field.
+    own_ceiling: str | None = None
 
 
 @dataclass

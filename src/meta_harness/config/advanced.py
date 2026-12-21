@@ -441,6 +441,17 @@ SETTINGS: dict[str, Setting] = {
             said_default=", ".join(f"{size} {turns}" for size, turns in DEFAULT_MAX_TURNS.items()),
         ),
         Setting(
+            key="step_up_turns",
+            section="runs",
+            type=WHOLE_NUMBER,
+            label="Turns before a stronger model takes over",
+            # 50: of the standard tier's finished runs from 2026-11-15 to 2026-12-21, 99% were done by turn 54, and
+            # every run that hit its 80-turn limit was still going here (docs/specs/run-step-up.md).
+            default=_constant(50),
+            source="constant",
+            least=Decimal(0),
+        ),
+        Setting(
             key="disk_per_run_gb",
             section="runs",
             type=WHOLE_NUMBER,

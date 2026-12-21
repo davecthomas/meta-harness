@@ -430,6 +430,60 @@ test("the turn limit ends the run with ERROR max_turns", async () => {
 	await gateway.close();
 });
 
+test("a run still going at its turn checkpoint stops after that turn with ERROR step_up", async () => {
+	const gateway = await startGateway(() => ({ body: LS_TURN }));
+	const server = await startServer(gateway.url);
+	const profile = { name: "pi-lean", tools: ["ls"], max_turns: 10, max_minutes: 5 };
+	await api(server, "POST", "/run", runBody({ profile, step_up_turns: 3 }));
+	const events = await eventsUntilFinished(server, "task-1:0");
+	const finished = events.at(-1)!;
+	assert.equal(finished.data.status, "ERROR");
+	assert.equal(finished.data.end_reason, "step_up");
+	assert.equal(finished.data.turns, 3);
+	assert.match(String(finished.data.error), /3-turn checkpoint/);
+	assert.equal(gateway.requests.length, 3, "no turn after the checkpoint");
+	await server.stop();
+	await gateway.close();
+});
+
+test("a run whose turn at the checkpoint calls no tool is finishing, and ends as it would anyway", async () => {
+	const gateway = await startGateway((n) => ({ body: n === 1 ? LS_TURN : DONE_TURN }));
+	const server = await startServer(gateway.url);
+	const profile = { name: "pi-lean", tools: ["ls"], max_turns: 10, max_minutes: 5 };
+	await api(server, "POST", "/run", runBody({ profile, step_up_turns: 2 }));
+	const finished = (await eventsUntilFinished(server, "task-1:0")).at(-1)!;
+	assert.equal(finished.data.status, "FINISHED");
+	assert.equal(finished.data.end_reason, "completed");
+	await server.stop();
+	await gateway.close();
+});
+
+test("a run that called blocked at its checkpoint ends blocked, not step_up", async () => {
+	const input = { kind: "refused", what: "the egress proxy refused pypi.org", needs: "pypi.org on the egress allowlist" };
+	const gateway = await startGateway((n) => ({
+		body: turn({ finish_reason: "tool_use", tool_calls: [{ id: `toolu_blocked_${n}`, name: "blocked", input }], token: `tok-blocked-${n}` }),
+	}));
+	const server = await startServer(gateway.url);
+	const profile = { name: "pi-lean", tools: ["read", "write"], max_turns: 10, max_minutes: 5 };
+	await api(server, "POST", "/run", runBody({ profile, step_up_turns: 1 }));
+	const finished = (await eventsUntilFinished(server, "task-1:0")).at(-1)!;
+	assert.equal(finished.data.status, "FINISHED");
+	assert.equal(finished.data.end_reason, "blocked");
+	await server.stop();
+	await gateway.close();
+});
+
+test("a turn checkpoint that is not a whole number of at least 1 is refused", async () => {
+	const gateway = await startGateway(() => ({ body: DONE_TURN }));
+	const server = await startServer(gateway.url);
+	for (const bad of [0, 2.5, "50"]) {
+		const run = await api(server, "POST", "/run", runBody({ step_up_turns: bad }));
+		assert.equal(run.status, 400, `step_up_turns ${JSON.stringify(bad)}`);
+	}
+	await server.stop();
+	await gateway.close();
+});
+
 test("a failed gateway call ends the run with ERROR model_error", async () => {
 	const gateway = await startGateway(() => ({ status: 500, body: { detail: "provider down" } }));
 	const server = await startServer(gateway.url);

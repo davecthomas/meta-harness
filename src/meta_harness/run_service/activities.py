@@ -368,6 +368,8 @@ async def route(request: RouteRequest) -> RouteResult:
             classifier, usd, config_id = decision.classifier, str(decision.classifier_usd), decision.config_id
         candidates = [routing.candidate(engine, model) for engine, model in pairs]
         candidates = routing.with_a_key(candidates, owner.get("providers"), tier)
+        # Where a run still going at its turn checkpoint steps up to, read from the same tiers: no second route.
+        up, up_candidates, up_thinking = routing.above(config, tier, owner.get("providers"))
     except owner_route.RouteError as err:
         if err.retryable:
             outside.gave_up("model_gateway", str(err))
@@ -397,6 +399,9 @@ async def route(request: RouteRequest) -> RouteResult:
         classifier_usd=usd,
         config_id=config_id,
         classifier=classifier,
+        above=up,
+        above_candidates=up_candidates,
+        above_thinking=up_thinking,
     )
 
 
@@ -640,6 +645,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
         review=data.get("review"),
         blocked=data.get("blocked"),
         needs_work=data.get("needs_work"),
+        plan=[dict(step) for step in (record or {}).get("plan") or [] if isinstance(step, dict)],
     )
 
 
@@ -1522,6 +1528,14 @@ def run_body(request: HarnessRequest, grant_key: str, guidance: str = "") -> dic
     }
     if request.thinking:
         body["thinking"] = request.thinking
+    if request.step_up:
+        # The turn checkpoint, from the Advanced settings as they read now. A run whose profile allows no more turns
+        # than that has none: its own limit comes first.
+        from meta_harness.config import advanced
+
+        turns = int(advanced.value("step_up_turns"))
+        if 0 < turns < int(profile.get("max_turns") or 0):
+            body["step_up_turns"] = turns
     loaded = run_skills(profile)
     if loaded:
         # The skills the profile names, with their files: the harness server loads these and no others.
@@ -2808,19 +2822,23 @@ async def _merge_runs(request: MergeChecksRequest) -> list[code_hosts.CheckRun]:
 
 def _committers(task_id: str) -> set[str]:
     """The models that committed to the task's current branch: the last finished run that wrote it (not a
-    review or a fix), and the fix runs after it. A start over's earlier runs are left out: their commits are
-    gone. None when they cannot be read: the author alone is then left out, as before."""
+    review or a fix), each run that handed it the work at a turn checkpoint (decision step_up) just before it, and
+    the fix runs after it. A start over's earlier runs are left out: their commits are gone. None when they cannot be
+    read: the author alone is then left out, as before."""
     if not task_id:
         return set()
     try:
         with db.session(autocommit=True) as conn:
             found = conn.execute(
-                "SELECT candidate, route_tier FROM run_service.run WHERE task_id = %s AND decision = 'finished' "
-                "AND route_tier IS DISTINCT FROM 'review' ORDER BY attempt_no",
+                "SELECT candidate, route_tier, decision FROM run_service.run WHERE task_id = %s "
+                "AND decision IN ('finished', 'step_up') AND route_tier IS DISTINCT FROM 'review' ORDER BY attempt_no",
                 (task_id,),
             ).fetchall()
-            wrote = [i for i, (_, tier) in enumerate(found) if tier != "fix"]
-            rows = [(label,) for label, _ in found[wrote[-1] if wrote else 0 :]]
+            wrote = [i for i, (_, tier, decision) in enumerate(found) if tier != "fix" and decision == "finished"]
+            start = wrote[-1] if wrote else 0
+            while start > 0 and found[start - 1][2] == "step_up":
+                start -= 1
+            rows = [(label,) for label, _, _ in found[start:]]
     except Exception as err:  # noqa: BLE001 - the author alone is left out, as before
         activity.logger.warning(
             "the models that committed to %s could not be read: %s", task_id, err, extra={"problem": "work"}

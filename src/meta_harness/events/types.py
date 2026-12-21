@@ -230,6 +230,24 @@ REGISTRY: list[EventType] = [
             ["attempt", "candidate", "decision", "detail", "spent_usd"],
         ),
     ),
+    # The same, with `step_up`: a run still going at its turn checkpoint, whose work a stronger model goes on from.
+    EventType(
+        "attempt_finished",
+        3,
+        _object(
+            {
+                "attempt": {"type": "integer"},
+                "tier": {"type": ["string", "null"]},
+                "candidate": {"type": "string"},
+                "decision": {"type": "string", "enum": ["finished", "next_candidate", "final", "paused", "step_up"]},
+                "detail": {"type": "string"},
+                "spent_usd": {"type": "string"},
+                "status": {"type": ["string", "null"]},
+                "end_reason": {"type": ["string", "null"]},
+            },
+            ["attempt", "candidate", "decision", "detail", "spent_usd"],
+        ),
+    ),
     # The filled-in prompt a run was given, recorded on the task before the run starts.
     EventType(
         "run_prompt",

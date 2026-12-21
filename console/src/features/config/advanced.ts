@@ -70,6 +70,7 @@ export const ADVANCED_SECTIONS: AdvancedSection[] = [
     key: "runs", title: "Tasks and runs",
     settings: [
       { key: "max_turns_by_size", label: "Turns per task by size", type: "sizes", each: "whole_number", per: "turns", tip: "How many turns a task of each size may take across its runs. Past it, the Task Manager stops sending the task back." },
+      { key: "step_up_turns", label: "Turns before a stronger model takes over", type: "whole_number", per: "turns", tip: "A coding run still going after this many turns stops, and the next tier's model goes on from its work. 0 turns this off." },
       { key: "disk_per_run_gb", label: "Disk per run", type: "whole_number", per: "GB", tip: "How much disk one run may use. A run that uses more stops, and its task fails." },
       { key: "closed_run_days", label: "Days Muxxy keeps a closed run's folder", type: "days", tip: "How long Muxxy keeps the run folder of a closed or canceled task after its last change. Then Muxxy deletes it." },
       { key: "failed_run_days", label: "Days Muxxy keeps a failed run's folder", type: "days", tip: "How long Muxxy keeps the run folder of a failed task after its last change. A retry in that time goes on from the work it kept." },

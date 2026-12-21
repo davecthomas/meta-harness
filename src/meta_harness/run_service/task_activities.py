@@ -38,6 +38,10 @@ from meta_harness import clients
 # The version of attempt_finished a run's attempt is recorded under. v2 holds `paused`, a run its goal's pause
 # stopped after its turn: v1 refused it, so the record failed, the task failed and the run's spend went uncounted.
 ATTEMPT_FINISHED_VERSION = 2
+# v3 adds `step_up`, a run still going at its turn checkpoint whose work a stronger model goes on from. Only that
+# decision is recorded under v3 (attempt_version), so an event service still on code from before v3, as for a few
+# seconds of a deploy, never meets it.
+STEP_UP_VERSION = 3
 
 # complexity on a task becomes the router's floor.
 FLOOR_FOR_COMPLEXITY = {"high": "complex"}
@@ -158,6 +162,7 @@ async def load_task(task_id: str) -> TaskSpec:
         external_ref=task.get("external_ref") or "",
         parent_task_id=task.get("parent_task_id") or "",
         reads=list(task.get("reads") or []),
+        own_ceiling=str(task.get("max_tier") or ""),
     )
 
 
@@ -317,9 +322,14 @@ def _insert_run(record: AttemptRecord) -> None:
         )
 
 
+def attempt_version(decision: str) -> int:
+    """The version of attempt_finished a run's attempt with this decision is recorded under."""
+    return STEP_UP_VERSION if decision == "step_up" else ATTEMPT_FINISHED_VERSION
+
+
 def attempt_finished(record: AttemptRecord) -> dict:
     """The attempt_finished payload for one run: how it ended and what it spent. A goal's spend is summed from
-    these, and the event service checks each against version ATTEMPT_FINISHED_VERSION of the type's schema."""
+    these, and the event service checks each against the version of the type's schema attempt_version names."""
     a, h = record.attempt, record.harness
     return {
         "attempt": a.attempt,
@@ -343,7 +353,7 @@ async def record_attempt(record: AttemptRecord) -> None:
         events.append,
         "attempt_finished",
         attempt_finished(record),
-        schema_version=ATTEMPT_FINISHED_VERSION,
+        schema_version=attempt_version(a.decision),
         task_id=record.task_id,
         run_id=a.run_id,
         event_id=events.stable_id(a.run_id, "attempt_finished"),

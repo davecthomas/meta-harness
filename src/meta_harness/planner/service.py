@@ -2034,7 +2034,10 @@ def create_app(
                 "decision": p.get("decision"),
                 "detail": p.get("detail"),
                 # What the attempt's failure was, in words, when a rule knows it (supervisor/explain.py).
-                "why": explain.named(p.get("detail")) if p.get("decision") != "finished" and p.get("detail") else None,
+                # A run that handed its work over at its turn checkpoint (step_up) did not fail either.
+                "why": explain.named(p.get("detail"))
+                if p.get("decision") not in ("finished", "step_up") and p.get("detail")
+                else None,
                 "spent_usd": p.get("spent_usd"),
                 "files": [],
                 "patch": "",
