@@ -3,7 +3,7 @@ import { Fragment, useState, type ReactNode } from "react";
 import { Box, Button, Group, List, Stack, Text } from "@mantine/core";
 import { Link, useNavigate } from "react-router-dom";
 import { IconCheck, IconEyeOff, IconGitMerge, IconPlayerPlay, IconRefresh } from "@tabler/icons-react";
-import { api, type IssueProgress } from "../../api";
+import { api, type IssueProgress, type PlanQuestion } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { errorText } from "../../components/ReadFailed";
 import { Details } from "../../components/Said";
@@ -29,6 +29,7 @@ import type { Sends } from "../../commands";
 import { stopsOf } from "./needOwners";
 import { SELF_HEALING_START } from "./steps/sources";
 import { PLAN } from "./planCommands";
+import { WaitButtons } from "./WaitButtons";
 import { useData } from "../../data";
 import { Offered } from "../../access";
 
@@ -248,6 +249,8 @@ export function HeldIssueAction({ goalId, issueRef, action, label, fallback, sho
 export type NeedAction =
   | "approve_plan" | "accept_fix" | "build_plan" | "improve_document" | "improve_again" | "plan_document" | "review_document" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "send_to_self_healing"
   | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "answer_plan" | "fix_base" | "choose_issues" | "grant_github" | "no_repo_found" | "resume"
+  // An issue in no goal that a plan's tasks wait on (planner/plan_questions.py NEED).
+  | "settle_wait"
   // A check's time limit that is too low in a repo, listed once for the repo (planner/check_limits.py).
   | "raise_check_limit"
   // A task's pull request Muxxy closed to restart its checks, and GitHub would not reopen (planner/actions.py REOPEN).
@@ -284,9 +287,10 @@ export function raisesGoalBudget(action: string | null | undefined): boolean {
 // key: the need's name in GET /v1/needs (planner/needs.py key_of). A link to the need and its Board card name it
 // by this key, so two needs with one action each open at their own card. None for a need read another way.
 // improve: a document review's need offers Improve the document too (planner/actions.py REVIEW_DOCUMENT).
+// question: for settle_wait, the plan's question with its buttons, as the Plan page draws it.
 // fix_field: the Advanced setting a task's stop names (planner/actions.py STOP_FIELDS), such as Disk per run: a
 // sysadmin sees a link to its field beside the task's button.
-export type Need = { key?: string; what: string; ref: string; action?: NeedAction | ""; improve?: boolean; fix_field?: string; buttons?: { improve?: string; review?: string; accept?: string }; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; fixable?: boolean; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string };
+export type Need = { key?: string; what: string; ref: string; action?: NeedAction | ""; improve?: boolean; fix_field?: string; buttons?: { improve?: string; review?: string; accept?: string }; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; fixable?: boolean; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string; question?: PlanQuestion };
 
 // Events the goal page listens for, so a need is resolved where it is shown: the plan's approval, and the
 // goal's settings (its budget).
@@ -401,6 +405,10 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
     // The same goal, when its start would find nothing to plan: the step is the stopped goal's, on its own page.
     case "awaited_stopped":
       return <Button size="xs" variant="default" component={Link} to={`/goals/${need.awaited_id || goalId}`}>Open the goal it waits for</Button>;
+    case "settle_wait":
+      // Its buttons settle it from here, as they do on the Plan tab.
+      if (need.question) return <WaitButtons goalId={goalId} question={need.question} onDone={onDone} />;
+      return <Button size="xs" color="orange" component={Link} to={`/goals/${goalId}/plan`}>Answer the plan's question</Button>;
     case "answer_plan":
       // The question and its answers are on the Plan tab: a planned task would loosen a check, a limit or a review.
       return <Button size="xs" color="orange" component={Link} to={`/goals/${goalId}/plan`}>Answer the plan's question</Button>;

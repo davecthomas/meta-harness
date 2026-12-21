@@ -311,9 +311,7 @@ def facts(
                 # Why the goal goes on without it, for its report.
                 "set_aside": link.get("set_aside") if link["state"] == "open" else None,
                 "refused": link.get("refused_reason"),
-                "waits_on": list(
-                    dict.fromkeys([*(link.get("depends_on") or []), *(link.get("plan_depends_on") or [])])
-                ),
+                "waits_on": store.waits_of(link.get("depends_on") or [], link),
                 "replaced_by": link.get("split_into") or None,
             }
         )

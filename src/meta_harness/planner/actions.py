@@ -32,6 +32,7 @@ from meta_harness.planner import (
     person_steps,
     plan_view,
     plan_pass,
+    plan_questions,
     plans,
     ready,
     review_run,
@@ -468,6 +469,9 @@ def plan_decision(
                        and no review of this version is running or has finished
         review_again   {says, action, label} when the review of this version did not finish and the plan can
                        be approved, said in the decision's box with the button that runs it again; else None
+        questions      what the plan asks before it is decided, each with its buttons (plan_questions.served): only
+                       while the decision itself is the person's
+        settle_all     the label of the button that settles every question as planned, or ""
         note           while the planner drafts, what happens next at the goal's autonomy, in a sentence
         starts         when the plan's first stage starts, as its list of stages says it
 
@@ -553,7 +557,13 @@ def _around(
         "review_again": review_again,
         "note": _drafting_note(goal, plan) if planning and goal.get("plan_task_id") else "",
         "starts": _first_stage_starts(goal),
+        "questions": [],
+        "settle_all": "",
     }
+    if decision.get("buttons") or decision.get("state") == "asks":
+        again = f" (up to {_usd(planning_usd)})" if planning_usd is not None else ""
+        around["questions"] = plan_questions.served(goal, plan, again)
+        around["settle_all"] = plan_questions.settle_all(plan, around["questions"])
     # A goal at work under its approved plan, or one that only planned, offers Plan again. One with an open intake
     # (intake.py) is at work too, and its intake's plan asks as any plan in the making does.
     if goal_moves.replannable(goal) and plan is not None and not planning:
@@ -773,6 +783,13 @@ def _decision(
             ],
             "unreviewed": True,
         }
+    if plan_questions.held(goal, plan):
+        # Muxxy would approve it now, and a task would then wait for good on an issue that no goal does.
+        return {
+            "state": "asks",
+            "says": "Answer what the plan asks below. Muxxy approves the plan once you do.",
+            "buttons": [],
+        }
     approve = "Approve and start"
     buttons = [replan]
     if spend is not None and float(spend) > 0:
@@ -848,8 +865,10 @@ def for_goal(
         wanted.append({"what": "", "ref": "", "action": "raise_budget"})
     if plan_pass.planning(goal) and plan is not None:
         # `actionable` turns this into the plan's fix when it cannot be approved, and drops it while the
-        # planner writes a new version.
-        wanted.append({"what": "", "ref": "", "action": "approve_plan"})
+        # planner writes a new version. A plan Muxxy approves itself once its owner answers for an issue its tasks
+        # wait on asks for that answer alone, below.
+        if plans.guard_gaps(plan) or not plan_questions.held(goal, plan):
+            wanted.append({"what": "", "ref": "", "action": "approve_plan"})
     by_id = {task["id"]: task for task in tasks}
     held = []
     # The issues held for the workflow permission, which the connection lacks: the one need for it answers them.
@@ -915,6 +934,11 @@ def for_goal(
     # without it. The fix is decided first, and the approval is offered on the version that follows.
     if any(need["action"] == "accept_fix" for need in found):
         found = [need for need in found if need["action"] != "approve_plan"]
+    # An issue the plan's tasks wait on, before the plan's approval and after the fix it needs first.
+    if waits := plan_questions.wait_need(goal, plan):
+        first = {"accept_fix": 1, "fix_plan": 1, "approve_plan": 0, "answer_plan": 0}
+        at = next((i + first[need["action"]] for i, need in enumerate(found) if need["action"] in first), 0)
+        found.insert(at, {"task_id": "", "pr_url": "", **waits})
     # Issues in another status than their project asks for: one question for them all (ready.py). A yolo goal
     # goes on without them and asks nobody.
     undecided = ready.undecided(links) if goal.get("autonomy") != yolo.YOLO else []
@@ -944,7 +968,8 @@ def for_goal(
             "what": said(need, goal, by_ref.get(need["ref"]), by_id.get(need["task_id"]), plan),
             "asks": asks(need, goal, by_id.get(need["task_id"])),
             "title": _title(by_ref.get(need["ref"]), by_id.get(need["task_id"]))
-            or ("GitHub permission" if need["action"] == "grant_github" else ""),
+            or ("GitHub permission" if need["action"] == "grant_github" else "")
+            or (need["title"] if need["action"] == plan_questions.NEED else ""),
             "since": ((by_id.get(need["task_id"]) or {}).get("standing") or {}).get("since") or "",
             "goal_id": goal["id"],
             "label": goal.get("label") or "",
@@ -1797,6 +1822,8 @@ ASKS = {
     "approve_plan": "Approve the plan",
     "fix_plan": "Fix the plan",
     "answer_plan": "Answer the plan's question",
+    # An issue in no goal that the plan's tasks wait on (plan_questions.NEED): add it to the goal, or start without it.
+    "settle_wait": "Decide on an issue a task waits for",
     "accept_fix": "Update the plan",
     # A goal that only planned: its plan is approved, its tasks are written, and nothing is built yet.
     "build_plan": "Build this plan",
@@ -2028,6 +2055,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         count = len((plan or {}).get("drafts") or [])
         tasks_said = f", with {count} new task{'s' if count != 1 else ''}" if count else ""
         return f"The plan is ready{tasks_said}. None of its tasks start until you approve it."
+    if action == plan_questions.NEED:
+        return need.get("what") or "A task of the plan waits for an issue that is open and in no goal."
     if action == "answer_plan":
         return (
             "A planned task would remove or loosen a check, a limit or a review. No task starts until you answer "
@@ -2125,7 +2154,7 @@ SUGGESTABLE = (*ACTIONS, *LOOKS)
 # The actions a goal's records may answer each suggested one with. A suggestion to approve becomes the plan's
 # fix when the plan cannot be approved; one to merge becomes the review's settling when the review is unsettled.
 _ANSWERS = {
-    "approve_plan": ("approve_plan", "fix_plan", "accept_fix", "answer_plan"),
+    "approve_plan": ("approve_plan", "fix_plan", "accept_fix", "answer_plan", "settle_wait"),
     "accept_fix": ("accept_fix",),
     "merge": ("merge", "settle_review"),
     "review": ("merge", "settle_review", "review"),

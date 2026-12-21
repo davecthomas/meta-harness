@@ -84,7 +84,7 @@ def approve(monkeypatch, filed_without_a_database):
     )
     monkeypatch.setattr(plans, "set_tracked", lambda conn, goal_id, version, tracked: None)
     monkeypatch.setattr(store, "add_refs", lambda conn, goal_id, refs: None)
-    monkeypatch.setattr(store, "plan_keep", lambda conn, goal_id, ref, repo, waits: None)
+    monkeypatch.setattr(store, "plan_keep", lambda conn, goal_id, ref, repo, waits, without: None)
 
     async def run(the_goal: dict, drafts: list[dict], writer, tracked: bool = True) -> tuple[dict, Events]:
         plan = {

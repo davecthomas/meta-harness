@@ -11,8 +11,11 @@ A planning task reads the goal and the issues it already has, and records a plan
   A kept issue may also carry the `checks` and `paths` the planning run worked out for it (issue_planned v2).
   Approving the plan writes them to the issue (fix_issue.py, Fixer.add_planned).
 - summary and gaps: how the plan reaches the goal, and what it does not cover (plan_summary).
+- notes: its points for after the release, which ask nobody anything (plan_summary).
 - later: the work it leaves for a plan made once its tasks have ended, one line each (later_work.py).
 - issues: the issues it was made over, as they were then, so the plan reads the same later.
+- waits: where each issue outside the plan that a task of it waits on stands, and starts_without: the ones its
+  tasks start without, by a person's choice (plan_waits.py).
 
 A task names what it waits on by a draft's id or an existing issue's ref (owner/repo#number is also read, for
 a GitHub issue). An operator reads, edits and approves a plan before anything is created or run. This module
@@ -35,7 +38,8 @@ from meta_harness.issue_text import checks_as_written, is_command, issue_paths
 DRAFT_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 PLAN_COLUMNS = (
     "goal_id, version, drafts, invalid, source, task_id, note, created, created_by, created_at, items, summary, "
-    "gaps, issues, tracked, stopped_at, dismissed_gaps, gap_choices, invalid_facts, later"
+    "gaps, issues, tracked, stopped_at, dismissed_gaps, gap_choices, invalid_facts, later, notes, waits, waits_at, "
+    "starts_without"
 )
 # A check only a person can do: looking at a page in a browser, trying it by hand, approving or signing off.
 # Read only from a check in words: a command (issue_text.is_command) runs whatever words it holds.
@@ -151,12 +155,14 @@ def clean_item(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def clean_issue(issue: dict[str, Any]) -> dict[str, str]:
-    """An existing issue as a plan remembers it."""
+def clean_issue(issue: dict[str, Any]) -> dict[str, Any]:
+    """An existing issue as a plan remembers it, with what its own text says it waits on, when it says any."""
+    waits = _names(issue.get("depends_on"))
     return {
         "ref": str(issue.get("ref") or ""),
         "repo": str(issue.get("repo") or ""),
         "title": str(issue.get("title") or ""),
+        **({"depends_on": waits} if waits else {}),
     }
 
 
@@ -174,6 +180,14 @@ def latest_summary(events: list[dict[str, Any]]) -> tuple[str, list[str]]:
     last = max(events, key=lambda e: e["position"], default=None)
     payload = (last or {}).get("payload") or {}
     return str(payload.get("summary") or "").strip(), _names(payload.get("gaps"))
+
+
+def latest_notes(events: list[dict[str, Any]]) -> list[str] | None:
+    """A planning run's notes for after the release, from its last plan_summarized event. None when it recorded no
+    summary, or an older harness image did, whose summary has no notes."""
+    last = max(events, key=lambda e: e["position"], default=None)
+    payload = (last or {}).get("payload") or {}
+    return _names(payload["notes"]) if isinstance(payload.get("notes"), list) else None
 
 
 # How many answers a gap may offer, and how long one may be: the plan's page draws each as a button.
@@ -497,6 +511,12 @@ def _draft_name(draft: dict[str, Any]) -> str:
     return f'"{draft["title"]}"' if draft.get("title") else "a new task with no title"
 
 
+def task_name(plan: dict[str, Any], name: str) -> str:
+    """One of the plan's tasks as a person names it: a new task by its title, an issue by its key."""
+    draft = next((d for d in plan.get("drafts") or [] if d["draft_id"] == name), None)
+    return _draft_name(draft) if draft else issue_name(name, plan.get("issues"))
+
+
 def listed(names: list[str]) -> str:
     """Names as a person lists them: a, b and c."""
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
@@ -808,8 +828,12 @@ def _plan(row: dict) -> dict:
     # Every decision as a plan holds one now, whenever it was saved: one saved before items had a kind gets it
     # from its reason's opening here, so no reader, the console's included, reads the words for it.
     row["items"] = [clean_item(i) for i in row.get("items") or []]
-    # A plan saved before plans named later work has none.
+    # A plan saved before plans named later work has none, nor notes, waits or issues its tasks start without.
     row["later"] = [str(line) for line in row.get("later") or []]
+    row["notes"] = [str(line) for line in row.get("notes") or []]
+    row["waits"] = list(row.get("waits") or [])
+    row["starts_without"] = list(row.get("starts_without") or [])
+    row["waits_at"] = row["waits_at"].isoformat() if row.get("waits_at") else None
     return row
 
 
@@ -820,20 +844,96 @@ def hold_goal(conn: psycopg.Connection, goal_id: str) -> None:
 
 
 def with_full_refs(
-    drafts: list[dict[str, Any]], items: list[dict[str, Any]], issues: list[dict[str, Any]]
+    drafts: list[dict[str, Any]],
+    items: list[dict[str, Any]],
+    issues: list[dict[str, Any]],
+    made: dict[str, list[str]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """The drafts and items with each wait on an issue outside the plan written as its full ref, so the sweep
     reads it: a plain owner/repo#12 becomes github:owner/repo#12 and VL-12 becomes jira:VL-12. A wait on a draft
-    or an issue of the plan stays as it is."""
+    or an issue of the plan stays as it is.
+
+    made: the issues the goal's earlier versions turned their drafts into (made_before). A run that revises an
+    approved plan is shown that plan's tasks by draft_id (planning.with_states), so it names one it waits on that
+    way, and the wait is then on the issue, or each of the parts, the draft became. A name no version made stays,
+    for `problems` to refuse."""
     inside = {d["draft_id"] for d in drafts} | {i["ref"] for i in issues}
+    earlier = made or {}
 
     def waits(entry: dict[str, Any]) -> dict[str, Any]:
         if "depends_on" not in entry:
             return entry
-        deps = [dep if dep in inside else tracker_refs.full(dep) for dep in entry["depends_on"]]
+        deps = [
+            ref
+            for dep in entry["depends_on"]
+            for ref in ([dep] if dep in inside else earlier.get(dep) or [tracker_refs.full(dep)])
+        ]
         return {**entry, "depends_on": list(dict.fromkeys(deps))}
 
     return [waits(d) for d in drafts], [waits(i) for i in items]
+
+
+def unknown_waits(drafts: list[dict[str, Any]], items: list[dict[str, Any]], issues: list[dict[str, Any]]) -> list[str]:
+    """What the plan's tasks wait on that names no task of the plan and no issue."""
+    inside = {d["draft_id"] for d in drafts} | {i["ref"] for i in issues}
+    deps = [dep for entry in [*drafts, *items] for dep in entry.get("depends_on") or []]
+    return [dep for dep in dict.fromkeys(deps) if dep not in inside and not tracker_refs.is_ref(tracker_refs.full(dep))]
+
+
+def made_before(conn: psycopg.Connection, goal_id: str) -> dict[str, list[str]]:
+    """The issues each draft of the goal's plans became, by its draft_id, over every version: the newest version
+    that made one wins."""
+    rows = conn.execute(
+        "SELECT created FROM planner.plan WHERE goal_id = %s AND created <> '{}' ORDER BY version", (goal_id,)
+    ).fetchall()
+    found: dict[str, list[str]] = {}
+    for (created,) in rows:
+        found |= {name: made_of(created, name) for name in created if made_of(created, name)}
+    return found
+
+
+def outside_waits(plan: dict[str, Any]) -> dict[str, list[str]]:
+    """Each issue outside the plan that its tasks wait on, by ref, with the draft ids and refs of the tasks that
+    wait: what a new task or a kept issue names in the plan, and what a kept issue's own text names, which the
+    sweep reads too. An issue its tasks start without is none of them. A kept issue's own text may also name an
+    issue the plan leaves out: nothing in the goal does that one's work, so it counts."""
+    drafts, items = plan.get("drafts") or [], plan.get("items") or []
+    issues = {i["ref"]: i for i in plan.get("issues") or []}
+    skipped = {w["ref"] for w in plan.get("starts_without") or []}
+    # An issue the plan leaves out and that nobody works on. One left for a person or for its repo stays the goal's.
+    out = {i["ref"] for i in items if i["decision"] == LEAVE_OUT and not left_for_person(i) and not left_for_repo(i)}
+    inside = {d["draft_id"] for d in drafts} | set(issues)
+    found: dict[str, list[str]] = {}
+
+    def waits(who: str, deps: list[str], within: Collection[str]) -> None:
+        for dep in deps:
+            if dep != who and dep not in within and dep not in skipped and tracker_refs.is_ref(dep):
+                found.setdefault(dep, [])
+                found[dep] += [who] if who not in found[dep] else []
+
+    for draft in drafts:
+        waits(draft["draft_id"], draft.get("depends_on") or [], inside)
+    for item in items:
+        if item["decision"] == KEEP and item["ref"] in issues:
+            waits(item["ref"], item.get("depends_on") or [], inside)
+            waits(item["ref"], issues[item["ref"]].get("depends_on") or [], inside - out)
+    return found
+
+
+def without_waits(
+    drafts: list[dict[str, Any]], items: list[dict[str, Any]], refs: Collection[str]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The plan's tasks and decisions with nothing waiting on these refs."""
+
+    def freed(entry: dict[str, Any]) -> dict[str, Any]:
+        deps = list(entry.get("depends_on") or [])
+        return {**entry, "depends_on": [d for d in deps if d not in refs]} if set(deps) & set(refs) else entry
+
+    return [freed(d) for d in drafts], [freed(i) for i in items]
+
+
+# The source of a version a person, or the plan's following of the goal, made over the one before it.
+EDITED = "edited"
 
 
 def save(
@@ -853,12 +953,17 @@ def save(
     stopped_at: str | None = None,
     invalid_facts: dict[str, dict[str, Any]] | None = None,
     later: list[str] | None = None,
+    notes: list[str] | None = None,
 ) -> dict:
     """Saves the plan as the goal's next version. source: planned (from a planning task) or edited.
     stopped_at: the limit its planning run ended at, when it ended at one. invalid_facts: the kind and facts of
     each reason in `invalid` that the plan's own validation did not make, by the reason (`said` reads them).
     later: the work the plan leaves for later (later_work.py). None keeps what the version before named, so an
-    edit, a fix or a revision that says nothing of it never ends the goal with that work unplanned."""
+    edit, a fix or a revision that says nothing of it never ends the goal with that work unplanned. notes: the
+    plan's points for after the release, None to keep those of the version before.
+
+    The issues a person chose to start its tasks without stay so in the next version of a plan that still waits,
+    whatever a planning run writes. A person's own edit that names one again takes the choice back."""
     drafts, items = with_full_refs(drafts, items or [], issues or [])
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT id FROM planner.goal WHERE id = %s FOR UPDATE", (goal_id,))
@@ -867,16 +972,32 @@ def save(
         # A question about a task that loosens a guard is a person's to answer: a planner fix or a revision that
         # leaves it out does not answer it. It goes on into each new version until a person dismisses or answers
         # it, which takes it out of the version it was asked on (dismiss_gap).
-        cur.execute("SELECT gaps, later FROM planner.plan WHERE goal_id = %s AND version = %s", (goal_id, version - 1))
+        cur.execute(
+            "SELECT p.gaps, p.later, p.notes, p.waits, p.starts_without, "
+            "p.created_at <= coalesce(g.plan_approved_at, '-infinity') AS approved "
+            "FROM planner.plan p JOIN planner.goal g ON g.id = p.goal_id WHERE p.goal_id = %s AND p.version = %s",
+            (goal_id, version - 1),
+        )
         before = cur.fetchone()
         carried = [g for g in guard_gaps(before) if g not in (gaps or [])]
         gaps = [*(gaps or []), *carried]
         if later is None:
             later = list((before or {}).get("later") or [])
+        if notes is None:
+            notes = list((before or {}).get("notes") or [])
+        stands = before if before and not before["approved"] else {}
+        chosen = list(stands.get("starts_without") or [])
+        if source == EDITED:
+            named = {dep for entry in [*drafts, *items] for dep in entry.get("depends_on") or []}
+            chosen = [c for c in chosen if c["ref"] not in named]
+        drafts, items = without_waits(drafts, items, {c["ref"] for c in chosen})
+        # What Muxxy last found of each issue the plan still waits on. It looks again at once: waits_at is unset.
+        still = outside_waits({"drafts": drafts, "items": items, "issues": issues or [], "starts_without": chosen})
+        waits = [{k: v for k, v in w.items() if k != "failed"} for w in stands.get("waits") or [] if w["ref"] in still]
         cur.execute(
             "INSERT INTO planner.plan (goal_id, version, drafts, invalid, source, task_id, note, created_by, items, "
-            "summary, gaps, issues, stopped_at, gap_choices, invalid_facts, later) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "summary, gaps, issues, stopped_at, gap_choices, invalid_facts, later, notes, waits, starts_without) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             f"RETURNING {PLAN_COLUMNS}",
             (
                 goal_id,
@@ -896,6 +1017,9 @@ def save(
                 Jsonb({gap: options for gap, options in (gap_choices or {}).items() if gap in (gaps or [])}),
                 Jsonb({reason: facts for reason, facts in (invalid_facts or {}).items() if reason in invalid}),
                 Jsonb([str(line).strip() for line in later if str(line).strip()]),
+                Jsonb([str(line).strip() for line in notes if str(line).strip()]),
+                Jsonb(waits),
+                Jsonb(chosen),
             ),
         )
         return _plan(cur.fetchone())
@@ -941,6 +1065,32 @@ def dismiss_gap(conn: psycopg.Connection, goal_id: str, version: int, gap: str, 
             (Jsonb([g for g in gaps if g != gap]), gap, who, goal_id, version),
         )
         return True
+
+
+def settle_waits(conn: psycopg.Connection, plan: dict[str, Any], now: bool = True) -> dict[str, Any]:
+    """Writes what became of the plan's waits on issues outside it over its own version, as a dismissed gap is: its
+    tasks, decisions and issues, why it cannot be approved, and the waits with the issues its tasks start without.
+    Returns the plan as it then stands. now: whether Muxxy has just looked at each wait (plan_waits.py)."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "UPDATE planner.plan SET drafts = %s, items = %s, issues = %s, invalid = %s, invalid_facts = %s, waits = %s, "
+            "starts_without = %s, waits_at = CASE WHEN %s THEN now() END WHERE goal_id = %s AND version = %s "
+            f"RETURNING {PLAN_COLUMNS}",
+            (
+                Jsonb(plan["drafts"]),
+                Jsonb(plan["items"]),
+                Jsonb(plan["issues"]),
+                Jsonb(plan["invalid"]),
+                Jsonb(plan.get("invalid_facts") or {}),
+                Jsonb(plan["waits"]),
+                Jsonb(plan["starts_without"]),
+                now,
+                plan["goal_id"],
+                plan["version"],
+            ),
+        )
+        [row] = cur.fetchall()
+    return _plan(row)
 
 
 def from_task(conn: psycopg.Connection, goal_id: str, task_id: str) -> dict | None:

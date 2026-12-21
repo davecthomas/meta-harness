@@ -12,7 +12,8 @@ stand. Your result is that plan with your changes over it:
 - To keep a task with no acceptance checks or no Paths line, call $plan_issue with its ref and the decision
   keep, and give what is missing in checks and paths, after reading the code. Follow the rules for a
   new task's checks and paths.
-- Call $plan_summary again only when the summary or the gaps change, with all of the gaps that remain.
+- Call $plan_summary again only when the summary, the gaps or the notes change, with all of the gaps and
+  notes that remain.
 Each task in the plan so far is marked not started, running or done. A change to a task that is
 running or done becomes a new task, with a new draft_id. The running task goes on as it is.
 Change what the note asks for and nothing else. Where an instruction above says to write a task for

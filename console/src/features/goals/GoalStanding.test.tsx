@@ -52,6 +52,16 @@ test("a goal with nothing moving says, in the planner's one sentence, that it ne
   expect(screen.queryByTestId("said-details")).toBeNull();
 });
 
+// The question comes from the service with its buttons, so the banner offers what the Plan page does.
+test("a plan that asks about an issue in no goal offers the question's own buttons in the banner", () => {
+  const says = "Build the page waits for VL-12, which is open and in no goal.";
+  const key = "settle_wait:g-1:jira:VL-12";
+  const question = { key: "wait:jira:VL-12", kind: "wait" as const, says, ref: "jira:VL-12", buttons: [{ action: "add_waited" as const, label: "Add VL-12 to this goal" }, { action: "start_without" as const, label: "Start without it" }] };
+  show({ ...standingOf("needs_you", says.slice(0, -1), "", "plan"), need: { action: "settle_wait", key } }, [{ action: "settle_wait", key, ref: "jira:VL-12", what: says, question }]);
+  expect(screen.getByTestId("goal-standing").textContent).toContain(says);
+  expect(within(screen.getByTestId("goal-standing-buttons")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Add VL-12 to this goal", "Start without it"]);
+});
+
 test("needs another part of the page says in full leave the banner to that part", () => {
   for (const action of ["raise_budget", "raise_or_stop_watching"] as const) {
     const elsewhere = show(waiting, [{ action }]);

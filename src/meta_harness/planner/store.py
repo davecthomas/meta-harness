@@ -99,6 +99,9 @@ LINK_COLUMNS = (
     # When an approved plan, or an operator after it, took the issue into the goal, and what the plan says it
     # waits on beside what its own text names.
     "planned_at, plan_depends_on, "
+    # The issues its task starts without, by a person's choice on the plan, though its text may name them
+    # (plan_waits.py).
+    "starts_without, "
     # The status the issue is in and the one it needs first, while it waits for one, and what the goal's owner
     # chose for it (ready.py).
     "tracker_status, awaits_status, status_choice, "
@@ -931,6 +934,7 @@ def _add_ref(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, said: 
             conn.execute(
                 # The plan's decision to leave it out no longer stands: it is planned again before it runs.
                 "UPDATE planner.issue_link SET dropped = false, picked = %s, task_id = NULL, planned_at = NULL, "
+                "starts_without = '{}', "
                 "refused_reason = NULL, state = 'open', "
                 "held_reason = CASE WHEN held_kind = 'person' THEN NULL ELSE held_reason END, "
                 "held_fix_at = NULL, held_kind = NULLIF(held_kind, 'person') WHERE ref = %s",
@@ -967,7 +971,7 @@ def reopen_link(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
     with conn.transaction():
         done = conn.execute(
             "UPDATE planner.issue_link SET state = 'open', task_id = NULL, planned_at = NULL, plan_depends_on = '{}', "
-            "refused_reason = NULL, held_reason = CASE WHEN held_kind = %s THEN held_reason END, "
+            "starts_without = '{}', refused_reason = NULL, held_reason = CASE WHEN held_kind = %s THEN held_reason END, "
             "held_kind = CASE WHEN held_kind = %s THEN held_kind END, held_system = NULL, held_fix_at = NULL, "
             "follow_ups_since = CASE WHEN follow_ups_ref IS NULL THEN follow_ups_since ELSE now() END, "
             "follow_ups_ref = NULL, "
@@ -1409,15 +1413,30 @@ def _plan_row(cur: psycopg.Cursor[Any], goal_id: str, ref: str, repo: str) -> di
     return None if row["task_id"] else row
 
 
-def plan_keep(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, depends_on: list[str]) -> None:
+def waits_of(named: list[str], link: dict[str, Any] | None) -> list[str]:
+    """What an issue's task waits on: what the issue's own text names (named), and what its goal's plan says, less
+    the issues a person chose to start it without (plan_waits.py). link: the goal's link of the issue."""
+    link = link or {}
+    without = link.get("starts_without") or []
+    every: list[str] = [*named, *(link.get("plan_depends_on") or [])]
+    return [ref for ref in dict.fromkeys(every) if ref not in without]
+
+
+def plan_keep(
+    conn: psycopg.Connection, goal_id: str, ref: str, repo: str, depends_on: list[str], without: list[str] | None = None
+) -> None:
     """An approved plan takes the issue into the goal as it is, waiting on depends_on beside what its own text
-    names. It is the goal's whether or not its label swept it in yet, and is not held again for its size."""
+    names. It is the goal's whether or not its label swept it in yet, and is not held again for its size. without: the
+    issues a person chose to start the plan's tasks without, kept with any chosen before: its own text may still
+    name them."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         _plan_row(cur, goal_id, ref, repo)
         cur.execute(
             "UPDATE planner.issue_link SET planned_at = now(), plan_depends_on = %s, dropped = false, "
-            "held_reason = NULL, held_kind = NULL, held_system = NULL WHERE ref = %s AND goal_id = %s",
-            (list(dict.fromkeys(depends_on)), ref, goal_id),
+            "held_reason = NULL, held_kind = NULL, held_system = NULL, "
+            "starts_without = ARRAY(SELECT DISTINCT unnest(starts_without || %s::text[])) "
+            "WHERE ref = %s AND goal_id = %s",
+            (list(dict.fromkeys(depends_on)), list(without or []), ref, goal_id),
         )
 
 

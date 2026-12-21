@@ -52,6 +52,12 @@ export function PlanningBoard({ events }: { events: MhEvent[] }) {
               {summary.gaps.map((gap) => <Text key={gap} size="xs"><Said raw={gap} inline /></Text>)}
             </>
           )}
+          {summary.notes.length > 0 && (
+            <>
+              <Text size="xs" fw={600}>After it ships</Text>
+              {summary.notes.map((note) => <Text key={note} size="xs"><Said raw={note} inline /></Text>)}
+            </>
+          )}
         </Stack>
       )}
     </Stack>
