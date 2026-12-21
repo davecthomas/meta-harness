@@ -1,4 +1,5 @@
 import { useState, type SyntheticEvent } from "react";
+import { TicketText } from "../../components/TicketText";
 import { Anchor, Stack, Text } from "@mantine/core";
 import type { IssueProgress } from "../../api";
 import { IssueLink } from "../../components/ui";
@@ -54,8 +55,8 @@ export function SplitNote({ issue, from = [] }: { issue: IssueProgress; from?: s
           )}
         </Text>
       )}
-      {only && <Text size="sm">{only.charAt(0).toUpperCase() + only.slice(1)}</Text>}
-      {open && why && <Text size="sm">{why}</Text>}
+      {only && <Text size="sm"><TicketText>{only.charAt(0).toUpperCase() + only.slice(1)}</TicketText></Text>}
+      {open && why && <Text size="sm"><TicketText>{why}</TicketText></Text>}
       {from.length > 0 && <Text size="sm">Split from <Named refs={from} panel /></Text>}
     </Stack>
   );

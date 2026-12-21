@@ -31,7 +31,24 @@ const READS_ERRORS = new Set(["errorText", "errorMore", "ErrorAlert"]);
 const CLEANS = new Set(["say", "sayInline"]);
 const NAMES = new Set(["refLabel", "shortRef"]);
 
-export type Kind = "raw" | "name" | "promise" | "message";
+// A plan's, a review's and a conversation's own sentences name tickets: a page draws them through TicketText, Said or
+// Markdown, so each ticket in them is a link. Each entry is a receiver's name and the fields of it that hold such text.
+export const TICKET_FIELDS: Record<string, string[]> = {
+  question: ["says", "note", "answer"],
+  finding: ["says", "change"],
+  f: ["says", "change"],
+  review: ["says"],
+  decision: ["says", "note"],
+  again: ["says"],
+  fix: ["gap", "change"],
+  asked: ["question", "answer"],
+  p: ["question", "answer"],
+  answer: ["answer"],
+  found: ["note"],
+};
+const DRAWS_TICKETS = new Set(["TicketText", "Said", "Markdown", "Details", "AsWritten", "ErrorAlert", "ReadFailed", "title", "text"]);
+
+export type Kind = "raw" | "name" | "promise" | "message" | "ticket" | "address";
 export interface Case { file: string; kind: Kind; code: string }
 
 // What a text refuses: each phrase of REFUSED it holds, "as soon as" taken out first.
@@ -52,6 +69,16 @@ function shown(node: ts.Expression): ts.Expression[] {
   if (ts.isConditionalExpression(node)) return [...shown(node.whenTrue), ...shown(node.whenFalse)];
   return [node];
 }
+
+const isTicketField = (node: ts.Expression) => {
+  if (!ts.isPropertyAccessExpression(node)) return false;
+  const from = node.expression;
+  const name = ts.isIdentifier(from) ? from.text : ts.isPropertyAccessExpression(from) ? from.name.text : "";
+  return TICKET_FIELDS[name]?.includes(node.name.text) ?? false;
+};
+
+// Whether a text builds a ticket's address: a tracker's issue page, or its issue_url_prefix. refs.ts alone does.
+const buildsAddress = (text: string) => /https?:\/\/[^\s"']*\/(issues|browse)\//.test(text);
 
 const isRaw = (node: ts.Expression) => ts.isPropertyAccessExpression(node) && RAW.has(node.name.text);
 
@@ -88,6 +115,7 @@ export function cases(source: string, file: string): Case[] {
     const names = within(node);
     for (const value of shown(expression)) {
       if (isRaw(value) && !meets(names, DRAWS_TEXT)) add("raw", value);
+      else if (isTicketField(value) && !meets(names, DRAWS_TICKETS)) add("ticket", value);
     }
   };
   const visit = (node: ts.Node) => {
@@ -113,6 +141,11 @@ export function cases(source: string, file: string): Case[] {
     if (ts.isPropertyAccessExpression(node) && node.name.text === "message" && ["err", "error", "e"].includes(node.expression.getText())
       && !meets(within(node), READS_ERRORS)) {
       add("message", node);
+    }
+    if (file !== "features/trackers/refs.ts") {
+      if (ts.isPropertyAccessExpression(node) && node.name.text === "issue_url_prefix") add("address", node);
+      else if (ts.isTemplateExpression(node) && buildsAddress(node.getText())) add("address", node);
+      else if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && buildsAddress(node.text)) add("address", node);
     }
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node) || ts.isJsxText(node)) {
       if (!(node.parent && ts.isImportDeclaration(node.parent)) && refused(node.text).length && !inRefusedList(node)) add("promise", node);

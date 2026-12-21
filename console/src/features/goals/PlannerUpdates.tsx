@@ -1,4 +1,5 @@
 import { ConfigLink } from "../../components/ConfigLink";
+import { TicketText } from "../../components/TicketText";
 import { Details, Said } from "../../components/Said";
 import { Failed } from "../../components/Failed";
 import { useState } from "react";
@@ -78,8 +79,8 @@ export function FixFacts({ need }: { need: Pick<Need, "fixes" | "changes"> }) {
     <Stack gap={6} data-testid="planner-fix-facts">
       {shown.map((fix, i) => (
         <Text key={i} size="sm" data-testid="planner-fix-reason">
-          <Text span fw={600}>{fix.change}</Text>{" "}
-          <Text span c="dimmed">{fix.gap}</Text>
+          <Text span fw={600}><TicketText>{fix.change}</TicketText></Text>{" "}
+          <Text span c="dimmed"><TicketText>{fix.gap}</TicketText></Text>
         </Text>
       ))}
       {fixes.length > shown.length && <Text size="sm" c="dimmed">and {fixes.length - shown.length} more</Text>}

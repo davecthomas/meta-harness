@@ -81,6 +81,14 @@ test("each kind of case is found, and the same code drawn the right way is not",
   expect(kinds("const a = <PrLink url={task.pr_url} />;")).toEqual([]);
   expect(kinds("const a = 'I will check again within a minute.';")).toEqual(["promise"]);
   expect(kinds("const a = 'It starts as soon as there is room.';")).toEqual([]);
+  expect(kinds("const a = <Text>{question.says}</Text>;")).toEqual(["ticket"]);
+  expect(kinds("const a = <Text>{finding.change}</Text>;")).toEqual(["ticket"]);
+  expect(kinds("const a = <Text><TicketText>{question.says}</TicketText></Text>;")).toEqual([]);
+  expect(kinds("const a = <Markdown>{finding.change}</Markdown>;")).toEqual([]);
+  expect(kinds("const a = `https://x.atlassian.net/browse/${key}`;")).toEqual(["address"]);
+  expect(kinds("const a = `https://github.com/${repo}/issues/${n}`;")).toEqual(["address"]);
+  expect(kinds("const a = tracker.issue_url_prefix + key;")).toEqual(["address"]);
+  expect(kinds("const a = `https://x.atlassian.net/browse/${key}`;", "features/trackers/refs.ts")).toEqual([]);
   expect(kinds("setError(err instanceof Error ? err.message : String(err));")).toEqual(["message"]);
   expect(kinds("export const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));")).toEqual([]);
 });

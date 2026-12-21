@@ -1,4 +1,5 @@
 import { draftingSince, planningElapsed } from "./planClock";
+import { TicketText } from "../../components/TicketText";
 import { useNow } from "../../clock";
 import { speaking } from "../speech/SpeakButton";
 import { useEffect, useMemo, useState, useRef } from "react";
@@ -523,7 +524,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
       {/* Why YOLO stopped is the decision's sentence (planner/actions.py), said once: here only when no decision
           bar above says it. */}
       {yoloStopped && !barSays && (
-        <Text size="sm" mb="md" data-testid="plan-stopped">{shown.decision?.says}</Text>
+        <Text size="sm" mb="md" data-testid="plan-stopped"><TicketText>{shown.decision?.says ?? ""}</TicketText></Text>
       )}
       {drafting && (
         // What the planner is doing is the decision's sentence (planner/actions.py): the run writing the plan, or
@@ -535,7 +536,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
               {planningFor(draftingSince(shown), now)}
               {/* What happens next at the goal's autonomy, as its plan's decision says (planner/actions.py): a YOLO
                   goal plans again and approves its plan itself. */}
-              {shown.decision?.note}
+              <TicketText>{shown.decision?.note ?? ""}</TicketText>
             </Text>
             <Anchor component={Link} to={`/tasks/${shown.planning_task_id}`} size="sm">Open the planner task</Anchor>
           </Group>

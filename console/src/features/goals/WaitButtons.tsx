@@ -1,4 +1,5 @@
 import { Fragment } from "react";
+import { TicketText } from "../../components/TicketText";
 import { Group } from "@mantine/core";
 import type { Action } from "../../action";
 import type { PlanQuestion } from "../../api";
@@ -12,7 +13,7 @@ import { sayEach } from "./sayEach";
 // says which words name which issue, so no page looks for keys in the text.
 export function WaitSays({ says, links = [] }: { says: string; links?: { ref: string; name: string }[] }) {
   const named = links.filter((link) => link.name && issueUrl(link.ref) && says.includes(link.name));
-  if (!named.length) return <>{says}</>;
+  if (!named.length) return <TicketText>{says}</TicketText>;
   // The longest name first, so VL-12 is never found inside VL-120.
   const names = [...named].sort((a, b) => b.name.length - a.name.length);
   const parts: { text: string; ref?: string }[] = [];
@@ -25,7 +26,7 @@ export function WaitSays({ says, links = [] }: { says: string; links?: { ref: st
     rest = rest.slice(next.at + next.name.length);
   }
   if (rest) parts.push({ text: rest });
-  return <>{parts.map((part, i) => <Fragment key={i}>{part.ref ? <IssueLink issueRef={part.ref} /> : part.text}</Fragment>)}</>;
+  return <>{parts.map((part, i) => <Fragment key={i}>{part.ref ? <IssueLink issueRef={part.ref} /> : <TicketText>{part.text}</TicketText>}</Fragment>)}</>;
 }
 
 // The buttons of a plan's question about an issue in no goal that its tasks wait on: add it to the goal, or start
