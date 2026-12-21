@@ -43,6 +43,7 @@ from meta_harness.planner import (
     plans,
     ready,
     review_run,
+    plan_holds,
     sound,
     yolo,
     specs,
@@ -241,11 +242,12 @@ def register(
             )
 
     def has_sound(goal: dict, plan: dict | None, asks: dict) -> bool:
-        """Whether a yolo goal whose fixes ran out has a sound part of its plan to go on with. Read only then."""
+        """Whether a yolo goal whose fixes or planning runs ran out has a sound part of its plan to go on with.
+        Read only then."""
         first = ((asks.get("buttons") or [{}])[0]).get("action")
-        if plan is None or first != "fix_findings" or not yolo.stopped(goal, asks):
+        if plan is None or first not in yolo.SOUND_AFTER or not yolo.stopped(goal, asks):
             return False
-        return sound_part(goal["id"], plan) is not None
+        return goes_on(goal["id"], plan)
 
     def shown(goal: dict) -> dict:
         # Taken before the plan is read, so the plan read decides whether the step is still under way.
@@ -785,11 +787,23 @@ def register(
         problems = [(f["tasks"], f["says"]) for f in plan_review.open_blocking(goal_id)]
         return sound.part(plan, load(goal_id)["repos"], problems)
 
+    def goes_on(goal_id: str, plan: dict) -> bool:
+        """Whether Muxxy can go on without the parts of the plan that have a problem: a watching goal's intake
+        plan with problems the planner did not fix (plan_holds.due), or a plan with a sound part beside the
+        review's open problems."""
+        if plan.get("invalid"):
+            return plan_holds.due(load(goal_id), plan)
+        return sound_part(goal_id, plan) is not None
+
     def keep_sound(goal_id: str, who: str) -> dict:
-        """Make the plan's sound part its next version. It is approved, or stopped by the budget, as any other."""
+        """Make the plan's sound part its next version. It is approved, or stopped by the budget, as any other.
+        An intake's plan with problems the planner did not fix holds the issues they are about (plan_holds.go_on)."""
         goal = planning_goal(goal_id)
         with db.session(autocommit=True) as conn:
             plan = plans.latest(conn, goal_id)
+        if plan and plan.get("invalid") and plan_holds.due(goal, plan):
+            plan_holds.go_on(goal, plan, who, events)
+            return shown_now(goal_id)
         found = sound_part(goal_id, plan) if plan else None
         if found is None:
             raise errors.NotNow("every part of the plan has an open problem or waits on one. Fix them, or plan again")
@@ -831,6 +845,6 @@ def register(
     app.state.press_plan = press
     app.state.resume_approvals = resume_approvals
     app.state.stop_approvals = stop_approvals
-    app.state.plan_has_sound = lambda goal_id, plan: sound_part(goal_id, plan) is not None
+    app.state.plan_has_sound = goes_on
     app.state.plan_shown = shown
     yolo.show_with(shown)

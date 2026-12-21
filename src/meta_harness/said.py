@@ -1879,6 +1879,7 @@ HELD: dict[str, Kind] = {
     "split": Kind("This issue was split into smaller issues.", "Its parts do its work, so nothing is needed here."),
     "by_plan": Kind("The plan split this issue into tasks.", "Its parts do its work, so nothing is needed here."),
     "person": Kind("Only a person can do this issue's work.", "Take the step yourself, then press Done."),
+    "plan_problem": Kind("Muxxy could not plan this issue.", "Edit the issue, or press Plan again."),
 }
 
 
@@ -1890,6 +1891,13 @@ def _person_step(reason: str | None) -> str:
     if not words:
         return ""
     return words[0].lower() + words[1:] if words[1:2].islower() else words
+
+
+def _plan_problem(reason: str | None) -> str:
+    """The problem a plan_problem hold's reason names, as a clause that follows a colon; empty when it names none."""
+    from meta_harness.planner import plan_holds
+
+    return plan_holds.problem(reason)
 
 
 # What a hold says instead on a goal that plans its new issues by an intake (planner/intake.py): its issue that
@@ -1909,7 +1917,11 @@ def held_text(hold: str, voice: dict[str, Any] | None = None, reason: str | None
     step = _person_step(reason) if hold == "person" else ""
     if step:
         return _tone(f"Only a person can do this: {step}.", voice_settings.of({"voice": voice or {}})["tone"])
-    text = " ".join(_sentence(part) for part in (known.what, known.next) if part)
+    what = known.what
+    if hold == "plan_problem" and (problem := _plan_problem(reason)):
+        # The problem is in the text: a page hides a reason Muxxy wrote.
+        what = f"{what.rstrip('.')}: {problem}."
+    text = " ".join(_sentence(part) for part in (what, known.next) if part)
     return _tone(text, voice_settings.of({"voice": voice or {}})["tone"])
 
 

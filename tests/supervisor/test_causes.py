@@ -399,6 +399,7 @@ HELD = {
     "split": "split into o/r#8, o/r#9, which run in its place",
     "by_plan": "the plan split it into o/r#8 and o/r#9",
     "person": "Needs a person: grant the GitHub App the code scanning permission.",
+    "plan_problem": "Muxxy could not plan it: o/r#5 waits on something that isn't in the plan.",
 }
 
 

@@ -137,6 +137,9 @@ LIFTS = {
     "by_plan": "",
     # Work only a person can do: the place it is done in, else the issue.
     "person": "do_step",
+    # An intake could not plan it (plan_holds.py): an edit of the issue plans it again, and so does Plan again
+    # (HOLD_BUTTONS).
+    "plan_problem": "edit_issue",
 }
 # The lifts one need answers for every issue the hold holds, asked once and naming them (for_scopes), and what
 # an issue asks of its own when no such need names it: a refusal the connection's scopes do not explain is lifted by
@@ -160,6 +163,8 @@ LIFT_BUTTONS = {
     "open_issue": ("open_issue",),
     "": (),
 }
+# The buttons of a kind of hold whose lift draws others: Plan again lifts a plan_problem hold too.
+HOLD_BUTTONS = {"plan_problem": ("plan_again_issue", "open_issue")}
 # What an issue's card offers when its failed task stopped larger than one run and Muxxy no longer splits it itself
 # (auto_split.offers_split): a person's Split, whose parts run in the task's place.
 OUTGROWN_BUTTONS = ("split",)
@@ -229,7 +234,7 @@ def held_view(link: dict, outgrown: bool = False, muxxy_lifts: bool = False) -> 
     held = bool(link.get("held_reason"))
     kind = failures.hold_of(link) if held else ""
     lift = lifted_by(link)
-    buttons = LIFT_BUTTONS.get(lift, ()) if lift else (OUTGROWN_BUTTONS if outgrown else ())
+    buttons = (HOLD_BUTTONS.get(kind) or LIFT_BUTTONS.get(lift, ())) if lift else (OUTGROWN_BUTTONS if outgrown else ())
     if self_filed(link):
         buttons = tuple(button for button in buttons if button != "open_issue")
     if muxxy_lifts and held:

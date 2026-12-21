@@ -12,7 +12,9 @@ It stops for what it must not decide or cannot settle:
 - Serious problems a review found that the planner could not fix. After MAX_TRIES fix runs, the tasks they are
   about are left out and the rest goes on (sound.py). A problem about the whole plan leaves no sound part, so
   the plan waits with it shown. A plan is never approved with a serious problem open.
-- A plan that still cannot be approved after MAX_TRIES planning runs.
+- A plan that still cannot be approved after MAX_TRIES planning runs. A watching goal's intake goes on then with
+  the part its problems are not about, and holds the issues they are about (plan_holds.py). With no part sound,
+  it holds every issue of the plan and ends the intake.
 - A plan whose goal has its plans reviewed, and whose review did not start or did not finish. A yolo goal's
   plan is never approved unreviewed while its goal asks for reviews: the plan's first button is then the
   review (actions.plan_decision), and Muxxy takes that once for the version. When that review reads nothing
@@ -43,8 +45,11 @@ TAKEN = ("approve_plan", "accept_fix", "fix_findings", "replan", "review_plan")
 # How many times a step that spends a planning run is taken for one goal before the plan waits for its owner.
 MAX_TRIES = 2
 BOUNDED = ("fix_findings", "replan", "review_plan")
-# Once fix_findings has had its tries: go on with the plan's sound part, as its next version (sound.py).
+# Once fix_findings has had its tries, or replan has for an intake's plan: go on with the plan's sound part, as its
+# next version (sound.py, plan_holds.py).
 KEEP_SOUND = "keep_sound"
+# The steps whose tries, once used, Muxxy goes on from with the plan's sound part.
+SOUND_AFTER = ("fix_findings", "replan")
 STOPS = {
     "raise_budget": "YOLO stopped at the budget: only you can raise it.",
     "raise_or_stop_watching": "YOLO stopped at the month's budget: only you can raise it.",
@@ -97,7 +102,7 @@ def next_step(goal: dict, plan: dict | None, decision: dict, has_sound: bool = F
         return ""
     action = buttons[0]["action"]
     if stopped(goal, decision, plan):
-        return KEEP_SOUND if action == "fix_findings" and has_sound else ""
+        return KEEP_SOUND if action in SOUND_AFTER and has_sound else ""
     return action
 
 
@@ -290,13 +295,13 @@ async def step(
     """Takes the plan's recommended step for a yolo goal, as its owner. Returns the action taken, or "".
 
     decision: what the Plan page shows (actions.plan_decision). press(goal_id, action, who) does what the
-    button does. has_sound(plan): whether the plan has a sound part to go on with (sound.py). Nothing is taken while the plan is being written or reviewed (no buttons), for a step this
+    button does. has_sound(plan): whether the plan has a sound part to go on with (sound.py, plan_holds.py). Nothing is taken while the plan is being written or reviewed (no buttons), for a step this
     version already had, or where `stopped` says why not.
     """
     if plan is None:
         return ""
     first = ((decision.get("buttons") or [{}])[0]).get("action")
-    sound = first == "fix_findings" and bool(stopped(goal, decision, plan)) and await asyncio.to_thread(has_sound, plan)
+    sound = first in SOUND_AFTER and bool(stopped(goal, decision, plan)) and await asyncio.to_thread(has_sound, plan)
     action = next_step(goal, plan, decision, sound)
     if not action:
         return ""
