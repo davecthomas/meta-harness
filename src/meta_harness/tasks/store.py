@@ -3,7 +3,7 @@
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, LiteralString
+from typing import Any, LiteralString, cast
 
 import psycopg
 from psycopg.rows import DictRow, dict_row
@@ -606,11 +606,11 @@ def list_tasks(
         order = sorting.order_by(SORTS, sort, descending, TIE_ORDER)
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            f"SELECT {COLUMNS} FROM tasks.task {where} ORDER BY {order} LIMIT %s OFFSET %s",
+            cast(LiteralString, f"SELECT {COLUMNS} FROM tasks.task {where} ORDER BY {order} LIMIT %s OFFSET %s"),
             [*params, limit, offset],
         )
         rows = [_jsonable(row) for row in cur.fetchall()]
-        cur.execute(f"SELECT count(*) AS n FROM tasks.task {where}", params)
+        cur.execute(cast(LiteralString, f"SELECT count(*) AS n FROM tasks.task {where}"), params)
         return rows, cur.fetchone()["n"]
 
 
@@ -632,7 +632,7 @@ def matching_ids(
     database cannot do."""
     where, params, _ = _filtered(caller, statuses, goal_id, pr, q, waiting, smoke, has_it, stages, claimed, ids)
     with conn.cursor() as cur:
-        cur.execute(f"SELECT id FROM tasks.task {where} ORDER BY {TIE_ORDER}", params)
+        cur.execute(cast(LiteralString, f"SELECT id FROM tasks.task {where} ORDER BY {TIE_ORDER}"), params)
         return [row[0] for row in cur.fetchall()]
 
 
@@ -724,7 +724,10 @@ def set_status(
         for name, value in fields.items():
             sets.append(f"{name} = %s")
             params.append(value)
-        cur.execute(f"UPDATE tasks.task SET {', '.join(sets)} WHERE id = %s RETURNING {COLUMNS}", [*params, task_id])
+        cur.execute(
+            cast(LiteralString, f"UPDATE tasks.task SET {', '.join(sets)} WHERE id = %s RETURNING {COLUMNS}"),
+            [*params, task_id],
+        )
         return _jsonable(cur.fetchone()), previous
 
 
