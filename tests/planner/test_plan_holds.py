@@ -360,7 +360,7 @@ def test_the_reason_names_the_problem_in_one_sentence():
 def test_a_hold_for_an_unknown_wait_lifts_on_the_sweep_and_the_next_intake_plans_it(client, parts):
     events, _, tasks = parts
     goal, ref = _held_alone(client, parts, _unknown, UNKNOWN)
-    assert plan_holds.unknown_wait(_link(ref)["held_reason"])
+    assert "in the plan" in _link(ref)["held_reason"]
 
     _sweep(client, goal)
 

@@ -12,7 +12,7 @@ When no part of the plan is sound, every issue in it is held the same way and th
 sweep starts an intake for the issues that joined since.
 
 A held issue is planned again only when its text changes (`still_held`, which the sweep asks) or its owner
-presses Plan again (`lift`). One exception: a hold for a wait on a name no plan has (`unknown_wait`) lifts once
+presses Plan again (`lift`). One exception: a hold for a wait on a name no plan has (`UNKNOWN_WAITS`) lifts once
 by itself, since an earlier plan's task may have become an issue since (planning.named_before). If the next plan
 holds it for the same problem, it stays held. No sweep plans it otherwise, so a problem the planner cannot fix spends no more
 planning runs. When Plan again starts no planning run that plans the issue (`in_run`), the hold goes back on
@@ -37,12 +37,8 @@ OPENING = "Muxxy could not plan it: "
 # may get it before `restore` puts the hold back.
 UNPLANNED = "after_plan"
 # How the planner words a wait on a name no plan has (plans.problems), now and before.
-UNKNOWN_WAITS = ("isn't in the plan", "is not in the plan")
-
-
-def unknown_wait(held_reason: str | None) -> bool:
-    """Whether a held reason is the problem of a wait on a name no plan has."""
-    return any(words in str(held_reason or "") for words in UNKNOWN_WAITS)
+# Matched in SQL, since a hold records no cause apart from its reason.
+UNKNOWN_WAITS = ("%isn't in the plan%", "%is not in the plan%")
 
 
 def problems_of(goal: dict[str, Any], plan: dict[str, Any]) -> list[plans.Problem]:
@@ -206,13 +202,13 @@ def still_held(goal_id: str, issue: Issue) -> bool:
     now = copies.text_hash(issue.title, issue.body)
     with db.session(autocommit=True) as conn, conn.transaction():
         row = conn.execute(
-            "SELECT held_text_hash, held_reason, hold_auto_lifted FROM planner.issue_link "
+            "SELECT held_text_hash, held_reason LIKE ANY(%s), hold_auto_lifted FROM planner.issue_link "
             "WHERE ref = %s AND goal_id = %s AND held_kind = %s FOR UPDATE",
-            (issue.ref, goal_id, HOLD),
+            (list(UNKNOWN_WAITS), issue.ref, goal_id, HOLD),
         ).fetchone()
         if row is None:
             return False
-        if unknown_wait(row[1]) and not row[2]:
+        if row[1] and not row[2]:
             conn.execute(
                 "UPDATE planner.issue_link SET held_kind = NULL, held_reason = NULL, held_text_hash = NULL, "
                 "hold_auto_lifted = true WHERE ref = %s AND goal_id = %s AND state = 'open' AND task_id IS NULL "
