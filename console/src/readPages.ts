@@ -11,7 +11,7 @@ import { shown, useData } from "./data";
 export function useReadPages<T>(described: (offset: number, limit: number) => Read<Page<T>>, pageSize: number, key: string, most: number) {
   const [asked, setAsked] = useState({ key, rows: pageSize });
   const rows = asked.key === key ? Math.min(asked.rows, most) : pageSize;
-  const now = useData(described(0, rows));
+  const now = useData(described(0, rows), { keep: true });
   // The shorter read this one grew from, as the store holds it, until the longer one lands.
   const before = now.data === null && rows > pageSize ? shown(described(0, rows - pageSize)) : null;
   const page = now.data ?? before;
