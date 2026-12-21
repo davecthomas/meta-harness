@@ -22,7 +22,7 @@ async function onTop(buttons: Locator[]): Promise<string[]> {
 
 test("the save prompt opens on top of the Make active dialog, takes the keyboard, and a press on each of its buttons lands on it", async ({ page }) => {
   const { asked } = await serve(page);
-  await page.goto("/config");
+  await page.goto("/config?kind=ai_models");
   await page.locator("main").first().waitFor();
   await page.waitForLoadState("networkidle");
 

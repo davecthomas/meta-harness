@@ -71,19 +71,20 @@ def client():
 def test_every_kind_is_seeded_from_its_file_on_first_read(client):
     listed = client.get("/v1/config").json()["kinds"]
 
+    # The order a goal runs, which is the order of the console's tabs (tests/config/test_kind_order.py).
     assert [k["kind"] for k in listed] == [
-        "ai_models",
-        "tiers",
-        "profiles",
-        "repos",
         "trackers",
-        "skills",
+        "repos",
         "planning",
         "task_policy",
-        "advanced",
+        "tiers",
+        "ai_models",
+        "profiles",
+        "skills",
         "system_health",
-        "other_harnesses",
         "machine_prices",
+        "other_harnesses",
+        "advanced",
     ]
     assert all(k["version"] == 1 and k["edited_by"] == "seed" for k in listed)
     assert client.get("/v1/config/tiers").json()["document"] == TIERS

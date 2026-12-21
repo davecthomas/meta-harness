@@ -724,36 +724,11 @@ def _check_machine_prices(document: dict[str, Any], others: dict[str, dict[str, 
     return scale.check(document, others)
 
 
+# The kinds in the order a goal runs, which is the order of the Configuration page's tabs and the order GET /v1/config
+# reads them in. On a new deployment that read saves each kind's first version, and a first version may read only a
+# kind before it (tests/config/test_kind_order.py). A kind with no tab sits beside its tab: Repositories after
+# Issue trackers, and Router tiers just before AI models, whose first version reads it.
 KINDS: dict[str, Kind] = {
-    "ai_models": Kind(
-        "ai_models",
-        "AI models",
-        "Every model Muxxy uses, by job, and the models it may use.",
-        _seed_models,
-        _check_models,
-        "from the models each service was reading",
-    ),
-    "tiers": Kind(
-        "tiers",
-        "Router tiers",
-        "Which profile and model a task runs on, by how hard it is.",
-        seed_tiers,
-        check_tiers,
-    ),
-    "profiles": Kind(
-        "profiles",
-        "Harness profiles",
-        "What an agent may use and how long it may run.",
-        seed_profiles,
-        check_profiles,
-    ),
-    "repos": Kind(
-        "repos",
-        "Repositories",
-        "The repositories goals may change.",
-        seed_repos,
-        check_repos,
-    ),
     "trackers": Kind(
         "trackers",
         "Issue trackers",
@@ -761,12 +736,12 @@ KINDS: dict[str, Kind] = {
         tracker_registry.seed,
         tracker_registry.check,
     ),
-    "skills": Kind(
-        "skills",
-        "Skills",
-        "Instructions an agent loads for a kind of work.",
-        seed_skills,
-        check_skills,
+    "repos": Kind(
+        "repos",
+        "Repositories",
+        "The repositories goals may change.",
+        seed_repos,
+        check_repos,
     ),
     "planning": Kind(
         "planning",
@@ -782,13 +757,34 @@ KINDS: dict[str, Kind] = {
         seed_task_policy,
         check_task_policy,
     ),
-    "advanced": Kind(
-        "advanced",
-        "Advanced",
-        "Spend limits and other settings a sysadmin tunes, each with its default.",
-        _seed_advanced,
-        _check_advanced,
-        "from the task policy",
+    "tiers": Kind(
+        "tiers",
+        "Router tiers",
+        "Which profile and model a task runs on, by how hard it is.",
+        seed_tiers,
+        check_tiers,
+    ),
+    "ai_models": Kind(
+        "ai_models",
+        "AI models",
+        "Every model Muxxy uses, by job, and the models it may use.",
+        _seed_models,
+        _check_models,
+        "from the models each service was reading",
+    ),
+    "profiles": Kind(
+        "profiles",
+        "Harness profiles",
+        "What an agent may use and how long it may run.",
+        seed_profiles,
+        check_profiles,
+    ),
+    "skills": Kind(
+        "skills",
+        "Skills",
+        "Instructions an agent loads for a kind of work.",
+        seed_skills,
+        check_skills,
     ),
     "system_health": Kind(
         "system_health",
@@ -797,6 +793,13 @@ KINDS: dict[str, Kind] = {
         _seed_system_health,
         _check_system_health,
     ),
+    "machine_prices": Kind(
+        "machine_prices",
+        "Machine prices",
+        "The machine types Muxxy's VM can run on and what each costs per hour, for the Scale and cost page.",
+        _seed_machine_prices,
+        _check_machine_prices,
+    ),
     "other_harnesses": Kind(
         "other_harnesses",
         "Other harnesses",
@@ -804,11 +807,12 @@ KINDS: dict[str, Kind] = {
         _seed_other_harnesses,
         _check_other_harnesses,
     ),
-    "machine_prices": Kind(
-        "machine_prices",
-        "Machine prices",
-        "The machine types Muxxy's VM can run on and what each costs per hour, for the Scale and cost page.",
-        _seed_machine_prices,
-        _check_machine_prices,
+    "advanced": Kind(
+        "advanced",
+        "Advanced",
+        "Spend limits and other settings a sysadmin tunes, each with its default.",
+        _seed_advanced,
+        _check_advanced,
+        "from the task policy",
     ),
 }

@@ -273,13 +273,14 @@ def planner_file() -> dict[str, Any]:
 
 def seed() -> dict[str, Any]:
     """The kind's first version: what the services read now. Where they read the database, that is the active
-    tiers, planning and task policy versions as saved; otherwise the deployment's files."""
+    tiers, planning and task policy versions as saved; otherwise the deployment's files.
+
+    Read with store.settled_document, which seeds nothing and takes no lock. GET /v1/config and a save seed the kinds
+    in their order (kinds.KINDS), and those three come before this one: a read that seeded them again, on another
+    connection, would wait forever on the locks of the seeds not yet committed."""
     from meta_harness.config import store
-    from meta_harness.config.kinds import KINDS
 
-    def read(kind: str) -> dict[str, Any]:
-        return store.active_document(kind)[1] if store.from_database() else KINDS[kind].seed()
-
+    read = store.settled_document
     return derive(read("tiers"), read("planning"), read("task_policy"), planner_file())
 
 

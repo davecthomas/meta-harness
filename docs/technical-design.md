@@ -155,6 +155,16 @@ kinds. `config.config_version` keeps every version, and `config.active` the acti
 first versions.
 
 - With `MH_CONFIG_SOURCE=db`, as in production, services read the active versions. Otherwise they read the files.
+- `KINDS` lists the kinds in the order a goal runs, and the console's tabs follow it: Issue trackers, Planning, Task
+  policy, AI models, Harness profiles, Skills, System health, Machine prices, Other harnesses, Advanced. Repositories,
+  whose settings are on the Repos page, comes after Issue trackers. Router tiers comes just before AI models.
+  `GET /v1/config` reads the kinds in this order, and on a new deployment that read saves each first version. A first
+  version reads only kinds before it: AI models reads Router tiers, Planning and Task policy, and Advanced reads
+  Planning and Task policy. `tests/config/test_kind_order.py` fails a first version that reads a later kind.
+- `/config` with no `kind` opens on the tab this browser showed last, kept under `mh:config-tab`. Its address then
+  becomes `/config?kind=<tab>`, so Back returns to the tab shown before. With no tab kept, or one the page no longer
+  offers, it opens on Issue trackers. A `kind` in the address always wins, and the page keeps each tab it shows. A
+  browser that blocks storage opens the first tab, with no error.
 - `ai_models` holds every model and the `router` section. Services take the coding tiers from it, not from `tiers`, so a
   save or rollback of `tiers` is refused (409) while `ai_models` has a router, and says to save in AI models.
 - The classifiers, each coding tier and each other AI job have their own `allowed` list (`config/ai_models.py`). A save
