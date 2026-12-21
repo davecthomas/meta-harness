@@ -14,6 +14,7 @@ Each connection is one row of `planner.github_connection`, with the token encryp
 """
 
 from meta_harness import errors
+import asyncio
 import logging
 import secrets
 from collections.abc import Callable
@@ -47,7 +48,7 @@ class OwnersIn(BaseModel):
 def row_of(identity: str) -> dict | None:
     with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            "SELECT identity, login, token, scopes, state, nonce, connected_at, checked_at, owners, reached "
+            "SELECT identity, login, user_id, token, scopes, state, nonce, connected_at, checked_at, owners, reached "
             "FROM planner.github_connection WHERE identity = %s",
             (identity,),
         )
@@ -120,6 +121,29 @@ def save_reached(identity: str, owners: list[dict[str, Any]], repos: list[dict[s
         )
 
 
+async def keep_account(identity: str, token: str, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    """Keeps the GitHub account's number for a connection made before Muxxy kept it (logins.noreply). token: the
+    connection's own. One GitHub does not give now is asked for at the next read of the person's repos."""
+    row = await asyncio.to_thread(row_of, identity)
+    if row is None or row["user_id"] is not None:
+        return
+    try:
+        login, user_id = await github_user.account_of(token, transport)
+    except github_user.GitHubUserError as err:
+        log.warning("could not read %s's GitHub account: %s", identity, err, extra={"problem": "outside"})
+        return
+
+    def keep() -> None:
+        with db.session(autocommit=True) as conn:
+            conn.execute(
+                "UPDATE planner.github_connection SET login = %s, user_id = %s WHERE identity = %s",
+                (login, user_id, identity),
+            )
+
+    if user_id is not None:
+        await asyncio.to_thread(keep)
+
+
 def reached_repos_of(identity: str) -> tuple[float, list[dict[str, Any]]] | None:
     """The repos the operator's last read found, with when (seconds since the epoch); None before a first read,
     or for a connection that does not work."""
@@ -181,12 +205,13 @@ def register(
                 "Press Connect GitHub to start again"
             )
         got = await github_user.exchange(config, body.code, transport)
-        login = await github_user.login_of(got["token"], transport)
+        login, user_id = await github_user.account_of(got["token"], transport)
         with db.session(autocommit=True) as conn:
             conn.execute(
-                "UPDATE planner.github_connection SET login = %s, token = %s, scopes = %s, state = 'connected', "
-                "nonce = NULL, connected_at = now(), checked_at = now(), updated_at = now() WHERE identity = %s",
-                (login, github_user.encrypt(config, got["token"]), got["scopes"], who),
+                "UPDATE planner.github_connection SET login = %s, user_id = %s, token = %s, scopes = %s, "
+                "state = 'connected', nonce = NULL, connected_at = now(), checked_at = now(), updated_at = now() "
+                "WHERE identity = %s",
+                (login, user_id, github_user.encrypt(config, got["token"]), got["scopes"], who),
             )
         events.emit("github_connected", {"login": login, "scopes": got["scopes"]}, actor=who)
         log.info("%s connected GitHub as %s", who, login)

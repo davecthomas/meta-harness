@@ -66,7 +66,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from meta_harness import ai, errors, issue_text, outbound, spend
+from meta_harness import ai, errors, issue_text, logins, outbound, spend
 from meta_harness.outbound import credentials
 from meta_harness.planner import assignees, completing, copies, filings, muxxy_devs, ready, sizing, splits
 from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
@@ -256,7 +256,10 @@ async def _write(
         )
         if ready.sized is not None:
             # What the sweep compares the issue with once a goal takes it in: the words as the tracker has them.
-            written = {**ready.sized, filings.WRITTEN_WORDS: copies.words_hash(title, body)}
+            words = [str(title), str(body)]
+            if where == outbound.GITHUB:
+                words = await logins.on_repo(draft.repo, words)
+            written = {**ready.sized, filings.WRITTEN_WORDS: copies.words_hash(*words)}
             await asyncio.to_thread(filings.keep, draft.key, sizing=written)
         if draft.epic:
             issue = await writer.create_epic(draft.repo, title, body, labels)

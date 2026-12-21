@@ -105,6 +105,7 @@ async def reachable(
     _held[identity] = (time.time(), repos)
     answer = await _whole(identity, _held[identity], False, None)
     await asyncio.to_thread(github_api.save_reached, identity, answer["owners"], repos)
+    await github_api.keep_account(identity, token, transport)
     return answer
 
 

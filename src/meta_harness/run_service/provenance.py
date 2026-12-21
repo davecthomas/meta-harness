@@ -42,6 +42,8 @@ FIELDS = {
     "filing": "Meta-Harness-Filing",
 }
 VERSION_TRAILER = "Meta-Harness-Version"
+# The trailer GitHub reads a co-author from.
+CO_AUTHOR_TRAILER = "Co-authored-by"
 LINE = re.compile(r"^Provenance:[ \t]*meta-harness[ \t]+(\S+)(.*)$", re.MULTILINE)
 TRAILER = re.compile(r"^(Meta-Harness-[A-Za-z]+):[ \t]*(\S.*?)[ \t]*$", re.MULTILINE)
 
@@ -56,11 +58,14 @@ class Provenance:
     run: str = ""
     model: str = ""
     round: int | None = None
-    # The operator a post speaks for, such as the author of a line comment from the console.
+    # The person a post speaks for, such as the author of a line comment from the console. On Muxxy's own repo their
+    # email is written as their GitHub login (meta_harness/logins.py).
     by: str = ""
     # The mark of the filing an issue is (planner/filings.py): a second try of the work that files it finds it.
     filing: str = ""
     version: str = ""
+    # Whom a merge commit credits beside its author, each as git names one, `name <address>` (merge_credit.py).
+    co_authors: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS:
@@ -102,7 +107,8 @@ def trailers(p: Provenance) -> list[str]:
     """The provenance as git trailer lines, for a commit message."""
     values = p.fields()
     found = [f"{VERSION_TRAILER}: {values.pop('version')}"]
-    return found + [f"{FIELDS[name]}: {value}" for name, value in values.items()]
+    found += [f"{FIELDS[name]}: {value}" for name, value in values.items()]
+    return found + [f"{CO_AUTHOR_TRAILER}: {author}" for author in p.co_authors]
 
 
 def commit_message(message: str, p: Provenance, *more: str) -> str:

@@ -53,7 +53,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from meta_harness import acting, display, errors, github_app, local_repos, outbound, passes, remote
+from meta_harness import acting, display, errors, github_app, local_repos, logins, outbound, passes, remote
 from meta_harness import work as _work
 from meta_harness.github_app import GitHubAppError, GitHubApps, git_auth_env
 from meta_harness.said import capped
@@ -810,6 +810,14 @@ def _check_summary(output: dict) -> str:
 
 
 MERGE = {"contents": "write", "pull_requests": "write"}
+# A push that changes a workflow file.
+PUSH_WORKFLOWS = {**WRITE_CODE, "workflows": "write"}
+# Every set of permissions a call here asks the App for. System health checks that the App holds them all on Muxxy's
+# own repo (health/checks.py asked).
+APP_ASKS = (
+    READ_CODE, WRITE_CODE, READ_ISSUES, OPEN_PULL_REQUEST, READ_CHECKS, REVIEW, READ_PULL_REQUEST, READ_ACTIONS,
+    READ_CODE_ALERTS, READ_DEPENDENCY_ALERTS, WRITE_ACTIONS, MERGE, PUSH_WORKFLOWS,
+)  # fmt: skip
 
 
 def _when(release: dict[str, Any]) -> datetime | None:
@@ -1174,7 +1182,10 @@ class GitHub:
 
     async def _github(self, repo: str, permissions: dict[str, str], method: str, path: str, **kwargs):
         """A REST call for the repo: as the operator the running work acts as (meta_harness.acting), else on the
-        App's installation token with these permissions."""
+        App's installation token with these permissions. Text written to Muxxy's own repo names people by their
+        GitHub login (meta_harness.logins)."""
+        if "json" in kwargs:
+            kwargs["json"] = await logins.on_repo(repo, kwargs["json"])
         if who := self._who(repo):
             try:
                 return await acting.call(who, method, path, **kwargs)
@@ -1400,6 +1411,7 @@ class GitHub:
         Every git command names git_dir and the workspace outright, so the
         `.git` file pi could rewrite in the workspace decides nothing.
         """
+        commit_message = await logins.on_repo(repo, commit_message)
         base = await run_git(git_dir, workspace, "rev-parse", "--abbrev-ref", "origin/HEAD")
         base = base.removeprefix("origin/")
         current = await run_git(git_dir, workspace, "rev-parse", "--abbrev-ref", "HEAD")
@@ -1459,7 +1471,7 @@ class GitHub:
             if not await approved(change):
                 raise ApprovalNeeded(change, branch, base)
             if workflows:
-                permissions = {**WRITE_CODE, "workflows": "write"}
+                permissions = PUSH_WORKFLOWS
         env = None if is_local(repo) else git_auth_env(await self._token(repo, permissions))
         try:
             await run_git(
@@ -2408,7 +2420,7 @@ class GitHub:
             if err.status not in (405, 409, 422):
                 raise
             refused = str(err)
-        pull = await self._github(repo, {"pull_requests": "read"}, "GET", f"/repos/{repo}/pulls/{number}")
+        pull = await self._github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}")
         done = _merged(pull, head_sha)
         if done is not None:
             return done

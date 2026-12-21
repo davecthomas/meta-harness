@@ -73,6 +73,7 @@ from meta_harness.run_service import (
     provenance,
     provenance_headers,
     repo_holder,
+    merge_credit,
     routing,
     run_grants,
     run_provenance,
@@ -3697,6 +3698,7 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                         held=failures.HELD_APPROVAL,
                         approval=gate.said,
                     )
+            merged_by = await merge_credit.signed(request.repo, request.task_id, request.goal_id)
             # A document's fix merges by itself only when it changes the document alone, at every level.
             only = (
                 None

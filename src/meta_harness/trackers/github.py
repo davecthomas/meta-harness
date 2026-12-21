@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import quote
 
 from meta_harness import outbound
-from meta_harness import acting
+from meta_harness import acting, logins
 from meta_harness.github_app import GitHubAppError, GitHubApps
 from meta_harness.code_hosts import CodeHostSettingError, app_failed
 from meta_harness.issue_text import acceptance_checks, issue_paths
@@ -49,6 +49,8 @@ SCHEME = "github"
 READ_ISSUES = {"issues": "read"}
 # Creating a plan's issues and the goal's label for them, commenting, and closing.
 WRITE_ISSUES = {"issues": "write"}
+# Every set of permissions a call here asks the App for (health/checks.py asked).
+APP_ASKS = (READ_ISSUES, WRITE_ISSUES)
 REF = re.compile(r"^github:(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
 # "Depends on: #12, owner/repo#13" lines in an issue body.
 DEPENDS_LINE = re.compile(r"^\s*depends on:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
@@ -168,7 +170,10 @@ class GitHubTracker:
                 raise
 
     async def _call(self, repo: str, permissions: dict[str, str], method: str, path: str, **kwargs):
-        """One GitHub call, its failure as a TrackerError, so no caller needs to know the tracker is GitHub."""
+        """One GitHub call, its failure as a TrackerError, so no caller needs to know the tracker is GitHub. Text
+        written to Muxxy's own repo names people by their GitHub login (meta_harness.logins)."""
+        if "json" in kwargs:
+            kwargs["json"] = await logins.on_repo(repo, kwargs["json"])
         try:
             return await acting.github(self.apps, repo, permissions, method, path, **kwargs)
         except GitHubAppError as err:
