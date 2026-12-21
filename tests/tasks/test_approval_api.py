@@ -491,6 +491,17 @@ def test_a_change_closed_or_started_over_while_it_waits_counts_as_not_approved(a
         assert world.entries() == [], route
 
 
+def test_a_change_closed_because_its_owners_role_ended_counts_for_nothing(api, world):  # noqa: F811
+    """Someone added back is New, with none of what they left waiting held against them."""
+    _record(world.conn, "ass")
+    task = _waiting(world)
+    world.conn.execute("UPDATE planner.console_user SET muxxy_dev = false WHERE email = %s", (PAT,))
+    trust.start_over(world.conn, PAT, ROOT_USER)
+    done = api.post(f"/v1/tasks/{task}/cancel", json={"reason": "its owner left"}, headers=_as(SERVICE_KEY))
+    assert done.status_code in (200, 202), done.text
+    assert world.entries()[-1] == ("started_over", False)
+
+
 # What ends an approval
 
 
