@@ -20,6 +20,8 @@ from temporalio.worker import Worker
 from meta_harness.run_service.base_checks import BaseChecksRequest, BaseChecksResult, FailedBaseCheck
 from meta_harness.run_service.security_review import judged
 from meta_harness.run_service.shared import (
+    ApprovalDue,
+    ApprovalRequest,
     BaseHealth,
     BaseHealthRequest,
     BaseRepair,
@@ -173,6 +175,14 @@ class Script:
     # What cleanup_run reads off a run's grant: None for a cost no one learned.
     cleanup_cost: str | None = "0"
 
+    # Whether the task works on Muxxy's own repo, and what the gate says of its change each time a review passed
+    # (change_gate.approval_due), in order. None left: the goal decides.
+    own_repo: bool = False
+    dues: list[ApprovalDue] = field(default_factory=list)
+    dues_asked: list[ApprovalRequest] = field(default_factory=list)
+    # What a held review asked the goal's level by: the goal, and the task on Muxxy's own repo.
+    nobody_asked: list[tuple[str, str]] = field(default_factory=list)
+
     # What the agent's blocked tool reported: the first run ends `blocked` with it, and changes nothing.
     run_blocked: dict | None = None
     # What the agent's needs_work tool reported: the first run ends `needs_work` with it, after changing a file.
@@ -205,7 +215,13 @@ class Script:
                 title="Fix the bug",
                 description="The bug is in app.py.",
                 checks=["pytest -q"],
+                on_muxxy=self.own_repo,
             )
+
+        @activity.defn(name="approval_due")
+        async def approval_due(request: ApprovalRequest) -> ApprovalDue:
+            self.dues_asked.append(request)
+            return self.dues.pop(0) if self.dues else ApprovalDue()
 
         @activity.defn(name="route")
         async def route(request: RouteRequest) -> RouteResult:
@@ -438,7 +454,8 @@ class Script:
             )
 
         @activity.defn(name="asks_nobody")
-        async def asks_nobody(goal_id: str) -> bool:
+        async def asks_nobody(goal_id: str, task_id: str = "") -> bool:
+            self.nobody_asked.append((goal_id, task_id))
             return self.nobody
 
         @activity.defn(name="security_prompt")
@@ -502,6 +519,7 @@ class Script:
             base_health,
             repair_base,
             asks_nobody,
+            approval_due,
             security_prompt,
             keep_security_review,
             post_comment,
