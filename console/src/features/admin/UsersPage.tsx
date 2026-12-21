@@ -30,6 +30,12 @@ const ROLE_LABEL: Record<string, string> = Object.fromEntries(ROLES.map((r) => [
 const STATUS_COLOR: Record<string, string> = { active: "teal", invited: "blue", deprovisioned: "gray" };
 const STATUS_NAME: Record<string, string> = { active: "Active", invited: "Invited", deprovisioned: "Access ended" };
 
+// An email that breaks after its "@" when its column is narrow, so the columns after it keep their room.
+function Address({ of }: { of: string }) {
+  const at = of.indexOf("@") + 1;
+  return <>{of.slice(0, at)}<wbr />{of.slice(at)}</>;
+}
+
 export function UsersPage() {
   usePageTitle("Users");
   const { data: users, error: usersError, refreshing } = useData(api.users());
@@ -85,7 +91,7 @@ export function UsersPage() {
       // Empty for anyone but a Muxxy dev.
       trust: u.trust_level ? <TrustButton email={`${u.email}${suffix}`} level={u.trust_level} share={u.trust_share} onOpen={() => setTrusting(u.email)} /> : null,
       status: <Badge color={STATUS_COLOR[u.status] ?? "gray"} variant="light" tt="none">{STATUS_NAME[u.status] ?? u.status}</Badge>,
-      by: <Text size="sm" c="dimmed">{u.invited_by}, {dateTimeWithZone(u.invited_at)}</Text>,
+      by: <Text size="sm" c="dimmed"><Address of={u.invited_by} />, {dateTimeWithZone(u.invited_at)}</Text>,
       last: <Text size="sm" c="dimmed">{u.last_sign_in_at ? dateTimeWithZone(u.last_sign_in_at) : "Never"}</Text>,
       actions: (
         <>
@@ -161,7 +167,7 @@ export function UsersPage() {
           }}
         >
           <Group gap="sm" align="flex-end">
-            <TextInput label="Invite a user" placeholder={`name@${saved[0] ?? "example.com"}`} value={email} onChange={(e) => setEmail(e.currentTarget.value)} style={{ flex: 1 }} />
+            <TextInput label="Invite a user" placeholder={`name@${saved[0] ?? "example.com"}`} value={email} onChange={(e) => setEmail(e.currentTarget.value)} style={{ flex: "1 1 220px" }} />
             <NativeSelect label="Role" data={ROLES} value={role} onChange={(e) => setRole(e.currentTarget.value)} />
             <Button
               type="submit"
@@ -191,7 +197,7 @@ export function UsersPage() {
                     <Table.Td>{trust}</Table.Td>
                     <Table.Td>{status}</Table.Td>
                     <Table.Td>{by}</Table.Td>
-                    <Table.Td>{last}</Table.Td>
+                    <Table.Td miw={116}>{last}</Table.Td>
                     <Table.Td><Group gap="xs" justify="flex-end">{actions}</Group></Table.Td>
                   </Table.Tr>
                 );
