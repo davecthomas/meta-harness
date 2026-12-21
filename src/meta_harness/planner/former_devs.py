@@ -112,8 +112,18 @@ def _pull_requests_ended(every: list[dict]) -> set[str]:
 
 
 async def _end_task(goal: dict, task: dict, pr_url: str, tasks: TaskClient, events: Events, who: str) -> None:
-    """Cancels the task and closes its pull request, when it has one whose end no one recorded (pr_url). One that
-    merged is left as it is: its work is on the default branch, and the goal's watch records the merge."""
+    """Cancels the task and closes its pull request, when it has one whose end no one recorded (pr_url). A task whose
+    run is live is canceled before GitHub is asked anything, so it stops whatever GitHub answers. A pull request that
+    merged is left as it is, with its task when no run is live: its work is on the default branch, and the goal's watch
+    records the merge."""
+
+    async def cancel() -> None:
+        if task["status"] in shown.CANCELABLE and not task.get("cancel_requested"):
+            await asyncio.to_thread(tasks.cancel, task["id"], TASK_WHY, who)
+
+    live = task["status"] in shown.LIVE
+    if live:
+        await cancel()
     host = code_hosts.of(Work.for_deployment(NAME))
     repo, number, pull = "", 0, {}
     if pr_url and task["status"] != "closed":
@@ -121,9 +131,8 @@ async def _end_task(goal: dict, task: dict, pr_url: str, tasks: TaskClient, even
         pull = await host.pull_request(repo, number)
         if pull.get("merged") or pull.get("merged_at"):
             return
-    # First, so its run pushes nothing to a pull request that is closing.
-    if task["status"] in shown.CANCELABLE and not task.get("cancel_requested"):
-        await asyncio.to_thread(tasks.cancel, task["id"], TASK_WHY, who)
+    if not live:
+        await cancel()
     if not pull:
         return
     body = await outbound.prepare(CLOSED, outbound.Context(outbound.GITHUB, outbound.COMMENT, outbound.FIXED))

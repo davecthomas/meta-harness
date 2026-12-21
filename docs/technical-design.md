@@ -941,7 +941,8 @@ it goes on without a person, and which known problems it must prevent.
     (`outside.py`). A task stopped by one that is down has the owner `outside` at every level. It is told so in one
     sentence, is never set aside, and none of its tries or clocks run until the system is back. Then it is tried
     once more, which is none of its tries, from the work its last run kept. What only a person can give is the opposite case: a GitHub connection,
-    a model key or the GitHub App's access is asked of that person at every level, with a button to the fix.
+    a model key or the GitHub App's access is asked of that person at every level, with a button to the fix. An issue
+    that waits for a permission of the App asks a sysadmin.
 13. **A deploy disrupts no work.** Muxxy deploys itself on every merge while people's goals run. No task, run,
     review, plan, sweep, model call or request fails, restarts or loses progress because of a deploy. Old and new
     code run side by side while the services restart, so a change removes nothing the old code still reads until a
@@ -2858,8 +2859,9 @@ The owner gets a notice with the same sentence that links to the goal
 
 **A sysadmin cancels a goal's tasks.** Stop lets a review, a check or a merge in progress end. A merge to Muxxy's own
 repo deploys, so on a goal there the sysadmin also gets Cancel tasks, whether the goal runs or is paused already
-(`goal_moves.may_cancel_tasks`). `POST /v1/goals/{id}/cancel-tasks` (`planner/cancel_tasks_api.py`) asks for a reason and
-stops the goal as Stop does, with the same notice. Then it cancels every task of the goal that has not ended, one that
+(`goal_moves.may_cancel_tasks`). `POST /v1/goals/{id}/cancel-tasks` (`planner/cancel_tasks_api.py`) asks for a reason,
+which the owner gets in the same notice. It pauses a goal that runs, as Stop does, and leaves a paused goal paused. Then
+it cancels every task of the goal that has not ended, one that
 is ready to merge included (`goal_moves.on_stop`). The pull requests stay open. A task's own reason names no one, since
 its issue may be public. When the task service does not take every cancel, the answer says so and a second press cancels
 the rest. On any other repo the route answers 409.
@@ -2867,7 +2869,9 @@ the rest. On any other repo the route answers 409.
 **Connecting GitHub.** OAuth asks for `repo` and `workflow`. Each sign-in has a one-time state for that operator, and
 their console session must return it. Otherwise, the planner asks GitHub for no token. The token is encrypted in
 `planner.github_connection`, beside the account's login and its number (`user_id`). A connection from before the number
-was kept gets it at the next read of its repos. The token is never sent to the console or a sandbox, logged or put in an event. A partial
+was kept gets it at the next read of its repos. `logins.people` finds the console users a GitHub account is by that
+number, which stays when the account gets a new login. A login finds one only while their connection has no number yet.
+GitHub gives the number with each issue (`Issue.author_number`). The token is never sent to the console or a sandbox, logged or put in an event. A partial
 `MH_GITHUB_OAUTH_*` or `MH_GITHUB_TOKEN_KEY` setup, or an invalid key, stops the planner at startup.
 
 **Whose access a goal uses.** `goal.acts_as` records who a goal acts as, and `acting.of` is the one rule that says whose
@@ -3696,6 +3700,10 @@ it is approved again. Only one level is read: a script that calls another script
 - A user's GitHub connection needs the `workflow` and `repo` scopes. Without an operator, the GitHub App needs
   Workflows: read and write. It requests that access only for this push. If access is missing or can't be checked,
   nothing is pushed.
+- An issue held for that access asks for it once (`grant_github`). For a goal that uses its owner's connection, the
+  need goes to the owner. For a goal that works as the App, it goes to each sysadmin with the App's permissions page,
+  whoever owns the goal (`needs.of_app`). The goal's owner gets no need and no link. When nothing else in the goal
+  moves or asks them for anything, the line at the top says it waits for a sysadmin (standing `waits_sysadmin`).
 
 **Security reviews.** The reviewer can't be the author's model. It works from the default branch and gets no
 repository guidance, so a changed `AGENTS.md` can't instruct it. Its run uses the task's limit and goal's budget. `run_service/security_review.py` has
@@ -4144,7 +4152,9 @@ closes the task. Closing it without a merge cancels the task.
   (`run_service/provenance_headers.py`).
 - **People on Muxxy's own repo:** the repo is public, and a commit's message stays in it for good. So text written to it
   names a person by their GitHub login, never their console email (`logins.py`). The code host's adapter and the GitHub
-  tracker give each request's body to `logins.on_repo`, and the adapter each commit message. A person with no
+  tracker give each request's body to `logins.on_repo`, and the adapter each commit message. It reads the console's
+  users and replaces each one's email, in any case, in a link too, whatever stands beside it. It leaves an email that a
+  letter or a digit makes longer, since that one is another person's, and any email of no console user. A person with no
   connection is `a Muxxy user`. When Muxxy cannot read the names, it writes nothing. The merge commit names the goal's
   owner in `Meta-Harness-By`, and credits each Muxxy dev who wrote the change in a `Co-authored-by` line at
   `<id>+<login>@users.noreply.github.com` (`run_service/merge_credit.py`). A sysadmin gets no such line, since GitHub
@@ -5661,7 +5671,8 @@ gets only what its run needs. Local development doesn't have the VM's separate L
   to pause their goals, and remove their keys and GitHub connection. Running work on other repos can finish.
 - **Removed role:** setting a Muxxy dev or a sysadmin to user, or removing them, ends their work on Muxxy's own repo
   (`planner/former_devs.py`). Their goals there pause, Muxxy cancels their tasks there, and the GitHub App closes their
-  open pull requests there, each with a comment that says why. The comment names no one. The planner finds this work
+  open pull requests there, each with a comment that says why. The comment names no one. A task whose run is live is
+  canceled before GitHub is asked anything, so it stops whatever GitHub answers. The planner finds this work
   from its records every five minutes too, so a GitHub failure delays it and loses nothing. A merged pull request
   stays. Making a Muxxy dev a sysadmin ends nothing. A former dev's goal there starts again only once they are a Muxxy
   dev again (`store.update`), and until then Muxxy pushes and merges nothing of it.

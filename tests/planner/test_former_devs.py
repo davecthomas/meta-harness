@@ -78,6 +78,7 @@ def world(migrated, registry, hub, monkeypatch):  # noqa: F811
     )  # fmt: skip
     with TestClient(app) as client:
         yield client, tasks, events
+    _people()
     acting._held.clear()
     reach._held.clear()
 
@@ -177,6 +178,26 @@ async def test_the_next_turn_ends_what_github_did_not_let_the_press_end_and_repe
     before = list(hub.calls)
     client.portal.call(client.app.state.end_former_devs)
     assert hub.calls == before, "an end already recorded is read no more"
+
+
+@pytest.mark.parametrize("status", ["running", "taken_over"])
+async def test_a_live_task_is_canceled_whatever_github_answers(world, hub, status):
+    """It is still working on Muxxy's repo. Its pull request closes once GitHub answers."""
+    client, tasks, _ = world
+    goal = _goal(PAT)
+    live, ready = _task(tasks, goal, status, hub.open(7)), _task(tasks, goal, "ready", hub.open(8))
+    merged = _task(tasks, goal, "ready", hub.open(9, state="closed", merged=True))
+    hub.down = True
+    _role(client, PAT, "user")
+    assert tasks.get(live)["status"] == "canceled"
+    assert tasks.get(ready)["status"] == "ready", "it may have merged, which GitHub alone can say"
+    assert {hub.pulls[n]["state"] for n in (7, 8)} == {"open"}
+
+    hub.down = False
+    assert client.portal is not None
+    client.portal.call(client.app.state.end_former_devs)
+    assert tasks.get(ready)["status"] == "canceled" and tasks.get(merged)["status"] == "ready"
+    assert {hub.pulls[n]["state"] for n in (7, 8)} == {"closed"} and len(hub.comments) == 2
 
 
 def test_a_former_devs_goal_starts_again_only_once_they_are_a_muxxy_dev_again(world):
