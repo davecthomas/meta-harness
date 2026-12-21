@@ -14,7 +14,7 @@ import { useData } from "../../data";
 import { ReadFailed } from "../../components/ReadFailed";
 import { Failed } from "../../components/Failed";
 import { useAction } from "../../action";
-import { usd, usdShort } from "../../money";
+import { dollarInput, money, moneyShort, percent } from "../../display";
 import { Offered, useAccess } from "../../access";
 
 // A goal's budget in the console: where the goal stands against it, the two fields that say what it does when
@@ -57,7 +57,7 @@ export function CeilingNote({ ceiling, reached, raises }: { ceiling: number | nu
   if (ceiling === null) return null;
   return (
     <Text span size="xs" data-testid="ceiling-note">
-      {reached ? "That is the most one goal may spend. " : `Up to ${usdShort(ceiling)}. `}
+      {reached ? "That is the most one goal may spend. " : `Up to ${moneyShort(ceiling)}. `}
       {reached && <RaiseCeiling raises={raises} />}
     </Text>
   );
@@ -105,22 +105,22 @@ export function BudgetRow({ goal, readOnly }: { goal: Goal; readOnly: boolean })
       </Group>
     );
   }
-  const percent = goal.budget_overage_percent ?? served;
+  const overage = goal.budget_overage_percent ?? served;
   return (
     <Group gap="md" wrap="wrap" align="center" data-testid="budget-row">
       <Group gap="xs" wrap="nowrap" align="center">
-        <Text size="sm">{usd(goal.max_usd)}{budgetUnit(goal)}</Text>
+        <Text size="sm">{money(goal.max_usd)}{budgetUnit(goal)}</Text>
         {pencil}
       </Group>
       <Text size="sm" c="dimmed">&middot;</Text>
       <Group gap={6} wrap="nowrap" align="center">
         <Text size="xs" c="dimmed"><LabelTip label="Overage" info={TIPS.overage} /></Text>
         <Text size="sm">
-          {percent === undefined ? "The default overage" : `${percent}% over`}{goal.budget_block_at ? `, stops at ${usd(goal.budget_block_at)}` : ""}
+          {overage === undefined ? "The default overage" : `${percent(overage)} over`}{goal.budget_block_at ? `, stops at ${money(goal.budget_block_at)}` : ""}
         </Text>
       </Group>
       {goal.budget_ceiling && (
-        <Text size="xs" c="dimmed">The most one goal may spend is {usd(goal.budget_ceiling)}</Text>
+        <Text size="xs" c="dimmed">The most one goal may spend is {money(goal.budget_ceiling)}</Text>
       )}
       {goal.budget_policy === "track" && (
         <Text size="sm" c="dimmed" w="100%">
@@ -181,12 +181,12 @@ export function ResumeBudget(props: {
           {goal && (
             <>
               <Text size="sm">
-                The goal has spent {usd(spentOf(goal))} of its {usd(from)} budget. Raising the budget lets its tasks start and continue.
+                The goal has spent {money(spentOf(goal))} of its {money(from)} budget. Raising the budget lets its tasks start and continue.
               </Text>
               <NumberInput
-                label={`Raise the budget from ${usd(from)} to`}
+                label={`Raise the budget from ${money(from)} to`}
                 description="This is what the goal has spent plus the likely cost of its unfinished issues. You can change it."
-                prefix="$"
+                {...dollarInput()}
                 min={0}
                 decimalScale={2}
                 value={to}
@@ -199,7 +199,7 @@ export function ResumeBudget(props: {
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setOpened(false)}>Cancel</Button>
             <Button loading={busy} disabled={!goal || !(Number(to) > from)} onClick={() => void confirm()}>
-              Raise to {usd(to || 0)} and carry on
+              Raise to {money(to || 0)} and carry on
             </Button>
           </Group>
         </Stack>
@@ -238,11 +238,11 @@ export function RaiseGoalBudget(props: { goalId: string; onResumed?: (answer: Bu
           label="New goal budget"
           description={
             <>
-              {`Now ${usd(from)}, and the goal has spent ${usd(spentOf(goal))}${goal.budget_block_at ? `; it stops at ${usd(goal.budget_block_at)}` : ""}. `}
+              {`Now ${money(from)}, and the goal has spent ${money(spentOf(goal))}${goal.budget_block_at ? `; it stops at ${money(goal.budget_block_at)}` : ""}. `}
               <CeilingNote ceiling={ceiling} reached={ceiling !== null && Number(to) >= ceiling} raises={raises} />
             </>
           }
-          prefix="$"
+          {...dollarInput()}
           min={0}
           max={ceiling ?? undefined}
           decimalScale={2}

@@ -1,5 +1,5 @@
 import type { MhEvent } from "../../api";
-import { moneyText, usd } from "../../money";
+import { money, moneyText } from "../../display";
 import { say, sayInline, sayServed, type Served } from "../../said";
 import type { ChecksPayload, DrivenPayload, MergeChecksPayload, RemedyPayload, StatusPayload } from "./api";
 import { provenanceLine } from "./provenanceHeaders";
@@ -201,32 +201,9 @@ export function candidateName(candidate: string): string {
   return `${harness.replace(/^harness:/, "")} · ${model.split(":").at(-1)}`;
 }
 
-// A length of time in the two largest units that matter: "4s", "6m 12s", "1h 2m", "2d 3h".
-export function span(ms: number): string {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return s % 60 ? `${m}m ${s % 60}s` : `${m}m`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
-  const d = Math.floor(h / 24);
-  return h % 24 ? `${d}d ${h % 24}h` : `${d}d`;
-}
-
 // How long a step took, or has taken so far.
 export function took(step: Step, now = Date.now()): number {
   return (step.before ?? 0) + (step.end ? Date.parse(step.end) : now) - Date.parse(step.start);
-}
-
-// A length of time in words: "18 minutes", "1 hour 2 minutes".
-export function spanWords(ms: number): string {
-  const m = Math.max(0, Math.round(ms / 60000));
-  const part = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
-  if (m < 1) return part(Math.max(0, Math.round(ms / 1000)), "second");
-  if (m < 60) return part(m, "minute");
-  const h = Math.floor(m / 60);
-  if (h < 24) return m % 60 ? `${part(h, "hour")} ${part(m % 60, "minute")}` : part(h, "hour");
-  return h % 24 ? `${part(Math.floor(h / 24), "day")} ${part(h % 24, "hour")}` : part(Math.floor(h / 24), "day");
 }
 
 // How long a step that came again has taken from its first start to its newest end, or to now.
@@ -422,7 +399,7 @@ export function steps(events: MhEvent[]): Step[] {
         break;
       }
       case "task_retried":
-        queuedAgain(time, `p${e.position}`, `${p.action === "merge" ? "Merge requested" : "Retried"} by ${who}`, p.max_usd ? `with a spend limit of ${usd(p.max_usd)}` : "");
+        queuedAgain(time, `p${e.position}`, `${p.action === "merge" ? "Merge requested" : "Retried"} by ${who}`, p.max_usd ? `with a spend limit of ${money(p.max_usd)}` : "");
         break;
       case "task_driven": {
         // Sent back through its review loop, the task is reviewed only when its last review did not pass at the pull
@@ -623,7 +600,7 @@ export function steps(events: MhEvent[]): Step[] {
         waitFor({ key: `p${e.position}`, column: 0, title: "Waiting for more budget", detail: moneyText(String(p.reason ?? "")), tone: "warn", start: time });
         break;
       case "budget_decision":
-        note(p.action === "raise" ? `${who} raised the spend limit to ${usd(p.max_usd)}` : `${who} ended the task`);
+        note(p.action === "raise" ? `${who} raised the spend limit to ${money(p.max_usd)}` : `${who} ended the task`);
         break;
       case "operator_message":
         note(`${who}: ${p.when === "stop" ? "stop after this turn" : String(p.text ?? "")}`);

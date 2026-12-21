@@ -3,7 +3,7 @@
 import { Stack, Text } from "@mantine/core";
 import { GoalSpend } from "../GoalSpend";
 import { BudgetRow, budgetOf, spentOf } from "../budget";
-import { usd } from "../../../money";
+import { money } from "../../../display";
 import { budgetUnit, perMonth } from "../watch";
 import type { GoalTabProps } from "./types";
 
@@ -16,7 +16,7 @@ export function SpendTab({ goal, changes, spentNow }: GoalTabProps) {
     <Stack gap="sm" data-testid="goal-spend-tab">
       <Stack gap="xs" id="goal-budget">
         <Text size="sm" data-testid="goal-budget-line">
-          {usd(spent)} spent{perMonth(goal) ? " this month" : ""}{goal.max_usd ? ` of a ${usd(goal.max_usd)} budget${budgetUnit(goal)}` : ", no budget"}
+          {money(spent)} spent{perMonth(goal) ? " this month" : ""}{goal.max_usd ? ` of a ${money(goal.max_usd)} budget${budgetUnit(goal)}` : ", no budget"}
           {words && `: ${words}`}
         </Text>
         <BudgetRow goal={goal} readOnly={!changes} />

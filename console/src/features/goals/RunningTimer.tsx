@@ -4,25 +4,14 @@ import { useMemo } from "react";
 import { Text } from "@mantine/core";
 import type { Goal } from "../../api";
 import { useNow } from "../../clock";
+import { duration, stopwatch } from "../../display";
 
 type Running = Pick<Goal, "id" | "status" | "running_seconds" | "running_since" | "running_as_of" | "ending">;
-
-const two = (n: number) => String(n).padStart(2, "0");
-
-// "1h 42m 08s" for a goal still going, "3h 12m" for one that ended: whole seconds, never negative.
-export function formatRunning(seconds: number, ended = false): string {
-  const total = Math.max(0, Math.floor(seconds));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  if (ended) return h ? h + "h " + two(m) + "m" : m ? m + "m" : s + "s";
-  return h ? h + "h " + two(m) + "m " + two(s) + "s" : m + "m " + two(s) + "s";
-}
 
 // How long the goal has been running, from the planner's figure. The count adds only the time that has passed
 // on this page since it read the goal, measured with the page's own clock against itself, so a clock that is
 // hours off changes nothing. Nothing shows when the planner gave no figure, or when nothing has run yet: a goal
-// saved and not started showed "0m 00s". A goal that stopped after the stage its owner set it to stop after
+// saved and not started showed "0 min 00 s". A goal that stopped after the stage its owner set it to stop after
 // (`ending`) says it stopped there, not that it paused.
 export function RunningTimer({ goal }: { goal: Running }) {
   const { running_seconds: base, running_since: since, running_as_of: asOf, status } = goal;
@@ -36,7 +25,8 @@ export function RunningTimer({ goal }: { goal: Running }) {
   const seconds = counting ? base + Math.max(0, now - readAt) / 1000 : base;
   const paused = goal.ending ? "Time the goal ran before it stopped" : "Time the goal ran before it paused";
   const label = ended ? "Time the goal took" : status === "paused" ? paused : "Time the goal has been running";
-  return <TimerText label={label} text={ended ? "Took " + formatRunning(seconds, true) : formatRunning(seconds)} />;
+  // A goal still going counts by the second; one that ended says its two largest units.
+  return <TimerText label={label} text={ended ? `Took ${duration(seconds * 1000)}` : stopwatch(seconds * 1000)} />;
 }
 
 // The group's name says what is measured. The text inside is plain, so a reader gets it on request, not every second.

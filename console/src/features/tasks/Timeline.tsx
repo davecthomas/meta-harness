@@ -3,9 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import { Badge, Code, Collapse, Group, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight, IconFile, IconRobot, IconSettings } from "@tabler/icons-react";
 import type { MhEvent } from "../../api";
-import { usd } from "../../money";
+import { callDuration, money } from "../../display";
 import { ToolCall } from "../../components/ToolCall";
-import { callTitle, modelCallText, took } from "../../toolCalls";
+import { callTitle, modelCallText } from "../../toolCalls";
 import { provenanceLine } from "./provenanceHeaders";
 import { writingLine } from "./writing";
 import { summaryLine } from "./summaries";
@@ -84,7 +84,7 @@ export function entries(events: MhEvent[]): Entry[] {
         out.push({ kind: "status", position: e.position, text: `Routed to tier ${p.tier}`, hidden: (p.candidates ?? []).join(", "), error: false });
         break;
       case "attempt_finished":
-        out.push({ kind: "status", position: e.position, text: `Attempt ${p.attempt}: ${p.decision}, ${usd(p.spent_usd)}`, raw: recorded(p, "detail"), hidden: String(p.candidate ?? ""), error: p.decision !== "finished" });
+        out.push({ kind: "status", position: e.position, text: `Attempt ${p.attempt}: ${p.decision}, ${money(p.spent_usd)}`, raw: recorded(p, "detail"), hidden: String(p.candidate ?? ""), error: p.decision !== "finished" });
         turn = null;
         break;
       case "run_finished":
@@ -135,7 +135,7 @@ function ToolRow({ tool }: { tool: Tool }) {
           {open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
           <Code>{tool.tool}</Code>
           <Text size="xs" ff="monospace" c="dimmed" truncate style={{ flex: 1 }}>{callTitle(tool.tool, tool.args)}</Text>
-          {tool.duration_ms !== null && <Text size="xs" c="dimmed">{took(tool.duration_ms)}</Text>}
+          {tool.duration_ms !== null && <Text size="xs" c="dimmed">{callDuration(tool.duration_ms)}</Text>}
           {tool.ok !== null && <Badge size="xs" variant="light" color={tool.ok ? "teal" : "red"}>{tool.ok ? "ok" : "error"}</Badge>}
         </Group>
       </UnstyledButton>
@@ -170,7 +170,7 @@ function PromptRow({ entry }: { entry: Extract<Entry, { kind: "prompt" }> }) {
 
 function ModelLine({ e }: { e: MhEvent }) {
   const p = e.payload ?? {};
-  if (!p.model) return <Text size="xs" c="red">Model call failed after {p.latency_ms ?? "?"}ms: <Said raw={short(recorded(p, "error") || p.error_code, 200)} inline /></Text>;
+  if (!p.model) return <Text size="xs" c="red">Model call failed{p.latency_ms == null ? "" : ` after ${callDuration(Number(p.latency_ms))}`}: <Said raw={short(recorded(p, "error") || p.error_code, 200)} inline /></Text>;
   return (
     <Group gap={8}>
       <IconRobot size={14} />

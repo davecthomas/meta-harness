@@ -6,7 +6,7 @@ import { useData } from "../../../data";
 import { type Autonomy, AUTONOMY } from "../autonomy";
 import { type GoalSpec } from "../SpecField";
 import { specName } from "../SpecDraft";
-import { usdShort } from "../../../money";
+import { moneyShort } from "../../../display";
 import { offers, type Source } from "./sources";
 
 export type LabeledIssue = LabelIssue & { repo: string };
@@ -196,7 +196,7 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
       : source === "spec"
         ? spec ? specName(spec) : ""
         : statement.trim().slice(0, 90);
-  const runsAnswer = `${stopsAfter && stopsAfter !== lastStage ? `Stop after ${STAGE_LABEL[stopsAfter]} · ` : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget ${usdShort(budget)}${watching ? " per month" : ""}`}`;
+  const runsAnswer = `${stopsAfter && stopsAfter !== lastStage ? `Stop after ${STAGE_LABEL[stopsAfter]} · ` : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget ${moneyShort(budget)}${watching ? " per month" : ""}`}`;
 
   // Fills every value from a goal row.
   function fromGoal(goal: Goal): void {

@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { api, type GoalSpend as Spent } from "../../api";
 import { useData } from "../../data";
 import { DataTable, ErrorAlert, StatusBadge } from "../../components/ui";
-import { usd as money } from "../../money";
+import { money, share } from "../../display";
 
 const KINDS: [string, string][] = [["task", "Tasks' own runs"], ["review", "Reviews"], ["fix", "Fixes"]];
 
@@ -33,7 +33,7 @@ export function GoalSpend({ goalId, unit = "" }: { goalId: string; unit?: string
               const usd = Number((spend.by_kind ?? {})[kind] ?? 0);
               return (
                 <Stack key={kind} gap={2} w={180}>
-                  <Text size="xs" c="dimmed">{name}: {money(usd)}{total ? ` (${Math.round((100 * usd) / total)}%)` : ""}</Text>
+                  <Text size="xs" c="dimmed">{name}: {money(usd)}{total ? ` (${share(usd / total)})` : ""}</Text>
                   <Progress aria-label={`${name} share of spend`} value={total ? (100 * usd) / total : 0} color={kind === "review" ? "grape" : kind === "fix" ? "orange" : "blue"} />
                 </Stack>
               );

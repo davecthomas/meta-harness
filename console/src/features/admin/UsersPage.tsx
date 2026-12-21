@@ -5,13 +5,14 @@ import { Badge, Button, Group, Modal, NativeSelect, Paper, Stack, Table, Tabs, T
 import { useSearchParams } from "react-router-dom";
 import { IconUserPlus } from "@tabler/icons-react";
 import { api, type ConsoleUser } from "../../api";
-import { DataTable, Empty, ErrorAlert, PageHeader, when, NameCell, usePageTitle } from "../../components/ui";
+import { DataTable, Empty, ErrorAlert, PageHeader, NameCell, usePageTitle } from "../../components/ui";
 import { Refreshing } from "../../components/Refreshing";
 import { ActionButton } from "../../components/ActionButton";
 import { Failed } from "../../components/Failed";
 import { RowCards } from "../../components/RowCards";
 import { useData } from "../../data";
 import { useAction } from "../../action";
+import { dateTimeWithZone } from "../../display";
 
 // The console's users, for an admin: invite one, set each one's role, and end one's access. There is always an
 // admin: the last one's row says why it cannot be changed, and the server refuses it too. Who may be invited, and the
@@ -79,8 +80,8 @@ export function UsersPage() {
         </Stack>
       ),
       status: <Badge color={STATUS_COLOR[u.status] ?? "gray"} variant="light" tt="none">{STATUS_NAME[u.status] ?? u.status}</Badge>,
-      by: <Text size="sm" c="dimmed">{u.invited_by}, {when(u.invited_at)}</Text>,
-      last: <Text size="sm" c="dimmed">{u.last_sign_in_at ? when(u.last_sign_in_at) : "Never"}</Text>,
+      by: <Text size="sm" c="dimmed">{u.invited_by}, {dateTimeWithZone(u.invited_at)}</Text>,
+      last: <Text size="sm" c="dimmed">{u.last_sign_in_at ? dateTimeWithZone(u.last_sign_in_at) : "Never"}</Text>,
       actions: (
         <>
           {u.status === "invited" && <Button size="compact-xs" onClick={() => setInviting(u)}>Email invite</Button>}

@@ -8,7 +8,7 @@ import { api, ApiError, type ConfigKind, type ConfigSummary, type ConfigVersion 
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { SideScroll } from "../../components/SideScroll";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
-import { DataTable, ErrorAlert, PageHeader, SectionTitle, when, usePageTitle } from "../../components/ui";
+import { DataTable, ErrorAlert, PageHeader, SectionTitle, usePageTitle } from "../../components/ui";
 import { TaskPolicyView, type Staging } from "./ConfigViews";
 import type { AdvancedServed, AsDeployment, SpendCeilings } from "./api";
 import { AdvancedView } from "./AdvancedView";
@@ -27,6 +27,7 @@ import { countChanges, reasonTarget, setIn, shapeProblems } from "./staging";
 import type { Run } from "../../action";
 import { useData } from "../../data";
 import { keepTab, keptTab } from "./keptTab";
+import { dateTimeWithZone } from "../../display";
 
 const ORIGIN_COLORS: Record<string, string> = { seed: "gray", edit: "indigo", rollback: "orange" };
 // What the first version of a kind is called. Muxxy writes it, from a file under config/ for some kinds and from
@@ -236,7 +237,7 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
         <Group justify="space-between" wrap="wrap" gap="md">
           <Stack gap={2} style={{ flex: "1 1 360px" }}>
             <Text size="sm" data-testid="config-version-line">
-              Version {current.version} · {current.origin === "seed" ? FIRST_VERSION : `saved by ${current.edited_by}`} · {when(current.created_at)}
+              Version {current.version} · {current.origin === "seed" ? FIRST_VERSION : `saved by ${current.edited_by}`} · {dateTimeWithZone(current.created_at)}
               {current.note && current.origin !== "seed" ? ` · ${current.note}` : ""}
             </Text>
           </Stack>
@@ -292,7 +293,7 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
               </Badge>
             </Table.Td>
             <Table.Td><Text size="sm">{v.edited_by}</Text></Table.Td>
-            <Table.Td><Text size="sm" c="dimmed">{when(v.created_at)}</Text></Table.Td>
+            <Table.Td><Text size="sm" c="dimmed">{dateTimeWithZone(v.created_at)}</Text></Table.Td>
             <Table.Td><Text size="sm">{v.origin === "seed" ? "" : v.note}</Text></Table.Td>
             <Table.Td>
               <Group gap="xs" justify="flex-end" wrap="nowrap">

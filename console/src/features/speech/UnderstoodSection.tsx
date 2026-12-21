@@ -1,9 +1,10 @@
 import { Group, Paper, Stack, Text, Title } from "@mantine/core";
 import { IconExclamationCircle } from "@tabler/icons-react";
 import { api } from "../../api";
-import { ErrorAlert, when } from "../../components/ui";
+import { ErrorAlert } from "../../components/ui";
 import { useData } from "../../data";
 import type { TalkLine } from "./api";
+import { dateTimeWithZone } from "../../display";
 
 // What Muxxy took each thing the person said to mean, on their Settings page: one line for each, by conversation,
 // the newest conversation first. The planner writes each line's sentence and keeps none of the words
@@ -21,7 +22,7 @@ export function UnderstoodSection() {
       <Stack gap="md" mah={420} style={{ overflowY: "auto" }} tabIndex={0} role="region" aria-label="What Muxxy understood">
         {conversations.map(({ conversation, lines }) => (
           <Stack key={conversation} gap={4} data-testid="understood-conversation">
-            <Text size="xs" fw={650} c="dimmed">{when(lines[0].at)}</Text>
+            <Text size="xs" fw={650} c="dimmed">{dateTimeWithZone(lines[0].at)}</Text>
             {lines.map((line, at) => <Said key={at} line={line} />)}
           </Stack>
         ))}

@@ -6,7 +6,7 @@ import { InlineField } from "../../components/InlineField";
 import { errorText } from "../../components/ReadFailed";
 import { Facts, SubTitle } from "../../components/ui";
 import { changed, type Staging } from "./ConfigViews";
-import { usdAsSet } from "../../money";
+import { decimal, moneyAsSet } from "../../display";
 
 // Other harnesses: the coding harnesses the Costs page compares Muxxy with (config/other_harnesses.json,
 // costs/compare.py). Each one names the model it runs, picked from the models Muxxy has prices for, and what its
@@ -121,12 +121,12 @@ export function OtherHarnessesView({ staging: s }: { staging: Staging }) {
                     value={h.seat_month_usd === undefined || h.seat_month_usd === "" ? null : Number(h.seat_month_usd)}
                     min={0}
                     decimalScale={2}
-                    prefix="$"
-                    display={<Text size="sm">{h.seat_month_usd ? `${usdAsSet(h.seat_month_usd)} per month` : "Not set"}</Text>}
+                    unit="dollars"
+                    display={<Text size="sm">{h.seat_month_usd ? `${moneyAsSet(h.seat_month_usd)} per month` : "Not set"}</Text>}
                     changed={changed(s, ["harnesses", at, "seat_month_usd"])}
                     reasons={s.reasons(`${place}.seat_month_usd`)}
                     readOnly={s.readOnly}
-                    onCommit={(v) => put(at, { seat_month_usd: v === null ? undefined : v.toFixed(2) })}
+                    onCommit={(v) => put(at, { seat_month_usd: v === null ? undefined : decimal(v, 2) })}
                   />,
                   "What one seat costs per month. The Costs page adds a seat for each user whose work cost something in its days.",
                 ],

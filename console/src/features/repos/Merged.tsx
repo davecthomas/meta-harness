@@ -3,8 +3,9 @@ import { Box, Center, Loader, Paper, Text, Title } from "@mantine/core";
 import { api } from "../../api";
 import { useData } from "../../data";
 import { ReadFailed } from "../../components/ReadFailed";
-import { SeriesChart, countText, longDay, perBucket, seriesColor, summed } from "../../components/SeriesChart";
+import { SeriesChart, countText, perBucket, seriesColor, summed } from "../../components/SeriesChart";
 import { StatTile } from "../../components/StatTile";
+import { date } from "../../display";
 
 // The All repos view's one series: every repo's merges added up.
 const ALL = "all";
@@ -47,7 +48,7 @@ export function Merged() {
             <StatTile
               label="Total"
               value={String(total)}
-              note={`Since ${longDay(found.from)}`}
+              note={`Since ${date(found.from)}`}
               info="Every pull request Muxxy merged in the repos shown, from the first one to today."
             />
           </Box>

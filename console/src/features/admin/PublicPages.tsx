@@ -11,6 +11,7 @@ import { ActionButton } from "../../components/ActionButton";
 import { useAction } from "../../action";
 import { Holds, useAccess, useMayChange } from "../../access";
 import { useLatestAction } from "../goals/useLatestAction";
+import { date } from "../../display";
 
 // The privacy policy and the terms of service: the two pages anyone can read without signing in, at /privacy
 // and /terms. Google's sign-in screen links to them. The sysadmin writes each one here, in Markdown, with the
@@ -147,7 +148,7 @@ function PageEditor({ page, limit }: { page: PublicPage; limit: number }) {
           </Group>
           {done && <Text size="sm" data-testid="public-page-saved">{done}</Text>}
           <Text size="xs" c="dimmed" data-testid="public-page-source">
-            {page.shipped ? "This is the text Muxxy came with." : `Last saved by ${page.saved_by}${page.saved_at ? ` on ${new Date(page.saved_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : ""}.`}
+            {page.shipped ? "This is the text Muxxy came with." : `Last saved by ${page.saved_by}${page.saved_at ? ` on ${date(page.saved_at)}` : ""}.`}
           </Text>
         </Stack>
         <Stack gap={4}>

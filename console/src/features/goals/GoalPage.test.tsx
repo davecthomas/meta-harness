@@ -1201,10 +1201,10 @@ test("while planning, the header timer counts the goal's total and the Planning 
     </MantineProvider>,
   );
   const drafting = await screen.findByTestId("plan-drafting");
-  await waitFor(() => expect(screen.getByTestId("running-timer").textContent).toBe("8m 20s"));
+  await waitFor(() => expect(screen.getByTestId("running-timer").textContent).toBe("8 min 20 s"));
   expect(drafting.textContent).toContain("Planning for 1 minute.");
   await pass(60_000);
-  expect(screen.getByTestId("running-timer").textContent).toBe("9m 20s");
+  expect(screen.getByTestId("running-timer").textContent).toBe("9 min 20 s");
   expect(screen.getByTestId("plan-drafting").textContent).toContain("Planning for 2 minutes.");
 });
 
@@ -1230,10 +1230,10 @@ function showPlanning(path: string, plan: { planning_task_id: string | null; pla
 test("on the Work tab, before the Plan tab opens, the header shows the total and the Planning for line counts from the ask", async () => {
   showPlanning("/goals/g-1?tab=work", { planning_task_id: "t-plan", planning_asked_at: "2026-11-22T10:00:00Z", decision: { state: "drafting", says: "Drafting.", buttons: [], planning: true } });
   expect(await screen.findByText("Muxxy is planning this goal.")).toBeTruthy();
-  await waitFor(() => expect(screen.getByTestId("running-timer").textContent).toBe("8m 20s"));
+  await waitFor(() => expect(screen.getByTestId("running-timer").textContent).toBe("8 min 20 s"));
   fireEvent.click(screen.getByRole("tab", { name: "Plan" }));
   expect((await screen.findByTestId("plan-drafting")).textContent).toContain("Planning for 1 minute.");
-  expect(screen.getByTestId("running-timer").textContent).toBe("8m 20s");
+  expect(screen.getByTestId("running-timer").textContent).toBe("8 min 20 s");
 });
 
 test("with a drafted plan that waits for approval, the header shows no planning count", async () => {

@@ -1,8 +1,6 @@
 // Created by the meta-harness in run t-2b069d4cd0f3:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { usd } from "./money";
-import { tokens } from "./features/tasks/SpendReport";
-import { span } from "./features/tasks/path";
+import { callDuration, money, numberShort } from "./display";
 
 // How many lines of an output show before the rest folds away.
 export const OUTPUT_LINES = 6;
@@ -107,13 +105,8 @@ export function modelName(p: Record<string, any>): string {
   return p.engine ? `${p.engine}:${p.model}` : String(p.model);
 }
 
-// A length of time: under a second reads "<1s".
-export function took(ms: number): string {
-  return ms < 1000 ? "<1s" : span(ms);
-}
-
 // A model call as a line: its tokens, cost and time. A call that failed carries its error and no model.
 export function modelCallText(p: Record<string, any>): string {
-  if (!p.model) return `model call failed after ${p.latency_ms ?? "?"}ms: ${short(p.error ?? p.error_code ?? "no answer", 240)}`;
-  return `${tokens(Number(p.input_tokens))} in · ${tokens(Number(p.output_tokens))} out · ${usd(p.usd)} · ${took(Number(p.latency_ms) || 0)}`;
+  if (!p.model) return `model call failed${p.latency_ms == null ? "" : ` after ${callDuration(Number(p.latency_ms))}`}: ${short(p.error ?? p.error_code ?? "no answer", 240)}`;
+  return `${numberShort(Number(p.input_tokens))} in · ${numberShort(Number(p.output_tokens))} out · ${money(p.usd)} · ${callDuration(Number(p.latency_ms) || 0)}`;
 }

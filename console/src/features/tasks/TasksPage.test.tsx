@@ -194,17 +194,17 @@ test("A running task's time counts up each second", async () => {
   const since = new Date(Date.now() - 260_000).toISOString();
   renderList({ ...IN_REVIEW, run_seconds: 0, running_since: since }, "running");
   await screen.findAllByText("Running time");
-  expect((await screen.findAllByText(/^4m 2\ds$/)).length).toBeGreaterThan(0);
+  expect((await screen.findAllByText(/^4 min 2\d s$/)).length).toBeGreaterThan(0);
   await pass(30_000);
-  expect((await screen.findAllByText(/^4m 5\ds$/)).length).toBeGreaterThan(0);
+  expect((await screen.findAllByText(/^4 min 5\d s$/)).length).toBeGreaterThan(0);
 });
 
 test("An ended task's time stays still", async () => {
   fakeTime("2026-11-08T21:00:00Z");
   renderList({ ...IN_REVIEW, status: "closed", shown: "closed", run_seconds: 3900, running_since: null }, "ended");
-  expect((await screen.findAllByText("1h 05m 00s")).length).toBeGreaterThan(0);
+  expect((await screen.findAllByText("1 h 05 min 00 s")).length).toBeGreaterThan(0);
   await pass(30_000);
-  expect(screen.getAllByText("1h 05m 00s").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("1 h 05 min 00 s").length).toBeGreaterThan(0);
 });
 
 test("A task that never ran shows a dash", async () => {

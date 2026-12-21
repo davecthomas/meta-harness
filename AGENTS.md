@@ -224,10 +224,12 @@ from colliding:
   its name, its labels and the fields it reads, and update each copy. Merge
   the copies when that is small; otherwise the summary names them as a
   follow-up.
-- Money reads the same everywhere. The console writes every dollar amount
-  with `console/src/money.ts`, and a new way to write one goes there.
-  `console/src/money.test.ts` fails a file that writes a dollar sign before
-  a value of its own.
+- Numbers, money and dates read the same everywhere. The console writes
+  every number, amount, percentage, date, time and duration with
+  `console/src/display.ts`, and the services with
+  `src/meta_harness/display.py`. A new way to write one goes there. The
+  guard tests fail a file that formats one itself
+  (`console/src/display.copies.test.ts` for the console).
 
 ## Style
 

@@ -1,7 +1,6 @@
 import { draftingSince, planningElapsed } from "./planClock";
 import { useNow } from "../../clock";
 import { speaking } from "../speech/SpeakButton";
-import { spanWords } from "../tasks/path";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { readNow, shown as held, useData } from "../../data";
 import { Alert, Anchor, Badge, Button, Card, Checkbox, Code, Collapse, Group, List, Loader, Modal, Paper, Select, Stack, Switch, TagsInput, Text, TextInput, Textarea, UnstyledButton } from "@mantine/core";
@@ -17,7 +16,7 @@ import { may } from "./moves";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { AiTyping } from "../../components/AiWriting";
 import { Said } from "../../components/Said";
-import { ErrorAlert, ScrollFold, SectionTitle, SubTitle, when } from "../../components/ui";
+import { ErrorAlert, ScrollFold, SectionTitle, SubTitle } from "../../components/ui";
 import { ActionButton } from "../../components/ActionButton";
 import { CommandButton } from "../../components/CommandButton";
 import { buttonLabel, described } from "../../commands";
@@ -25,6 +24,7 @@ import { PLAN } from "./planCommands";
 import { useAction, type Run } from "../../action";
 import { sayEach } from "./sayEach";
 import { PlanSteps } from "./PlanSteps";
+import { dateTimeWithZone, durationWords } from "../../display";
 
 const CHECKS = /^##\s+acceptance checks\s*$/im;
 // While the planner drafts, how often the plan is read again for its draft.
@@ -267,7 +267,7 @@ function DraftForm({ draft, isNew, repos, others, goal, onSave, onCancel }: {
 // is created or run before that.
 // How long the planner has been planning, said while it does: the wait is otherwise time with nothing shown.
 export function planningFor(asked: string | null | undefined, now: number): string {
-  return asked ? `Planning for ${spanWords(planningElapsed(asked, now))}. ` : "";
+  return asked ? `Planning for ${durationWords(planningElapsed(asked, now))}. ` : "";
 }
 
 // How long the planner took over the plan shown, and how long that plan has waited for its approval. Only for
@@ -275,9 +275,9 @@ export function planningFor(asked: string | null | undefined, now: number): stri
 export function plannedIn(plan: { source: string; created_at: string }, asked: string | null | undefined, drafting: boolean, now: number): string {
   if (drafting || plan.source !== "planned") return "";
   const made = Date.parse(plan.created_at);
-  const waited = `waiting ${spanWords(now - made)} for your approval. `;
+  const waited = `waiting ${durationWords(now - made)} for your approval. `;
   if (!asked || Date.parse(asked) > made) return waited.replace(/^w/, "W");
-  return `Planned in ${spanWords(made - Date.parse(asked))}, ${waited}`;
+  return `Planned in ${durationWords(made - Date.parse(asked))}, ${waited}`;
 }
 
 // Whether a plan's new tasks go to the goal's tracker when it is approved, or stay in the meta-harness. It
@@ -548,14 +548,14 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             // the version and leads to the run that planned it.
             <Group gap="xs" data-testid="plan-version-line">
               <Text size="xs" c="dimmed">
-                Version {plan.version} · {approvedHere(shown, plan.version) ? approvalSaid(shown!) : when(plan.created_at)}
+                Version {plan.version} · {approvedHere(shown, plan.version) ? approvalSaid(shown!) : dateTimeWithZone(plan.created_at)}
               </Text>
               {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="xs">The planning run</Anchor>}
             </Group>
           ) : (
           <Group gap="sm">
             <Text size="sm">
-              {plannedIn(plan, shown.planning_asked_at, drafting, now)}Version {plan.version}, {plan.source === "planned" ? "made by the planner" : plan.source === "suggested" ? (plan.created_by === "planner" ? "with the planner's own fix" : `the planner's fix, accepted by ${plan.created_by}`) : `edited by ${plan.created_by}`}, {when(plan.created_at)}.
+              {plannedIn(plan, shown.planning_asked_at, drafting, now)}Version {plan.version}, {plan.source === "planned" ? "made by the planner" : plan.source === "suggested" ? (plan.created_by === "planner" ? "with the planner's own fix" : `the planner's fix, accepted by ${plan.created_by}`) : `edited by ${plan.created_by}`}, {dateTimeWithZone(plan.created_at)}.
               {base.length > 0 && <> Its new tasks will carry the label <Badge variant="outline" tt="none" radius="sm">{shown.label}</Badge></>}
             </Text>
             {plan.task_id && <Anchor component={Link} to={`/tasks/${plan.task_id}`} size="sm">The planning task's run</Anchor>}
@@ -752,7 +752,7 @@ function approvedHere(shown: Plan | undefined, version: number): boolean {
 
 // Who approved the version and when, such as "Approved by Muxxy, Dec 18, 2026, 3:05 PM CST".
 function approvalSaid(shown: Plan): string {
-  return `Approved${shown.approved_by ? ` by ${shown.approved_by}` : ""}, ${when(shown.approved_at!)}`;
+  return `Approved${shown.approved_by ? ` by ${shown.approved_by}` : ""}, ${dateTimeWithZone(shown.approved_at!)}`;
 }
 
 // An approved plan, kept readable on the goal's page: what the planner said of it, and, when asked for, what it
@@ -795,7 +795,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
     <Stack gap="sm" mb="md" data-testid="approved-plan">
       <Group gap="sm">
         <Text size="sm" c="dimmed">
-          {approved ? `Plan version ${plan.version}, approved${by} ${when(approved)}. ${planSentence(drafts, items).replace("Approving this plan", "It")}` : `Plan version ${plan.version}.`}
+          {approved ? `Plan version ${plan.version}, approved${by} ${dateTimeWithZone(approved)}. ${planSentence(drafts, items).replace("Approving this plan", "It")}` : `Plan version ${plan.version}.`}
           {approved && drafts.length > 0 && (kept ? " The new tasks exist only in Muxxy." : ` The new tasks are issues in ${trackerTitle(goal.tracker ?? "github")}.`)}
         </Text>
         {(issues.length > 0 || drafts.length > 0) && (

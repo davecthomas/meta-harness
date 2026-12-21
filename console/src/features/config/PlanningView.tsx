@@ -3,6 +3,7 @@ import { InlineField } from "../../components/InlineField";
 import { Facts } from "../../components/ui";
 import { SimilarGoalsSettings } from "./SimilarGoalsSettings";
 import { changed, type Staging } from "./ConfigViews";
+import { decimal } from "../../display";
 
 const TONES = [
   { value: "casual", label: "Casual and friendly" },
@@ -156,11 +157,11 @@ export function PlanningView({ staging: s }: { staging: Staging }) {
               value={doc.max_usd === undefined || doc.max_usd === null ? null : Number(doc.max_usd)}
               min={0.01}
               decimalScale={2}
-              prefix="$"
+              unit="dollars"
               changed={changed(s, ["max_usd"])}
               reasons={s.reasons("max_usd")}
               readOnly={s.readOnly}
-              onCommit={(v) => s.stage(["max_usd"], v === null ? undefined : Number(v).toFixed(2))}
+              onCommit={(v) => s.stage(["max_usd"], v === null ? undefined : decimal(Number(v), 2))}
             />
             <Text size="sm" c="dimmed">For each planning run.</Text>
           </Stack>,
@@ -176,11 +177,11 @@ export function PlanningView({ staging: s }: { staging: Staging }) {
               value={doc.max_unasked_usd === undefined || doc.max_unasked_usd === null ? 12 : Number(doc.max_unasked_usd)}
               min={0.01}
               decimalScale={2}
-              prefix="$"
+              unit="dollars"
               changed={changed(s, ["max_unasked_usd"])}
               reasons={s.reasons("max_unasked_usd")}
               readOnly={s.readOnly}
-              onCommit={(v) => s.stage(["max_unasked_usd"], v === null ? undefined : Number(v).toFixed(2))}
+              onCommit={(v) => s.stage(["max_unasked_usd"], v === null ? undefined : decimal(Number(v), 2))}
             />
             <Text size="sm" c="dimmed">The most the planner may spend on one goal for runs it starts itself: plan reviews, continuing a stopped plan, resizing tasks and fixing gaps. The amount resets each time you ask for a planning run.</Text>
           </Stack>,

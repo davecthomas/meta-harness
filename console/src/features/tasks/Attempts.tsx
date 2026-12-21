@@ -9,7 +9,7 @@ import { ActionButton } from "../../components/ActionButton";
 import { CommandButton } from "../../components/CommandButton";
 import { buttonLabel, described } from "../../commands";
 import { useData } from "../../data";
-import { usd } from "../../money";
+import { money } from "../../display";
 import { TASK } from "./taskCommands";
 
 // On a task that has not started: run it as several attempts at once, for an operator to compare and pick one.
@@ -94,7 +94,7 @@ export function CompareAttempts({ taskId, picks = true }: { taskId: string; pick
                 </Group>
                 <CandidateName pair={a.candidate} />
                 <Text size="xs" c="dimmed">
-                  {usd(a.spent_usd)} spent · {a.files.length} {a.files.length === 1 ? "file" : "files"} changed · {added} {added === 1 ? "line" : "lines"} added, {removed} removed
+                  {money(a.spent_usd)} spent · {a.files.length} {a.files.length === 1 ? "file" : "files"} changed · {added} {added === 1 ? "line" : "lines"} added, {removed} removed
                 </Text>
                 {a.decision !== "finished" && a.detail && <WhyNot detail={a.detail} why={a.why} />}
                 {a.patch && <PatchView patch={a.patch} />}

@@ -4,6 +4,9 @@
 // The locale is the Advanced setting `locale`, which GET /v1/display serves and DisplayLocale hands here (setLocale);
 // until it lands, en-US. Dates and times are in the viewer's own time zone. The currency is always US dollars: de-DE
 // writes "1.234,50 $". Muxxy's own words, such as "Today" or "5 minutes ago", stay English.
+//
+// No other file writes a number, an amount, a percent, a date, a time or a duration: display.copies.test.ts fails one
+// that does. A new way to write one goes here, with its test in display.test.ts.
 
 export const DEFAULT_LOCALE = "en-US";
 
@@ -81,6 +84,25 @@ export function moneyWhole(value: Amount): string {
   return money(value, 0);
 }
 
+// A budget as the person typed or picked it, where cents would be noise: "$4" for a whole amount, else "$4.50".
+export function moneyShort(value: Amount): string {
+  const cents = Math.round(Number(amount(value)) * 100) / 100;
+  return Number.isInteger(cents) ? money(cents, 0) : money(cents);
+}
+
+// A price as an admin set it, with the decimal places they gave, up to four: a machine's price per hour can need
+// them. "$0.7231", "$1,250.5", "$30".
+export function moneyAsSet(value: Amount): string {
+  const places = String(amount(value)).split(".")[1]?.length ?? 0;
+  return money(value, Math.min(places, 4));
+}
+
+// A label on a chart's dollar axis whose top label is `top`: whole dollars once the axis reaches $10, else dollars
+// and cents.
+export function moneyTick(value: number, top: number): string {
+  return top >= 10 ? moneyWhole(value) : money(value);
+}
+
 // A count or a measure, grouped, rounded half up: "1,234", "0.5"; de-DE "1.234". places: exactly this many decimal
 // places; with none, up to two.
 export function number(value: Amount, places?: number): string {
@@ -88,9 +110,75 @@ export function number(value: Amount, places?: number): string {
   return written(numberFormat(`number:${places ?? ""}`, options), amount(value));
 }
 
+// A count kept short, to two figures past the first thousand, such as a number of tokens: "900", "1.2K", "74K",
+// "8.1M"; de-DE "8,1 Mio.".
+export function numberShort(value: Amount): string {
+  return written(numberFormat("short", { notation: "compact" }), amount(value));
+}
+
+// Dollar-hours, to two or three figures: they span from under 1 to several hundred. "1.23", "12.3", "1,235".
+export function dollarHours(value: number): string {
+  return number(value, value >= 100 ? 0 : value >= 10 ? 1 : 2);
+}
+
 // A number of percent, rounded half up to a whole one: 42 reads "42%"; de-DE "42 %".
 export function percent(value: Amount): string {
   return numberFormat("percent", { style: "percent", maximumFractionDigits: 0 }).format(Number(amount(value)) / 100);
+}
+
+// A share of a whole, from 0 to 1, as a percent: 0.42 reads "42%".
+export function share(fraction: number): string {
+  return percent(fraction * 100);
+}
+
+// A change in percent, with its sign and up to one decimal place, so a small change still shows: "+117.8%", "-3%",
+// "+0.4%", "0%".
+export function percentChange(value: Amount): string {
+  return numberFormat("percentChange", { style: "percent", maximumFractionDigits: 1, signDisplay: "exceptZero" }).format(Number(amount(value)) / 100);
+}
+
+// What a number input needs to read and write a number in the locale, for Mantine's NumberInput: its decimal and
+// thousands separators, and the text before and after the digits.
+export interface NumberInputProps {
+  decimalSeparator: string;
+  thousandSeparator: string;
+  prefix?: string;
+  suffix?: string;
+}
+
+// The separators of a format, the text it writes before and after the digits of `value`, and then `words`.
+function inputOf(format: Intl.NumberFormat, value: number, words: string): NumberInputProps {
+  const parts = format.formatToParts(value);
+  const digit = (type: string) => type === "integer" || type === "fraction" || type === "decimal" || type === "group";
+  const first = parts.findIndex((p) => digit(p.type));
+  let last = parts.length - 1;
+  while (last >= 0 && !digit(parts[last].type)) last -= 1;
+  const text = (from: number, to: number) => parts.slice(from, to).map((p) => p.value).join("");
+  const before = text(0, first);
+  const after = text(last + 1, parts.length) + words;
+  return {
+    decimalSeparator: parts.find((p) => p.type === "decimal")?.value ?? ".",
+    thousandSeparator: parts.find((p) => p.type === "group")?.value ?? ",",
+    ...(before ? { prefix: before } : {}),
+    ...(after ? { suffix: after } : {}),
+  };
+}
+
+// A number input in the locale: en-US "1,234.5", de-DE "1.234,5". words: what the field says after the number, such
+// as " turns".
+export function numberInput(words = ""): NumberInputProps {
+  return inputOf(numberFormat("input", { minimumFractionDigits: 1, useGrouping: true }), 1234.5, words);
+}
+
+// A dollar input in the locale, with the dollar sign where `money` writes it: en-US "$1,234.50", de-DE "1.234,50 $".
+export function dollarInput(words = ""): NumberInputProps {
+  return inputOf(numberFormat("money:2", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 }), 1234.5, words);
+}
+
+// A percent input in the locale, with the percent sign where `percent` writes it: en-US "42%", de-DE "42 %".
+export function percentInput(words = ""): NumberInputProps {
+  const { prefix, suffix } = inputOf(numberFormat("percent", { style: "percent", maximumFractionDigits: 0 }), 0.42, words);
+  return { ...numberInput(), ...(prefix ? { prefix } : {}), ...(suffix ? { suffix } : {}) };
 }
 
 export type Moment = string | number | Date;
@@ -105,25 +193,73 @@ function toDate(value: Moment): Date {
   return new Date(value);
 }
 
-// A time with an ordinary space before AM or PM. Some browsers write a narrow one there, which a search for
-// "3:04 PM" misses; the services write an ordinary one too.
-function plainSpaces(text: string): string {
-  return text.replace(/\u202f/g, " ");
+// A moment written in a date format, with an ordinary space before AM or PM: some browsers write a narrow one there,
+// which a search for "3:04 PM" misses, and the services write an ordinary one too. A moment that cannot be read is
+// written as nothing, where a format would throw and take the page down with it.
+function dated(key: string, options: Intl.DateTimeFormatOptions, value: Moment): string {
+  const at = toDate(value);
+  return Number.isNaN(at.getTime()) ? "" : dateFormat(key, options).format(at).replace(/\u202f/g, " ");
 }
 
 // A day: "Dec 18, 2026"; de-DE "18.12.2026".
 export function date(value: Moment): string {
-  return dateFormat("date", { dateStyle: "medium" }).format(toDate(value));
+  return dated("date", { dateStyle: "medium" }, value);
 }
 
 // A time of day: "3:04 PM"; de-DE "15:04".
 export function time(value: Moment): string {
-  return plainSpaces(dateFormat("time", { timeStyle: "short" }).format(toDate(value)));
+  return dated("time", { timeStyle: "short" }, value);
+}
+
+// A time of day to the second, as a run's log stamps each line: "3:04:05 PM"; de-DE "15:04:05".
+export function timeWithSeconds(value: Moment): string {
+  return dated("timeWithSeconds", { timeStyle: "medium" }, value);
 }
 
 // A day and a time: "Dec 18, 2026, 3:04 PM"; de-DE "18.12.2026, 15:04".
 export function dateTime(value: Moment): string {
-  return plainSpaces(dateFormat("dateTime", { dateStyle: "medium", timeStyle: "short" }).format(toDate(value)));
+  return dated("dateTime", { dateStyle: "medium", timeStyle: "short" }, value);
+}
+
+// A day and a time with the viewer's time zone, as a page dates what happened: "Dec 18, 2026, 3:04 PM CST".
+export function dateTimeWithZone(value: Moment): string {
+  return dated("dateTimeWithZone", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }, value);
+}
+
+// A time of day with the viewer's time zone: "3:04 PM CST".
+export function timeWithZone(value: Moment): string {
+  return dated("timeWithZone", { hour: "numeric", minute: "2-digit", timeZoneName: "short" }, value);
+}
+
+// A day and its weekday, in full: "Friday, December 18, 2026"; de-DE "Freitag, 18. Dezember 2026".
+export function longDate(value: Moment): string {
+  return dated("longDate", { dateStyle: "full" }, value);
+}
+
+// The month and the day, with no year, as a chart's axis or a short line names a day: "Dec 18"; de-DE "18. Dez.".
+export function monthDay(value: Moment): string {
+  return dated("monthDay", { month: "short", day: "numeric" }, value);
+}
+
+// A month and its year: "Dec 2026"; de-DE "Dez. 2026".
+export function month(value: Moment): string {
+  return dated("month", { month: "short", year: "numeric" }, value);
+}
+
+// An hour of the day, as a chart's axis names it: "3 PM"; de-DE "15 Uhr".
+export function hour(value: Moment): string {
+  return dated("hour", { hour: "numeric" }, value);
+}
+
+// A day and an hour, as a chart names an hour's bucket: "Dec 18, 3 PM"; de-DE "18. Dez., 15 Uhr".
+export function dayHour(value: Moment): string {
+  return dated("dayHour", { month: "short", day: "numeric", hour: "numeric" }, value);
+}
+
+// The time zone the console writes dates and times in: the viewer's own, such as "America/Chicago". A read sends it
+// so the service dates each day as the viewer's clock does.
+export function viewerZone(): string {
+  return dateFormat("zone", {}).resolvedOptions().timeZone;
 }
 
 function sameDay(a: Date, b: Date): boolean {
@@ -135,12 +271,22 @@ function sameDay(a: Date, b: Date): boolean {
 export function day(value: Moment, now: Moment = Date.now()): string {
   const shown = toDate(value);
   const today = toDate(now);
+  if (Number.isNaN(shown.getTime())) return "";
   if (sameDay(shown, today)) return "Today";
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
   if (sameDay(shown, yesterday)) return "Yesterday";
   if (shown.getFullYear() !== today.getFullYear()) return date(shown);
-  return dateFormat("day", { month: "short", day: "numeric" }).format(shown);
+  return monthDay(shown);
+}
+
+// A moment short enough for one line: the time of day when it is today, else the day as `day` names it past
+// yesterday: "3:04 PM", "Dec 18", "Dec 18, 2025".
+export function timeOrDay(value: Moment, now: Moment = Date.now()): string {
+  const shown = toDate(value);
+  const today = toDate(now);
+  if (sameDay(shown, today)) return time(shown);
+  return shown.getFullYear() !== today.getFullYear() ? date(shown) : monthDay(shown);
 }
 
 const counted = (count: number, unit: string) => `${number(count)} ${unit}${count === 1 ? "" : "s"}`;
@@ -149,6 +295,7 @@ const counted = (count: number, unit: string) => `${number(count)} ${unit}${coun
 // after now is just now.
 export function ago(value: Moment, now: Moment = Date.now()): string {
   const minutes = Math.round(Math.max(0, toDate(now).getTime() - toDate(value).getTime()) / 60_000);
+  if (Number.isNaN(minutes)) return "";
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${counted(minutes, "minute")} ago`;
   const hours = Math.round(minutes / 60);
@@ -156,18 +303,53 @@ export function ago(value: Moment, now: Moment = Date.now()): string {
   return `${counted(Math.round(hours / 24), "day")} ago`;
 }
 
+// A length of time's two largest units, from milliseconds: each unit's count, largest first, with the next one's when
+// it is not nothing.
+function largest(ms: number): [number, number, number] {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return [seconds, 0, 0];
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return [minutes, seconds % 60, 1];
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return [hours, minutes % 60, 2];
+  return [Math.floor(hours / 24), hours % 24, 3];
+}
+
+const SHORT_UNITS = ["s", "min", "h", "d"];
+const UNITS = ["second", "minute", "hour", "day"];
+
 // A length of time in its two largest units, from milliseconds, as the difference of two times is: "45 s",
 // "2 min 30 s", "3 h 5 min", "2 d 4 h".
 export function duration(ms: number): string {
-  const two = (big: number, bigUnit: string, small: number, smallUnit: string) =>
-    small ? `${number(big)} ${bigUnit} ${number(small)} ${smallUnit}` : `${number(big)} ${bigUnit}`;
-  const seconds = Math.max(0, Math.round(ms / 1000));
-  if (seconds < 60) return `${number(seconds)} s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return two(minutes, "min", seconds % 60, "s");
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return two(hours, "h", minutes % 60, "min");
-  return two(Math.floor(hours / 24), "d", hours % 24, "h");
+  const [big, small, unit] = largest(ms);
+  const first = `${number(big)} ${SHORT_UNITS[unit]}`;
+  return small ? `${first} ${number(small)} ${SHORT_UNITS[unit - 1]}` : first;
+}
+
+// A length of time in words, for a sentence: "45 seconds" under a minute, then to the minute in its two largest
+// units, "5 minutes", "2 hours 5 minutes", "2 days 4 hours", so a sentence that counts on the page changes once a
+// minute.
+export function durationWords(ms: number): string {
+  if (ms < 59_500) return counted(Math.max(0, Math.round(ms / 1000)), UNITS[0]);
+  const [big, small, unit] = largest(Math.round(ms / 60_000) * 60_000);
+  const first = counted(big, UNITS[unit]);
+  return small ? `${first} ${counted(small, UNITS[unit - 1])}` : first;
+}
+
+// How long one call took, which can be milliseconds: "<1 s" under a second, else as `duration` writes it.
+export function callDuration(ms: number): string {
+  return ms < 1000 ? `<${number(1)} s` : duration(ms);
+}
+
+// A length of time that counts up on the page, down to the second, each unit after the first in two digits so the
+// line keeps its width as it ticks: "1 h 42 min 08 s", "1 min 05 s", "0 min 07 s".
+export function stopwatch(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const two = (n: number) => written(numberFormat("two", { minimumIntegerDigits: 2, useGrouping: false }), n);
+  const seconds = `${two(total % 60)} s`;
+  return h ? `${number(h)} h ${two(m)} min ${seconds}` : `${number(m)} min ${seconds}`;
 }
 
 // "$" and an amount, with or without separators: "$1234.5", "$1,234.50", "$31.3457854".
@@ -180,4 +362,18 @@ export function moneyText(text: string | null | undefined): string | null;
 export function moneyText(text: string | null | undefined): string | null {
   if (text == null) return null;
   return text.replace(AMOUNT, (_, whole: string, cents: string | undefined) => money(`${whole.replace(/,/g, "")}${cents ?? ""}`));
+}
+
+// Machine forms: what the console sends to the API, stores, or has the browser draw. People never read them, so they
+// never take the locale. They live here so that no other file needs a call that writes a number.
+
+// A number with exactly this many decimal places, a dot and no grouping: "12.50". A budget sent to the API, or a point
+// of an SVG path.
+export function decimal(value: number, places: number): string {
+  return value.toFixed(places);
+}
+
+// A number of percent as a CSS length: "42.5%".
+export function cssPercent(value: number): string {
+  return `${value}%`;
 }

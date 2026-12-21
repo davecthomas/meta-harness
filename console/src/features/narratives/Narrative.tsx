@@ -5,11 +5,12 @@ import { IconCheck, IconChevronDown, IconChevronRight, IconCopy } from "@tabler/
 import { api } from "../../api";
 import { useData } from "../../data";
 import { beingWritten } from "./api";
-import { ErrorAlert, when } from "../../components/ui";
+import { ErrorAlert } from "../../components/ui";
 import { openText } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { SettingLink } from "../../components/SettingLink";
 import { copyText } from "../../components/copyText";
+import { dateTimeWithZone } from "../../display";
 
 const CHOSEN = "mh:narrative-persona";
 function remembered(): string {
@@ -103,7 +104,7 @@ export function Narrative({ title, goalId = null }: {
                   {copiedNow === "yes" ? "Copied" : "Copy"}
                 </Button>
                 <Text size="xs" c="dimmed">
-                  {read.written_at ? `Written ${when(read.written_at)}.` : ""}
+                  {read.written_at ? `Written ${dateTimeWithZone(read.written_at)}.` : ""}
                   {read.writing ? "" : read.stale ? <> It is out of date. <Said raw={read.why} inline /> <SettingLink field={read.fix_field} /></> : " AI writes it again only when something changes."}
                 </Text>
               </Group>

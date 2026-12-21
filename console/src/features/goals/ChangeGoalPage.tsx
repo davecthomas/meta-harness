@@ -13,7 +13,7 @@ import { speaking } from "../speech/SpeakButton";
 import { NotSent, useAction, type Run } from "../../action";
 import { CeilingRefused } from "./budget";
 import { Failed } from "../../components/Failed";
-import { usdShort } from "../../money";
+import { moneyShort } from "../../display";
 import { sayEach } from "./sayEach";
 import { ImproveGoal } from "./ImproveGoal";
 import { IssuesPicker } from "./IssuesPicker";
@@ -202,7 +202,7 @@ function ChangeForm({ goal }: { goal: Goal }) {
       navigate(`/goals/${goal.id}`);
     });
   const planAgain = preview?.plan === "now";
-  const saveLabel = planAgain ? `Save and plan again${preview?.planning_usd ? ` (up to ${usdShort(preview.planning_usd)})` : ""}` : "Save";
+  const saveLabel = planAgain ? `Save and plan again${preview?.planning_usd ? ` (up to ${moneyShort(preview.planning_usd)})` : ""}` : "Save";
 
   const unsaved = useUnsavedChanges({
     dirty: changes.any,

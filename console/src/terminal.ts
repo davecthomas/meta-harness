@@ -1,5 +1,5 @@
 import type { MhEvent } from "./api";
-import { moneyText, usd } from "./money";
+import { money, moneyText, number, timeWithSeconds } from "./display";
 import { callText, modelCallText, modelName, outputText, sent } from "./toolCalls";
 import { checksAgainWords, withBaseFailures } from "./features/tasks/path";
 import type { ChecksPayload, MergeChecksPayload } from "./features/tasks/api";
@@ -44,9 +44,9 @@ function checksLine(p: ChecksPayload): string {
 // A command's output with its own line breaks: its first lines, and the rest folded under them.
 function output(e: MhEvent, kind: LineKind, value: unknown): Line {
   const { first, rest, cut } = outputText(value);
-  const time = e.time_utc.slice(11, 19);
+  const time = timeWithSeconds(e.time_utc);
   const shown = first.map((l) => `  ${l}`).join("\n");
-  const left = cut > 0 ? `${cut.toLocaleString()} more characters were not kept` : "";
+  const left = cut > 0 ? `${number(cut)} more characters were not kept` : "";
   if (rest.length === 0) return { position: e.position, kind, text: `${time}${shown ? `\n${shown}` : " (no output)"}${left ? `\n  … ${left}` : ""}` };
   return {
     position: e.position,
@@ -60,7 +60,7 @@ function output(e: MhEvent, kind: LineKind, value: unknown): Line {
 // How one event reads in a terminal, or null for events a terminal leaves out.
 export function describe(e: MhEvent): Line | null {
   const p = e.payload ?? {};
-  const line = (kind: LineKind, text: string): Line => ({ position: e.position, kind, text: `${e.time_utc.slice(11, 19)} ${text}` });
+  const line = (kind: LineKind, text: string): Line => ({ position: e.position, kind, text: `${timeWithSeconds(e.time_utc)} ${text}` });
   switch (e.event_type) {
     case "task_created": return line("info", `task created from ${p.external_ref}`);
     case "task_status_changed": return line("status", `status ${p.from} → ${p.to}${p.reason ? ": " + moneyText(String(p.reason)) : ""}`);
@@ -94,7 +94,7 @@ export function describe(e: MhEvent): Line | null {
     // A wait for the code host's checks prints nothing while it lasts, so its start and its end are said.
     case "attempt_finished": {
       const pushed = p.tier === "fix" && p.decision === "finished" ? ". Its changes go to the pull request, and the code host's checks run on them: several minutes with nothing to print" : "";
-      return line("status", `attempt ${p.attempt} on ${p.candidate}: ${p.decision}, ${usd(p.spent_usd)}${pushed}`);
+      return line("status", `attempt ${p.attempt} on ${p.candidate}: ${p.decision}, ${money(p.spent_usd)}${pushed}`);
     }
     case "pull_request_opened": return line("status", `pull request ${p.pr_url} opened. Waiting for the code host's checks: several minutes with nothing to print`);
     case "pull_request_checks": return line(p.state === "failed" ? "error" : "status", checksLine(p as ChecksPayload));
@@ -113,7 +113,7 @@ export function describe(e: MhEvent): Line | null {
     case "review_hold": return line("warn", `review held for an operator: ${p.reason}`);
     case "finding_dismissed": return line("info", `${e.actor ?? "operator"} dismissed finding ${p.finding} of round ${p.round}: ${p.reason}`);
     case "review_proceeded": return line("info", `${e.actor ?? "operator"}: send round ${p.round} to its fix run now`);
-    case "budget_decision": return line("info", `${e.actor ?? "operator"}: ${p.action === "end" ? "end the task" : p.max_usd ? `raise the spend limit to ${usd(p.max_usd)}` : "look at the budget again"}`);
+    case "budget_decision": return line("info", `${e.actor ?? "operator"}: ${p.action === "end" ? "end the task" : p.max_usd ? `raise the spend limit to ${money(p.max_usd)}` : "look at the budget again"}`);
     case "operator_message": return line("warn", `${e.actor ?? "operator"}: ${p.when === "stop" ? "stop after this turn" : `${p.text} (${p.when === "after_stop" ? "after it stops" : "next turn"})`}`);
     case "task_question_asked": return line("info", `${e.actor ?? "operator"} asks: ${p.question}`);
     case "task_question_answered": return line("text", `Muxxy: ${p.answer}`);

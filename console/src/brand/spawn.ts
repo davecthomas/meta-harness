@@ -1,3 +1,5 @@
+import { decimal } from "../display";
+
 // The name's letters spawned by the octopus: each comes out from under its body, small, and swims out to its
 // place in the word, writhing as the octopus's arms do, then settles into the exact shape of the wordmark.
 //
@@ -111,7 +113,7 @@ export function spawner(paths: SVGPathElement[], from: Point): { draw: (seconds:
           x += ripple;
           y += ripple * 0.6;
           // Swum to where it is now, at the size it is now.
-          return `${(now[0] + (x - cx) * size).toFixed(1)} ${(now[1] + (y - cy) * size).toFixed(1)}`;
+          return `${decimal(now[0] + (x - cx) * size, 1)} ${decimal(now[1] + (y - cy) * size, 1)}`;
         })
         .join("L");
       letter.path.setAttribute("d", `M${d}Z`);

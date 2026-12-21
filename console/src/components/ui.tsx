@@ -204,12 +204,6 @@ export function Empty({ children }: { children: ReactNode }) {
   return <Text c="dimmed" size="sm" py="md">{children}</Text>;
 }
 
-export function when(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
-  });
-}
-
 // A column's header: what the cell shows, or a column's name and what the column holds.
 export type Head = ReactNode | readonly [label: string, info: string];
 

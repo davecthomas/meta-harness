@@ -4,7 +4,8 @@ import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { useData } from "../../data";
 import { ReadFailed } from "../../components/ReadFailed";
-import { SectionTitle, when } from "../../components/ui";
+import { SectionTitle } from "../../components/ui";
+import { dateTimeWithZone, share } from "../../display";
 
 // Each goal New goal showed as similar to one being written, with its score and what the operator said of it
 // (docs/technical-design.md). It is what the cut-off is set from: where "same work" and "different" part is
@@ -33,7 +34,7 @@ export function SimilarShown() {
     <div data-testid="similar-shown">
       <SectionTitle>Similar goals shown</SectionTitle>
       <Text size="sm" c="dimmed" mb="sm">
-        When someone writes a new goal, Muxxy shows them existing goals that are at least {Math.round(found.cutoff * 100)}% similar. This table lists each goal
+        When someone writes a new goal, Muxxy shows them existing goals that are at least {share(found.cutoff)} similar. This table lists each goal
         shown and what the person answered. The planning configuration holds this percentage.{" "}
         <ConfigLink kind="planning" what="the percentage" />
       </Text>
@@ -52,9 +53,9 @@ export function SimilarShown() {
             return (
               <Table.Tr key={`${row.goal_id}-${row.at}-${i}`}>
                 <Table.Td><Anchor component={Link} to={`/goals/${row.goal_id}`} size="sm">{row.title || row.goal_id}</Anchor></Table.Td>
-                <Table.Td>{row.score === null ? "" : `${Math.round(row.score * 100)}%`}</Table.Td>
+                <Table.Td>{row.score === null ? "" : share(row.score)}</Table.Td>
                 <Table.Td><Badge variant="light" color={said.color} tt="none" radius="sm">{said.label}</Badge></Table.Td>
-                <Table.Td><Text size="sm" c="dimmed">{row.at ? when(row.at) : ""}</Text></Table.Td>
+                <Table.Td><Text size="sm" c="dimmed">{row.at ? dateTimeWithZone(row.at) : ""}</Text></Table.Td>
               </Table.Tr>
             );
           })}

@@ -4,23 +4,18 @@ import { Anchor, Badge, Center, Group, Loader, Progress, Stack, Table, Text } fr
 import { Link } from "react-router-dom";
 import { api, type TaskSpend } from "../../api";
 import { DataTable, Empty, ErrorAlert } from "../../components/ui";
-import { usd as money } from "../../money";
+import { money, numberShort, share } from "../../display";
 import { useData } from "../../data";
 
 const KIND_NAMES: Record<string, string> = { task: "the task's own run", review: "review", fix: "fix" };
 
-// A count of tokens, short: 8.1M, 550k, 900.
-export function tokens(n: number | null): string {
-  if (n === null || n === undefined) return "";
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
-  return String(n);
-}
+// A count of tokens, short, and nothing for a run that recorded none.
+const tokens = (n: number | null) => (n === null || n === undefined ? "" : numberShort(n));
 
 // The share of a run's input that came from the cache: what it did not pay full price to read again.
 export function cachedShare(input: number | null, cached: number | null): string {
   if (!input || cached === null || cached === undefined) return "";
-  return `${Math.round((100 * cached) / input)}%`;
+  return share(cached / input);
 }
 
 // Where a task's money went: each run with its kind, turns, tokens and cost, the most expensive marked, and the
@@ -59,7 +54,7 @@ export function SpendReport({ taskId }: { taskId: string }) {
           </Text>
         )}
         <Text size="sm" c="dimmed">
-          {tokens(spend.totals.input_tokens)} tokens in ({cachedShare(spend.totals.input_tokens, spend.totals.cached_input_tokens) || "0%"} from the cache), {tokens(spend.totals.output_tokens)} out
+          {tokens(spend.totals.input_tokens)} tokens in ({cachedShare(spend.totals.input_tokens, spend.totals.cached_input_tokens) || share(0)} from the cache), {tokens(spend.totals.output_tokens)} out
         </Text>
       </Group>
       <DataTable head={["Run", ["Kind", TIPS.kind], "Model", ["Turns", TIPS.turns], ["Tokens in", TIPS.tokensIn], ["Cached", TIPS.cached], ["Tokens out", TIPS.tokensOut], "Cost", "Ended"]} minWidth={860}>

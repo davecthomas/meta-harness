@@ -8,15 +8,14 @@ import { boxIcon, boxKind, KIND_COLORS } from "./kinds";
 import { useNow } from "../../clock";
 import type { MhEvent, PullChecks, TaskStanding } from "../../api";
 import { Said } from "../../components/Said";
-import { usd } from "../../money";
-import { when } from "../../components/ui";
+import { dateTimeWithZone, duration, durationWords, money, timeWithZone } from "../../display";
 import { BOX_BORDER_WIDTH, BOX_EDGE_WIDTH, useBoxBorder, type BoxColor } from "../../components/boxBorder";
 import { checksLine } from "./Checks";
 import { WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
 import { taskLive } from "./shownStatus";
 import { Timeline } from "./Timeline";
-import { COLUMNS, candidateName, linkLabel, over, rows, span, spanWords, steps, took, totals, withWait, type Step, type Tone } from "./path";
+import { COLUMNS, candidateName, linkLabel, over, rows, steps, took, totals, withWait, type Step, type Tone } from "./path";
 
 // The picture's measures, in pixels: a stage's column, the gap between two, and the strip a loop back is drawn in.
 const WIDE = 184;
@@ -39,9 +38,9 @@ const TICK_MS = 1000;
 
 export function numbers(step: Step, now: number): string {
   const parts: string[] = [];
-  if (step.times && step.times > 1) parts.push(`${step.times} times over ${spanWords(over(step, now))}`);
-  else if (step.start !== step.end) parts.push(`${span(took(step, now))}${step.end ? "" : " so far"}`);
-  if (step.usd !== undefined) parts.push(usd(step.usd));
+  if (step.times && step.times > 1) parts.push(`${step.times} times over ${durationWords(over(step, now))}`);
+  else if (step.start !== step.end) parts.push(`${duration(took(step, now))}${step.end ? "" : " so far"}`);
+  if (step.usd !== undefined) parts.push(money(step.usd));
   if (step.turns) parts.push(`${step.turns} turns`);
   return parts.join(" · ");
 }
@@ -58,8 +57,8 @@ export function About({ step }: { step: Step }) {
     <Stack gap={4} maw={420}>
       {/* Inside a tooltip, whose background is dark in light mode too: the tooltip's own text color, softened. */}
       <Text size="xs" c="inherit" opacity={0.85}>
-        {when(step.start)}
-        {step.end && step.end !== step.start ? ` to ${when(step.end).replace(/^.*?, \d{4}, /, "")}` : step.end ? "" : ", still going"}
+        {dateTimeWithZone(step.start)}
+        {step.end && step.end !== step.start ? ` to ${timeWithZone(step.end)}` : step.end ? "" : ", still going"}
       </Text>
       {cut.map((t, i) => <Text key={`c${i}`} size="xs">{t}</Text>)}
       {(step.more ?? []).map((t, i) => <Text key={`m${i}`} size="xs" style={{ whiteSpace: "pre-wrap" }}>{t}</Text>)}
@@ -166,11 +165,11 @@ export function NowLine({ events, checks, compact }: { events: MhEvent[]; checks
   if (!step || !going) return null;
   const progress = waitsForChecks(step) && checks ? checksLine(checks, now) : "";
   if (compact) {
-    return <Text size="xs" c="blue" data-testid="now-line">{step.title}, {span(took(step, now))}</Text>;
+    return <Text size="xs" c="blue" data-testid="now-line">{step.title}, {duration(took(step, now))}</Text>;
   }
   return (
     <Text size="sm" mb="xs" data-testid="now-line">
-      <Text span fw={600}>{step.title}</Text>, {span(took(step, now))} so far. {progress || <Said raw={step.detail} inline />}
+      <Text span fw={600}>{step.title}</Text>, {duration(took(step, now))} so far. {progress || <Said raw={step.detail} inline />}
     </Text>
   );
 }
@@ -228,7 +227,7 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
   if (!path.length) return <Text size="sm" c="dimmed">Nothing yet: the task hasn't started. Each step shows here as it happens.</Text>;
   const sum = totals(path, now);
   const plannerUsd = path.filter((s) => s.kind === "planning").reduce((total, s) => total + (s.usd ?? 0), 0);
-  // Each figure is cut to the unit span() shows for the total (seconds, minutes from an hour, hours from a day),
+  // Each figure is cut to the unit duration() shows for the total (seconds, minutes from an hour, hours from a day),
   // so the working and waiting shown add up to the total shown.
   const totalSec = Math.max(0, Math.round(sum.elapsed / 1000));
   const unit = totalSec >= 86400 ? 3600 : totalSec >= 3600 ? 60 : 1;
@@ -258,11 +257,11 @@ export function TaskPath(props: { waits?: { title: string; detail: string; parke
     <div data-testid="task-path">
       {/* The time from start is the page's pulse: large, and counted by the second while the task goes on. */}
       <Text size="sm" c="dimmed" mb="sm" data-testid="path-totals">
-        <Text span fz={28} fw={700} lh={1.1} ff="monospace" c={live ? "blue" : "var(--mantine-color-text)"} mr={4} data-testid="path-elapsed">{span(sum.elapsed)}</Text>{" "}
-        from start to {live ? "now" : "end"}: {span(workMs)} working{waitMs ? `, ${span(waitMs)} waiting` : ""}{waitMs && sum.checks ? ` (${span(sum.checks)} for checks)` : ""}
-        {" · "}{sum.runs} run{sum.runs === 1 ? "" : "s"}{sum.rounds ? ` · ${sum.rounds} review round${sum.rounds === 1 ? "" : "s"}` : ""} · {usd(props.usd ?? sum.usd - plannerUsd)}
+        <Text span fz={28} fw={700} lh={1.1} ff="monospace" c={live ? "blue" : "var(--mantine-color-text)"} mr={4} data-testid="path-elapsed">{duration(sum.elapsed)}</Text>{" "}
+        from start to {live ? "now" : "end"}: {duration(workMs)} working{waitMs ? `, ${duration(waitMs)} waiting` : ""}{waitMs && sum.checks ? ` (${duration(sum.checks)} for checks)` : ""}
+        {" · "}{sum.runs} run{sum.runs === 1 ? "" : "s"}{sum.rounds ? ` · ${sum.rounds} review round${sum.rounds === 1 ? "" : "s"}` : ""} · {money(props.usd ?? sum.usd - plannerUsd)}
         {/* The planner's sizing and writing pass are no run's: their cost is said apart, as their boxes say it. */}
-        {plannerUsd > 0 && ` · ${usd(plannerUsd)} for sizing and the writing pass`}
+        {plannerUsd > 0 && ` · ${money(plannerUsd)} for sizing and the writing pass`}
       </Text>
       <Stack gap={2} mb="sm" data-testid="path-summary">
         {props.system ? <WaitsOnOutside system={props.system} /> : listed ? null : (

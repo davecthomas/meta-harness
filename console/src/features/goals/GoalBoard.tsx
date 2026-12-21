@@ -24,8 +24,7 @@ import { heldBy, systemName, useOutside, waitsWords, WaitsOnOutside } from "../.
 import { Said } from "../../components/Said";
 import { SetAsideWhy } from "./SetAside";
 import { SetAsideButton } from "./SetAsideButton";
-import { usd } from "../../money";
-import { day } from "../../display";
+import { day, money } from "../../display";
 import { IssueOpensProvider, opensPanel, opensTask, useIssueOpens } from "./IssueOpens";
 import { spendHidden } from "./goalCost";
 
@@ -201,7 +200,7 @@ function IssueCard(props: {
               show the same. */}
           {(props.system || issue.shown || issue.task_status) && <StatusBadge status={props.system ? "waits_outside" : (issue.shown ?? issue.task_status)!} />}
           <SizeBadge issue={issue} />
-          {props.usd !== undefined && props.usd > 0 && <Text size="xs" c="dimmed">{usd(props.usd)}</Text>}
+          {props.usd !== undefined && props.usd > 0 && <Text size="xs" c="dimmed">{money(props.usd)}</Text>}
         </Group>
         {issue.changed_at && <Text size="xs" c="dimmed" data-testid="card-changed">{day(issue.changed_at)}</Text>}
         {/* Why a task that has not started waits: which tasks are changing the same files, or what else. The card
@@ -300,8 +299,8 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
       {!(props.goal && spendHidden(props.goal)) && (
       <Stack gap={2} w={220}>
         <Text size="sm" c="dimmed">
-          {usd(spent)} spent{props.goal && perMonth(props.goal) ? " this month" : ""}{budget ? ` of ${usd(budget)}${props.goal ? budgetUnit(props.goal) : ""}` : ""}{words && `: ${words}`}
-          {projected !== null && done < counted.length && !props.goal?.ended && ` · about ${usd(projected)} to finish`}
+          {money(spent)} spent{props.goal && perMonth(props.goal) ? " this month" : ""}{budget ? ` of ${money(budget)}${props.goal ? budgetUnit(props.goal) : ""}` : ""}{words && `: ${words}`}
+          {projected !== null && done < counted.length && !props.goal?.ended && ` · about ${money(projected)} to finish`}
           {props.onSpend && spent > 0 && (
             <>
               {" · "}

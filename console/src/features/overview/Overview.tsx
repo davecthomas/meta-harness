@@ -8,7 +8,7 @@ import { api } from "../../api";
 import { ReviewsInProgress } from "../tasks/reviewing";
 import { ResumeBudget, budgetOf, spentOf } from "../goals/budget";
 import { WaitsOnOutside } from "../../components/Outside";
-import { Empty, ErrorAlert, IssueLink, PageHeader, PrLink, SectionTitle, TitleLink, when, usePageTitle } from "../../components/ui";
+import { Empty, ErrorAlert, IssueLink, PageHeader, PrLink, SectionTitle, TitleLink, usePageTitle } from "../../components/ui";
 import { FAILED_NEEDS, FailureGroups, groupFailures } from "../tasks/FailureGroups";
 import { RetryAll, retryAllPlan } from "../tasks/Remedies";
 import { AwayNeedButton, StopWatching, raisesGoalBudget } from "../goals/needActions";
@@ -21,7 +21,7 @@ import { Said } from "../../components/Said";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { Refreshing } from "../../components/Refreshing";
 import { READS_AGAIN, useData } from "../../data";
-import { usd } from "../../money";
+import { dateTimeWithZone, money } from "../../display";
 import { NEEDS_YOU_ADDRESS, NEEDS_YOU_ID } from "./address";
 
 export function Overview() {
@@ -160,8 +160,8 @@ function NeedsYouRow({ item }: { item: NeedsYouItem }) {
           <Group gap="md">
             {task && <IssueLink issueRef={task.external_ref} />}
             {task?.pr_url && <PrLink url={task.pr_url} />}
-            {goal && budgetOf(goal).words && <Text size="sm" c="dimmed">Spent {usd(spentOf(goal))} of {usd(goal.max_usd)}: {budgetOf(goal).words}</Text>}
-            {item.since && <Text size="xs" c="dimmed">Waiting on you since {when(item.since)}</Text>}
+            {goal && budgetOf(goal).words && <Text size="sm" c="dimmed">Spent {money(spentOf(goal))} of {money(goal.max_usd)}: {budgetOf(goal).words}</Text>}
+            {item.since && <Text size="xs" c="dimmed">Waiting on you since {dateTimeWithZone(item.since)}</Text>}
           </Group>
         </Stack>
         <Group gap="xs">
@@ -189,7 +189,7 @@ export function TodaySpend() {
       <Group justify="space-between" align="flex-start" wrap="wrap">
         <div>
           <Text size="xs" c="dimmed" tt="uppercase" fw={600}>Spent today</Text>
-          <Text size="xl" fw={700}>{usd(today.spent_usd)}</Text>
+          <Text size="xl" fw={700}>{money(today.spent_usd)}</Text>
         </div>
         {top.length > 0 && (
           <Stack gap={2}>
@@ -197,11 +197,11 @@ export function TodaySpend() {
             {top.map(({ task_id, spent_usd }) => (
               <Group key={task_id} gap="xs">
                 <TaskName id={task_id} size="xs" />
-                <Text size="xs">{usd(spent_usd)}</Text>
+                <Text size="xs">{money(spent_usd)}</Text>
               </Group>
             ))}
             <Text size="xs" fw={650} pt={2} style={{ borderTop: "1px solid var(--mantine-color-default-border)" }} data-testid="today-top-total">
-              Total of these {top.length}: {usd(top.reduce((all, { spent_usd }) => all + Number(spent_usd), 0))}
+              Total of these {top.length}: {money(top.reduce((all, { spent_usd }) => all + Number(spent_usd), 0))}
             </Text>
           </Stack>
         )}

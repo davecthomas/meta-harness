@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Anchor, Code, Collapse, Group, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
 import type { Diagnosis, Task } from "../../api";
-import { moneyText } from "../../money";
+import { moneyText } from "../../display";
 import { Remedies } from "./Remedies";
 import { offeredMoves, TaskMoves } from "./TaskManagerPanel";
 
