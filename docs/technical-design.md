@@ -2073,8 +2073,9 @@ no sweep plans it by itself. The first sweep after the hold keeps a hash of its 
 When the text changes, the sweep lifts the hold (`plan_holds.still_held`) and the next intake plans it. Plan again
 on the card lifts the hold too (`plan_holds.lift`, through `POST /v1/goals/{id}/issues/{ref}/plan-again`) and
 starts the goal's planning run with the issue named in its change (`goal_changes_apply`). If saving the change
-fails, or no planning run starts, the hold goes back on with its reason (`plan_holds.restore`), and the answer says
-the issue stays on hold. Approving applies the plan,
+fails, or the planning run under way afterwards was not given the issue (`plan_holds.in_run`), the hold goes back
+on with its reason (`plan_holds.restore`), and the answer says the issue stays on hold. A run another intake
+started before the press is one such run. Approving applies the plan,
 clears `intake_at` and sweeps the goal, with no status move (`service.activate`). Plan again on a watching goal
 reruns the intake with the note and moves no status (`intake.again`). A Plan again whose run does not start
 closes an intake that has no plan of its own yet (`intake.back`). Every intake run counts against the budget, and

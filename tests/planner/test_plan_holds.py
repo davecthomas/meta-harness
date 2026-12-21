@@ -241,6 +241,75 @@ def test_plan_again_whose_change_is_not_saved_puts_the_hold_back(client, parts, 
     _held_for_its_problem(ref)
 
 
+def test_plan_again_while_another_intake_drafts_keeps_the_hold(client, parts):
+    _, tracker, tasks = parts
+    goal, ref = _held_alone(client, parts)
+    label = _goal(goal["id"])["label"]
+    nxt = _joins(client, tracker, label)
+    assert _plan_issues(goal) == [nxt], "another intake drafts, without the held issue"
+
+    pressed = _plan_again(client, goal, ref)
+
+    assert pressed.status_code == 200 and pressed.json()["lifted"] is False, pressed.text
+    assert pressed.json()["said"] == [plan_holds.kept(ref)]
+    _held_for_its_problem(ref)
+    assert _plan_issues(goal) == [nxt]
+
+    _sweep(client, goal)
+    _held_for_its_problem(ref)
+    assert len(_planning(tasks, goal)) == 2, "no planning run plans the held issue"
+
+
+def test_restore_leaves_an_issue_that_changed_since_plan_again_lifted_its_hold(client, parts):
+    goal, ref = _held_alone(client, parts)
+
+    def restored(change: str) -> tuple[bool, tuple]:
+        with db.session(autocommit=True) as conn:
+            assert plan_holds.lift(conn, goal["id"], ref)
+            conn.execute(f"UPDATE planner.issue_link SET {change} WHERE ref = %s", (ref,))
+            back = plan_holds.restore(conn, goal["id"], ref, plan_holds.reason(WHY))
+            row = conn.execute(
+                "SELECT held_kind, held_reason FROM planner.issue_link WHERE ref = %s", (ref,)
+            ).fetchone()
+            conn.execute(
+                "UPDATE planner.issue_link SET held_kind = %s, held_reason = %s, dropped = false WHERE ref = %s",
+                (plan_holds.HOLD, plan_holds.reason(WHY), ref),
+            )
+        return back, row
+
+    assert restored("held_kind = 'person', held_reason = 'Sign the contract.'") == (
+        False,
+        ("person", "Sign the contract."),
+    ), "another hold stays"
+    assert restored("dropped = true") == (False, (None, None)), "an issue removed from the goal stays out"
+    assert restored(f"held_kind = '{plan_holds.UNPLANNED}', held_reason = 'Muxxy is planning it.'") == (
+        True,
+        (plan_holds.HOLD, plan_holds.reason(WHY)),
+    ), "the sweep's own hold gives way"
+
+
+def test_a_split_issue_is_held_for_the_problem_of_its_part():
+    split, kept_ref, other = (f"github:{REPO}#{n}" for n in (1, 2, 3))
+    plan = {
+        "issues": [{"ref": r, "repo": REPO, "title": "Fix it"} for r in (split, kept_ref, other)],
+        "items": [
+            {"ref": split, "decision": plans.SPLIT, "replaced_by": ["a", "b"]},
+            {"ref": kept_ref, "decision": plans.KEEP, "replaced_by": []},
+            {"ref": other, "decision": plans.KEEP, "replaced_by": []},
+        ],
+    }
+    found = [
+        plans.Problem(["b"], "b", '"Part b" waits on something that isn\'t in the plan. Say what it waits on.'),
+        plans.Problem([kept_ref], kept_ref, f"{kept_ref} names no repo."),
+    ]
+
+    reasons = plan_holds._reasons(plan, found, {other: "It waits on #1."})
+
+    assert reasons[split] == plan_holds.reason(found[0].plain), "the split issue takes its part's problem"
+    assert reasons[kept_ref] == plan_holds.reason(found[1].plain)
+    assert reasons[other] == plan_holds.reason("It waits on #1."), "one left out with it says why"
+
+
 def test_the_words_said_when_the_hold_stays_read_simply():
     assert not said.breaks(plan_holds.kept(f"github:{REPO}#12"))
 

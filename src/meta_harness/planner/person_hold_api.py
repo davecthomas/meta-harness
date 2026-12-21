@@ -14,8 +14,9 @@ planning run reads (goal_changes_apply). A watching goal runs its intake again, 
 An issue a watching goal's intake could not plan (plan_holds.py) offers the same button. Its hold lifts, and the
 goal's planning run starts with the issue named in the change it reads (goal_changes_apply), which runs the intake
 again. The intake plans only issues with no hold, so the hold lifts before the run starts. When saving the change
-fails, or no planning run starts, the hold is put back (plan_holds.restore), so its owner keeps its reason and the
-button.
+fails, or no planning run that plans the issue is under way afterwards (plan_holds.in_run), the hold is put back
+(plan_holds.restore), so its owner keeps its reason and the button. A run another intake started before the press
+plans other issues, and leaves this one held.
 """
 
 from collections.abc import Awaitable, Callable
@@ -81,10 +82,10 @@ def register(
             return issue_repo.lift_person_hold(conn, goal_id, ref)
 
     def put_back(goal_id: str, ref: str, held_reason: str | None, failed: bool) -> bool:
-        """Puts back the plan problem hold Plan again lifted, unless a planning run is now under way. Returns
-        whether the hold is back."""
+        """Puts back the plan problem hold Plan again lifted, unless the planning run now under way was given the
+        issue. Returns whether the hold is back."""
         with db.session(autocommit=True) as conn:
-            if not failed and store.get(conn, goal_id).get("plan_task_id"):
+            if not failed and plan_holds.in_run(conn, goal_id, ref):
                 return False
             return plan_holds.restore(conn, goal_id, ref, held_reason)
 

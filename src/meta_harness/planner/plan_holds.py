@@ -13,7 +13,8 @@ sweep starts an intake for the issues that joined since.
 
 A held issue is planned again only when its text changes (`still_held`, which the sweep asks) or its owner
 presses Plan again (`lift`). No sweep plans it otherwise, so a problem the planner cannot fix spends no more
-planning runs. When Plan again starts no planning run, the hold goes back on (`restore`).
+planning runs. When Plan again starts no planning run that plans the issue (`in_run`), the hold goes back on
+(`restore`).
 """
 
 import logging
@@ -173,6 +174,15 @@ def restore(conn: psycopg.Connection, goal_id: str, ref: str, held_reason: str |
         (HOLD, held_reason, ref, goal_id, UNPLANNED),
     )
     return done.rowcount > 0
+
+
+def in_run(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
+    """Whether the goal's planning run in flight was given the issue. A run another intake started before Plan
+    again lifted the hold was not, and neither was one whose intake had more issues than it plans at once, so
+    the hold goes back on (`restore`)."""
+    if not store.get(conn, goal_id).get("plan_task_id"):
+        return False
+    return ref in {str(issue.get("ref") or "") for issue in plans.plan_issues(conn, goal_id)}
 
 
 def kept(ref: str) -> str:
