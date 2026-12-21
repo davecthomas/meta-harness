@@ -179,7 +179,7 @@ function Lines({ lines, action }: { lines: Line[]; action: (line: Line) => React
     key: one.key,
     name: <ChangeName {...one} />,
     outcome: <Outcome {...one} />,
-    why: <Text size="sm">{whyHeld(one.why)}</Text>,
+    held: <Text size="sm">{whyHeld(one.why)}</Text>,
     by: <Text size="sm" c="dimmed" style={{ overflowWrap: "break-word" }}>{one.decided_by}{one.yolo && ", by YOLO"}</Text>,
     at: <Text size="sm" c="dimmed">{dateTimeWithZone(one.at)}</Text>,
     button: action(one),
@@ -194,7 +194,7 @@ function Lines({ lines, action }: { lines: Line[]; action: (line: Line) => React
             <Table.Tr key={row.key} data-testid={row.key}>
               <NameCell>{row.name}</NameCell>
               <Table.Td>{row.outcome}</Table.Td>
-              <Table.Td>{row.why}</Table.Td>
+              <Table.Td>{row.held}</Table.Td>
               <Table.Td>{row.by}</Table.Td>
               <Table.Td miw={130}>{row.at}</Table.Td>
               {buttons && <Table.Td><Group justify="flex-end">{row.button}</Group></Table.Td>}
@@ -205,7 +205,7 @@ function Lines({ lines, action }: { lines: Line[]; action: (line: Line) => React
       cards={rows.map((row) => ({
         key: row.key,
         name: row.name,
-        fields: [["Outcome", row.outcome], ...(row.reviewed ? [["Why it was reviewed", row.why] as [string, ReactNode]] : []), ["Decided by", row.by], ["When", row.at]],
+        fields: [["Outcome", row.outcome], ...(row.reviewed ? [["Why it was reviewed", row.held] as [string, ReactNode]] : []), ["Decided by", row.by], ["When", row.at]],
         actions: row.button,
       }))}
     />

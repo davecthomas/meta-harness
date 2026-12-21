@@ -97,6 +97,24 @@ test("a due milestone is celebrated with the octopus, confetti and a line that l
   expect(screen.queryByTestId("celebrate")).toBeNull();
 });
 
+test("a Muxxy dev's first time at Trusted is celebrated once, with a link to their level", async () => {
+  motion(false);
+  const trusted: Notice = { ...merged, key: "trusted", kind: "trusted", says: "You are a trusted Muxxy dev. Your changes to Muxxy now merge on their own at YOLO.", label: "Your trust level", link: "/settings#trust" };
+  const marked = planner([trusted]);
+  const first = page();
+  const shown = await screen.findByTestId("celebrate");
+  expect(shown.textContent).toContain("You are a trusted Muxxy dev.");
+  expect(shown.textContent, "it names no score").not.toMatch(/\d/);
+  expect(within(shown).getByRole("link", { name: "Your trust level" }).getAttribute("href")).toBe("/settings#trust");
+  await waitFor(() => expect(marked).toEqual(["trusted"]));
+  first.unmount();
+  forget();
+  page();
+  await act(() => changed({ kinds: ["notices"] }));
+  expect(screen.queryByTestId("celebrate")).toBeNull();
+  expect(marked).toEqual(["trusted"]);
+});
+
 test("two due milestones show one after the other, and Escape closes one", async () => {
   motion(false);
   const marked = planner([merged, met]);

@@ -15,7 +15,7 @@ import { serve } from "./world";
 // src/features/*/index.ts), and each of the goal page's tabs. The rest only send the browser to one of these.
 const ROUTES = [
   "/", "/goals", "/goals/new", "/goals/g-1", "/goals/g-1?tab=overview", "/goals/g-1?tab=plan", "/goals/g-1?tab=spend",
-  "/goals/g-1?tab=settings", "/goals/g-1/plan", "/goals/g-1/change", "/tasks", "/tasks?show=all", "/tasks/t-1", "/tasks/t-2?tab=checks",
+  "/goals/g-1?tab=settings", "/goals/g-1/plan", "/goals/g-1/change", "/tasks", "/tasks?show=all", "/tasks/t-1", "/tasks/t-2?tab=checks", "/tasks/t-9",
   "/repos", "/repos?tab=activity", "/performance", "/config", "/settings", "/setup", "/help",
   "/sysadmin", "/sysadmin/users", "/sysadmin/users?tab=activity", "/sysadmin/pages", "/sysadmin/deploys", "/sysadmin/health", "/sysadmin/logs",
   "/sysadmin/audit", "/sysadmin/cloud", "/sysadmin/costs", "/sysadmin/scale", "/sysadmin/reviewers", "/github/connected",

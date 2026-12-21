@@ -419,6 +419,50 @@ test("a sysadmin's account menu offers the regular user's view, and a regular us
   expect(screen.queryByTestId("view-as-banner")).toBeNull();
 });
 
+// The edge answers each request with the role the view is of (edge/app.py): the console asks for the view, and draws
+// what the answer lets it.
+test("a sysadmin views Muxxy as a Muxxy dev from the account menu, sees that role's pages, and comes back", async () => {
+  const sent: { url: string; body: string }[] = [];
+  let me: Record<string, unknown> = { identity: "dave@example.com", roles: ["operator", "admin", "sysadmin"], view: "sysadmin", role: "admin" };
+  const read: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") sent.push({ url, body: String(init.body) });
+    else read.push(url);
+    if (url === "/v1/me") return respond(me);
+    if (url === "/v1/me/trust") return respond({ level: "new" });
+    if (url === "/v1/me/settings") return respond({ appearance: "light", notifications: false, planner: { repos: [], modality: "fix", latitude: null, max_usd: null, auto_merge: false } });
+    if (url === "/auth/view") return respond({ identity: "dave@example.com", view: "muxxy_dev" });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+  const reload = vi.fn();
+  const assign = vi.fn();
+  vi.stubGlobal("location", { ...window.location, reload, assign });
+
+  const first = renderAt("/goals");
+  await screen.findByRole("heading", { name: "Goals" });
+  fireEvent.click(screen.getByRole("button", { name: "Your account" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "View as a Muxxy dev" }));
+  await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
+  expect(sent).toEqual([{ url: "/auth/view", body: JSON.stringify({ as: "muxxy_dev" }) }]);
+  first.unmount();
+
+  // A Muxxy dev reads the team's goals and System health, and none of the users' pages.
+  me = { identity: "dave@example.com", roles: ["operator"], view: "muxxy_dev", role: "muxxy_dev", areas: { own_goal: "change", team_goal: "read", system_goal: "read", health: "read", users: "none" } };
+  const second = renderAt("/settings");
+  const strip = await screen.findByTestId("view-as-banner");
+  expect(strip.textContent).toContain("You are viewing Muxxy as a Muxxy dev.");
+  expect((await screen.findByTestId("my-trust")).textContent).toContain("New");
+  second.unmount();
+  read.length = 0;
+  renderAt("/sysadmin/users");
+  expect((await screen.findByTestId("admin-only")).textContent).toContain("You are viewing Muxxy as a Muxxy dev, who cannot open this page.");
+  expect(read.filter((url) => url.startsWith("/v1/admin")), "a page that role cannot open asks for nothing").toEqual([]);
+
+  fireEvent.click(within(screen.getByTestId("view-as-banner")).getByRole("button", { name: "Back to sysadmin view" }));
+  await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+  expect(sent[1]).toEqual({ url: "/auth/view", body: JSON.stringify({ as: "sysadmin" }) });
+});
 
 test("an admin page opened by someone who is not an admin says so, and offers a sysadmin in the user's view the way back", async () => {
   let me: Record<string, unknown> = { identity: "pat@example.com", roles: ["operator"] };

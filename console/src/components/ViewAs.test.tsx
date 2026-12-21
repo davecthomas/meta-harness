@@ -65,6 +65,22 @@ test("Show celebration plays each milestone's celebration with a sample line, an
   expect(sent, "a preview sends nothing and marks no notice seen").toEqual([]);
 });
 
+test.each([["user", "a regular user"], ["muxxy_dev", "a Muxxy dev"]] as const)("the strip names the view it is on: %s", (view, named) => {
+  render(<MantineProvider theme={theme}><MemoryRouter><ViewAsBanner view={view} /></MemoryRouter></MantineProvider>);
+  expect(screen.getByTestId("view-as-banner").textContent).toContain(`You are viewing Muxxy as ${named}.`);
+});
+
+test("the strip's list plays the Trusted celebration, with a sample that links nowhere", async () => {
+  vi.stubGlobal("fetch", () => Promise.reject(new Error("a preview sends nothing")));
+  render(<MantineProvider theme={theme} env="test"><MemoryRouter><ViewAsBanner view="muxxy_dev" /></MemoryRouter></MantineProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Show celebration" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Trusted Muxxy dev" }));
+  const shown = await screen.findByTestId("celebrate");
+  expect(shown.getAttribute("data-kind")).toBe("trusted");
+  expect(shown.textContent).toContain("You are a trusted Muxxy dev.");
+  expect(shown.querySelector("a")).toBeNull();
+});
+
 test("with reduced motion the preview shows still, with no confetti", async () => {
   vi.stubGlobal("fetch", () => Promise.reject(new Error("a preview sends nothing")));
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));

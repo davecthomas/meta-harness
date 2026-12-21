@@ -662,3 +662,30 @@ test("a task that waits for its repo's time limit, and the send-back once the de
   expect(path.filter((s) => s.detail.includes("so the limit is too low"))).toHaveLength(1);
   for (const step of path) expect(leaks(`${step.title} ${step.detail}`)).toEqual([]);
 });
+
+test("a change that waits for an approval is one step that says so, with what each person decided on it", () => {
+  const waiting = "PR #257 waits for a sysadmin to approve it. This is a spot check.";
+  const path = steps([
+    ...START(), ...run(1, "task", "complex", 600, "3.50"), ...OPENED(), REVIEWED(1, "clean", 0),
+    ev("approval_waits", { pr_url: "https://github.com/o/r/pull/257", head_sha: "9f3c1ab", needs: "sysadmin", why: "spot_check", ended: "" }, 1),
+    ev("task_status_changed", { from: "running", to: "ready", reason: "waits for an approval", reason_kind: "held_for_approval", said: said(waiting, "held_for_approval") }, 1),
+    ev("approval_review_asked", {}, 60, { actor: "dave@example.com" }),
+    ev("approval_given", { yolo: true }, 60, { actor: "dave@example.com" }),
+  ]);
+  const waits = path.at(-1)!;
+  expect(waits).toMatchObject({ title: "Waiting for approval", column: 4, tone: "warn", detail: waiting });
+  expect(waits.notes).toEqual(["dave@example.com asked for another review", "dave@example.com approved it, by YOLO"]);
+  expect(path.filter((step) => step.title === "Ready to merge")).toEqual([]);
+});
+
+test("a change that was sent back, and an approval that ended, are noted on the step it waits at", () => {
+  const path = steps([
+    ...START(), ...OPENED(),
+    ev("task_status_changed", { from: "running", to: "ready", reason: "waits", reason_kind: "held_for_approval", said: said("PR #257 waits.", "held_for_approval") }, 1),
+    ev("approval_given", { yolo: false }, 5, { actor: "dave@example.com" }),
+    ev("approval_ended", { why: "The change got a new commit." }, 5),
+    ev("approval_waits", { ended: "The approval ended." }, 5),
+    ev("approval_sent_back", {}, 5, { actor: "dave@example.com" }),
+  ]);
+  expect(path.at(-1)!.notes).toEqual(["dave@example.com approved it", "The change got a new commit.", "The approval ended.", "dave@example.com sent it back"]);
+});
