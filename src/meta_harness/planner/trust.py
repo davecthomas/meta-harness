@@ -104,11 +104,11 @@ def deploys(paths: Iterable[str]) -> bool:
 
 
 def entries(conn: psycopg.Connection, dev: str) -> list[dict[str, Any]]:
-    """Every entry of the dev's record, oldest first."""
+    """Every entry of the dev's record, oldest first, each with its task's title."""
     with db.step_as(conn, READS), conn.cursor(row_factory=dict_row) as cur:
         return cur.execute(
-            "SELECT id, outcome, task_id, change, why, reason, decided_by, yolo, at FROM planner.trust_record "
-            "WHERE dev = %s ORDER BY id",
+            "SELECT r.id, r.outcome, r.task_id, t.title, r.change, r.why, r.reason, r.decided_by, r.yolo, r.at "
+            "FROM planner.trust_record r LEFT JOIN tasks.task t ON t.id = r.task_id WHERE r.dev = %s ORDER BY r.id",
             (_name(dev),),
         ).fetchall()
 
@@ -484,4 +484,5 @@ def tell(events: Any, added: Sequence[Added]) -> None:
                 event_id=stable_event_id("trust_level_changed", one.id),
             )
         if one.after == TRUSTED:
-            notices.add(events, one.dev, notices.TRUSTED, notices.TRUSTED)
+            facts = {"label": "Your trust level"}
+            notices.add(events, one.dev, notices.TRUSTED, notices.TRUSTED, link="/settings#trust", facts=facts)

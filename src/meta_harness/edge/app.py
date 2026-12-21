@@ -310,14 +310,17 @@ def first_name(credential: str) -> str | None:
     return str(name).strip()[:80] or None if name else None
 
 
-def new_session(who: str, key: str, now: float | None = None, as_user: bool = False, expires: int | None = None) -> str:
-    """A signed session for this operator. as_user: a sysadmin's session that is held to what a regular user
-    may see and do, until they switch back. expires: when it ends, for a session that replaces another and
-    must not outlast it."""
+# The roles a sysadmin may view the console as, each as the log names it. No other view is a session's.
+VIEWS = {access_levels.USER: "a regular user", access_levels.MUXXY_DEV: "a Muxxy dev"}
+
+
+def new_session(who: str, key: str, now: float | None = None, view: str = "", expires: int | None = None) -> str:
+    """A signed session for this operator. view: the role of VIEWS a sysadmin's session is held to, until they
+    switch back. expires: when it ends, for a session that replaces another and must not outlast it."""
     issued = int(now if now is not None else time.time())
     claims: dict[str, Any] = {"sub": who, "iat": issued, "exp": expires or issued + SESSION_SECONDS}
-    if as_user:
-        claims["view"] = "user"
+    if view:
+        claims["view"] = view
     return jwt.encode(claims, key, algorithm="HS256")
 
 
@@ -377,13 +380,13 @@ def page_headers(stream_base: str) -> dict[str, str]:
     }
 
 
-def new_ticket(who: str, key: str, now: float | None = None, scope: str = STREAM, as_user: bool = False) -> str:
-    """A ticket for one thing (`scope`). as_user: a sysadmin's who is viewing the console as a regular user,
-    as their session says."""
+def new_ticket(who: str, key: str, now: float | None = None, scope: str = STREAM, view: str = "") -> str:
+    """A ticket for one thing (`scope`). view: the role a sysadmin is viewing the console as, as their session
+    says."""
     issued = int(now if now is not None else time.time())
     claims = {"sub": who, "scope": scope, "iat": issued, "exp": issued + TICKET_SECONDS}
-    if as_user:
-        claims["view"] = "user"
+    if view:
+        claims["view"] = view
     return jwt.encode(claims, key, algorithm="HS256")
 
 
@@ -462,29 +465,29 @@ def create_app(
         (access_levels.py)."""
         return users.is_admin(who) and (not only or who in only)
 
-    def as_user(request: Request) -> bool:
-        """Whether this session is a sysadmin's that is viewing the console as a regular user. The session
-        itself says so, signed, since the console's host passes the edge no other cookie."""
+    def view_of(request: Request) -> str:
+        """The role this sysadmin's session views the console as, or "" for their own. The session itself says so,
+        signed, since the console's host passes the edge no other cookie."""
         if verify is None:
-            return False
-        return session_claims(request.cookies.get(SESSION_COOKIE, ""), signing_key).get("view") == "user"
+            return ""
+        return str(session_claims(request.cookies.get(SESSION_COOKIE, ""), signing_key).get("view") or "")
 
     def refused_by_table(request: Request, who: str) -> Response | None:
         """The 403 or 404 for a request about an area of the access table the person's role does not hold at the level
         it needs, or None (auth.table_refusal). Every check of a request uses this with the role it sends (role_of), so a
-        sysadmin's view as a regular user is held here and in the services, not only on the page. It reads the path
+        sysadmin's view as another role is held here and in the services, not only on the page. It reads the path
         the edge forwards, so a service's own check of the same table answers the same."""
-        refused = auth.table_refusal(who, role_of(who, as_user(request)), request.method, request.scope["path"])
+        refused = auth.table_refusal(who, role_of(who, view_of(request)), request.method, request.scope["path"])
         return (
             None if refused is None else private(JSONResponse({"detail": str(refused)}, status_code=refused.answers()))
         )
 
-    def role_of(who: str, viewing_as_user: bool) -> str:
+    def role_of(who: str, view: str) -> str:
         """The role a service is told the user has (X-MH-Role): admin for the sysadmin, muxxy_dev for a Muxxy dev,
-        and user for anyone else, a sysadmin viewing the console as a regular user included. A service reads what
-        else the role lets the user read and change (access_levels.py)."""
+        and user for anyone else. A sysadmin viewing the console as another role has that role, and a view changes
+        nobody else's. A service reads what else the role lets the user read and change (access_levels.py)."""
         if is_admin(who):
-            return access_levels.USER if viewing_as_user else access_levels.ADMIN
+            return (view if view in VIEWS else access_levels.USER) if view else access_levels.ADMIN
         return access_levels.MUXXY_DEV if users.role(who) == access_levels.MUXXY_DEV else access_levels.USER
 
     app = FastAPI(title="meta-harness edge", docs_url=None, redoc_url=None)
@@ -612,7 +615,7 @@ def create_app(
             refused = foreign(request)
             if refused:
                 return refused
-            ticket = new_ticket(who, signing_key, scope=scope, as_user=as_user(request)) if verify is not None else None
+            ticket = new_ticket(who, signing_key, scope=scope, view=view_of(request)) if verify is not None else None
             return private(JSONResponse({"base": stream_base, "ticket": ticket}))
 
         return issue
@@ -640,7 +643,7 @@ def create_app(
             raise inbound.NotReady(NOT_READY)
         if not users.allowed(who):
             raise inbound.NotAllowed(NOT_LISTED.format(who=who))
-        role = role_of(who, claims.get("view") == "user")
+        role = role_of(who, str(claims.get("view") or ""))
         return {"Authorization": f"Bearer {key}", "X-MH-Actor": who, "X-MH-Role": role}
 
     # The service that owns the conversation's path, as the route table says, for its socket. A handshake is
@@ -671,9 +674,9 @@ def create_app(
         who, denied = signed_in(request)
         if denied:
             return denied
-        # The role and each area's level for it, a sysadmin viewing as a regular user's as a user's. `roles` is what
+        # The role and each area's level for it: for a sysadmin viewing as another role, that role's. `roles` is what
         # consoles from before them read.
-        role = role_of(who, as_user(request))
+        role = role_of(who, view_of(request))
         roles = ["operator", "admin", "sysadmin"] if role == access_levels.ADMIN else ["operator"]
         found: dict[str, Any] = {
             "identity": who,
@@ -682,14 +685,15 @@ def create_app(
             "areas": access_levels.levels_of(role, who, trusted=users.is_trusted(who)),
         }
         if is_admin(who) and verify is not None:
-            # A sysadmin may view the console as a regular user, and is told when they are.
-            found["view"] = "user" if as_user(request) else "sysadmin"
+            # A sysadmin may view the console as another role, and is told which.
+            found["view"] = "sysadmin" if role == access_levels.ADMIN else role
         return private(JSONResponse(found))
 
     @app.post("/auth/view")
     def view(request: Request, to: str = Body(embed=True, alias="as")) -> Response:
-        """A sysadmin switches between the console as a regular user sees it ("user") and their own
-        ("sysadmin"). The session is replaced by one that says which, and ends when the old one would have."""
+        """A sysadmin switches between the console as a regular user ("user") or a Muxxy dev ("muxxy_dev") sees it and
+        their own ("sysadmin"). The session is replaced by one that says which, and ends when the old one would
+        have."""
         who, denied = signed_in(request)
         if denied:
             return denied
@@ -703,8 +707,12 @@ def create_app(
                     status_code=404,
                 )
             )
-        if to not in ("user", "sysadmin"):
-            return private(JSONResponse({"detail": 'send `{"as": "user"}` or `{"as": "sysadmin"}`'}, status_code=422))
+        if to not in (*VIEWS, "sysadmin"):
+            return private(
+                JSONResponse(
+                    {"detail": 'send `{"as": "user"}`, `{"as": "muxxy_dev"}` or `{"as": "sysadmin"}`'}, status_code=422
+                )
+            )
         if not is_admin(who):
             return private(
                 JSONResponse(
@@ -713,11 +721,11 @@ def create_app(
                 )
             )
         ends = int(session_claims(request.cookies.get(SESSION_COOKIE, ""), signing_key)["exp"])
-        log.info("%s now views the console as %s", who, "a regular user" if to == "user" else "the sysadmin")
+        log.info("%s now views the console as %s", who, VIEWS.get(to, "the sysadmin"))
         response = private(JSONResponse({"identity": who, "view": to}))
         response.set_cookie(
             SESSION_COOKIE,
-            new_session(who, signing_key, as_user=to == "user", expires=ends),
+            new_session(who, signing_key, view=to if to in VIEWS else "", expires=ends),
             max_age=max(1, ends - int(time.time())),
             httponly=True,
             secure=True,
@@ -851,7 +859,7 @@ def create_app(
         headers["Authorization"] = f"Bearer {key}"
         headers["X-MH-Actor"] = who
         # The role too, which decides what the user reads and changes beyond their own work (access_levels.py).
-        headers["X-MH-Role"] = role_of(who, as_user(request))
+        headers["X-MH-Role"] = role_of(who, view_of(request))
         content = await request.body()
         waited, pause = 0.0, 0.25
         while True:

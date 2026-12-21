@@ -962,6 +962,83 @@ def test_a_sysadmin_views_the_console_as_a_regular_user_and_switches_back(tmp_pa
     )
 
 
+def test_a_sysadmin_views_the_console_as_a_muxxy_dev_and_switches_back(tmp_path):
+    client, token, seen = _cloud_edge(tmp_path)
+    client.post("/auth/google", json={"credential": token()}, headers={"origin": ORIGIN})
+
+    switched = client.post("/auth/view", json={"as": "muxxy_dev"}, headers={"origin": ORIGIN})
+
+    assert switched.json() == {"identity": "dave@example.com", "view": "muxxy_dev"}
+    me = client.get("/v1/me").json()
+    assert (me["role"], me["roles"], me["view"]) == ("muxxy_dev", ["operator"], "muxxy_dev")
+    # A Muxxy dev's pages: the team's goals and Muxxy Health to read. Approving takes trust, which a view never has.
+    assert me["areas"] == access_levels.levels_of("muxxy_dev", "dave@example.com", trusted=False)
+    assert (me["areas"]["team_goal"], me["areas"]["health"], me["areas"]["users"]) == ("read", "read", "none")
+    # The edge refuses what only an admin may do, and tells the services this is a Muxxy dev.
+    for path in ("/v1/admin/users", "/v1/admin/users/pat@example.com/trust", "/v1/sysadmin/users/activity"):
+        assert client.get(path).status_code == 403, path
+    seen.clear()
+    assert client.get("/v1/me/trust").status_code == 200
+    assert (seen[0].headers["x-mh-role"], seen[0].headers["x-mh-actor"]) == ("muxxy_dev", "dave@example.com")
+
+    # One view to the other, and back.
+    assert client.post("/auth/view", json={"as": "user"}, headers={"origin": ORIGIN}).status_code == 200
+    assert client.get("/v1/me").json()["role"] == "user"
+    assert client.post("/auth/view", json={"as": "sysadmin"}, headers={"origin": ORIGIN}).status_code == 200
+    me = client.get("/v1/me").json()
+    assert (me["role"], me["view"]) == ("admin", "sysadmin")
+    assert client.get("/v1/admin/users").status_code == 200
+
+
+@pytest.mark.parametrize("role", ["user", "muxxy_dev"])
+def test_nobody_but_a_sysadmin_can_ask_for_a_view_and_a_view_raises_nobody(tmp_path, role):
+    from meta_harness.edge import app as edge
+
+    pat = "pat@example.com"
+
+    def planner(request: httpx.Request) -> httpx.Response:
+        listed = [
+            {"email": "dave@example.com", "role": "admin", "status": "active"},
+            {"email": pat, "role": role, "status": "active", "trust_level": "new" if role == "muxxy_dev" else None},
+        ]
+        return httpx.Response(200, json={"users": listed})
+
+    seen: list[httpx.Request] = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={})
+
+    token, verify = _google_tokens()
+    (tmp_path / "index.html").write_text("<div id=root></div>")
+    app = create_app(
+        dist=tmp_path, operators={"dave@example.com", pat}, admins={"dave@example.com"}, identity="",
+        service_key="svc-key", transport=httpx.MockTransport(upstream), google_client_id=CLIENT_ID,
+        session_key=SESSION_KEY, console_origin=ORIGIN, verify_google=verify,
+        directory=Directory("http://planner", "svc-key", set(), {"dave@example.com"}, httpx.MockTransport(planner)),
+    )  # fmt: skip
+    client = TestClient(app, base_url="https://testserver")
+    client.post("/auth/google", json={"credential": token(pat)}, headers={"origin": ORIGIN})
+    before = client.get("/v1/me").json()
+    assert before["role"] == role and "view" not in before
+    for asked in ("muxxy_dev", "user", "sysadmin"):
+        refused = client.post("/auth/view", json={"as": asked}, headers={"origin": ORIGIN})
+        assert refused.status_code == 403 and "only a sysadmin has another view" in refused.json()["detail"]
+    # A session of theirs that names a view all the same, such as one from when they were a sysadmin, gives them
+    # their own role and nothing more.
+    for view in ("muxxy_dev", "admin", "sysadmin"):
+        client.cookies.clear()
+        client.cookies.set(edge.SESSION_COOKIE, edge.new_session(pat, SESSION_KEY, view=view))
+        assert client.get("/v1/me").json() == before, view
+        seen.clear()
+        client.get("/v1/goals")
+        assert seen[0].headers["x-mh-role"] == role, view
+    # And a sysadmin's that names no view the edge knows is held to a regular user's access.
+    client.cookies.clear()
+    client.cookies.set(edge.SESSION_COOKIE, edge.new_session("dave@example.com", SESSION_KEY, view="admin"))
+    assert client.get("/v1/me").json()["role"] == "user"
+
+
 def test_the_view_does_not_lengthen_a_session_and_a_regular_user_has_none_to_switch(tmp_path):
     import jwt
 
@@ -972,7 +1049,7 @@ def test_the_view_does_not_lengthen_a_session_and_a_regular_user_has_none_to_swi
     ends = edge.session_claims(first, SESSION_KEY) or jwt.decode(
         first, SESSION_KEY, ["HS256"], options={"verify_exp": False}
     )
-    viewing = edge.new_session("dave@example.com", SESSION_KEY, as_user=True, expires=int(ends["exp"]))
+    viewing = edge.new_session("dave@example.com", SESSION_KEY, view="user", expires=int(ends["exp"]))
     held = jwt.decode(viewing, SESSION_KEY, ["HS256"], options={"verify_exp": False})
     assert held["exp"] == 1_000 + edge.SESSION_SECONDS and held["view"] == "user"
     # A stream ticket is not a session, and a forged view is no view.
