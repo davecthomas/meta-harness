@@ -30,6 +30,7 @@ import functools
 import json
 import logging
 import threading
+from datetime import timedelta
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -425,6 +426,24 @@ def health_part() -> list[dict]:
         return [{**actions.health_need(what, "Cannot read System health", "health:unread"), "goal": ""}]
 
 
+# An invite with no recorded send this long after it was made is a need for every sysadmin.
+UNSENT_AFTER = timedelta(hours=24)
+
+
+def invites_part() -> list[dict]:
+    """The invites no one recorded sending after UNSENT_AFTER. Read from the rows each time: the watch crosses
+    the 24 hours with no event, and a send or a sign-in changes the answer."""
+    from meta_harness.planner import users
+
+    try:
+        with db.session(autocommit=True) as conn:
+            rows = users.unsent(conn, UNSENT_AFTER)
+        return actions.for_unsent_invites(rows)
+    except Exception as err:  # noqa: BLE001 - the other needs are still the answer
+        log.warning("could not read the invites not sent: %s", err, extra={"problem": "defect"})
+        return []
+
+
 def gather(tasks: Any, events: Any = None) -> list[dict]:
     """Everything that needs the operator now (gather_both, without what waits on nobody)."""
     return gather_both(tasks, events)[0]
@@ -484,6 +503,9 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     # Filing, sending and dismissing a problem are changes of Muxxy Health, which a Muxxy dev only reads.
     if owners.asking() is not None and owners.changes_area(access_levels.HEALTH):
         found += health_part()
+    # Only a sysadmin changes users, so only a sysadmin is asked, and each one sees every unsent invite.
+    if owners.changes_area(access_levels.USERS):
+        found += [{**need, "goal": ""} for need in invites_part()]
     # Held work is in no need, whatever listed it: the served list is the last word.
     waits = {item["task_id"] for item in held if item["task_id"]} | {item["ref"] for item in held if item["ref"]}
     found = [

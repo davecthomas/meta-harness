@@ -5631,6 +5631,9 @@ gets only what its run needs. Local development doesn't have the VM's separate L
 - **Sign-in:** Google must verify the email, and the planner's user list must allow it. Users need an invitation and
   an allowed domain. Removing a domain doesn't remove its users. `edge/directory.py` covers the first users.
 - **Admins:** they need the `admin` role. If `MH_SYSADMINS` isn't empty, it must also name them.
+- **Invites:** the console records when a sysadmin copies the invite email (`console_user.invite_sent_at`,
+  `POST /v1/admin/users/{email}/invite-sent`). An invite still unsent after 24 hours is a `send_invite` need for every
+  sysadmin (`planner/needs.py` `invites_part`).
 - **Read-only label and menu name:** a page the viewer can read and not change says so in one strip under its
   title, "Read only. Only an admin can change this", or for another person's goal "Only its owner, NAME, can change
   this". A task says what its goal says, and nothing to a reader its row serves a button, such as one who may approve

@@ -100,8 +100,20 @@ test("the dialog shows the saved email, and a browser with no clipboard says wha
   await waitFor(() => expect(screen.getByTestId("invite-error").textContent).toContain("Select the email above, copy it, and paste it into a new message to pat@example.com."));
 });
 
+// A fetch that serves the words and records each send.
+function serve(posts: string[], refuse = false) {
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      posts.push(url);
+      return Promise.resolve(refuse ? json({ detail: "pat@example.com has signed in already, so there is no invite to send" }, 409) : json({ email: "pat@example.com" }));
+    }
+    return Promise.resolve(json(WORDS));
+  });
+}
+
 test("a browser that refuses the clipboard is named as the cause, not Muxxy, and no draft opens", async () => {
-  vi.stubGlobal("fetch", () => Promise.resolve(json(WORDS)));
+  const posts: string[] = [];
+  serve(posts);
   vi.stubGlobal("navigator", { clipboard: { writeText: () => Promise.reject(new DOMException("Write permission denied.", "NotAllowedError")) } });
   const opened: unknown[][] = [];
   vi.stubGlobal("open", (...args: unknown[]) => { opened.push(args); return null; });
@@ -114,11 +126,13 @@ test("a browser that refuses the clipboard is named as the cause, not Muxxy, and
   expect(said).toBe("This browser would not copy the email. Select the email above, copy it, and paste it into a new message to pat@example.com.");
   expect(said).not.toContain("could not be reached");
   expect(opened).toEqual([]);
+  expect(posts).toEqual([]);
   expect(screen.queryByTestId("invite-copied")).toBeNull();
 });
 
 test("Copy and open Gmail copies the email and opens a Gmail draft in a new tab", async () => {
-  vi.stubGlobal("fetch", () => Promise.resolve(json(WORDS)));
+  const posts: string[] = [];
+  serve(posts);
   const copied: string[] = [];
   vi.stubGlobal("navigator", { clipboard: { writeText: (text: string) => { copied.push(text); return Promise.resolve(); } } });
   const opened: unknown[][] = [];
@@ -131,6 +145,26 @@ test("Copy and open Gmail copies the email and opens a Gmail draft in a new tab"
   expect((await screen.findByTestId("invite-copied")).textContent).toBe("Copied. A draft to pat@example.com is opening in Gmail, in a new tab. Paste the email into it and send.");
   expect(copied.length).toBe(1);
   expect(opened).toEqual([["https://mail.google.com/mail/?view=cm&fs=1&to=pat%40example.com&su=dave.thomas%40example.com%20invited%20you%20to%20Muxxy", "_blank", "noopener"]]);
+  await waitFor(() => expect(posts).toEqual(["/v1/admin/users/pat%40example.com/invite-sent"]));
+
+  // A second press records the send again.
+  fireEvent.click(screen.getByRole("button", { name: "Copy and open Gmail" }));
+  await waitFor(() => expect(posts).toHaveLength(2));
+});
+
+test("the dialog opened by Invite says the person can sign in now, and a refused record shows beside the buttons", async () => {
+  const posts: string[] = [];
+  serve(posts, true);
+  vi.stubGlobal("navigator", { clipboard: { writeText: () => Promise.resolve() } });
+  vi.stubGlobal("open", () => null);
+  render(<MantineProvider theme={theme}><InviteDialog email="pat@example.com" by="dave@example.com" justInvited onClose={() => undefined} /></MantineProvider>);
+  await screen.findByTitle("The invite email");
+  expect(screen.getByText("pat@example.com can sign in now. Send them this email so they know.")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Copy and open Gmail" }));
+
+  await waitFor(() => expect(screen.getByText(/has signed in already/)).toBeTruthy());
+  expect(screen.getByTestId("invite-copied")).toBeTruthy();
 });
 
 test("the sysadmin edits the text, sees the email change as they type, and saves it", async () => {
