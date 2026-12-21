@@ -1,7 +1,7 @@
 // Created by the meta-harness in run t-0dc1dc0e11de:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { useNeededTasks } from "../../tasks/shownStatus";
-import { TaskList } from "../../tasks/TaskList";
+import { TaskList, type TaskRow } from "../../tasks/TaskList";
 import { withTasks } from "../issueTasks";
 import { type ReactNode, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -79,13 +79,16 @@ export function WorkTab(props: GoalTabProps) {
   const ordered = useMemo(() => {
     const at = (key: string) => byRef.get(key) ?? own.find((t) => t.ref === key);
     const rows = [
-      ...issues.map((i) => ({ key: i.ref, issue: i, task: undefined as (typeof own)[number] | undefined })),
-      ...own.map((t) => ({ key: t.ref, issue: undefined, task: t })),
+      ...issues.map((i) => ({ key: i.ref })),
+      ...own.map((t) => ({ key: t.ref })),
     ];
     const times = new Map(rows.map((r) => [r.key, at(r.key)]));
     const blank = {} as IssueProgress;
     return rows.sort((a, b) => newestFirst(times.get(a.key) ?? blank, times.get(b.key) ?? blank));
   }, [issues, own, byRef]);
+  // The table keeps only the row order; each row is read live from issues or own by key, so it never shows stale text.
+  const issueByKey = useMemo(() => new Map(issues.map((i) => [i.ref, i])), [issues]);
+  const ownByKey = useMemo(() => new Map(own.map((t) => [t.ref, t])), [own]);
   const shown = useInfinite(
     async (offset, limit) => ({ items: ordered.slice(offset, offset + limit), total: ordered.length }),
     50,
@@ -185,25 +188,27 @@ export function WorkTab(props: GoalTabProps) {
         <TaskList
           needed={needed}
           columns={{ issueState: true, waitsOn: true }}
-          rows={shown.items.map((row) => {
-            if (row.task) {
+          rows={shown.items.flatMap((row): TaskRow[] => {
+            const t = ownByKey.get(row.key);
+            const i = issueByKey.get(row.key);
+            if (!t && !i) return [];
+            if (t) {
               // The goal's own task, which no issue holds: it opens its task, with its stage under the title.
-              const t = row.task;
-              return {
+              return [{
                 key: t.ref,
                 testId: `issue-row-${t.ref}`,
                 task: t.task_id ? tasks[t.task_id] : undefined,
                 title: t.title ?? undefined,
                 shown: t.shown ?? undefined,
                 note: <Text size="xs" c="dimmed" data-testid="row-stage">{t.stage}</Text>,
-              };
+              }];
             }
-            const i = row.issue!;
+            if (!i) return [];
             const read = byRef.get(i.ref);
             // A split issue whose parts run in its place has no card (hasCard): its row opens its parts, with no task
             // or status of its own, as its Graph node does.
             const mine = !read || hasCard(read);
-            return {
+            return [{
               key: i.ref,
               testId: `issue-row-${i.ref}`,
               task: mine && i.task_id ? tasks[i.task_id] : undefined,
@@ -225,7 +230,7 @@ export function WorkTab(props: GoalTabProps) {
                   {i.repo_reason && <Text size="xs" c="dimmed" data-testid="repo-reason">{i.repo_reason}</Text>}
                 </>
               ),
-            };
+            }];
           })}
           actions={(row) => {
             const read = byRef.get(row.key);
