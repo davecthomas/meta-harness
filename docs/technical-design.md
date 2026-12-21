@@ -3847,6 +3847,9 @@ Failures already on the base shouldn't count against a pull request. Muxxy finds
   fix must quote the output that shows the cause. A guess blocks its merge (`base_fix.body`).
 - **After a fix:** once no code-host check fails, a comment on its issue says whether the checks it was for passed. A
   check that didn't run leaves the fix unconfirmed (`base_fix.confirmed`).
+- **Passes again before a task starts:** when a repo's checks pass again and its fix issue is still open with no task,
+  Muxxy takes the issue out of the goal (`membership.leave`), closes it as won't do with one comment, and forgets the
+  base. A fix task that has started ends by itself, as before (`base_fix._with_host`).
 - **Fixes:** only a failure of the code gets a fix: a check that failed again, or one that stopped again at a time
   limit of twice its usual time or more. That one's issue names the limit, the usual time and the step, and says not
   to raise the limit (`base_fix.body`). The fix leaves out a check that stopped where the code is not to blame. Chill

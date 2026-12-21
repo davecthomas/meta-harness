@@ -28,8 +28,10 @@ reopen does (watch.py). The look runs before Muxxy files the issue, so a refusal
 """
 
 from meta_harness import errors
+from meta_harness import errors as errors_mod
 import asyncio
 import logging
+from functools import partial
 from typing import Any
 
 from fastapi import Depends, FastAPI
@@ -37,7 +39,17 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import access_levels, db, display, issue_text, outbound, outside
-from meta_harness.planner import aside, check_limits, goal_issue, goal_moves, store, watch
+from meta_harness.planner import (
+    aside,
+    check_limits,
+    close_removed,
+    closing,
+    goal_issue,
+    goal_moves,
+    membership,
+    store,
+    watch,
+)
 from meta_harness import said
 from meta_harness.said import capped
 from meta_harness.planner.sweep import goal_tracker
@@ -52,6 +64,8 @@ log = logging.getLogger("meta_harness.planner")
 RESULTS_READ = 300
 # How much of a check's output the fix task's issue carries.
 OUTPUT_CHARS = 2000
+# The one line that closes a fix issue no task started, once the repo's checks pass again.
+NOT_NEEDED = "Closed as won't do: the checks of {repo} pass again, so this fix is not needed."
 # Added to the watch's refusal when a watch of the label was saved while Fix it filed the issue.
 FILED = (
     "Muxxy filed {refs} to fix the default branch before it found the other goal. Reopen this goal to start that work."
@@ -388,7 +402,7 @@ async def look(goal: dict, tracker: Any, events: Any, errors: list[str], tasks: 
         return []
     found = await asyncio.to_thread(failing, events)
     if tasks is not None:
-        found = await _with_host(goal, found, tasks, errors, tracker)
+        found = await _with_host(goal, found, tasks, errors, tracker, events)
     started: list[str] = []
     for asking in await asyncio.to_thread(asked, goal["id"]):
         if asking["repo"] not in found:
@@ -497,21 +511,61 @@ async def _say_confirmed(goal: dict, row: dict, commit: str, tracker: Any, error
         errors.append(f"{row['ref']}: Muxxy could not comment on whether its fix is confirmed: {err}")
 
 
+def _unstarted(row: dict, goal_id: str) -> dict | None:
+    """The link of the row's fix issue when the goal holds it open and no task was started for it, else None."""
+    with db.session(autocommit=True) as conn:
+        link = store.link(conn, row["ref"])
+    if link is None or link["goal_id"] != goal_id or link.get("dropped") or link["state"] != "open":
+        return None
+    return None if link["task_id"] else link
+
+
+async def _remove_unstarted(
+    goal: dict, link: dict, repo: str, tasks: Any, events: Any, tracker: Any, errors: list[str]
+) -> None:
+    """Takes the fix issue of a repo that passes again out of the goal, closes it as won't do and says so in one
+    line. An issue held before its task started never ends by itself."""
+    ref = link["ref"]
+    try:
+        await asyncio.to_thread(membership.leave, goal["id"], ref, False, "planner", tasks, events)
+    except (errors_mod.YoursToFix, errors_mod.OutsideError) as err:
+        errors.append(f"{ref}: Muxxy could not take its fix issue out of the goal: {err}")
+        return
+    said_text = NOT_NEEDED.format(repo=repo)
+    found = goal_tracker(tracker, goal)
+    signed = provenance.Provenance(provenance.COMMENT, goal=goal["id"])
+    body = partial(outbound.for_tracker, said_text, ref, outbound.COMMENT, outbound.FIXED, provenance=signed)
+    try:
+        if await closing.close_with_reason(found, link, said_text, body, partial(found.close_unplanned, ref)):
+            await asyncio.to_thread(close_removed._closed, ref)
+    except (TrackerError, ValueError) as err:
+        errors.append(f"{ref}: Muxxy took its fix issue out of the goal but could not close it: {err}")
+
+
 async def _with_host(
-    goal: dict, found: dict[str, dict], tasks: Any, errors: list[str], tracker: Any
+    goal: dict, found: dict[str, dict], tasks: Any, errors: list[str], tracker: Any, events: Any = None
 ) -> dict[str, dict]:
     """What fails in the sandbox with what fails on the code host, and forgets each repo of the goal whose own
-    checks pass again. A fix task still open is left to end by itself."""
+    checks pass again. A fix task that has started is left to end by itself. A fix issue with no task is taken
+    out of the goal and closed as won't do, since nothing would end it."""
     hosts = await host_failing(goal, tasks, errors)
     for repo, base in hosts.items():
         sandbox = found.get(repo, {"checks": []})["checks"]
         found[repo] = {**base, "checks": [*base["checks"], *sandbox]}
     for name in goal.get("repos") or []:
         row = await asyncio.to_thread(row_of, name)
-        if row is None or not on_host(row) or (row["ref"] and await asyncio.to_thread(_open, row["ref"])):
+        if row is None or not on_host(row):
             continue
         kept = await asyncio.to_thread(base_repair.current, name)
-        if kept is not None and kept["state"] == base_repair.HEALTHY:
+        healthy = kept is not None and kept["state"] == base_repair.HEALTHY
+        if row["ref"] and await asyncio.to_thread(_open, row["ref"]):
+            link = await asyncio.to_thread(_unstarted, row, goal["id"]) if healthy and events is not None else None
+            if link is None:
+                continue
+            await _remove_unstarted(goal, link, name, tasks, events, tracker, errors)
+            await asyncio.to_thread(_repaired, name)
+            continue  # its issue was closed above: no comment says its fix is confirmed
+        if kept is not None and healthy:
             if await asyncio.to_thread(_repaired, name) and row["ref"]:
                 await _say_confirmed(goal, row, kept["commit_sha"], tracker, errors)
     return found
