@@ -167,7 +167,9 @@ def test_an_invite_to_an_address_outside_the_allowed_domains_is_refused_and_says
     assert refused.status_code == 409
     said = refused.json()["detail"]
     assert "sam@elsewhere.org is not at a domain invites are allowed from (example.com)" in said
-    assert "Change the allowed domains on the Invites tab of the Users page, then invite again" in said, "the refusal says what to do"
+    assert "Change the allowed domains on the Invites tab of the Users page, then invite again" in said, (
+        "the refusal says what to do"
+    )
     assert "sam@elsewhere.org" not in _users(client)
     # A deprovisioned user outside the domains is not invited back either.
     assert client.post("/v1/admin/users", json={"email": "ann@example.com"}, headers=OPERATOR).status_code == 201
