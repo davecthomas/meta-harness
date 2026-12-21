@@ -42,6 +42,8 @@ export interface Tracker {
   writes_progress: boolean;
   // The start of an issue's address, which the issue's key follows; null when the address depends on the repo.
   issue_url_prefix: string | null;
+  // The keys of the projects it lists (Jira's), so a bare key such as VL-12 links only for one of them.
+  project_keys?: string[];
 }
 
 export interface Trackers {
