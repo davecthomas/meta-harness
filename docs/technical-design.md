@@ -2066,8 +2066,9 @@ a goal that is not paused a look:
    (`issue_link.repo`, `issue_link.repo_reason`). No pick, or a named repo the owner cannot push to, joins the
    goal held as `no_repo`, with a reason that says which. An issue that is in or names a repo outside the limit is
    left alone. A repo a Muxxy dev's goal cannot add beside the ones it has (`muxxy_devs.apart`) is not offered to
-   the model. An issue that is in or names one is held as `no_repo` too, with that repo (`held_repo`), and its card says to remove it from this goal
-   and pick it in a new goal for that repo.
+   the model. The watch holds an
+   issue that is in or names one as `no_repo` too, and records that repo (`held_repo`). The issue's card says to remove
+   it from this goal and pick it in a new goal for that repo.
 4. Adds it. A repo new to the goal joins its `repos` through `change_with` (a `goal_changed` event). The issue joins
    through `store.add_refs`, with an `issue_added` event from the planner, and the goal is swept at once.
 
