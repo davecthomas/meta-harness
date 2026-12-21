@@ -3,6 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
+import { AccessProvider, accessOf } from "../../access";
 import { SimilarShown } from "./SimilarShown";
 
 afterEach(() => {
@@ -11,7 +12,8 @@ afterEach(() => {
 });
 
 const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
-const show = () => render(<MantineProvider theme={theme}><MemoryRouter><SimilarShown /></MemoryRouter></MantineProvider>);
+const show = (viewer = accessOf({ roles: ["admin"] })) =>
+  render(<MantineProvider theme={theme}><AccessProvider value={viewer}><MemoryRouter><SimilarShown /></MemoryRouter></AccessProvider></MantineProvider>);
 
 test("each goal shown is listed with its score and what was said, under the cut-off in force", async () => {
   vi.stubGlobal("fetch", () =>
@@ -47,4 +49,16 @@ test("with nothing recorded the page shows no table", async () => {
   show();
   await new Promise((r) => setTimeout(r, 50));
   expect(screen.queryByTestId("similar-shown")).toBeNull();
+});
+
+test("the link to the percentage says See to a viewer who only reads Planning, and shows nothing without access", async () => {
+  const served = { cutoff: 0.7, model: "m", shown: [{ goal_id: "g-1", title: "A", score: 0.9, answer: "same_work", new_goal_id: "", by: "d", at: "2026-11-26T12:00:00Z" }] };
+  vi.stubGlobal("fetch", () => json(served));
+  show(accessOf({ areas: { planning: "read" } }));
+  await screen.findByTestId("similar-shown");
+  expect(screen.getByRole("link", { name: "See the percentage" }).getAttribute("href")).toBe("/config?kind=planning");
+  cleanup();
+  show(accessOf({ areas: {} }));
+  await screen.findByTestId("similar-shown");
+  expect(screen.queryByTestId("config-link")).toBeNull();
 });

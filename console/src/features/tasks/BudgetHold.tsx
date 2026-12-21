@@ -1,3 +1,4 @@
+import { ConfigLink } from "../../components/ConfigLink";
 import { Said } from "../../components/Said";
 import { useEffect, useState } from "react";
 import { Alert, Anchor, Group, NumberInput, Stack, Text } from "@mantine/core";
@@ -144,7 +145,7 @@ export function BudgetHold({ task }: { task: Task }) {
             </Text>
             <Group gap="sm" align="center">
               {end()}
-              <Anchor component={Link} to="/config?kind=task_policy" size="sm">Change what one task may spend</Anchor>
+              <ConfigLink kind="task_policy" what="what one task may spend" />
             </Group>
           </Stack>
         ) : (

@@ -5,6 +5,10 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { api, type Task } from "../../api";
 import { theme } from "../../theme";
+import { AccessProvider, accessOf, type Access } from "../../access";
+
+// Who is looking: null shows the page as a sysadmin sees it.
+let viewer: Access | null = null;
 import { fakeTime, pass } from "../../testClock";
 import { BudgetHold } from "./BudgetHold";
 import { REREAD_MS } from "./budgetAnswer";
@@ -43,9 +47,11 @@ function show(task: Task) {
   });
   render(
     <MantineProvider theme={theme}>
-      <MemoryRouter>
-        <BudgetHold task={asServed(task)} />
-      </MemoryRouter>
+      <AccessProvider value={viewer ?? accessOf({ roles: ["admin"] })}>
+        <MemoryRouter>
+          <BudgetHold task={asServed(task)} />
+        </MemoryRouter>
+      </AccessProvider>
     </MantineProvider>,
   );
   return { asked };
@@ -465,4 +471,16 @@ test("End the task is busy from the press, and a refusal shows in its dialog", a
   expect(end.getAttribute("data-loading")).toBe("true");
   refuse();
   expect((await dialog.findByTestId("confirm-failed")).textContent).toContain("The task has already ended.");
+});
+
+test("a viewer who only reads the task policy is offered See, not Change", () => {
+  viewer = accessOf({ areas: { task_policy: "read" } });
+  try {
+    const asks = { for: "task", add_usd: "1", to_usd: "9.00", limit_usd: "8.00", ceiling_usd: "8.00", over_ceiling: true };
+    show({ ...HELD, max_usd: "8.00", budget_request: asks } as Task);
+    expect(screen.getByText("See what one task may spend").getAttribute("href")).toBe("/config?kind=task_policy");
+    expect(screen.queryByText("Change what one task may spend")).toBeNull();
+  } finally {
+    viewer = null;
+  }
 });

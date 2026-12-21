@@ -4,6 +4,10 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { theme } from "../../theme";
+import { AccessProvider, accessOf, type Access } from "../../access";
+
+// Who is looking: null shows the page as a sysadmin sees it.
+let viewer: Access | null = null;
 import { PlannerUpdates, since } from "./PlannerUpdates";
 import { CHECK_FIRST } from "../../action";
 
@@ -60,10 +64,12 @@ function show(reads: unknown[], open = true, ask: () => Promise<Response> = () =
   });
   render(
     <MantineProvider theme={theme}>
-      <MemoryRouter>
-        <PlannerUpdates goalId="g-1" open={open} changes={open} planning={planning} />
-        <Where />
-      </MemoryRouter>
+      <AccessProvider value={viewer ?? accessOf({ roles: ["admin"] })}>
+        <MemoryRouter>
+          <PlannerUpdates goalId="g-1" open={open} changes={open} planning={planning} />
+          <Where />
+        </MemoryRouter>
+      </AccessProvider>
     </MantineProvider>,
   );
   return posts;
@@ -259,7 +265,7 @@ test("a goal that has had all its updates says so, with where to raise the limit
   show([{ updates: [LATEST], stale: true, capped: true, needs: [] }]);
   const capped = await screen.findByTestId("planner-capped");
   expect(capped.textContent).toContain("This goal has had its 60 updates, so I write no more for it.");
-  expect(screen.getByRole("link", { name: "Open the planning configuration" }).getAttribute("href")).toBe("/config?kind=planning");
+  expect(screen.getByRole("link", { name: "Change the planning configuration" }).getAttribute("href")).toBe("/config?kind=planning");
   // The last update stays, as written, and nothing says another is on its way.
   expect(screen.getByTestId("planner-headline").textContent).toBe(LATEST.headline);
   expect(screen.queryByTestId("planner-moved")).toBeNull();
@@ -271,4 +277,16 @@ test("a paused goal's panel says its latest update is from before the pause", as
   expect((await screen.findByTestId("planner-paused")).textContent).toBe(SAYS.paused.wordings["casual.low"]);
   expect(screen.getByTestId("planner-headline").textContent).toBe(LATEST.headline);
   expect(screen.queryByTestId("planner-notes")).toBeNull();
+});
+
+test("a viewer who only reads the planning configuration is offered See, not Change", async () => {
+  viewer = accessOf({ areas: { planning: "read" } });
+  try {
+    show([{ updates: [LATEST], stale: true, capped: true, needs: [] }]);
+    await screen.findByTestId("planner-capped");
+    expect(screen.getByRole("link", { name: "See the planning configuration" }).getAttribute("href")).toBe("/config?kind=planning");
+    expect(screen.queryByRole("link", { name: "Change the planning configuration" })).toBeNull();
+  } finally {
+    viewer = null;
+  }
 });

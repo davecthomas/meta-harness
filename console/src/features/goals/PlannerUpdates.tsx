@@ -1,8 +1,8 @@
+import { ConfigLink } from "../../components/ConfigLink";
 import { Details, Said } from "../../components/Said";
 import { Failed } from "../../components/Failed";
 import { useState } from "react";
 import { useNow } from "../../clock";
-import { Link } from "react-router-dom";
 import type { Served } from "../../said";
 import { Alert, Anchor, Badge, Button, Collapse, Group, Loader, Paper, Stack, Text, Timeline } from "@mantine/core";
 import { IconRefresh } from "@tabler/icons-react";
@@ -237,7 +237,7 @@ export function PlannerUpdates({ goalId, open, changes, planning = false, label 
             <>
               <Group gap="xs" data-testid="planner-capped" role="status">
                 <Text size="sm"><Said served={says.capped} inline /></Text>
-                <Anchor component={Link} to="/config?kind=planning" size="sm">Open the planning configuration</Anchor>
+                <ConfigLink kind="planning" what="the planning configuration" />
               </Group>
               <NeedsYou needs={needs} planning={planning} goalId={goalId} label={label} onDone={() => void done()} />{waiting.length > 0 && <WaitsOnOutside system={waiting[0]} />}
             </>

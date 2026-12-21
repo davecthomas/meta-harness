@@ -1,5 +1,5 @@
-import { Anchor, Badge, Checkbox, Group, Loader, MultiSelect, Select, Stack, Text } from "@mantine/core";
-import { Link } from "react-router-dom";
+import { ConfigLink } from "../../components/ConfigLink";
+import { Badge, Checkbox, Group, Loader, MultiSelect, Select, Stack, Text } from "@mantine/core";
 import { ConnectButton } from "../github/GitHubConnect";
 
 // Up to this many repos are offered as checkboxes; more are a searchable list, so a long one is not a wall.
@@ -87,7 +87,7 @@ export function RepoPick({
         <Text size="sm" c="orange">No repositories yet. Connect GitHub to work in any repo you can push to.</Text>
         <ConnectButton />
         <Text size="xs" c="dimmed">
-          An admin can also list one under <Anchor component={Link} to="/config?kind=repos" size="xs">Configuration, Repositories</Anchor>.
+          An admin can also list one. <ConfigLink kind="repos" what="the listed repositories" size="xs" />
         </Text>
       </Stack>
     );
