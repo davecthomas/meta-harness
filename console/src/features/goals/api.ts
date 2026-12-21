@@ -261,7 +261,23 @@ export interface GoalTypeShown {
   says: string;
   stages: Stage[];
   may_stop_after: Stage[];
+  // Each stage's name as the type says it (said.stage_labels): read through stageLabel.
+  labels?: Partial<Record<string, string>>;
   sysadmin: boolean;
+}
+
+// An open pull request a pull request goal may take (planner/pull_request_goal.py served): offered false, with why_not,
+// for one from a fork or one Muxxy opened.
+export interface OpenPull {
+  number: number;
+  url: string;
+  title: string;
+  author: string;
+  branch: string;
+  draft: boolean;
+  updated_at: string;
+  offered: boolean;
+  why_not: string;
 }
 
 export interface PlanVersion { version: number; source: string; created_by: string; created_at: string; note: string | null; stopped_at: string | null; tasks: number; problems: number }
@@ -886,6 +902,8 @@ export const goalsApi = {
   planVersions: (id: string) => read<{ versions: PlanVersion[] }>(`/v1/goals/${id}/plan/versions`, { on: ["plan"], goal: id }),
   // The specification a goal was planned from: its name and text.
   // A repo's Markdown and text files, the likeliest specifications first. complete: false when there are more.
+  // A repo's open pull requests, for a pull request goal's pick: nothing a change elsewhere says, so it is read once.
+  repoPulls: (repo: string) => read<{ repo: string; pulls: OpenPull[] }>(`/v1/repos/${repo}/pulls`, { on: [] }),
   specFiles: (repo: string) => read<{ files: { path: string }[]; complete: boolean }>(`/v1/repos/${repo}/spec-files`, { on: [] }),
   // One of them, read as a specification's name and text.
   specFileText: (repo: string, path: string) =>

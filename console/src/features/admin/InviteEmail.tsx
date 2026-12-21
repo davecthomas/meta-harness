@@ -14,7 +14,7 @@ import { date } from "../../display";
 // the admin's own mailbox, from a person the invited user knows: the dialog shows the email as it will look,
 // and one button copies it, formatted, and opens a draft addressed to the user. The admin pastes and sends.
 //
-// The sysadmin writes the email's subject and body on the Invites page (InviteEmailEditor), the body in
+// The sysadmin writes the email's subject and body on the Invites tab of the Users page (InviteEmailEditor), the body in
 // Markdown, with a preview beside it. The logo, the Muxxy name and the sign-in button are drawn around the
 // text here and are not part of it. Names in braces are filled in for each invite: {inviter},
 // {inviter-firstname}, {email} and {link}. {button}, on a line of its own, is where the Sign in button goes.

@@ -22,6 +22,7 @@ from meta_harness import code_hosts, db, errors, outbound, passes, shown
 from meta_harness.events.client import Events
 from meta_harness.planner import goal_moves, muxxy_devs, store, sweep
 from meta_harness.run_service import provenance
+from meta_harness.supervisor import pulls
 from meta_harness.tasks.client import TaskClient
 from meta_harness.work import Work
 
@@ -133,7 +134,7 @@ async def _end_task(goal: dict, task: dict, pr_url: str, tasks: TaskClient, even
             return
     if not live:
         await cancel()
-    if not pull:
+    if not pull or not pulls.closes(task):
         return
     body = await outbound.prepare(CLOSED, outbound.Context(outbound.GITHUB, outbound.COMMENT, outbound.FIXED))
     signed = provenance.Provenance(provenance.COMMENT, task=task["id"])

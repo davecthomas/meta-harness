@@ -183,6 +183,7 @@ export const TOPICS: Topic[] = [
           ["A document", "Muxxy reviews a document, an epic or an issue, fixes it when the review asks, plans it into tasks and builds them. You pick where it stops."],
           ["I'll describe it", "A planner splits your description into tasks."],
           ["Watch a label", "Muxxy takes in each open issue with the label, and plans and fixes it. See A goal that watches a label, below."],
+          ["A pull request", "Muxxy reviews an open pull request in one of your repos and fixes what its checks and review find. Stop after Review and fix leaves the merge to you. Stop after Merge has Muxxy merge it once its checks and review pass, whatever the goal's autonomy. Muxxy never closes the pull request or deletes its branch."],
           ["Self-healing system", "Only a sysadmin sees this card. Muxxy fixes the problems System health finds in Muxxy itself. See Self-healing system, below."],
         ],
       },
@@ -751,14 +752,14 @@ export const TOPICS: Topic[] = [
       {
         kind: "steps",
         items: [
-          "Open [Invites](/sysadmin/invites) from the Sysadmin menu.",
-          "Check that the person's email domain is under Only allow invites to these email domains. If it isn't, add it and press Save.",
-          "Open [Users](/sysadmin/users). Enter their email address under Invite a user, choose a role and press Invite.",
+          "Open [Users](/sysadmin/users) from the Sysadmin menu.",
+          "On the [Invites](/sysadmin/users?tab=invites) tab, check that the person's email domain is under Only allow invites to these email domains. If it isn't, add it and press Save.",
+          "On the Users tab, enter their email address under Invite a user, choose a role and press Invite.",
           "Press Email invite on their row.",
           "Press Copy and open Gmail, or Copy and open my mail app. Paste the email into the draft and send it.",
         ],
       },
-      { kind: "text", text: "To change the invitation, edit it on the [Invites](/sysadmin/invites) page. Press Save to use your text for the next invite." },
+      { kind: "text", text: "To change the invitation, edit it on the [Invites](/sysadmin/users?tab=invites) tab of Users. Press Save to use your text for the next invite." },
       {
         kind: "terms",
         items: [

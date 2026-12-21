@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
+import { AccessProvider, accessOf } from "../../access";
 import { theme } from "../../theme";
 import { describeAudit } from "./AdminPages";
 import { UsersPage } from "./UsersPage";
@@ -248,4 +249,39 @@ test.each(CONTROLS)("%s is busy from the press, and a refusal shows beside it", 
   expect(failed.textContent).toContain("Muxxy turned it down. Nothing changed.");
   expect(beside(control, failed)).toBe(true);
   await waitFor(() => expect(control.getAttribute("aria-busy")).toBeNull());
+});
+
+const WORDS = { subject: "{inviter} invited you to Muxxy", body: "## Welcome\n\nSign in at {link}.\n", shipped: true, saved_by: null, saved_at: null };
+
+test("a sysadmin sees the tabs Users, Invites and User activity, and Invites shows the domains", async () => {
+  show();
+  const stubbed = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => (url === "/v1/admin/invite-email" ? Promise.resolve(new Response(JSON.stringify(WORDS), { status: 200, headers: { "Content-Type": "application/json" } })) : stubbed(url, init)));
+  await screen.findByTestId("user-pat@example.com");
+  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Users", "Invites", "User activity"]);
+  fireEvent.click(screen.getByRole("tab", { name: "Invites" }));
+  expect(await screen.findByLabelText("Only allow invites to these email domains")).toBeTruthy();
+});
+
+test("one who reads only invites sees the Invites tab alone, read only, and no request goes for the users", async () => {
+  const urls: string[] = [];
+  vi.stubGlobal("fetch", (url: string) => {
+    urls.push(url);
+    const answer = url === "/v1/admin/invite-domains" ? { domains: ["example.com"] } : url === "/v1/admin/invite-email" ? WORDS : {};
+    return Promise.resolve(new Response(JSON.stringify(answer), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <AccessProvider value={accessOf({ roles: ["operator"], areas: { invites: "read" } })}>
+          <UsersPage />
+        </AccessProvider>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect((await screen.findByTestId("read-only")).textContent).toBe("Read only. Only an admin can change this");
+  expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Invites"]);
+  await screen.findByLabelText("Only allow invites to these email domains");
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  expect(urls.some((u) => u.startsWith("/v1/admin/users"))).toBe(false);
 });

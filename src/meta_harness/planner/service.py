@@ -91,6 +91,7 @@ from meta_harness.planner import (
     person_steps,
     aside,
     goals,
+    pull_request_goal,
     outside_api,
     restart_checks_api,
     acts_as_api,
@@ -307,6 +308,9 @@ class GoalIn(BaseModel):
     # Such a goal may name no repo; its title and statement come from its label, and other words are refused.
     # A preset sets the rest, the budget and the level aside (self_healing.py).
     watch: WatchIn | None = None
+    # A pull request Muxxy did not open, by its URL: the goal's one task reviews and fixes it (pull_request_goal.py).
+    # Such a goal names no other repo, label, issue or document, and its stop says whether Muxxy merges it.
+    pull_request: str | None = Field(default=None, min_length=1, max_length=300)
 
     @model_validator(mode="before")
     @classmethod
@@ -1867,7 +1871,10 @@ def create_app(
 
     def add(goal: dict, who: str, refs: list[str], said: list[str]) -> list[str]:
         """Hold refs for the goal, and record each one held as issue_added. One an open goal holds is left out,
-        and said gets a sentence for it and for each one moved from a goal that has ended."""
+        and said gets a sentence for it and for each one moved from a goal that has ended. A pull request goal holds
+        none: it works on its pull request alone."""
+        if refs and goal_types.adopts(goal):
+            raise errors.YoursToFix(pull_request_goal.NO_ISSUES)
         pairs = checked_refs(refs, goal["repos"], goal.get("tracker") or "github", goal.get("tracker_settings"))
         with app.state.pool.connection() as conn:
             return take_back.hold(conn, goal["id"], who, pairs, events, said)
@@ -2670,7 +2677,9 @@ def create_app(
         """What the goal is created from, as the page names it. A spec or a prompt stands in for the label, which
         the plan's issues share. The prompt's text is never kept."""
         found: list[str] = []
-        if body.spec is not None:
+        if body.pull_request is not None:
+            found.append("pull request")
+        elif body.spec is not None:
             found.append(splits.short(body.spec.ref) if body.spec.ref else (body.spec.name or "").strip())
         elif goal_types.plans_from_text(body.modality, has_spec=False):
             # Planned from what the person describes, whose text is never kept.
@@ -2748,11 +2757,23 @@ def create_app(
         if body.follows:
             # A goal the person cannot read is, to them, no goal: this refuses it as a missing one.
             await asyncio.to_thread(load, body.follows)
+        # A pull request goal works in its pull request's repo alone, and takes nothing else in.
+        pulled = body.pull_request is not None
+        if pulled:
+            pull_request_goal.refuse_other_sources(body.label, body.refs, body.spec, body.watch)
+            body.repos = [pull_request_goal.asked_repo(str(body.pull_request), body.repos)]
         # A watching goal's repos are the ones its issues are in, which it gains as they come.
         picks_repos = not body.repos and body.watch is None
         if picks_repos:
             await repos_may_be_left_out(body)
         names = await goal_repos(body.repos, who)
+        if pulled:
+            # Read as the person, who must be able to read the repo, before anything is saved or paid for.
+            await readable(names, who)
+            body.pull_request, number, pull_title = await pull_request_goal.checked(str(body.pull_request))
+            body.title = body.title or pull_request_goal.goal_title(number, pull_title)
+            # It files and takes in no issue, so it keeps no tracker: the creator's defaults could take issues in.
+            body.tracker, body.tracker_settings = None, {}
         # A console user's own keys pay for their goal's model calls: with none set, the goal could not run.
         if owners.asking() is not None and await asyncio.to_thread(user_keys_api.standing, who) == user_keys_api.NONE:
             raise errors.NotNow(
@@ -2781,12 +2802,12 @@ def create_app(
             )
             body.tracker_settings = {**defaults, **body.tracker_settings}
         assigned = bool(spec and spec.takes_assigned(body.tracker_settings))
-        if chosen_tracker == tracker_registry.OWN.scheme and not from_text:
+        if chosen_tracker == tracker_registry.OWN.scheme and not from_text and not pulled:
             raise errors.YoursToFix(
                 "a goal with no issue tracker has no issues to start from, so it has to be planned from its "
                 "description. Choose to plan it from the description, or choose a tracker for the goal"
             )
-        if not body.label and not body.refs and not from_text and not assigned:
+        if not body.label and not body.refs and not from_text and not assigned and not pulled:
             raise errors.YoursToFix(
                 "a goal needs issues to work on: give it a label, or pick the issues yourself. Where its "
                 "tracker supports it, the goal can also take the issues assigned to Muxxy"
@@ -2801,7 +2822,9 @@ def create_app(
         scheme = getattr(tracker_named(body.tracker), "scheme", "") or None
         # What the tracker asks of a goal is checked before the goal exists: a Jira goal names its project, and a
         # project with statuses has its pick-up status chosen, or nothing in it would ever be ready (ready.chosen).
-        await ready.chosen(bound_tracker(scheme, names, body.tracker_settings))
+        # A pull request goal files and takes in no issue, so its tracker's pick-up status does not matter.
+        if not pulled:
+            await ready.chosen(bound_tracker(scheme, names, body.tracker_settings))
         loaded = await loaded_spec(body, scheme, names)
         pairs = checked_refs(body.refs, names, scheme, body.tracker_settings)
         if watched is not None and not healing:
@@ -2833,6 +2856,13 @@ def create_app(
             ),
         }
         new = store.NewGoal(**{**fields, "repos": names})
+        if pulled:
+            # It merges by its stop, not its autonomy (goal_types.merging): left out, its type's last stop, merge.
+            kind = goal_types.PULL_REQUEST
+            pull_request_goal.refuse_merge_on_own(names, stop or kind.last)
+            new = dataclasses.replace(
+                new, auto_merge=goal_types.merging(kind, stop or kind.last), tracker=None, tracker_settings=None
+            )
         if healing:
             # Owned by the system and seen only by a sysadmin, as System health's own goals are; its creator is
             # the sysadmin who started it.
@@ -2856,6 +2886,8 @@ def create_app(
             that wait holds up no other request. Returns the goal, the issues another goal held, and for a
             watching goal its plan's version and the fields its start changed."""
             with app.state.pool.connection() as conn, conn.transaction():
+                if pulled:
+                    pull_request_goal.refuse_held(conn, str(body.pull_request))
                 if watched is not None:
                     if healing:
                         # One Self-healing system goal at a time: a second press names the one that watches.
@@ -2874,10 +2906,12 @@ def create_app(
                     specs.save(conn, goal["id"], spec_name, spec_text, who, lives)
                 if from_text and not goal["label"]:
                     goal, _ = store.update(conn, goal["id"], label=planning.goal_label(goal))
-                if watched is None:
+                if watched is None and not pulled:
                     return goal, held, None
-                # Active at once, with an empty plan its creator approved: no planning run until an issue comes.
-                goal, version, moved = watch.start(conn, goal, who)
+                # Active at once, with an empty plan its creator approved: no planning run until an issue comes, or
+                # ever, for a pull request goal, whose one task its sweep makes.
+                source = pull_request_goal.PLAN_SOURCE if pulled else plans.WATCHING
+                goal, version, moved = goals.start_approved(conn, goal, who, source)
                 return goal, held, (version, moved)
 
         goal, held, started = await asyncio.to_thread(save)
@@ -2898,9 +2932,13 @@ def create_app(
             await asyncio.to_thread(follow_on.record_link, goal["id"], body.follows)
         goals.announce(events, goal, held, who)
         if started is not None:
-            watch.announce_start(events, goal, *started, who)
-            # The open issues that already have its label join now.
-            look_at_once(goal)
+            goals.announce_approved(events, goal, *started, who)
+            if pulled:
+                # Its sweep makes its one task now, so its review starts without waiting for the next sweep.
+                passes.once("sweep of one goal", sweep_one(goal))
+            else:
+                # The open issues that already have its label join now.
+                look_at_once(goal)
         # The issues picked by hand go to their pick-up status first, so the goal takes them in as any issue that
         # is ready. One that did not move waits, and said says why.
         unmoved = await ready.move_picked(goal_tracker(tracker, goal), held) if held else []
@@ -3946,6 +3984,7 @@ def create_app(
     person_hold_api.register(app, operator, load, events, plan_again, apply_change)
     goal_cleanup.register(app, operator)
     spec_files.register(app, operator, readable)
+    pull_request_goal.register(app, operator, readable)
     issue_finder.register(app, operator, readable, tracker, bound_tracker, goal_settings)
 
     async def spec_issue(

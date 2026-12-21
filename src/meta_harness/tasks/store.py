@@ -9,7 +9,7 @@ import psycopg
 from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import access_levels, auth, owners, said, shown, sorting
+from meta_harness import access_levels, auth, code_hosts, owners, said, shown, sorting
 from meta_harness.supervisor import failures
 from meta_harness.tasks import kinds
 from meta_harness import display
@@ -137,6 +137,17 @@ class NewTask:
     kind: str = ""
     # For the fix of a document that becomes a new file: the text its pull request's first commit adds at its path.
     seed: str | None = None
+    # For the review and fix of a pull request Muxxy did not open (kinds.PULL_REQUEST): that pull request, the task's
+    # from the moment it is made.
+    pr_url: str | None = None
+
+
+def _pr_repo(pr_url: str) -> str:
+    """The repo a pull request URL names, in lower case, or "" for a URL that names no GitHub pull request."""
+    try:
+        return code_hosts.pr_number(pr_url)[0].lower()
+    except code_hosts.CodeHostError:
+        return ""
 
 
 def new_task_id() -> str:
@@ -156,6 +167,10 @@ def check(task: NewTask, *, internal: bool) -> None:
         raise Invalid("only Muxxy creates a task with a kind or a seed")
     if task.seed is not None and (task.kind != kinds.DOCUMENT_FIX or len(task.paths or []) != 1):
         raise Invalid(f"only a {kinds.DOCUMENT_FIX} task with one path has a seed")
+    if (task.pr_url is not None) != (task.kind == kinds.PULL_REQUEST):
+        raise Invalid(f"a {kinds.PULL_REQUEST} task names its pull request, and no other task is made with one")
+    if task.pr_url is not None and _pr_repo(task.pr_url) != task.repo.lower():
+        raise Invalid(f"{task.pr_url} is not a pull request of {task.repo}")
     if len(task.reads or []) > MAX_READS:
         raise Invalid(
             f"a task reads at most {MAX_READS} repos besides its own, and this one names {len(task.reads or [])}: "
@@ -177,7 +192,8 @@ def create(conn: psycopg.Connection, caller: str, task: NewTask, *, internal: bo
         cur.execute(
             f"INSERT INTO tasks.task (id, caller, external_ref, repo, task_type, parent_task_id, goal_id, depends_on, "
             f"priority, title, description, acceptance_checks, paths, complexity, max_tier, max_usd, pin, status, reads, "
-            f"kind, seed) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            f"kind, seed, pr_url) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
+            f"%s, %s) "
             f"ON CONFLICT (caller, external_ref) DO NOTHING RETURNING {COLUMNS}",
             (
                 new_task_id(),
@@ -201,6 +217,7 @@ def create(conn: psycopg.Connection, caller: str, task: NewTask, *, internal: bo
                 task.reads or [],
                 task.kind,
                 task.seed,
+                task.pr_url,
             ),
         )
         row = cur.fetchone()
@@ -406,12 +423,15 @@ def reopen(conn: psycopg.Connection, task_id: str, task: NewTask, actor: str) ->
     the earlier runs and events stay in its history. Returns (task, previous status). Raises TaskError for a task in
     any other status, and NotFound for no such task."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT status, pr_url, resume FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
+        cur.execute("SELECT status, pr_url, resume, kind FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
         row = cur.fetchone()
         if row is None:
             raise NotFound(task_id)
         if row["status"] not in REOPENABLE:
             raise TaskError(f"reopen takes only a closed task, and this one is {row['status']}")
+        if kinds.adopted(row):
+            # Its pull request is its work, and it merged: a new first run would start new work from the base.
+            raise TaskError("a task on a pull request Muxxy did not open ends when that pull request merges")
         reason = f"{actor} reopened it: its issue was opened again"
         return _remake(cur, task_id, task, row, reason, None), row["status"]
 
@@ -863,7 +883,11 @@ def add_message(conn: psycopg.Connection, task_id: str, body: str, deliver: str,
 
 
 # What a send-back reads of a task to say where its next workflow picks up, its failure included (retried_from).
-RETRY_COLUMNS = "status, pr_url, resume, status_reason, reason_kind, reason_facts"
+RETRY_COLUMNS = "status, pr_url, resume, status_reason, reason_kind, reason_facts, kind"
+# Why a task on a pull request Muxxy did not open is never started over (kinds.adopted).
+NEVER_STARTED_OVER = (
+    "Muxxy did not open this pull request, so it never closes it to start over. Retry sends it back through its review"
+)
 
 
 def retried_from(row: dict[str, Any], complexity: str | None) -> str | None:
@@ -917,6 +941,8 @@ def requeue(
             raise TaskError("the task has no pull request to review. Reload the page to see where it stands")
         if action == "restart" and not row["pr_url"]:
             raise TaskError("the task has no pull request to start over from: retry it instead")
+        if action == "restart" and kinds.adopted(row):
+            raise TaskError(NEVER_STARTED_OVER)
         resume, carries = _next_work(row, action if action != "retry" else retried_from(row, complexity))
         what = {
             "merge": "asked for its pull request's merge",
@@ -981,6 +1007,8 @@ def drive(
             raise TaskError(f"a {row['status']} task is not waiting with a pull request open")
         elif not row["pr_url"]:
             raise TaskError("the task has no pull request")
+        if action == "restart" and kinds.adopted(row):
+            raise TaskError(NEVER_STARTED_OVER)
         # A start-over is a new attempt at the task, as an operator's is: its tries are counted from nothing.
         restart = action == "restart"
         if counted and not restart and row["drives"] >= MAX_DRIVES:

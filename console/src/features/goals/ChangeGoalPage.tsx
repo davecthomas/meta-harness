@@ -34,6 +34,8 @@ import { whoChanges } from "../../access";
 // What a goal keeps once it is made: its source, its tracker and its settings, and these values. Its stop shows as
 // Stop after, as New goal shows it, and no save sends it.
 const LOCKED: ReadonlySet<string> = new Set(["source", "tracker", "spec", "createEpic", "stopAfter", "startAfter"]);
+// A pull request goal keeps its pull request, its repo and its words: it plans nothing, so a change would only plan it.
+const PULL_LOCKED: ReadonlySet<string> = new Set([...LOCKED, "pull", "repos", "description"]);
 const NO_TRACKERS: Tracker[] = [];
 const noop = () => undefined;
 const sameSet = (a: string[], b: string[]): boolean => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
@@ -290,10 +292,10 @@ function ChangeForm({ goal }: { goal: Goal }) {
       </Group>
       {unsaved.element}
       <Stack gap="sm">
-        <SourceStep form={form} locked={LOCKED} open={step === 1} onEdit={() => go(1)} onChoose={noop} trackersRead={trackersRead} hasTracker />
+        <SourceStep form={form} locked={source === "pull_request" ? PULL_LOCKED : LOCKED} open={step === 1} onEdit={() => go(1)} onChoose={noop} trackersRead={trackersRead} hasTracker />
         {!selfHealing && <WhereStep
           form={form}
-          locked={LOCKED}
+          locked={source === "pull_request" ? PULL_LOCKED : LOCKED}
           open={step === 2}
           done
           changed={changes.where}
@@ -311,7 +313,7 @@ function ChangeForm({ goal }: { goal: Goal }) {
         />}
         {!selfHealing && <MadeOfStep
           form={form}
-          locked={LOCKED}
+          locked={source === "pull_request" ? PULL_LOCKED : LOCKED}
           open={step === 3}
           done
           changed={changes.made}
@@ -334,7 +336,7 @@ function ChangeForm({ goal }: { goal: Goal }) {
         />}
         <RunsStep
           form={form}
-          locked={LOCKED}
+          locked={source === "pull_request" ? PULL_LOCKED : LOCKED}
           n={selfHealing ? 2 : 4}
           sets={selfHealing ? <SelfHealingSet title={goalTitle(goal)} label={goal.label ?? ""} tracker={goal.tracker ?? "github"} project={goal.tracker_settings?.project ?? ""} repo={goal.watch?.repos[0] ?? ""} /> : undefined}
           open={step === 4}

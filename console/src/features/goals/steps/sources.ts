@@ -1,12 +1,13 @@
 // Created by the meta-harness in run t-0390fb18f7ff:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { IconEye, IconFileDescription, IconHeartbeat, IconListCheck, IconWriting } from "@tabler/icons-react";
+import { IconEye, IconFileDescription, IconGitPullRequest, IconHeartbeat, IconListCheck, IconWriting } from "@tabler/icons-react";
 import type { GoalTypeShown } from "../api";
 
-// Where the goal's work comes from: issues that exist, a document, what the operator describes, a label to watch, or
-// the Self-healing system, a watch of System health's label that the card sets up (planner/self_healing.py). Each is
-// a goal type's name (planner/goal_types.py), the value it has in the address (?from=).
-export type Source = "issues" | "spec" | "describe" | "watch" | "self_healing";
+// Where the goal's work comes from: issues that exist, a document, what the operator describes, a label to watch, a
+// pull request Muxxy reviews and fixes (planner/pull_request_goal.py), or the Self-healing system, a watch of System
+// health's label that the card sets up (planner/self_healing.py). Each is a goal type's name (planner/goal_types.py),
+// the value it has in the address (?from=).
+export type Source = "issues" | "spec" | "describe" | "watch" | "pull_request" | "self_healing";
 // What the console keeps of each start: its icon. Its label, its words and whether it is for sysadmins come with the
 // list of goal types (GET /v1/goals/types), from the planner's said.py. label and sysadmin here are only for until the
 // list is read, or when it cannot be (cardsOf): tests/planner/test_goal_types_console.py holds them to the planner's.
@@ -15,6 +16,7 @@ const KEPT: Record<Source, { icon: typeof IconListCheck; label: string; sysadmin
   spec: { icon: IconFileDescription, label: "A document" },
   describe: { icon: IconWriting, label: "I'll describe it" },
   watch: { icon: IconEye, label: "Watch a label" },
+  pull_request: { icon: IconGitPullRequest, label: "A pull request" },
   self_healing: { icon: IconHeartbeat, label: "Self-healing system", sysadmin: true },
 };
 // A card in step 1. says: what it says under its label, "" until the list is read.
@@ -54,6 +56,7 @@ const OFFERS: Record<Source, readonly Offered[]> = {
   spec: ["start_after", "more", "epic"],
   describe: ["start_after", "more", "epic"],
   watch: [],
+  pull_request: ["start_after"],
   self_healing: [],
 };
 export const offers = (source: Source | null, choice: Offered): boolean => !!source && OFFERS[source].includes(choice);

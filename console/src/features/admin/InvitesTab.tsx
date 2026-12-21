@@ -4,17 +4,17 @@ import { Holds, useMayChange } from "../../access";
 import { useAction } from "../../action";
 import { api } from "../../api";
 import { Failed } from "../../components/Failed";
-import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
+import { ErrorAlert } from "../../components/ui";
 import { useData } from "../../data";
+import { ReadOnlyNotice } from "../../components/ReadOnlyLabel";
 import { InviteEmailEditor } from "./InviteEmail";
 
-// Who can be invited and what they are told: the email domains an invite may go to, and the email an invite sends
+// The Invites tab of the Users page. Who can be invited and what they are told: the email domains an invite may go to, and the email an invite sends
 // (the access table's invites area). A sysadmin changes both. Everyone else reads them, with nothing to change.
-export function InvitesPage() {
-  usePageTitle("Invites");
+export function InvitesTab() {
   return (
     <Holds area="invites">
-      <PageHeader title="Invites" />
+      <ReadOnlyNotice />
       <InviteDomains />
       <InviteEmailEditor />
     </Holds>

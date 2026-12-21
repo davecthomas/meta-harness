@@ -2,7 +2,7 @@
 
 import { TIPS } from "../help/tips";
 import { type ReactNode } from "react";
-import { Badge, Group, Stack, Text, Title } from "@mantine/core";
+import { Anchor, Badge, Group, Stack, Text, Title } from "@mantine/core";
 import { trackerTitle, type Goal } from "../../api";
 import { Facts } from "../../components/ui";
 import { dateTimeWithZone, money } from "../../display";
@@ -70,7 +70,11 @@ export function GoalSummary({ goal, changes }: { goal: Goal; changes: boolean })
             </div>,
             TIPS.repos,
           ],
-          [
+          // A pull request goal takes no issues: its one pull request is what it works on.
+          goal.pull_request ? [
+            "Pull request",
+            <Anchor href={goal.pull_request} target="_blank" rel="noreferrer" size="sm" data-testid="goal-pull-request">{goal.pull_request.replace("https://github.com/", "")}</Anchor>,
+          ] : [
             "Issues from",
             <Stack gap={2}>
               <Text size="sm">

@@ -1,0 +1,201 @@
+"""A pull request goal: one pull request Muxxy did not open, which its one task reviews and fixes
+(planner/pull_request_goal.py, docs/specs/review-and-fix-a-pull-request.md). The code host is a stand-in on
+code_hosts.GitHub; no test calls GitHub."""
+
+import random
+
+import pytest
+
+from meta_harness import code_hosts, db
+from meta_harness.code_hosts import OpenPull
+from meta_harness.planner import goal_moves, goal_types, plans, pull_request_goal, store
+from meta_harness.tasks import kinds
+
+from .test_planner import OPERATOR, REPO, migrated, registry  # noqa: F401
+from .test_planning import world  # noqa: F401
+
+PR = f"https://github.com/{REPO}/pull/12"
+
+
+def _open(number: int = 12, **fields) -> OpenPull:
+    base = {
+        "number": number,
+        "url": f"https://github.com/{REPO}/pull/{number}",
+        "title": "Fix the login",
+        "author": "dana",
+        "branch": "dana/fix-login",
+        "same_repo": True,
+        "draft": False,
+        "muxxys": False,
+        "base": "main",
+        "default_branch": "main",
+    }
+    return OpenPull(**{**base, **fields})
+
+
+@pytest.fixture
+def host(monkeypatch):
+    """The repo's open pull requests and its protected branches, as the stand-in code host lists them."""
+    state = {"pulls": [_open()], "protected": set(), "read": []}
+
+    async def open_pull_requests(self, repo: str) -> list[OpenPull]:
+        return list(state["pulls"])
+
+    async def branch_protected(self, repo: str, branch: str) -> bool:
+        return branch in state["protected"]
+
+    async def read_pull_request(self, repo: str, number: int) -> code_hosts.PullRequest:
+        # A pull request this stand-in no longer lists was closed without merging.
+        url = f"https://github.com/{repo}/pull/{number}"
+        state["read"].append(number)
+        return code_hosts.PullRequest(repo=repo, number=number, url=url, state="closed", head_sha="h", merge_sha="")
+
+    monkeypatch.setattr(code_hosts.GitHub, "open_pull_requests", open_pull_requests)
+    monkeypatch.setattr(code_hosts.GitHub, "branch_protected", branch_protected)
+    monkeypatch.setattr(code_hosts.GitHub, "read_pull_request", read_pull_request)
+    return state
+
+
+@pytest.mark.parametrize(
+    ("pull", "bases", "reason"),
+    [
+        (_open(), set(), ""),
+        (_open(draft=True), set(), ""),
+        (_open(same_repo=False), set(), pull_request_goal.FROM_A_FORK),
+        (_open(muxxys=True), set(), pull_request_goal.MUXXYS),
+        (_open(base="release/1"), set(), pull_request_goal.NOT_INTO_DEFAULT.format(base="release/1")),
+        (_open(branch="main"), set(), pull_request_goal.HEAD_IS_DEFAULT),
+        (_open(), {"dana/fix-login"}, pull_request_goal.STACKED),
+    ],
+)
+def test_a_pull_request_is_offered_unless_muxxy_could_not_push_its_fixes_to_it_alone(pull, bases, reason):
+    assert pull_request_goal.why_not(pull, bases) == reason
+    served = pull_request_goal.served(pull, bases)
+    assert (served["offered"], served["why_not"]) == (not reason, reason)
+
+
+def test_its_task_is_made_from_the_goal_and_the_goal_is_met_only_once_that_task_closed():
+    goal = {"id": "g-1", "pull_request": PR, "title": "Review #12: Fix the login", "statement": "Check the errors."}
+
+    fields = pull_request_goal.task_fields(goal)
+
+    assert fields == {
+        "repo": REPO,
+        "task_type": "feature",
+        "title": "Review and fix #12: Fix the login",
+        "description": "Check the errors.",
+        "acceptance_checks": [],
+        "pr_url": PR,
+    }
+    task = {"id": "t-1", "kind": kinds.PULL_REQUEST, "external_ref": pull_request_goal.task_ref("g-1")}
+    assert pull_request_goal.its_task(goal, [{"id": "t-0", "kind": ""}, task]) == task
+    assert not pull_request_goal.met(goal, [{**task, "status": "canceled"}])
+    assert not pull_request_goal.met(goal, [{**task, "status": "ready"}])
+    assert pull_request_goal.met(goal, [{**task, "status": "closed"}])
+    assert len(pull_request_goal.goal_title(12, "x" * 200)) == pull_request_goal.GOAL_TITLE_CHARS
+
+
+def _fresh(host) -> str:
+    """A pull request no goal holds yet, open on the stand-in host: the test database outlives a run, and an open goal
+    of an earlier run holds its pull request alone."""
+    number = random.randint(1000, 10**9)
+    host["pulls"].append(_open(number, branch=f"dana/{number}"))
+    return f"https://github.com/{REPO}/pull/{number}"
+
+
+def _made(client, host, pull_request: str | None = None, **fields):
+    body = {"statement": "Check the error handling.", "repos": [REPO], "stops_after": "build"}
+    body["pull_request"] = pull_request or _fresh(host)
+    return client.post("/v1/goals", json={**body, **fields}, headers=OPERATOR)
+
+
+@pytest.mark.db
+def test_a_goal_on_a_pull_request_starts_at_once_with_one_task_on_it_and_no_planning(world, host):  # noqa: F811
+    client, events, _, tasks = world
+
+    pr = _fresh(host)
+    made = _made(client, host, pr)
+
+    assert made.status_code == 201, made.text
+    goal = made.json()
+    assert (goal["status"], goal["pull_request"]) == ("active", pr)
+    assert goal["title"].startswith("Review #") and goal["title"].endswith(": Fix the login")
+    assert goal["stages"] == ["build", "merge"] and goal["stop"] == "build"
+    assert goal["stage_labels"] == {"build": "Review and fix", "merge": "Merge"}
+    assert goal["tracker"] is None and goal["source"] == ["pull request"]
+    with db.connect() as conn:
+        plan = plans.latest(conn, goal["id"])
+    assert plan is not None and plan["source"] == plans.PULL_REQUEST and plan["drafts"] == []
+    made_tasks = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]]
+    assert [(t["kind"], t["pr_url"], t["task_type"]) for t in made_tasks] == [(kinds.PULL_REQUEST, pr, "feature")]
+    assert "plan_approved" in [e[0] for e in events.events]
+    assert not goal_moves.replannable(goal), "it never plans"
+    added = client.post(f"/v1/goals/{goal['id']}/issues", json={"refs": [f"github:{REPO}#3"]}, headers=OPERATOR)
+    assert added.status_code == 422, "it holds no issue"
+    made_tasks[0]["status"] = "canceled"
+    assert client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR).status_code == 200
+    assert len([t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]]) == 1, "never a second task"
+    assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "active", "not met unmerged"
+    assert host["read"], "a canceled task's pull request is read, in case a person reopened and merged it"
+    made_tasks[0]["status"] = "closed"
+    client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+    assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "met", "met once it merged"
+
+
+@pytest.mark.db
+def test_its_stop_decides_whether_muxxy_merges_it_whatever_its_autonomy(world, host, monkeypatch):  # noqa: F811
+    client, *_ = world
+    monkeypatch.setattr(pull_request_goal.muxxy_devs, "on_muxxy", lambda repos: False)
+
+    merges = _made(client, host, stops_after="merge", autonomy="standard").json()
+    leaves = _made(client, host, autonomy="full").json()
+
+    assert merges["auto_merge"] is True, "Merge merges at Standard"
+    assert leaves["auto_merge"] is False, "Review and fix leaves the merge to a person at Assertive"
+    with db.connect() as conn:
+        moved, _ = store.update(conn, leaves["id"], autonomy="yolo")
+        assert moved["auto_merge"] is False, "autonomy leaves its merge alone"
+        moved, _ = store.update(conn, leaves["id"], stops_after="merge")
+        assert moved["auto_merge"] is True, "its stop moves it"
+
+
+@pytest.mark.db
+def test_a_pull_request_it_cannot_work_on_alone_is_refused_with_why(world, host, monkeypatch):  # noqa: F811
+    client, *_ = world
+
+    fork = _fresh(host)
+    host["pulls"][-1] = _open(int(fork.rsplit("/", 1)[1]), same_repo=False)
+    assert pull_request_goal.FROM_A_FORK in _made(client, host, fork).text
+    guarded = _fresh(host)
+    host["protected"] = {host["pulls"][-1].branch}
+    assert pull_request_goal.PROTECTED in _made(client, host, guarded).text
+    assert "not among the open pull requests" in _made(client, host, f"https://github.com/{REPO}/pull/99").text
+    assert "leave out the label" in _made(client, host, label="bugs").text
+    pr = _fresh(host)
+    first = _made(client, host, pr)
+    assert first.status_code == 201, first.text
+    second = _made(client, host, pr)
+    assert second.status_code == 422 and "already working on this pull request" in second.text
+    assert goal_types.adopts(first.json())
+
+
+def test_on_muxxys_own_repo_it_may_review_and_fix_but_never_merges(monkeypatch):
+    monkeypatch.setattr(pull_request_goal.muxxy_devs, "on_muxxy", lambda repos: True)
+
+    pull_request_goal.refuse_merge_on_own([REPO], "build")
+    with pytest.raises(Exception, match="does not merge a pull request it did not open on its own repo"):
+        pull_request_goal.refuse_merge_on_own([REPO], "merge")
+
+
+@pytest.mark.db
+def test_the_list_serves_the_repos_open_pull_requests_with_why_each_cannot_be_picked(world, host):  # noqa: F811
+    client, *_ = world
+    host["pulls"] = [_open(), _open(14, branch="other/fork", same_repo=False)]
+
+    listed = client.get(f"/v1/repos/{REPO}/pulls", headers=OPERATOR)
+
+    assert listed.status_code == 200, listed.text
+    assert [(p["number"], p["offered"], p["why_not"]) for p in listed.json()["pulls"]] == [
+        (12, True, ""),
+        (14, False, pull_request_goal.FROM_A_FORK),
+    ]

@@ -24,6 +24,8 @@ EVERY_TASK = {
     ("planner/service.py", "issues_view"): "joins each task to the goal's held links itself",
     ("planner/service.py", "goal_spend"): "spend: where the goal's money went",
     ("planner/service.py", "tell_running"): "the goal's lifecycle: its running tasks hear of a change to it",
+    ("planner/sweep.py", "_make_pull_request_task"): "a pull request goal's one task, in any status, is made once",
+    ("planner/sweep.py", "_complete_pull_request_goal"): "a pull request goal is met by its one task, in any status",
     ("planner/sweep.py", "cancel_goal_tasks"): "the goal's lifecycle: a canceled goal's work stops",
     ("planner/sweep.py", "_note_set_aside"): "joins each task to the goal's held links itself (aside.note)",
     ("planner/sweep.py", "_hold_for_people"): "joins each task to the goal's held links itself",

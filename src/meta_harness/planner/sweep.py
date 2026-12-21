@@ -131,6 +131,7 @@ from meta_harness.planner import (
     membership,
     muxxy_devs,
     plan_holds,
+    pull_request_goal,
     repos,
     sizing,
     ready,
@@ -224,6 +225,15 @@ async def sweep_goal(
     # The goal's tracker, for its repos and what it told the tracker (its Jira project): every call below is its.
     tracker = goal_tracker(tracker, goal)
     result = SweepResult(goal["id"])
+    if goal_types.adopts(goal):
+        # A pull request goal holds no issue and takes nothing in by a label: its one task is made from the goal, and
+        # its pull request's end closes or cancels that task, as any task's does.
+        await _make_pull_request_task(goal, tasks, result)
+        await _watch_pull_requests(goal, tasks, events, host or code_hosts.of(), result)
+        if not result.errors:
+            await _complete_pull_request_goal(goal, tasks, events, result, host)
+        await _check_budget(goal, tasks, events, result)
+        return result
     seen: set[str] = set()
     for repo in goal["repos"]:
         try:
@@ -266,11 +276,37 @@ async def sweep_goal(
     # A goal with an issue its plan has not decided on yet is not met: the plan decides on it first.
     if not result.errors and not result.unplanned:
         await _complete_if_met(goal, tracker, tasks, events, result)
+    await _check_budget(goal, tasks, events, result)
+    return result
+
+
+async def _check_budget(goal: dict, tasks: TaskClient, events: Events, result: SweepResult) -> None:
+    """The goal's spend against its budget, at the end of each sweep (budget_api.check)."""
     try:
         await budget_api.check(goal, tasks, events)
     except Exception as err:  # noqa: BLE001 - an unreadable spend is this sweep's error; the next one looks again
         result.errors.append(f"{goal['id']}: could not check the budget: {err}")
-    return result
+
+
+async def _make_pull_request_task(goal: dict, tasks: TaskClient, result: SweepResult) -> None:
+    """Makes a pull request goal's one task, once, while the goal is under way (pull_request_goal.task_fields). A
+    task it already has, in any status, is never made again: a canceled one, whose pull request closed unmerged, is
+    for its owner to retry, and a sweep would only end it canceled again."""
+    if goal.get("status") not in ("active", "budget_exhausted"):
+        return
+    try:
+        found = await asyncio.to_thread(tasks.list, None, goal["id"], None)
+        if pull_request_goal.its_task(goal, found) is not None:
+            return
+        await new_task(
+            tasks,
+            goal,
+            pull_request_goal.task_ref(goal["id"]),
+            kind=kinds.PULL_REQUEST,
+            **pull_request_goal.task_fields(goal),
+        )
+    except (TaskApiError, Unplanned) as err:
+        result.errors.append(f"{goal['id']}: the task for its pull request could not be made: {err}")
 
 
 # What telling a goal's trackers may fail with besides a tracker's refusal, which tracker_progress.write keeps: the Task
@@ -486,6 +522,9 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
     plan names later work is not met either: the result says that work is due (later_work.py)."""
     if watch.watching(goal):
         return
+    if goal_types.adopts(goal):
+        await _complete_pull_request_goal(goal, tasks, events, result)
+        return
     links = await asyncio.to_thread(_links, goal["id"])
     stopped_empty = goal_types.takes_in(goal) and not links
     if goal["status"] != "active" or not (stopped_empty or issues_done(links, goal)):
@@ -525,15 +564,22 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
     if await asyncio.to_thread(later_work.waits, goal):
         result.later_due = True
         return
-    met, changed = await asyncio.to_thread(_complete, goal["id"])
-    if not changed:
-        return
-    goal_moves.record_change(events, met, changed, "planner")
     reason = "every issue it holds is closed and none of its tasks has work left"
     if stopped_empty:
         reason = "it stopped watching its label before any issue came"
     if count := sum(1 for link in links if link.get("set_aside")):
         reason = f"it finished what it could and set {count} issue{'s' if count != 1 else ''} aside"
+    if await _record_met(goal, events, result, reason):
+        await epics.close(goal, goal_tracker(tracker, goal), result.errors)
+
+
+async def _record_met(goal: dict, events: Events, result: SweepResult, reason: str) -> bool:
+    """Moves an active goal to met, records why, and says whether it moved: a sweep that found it moved already
+    changes nothing."""
+    met, changed = await asyncio.to_thread(_complete, goal["id"])
+    if not changed:
+        return False
+    goal_moves.record_change(events, met, changed, "planner")
     events.emit(
         "goal_met",
         {"goal_id": goal["id"], "reason": reason},
@@ -543,7 +589,33 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
     )
     goal["status"] = met["status"]
     result.met = True
-    await epics.close(goal, goal_tracker(tracker, goal), result.errors)
+    return True
+
+
+async def _complete_pull_request_goal(
+    goal: dict, tasks: TaskClient, events: Events, result: SweepResult, host: code_hosts.CodeHost | None = None
+) -> None:
+    """Moves an active pull request goal to met once its pull request merged, by Muxxy or by hand: its task closed
+    (pull_request_goal.met), or its task was canceled when the pull request closed and a person reopened and merged it
+    later, which no watch of a canceled task reads again. One whose pull request is still closed stays for its owner."""
+    if goal["status"] != "active":
+        return
+    try:
+        found = await asyncio.to_thread(tasks.list, None, goal["id"], None)
+    except TaskApiError as err:
+        result.errors.append(f"{goal['id']}: {err}")
+        return
+    merged = pull_request_goal.met(goal, found)
+    task = pull_request_goal.its_task(goal, found)
+    if not merged and task is not None and task.get("status") == "canceled" and goal.get("pull_request"):
+        try:
+            repo, number = code_hosts.pr_number(str(goal["pull_request"]))
+            merged = (await (host or code_hosts.of()).read_pull_request(repo, number)).state == "merged"
+        except CodeHostError as err:
+            result.errors.append(f"{goal['id']}: its pull request could not be read: {err}")
+            return
+    if merged:
+        await _record_met(goal, events, result, "its pull request merged")
 
 
 async def _take_in_added(
@@ -973,6 +1045,15 @@ async def new_task(
             raise Unplanned(f"{ref}: it fixes goal {goal['id']}'s document, which runs only while the goal reviews it")
         raise Unplanned(f"{ref}: goal {goal['id']} is reviewing its document, so no task starts. Plan it first")
     if reviewing:
+        return await asyncio.to_thread(
+            tasks.create, external_ref=ref, goal_id=goal["id"], priority=goal["priority"], kind=kind, **fields
+        )
+    if (kind == kinds.PULL_REQUEST) != goal_types.adopts(goal):
+        raise Unplanned(f"{ref}: only a pull request goal's one task works on a pull request Muxxy did not open")
+    if kind == kinds.PULL_REQUEST:
+        # Its plan is the empty one its creator approved (goals.start_approved): the goal itself says the task.
+        if goal.get("status") not in ("active", "budget_exhausted"):
+            raise Unplanned(f"{ref}: goal {goal['id']} is not under way, so no task starts")
         return await asyncio.to_thread(
             tasks.create, external_ref=ref, goal_id=goal["id"], priority=goal["priority"], kind=kind, **fields
         )

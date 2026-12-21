@@ -298,6 +298,29 @@ class PullRequest:
     merged_by: str = ""
 
 
+@dataclass(frozen=True)
+class OpenPull:
+    """An open pull request, as a person picks one for a pull request goal (open_pull_requests)."""
+
+    number: int
+    url: str
+    title: str
+    # Who opened it, by their login on the code host.
+    author: str
+    # Its head branch, and whether that branch is in the repo itself: one from a fork is not, and Muxxy cannot push to
+    # it.
+    branch: str
+    same_repo: bool
+    draft: bool
+    # Whether it carries Muxxy's label, or is on one of Muxxy's own branches: Muxxy opened it, and that task works on it.
+    muxxys: bool
+    # When it last changed, as the code host's ISO time.
+    updated_at: str = ""
+    # The branch it merges into, and the repo's default branch.
+    base: str = ""
+    default_branch: str = ""
+
+
 # What GitHub says of a pull request's approving reviews (its reviewDecision): APPROVED, REVIEW_REQUIRED (the repo's
 # rules want an approving review it does not have yet), CHANGES_REQUESTED (a reviewer asked for changes), or "" when no
 # rule wants a review.
@@ -530,6 +553,14 @@ class CodeHost(Protocol):
 
     # The pull request as the code host returns it: its state, whether it merged, and its head and base.
     async def pull_request(self, repo: str, number: int) -> dict: ...
+
+    # The repo's open pull requests, the most recently changed first, at most OPEN_PULLS of them: what a person picks a
+    # pull request goal's pull request from. A local repo has none. Read only, with `pull_requests: read`.
+    async def open_pull_requests(self, repo: str) -> list[OpenPull]: ...
+
+    # Whether the branch is protected on the code host, so no push goes to it unreviewed. A local repo's never is. Read
+    # only.
+    async def branch_protected(self, repo: str, branch: str) -> bool: ...
 
     # Whether the pull request still needs an approving review its repo's rules require, and who was asked for one.
     async def review_needed(self, repo: str, number: int) -> ReviewNeed: ...

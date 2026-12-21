@@ -42,7 +42,8 @@ export function TitleField({ goal, readOnly, save }: FieldProps) {
 
 // The step of the Change goal page that holds the description: step 3 for a goal described in words, else step 4.
 export function descriptionStep(goal: Goal): ChangeStep {
-  return valuesOf(goal).source === "describe" ? 3 : 4;
+  const source = valuesOf(goal).source;
+  return source === "describe" || source === "pull_request" ? 3 : 4;
 }
 
 // The description, read-only. Its pencil opens Change goal at the step that holds it, so a new description plans
@@ -51,7 +52,8 @@ export function DescriptionField({ goal, readOnly }: Pick<FieldProps, "goal" | "
   return (
     <Group gap="xs" wrap="nowrap" align="flex-start" justify="space-between">
       <Text size="sm" style={{ whiteSpace: "pre-wrap", minWidth: 0 }}>{goal.statement}</Text>
-      {!readOnly && <ChangePencil goalId={goal.id} step={descriptionStep(goal)} what="description" />}
+      {/* A pull request goal plans nothing, so its words are not changed by planning again. */}
+      {!readOnly && !goal.pull_request && <ChangePencil goalId={goal.id} step={descriptionStep(goal)} what="description" />}
     </Group>
   );
 }
