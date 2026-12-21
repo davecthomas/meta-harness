@@ -834,15 +834,15 @@ class Supervisor:
             if decision.kind in failures.REVIEW_KINDS
             else ("ready_for_merge" if task.get("goal_id") else "ready_no_goal")
         )
-        facts = {**(task.get("reason_facts") or {}), **decision.facts}
+        named = {**(task.get("reason_facts") or {}), **decision.facts}
         try:
             await asyncio.to_thread(
                 self.tasks.set_status,
                 task["id"],
                 "ready",
-                said.kind_text(kind, facts),
+                said.kind_text(kind, named),
                 reason_kind=kind,
-                reason_facts=facts,
+                reason_facts=named,
                 only_from="ready",
             )
         except TaskApiError as err:
