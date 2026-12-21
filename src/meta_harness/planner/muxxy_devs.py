@@ -316,7 +316,7 @@ async def authors(issue: Issue, source: Any | None, found: Devs | None = None) -
 def _tracker_of(ref: str, source: Any | None) -> Any:
     """The tracker that has the issue at REF: source when it is that one, else the connected one. An issue filed in
     Muxxy's own tracker, or since its goal changed trackers, was written from issues in another."""
-    if hasattr(source, "for_ref"):
+    if source is not None and hasattr(source, "for_ref"):
         return source.for_ref(ref)
     if source is not None and getattr(source, "scheme", scheme_of(ref)) == scheme_of(ref):
         return source
