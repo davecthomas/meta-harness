@@ -15,10 +15,13 @@ from meta_harness import problems
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src" / "meta_harness"
 # The calls marked by the error of the family they carry, whatever its kind: the API edge's log of the error it
-# answered with, and the run service's log of an activity that a family error stopped.
+# answered with, the run service's log of an activity that a family error stopped, and the check of a tracker's
+# sign-in, where the tracker's error says whether it refused the sign-in (a setting) or did not answer.
 EXEMPT = {
     "src/meta_harness/errors.py: %s %s answered %s: %s",
     "src/meta_harness/run_service/errors_interceptor.py: Activity %s for %s stopped on try %s, since %s: %s: %s",
+    "src/meta_harness/trackers/accounts.py: Muxxy could not check its %s sign-in: %s",
+    "src/meta_harness/trackers/accounts.py: Muxxy couldn't check its %s sign-in in %s: %s",
 }
 LEVELS = ("warning", "error", "exception", "critical")
 # How much of a message names its call in the list: enough to tell calls apart, short enough to survive edits.

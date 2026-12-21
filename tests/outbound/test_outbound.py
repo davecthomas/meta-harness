@@ -209,9 +209,10 @@ def test_the_posted_name_goes_through_the_rules_and_the_id_stands_in_when_it_can
     link = "([https://muxxy.example.app/tasks/t-2](https://muxxy.example.app/tasks/t-2))"
     console[("task", "t-2")] = f'Rotate the "{GH_TOKEN}" key ' + "now " * 100
     made = _prepare("Done.", provenance=task, **jira)
-    # Redacted as the rest of the text is; its brackets then read as parentheses, as any in a name do.
-    assert GH_TOKEN not in made and "(redacted)" in made, "a name is redacted as the rest of the text is"
-    assert made.startswith("Done.\n\nPosted by Muxxy for task \"Rotate the '(redacted)' key now")
+    # Redacted as the rest of the text is, after its own quotes and brackets are read as written, so it reads
+    # "[redacted]" as the rest of the comment does.
+    assert GH_TOKEN not in made and "'[redacted]'" in made, "a name is redacted as the rest of the text is"
+    assert made.startswith("Done.\n\nPosted by Muxxy for task \"Rotate the '[redacted]' key now")
     name = made.split(' for task "', 1)[1].rsplit('" (', 1)[0]
     assert made.endswith(f'…" {link}') and len(name) <= 250, "a name is cut as a title is"
     console[("task", "t-2")] = ""
@@ -221,6 +222,34 @@ def test_the_posted_name_goes_through_the_rules_and_the_id_stands_in_when_it_can
     monkeypatch.setenv("MH_CONSOLE_ORIGIN", "muxxy.example.app")
     assert _prepare("Done.", provenance=task, **jira) == "Done.\n\nPosted by Muxxy for task t-2"
     assert fallback.DEFAULTED.pop("MH_CONSOLE_ORIGIN")["value"] == "muxxy.example.app"
+
+
+def test_once_jiras_sign_in_is_an_account_made_for_muxxy_its_comments_carry_the_provenance_line(
+    no_pass, console, monkeypatch
+):
+    """The posted line says Muxxy posted a comment only while Jira shows a person as its author. A service account's
+    comments are Muxxy's own, in every service: from the sign-in's email where no check was made, and from what the
+    planner's check found where one was (trackers/accounts.py)."""
+    from meta_harness.trackers import accounts
+
+    task = provenance.Provenance(provenance.COMMENT, task="t-2")
+    line = provenance.line(task)
+    monkeypatch.setenv("MH_JIRA_EMAIL", "muxxy-abc@serviceaccount.atlassian.com")
+    assert _prepare("Done.", destination=outbound.JIRA, provenance=task) == f"Done.\n\n{line}"
+
+    monkeypatch.setenv("MH_JIRA_EMAIL", "dave@example.com")
+    assert provenance.POSTED_BY in _prepare("Done.", destination=outbound.JIRA, provenance=task)
+    monkeypatch.setitem(accounts._found, "jira", {"account": {"id": "svc-1", "name": "Muxxy", "person": False}})
+    assert _prepare("Done.", destination=outbound.JIRA, provenance=task) == f"Done.\n\n{line}"
+    # GitHub and Muxxy's own tracker have no sign-in of Muxxy's own: their comments never say it.
+    assert _prepare("Done.", destination=outbound.GITHUB, provenance=task) == f"Done.\n\n{line}"
+
+
+def test_signing_keeps_a_posted_line_inside_code_and_leaves_no_blank_first_line():
+    task = provenance.Provenance(provenance.COMMENT, task="t-2")
+    code = "Before.\n\n```\nPosted by Muxxy\n```\n\nAfter."
+    assert provenance.sign(code, task).startswith(code), "a posted line inside a code block is the block's text"
+    assert provenance.sign("Posted by Muxxy\n\nHello.", task).startswith("Hello."), "no blank first line"
 
 
 def test_a_name_cannot_make_a_link_code_or_an_early_end_in_jira(no_pass, console):

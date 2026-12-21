@@ -21,9 +21,11 @@ Which repo an issue's work is done in: the one the issue names, by a `Repo: owne
 or a `repo:<name>` label. An issue that names no repo, in a goal with one, is in that repo. An issue that names
 none of the goal's repos is held until it does, in a goal with one repo too.
 
-Calls sign in as one Jira account: MH_JIRA_EMAIL and MH_JIRA_TOKEN, an API token of that account. They use
-REST API version 2, whose descriptions and comments are text (wiki markup), which is what the planner reads an
-issue's `## Acceptance checks`, `Paths:` and `Depends on:` lines from. Muxxy writes Markdown, so every description
+Calls sign in as one Jira account: MH_JIRA_EMAIL and MH_JIRA_TOKEN, an API token of that account. A service
+account's token, an API token with scopes, works only through Atlassian's gateway: a sign-in whose email is a
+service account's, on a site of Atlassian Cloud, goes there, and every other goes to the site, as `JiraTracker._base`
+decides once for each sign-in. So switching to such an account is a change of those two secrets alone. Calls use REST
+API version 2, whose descriptions and comments are text (wiki markup), which is what the planner reads an issue's `## Acceptance checks`, `Paths:` and `Depends on:` lines from. Muxxy writes Markdown, so every description
 and comment it sends goes through `wiki`, and `markdown` reads it back as the same Markdown. A description Muxxy
 wrote in Markdown, before it wrote wiki markup, reads as it always did.
 
@@ -36,13 +38,15 @@ why. A check that cannot reach Jira says nothing and is tried again at the next 
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
 import time
 import weakref
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -52,6 +56,8 @@ from meta_harness import outbound
 from meta_harness import remote
 from meta_harness.issue_text import acceptance_checks, issue_paths
 from meta_harness.trackers.base import (
+    Account,
+    FormerAccount,
     CHOSEN,
     CLOSED_DONE,
     CLOSED_WONT_DO,
@@ -68,6 +74,7 @@ from meta_harness.trackers.base import (
     Issue,
     Listed,
     Listing,
+    Login,
     Marked,
     Pickup,
     Ready,
@@ -76,7 +83,9 @@ from meta_harness.trackers.base import (
     Supported,
     TrackerError,
     TrackerSettingError,
+    Unchecked,
     assignee_setting,
+    cannot,
     check_assignee,
     check_section,
     configured_label,
@@ -124,6 +133,34 @@ USUAL = {
 }
 # Jira's three status categories, which every workflow's statuses belong to, for each status of ours.
 CATEGORY = {TODO: "new", IN_PROGRESS: "indeterminate", IN_REVIEW: "indeterminate", DONE: "done"}
+# The REST API every call uses, after the address the sign-in works at (JiraTracker._call).
+REST = "/rest/api/2"
+# Atlassian's gateway to a site's REST API, at GATEWAY/<the site's cloud id>, which the site names at
+# /_edge/tenant_info. A service account's token, an API token with scopes, works only there (JiraTracker._base).
+GATEWAY = "https://api.atlassian.com/ex/jira"
+CLOUD_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+# The domain of a service account's email: an account Atlassian made for a system, not a person. Only a site of
+# Atlassian Cloud has a gateway; a token for any other host never goes around it to Atlassian.
+SERVICE_ACCOUNTS = "serviceaccount.atlassian.com"
+CLOUD_SITES = ".atlassian.net"
+
+
+def service_account(email: str) -> bool:
+    """Whether an email is a service account's: an account Atlassian made for a system, not a person."""
+    return (email or "").strip().lower().endswith("@" + SERVICE_ACCOUNTS)
+
+
+# Each thing Muxxy does in a Jira project (base.ABILITIES), by the project permission it needs, as Jira's
+# /mypermissions names them. A pull request's and a branch's links are remote issue links.
+PERMISSIONS = {
+    "read": "BROWSE_PROJECTS",
+    "create": "CREATE_ISSUES",
+    "edit": "EDIT_ISSUES",
+    "comment": "ADD_COMMENTS",
+    "move": "TRANSITION_ISSUES",
+    "assign": "ASSIGN_ISSUES",
+    "link": "LINK_ISSUES",
+}
 
 
 # The issue type of an epic in a Jira project that names no other (its `epic_type` in the trackers configuration).
@@ -166,6 +203,31 @@ class Site:
         """The status an issue of the project moves to when it closes without its work done: empty when the
         project names none, and the workflow's usual name for one is looked for (WONT_DO)."""
         return str((self.projects.get(project) or {}).get(UNPLANNED) or "").strip()
+
+
+class SignIns:
+    """What Muxxy worked out about each Jira sign-in, by site, account and a digest of its token, for every adapter
+    in this process: an adapter is built anew wherever one is needed, and each sign-in is asked about once.
+
+    former gives every account Muxxy has signed in to Jira with (trackers/accounts.py keeps them), so a change Muxxy
+    made under an earlier sign-in stays its own (JiraTracker.editors)."""
+
+    def __init__(self, former: Callable[[], Iterable[FormerAccount]] | None = None) -> None:
+        # Where the REST API is for a service account's sign-in: Atlassian's gateway for its site (JiraTracker._base).
+        self.routes: dict[tuple[str, str, str], str] = {}
+        # Who each sign-in is, as Jira named it (JiraTracker.account).
+        self.accounts: dict[tuple[str, str, str], Account] = {}
+        self.former = former or _former
+
+
+def _former() -> list[FormerAccount]:
+    """Every account Muxxy has signed in to Jira with, as the planner keeps them."""
+    from meta_harness.trackers import accounts
+
+    return accounts.former(SCHEME)
+
+
+SIGN_INS = SignIns()
 
 
 class Connections:
@@ -568,9 +630,11 @@ class JiraTracker:
         label: Callable[[], str] = configured_label,
         marked: Marked | None = None,
         connections: Connections | None = None,
+        sign_ins: SignIns | None = None,
     ) -> None:
         self.email = email if email is not None else environment.MH_JIRA_EMAIL()
         self.token = token if token is not None else environment.MH_JIRA_TOKEN()
+        self.sign_ins = sign_ins or SIGN_INS
         self.site = site
         self.transport = transport
         # The goal this adapter reads for: its project and repos. None: no goal, so only calls that name an
@@ -585,7 +649,15 @@ class JiraTracker:
 
     def bound(self, source: Source) -> "JiraTracker":
         return JiraTracker(
-            self.email, self.token, self.site, self.transport, source, self.label, self.marked, self.connections
+            self.email,
+            self.token,
+            self.site,
+            self.transport,
+            source,
+            self.label,
+            self.marked,
+            self.connections,
+            self.sign_ins,
         )
 
     async def mark(self, ref: str) -> None:
@@ -680,24 +752,105 @@ class JiraTracker:
             raise ValueError(f"{key} is not in {project}, the goal's Jira project")
         return goal_repos.item_repo(self.source.repos)
 
+    def _signed(self, site: str) -> tuple[str, str, str]:
+        """This sign-in, by site, account and a digest of its token: what is worked out about it is kept by this."""
+        digest = hashlib.sha256((self.token or "").encode()).hexdigest()[:16]
+        return site, (self.email or "").lower(), digest
+
     async def _call(self, method: str, path: str, **kwargs: Any) -> Any:
-        site = self._site()
+        """One call to Jira's REST API, at the address this sign-in works at (`_base`). Every call to Jira goes
+        through here."""
+        site = self._signed_in()
+        return await self._send(method, f"{await self._base(site)}{REST}{path}", **kwargs)
+
+    def _signed_in(self) -> str:
+        """The site, once the sign-in is set.
+
+        Raises:
+            TrackerSettingError: The site, MH_JIRA_EMAIL or MH_JIRA_TOKEN is not set.
+        """
+        site = self._site().site
         if not self.email or not self.token:
             raise TrackerSettingError(
                 "Jira is not signed in: add the secrets MH_JIRA_EMAIL (the Jira account) and MH_JIRA_TOKEN (an "
                 "API token of that account) to the deployment, then deploy",
                 fix_at="environment:MH_JIRA_TOKEN",
             )
-        try:
-            data = await self.connections.client(self.transport).call(
-                method, f"{site.site}/rest/api/2{path}", auth=(self.email, self.token), **kwargs
+        return site
+
+    async def _base(self, site: str) -> str:
+        """Where this sign-in's REST API is, decided here alone: Atlassian's gateway for a service account's token
+        on a site of Atlassian Cloud, else the site itself. The gateway's address is kept for the sign-in once its
+        /myself names the account, and no refused call changes it. So a deployment moves to a service account by
+        changing MH_JIRA_EMAIL and MH_JIRA_TOKEN alone.
+
+        Raises:
+            TrackerSettingError: The gateway refused the sign-in.
+            TrackerError: The site did not name its cloud id, or the gateway could not be asked.
+        """
+        host = httpx.URL(site).host or ""
+        if not service_account(self.email or "") or not host.endswith(CLOUD_SITES):
+            return site
+        signed = self._signed(site)
+        if found := self.sign_ins.routes.get(signed):
+            return found
+        # The site names its cloud id to anyone: no sign-in goes with the question.
+        tenant = await self._send("GET", f"{site}/_edge/tenant_info", signed=False)
+        cloud = str(tenant.get("cloudId") or "") if isinstance(tenant, dict) else ""
+        if not CLOUD_ID.match(cloud):
+            raise TrackerError(
+                f"{site} did not name its cloud id at /_edge/tenant_info, so Muxxy can't reach it through Atlassian's "
+                "gateway, where a service account's token works. Muxxy asks again on the next call"
             )
+        gateway = f"{GATEWAY}/{cloud}"
+        self.sign_ins.accounts[signed] = self._account(await self._myself(gateway))
+        self.sign_ins.routes[signed] = gateway
+        log.info("Jira: Muxxy's service account signs in to %s through Atlassian's gateway, %s", site, gateway)
+        return gateway
+
+    async def _myself(self, base: str) -> dict[str, Any]:
+        """Who Jira says the sign-in is, at the REST API at base.
+
+        Raises:
+            TrackerSettingError: Jira refused the sign-in (401): the email or the token is wrong.
+            TrackerError: Jira could not be asked, or did not name the account.
+        """
+        try:
+            me = await self._send("GET", f"{base}{REST}/myself")
+        except TrackerError as err:
+            if err.status != 401:
+                raise
+            raise TrackerSettingError(
+                "Jira refused Muxxy's sign-in. Check MH_JIRA_EMAIL and MH_JIRA_TOKEN: the token may have expired, or "
+                "lack the scope read:jira-user",
+                fix_at="environment:MH_JIRA_TOKEN",
+                status=401,
+            ) from err
+        if not isinstance(me, dict) or not me.get("accountId"):
+            raise TrackerError("Jira did not say which account Muxxy signs in with. Muxxy asks again on the next call")
+        return me
+
+    def _account(self, me: dict[str, Any]) -> Account:
+        """The account /myself names. person: False for a service account, by its email or MH_JIRA_EMAIL (Jira hides
+        some accounts' emails), or an app's account."""
+        mine = str(me["accountId"])
+        emails = (str(me.get("emailAddress") or ""), self.email or "")
+        made_for_a_system = any(service_account(e) for e in emails) or me.get("accountType") == "app"
+        return Account(mine, str(me.get("displayName") or mine), person=not made_for_a_system)
+
+    async def _send(self, method: str, url: str, signed: bool = True, **kwargs: Any) -> Any:
+        """One request to Jira, with this sign-in unless not signed, its failure as a TrackerError that says what to
+        check."""
+        if signed:
+            kwargs["auth"] = (self.email, self.token)
+        try:
+            data = await self.connections.client(self.transport).call(method, url, **kwargs)
         except remote.Unreachable as err:
             cause = err.__cause__
             log.warning(
                 "Jira did not answer %s %s (%s: %s)",
                 method,
-                path,
+                httpx.URL(url).path,
                 type(cause).__name__,
                 cause or "no reply",
                 extra={"problem": "outside"},
@@ -708,7 +861,8 @@ class JiraTracker:
             ) from err
         except remote.Refused as err:
             hint = {
-                401: " Check MH_JIRA_EMAIL and MH_JIRA_TOKEN: the token may have expired or been revoked.",
+                401: " Check MH_JIRA_EMAIL and MH_JIRA_TOKEN: the token may have expired or been revoked, or may lack "
+                "a scope this call needs.",
                 403: " The Jira account needs that permission in the project.",
                 404: " The issue or project may not exist, or the Jira account may not see it.",
             }.get(err.status, "")
@@ -896,19 +1050,25 @@ class JiraTracker:
 
     async def editors(self, ref: str) -> list[str]:
         """The email of each person who changed the issue's title, description or reporter, oldest first, as its
-        history names them: "" for one whose profile hides it. Muxxy's own changes, made with this adapter's
-        account, are left out. Who may steer Muxxy's own code reads it (planner/muxxy_devs.py): an issue a Muxxy
-        dev wrote is no longer only theirs once someone else changed its words."""
+        history names them: "" for one whose profile hides it. Muxxy's own changes are left out, by the account's id:
+        every change made with the account it signs in with now (`account`), and a change made with one it signed in
+        with before (`SignIns.former`) while Muxxy still signed in with it (`FormerAccount.made`). Who may steer
+        Muxxy's own code reads it (planner/muxxy_devs.py): an issue a Muxxy dev wrote is no longer only theirs once
+        someone else changed its words."""
         key, start, found = parse_ref(ref), 0, []
+        mine = (await self.account()).id
+        before = {a.id: a for a in await asyncio.to_thread(lambda: list(self.sign_ins.former())) if a.id != mine}
         for _ in range(EDITOR_PAGES_MOST):
             page = await self._call("GET", f"/issue/{key}/changelog", params={"startAt": start, "maxResults": 100})
             values = (page or {}).get("values") or []
             for history in values:
                 fields = {str(item.get("field") or "").lower() for item in history.get("items") or []}
                 if fields & WORDS_FIELDS:
-                    email = str((history.get("author") or {}).get("emailAddress") or "")
-                    if email.lower() != (self.email or "").lower():
-                        found.append(email)
+                    author = history.get("author") or {}
+                    by = str(author.get("accountId") or "")
+                    if by == mine or (by in before and before[by].made(_moment(history.get("created")))):
+                        continue
+                    found.append(str(author.get("emailAddress") or ""))
             start += len(values)
             if not values or (page or {}).get("isLast", True):
                 break
@@ -1388,6 +1548,55 @@ class JiraTracker:
                 found = [choice for choice in found if not listed or choice["value"] in listed]
                 return sorted(found, key=lambda choice: choice["label"].lower())
 
+    async def account(self) -> Account:
+        """The account Muxxy signs in with, as Jira names it (/myself), kept for the sign-in: `login` reads it afresh.
+
+        Raises:
+            TrackerSettingError: The sign-in is not set, or Jira refused it.
+            TrackerError: Jira could not be asked, or did not say who the account is.
+        """
+        site = self._signed_in()
+        found = self.sign_ins.accounts.get(self._signed(site))
+        return found if found is not None else await self._read_account(site)
+
+    async def _read_account(self, site: str) -> Account:
+        """The account as Jira names it now, kept for the sign-in."""
+        found = self._account(await self._myself(await self._base(site)))
+        self.sign_ins.accounts[self._signed(site)] = found
+        return found
+
+    async def login(self) -> Login:
+        """Who Muxxy signs in as, read afresh, and what Muxxy needs to do in each listed project that the account
+        can't, by the project permissions Jira gives it (/mypermissions). Writes nothing. A project whose permissions
+        could not be read is unchecked, with Jira's error, and never counted as missing.
+
+        Raises:
+            TrackerSettingError: The sign-in is not set, Jira refused it, or the token lacks the scope for permissions.
+            TrackerError: Jira could not be asked who the account is.
+        """
+        mine = await self._read_account(self._signed_in())
+        missing: list[str] = []
+        unchecked: list[Unchecked] = []
+        for project in sorted(self.site().projects):
+            asked = {"projectKey": project, "permissions": ",".join(PERMISSIONS.values())}
+            try:
+                found = (await self._call("GET", "/mypermissions", params=asked)).get("permissions") or {}
+            except TrackerError as err:
+                if err.status == 401:
+                    # The sign-in works, so the token lacks the scope this question needs: the same in every project.
+                    raise TrackerSettingError(
+                        "Jira refused to say what Muxxy's account may do (401). Check MH_JIRA_TOKEN: a token with "
+                        "scopes needs read:jira-work",
+                        fix_at="environment:MH_JIRA_TOKEN",
+                        status=401,
+                    ) from err
+                unchecked.append(Unchecked(f"the project {project}", err))
+                continue
+            lacking = [name for name, key in PERMISSIONS.items() if not (found.get(key) or {}).get("havePermission")]
+            if lacking:
+                missing.append(cannot("Jira", f"the project {project}", lacking))
+        return Login(mine, tuple(missing), tuple(unchecked))
+
     def issue_url_prefix(self) -> str | None:
         """The start of every issue's address, which its key follows; None until the site is set."""
         site = self.site().site
@@ -1397,6 +1606,14 @@ class JiraTracker:
         match = REF.match(ref)
         prefix = self.issue_url_prefix()
         return f"{prefix}{match['key']}" if match and prefix else None
+
+
+def _moment(text: Any) -> datetime | None:
+    """A time as Jira writes one, such as 2026-12-20T23:37:00.000-0500; None for one that can't be read."""
+    try:
+        return datetime.fromisoformat(str(text)) if text else None
+    except ValueError:
+        return None
 
 
 def _awaits(wanted: str, status: str) -> str:
@@ -1585,6 +1802,7 @@ SPEC = Supported(
         ),
     ],
     credentials=["MH_JIRA_EMAIL", "MH_JIRA_TOKEN"],
+    made_for_muxxy=lambda: service_account(environment.MH_JIRA_EMAIL()),
     check=check_settings,
     build=JiraTracker,
     writes_progress=True,

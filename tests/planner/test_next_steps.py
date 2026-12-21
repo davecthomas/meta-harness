@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db, prompts
-from meta_harness.planner import narratives, next_steps, planning
+from meta_harness.planner import narratives, next_steps, planning, store
 
 from .test_narratives import counted, set_status
 from .test_planner import OPERATOR, REPO, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
@@ -318,7 +318,7 @@ def test_a_follow_on_goal_names_the_goal_it_continues_and_its_planning_reads_tha
     assert made.status_code == 200 or made.status_code == 201, made.text
     new = made.json()
     shown = client.get(f"/v1/goals/{new['id']}/next-steps?write=false", headers=OPERATOR).json()
-    assert shown["continues"] == {"id": goal["id"], "title": goal["title"] or goal["statement"][:80]}
+    assert shown["continues"] == {"id": goal["id"], "title": store.goal_title(goal["title"], goal["statement"])}
     ask = next(t for t in tasks.tasks.values() if t.get("goal_id") == new["id"])["description"]
     assert "follows on from an earlier goal" in ask
     assert "https://github.com/o/r/pull/7" in ask and "pull/8" not in ask

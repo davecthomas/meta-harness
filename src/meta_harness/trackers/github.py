@@ -28,6 +28,7 @@ from meta_harness.trackers.base import (
     NO_STATUS,
     TODO,
     Issue,
+    Login,
     Marked,
     Pickup,
     Ready,
@@ -480,6 +481,16 @@ class GitHubTracker:
                 logins = {person["value"].lower() for person in found}
                 common = [person for person in common if person["value"].lower() in logins]
         return common or []
+
+    async def account(self) -> None:
+        """None: Muxxy has no GitHub sign-in of its own for issues. It reads and writes them with each goal's own
+        access, its operator's or the GitHub App's (acting.github), which a goal's repos are checked against when it
+        names them (planner/reach.py)."""
+        return None
+
+    async def login(self) -> Login:
+        """Nothing to check: no sign-in of Muxxy's own (`account`)."""
+        return Login()
 
     def bound(self, source: Source) -> "GitHubTracker":
         """A repo's issues are the repo's own: a goal's repos are all GitHub needs, and each call names one."""

@@ -5,13 +5,18 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness.planner import sweep
+from datetime import timedelta
+
+from meta_harness import db, passes
+from meta_harness.planner import service, sweep
 from meta_harness.planner.service import create_app
 from meta_harness.run_service import provenance
 from meta_harness import code_hosts
 from meta_harness.trackers import Issue, TrackerError, Trackers
 from meta_harness.trackers import jira as jira_tracker
+from meta_harness.trackers import accounts as tracker_accounts
 from meta_harness.trackers import registry as tracker_registry
+from meta_harness.trackers.base import Account
 
 from .test_planner import OPERATOR, Events, FakeTasks, FakeTracker, _no_title, migrated, registry, spied  # noqa: F401
 
@@ -298,6 +303,8 @@ def test_the_trackers_are_listed_as_their_adapters_describe_them_and_issue_lists
     assert [s["name"] for s in by["jira"]["settings"]] == ["site", "projects", "default_project"]
     assert by["jira"]["configured"] and not by["jira"]["signed_in"]
     assert by["jira"]["missing_credentials"] == ["MH_JIRA_TOKEN"] and by["jira"]["writes_progress"]
+    # Who it signs in as comes from the planner's check of each sign-in, which a planner with no sweeps never makes.
+    assert by["jira"]["login"] is None
 
     label = f"mh:{uuid.uuid4().hex[:8]}"
     jira.add_key("VL-77", [label])
@@ -678,3 +685,54 @@ def test_the_trackers_list_the_project_keys_of_a_jira_tracker(world):
     by = {t["scheme"]: t for t in client.get("/v1/trackers", headers=OPERATOR).json()["trackers"]}
     assert by["jira"]["project_keys"] == ["OPS", "VL"]
     assert by["github"]["project_keys"] == [] and by["mh"]["project_keys"] == []
+
+
+def test_the_trackers_list_serves_what_the_last_check_of_each_sign_in_found(world, monkeypatch):
+    client, *_ = world
+    kept = {
+        "account": {"id": "acc-1", "name": "Dave Thomas", "person": True},
+        "missing": ["In the project VL, Muxxy's Jira account can't comment on issues."],
+        "unchecked": [],
+        "failed": "",
+        "every_seconds": tracker_accounts.CHECK_SECONDS,
+    }
+    monkeypatch.setattr(tracker_accounts, "_found", {"jira": kept})
+
+    by = {t["scheme"]: t for t in client.get("/v1/trackers", headers=OPERATOR).json()["trackers"]}
+    assert by["jira"]["login"] == kept
+    assert by["github"]["login"] is None
+
+
+def test_the_planner_starts_the_sign_in_check_and_a_save_of_the_trackers_asks_for_one(monkeypatch):
+    started = []
+    monkeypatch.setattr(
+        passes, "every", lambda name, seconds, turn, everywhere=False: started.append((name, seconds, everywhere))
+    )
+    app = create_app(
+        Events(), Trackers([FakeGitHub(), FakeJira()]), FakeTasks(), operator_keys={"op-key": "dave@example.com"},
+        service_keys={}, sweep_seconds=1, titler=_no_title,
+    )  # fmt: skip
+    with TestClient(app):
+        pass
+    # In each copy, since it only reads, and its configuration page shows what this copy found.
+    assert ("tracker sign-in check", tracker_accounts.TICK_SECONDS, True) in started
+
+    monkeypatch.setattr(tracker_accounts, "_asked", [False])
+    service._config_saved("trackers", {})
+    assert tracker_accounts._asked == [True]
+
+
+def test_every_account_muxxy_signed_in_with_is_kept_for_its_tracker_with_up_to_when_its_changes_are_muxxys(migrated):  # noqa: F811
+    scheme = f"t{uuid.uuid4().hex[:6]}"
+    tracker_accounts.record(scheme, Account("acc-1", "Dave Thomas"))
+    tracker_accounts.record(scheme, Account("svc-1", "Muxxy", person=False))
+    tracker_accounts.record(scheme, Account("acc-1", "Dave T."))
+    kept = {account.id: account for account in tracker_accounts.former(scheme)}
+    assert set(kept) == {"acc-1", "svc-1"} and tracker_accounts.former(f"{scheme}-other") == []
+    # A person's account is Muxxy's up to one check's interval after it was last found; one made for Muxxy, always.
+    with db.session(autocommit=True) as conn:
+        seen = conn.execute(
+            "SELECT last_seen_at FROM planner.tracker_account WHERE tracker = %s AND account_id = 'acc-1'", (scheme,)
+        ).fetchone()[0]
+    assert kept["acc-1"].until == seen + timedelta(seconds=tracker_accounts.CHECK_SECONDS)
+    assert kept["svc-1"].until is None

@@ -1358,6 +1358,23 @@ REGISTRY: list[EventType] = [
     # A user set or removed their own sign-in to a tracker. The token itself is never in an event
     EventType("user_tracker_set", 1, _object({"tracker": {"type": "string"}}, ["tracker"])),
     EventType("user_tracker_removed", 1, _object({"tracker": {"type": "string"}}, ["tracker"])),
+    # What the planner's check of Muxxy's sign-in to a tracker found, when it differs from the check before
+    # (trackers/accounts.py): who it signs in as, each thing the account can't do, each place not checked, and why a
+    # check could not be made.
+    EventType(
+        "tracker_login_checked",
+        1,
+        _object(
+            {
+                "tracker": {"type": "string"},
+                "account": {"type": ["object", "null"]},
+                "missing": {"type": "array", "items": {"type": "string"}},
+                "unchecked": {"type": "array", "items": {"type": "string"}},
+                "failed": {"type": "string"},
+            },
+            ["tracker"],
+        ),
+    ),
     # An admin changed the email domains a user may be invited from
     EventType(
         "invite_domains_changed",
@@ -2431,6 +2448,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "user_role_changed": ("users",),
     "user_settings_changed": ("account", "needs"),
     "user_tracker_removed": ("account",),
+    # The Issue trackers configuration shows what the check found (GET /v1/trackers, `login`).
+    "tracker_login_checked": ("config",),
     "user_tracker_set": ("account",),
     "workflow_change_approved": ("task", "needs"),
     "workflow_change_held": ("task", "needs"),

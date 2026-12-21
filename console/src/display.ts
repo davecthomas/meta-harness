@@ -341,6 +341,11 @@ export function durationWords(ms: number): string {
   return small ? `${first} ${counted(small, UNITS[unit - 1])}` : first;
 }
 
+// How often something comes round, in words, for a sentence: "every hour", "every 15 minutes", "every 2 hours".
+export function everyWords(ms: number): string {
+  return `every ${durationWords(ms).replace(/^1 (\w+)$/, "$1")}`;
+}
+
 // How long one call took, which can be milliseconds: "<1 s" under a second, else as `duration` writes it.
 export function callDuration(ms: number): string {
   return ms < 1000 ? `<${number(1)} s` : duration(ms);
