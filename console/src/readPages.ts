@@ -19,7 +19,7 @@ export function useReadPages<T>(described: (offset: number, limit: number) => Re
   const total = page?.total ?? null;
   const done = total !== null && (items.length >= total || rows >= most);
   const sentinel = useRef<HTMLDivElement | null>(null);
-  const ready = now.data !== null;
+  const ready = now.data !== null && !now.refreshing;
   useEffect(() => {
     const node = sentinel.current;
     if (!node || !ready || done) return;

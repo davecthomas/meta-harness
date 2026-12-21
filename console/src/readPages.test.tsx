@@ -34,3 +34,32 @@ test("a new filter keeps the last rows until its read answers", async () => {
   await waitFor(() => expect(screen.getByText("new row")).toBeTruthy());
   expect(screen.queryByText("old row")).toBeNull();
 });
+
+test("a longer read in flight does not ask for more pages", async () => {
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const limits: number[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    const limit = Number(new URL(url, "http://x").searchParams.get("limit"));
+    limits.push(limit);
+    if (limit > 10) await held;
+    const items = Array.from({ length: limit }, (_, i) => `row ${i}`);
+    return new Response(JSON.stringify({ items, total: 500 }), { status: 200, headers: { "Content-Type": "application/json" } });
+  });
+  class Watcher {
+    constructor(private cb: (entries: { isIntersecting: boolean }[]) => void) {}
+    observe(): void { this.cb([{ isIntersecting: true }]); }
+    disconnect(): void {}
+  }
+  vi.stubGlobal("IntersectionObserver", Watcher);
+  function Scroller() {
+    const { items, sentinel } = useReadPages<string>(described("a"), 10, "a", 1000);
+    return <div><ul>{items.map((i) => <li key={i}>{i}</li>)}</ul><div ref={sentinel} /></div>;
+  }
+  render(<Scroller />);
+  await waitFor(() => expect(limits).toContain(20));
+  await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+  expect(Math.max(...limits)).toBe(20);
+  release();
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+});
