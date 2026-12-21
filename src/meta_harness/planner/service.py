@@ -116,10 +116,12 @@ from meta_harness.planner import (
     base_fix,
     check_limits,
     follow_ups,
+    former_devs,
     budget_api,
     github_api,
     health_api,
     cancel_issues,
+    cancel_tasks_api,
     cost_facts,
     drafting,
     epics,
@@ -1274,6 +1276,8 @@ def create_app(
                 extra={"problem": "setup", "fix_at": "config:system_health"},
             )
             lines, suggestions = health_rules.Lines(), True
+        # What the App lacks on Muxxy's own repo is logged before a Muxxy dev's task meets it.
+        health_checks.own_repo(muxxy_devs.own_repo(), app_grants())
         health_store.sweep(
             events,
             lambda problem: actions.waits_out(problem, systems),
@@ -1475,6 +1479,8 @@ def create_app(
                 return
             started.append(passes.every("sweep", interval, sweep_turn))
             started.append(passes.once("titling of goals", title_untitled()))
+            # What a former Muxxy dev left on Muxxy's own repo, should the press that took the role away not end it all.
+            started.append(passes.every(former_devs.NAME, former_devs.EVERY_SECONDS, app.state.end_former_devs))
             # Always started: its pace is read before each wait, and at 0 a turn looks at no goal (label_watch.pace).
             started.append(
                 passes.every("label watch", label_watch.pace, lambda: label_watch.turn(app.state.label_watch))
@@ -1607,6 +1613,14 @@ def create_app(
     app.state.reviews_turn = reviews_turn
     # Holds a goal for work that changes it, one at a time (goal_lock).
     app.state.goal_lock = goal_lock
+    # Ends what former Muxxy devs left on Muxxy's own repo, for the pass, the press that takes the role away and tests.
+    app.state.end_former_devs = lambda who="planner": former_devs.turn(tasks, events, goal_lock, who)
+
+    def role_ended(email: str, who: str) -> None:
+        """A sysadmin set the person back to user, or ended their account: what they left on Muxxy's own repo ends."""
+        log.info("%s holds no role on Muxxy's own repo now: their work there ends", email)
+        passes.once(former_devs.NAME, app.state.end_former_devs(who))
+
     app.state.supervisor = supervisor
     app.state.title_untitled = title_untitled
 
@@ -2999,7 +3013,7 @@ def create_app(
                 stages.standing(goal, of_goal),
                 stages.stopped(goal),
                 goal.get("sysadmin_stop_reason"),
-                owners.access_of(goal) == access_levels.CHANGE,
+                owners.access_of(goal) == access_levels.CHANGE and muxxy_devs.may_work(goal),
             )
 
     # For each goal no sweep covers: when its issues' states were last read from the tracker, and whether
@@ -3937,8 +3951,9 @@ def create_app(
             ) from err
 
     spec_draft.register(app, operator, spec_issue, spec_drafter)
-    users.register(app, operator, events)
+    users.register(app, operator, events, role_ended)
     trust_api.register(app, operator, events, tracker)
+    cancel_tasks_api.register(app, operator, events, tasks, goal_lock)
     notices.register(app, operator)
     invite_email.register(app, operator, events)
     public_pages.register(app, operator, events)

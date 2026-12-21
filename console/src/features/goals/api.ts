@@ -817,6 +817,10 @@ export const goalsApi = {
   // the owner's pause does.
   stopGoal: (id: string, reason: string) =>
     send<unknown>(`/v1/goals/${id}/stop`, { method: "POST", body: JSON.stringify({ reason }) }, { changes: [{ kinds: ["goal", "task", "plan", "needs"], goal: id }] }),
+  // A sysadmin's cancel of every task of another person's goal on Muxxy's own repo, for the reason they write
+  // (planner/cancel_tasks_api.py): the goal stops as at stopGoal.
+  cancelGoalTasks: (id: string, reason: string) =>
+    send<unknown>(`/v1/goals/${id}/cancel-tasks`, { method: "POST", body: JSON.stringify({ reason }) }, { changes: [{ kinds: ["goal", "task", "plan", "needs"], goal: id }] }),
   // A goal that stopped after a stage goes on to the later stop its owner picked (planner/goal_types.py later_stops):
   // Improve, Plan, or Plan and build, which is the stop after build.
   nextStage: (id: string, stop: Stage) =>

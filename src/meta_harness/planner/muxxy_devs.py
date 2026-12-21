@@ -471,6 +471,17 @@ def may_hold(conn: Any, owner: str, repos: Iterable[str]) -> bool:
     return not on_muxxy(repos) or owners.is_system(owner) or users.is_muxxy_dev(conn, owner)
 
 
+def may_work(goal: dict[str, Any]) -> bool:
+    """Whether the goal may work now: its owner may hold its repos (may_hold). Reads the database for a goal on Muxxy's
+    own repo alone."""
+    from meta_harness import owners
+
+    if not works_on_muxxy(goal):
+        return True
+    with db.session(autocommit=True) as conn:
+        return may_hold(conn, owners.owner_of(goal), goal["repos"])
+
+
 def why_not_together(repos: Iterable[str]) -> str:
     """Why a goal may not work in all of these repos: Muxxy's own is among them with another. What to do comes with
     it. "" when it may. A goal has one GitHub access for all its repos (acting.of), and on Muxxy's own that is not

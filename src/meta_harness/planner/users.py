@@ -19,6 +19,7 @@ The role column keeps admin and user, which every check of an admin reads, and a
 the role the console shows and sets is one of the three (ROLES).
 """
 
+import asyncio
 import logging
 import re
 from typing import Any, Callable, Literal
@@ -303,9 +304,13 @@ def signed_in(conn: psycopg.Connection, email: str, first_name: str | None = Non
     return {"email": row["email"], "first_name": row["first_name"], "invited_at": row["invited_at"]}
 
 
-def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
+def register(
+    app: FastAPI, operator: Callable[..., str], events: Any, role_ended: Callable[[str, str], None] = lambda *_: None
+) -> None:
     """Adds the users routes. Only a sysadmin reaches them (access_levels.USERS), and invite domains, which every
-    user reads (access_levels.INVITES). The seed and the sign-in report are the edge's own calls, with its key."""
+    user reads (access_levels.INVITES). The seed and the sign-in report are the edge's own calls, with its key.
+    role_ended: starts what ends when a person becomes a user, or no user at all, by their email and the sysadmin who
+    did it (former_devs.py). It is called on the service's event loop."""
 
     def refused(err: Exception) -> errors.MuxxyError:
         if isinstance(err, NotFound):
@@ -369,25 +374,38 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
         return {"email": email.lower()}
 
     @app.patch("/v1/admin/users/{email}")
-    def change_role(email: str, body: RoleIn, who: str = Depends(operator)) -> dict:
-        added = []
-        try:
-            with app.state.pool.connection() as conn, conn.transaction():
-                user, before = set_role(conn, email, body.role)
-                if before == "muxxy_dev" and user["role"] == "user":
-                    # One added back starts as new. One made an admin needs no trust record.
-                    added = trust.start_over(conn, user["email"], who, "Their role changed to user")
-        except (UserError, NotFound) as err:
-            raise refused(err) from err
-        trust.forget()
-        trust.tell(events, added)
-        if before != user["role"]:
-            changed = {"email": user["email"], "from": before, "to": user["role"]}
-            events.emit("user_role_changed", changed, actor=who)
+    async def change_role(email: str, body: RoleIn, who: str = Depends(operator)) -> dict:
+        def change() -> tuple[dict, bool]:
+            added = []
+            try:
+                with app.state.pool.connection() as conn, conn.transaction():
+                    user, before = set_role(conn, email, body.role)
+                    # They hold no role on Muxxy's own repo from here on. One made a sysadmin still does.
+                    ended = user["role"] == "user" and before != "user"
+                    if ended:
+                        # One added back starts as New, whatever they held between.
+                        added = trust.start_over(conn, user["email"], who, "Their role changed to user")
+            except (UserError, NotFound) as err:
+                raise refused(err) from err
+            trust.forget()
+            trust.tell(events, added)
+            if before != user["role"]:
+                changed = {"email": user["email"], "from": before, "to": user["role"]}
+                events.emit("user_role_changed", changed, actor=who)
+            return user, ended
+
+        user, ended = await asyncio.to_thread(change)
+        if ended:
+            role_ended(user["email"], who)
         return user
 
     @app.delete("/v1/admin/users/{email}")
-    def deprovision_user(email: str, who: str = Depends(operator)) -> dict:
+    async def deprovision_user(email: str, who: str = Depends(operator)) -> dict:
+        user = await asyncio.to_thread(end_account, email, who)
+        role_ended(user["email"], who)
+        return user
+
+    def end_account(email: str, who: str) -> dict:
         try:
             with app.state.pool.connection() as conn, conn.transaction():
                 user = deprovision(conn, email)

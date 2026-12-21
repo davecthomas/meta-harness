@@ -103,6 +103,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from collections.abc import Callable
 from typing import Any
 
 from meta_harness import acting, db, errors, goal_repos, outbound, outside, remote
@@ -415,12 +416,19 @@ GOAL_CANCELED_REASON = board.GOAL_CANCELED_REASON
 ENDED_WITH_PULL_REQUEST = ["canceled", "failed"]
 
 
-async def cancel_goal_tasks(goal: dict, tasks: TaskClient, who: str) -> dict[str, list[str]]:
+async def cancel_goal_tasks(
+    goal: dict,
+    tasks: TaskClient,
+    who: str,
+    reason: str = GOAL_CANCELED_REASON,
+    fates: Callable[[dict], str | None] = goal_moves.on_cancel,
+) -> dict[str, list[str]]:
     """End a canceled goal's work by the rule its cancel dialog counts (goal_moves.on_cancel): cancel each task
     that has not started, and ask each running one to stop, as a task cancel does, whether it has a pull request
     or not. A task that holds a pull request and does not run is left as it is: the pull request stays open on
     the code host. Returns the task ids by what was done: canceled, stopping, left (a pull request open), and
-    errors for those the task service refused."""
+    errors for those the task service refused. reason: why each task says it ended. fates: another rule for what
+    happens to each, such as a sysadmin's cancel of the goal's tasks (goal_moves.on_stop)."""
     done: dict[str, list[str]] = {"canceled": [], "stopping": [], "left": [], "errors": []}
     try:
         # Read whatever their status, and picked from after: a task that changed status between two pages of
@@ -430,7 +438,7 @@ async def cancel_goal_tasks(goal: dict, tasks: TaskClient, who: str) -> dict[str
         done["errors"].append(f"{goal['id']}: {err}")
         return done
     for task in every:
-        fate = goal_moves.on_cancel(task)
+        fate = fates(task)
         if fate is None:
             continue
         if fate == "left":
@@ -440,7 +448,7 @@ async def cancel_goal_tasks(goal: dict, tasks: TaskClient, who: str) -> dict[str
             done["stopping"].append(task["id"])
             continue
         try:
-            ended = await asyncio.to_thread(tasks.cancel, task["id"], GOAL_CANCELED_REASON, who)
+            ended = await asyncio.to_thread(tasks.cancel, task["id"], reason, who)
         except TaskApiError as err:
             done["errors"].append(f"{task['id']}: {err}")
             continue

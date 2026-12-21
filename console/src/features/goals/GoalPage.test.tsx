@@ -1272,6 +1272,30 @@ test("a goal served with Stop draws only Stop, which asks for a reason and sends
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/goals/g-1/stop", body: { reason: "It works on the wrong repo." } }]));
 });
 
+// On Muxxy's own repo a sysadmin may also cancel the goal's tasks, a paused goal's too (planner/goal_moves.py
+// may_cancel_tasks), for a reason its owner reads.
+test("a goal served with Cancel tasks asks for a reason and sends it to its own route", async () => {
+  const read = { ...goal("paused"), title: "Faster checks", statement: "Make them faster.", issues: [], owner: "ana@example.com", owner_name: "Ana", mine: false, moves: ["cancel_tasks"] };
+  const sent: { url: string; body: unknown }[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method && init.method !== "GET") sent.push({ url, body: JSON.parse(String(init.body ?? "{}")) });
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    return respond(read);
+  });
+  renderAt("/goals/g-1", <GoalPage />);
+  expect(await screen.findByRole("heading", { name: "Faster checks" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel tasks" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("one that is ready to merge included");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel the tasks" }));
+  expect((await within(dialog).findByTestId("confirm-failed")).textContent).toContain("Write the reason first.");
+  expect(sent).toEqual([]);
+  fireEvent.change(within(dialog).getByLabelText(/Reason/), { target: { value: " It changes the deploy. " } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel the tasks" }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/goals/g-1/cancel-tasks", body: { reason: "It changes the deploy." } }]));
+});
+
 // A sysadmin reads another user's goal: the planner serves it with no move the reader may make
 // (planner/goal_moves.py), and the page draws each control only when its move is in that list.
 test.each(["active", "paused", "planning", "canceled"])("a %s goal served with no move draws no control that changes it", async (status) => {

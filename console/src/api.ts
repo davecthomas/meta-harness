@@ -187,7 +187,7 @@ export interface HealthProblem {
 
 // A goal's moves (planner/goal_moves.MOVES). change: its fields, issues, plan and settings, while it is open.
 // follow_up: What's left's buttons. delete: a canceled goal's delete on the Goals page.
-export type GoalMove = "build" | "improve_document" | "plan_document" | "plan_build_document" | "start" | "resume" | "raise_budget" | "reopen" | "sweep" | "pause" | "cancel" | "change" | "follow_up" | "delete" | "stop";
+export type GoalMove = "build" | "improve_document" | "plan_document" | "plan_build_document" | "start" | "resume" | "raise_budget" | "reopen" | "sweep" | "pause" | "cancel" | "change" | "follow_up" | "delete" | "stop" | "cancel_tasks";
 
 // A goal's stages, in the order a goal from a document goes through them (planner/goal_types.py), and their names.
 export type Stage = "review" | "improve" | "plan" | "build";

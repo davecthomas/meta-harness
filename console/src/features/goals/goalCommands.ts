@@ -55,6 +55,16 @@ export const GOAL = {
     })),
     area: "others_goal",
   },
+  // A sysadmin's cancel of the tasks of another person's goal on Muxxy's own repo, where a merge deploys: words is the
+  // reason, which its owner reads. The goal's row lists the move (planner/goal_moves.py may_cancel_tasks).
+  cancel_tasks: {
+    ...asMove("cancel_tasks", sending("goals.cancel_tasks", { label: "Cancel the goal's tasks", short: "Cancel tasks" }, "Cancels every unfinished task of another user's goal on Muxxy's own repo, pauses the goal and tells its owner your reason.", ["goal", "words"], sends("cancelGoalTasks", (given) => [goal(given), taken(given, "words")]), {
+      title: "Cancel this goal's tasks?",
+      says: "Every unfinished task ends, one that is ready to merge included. Its pull request stays open. The goal pauses, and its owner gets a notice with your reason and can resume it.",
+      confirm: "Cancel the tasks",
+    })),
+    area: "others_goal",
+  },
   reopen: asMove("reopen", sending("goals.reopen", { label: "Reopen the goal", short: "Reopen goal" }, "Reopens the goal, which makes new tasks for its open issues.", ["goal"], move("reopen"))),
   sweep: asMove("sweep", sending("goals.sweep", "Check for new issues now", "Reads the goal's issues from its tracker now, without waiting for its next regular read.", ["goal"], move("sweep"))),
   // amount: the new budget. Left out, the planner works the budget out again and records how.

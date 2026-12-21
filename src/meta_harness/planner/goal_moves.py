@@ -17,11 +17,13 @@ A sysadmin's Stop (`stop`) is the only change a sysadmin may make to a goal they
 must be able to halt any user's work (access_levels.STOPPERS). It asks for a reason and pauses the goal for its
 owner (`pause_for`, which pauses a deprovisioned user's goals too), and the owner gets a notice that names the reason
 (notices.GOAL_STOPPED), which the top of the goal's page says while it stays paused (goal_standing.py). The owner
-resumes it as any paused goal.
+resumes it as any paused goal. A pause lets a review, a check or a merge in progress end. On Muxxy's own repo a merge
+deploys, so there a sysadmin may also cancel the goal's tasks (`may_cancel_tasks`, cancel_tasks_api.py), with the same
+reason and notice, though its owner paused it already.
 
 This module imports three other planner modules: goal_types, which says where a goal stands, the store, and the
 store of notices. goal_types imports only the store of the planner's modules, and through it budget and voice, and
-none of them imports this one. Most of the planner records goal changes through this module, so any other planner
+none of them imports this one. `may_cancel_tasks` reads muxxy_devs, which imports none of the planner's goals. Most of the planner records goal changes through this module, so any other planner
 module it imported would import it back.
 
 No step here is one Muxxy takes by itself at any level of autonomy: pausing, starting, resuming, reopening and
@@ -39,7 +41,7 @@ from typing import Any
 
 from meta_harness import access_levels, auth, db, display, errors, owners, shown
 from meta_harness.events.client import Events
-from meta_harness.planner import goal_types, notices, store
+from meta_harness.planner import goal_types, muxxy_devs, notices, store
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
 from meta_harness.work import Work
 
@@ -61,6 +63,8 @@ MOVES = {
     "follow_up": "Start a goal from what this goal leaves, or close the issues it left.",
     "delete": "Delete the canceled goal from the Goals page.",
     "stop": "Stop another user's goal, for a reason its owner reads: it pauses until they resume it.",
+    "cancel_tasks": "Cancel every task another user's goal has on Muxxy's own repo, for a reason its owner reads: the "
+    "goal pauses too, until they resume it.",
 }
 ENDED = ("met", "canceled")
 # The statuses a goal may be paused from (store.GOAL_MOVES): it reviews, plans or runs. A pause of another person's
@@ -221,14 +225,23 @@ def stoppable(goal: dict) -> bool:
     return owners.may_stop(goal) and goal.get("status") in PAUSABLE
 
 
+def may_cancel_tasks(goal: dict) -> bool:
+    """Whether whoever is asking may cancel the tasks of this goal, which they may not change: they may stop it
+    (owners.may_stop), it works on Muxxy's own repo and it has not ended. Offered whether it runs or not, since a
+    paused goal's review, check or merge in progress goes on."""
+    return owners.may_stop(goal) and goal.get("status") not in ENDED and muxxy_devs.works_on_muxxy(goal)
+
+
 def moves(goal: dict) -> list[str]:
     """The moves whoever is asking may make with the goal now, best first: every move its state allows for
-    whoever may change it (owners.may_change), Stop for one who may stop it (stoppable), and none for anyone else. A
+    whoever may change it (owners.may_change), Stop for one who may stop it (stoppable) and the cancel of its tasks for
+    one who may do that (may_cancel_tasks), and none for anyone else. A
     goal offers no approval: one who may approve its changes approves them on its tasks (tasks/service.py), and reads
     the goal. The goal's `access`, when its row carries it (owners.give), is their level."""
     if owners.access_of(goal) == access_levels.CHANGE:
         return for_goal(goal)
-    return ["stop"] if stoppable(goal) else []
+    halts = (("stop", stoppable), ("cancel_tasks", may_cancel_tasks))
+    return [move for move, may in halts if may(goal)]
 
 
 def pause_for(
@@ -252,11 +265,23 @@ class StopRefused(errors.NotNow):
     """The goal cannot be stopped now: it is the sysadmin's own, or it does not review, plan or run."""
 
 
-def stop(events: Events, goal_id: str, who: str, reason: str) -> dict:
+def _why_not_stopped(goal: dict, cancels: bool) -> str:
+    """Why this goal cannot be stopped now, or its tasks canceled by someone who may not change it."""
+    if owners.may_change(goal):
+        return f"this goal is yours to change: {'cancel its tasks on their pages' if cancels else 'pause it'} instead"
+    if cancels and not muxxy_devs.works_on_muxxy(goal):
+        return "you can cancel another user's tasks only on Muxxy's own repo. Stop the goal instead"
+    return "the goal is not running now, so there is nothing to stop. Reload the page to see where it stands"
+
+
+def stop(events: Events, goal_id: str, who: str, reason: str, cancels: bool = False) -> dict:
     """A sysadmin's Stop: pauses another user's goal that reviews, plans or runs (stoppable), records who stopped it
     and why, keeps the reason on the goal while it stays paused (goal_standing.py), and tells its owner in a notice
     they close (notices.GOAL_STOPPED). Returns the goal paused. Its running tasks are told by the route, as at its
-    owner's pause (service.py tell_running). A reason is needed: the owner reads it."""
+    owner's pause (service.py tell_running). A reason is needed: the owner reads it.
+
+    cancels: the stop before its tasks are canceled (may_cancel_tasks, cancel_tasks_api.py). A goal that does not run
+    now is stopped too: a paused one keeps the reason, and one that is stalled or out of budget keeps its status."""
     if not owners.stops():
         raise auth.NotAllowed("only a sysadmin can stop another user's goal. Its owner can pause it on its page")
     reason = " ".join(reason.split())
@@ -264,15 +289,14 @@ def stop(events: Events, goal_id: str, who: str, reason: str) -> dict:
         raise errors.YoursToFix("write why you are stopping the goal, then stop it again: its owner reads the reason")
     with FOR_OWNER.run(), db.session(autocommit=True) as conn:
         goal = store.get(conn, goal_id)
-    if not stoppable(goal):
-        raise StopRefused(
-            "this goal is yours to change: pause it instead"
-            if owners.may_change(goal)
-            else "the goal is not running now, so there is nothing to stop. Reload the page to see where it stands"
-        )
-    paused, changed = pause_for(events, goal_id, who, goal["status"], {"sysadmin_stop_reason": reason})
-    if "status" not in changed:
-        raise StopRefused("the goal changed while you stopped it. Reload the page to see where it stands")
+    if not (may_cancel_tasks(goal) if cancels else stoppable(goal)):
+        raise StopRefused(_why_not_stopped(goal, cancels))
+    runs = goal["status"] in PAUSABLE
+    paused = goal
+    if runs or goal["status"] == "paused":
+        paused, changed = pause_for(events, goal_id, who, goal["status"], {"sysadmin_stop_reason": reason})
+        if ("status" not in changed) if runs else (paused["status"] != "paused"):
+            raise StopRefused("the goal changed while you stopped it. Reload the page to see where it stands")
     title = store.goal_title(paused.get("title"), paused.get("statement") or "")
     key = f"{notices.GOAL_STOPPED}:{goal_id}:{paused['updated_at']}"
     notices.add(
@@ -314,6 +338,16 @@ def on_cancel(task: dict) -> str | None:
     if task.get("pr_url"):
         return "left"
     return "canceled" if status in NOT_STARTED else None
+
+
+def on_stop(task: dict) -> str | None:
+    """What a sysadmin's cancel of a goal's tasks does to the task: it ends, whatever it holds, one whose pull request
+    waits for a merge included. Its pull request stays open on the code host. None when it has ended. The rule
+    sweep.cancel_goal_tasks applies for that cancel, in place of `on_cancel`."""
+    status = task.get("status")
+    if status in shown.LIVE:
+        return "stopped"
+    return "canceled" if status in shown.CANCELABLE else None
 
 
 def cancel_effect(tasks: list[dict]) -> dict[str, list[str]]:

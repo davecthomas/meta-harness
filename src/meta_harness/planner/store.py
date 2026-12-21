@@ -25,6 +25,8 @@ GOAL_STATUSES = {"reviewing", "planning", "active", "paused", "met", "stalled", 
 # goal, and a new goal may wait for it.
 OPEN_GOAL_STATUSES = ("reviewing", "planning", "active", "paused", "stalled", "budget_exhausted")
 # An open goal that is not paused: Muxxy works on it now, or it waits for a person to unblock it.
+# The statuses a goal works in: a move to one starts it, or starts it again.
+WORKING_GOAL_STATUSES = ("reviewing", "planning", "active")
 RUNNING_GOAL_STATUSES = tuple(status for status in OPEN_GOAL_STATUSES if status != "paused")
 GOAL_MOVES = {
     # A goal whose document is reviewed before it is planned (goal_types.REVIEW): once the review passes, or its
@@ -240,6 +242,15 @@ def check_new(goal: NewGoal) -> None:
         raise Invalid("start_after names a goal more than once")
 
 
+def _check_works(conn: psycopg.Connection, owner: str, repos: list[str]) -> None:
+    """Refuses a goal that holds a repo its owner may not (muxxy_devs.may_hold): at a save with repos, and at each
+    move to work, so the goal of a person who is no longer a Muxxy dev never starts again. Raises GoalError."""
+    from meta_harness.planner import muxxy_devs
+
+    if not muxxy_devs.may_hold(conn, owner, repos):
+        raise GoalError(muxxy_devs.NOT_YOURS.format(repo=muxxy_devs.own_repo()))
+
+
 def _check_holder(conn: psycopg.Connection, owner: str, repos: list[str], held: list[str] | None = None) -> None:
     """Refuses repos the goal's owner may not hold: Muxxy's own, for an owner who is no Muxxy dev
     (planner/muxxy_devs.py), and Muxxy's own beside another for any person's goal. A goal Muxxy runs on itself works
@@ -247,8 +258,7 @@ def _check_holder(conn: psycopg.Connection, owner: str, repos: list[str], held: 
     is never refused for the pair. Raises GoalError."""
     from meta_harness.planner import muxxy_devs
 
-    if not muxxy_devs.may_hold(conn, owner, repos):
-        raise GoalError(muxxy_devs.NOT_YOURS.format(repo=muxxy_devs.own_repo()))
+    _check_works(conn, owner, repos)
     if repos != held and not owners.is_system(owner) and (why := muxxy_devs.why_not_together(repos)):
         raise Invalid(why)
 
@@ -596,6 +606,8 @@ def update(
         if "status" in fields and fields["status"] != row["status"]:
             if fields["status"] not in GOAL_MOVES.get(row["status"], set()):
                 raise GoalError(f"a {row['status']} goal cannot become {fields['status']}")
+            if fields["status"] in WORKING_GOAL_STATUSES:
+                _check_works(conn, owners.owner_of(row), list(fields.get("repos") or row["repos"] or []))
             if fields["status"] == "active" and not row["plan_approved_at"]:
                 raise NoPlan(f"goal {goal_id} has no approved plan, so it cannot start work. Start it to plan it first")
         # A list column is compared as a read of the goal holds it (_lists), so clearing an empty one, or
