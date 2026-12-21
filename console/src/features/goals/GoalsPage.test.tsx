@@ -167,3 +167,31 @@ test("System Health Goals lists a Muxxy dev the goals Muxxy runs on itself, whic
   expect((await screen.findAllByText("Fix the planner's crash")).length).toBeGreaterThan(0);
   expect(asked.every((query) => query.get("mine") === null)).toBe(true);
 });
+
+test("a new filter keeps the old rows on screen until its read answers, then shows the new rows", async () => {
+  const goals = [{ ...goal("g-1", "Mine work", "active"), mine: true }, { ...goal("g-2", "Other work", "active"), mine: false }];
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const json = (found: unknown[]) => new Response(JSON.stringify({ goals: found, total: found.length }), { status: 200, headers: { "Content-Type": "application/json" } });
+  vi.stubGlobal("fetch", async (url: string) => {
+    const mine = new URL(url, "http://x").searchParams.get("mine") === "true";
+    if (mine) await held;
+    return json(mine ? goals.filter((g) => g.mine) : goals);
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={["/goals"]}>
+        <Routes>
+          <Route path="/goals" element={<GoalsPage />} />
+        </Routes>
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  expect((await screen.findAllByText("Other work")).length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByLabelText("Only mine"));
+  await act(async () => { await Promise.resolve(); });
+  expect(screen.getAllByText("Other work").length).toBeGreaterThan(0);
+  release();
+  await waitFor(() => expect(screen.queryAllByText("Other work")).toHaveLength(0));
+  expect(screen.getAllByText("Mine work").length).toBeGreaterThan(0);
+});
