@@ -227,3 +227,64 @@ def test_a_goal_the_system_owns_and_one_an_operator_key_owns_are_no_former_devs(
     assert ana in mine
     with db.connect(autocommit=True) as conn:
         assert {store.get(conn, g)["owner"] for g in mine} == {ANA}
+
+
+def _moves(client: TestClient, goal: str, who: str = PAT) -> list[str]:
+    headers = {"Authorization": "Bearer svc", "X-MH-Actor": who, "X-MH-Role": "user"}
+    answer = client.get(f"/v1/goals/{goal}", headers=headers)
+    assert answer.status_code == 200, answer.text
+    return answer.json()["moves"]
+
+
+def test_a_former_devs_paused_goal_on_muxxys_repo_offers_no_move_that_puts_it_to_work(world):
+    client, _, _ = world
+    started, new = _goal(PAT, status="paused"), _goal(PAT, status="paused")
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET started_at = now() WHERE id = %s", (started,))
+        conn.execute("UPDATE planner.goal SET started_at = NULL WHERE id = %s", (new,))
+    assert "resume" in _moves(client, started)
+    assert "start" in _moves(client, new)
+    _role(client, PAT, "user")
+    assert {"resume", "start"}.isdisjoint(_moves(client, started) + _moves(client, new))
+    assert "cancel" in _moves(client, started) and "cancel" in _moves(client, new)
+
+    _role(client, PAT, "muxxy_dev")
+    assert "resume" in _moves(client, started)
+    headers = {"Authorization": "Bearer svc", "X-MH-Actor": PAT, "X-MH-Role": "user"}
+    assert client.post(f"/v1/goals/{started}/resume", headers=headers).status_code == 200
+    assert _read(started)["status"] == "active"
+
+
+def test_a_former_devs_canceled_goal_offers_delete_and_no_reopen(world):
+    client, _, _ = world
+    goal = _goal(PAT, status="canceled")
+    assert "reopen" in _moves(client, goal)
+    _role(client, PAT, "user")
+    offered = _moves(client, goal)
+    assert "reopen" not in offered and "delete" in offered
+
+
+def test_a_former_devs_goal_on_another_repo_keeps_its_moves(world):
+    client, _, _ = world
+    goal = _goal(PAT, OTHER, status="paused")
+    before = _moves(client, goal)
+    _role(client, PAT, "user")
+    assert _moves(client, goal) == before and "resume" in before
+
+
+def test_a_list_of_goals_on_muxxys_repo_asks_who_may_work_there_once(world, monkeypatch):
+    from meta_harness.planner import goal_moves
+
+    client, _, _ = world
+    goals = [{"id": f"g{n}", "repos": [OWN], "owner": PAT, "status": "paused", "access": "change"} for n in range(3)]
+    opened: list[int] = []
+    real = db.session
+
+    def counting(*args, **kwargs):
+        opened.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(db, "session", counting)
+    goal_moves.give(goals)
+    assert len(opened) == 1
+    assert all("start" in goal["moves"] or "resume" in goal["moves"] for goal in goals)
