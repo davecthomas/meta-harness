@@ -15,6 +15,7 @@ import {
   dollarInput,
   duration,
   durationWords,
+  everyWords,
   hour,
   longDate,
   money,
@@ -257,6 +258,9 @@ test("a duration in words, a call's duration and a count that ticks", () => {
   expect(durationWords(5 * MINUTE)).toBe("5 minutes");
   expect(durationWords(2 * HOUR + 5 * MINUTE)).toBe("2 hours 5 minutes");
   expect(durationWords(2 * DAY + 4 * HOUR)).toBe("2 days 4 hours");
+  expect(everyWords(HOUR)).toBe("every hour");
+  expect(everyWords(15 * MINUTE)).toBe("every 15 minutes");
+  expect(everyWords(2 * HOUR + 30 * MINUTE)).toBe("every 2 hours 30 minutes");
   expect(callDuration(300)).toBe("<1 s");
   expect(callDuration(2_400)).toBe("2 s");
   expect(stopwatch(6128_000)).toBe("1 h 42 min 08 s");

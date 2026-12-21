@@ -2,14 +2,15 @@
 
 The planner checks each tracker that is set up as it starts, every CHECK_SECONDS after, and soon after the trackers
 configuration is saved (`saved`), so a token that lost a scope or a project permission shows before a goal fails on
-it. What it found is on the Issue trackers configuration (GET /v1/trackers, `login`), with when it was checked, and a
-`tracker_login_checked` event tells every console when it changed. Each thing the account lacks is an error System
+it. What it found is on the Issue trackers configuration (GET /v1/trackers, `login`), with how often it is checked,
+and a `tracker_login_checked` event tells every console when it changed. Each thing the account lacks is an error System
 health reports, as a setting a tracker's admin grants. A check that could not be made, and each place that could not
 be checked, is a warning the tracker's error marks: no answer, or a sign-in Jira refused. The planner starts either
 way: goals on other trackers still run, and each call a tracker refuses still says why.
 
 Every account a check found is kept (planner.tracker_account), so a change Muxxy made under an earlier sign-in stays
-its own after the sign-in changes (`former_ids`, JiraTracker.editors). `posts_as_person` says whether what Muxxy
+its own after the sign-in changes (`former`, JiraTracker.editors): a person's own account only up to the last check
+that found Muxxy signed in with it, since the person may edit by hand once Muxxy has moved to an account of its own. `posts_as_person` says whether what Muxxy
 writes in a tracker shows under a person's name.
 """
 
@@ -17,12 +18,12 @@ import asyncio
 import logging
 import time
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import timedelta
 from typing import Any
 
 from meta_harness import db
 from meta_harness.trackers import registry
-from meta_harness.trackers.base import Account, Login, TrackerError
+from meta_harness.trackers.base import Account, FormerAccount, Login, TrackerError
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ def kept(scheme: str) -> dict[str, Any] | None:
     - `missing`: each place with what the account lacks there, which the tracker's admin grants;
     - `unchecked`: each place that could not be checked, with why;
     - `failed`: why the check could not be made at all, "" when it was;
-    - `checked_at`, and `every_seconds`, how often it is checked.
+    - `every_seconds`: how often it is checked.
     None before a check, and for a tracker that is not set up."""
     found = _found.get(scheme)
     return dict(found) if found is not None else None
@@ -68,11 +69,14 @@ def saved(kind: str) -> None:
         _asked[0] = True
 
 
-def former_ids(scheme: str) -> set[str]:
-    """The id of every account a check found Muxxy signed in to the tracker with."""
+def former(scheme: str) -> list[FormerAccount]:
+    """Every account a check found Muxxy signed in to the tracker with, and up to when a change made with each is
+    Muxxy's own: a person's until one check's interval after it was last found, an account made for Muxxy always."""
     with db.session(autocommit=True) as conn:
-        rows = conn.execute("SELECT account_id FROM planner.tracker_account WHERE tracker = %s", (scheme,)).fetchall()
-    return {str(row[0]) for row in rows}
+        rows = conn.execute(
+            "SELECT account_id, person, last_seen_at FROM planner.tracker_account WHERE tracker = %s", (scheme,)
+        ).fetchall()
+    return [FormerAccount(str(row[0]), row[2] + timedelta(seconds=CHECK_SECONDS) if row[1] else None) for row in rows]
 
 
 def record(scheme: str, account: Account) -> None:
@@ -88,13 +92,14 @@ def record(scheme: str, account: Account) -> None:
 
 async def turn(trackers: Any, events: Any) -> None:
     """The planner's pass, every TICK_SECONDS: checks each sign-in when CHECK_SECONDS have gone by since the last
-    check, or a save asked for one."""
+    check that ran, or a save asked for one. A check that could not run, such as one whose configuration could not be
+    read, is tried again at the next look."""
     now = time.monotonic()
     if not (_asked[0] or not _last or now - _last[0] >= CHECK_SECONDS):
         return
+    await check(trackers, events)
     _asked[0] = False
     _last[:] = [now]
-    await check(trackers, events)
 
 
 async def check(trackers: Any, events: Any = None) -> None:
@@ -135,6 +140,6 @@ async def check(trackers: Any, events: Any = None) -> None:
                 # Its error marks it, as above.
                 log.warning("Muxxy couldn't check its %s sign-in in %s: %s", spec.title, place.where, place.error)
         before = _found.get(scheme)
-        _found[scheme] = {**result, "checked_at": datetime.now(UTC).isoformat(), "every_seconds": CHECK_SECONDS}
+        _found[scheme] = {**result, "every_seconds": CHECK_SECONDS}
         if events is not None and (before is None or any(before.get(k) != v for k, v in result.items())):
             events.emit("tracker_login_checked", {"tracker": scheme, **result})

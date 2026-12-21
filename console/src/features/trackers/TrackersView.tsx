@@ -11,7 +11,7 @@ import { openText } from "../../components/ReadFailed";
 import { useData } from "../../data";
 import { changed, Reasons, stageOptional, type Staging } from "../config/ConfigViews";
 import { OWN } from "./refs";
-import { dateTime, durationWords } from "../../display";
+import { everyWords } from "../../display";
 
 // The Issue trackers configuration: every tracker the meta-harness supports, as its adapter describes it. One
 // is set up by filling in its settings, and one of those set up is the default, which a new goal uses unless it
@@ -166,8 +166,7 @@ function SignIn({ tracker }: { tracker: Tracker }) {
         <Text key={line} size="sm" c="dimmed">{line}</Text>
       ))}
       <Text size="sm" c="dimmed">
-        Checked {dateTime(login.checked_at)}. Muxxy checks again every {durationWords(login.every_seconds * 1000)}, and
-        when you save this page.
+        Muxxy checks its sign-in {everyWords(login.every_seconds * 1000)}, and when you save this page.
       </Text>
     </Stack>
   );

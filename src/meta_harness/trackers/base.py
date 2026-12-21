@@ -12,6 +12,7 @@ import asyncio
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol
 from meta_harness import errors
 
@@ -191,6 +192,23 @@ class Account:
     id: str
     name: str
     person: bool = True
+
+
+@dataclass(frozen=True)
+class FormerAccount:
+    """An account Muxxy has signed in to a tracker with, as the planner keeps it (trackers/accounts.py). A change made
+    with it is Muxxy's own up to `until`: the last time a check found Muxxy signed in with it, and one check's
+    interval more. A person's own account is theirs again after that, as when a deployment moves to a service account
+    and the person edits by hand. until is None for an account made for Muxxy, whose every change is Muxxy's."""
+
+    id: str
+    until: datetime | None = None
+
+    def made(self, at: datetime | None) -> bool:
+        """Whether a change made with this account at that time was Muxxy's. A time that can't be read is a person's."""
+        if self.until is None:
+            return True
+        return at is not None and at <= self.until
 
 
 # What Muxxy does in a tracker, each in the words for what it could not do (`Login.missing`, `cannot`). An adapter

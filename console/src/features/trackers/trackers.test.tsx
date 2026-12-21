@@ -9,7 +9,6 @@ import { GoalTrackerFields } from "./GoalTrackerFields";
 import { forget } from "../../data";
 import { reasonTarget } from "../config/staging";
 import { theme } from "../../theme";
-import { dateTime } from "../../display";
 
 // Issue trackers in the console: the configuration's view of every supported tracker, and refs of any tracker.
 
@@ -132,7 +131,7 @@ test("a tracker that is set up shows its settings, its missing sign-in by name, 
   expect(staged).toEqual([[["default"], "jira"]]);
 });
 
-const CHECKED = { checked_at: "2026-12-21T15:00:00Z", every_seconds: 3600 };
+const CHECKED = { every_seconds: 3600 };
 
 test("a signed-in tracker says whose account Muxxy signs in as, what it lacks, and what could not be checked", async () => {
   const document = { default: "jira", trackers: { github: {}, jira: { site: "https://example.atlassian.net", default_project: "VL", projects: { VL: {} } } } };
@@ -151,8 +150,8 @@ test("a signed-in tracker says whose account Muxxy signs in as, what it lacks, a
   expect(grant.getByText("A Jira admin grants these.")).toBeTruthy();
   expect(grant.queryByText(unchecked)).toBeNull();
   expect(login.getByText(unchecked)).toBeTruthy();
-  // When it was checked and how often, as the planner says.
-  expect(login.getByText(new RegExp(`Checked ${escaped(dateTime(CHECKED.checked_at))}\\. Muxxy checks again every 1 hour`))).toBeTruthy();
+  // How often it is checked, as the planner says.
+  expect(login.getByText("Muxxy checks its sign-in every hour, and when you save this page.")).toBeTruthy();
   // GitHub has no sign-in of Muxxy's own, so it says nothing of one.
   expect(within(screen.getByTestId("tracker-github")).queryByTestId("tracker-login")).toBeNull();
 });
@@ -174,9 +173,6 @@ test("a service account reads as Muxxy's own, and a check that could not be made
   expect(await screen.findByText("Muxxy couldn't check its sign-in: Jira did not answer after several tries.")).toBeTruthy();
 });
 
-function escaped(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
 
 test("a field's help is never at the smallest size and dimmed at once", async () => {
   show(WITH_JIRA({}));

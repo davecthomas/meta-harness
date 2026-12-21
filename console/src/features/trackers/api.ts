@@ -23,13 +23,12 @@ export interface TrackerSetting {
 // null for a tracker with no sign-in of Muxxy's own (GitHub, Muxxy's own); person: whether it is a person's own
 // account, so what Muxxy writes there shows under their name. missing: each place with what the account lacks
 // there, which the tracker's admin grants. unchecked: each place that could not be checked, with why. failed: why
-// the check could not be made at all, "" when it was. checked_at: when it ran; every_seconds: how often it runs.
+// the check could not be made at all, "" when it was. every_seconds: how often it runs.
 export interface TrackerLogin {
   account: { id: string; name: string; person: boolean } | null;
   missing: string[];
   unchecked: string[];
   failed: string;
-  checked_at: string;
   every_seconds: number;
 }
 

@@ -5,7 +5,9 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import passes
+from datetime import timedelta
+
+from meta_harness import db, passes
 from meta_harness.planner import service, sweep
 from meta_harness.planner.service import create_app
 from meta_harness.run_service import provenance
@@ -692,7 +694,6 @@ def test_the_trackers_list_serves_what_the_last_check_of_each_sign_in_found(worl
         "missing": ["In the project VL, Muxxy's Jira account can't comment on issues."],
         "unchecked": [],
         "failed": "",
-        "checked_at": "2026-12-21T15:00:00+00:00",
         "every_seconds": tracker_accounts.CHECK_SECONDS,
     }
     monkeypatch.setattr(tracker_accounts, "_found", {"jira": kept})
@@ -721,10 +722,17 @@ def test_the_planner_starts_the_sign_in_check_and_a_save_of_the_trackers_asks_fo
     assert tracker_accounts._asked == [True]
 
 
-def test_every_account_muxxy_signed_in_with_is_kept_for_its_tracker(migrated):  # noqa: F811
+def test_every_account_muxxy_signed_in_with_is_kept_for_its_tracker_with_up_to_when_its_changes_are_muxxys(migrated):  # noqa: F811
     scheme = f"t{uuid.uuid4().hex[:6]}"
     tracker_accounts.record(scheme, Account("acc-1", "Dave Thomas"))
     tracker_accounts.record(scheme, Account("svc-1", "Muxxy", person=False))
     tracker_accounts.record(scheme, Account("acc-1", "Dave T."))
-    assert tracker_accounts.former_ids(scheme) == {"acc-1", "svc-1"}
-    assert tracker_accounts.former_ids(f"{scheme}-other") == set()
+    kept = {account.id: account for account in tracker_accounts.former(scheme)}
+    assert set(kept) == {"acc-1", "svc-1"} and tracker_accounts.former(f"{scheme}-other") == []
+    # A person's account is Muxxy's up to one check's interval after it was last found; one made for Muxxy, always.
+    with db.session(autocommit=True) as conn:
+        seen = conn.execute(
+            "SELECT last_seen_at FROM planner.tracker_account WHERE tracker = %s AND account_id = 'acc-1'", (scheme,)
+        ).fetchone()[0]
+    assert kept["acc-1"].until == seen + timedelta(seconds=tracker_accounts.CHECK_SECONDS)
+    assert kept["svc-1"].until is None

@@ -46,6 +46,7 @@ import time
 import weakref
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -56,6 +57,7 @@ from meta_harness import remote
 from meta_harness.issue_text import acceptance_checks, issue_paths
 from meta_harness.trackers.base import (
     Account,
+    FormerAccount,
     CHOSEN,
     CLOSED_DONE,
     CLOSED_WONT_DO,
@@ -207,10 +209,10 @@ class SignIns:
     """What Muxxy worked out about each Jira sign-in, by site, account and a digest of its token, for every adapter
     in this process: an adapter is built anew wherever one is needed, and each sign-in is asked about once.
 
-    former gives the ids of every account Muxxy has signed in to Jira with (trackers/accounts.py keeps them), so a
-    change Muxxy made under an earlier sign-in stays its own (JiraTracker.editors)."""
+    former gives every account Muxxy has signed in to Jira with (trackers/accounts.py keeps them), so a change Muxxy
+    made under an earlier sign-in stays its own (JiraTracker.editors)."""
 
-    def __init__(self, former: Callable[[], Iterable[str]] | None = None) -> None:
+    def __init__(self, former: Callable[[], Iterable[FormerAccount]] | None = None) -> None:
         # Where the REST API is for a service account's sign-in: Atlassian's gateway for its site (JiraTracker._base).
         self.routes: dict[tuple[str, str, str], str] = {}
         # Who each sign-in is, as Jira named it (JiraTracker.account).
@@ -218,11 +220,11 @@ class SignIns:
         self.former = former or _former
 
 
-def _former() -> set[str]:
-    """The ids of every account Muxxy has signed in to Jira with, as the planner keeps them."""
+def _former() -> list[FormerAccount]:
+    """Every account Muxxy has signed in to Jira with, as the planner keeps them."""
     from meta_harness.trackers import accounts
 
-    return accounts.former_ids(SCHEME)
+    return accounts.former(SCHEME)
 
 
 SIGN_INS = SignIns()
@@ -1048,12 +1050,14 @@ class JiraTracker:
 
     async def editors(self, ref: str) -> list[str]:
         """The email of each person who changed the issue's title, description or reporter, oldest first, as its
-        history names them: "" for one whose profile hides it. Muxxy's own changes, made with any account it has signed
-        in with (`account` now, `SignIns.former` before), by its id, are left out. Who may steer Muxxy's own code reads it (planner/muxxy_devs.py): an
-        issue a Muxxy dev wrote is no longer only theirs once someone else changed its words."""
+        history names them: "" for one whose profile hides it. Muxxy's own changes are left out, by the account's id:
+        every change made with the account it signs in with now (`account`), and a change made with one it signed in
+        with before (`SignIns.former`) while Muxxy still signed in with it (`FormerAccount.made`). Who may steer
+        Muxxy's own code reads it (planner/muxxy_devs.py): an issue a Muxxy dev wrote is no longer only theirs once
+        someone else changed its words."""
         key, start, found = parse_ref(ref), 0, []
-        # Every account Muxxy has signed in with: a change made under an earlier sign-in is Muxxy's own too.
-        mine = {(await self.account()).id, *await asyncio.to_thread(lambda: set(self.sign_ins.former()))}
+        mine = (await self.account()).id
+        before = {a.id: a for a in await asyncio.to_thread(lambda: list(self.sign_ins.former())) if a.id != mine}
         for _ in range(EDITOR_PAGES_MOST):
             page = await self._call("GET", f"/issue/{key}/changelog", params={"startAt": start, "maxResults": 100})
             values = (page or {}).get("values") or []
@@ -1061,8 +1065,10 @@ class JiraTracker:
                 fields = {str(item.get("field") or "").lower() for item in history.get("items") or []}
                 if fields & WORDS_FIELDS:
                     author = history.get("author") or {}
-                    if str(author.get("accountId") or "") not in mine:
-                        found.append(str(author.get("emailAddress") or ""))
+                    by = str(author.get("accountId") or "")
+                    if by == mine or (by in before and before[by].made(_moment(history.get("created")))):
+                        continue
+                    found.append(str(author.get("emailAddress") or ""))
             start += len(values)
             if not values or (page or {}).get("isLast", True):
                 break
@@ -1565,7 +1571,7 @@ class JiraTracker:
         could not be read is unchecked, with Jira's error, and never counted as missing.
 
         Raises:
-            TrackerSettingError: The sign-in is not set, or Jira refused it.
+            TrackerSettingError: The sign-in is not set, Jira refused it, or the token lacks the scope for permissions.
             TrackerError: Jira could not be asked who the account is.
         """
         mine = await self._read_account(self._signed_in())
@@ -1576,6 +1582,14 @@ class JiraTracker:
             try:
                 found = (await self._call("GET", "/mypermissions", params=asked)).get("permissions") or {}
             except TrackerError as err:
+                if err.status == 401:
+                    # The sign-in works, so the token lacks the scope this question needs: the same in every project.
+                    raise TrackerSettingError(
+                        "Jira refused to say what Muxxy's account may do (401). Check MH_JIRA_TOKEN: a token with "
+                        "scopes needs read:jira-work",
+                        fix_at="environment:MH_JIRA_TOKEN",
+                        status=401,
+                    ) from err
                 unchecked.append(Unchecked(f"the project {project}", err))
                 continue
             lacking = [name for name, key in PERMISSIONS.items() if not (found.get(key) or {}).get("havePermission")]
@@ -1592,6 +1606,14 @@ class JiraTracker:
         match = REF.match(ref)
         prefix = self.issue_url_prefix()
         return f"{prefix}{match['key']}" if match and prefix else None
+
+
+def _moment(text: Any) -> datetime | None:
+    """A time as Jira writes one, such as 2026-12-20T23:37:00.000-0500; None for one that can't be read."""
+    try:
+        return datetime.fromisoformat(str(text)) if text else None
+    except ValueError:
+        return None
 
 
 def _awaits(wanted: str, status: str) -> str:

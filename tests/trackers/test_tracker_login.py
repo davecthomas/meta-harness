@@ -8,9 +8,12 @@ import pytest
 
 from meta_harness import problems
 from meta_harness.trackers import accounts, github, jira, own
+from datetime import datetime, timedelta
+
 from meta_harness.trackers.base import (
     ABILITIES,
     Account,
+    FormerAccount,
     Login,
     TrackerError,
     TrackerSettingError,
@@ -64,7 +67,7 @@ class Atlassian:
 
 
 def adapter(
-    atlassian: Atlassian, email: str = "dave@example.com", projects: dict | None = None, former: set | None = None
+    atlassian: Atlassian, email: str = "dave@example.com", projects: dict | None = None, former: list | None = None
 ) -> jira.JiraTracker:
     site = jira.Site(site=atlassian.host, projects=projects or {})
     return jira.JiraTracker(
@@ -72,7 +75,7 @@ def adapter(
         "token",
         site=lambda: site,
         transport=httpx.MockTransport(atlassian),
-        sign_ins=jira.SignIns(former=lambda: former or set()),
+        sign_ins=jira.SignIns(former=lambda: former or []),
     )
 
 
@@ -160,18 +163,32 @@ async def test_a_sign_in_jira_refuses_at_myself_is_a_setting_to_fix_with_its_sec
         await adapter(Atlassian(gateway={"/myself": REFUSED}), email=SERVICE).account()
 
 
-async def test_muxxys_own_changes_are_told_by_every_id_it_signed_in_with():
+async def test_a_former_accounts_change_is_muxxys_only_while_muxxy_still_signed_in_with_it():
+    until = datetime.fromisoformat("2026-12-22T10:00:00.000-0600")
+
+    def change(by: str, at: datetime, email: str = "") -> dict:
+        author = {"accountId": by, **({"emailAddress": email} if email else {})}
+        return {"author": author, "created": at.isoformat(), "items": [{"field": "description"}]}
+
     history = {
         "values": [
-            {"author": {"accountId": "p1", "emailAddress": "pat@example.com"}, "items": [{"field": "summary"}]},
-            {"author": {"accountId": "acc-1"}, "items": [{"field": "description"}]},
-            # Made under the sign-in Muxxy had before this one.
-            {"author": {"accountId": "old-1", "emailAddress": "dave@example.com"}, "items": [{"field": "description"}]},
+            change("p1", until, "pat@example.com"),
+            # Muxxy's account now: every change is Muxxy's.
+            change("acc-1", until + timedelta(days=30)),
+            # Dave's own account, Muxxy's sign-in until the switch: Muxxy's up to then, Dave's after.
+            change("old-1", until, "dave@example.com"),
+            change("old-1", until + timedelta(seconds=1), "dave@example.com"),
+            # An account made for Muxxy before this one: always Muxxy's.
+            change("svc-0", until + timedelta(days=30)),
         ],
         "isLast": True,
     }
-    tracker = adapter(Atlassian(site={"/myself": ME, "/issue/VL-7/changelog": history}), former={"old-1"})
-    assert await tracker.editors("jira:VL-7") == ["pat@example.com"]
+    former = [FormerAccount("old-1", until), FormerAccount("svc-0", None)]
+    tracker = adapter(Atlassian(site={"/myself": ME, "/issue/VL-7/changelog": history}), former=former)
+    assert await tracker.editors("jira:VL-7") == ["pat@example.com", "dave@example.com"]
+
+    # A change whose time can't be read is a person's.
+    assert FormerAccount("old-1", until).made(None) is False and FormerAccount("svc-0").made(None) is True
 
 
 def permissions(lacking: dict[str, set[str]], refused: set[str] = frozenset()):
@@ -203,6 +220,13 @@ async def test_the_login_names_what_the_account_lacks_apart_from_what_it_could_n
     # Each permission read went to the site, which this sign-in works at.
     reads = [asked for asked in site.asked if asked.endswith("/mypermissions")]
     assert len(reads) >= 3 and set(reads) == {f"GET {SITE}/rest/api/2/mypermissions"}
+
+
+async def test_a_permissions_question_jira_refuses_is_a_token_without_its_scope():
+    site = Atlassian(site={"/myself": ME, "/mypermissions": REFUSED})
+    with pytest.raises(TrackerSettingError, match="read:jira-work") as refused:
+        await adapter(site, projects={"VL": {}}).login()
+    assert refused.value.fix_at == "environment:MH_JIRA_TOKEN"
 
 
 async def test_a_service_accounts_permissions_are_read_through_the_gateway():
@@ -295,7 +319,7 @@ async def test_the_check_keeps_what_each_tracker_says_and_reports_only_what_is_m
     assert found["account"] == {"id": "acc-1", "name": "Dave Thomas", "person": True}
     assert found["missing"] == list(short.missing) and found["failed"] == ""
     assert found["unchecked"] == [unchecked.said("Jira")]
-    assert found["every_seconds"] == accounts.CHECK_SECONDS and found["checked_at"]
+    assert found["every_seconds"] == accounts.CHECK_SECONDS
     assert accounts.kept("github")["account"] is None
     assert checks == [("jira", short.account)]
 
@@ -381,3 +405,19 @@ async def test_the_pass_checks_at_start_then_each_hour_or_soon_after_a_save_of_t
     monkeypatch.setattr(accounts, "_last", [accounts._last[0] - accounts.CHECK_SECONDS])
     await accounts.turn(Planner(), Events())
     assert len(asked) == 3
+
+
+async def test_a_check_that_could_not_run_is_tried_again_at_the_next_look(checks, monkeypatch):
+    tries: list[int] = []
+
+    async def check(trackers, events=None):
+        tries.append(1)
+        if len(tries) == 1:
+            raise RuntimeError("the configuration could not be read")
+
+    monkeypatch.setattr(accounts, "check", check)
+    with pytest.raises(RuntimeError):
+        await accounts.turn(Planner(), Events())
+    assert accounts._last == [], "no check ran, so none is counted"
+    await accounts.turn(Planner(), Events())
+    assert len(tries) == 2 and accounts._last
