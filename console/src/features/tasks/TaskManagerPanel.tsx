@@ -14,6 +14,7 @@ import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
 import { Said } from "../../components/Said";
 import type { Run } from "../../action";
+import { useNeedsYou } from "../overview/needsYou";
 import { Offered } from "../../access";
 
 // The Task Manager, at the head of a task's page: who has the task, what the Task Manager saw, and for a task
@@ -113,8 +114,23 @@ function movesFor(task: Task): Record<string, Move> {
     // serves with the task's standing (moves.LABELS). One with no label served is not drawn.
     reconnect_github: { label: served("reconnect_github"), to: () => (served("reconnect_github") ? { href: "/settings#github" } : null) },
     add_model_key: { label: served("add_model_key"), to: () => (served("add_model_key") ? { href: "/settings#model-keys" } : null) },
-    install_app: { label: served("install_app"), to: () => (served("install_app") ? { href: "/settings#github" } : null) },
   };
+}
+
+// Opens the GitHub App's page on GitHub, where a sysadmin gives the App what the task needs. The page is the one their
+// need for this task opens, so nothing is drawn for a reader with no such need.
+const OPEN_APP = "install_app";
+function OpenApp({ task }: { task: Task }) {
+  const { items } = useNeedsYou();
+  const page = items?.find(({ need }) => need.task_id === task.id && need.action === "grant_github")?.need.link;
+  const label = task.standing?.labels?.[OPEN_APP];
+  if (!page || !label) return null;
+  const first = task.standing?.recommended === OPEN_APP;
+  return (
+    <Button component="a" href={page} target="_blank" rel="noreferrer" size="compact-sm" variant={first ? "filled" : "default"}>
+      {`${label}${first ? " (recommended)" : ""}`}
+    </Button>
+  );
 }
 
 // The served moves this panel has a button for, the recommended one (standing.recommended) filled and marked.
@@ -124,7 +140,7 @@ function movesFor(task: Task): Record<string, Move> {
 export function TaskMoves({ task, moves, onChanged }: { task: Task; moves: string[]; onChanged?: () => void }) {
   const [done, setDone] = useState<string | null>(null);
   const known = movesFor(task);
-  const offered = moves.filter((id) => known[id] && (!known[id].to || known[id].to!(task)));
+  const offered = moves.filter((id) => id === OPEN_APP || (known[id] && (!known[id].to || known[id].to!(task))));
   if (!offered.length) return null;
 
   const go = (id: string) => async (run: Run) => {
@@ -143,6 +159,7 @@ export function TaskMoves({ task, moves, onChanged }: { task: Task; moves: strin
     <Stack gap={6} mt="xs">
       <Group gap="sm" data-testid="task-manager-moves">
         {offered.map((id) => {
+          if (id === OPEN_APP) return <OpenApp key={id} task={task} />;
           const move = known[id];
           const first = id === task.standing?.recommended;
           const label = `${move.label}${first ? " (recommended)" : ""}`;

@@ -13,7 +13,7 @@ from meta_harness import db, migrations
 from meta_harness.planner import store as goal_store
 from meta_harness.check_endings import STOPPED, TIME_LIMIT
 from meta_harness.code_hosts import FAILED, PASSED, CheckRun, PullRequest
-from meta_harness.supervisor import standing
+from meta_harness.supervisor import loop, standing
 from meta_harness.supervisor.loop import GRACE, Supervisor, spent_so_far
 from meta_harness.tasks.client import TaskApiError
 
@@ -399,6 +399,31 @@ async def test_ready_tasks_of_an_auto_merge_goal_are_merged_fixed_or_waited_on_b
     assert (waiting["owner"], waiting["situation"]) == ("supervisor", "merge_waiting")
     assert pending["status"] == "ready" and waiting["attempts"] == 0, "a wait is not an attempt"
     assert _standing(by_hand["id"])["owner"] == "operator", "its goal does not merge by itself"
+
+
+@pytest.mark.parametrize(
+    "connection, situation", [("dave", "merge_blocked"), ("", "merge_blocked_sysadmin")], ids=["on GitHub", "not"]
+)
+async def test_a_merge_the_code_host_refuses_waits_for_whoever_may_act_there(world, monkeypatch, connection, situation):
+    """A Muxxy dev has no access of their own to Muxxy's own repo (acting.for_repo), so the approval GitHub wants on
+    their pull request is a sysadmin's to give."""
+    asked: list[tuple[str, str]] = []
+
+    def for_repo(who: str, repo: str) -> str:
+        asked.append((who, repo))
+        return connection
+
+    monkeypatch.setattr(loop.acting, "for_repo", for_repo)
+    supervisor, tasks, _, _, host = world
+    task = tasks.add("ready", pr_url=f"https://github.com/{REPO}/pull/33", goal_id=_auto_merge_goal())
+    host.pulls, host.raw = {33: "open"}, {33: {"mergeable": True, "mergeable_state": "blocked"}}
+    host.checks = {33: [CheckRun("ci", "completed", PASSED, "")]}
+
+    await supervisor.pass_once()
+
+    found = _standing(task["id"])
+    assert (found["owner"], found["situation"]) == ("operator", situation)
+    assert ("dave", REPO) in asked
 
 
 async def test_a_pull_request_the_code_host_would_take_is_merged_once_per_commit_whatever_the_tries(world):

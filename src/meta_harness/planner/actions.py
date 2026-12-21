@@ -17,7 +17,7 @@ from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from meta_harness import acting, display, fallback, github_user, outside, shown
+from meta_harness import acting, display, fallback, github_user, outside, owners, shown
 from meta_harness import said as plain_words
 from meta_harness.health import destination
 from meta_harness.health import store as health_store
@@ -259,6 +259,55 @@ def held_view(link: dict, outgrown: bool = False, muxxy_lifts: bool = False) -> 
         else None,
         # Where a person's step is done, as System health's setup card draws it (health/destination.py).
         "held_fix": destination.button(link.get("held_fix_at")) if kind == person_steps.HOLD else None,
+    }
+
+
+# Who alone answers a need, on one that waits for a sysadmin whoever owns its goal (needs.for_sysadmins).
+GIVEN_BY = "given_by"
+SYSADMIN = "sysadmin"
+
+
+def app_lacked(task: dict) -> str:
+    """What the GitHub App lacked that stopped the task: `github_app` for the repo, `github_app_permission` for a
+    permission (failures.PERMISSIONS), or ""."""
+    lacked = str(failures.of(task).permission or "") if _by_cause(task) else ""
+    return lacked if lacked in ("github_app", "github_app_permission") else ""
+
+
+def for_sysadmin(goal: dict, task: dict | None) -> bool:
+    """Whether what the task waits for is a sysadmin's to give, whoever owns its goal: what the deployment's GitHub App
+    lacks, or a step on GitHub for an owner with no access there (rules.FOR_SYSADMIN). The Task Manager's record says
+    so, and before it has looked at a task that stopped, the cause does. A goal that acts as a person's connection now
+    needs nothing of the App, so its retry is its owner's."""
+    if not task or acting.of(goal):
+        return False
+    standing = task.get("standing")
+    return standing.get("situation") in rules.FOR_SYSADMIN if standing else bool(app_lacked(task))
+
+
+def left_to_sysadmin(task: dict) -> bool:
+    """Whether the task waits for a sysadmin and whoever is asking is none (rules.FOR_SYSADMIN). Work that names nobody
+    reads what waits on a person as before."""
+    situation = (task.get("standing") or {}).get("situation")
+    return situation in rules.FOR_SYSADMIN and owners.asking() is not None and not owners.asking_admin()
+
+
+def to_sysadmin(need: dict, task: dict, page: str) -> dict:
+    """A task's need as a sysadmin is asked it (for_sysadmin). What the GitHub App lacks opens the App's page on GitHub,
+    where it is given (page: its permissions page): one need for each task, since each is retried by itself. A step on a
+    pull request opens the task, as before."""
+    need = {**need, GIVEN_BY: SYSADMIN}
+    if not (lacked := app_lacked(task)):
+        return need
+    installs = lacked == "github_app"
+    return {
+        **need,
+        "action": "grant_github",
+        "asks": moves.LABELS["install_app"] if installs else ASKS["grant_github"],
+        "link": destination.install_page(page) if installs else page or destination.GITHUB_APP,
+        "scope": "",
+        "issues": [],
+        "signature": f"github_app:task:{task['id']}",
     }
 
 
@@ -999,8 +1048,11 @@ def for_goal(
     # Open issues that nothing moves on, in a goal that asks nothing: Muxxy has no next step for them.
     if stuck := stuck_issues(goal, links, tasks, found, plan, now or datetime.now(UTC)):
         found.append(stuck_need(stuck, tasks))
+    # What a sysadmin alone gives is theirs, whoever owns the goal. Until it is given, no merge or retry works.
+    theirs = {task["id"]: task for task in tasks if for_sysadmin(goal, task)}
+    found = [{**need, "action": "open_task"} if need["task_id"] in theirs else need for need in found]
     by_ref = {link["ref"]: link for link in links}
-    return [
+    listed = [
         {
             **need,
             # What the button beside it is for, said from the records: a button is never shown bare.
@@ -1015,6 +1067,10 @@ def for_goal(
             **({"fix_field": field} if (field := stop_field(by_id.get(need["task_id"]))) else {}),
         }
         for need in found[:most]
+    ]
+    return [
+        to_sysadmin(need, theirs[need["task_id"]], app_page or "") if need["task_id"] in theirs else need
+        for need in listed
     ]
 
 
@@ -1228,7 +1284,7 @@ def for_scopes(missing: list[str], held: list[str], who: str) -> list[dict]:
 def for_app(held: list[str], page: str) -> dict:
     """The one need of a goal that acts as the GitHub App, for the issues it holds for workflow access: its button
     opens the App's permission page on GitHub. `signature` is the App's, so goals share one need. A sysadmin alone is
-    asked it (needs.of_app)."""
+    asked it (needs.for_sysadmins)."""
     return {
         "what": plain_words.held_text("access"),
         "ref": "",
@@ -1239,6 +1295,7 @@ def for_app(held: list[str], page: str) -> dict:
         "issues": list(held),
         "link": page or destination.GITHUB_APP,
         "signature": "github_app:workflow",
+        GIVEN_BY: SYSADMIN,
     }
 
 

@@ -3017,7 +3017,7 @@ def create_app(
                 stages.stopped(goal),
                 goal.get("sysadmin_stop_reason"),
                 owners.access_of(goal) == access_levels.CHANGE and muxxy_devs.may_work(goal),
-                functools.partial(needs.left_to_sysadmin, goal),
+                functools.partial(needs.left_to_sysadmin, goal, of_goal),
             )
 
     # For each goal no sweep covers: when its issues' states were last read from the tracker, and whether

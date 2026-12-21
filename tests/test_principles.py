@@ -95,6 +95,7 @@ FLIPS: dict[str, tuple] = {
             "ended_outside",
             "security_refused",
             "own_limit",
+            "owner_on_github",
             "split_left",
             "actions_down",
             "missing_long",

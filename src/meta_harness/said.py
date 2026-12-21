@@ -225,11 +225,11 @@ KINDS: dict[str, Kind] = {
     ),
     "needs_github_app": Kind(
         "Muxxy's GitHub App is not installed on this task's repository.",
-        "Install it on the repository from its page on GitHub, then retry the task.",
+        "The task waits for a sysadmin to install the App there, and can be retried after that.",
     ),
     "needs_github_app_permission": Kind(
         "Muxxy's GitHub App reaches this task's repository but lacks a permission the task needs.",
-        "A sysadmin grants it in the App's settings on GitHub, then retry the task.",
+        "The task waits for a sysadmin to give the App that permission on GitHub, and can be retried after that.",
     ),
     "needs_sandbox_change": Kind(
         "The task's run stopped: {what}",
@@ -247,6 +247,10 @@ KINDS: dict[str, Kind] = {
     "canceled_with_pull_request": Kind(
         "The task was canceled, and {pr} is still open.",
         "Merge it or close it on GitHub: Muxxy does neither for a canceled task.",
+    ),
+    "canceled_open_sysadmin": Kind(
+        "The task was canceled, and {pr} is still open.",
+        "It waits for a sysadmin to merge it or close it on GitHub: Muxxy does neither for a canceled task.",
     ),
     "canceled": Kind("The task was canceled.", "Nothing is left to do for it."),
     "failed_goal_ended": Kind("The task failed, and its goal {ended}.", "Nothing is left to do for it."),
@@ -497,6 +501,10 @@ KINDS: dict[str, Kind] = {
     "merge_blocked": Kind(
         "Every check {pr} needs passed, and GitHub still refuses the merge.",
         "Give what GitHub wants on the pull request, such as an approval, then press Merge.",
+    ),
+    "merge_blocked_sysadmin": Kind(
+        "Every check {pr} needs passed, and GitHub still refuses the merge.",
+        "It waits for a sysadmin to give what GitHub wants on the pull request, such as an approval, and then press Merge.",
     ),
     "merge_wait_stale": Kind(
         "The merge of {pr} has waited a day on {on}.", "Press Restart checks to run its checks again, or press Merge."
@@ -2244,6 +2252,8 @@ def not_plain(as_written: str | None = "") -> dict[str, Any]:
 # How the Task Manager's panel on a task opens, by who has the task: said before the standing's own sentence.
 PANEL_OPENS = {
     "operator": "I need you on this one.",
+    # Read by anyone else while a task waits for one (tasks/service.py).
+    "sysadmin": "A sysadmin has the next step.",
     "supervisor": "I have this one.",
     "workflow": "Nothing for you to do: the task is running.",
     "scheduler": "Nothing for you to do: the task is waiting its turn.",

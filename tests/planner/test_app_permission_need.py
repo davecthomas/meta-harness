@@ -1,4 +1,4 @@
-"""An issue that waits for a permission of the GitHub App waits for a sysadmin (planner/needs.py of_app): each one is
+"""An issue that waits for a permission of the GitHub App waits for a sysadmin (planner/needs.py for_sysadmins): each one is
 asked for it once, with the App's page, whoever's goal it is in. The goal's own person is asked nothing, gets no link,
 and reads at the top of the goal that it waits for a sysadmin. No test calls GitHub."""
 
@@ -23,12 +23,23 @@ SAID = (
 )
 
 
+def end_goals() -> None:
+    """Ends the open goals these tests made, so another test's list of needs holds none of them."""
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.goal SET status = 'canceled' WHERE created_by = ANY(%s) AND status <> 'met'",
+            ([ROOT, PAT, ANA],),
+        )
+
+
 @pytest.fixture(autouse=True)
 def the_app(team, monkeypatch):  # noqa: F811
     """An App with a page, and no issue of another test that waits for it."""
     with db.connect(autocommit=True) as conn:
         conn.execute("UPDATE planner.issue_link SET held_kind = NULL, held_reason = NULL WHERE held_kind = 'access'")
     monkeypatch.setattr(needs, "app_page", lambda goal: "" if acting.of(goal) else PAGE)
+    yield
+    end_goals()
 
 
 def _waiting(owner: str, repo: str, status: str = "active", acts_as: str | None = "") -> tuple[str, str]:
@@ -90,7 +101,7 @@ def test_work_that_names_nobody_reads_the_need_so_its_change_is_told(client):  #
     """The planner's watch tells each page when a goal's needs change, and an operator's key reads every goal."""
     goal, _ = _waiting(PAT, OWN)
     assert [n["goal_ids"] for n in _asked(client, OPERATOR)] == [[goal]]
-    assert [n["goal_id"] for n in needs.gather(FakeTasks()) if needs.of_app(n)] == [goal]
+    assert [n["goal_id"] for n in needs.gather(FakeTasks()) if needs.for_sysadmins(n)] == [goal]
 
 
 def test_a_persons_own_connection_that_lacks_the_scope_is_still_theirs_to_fix(client):  # noqa: F811

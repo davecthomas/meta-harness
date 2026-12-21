@@ -44,6 +44,7 @@ NOT_OUTSIDE = (
     "pull_request_ended",
     "stopped_by_switch",
     "canceled_with_pull_request",
+    "canceled_open_sysadmin",
     "canceled",
     "goal_not_active",
     "budget_hold",
@@ -65,6 +66,7 @@ NOT_OUTSIDE = (
     "security_refused",
     "merge_unreviewed",
     "merge_blocked",
+    "merge_blocked_sysadmin",
     "needs_github_connection",
     "needs_model_key",
     "needs_github_app",
@@ -76,6 +78,15 @@ NOT_OUTSIDE = (
 # so the task's page, the needs list, the Board and the tracker say the same thing. Asked at every level of autonomy,
 # never set aside, never tried on a stronger model.
 PERMISSIONS = failures.PERMISSION_SITUATIONS
+# The situations a sysadmin alone lifts, whoever owns the goal: what the deployment's GitHub App lacks, and a step on
+# GitHub's own pages for a goal whose owner has no access there (Facts.owner_on_github). A sysadmin is asked, and
+# anyone else reads that the task waits for one (planner/actions.py for_sysadmin, tasks/service.py).
+FOR_SYSADMIN = (
+    "needs_github_app",
+    "needs_github_app_permission",
+    "merge_blocked_sysadmin",
+    "canceled_open_sysadmin",
+)
 # Situations in which nothing is left to do for a task, and nobody has it: it was canceled, or its goal was and
 # the task ended or is parked. Their decisions are recorded under the planner, whose sweep closes what is left
 # of a goal, and a reader is told the task is over, not that the planner has work on it.
@@ -230,6 +241,9 @@ class Facts:
     # (failures.HELD_IMPROVE); a person who may approve a change to Muxxy's own repo (failures.HELD_APPROVAL), or its
     # owner once it was sent back (failures.HELD_SENT_BACK). Empty when nothing held it.
     held: str = ""
+    # Whether the goal's owner may act on the task's repo on GitHub's own pages. A Muxxy dev has no access of their own
+    # to Muxxy's own repo, so a step there is a sysadmin's (FOR_SYSADMIN).
+    owner_on_github: bool = True
     # What the last two holds name in their sentence: who may approve it and why, or who sent it back.
     approval: dict[str, Any] | None = None
     # A security review refused the pull request after its one fix run (failures.Read.security_refused).
@@ -783,6 +797,14 @@ def _decide(facts: Facts) -> Decision:
                 kind="stopped_by_switch",
             )
         if facts.pull == "open":
+            if not facts.owner_on_github:
+                return Decision(
+                    "operator",
+                    "canceled_open_sysadmin",
+                    "the task was canceled and its pull request is still open",
+                    kind="canceled_open_sysadmin",
+                    facts=_named(facts),
+                )
             return Decision(
                 "operator",
                 "canceled_with_pull_request",
@@ -1671,11 +1693,18 @@ def _to_merge(facts: Facts) -> Decision:
             facts={"on": how, **_named(facts)},
         )
     if how == "blocked":
+        refused = (
+            f"every check {_pr(facts)} needs passed, and GitHub still refuses the merge: a rule on its branch is not "
+            "met yet"
+        )
+        if not facts.owner_on_github:
+            return Decision(
+                "operator", "merge_blocked_sysadmin", refused, kind="merge_blocked_sysadmin", facts=_named(facts)
+            )
         return Decision(
             "operator",
             "merge_blocked",
-            f"every check {_pr(facts)} needs passed, and GitHub still refuses the merge: a rule on its branch is not "
-            "met yet",
+            refused,
             ask=f"GitHub wants something only a person gives before {_pr(facts)} merges, such as an approval. Give "
             "it on GitHub, then press Merge on the task's page.",
             kind="merge_blocked",
@@ -1887,6 +1916,7 @@ RULES: dict[str, Rule] = {
     "issue_left_pull_open": Rule(("canceled",), _PLAN),
     "stopped_by_switch": Rule(("stopped_by_switch",), _OP),
     "canceled_with_pull_request": Rule(("canceled_with_pull_request",), _OP),
+    "canceled_open_sysadmin": Rule(("canceled_open_sysadmin",), _OP),
     "canceled": Rule(("canceled",), _PLAN),
     "failed_goal_ended": Rule(("failed_goal_ended",), _PLAN),
     "waits_for_work": Rule(("waits_for_work",), _SUP),
@@ -1970,6 +2000,7 @@ RULES: dict[str, Rule] = {
     "ready_checks_failed": Rule(("ready",), _OP),
     "ready_check_stopped": Rule(("ready",), _OP),
     "merge_blocked": Rule(("merge_blocked",), _OP),
+    "merge_blocked_sysadmin": Rule(("merge_blocked_sysadmin",), _OP),
     "merge_wait_stale": Rule(("merge_wait_stale",), _OP),
     "merge_waiting": Rule(("merge_waiting",), _SUP),
     "merge_refused": Rule(("merge_refused",), _OP),

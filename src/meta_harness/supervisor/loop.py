@@ -481,6 +481,7 @@ class Supervisor:
                 cancel_requested=bool(task.get("cancel_requested")),
                 held=failures.of(task).held,
                 approval=_approval(task),
+                owner_on_github=await asyncio.to_thread(_owner_on_github, goal, task),
                 security_refused=failures.of(task).security_refused,
                 unreviewed=failures.of(task).unreviewed,
                 # A planning task is taken up with Plan again, from its goal.
@@ -1235,6 +1236,13 @@ def _goal_state(goal: dict | None, task: dict) -> str:
     if goal.get("status") == "reviewing" and kinds.of(task) == kinds.DOCUMENT_FIX:
         return "active"
     return str(goal["status"])
+
+
+def _owner_on_github(goal: dict | None, task: dict) -> bool:
+    """Whether the goal's owner may act on the task's repo on GitHub's own pages. A Muxxy dev has no access of their own
+    to Muxxy's own repo, where the GitHub App works for them (acting.for_repo). A task of no goal is a sysadmin's."""
+    owner = owners.owner_of(goal) if goal else ""
+    return not owner or bool(acting.for_repo(owner, str(task.get("repo") or "")))
 
 
 def _goal(goal_id: str) -> dict | None:
