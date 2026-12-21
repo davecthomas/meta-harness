@@ -11,9 +11,10 @@ import { ConfirmButton } from "../../components/ConfirmButton";
 import { ReadFailed } from "../../components/ReadFailed";
 import { AsWritten } from "../../components/Said";
 import { Facts } from "../../components/ui";
-import { readNow, useData } from "../../data";
+import { readNow } from "../../data";
 import { dateTimeWithZone, number } from "../../display";
 import { approvers, whyHeld } from "./approvalWords";
+import { useShownChange } from "./shownChange";
 import { offers } from "./TaskManagerPanel";
 import { TASK } from "./taskCommands";
 
@@ -22,9 +23,12 @@ const MOST = 4000;
 
 const plural = (count: number, one: string, many = `${one}s`) => `${number(count)} ${count === 1 ? one : many}`;
 
+// A fact of a change Muxxy has not read from GitHub.
+const UNREAD = "Not read yet";
+
 // How the change's checks stand on GitHub (code_hosts/base.py CHECKS_STATES), in words.
 function checksSaid(checks: Shown["checks"]): string {
-  if (!checks) return "Not read yet";
+  if (!checks) return UNREAD;
   const named = (names: string[]) => (names.length ? `: ${names.join(", ")}` : "");
   if (checks.state === "passed") return "All passed";
   if (checks.state === "pending") return "Still running";
@@ -47,11 +51,7 @@ export function ChangeApproval({ task }: { task: Task }) {
   const waits = !!task.approval?.waits;
   const sentBack = !!task.approval?.sent_back;
   const shown = (waits || sentBack) && !push;
-  // Read again on a pace only while its checks run, which this same read says.
-  const [going, setGoing] = useState(false);
-  const { data, error, more } = useData(shown ? api.taskApproval(task.id, going) : null);
-  const running = data?.checks?.state === "pending";
-  if (data && running !== going) setGoing(running);
+  const { data, error, more } = useShownChange(shown ? task.id : null);
   // The commit the page first showed. One that came since closes an open dialog, and the page says to read it.
   const [first, setFirst] = useState("");
   const head = data?.head_sha ?? "";
@@ -61,8 +61,10 @@ export function ChangeApproval({ task }: { task: Task }) {
     return <Panel title="Waiting for approval"><Facts items={why(task.approval?.needs, task.approval?.why)} /></Panel>;
   }
   if (!shown) return null;
-  const presses = data?.presses ?? [];
-  const title = sentBack ? "Sent back" : presses.length ? "Waiting for your approval" : "Waiting for approval";
+  // A press names the commit on the page, so with none there is no button.
+  const presses = head ? data?.presses ?? [] : [];
+  const theirs = presses.length > 0 || (!head && !!task.approval?.presses.length);
+  const title = sentBack ? "Sent back" : theirs ? "Waiting for your approval" : "Waiting for approval";
   return (
     <Panel title={title}>
       {error && <ReadFailed what="the change" error={error} more={more} />}
@@ -75,8 +77,8 @@ export function ChangeApproval({ task }: { task: Task }) {
               <Text size="sm" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} data-testid="sent-back-comment"><AsWritten>{data.sent_back.comment}</AsWritten></Text>
             </Stack>
           )}
-          {data.read_now === false && <Text size="sm">GitHub did not answer, so this is the change as Muxxy last read it.</Text>}
-          <Facts items={facts(task, data, presses.length > 0, sentBack)} />
+          {data.read_now === false && <Text size="sm" role="status">{unread(head, theirs)}</Text>}
+          <Facts items={facts(task, data, theirs, sentBack)} />
           <Review taskId={task.id} data={data} />
           {presses.length > 0 && first && head !== first && <Text size="sm" fw={600} role="status">The pull request got a new commit after this page loaded. Read the change before you press.</Text>}
           {presses.length > 0 && <Presses key={head} taskId={task.id} head={head} presses={presses} comment={comment} onComment={setComment} />}
@@ -84,6 +86,13 @@ export function ChangeApproval({ task }: { task: Task }) {
       )}
     </Panel>
   );
+}
+
+// What the page says while GitHub does not answer. head: the commit of the change as Muxxy last read it, if it has.
+// theirs: the reader may approve it.
+function unread(head: string, theirs: boolean): string {
+  if (head) return "GitHub did not answer, so this is the change as Muxxy last read it. Muxxy keeps trying.";
+  return `GitHub did not answer, so Muxxy has not read this change yet. It keeps trying${theirs ? ", and the buttons show here once it has" : ""}.`;
 }
 
 function Panel({ title, children }: { title: string; children: ReactNode }) {
@@ -107,11 +116,11 @@ function why(needs: string | undefined, reason: string | undefined, may = false)
 // What the change is and why it waits. A fact the service leaves out has no row.
 function facts(task: Task, data: Shown, may: boolean, sentBack: boolean): [string, ReactNode][] {
   const { files = [], protected_files: held = [], authors = [], approved } = data;
-  const size = files.length ? `${plural(files.length, "file")}, ${plural(data.lines_added ?? 0, "line")} added, ${number(data.lines_removed ?? 0)} removed` : "Not read yet";
+  const size = files.length ? `${plural(files.length, "file")}, ${plural(data.lines_added ?? 0, "line")} added, ${number(data.lines_removed ?? 0)} removed` : UNREAD;
   const rows: [string, ReactNode][] = [];
   if (authors.length) rows.push(["Changed by", authors.join(", ")]);
   if (!sentBack) rows.push(...why(data.needs || task.approval?.needs, data.why || task.approval?.why, may));
-  rows.push(["Size", size], ["Checks", checksSaid(data.checks)], ["Protected files", held.length ? <Files paths={held} /> : "None"]);
+  rows.push(["Size", size], ["Checks", checksSaid(data.checks)], ["Protected files", held.length ? <Files paths={held} /> : files.length ? "None" : UNREAD]);
   if (approved?.ended) {
     rows.push(["Earlier approval", (
       <Stack gap={4}>
@@ -128,10 +137,12 @@ interface Finding { path?: string | null; line?: number | null; body?: string }
 function Verdict({ icon: Icon, color, says, link, summary, findings = [] }: { icon: Icon; color: string; says: string; link?: ReactNode; summary?: string; findings?: Finding[] }) {
   return (
     <Stack gap={4}>
-      <Group gap={6}>
-        <Icon size={18} color={color} aria-hidden />
-        <Text size="sm" fw={600}>{says}</Text>
-        {link}
+      <Group gap={6} wrap="nowrap" align="flex-start">
+        <Icon size={18} color={color} aria-hidden style={{ flexShrink: 0, marginTop: 2 }} />
+        <Group gap={6}>
+          <Text size="sm" fw={600}>{says}</Text>
+          {link}
+        </Group>
       </Group>
       {summary && <Text size="sm" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}><AsWritten>{summary}</AsWritten></Text>}
       {findings.map((finding, i) => (
@@ -152,12 +163,15 @@ function Review({ taskId, data }: { taskId: string; data: Shown }) {
   const passed = !!review && (review.verdict === "clean" || !open.length);
   const older = review?.head_sha && data.head_sha && review.head_sha !== data.head_sha ? " an earlier commit" : "";
   const link = <Anchor component={Link} to={`/tasks/${taskId}?tab=reviews`} size="sm">See the review</Anchor>;
+  // Muxxy cannot tell whether the security review read this commit: GitHub did not answer, or the review came first.
+  const which = security?.current === false ? " an earlier commit" : "";
+  const secured = security?.current == null ? "The last security review" : "The security review";
   return (
     <>
       {!review && <Verdict icon={IconCircleDashed} color={NONE} says="Muxxy has not reviewed it yet" />}
       {review && passed && <Verdict icon={IconCircleCheck} color={GOOD} says={older ? `Muxxy's review passed${older}` : "Muxxy's review passed"} link={link} summary={review.summary} />}
       {review && !passed && <Verdict icon={IconAlertTriangle} color={BAD} says={`Muxxy's review left ${plural(open.length, "finding")}${older ? ` on${older}` : ""}`} link={link} summary={review.summary} findings={open} />}
-      {security && <Verdict icon={security.passed ? IconCircleCheck : IconAlertTriangle} color={security.passed ? GOOD : BAD} says={security.passed ? "The security review passed" : "The security review refused it"} summary={security.summary} findings={security.passed ? [] : security.findings} />}
+      {security && <Verdict icon={security.passed ? IconCircleCheck : IconAlertTriangle} color={security.passed ? GOOD : BAD} says={security.passed ? `${secured} passed${which}` : `${secured} refused${which || " it"}`} summary={security.summary} findings={security.passed ? [] : security.findings} />}
     </>
   );
 }
@@ -183,7 +197,7 @@ function Presses({ taskId, head, presses, comment, onComment }: { taskId: string
         leftSection={<IconBolt size={16} />}
         label="YOLO"
         title="YOLO this change?"
-        says="Muxxy reviews the change once more, fixes anything it finds, then merges it. It counts as your approval. You're asked again only if Muxxy can't fix what it finds."
+        says="Muxxy reviews the change once more, fixes anything it finds, then merges it. It counts as your approval. You're asked again if Muxxy can't fix what it finds, or if someone else changes it."
         onConfirm={press((run) => run(api.approveYolo(taskId, head)))}
       />
     ),

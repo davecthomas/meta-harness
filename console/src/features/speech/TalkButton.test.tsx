@@ -39,12 +39,18 @@ function Go({ to }: { to: string }) {
 }
 
 // The header's button on a fake conversation, for a person Muxxy says `may` talk or not. The conversation holds
-// the same answer against a press as the console's own does (talk.ts). send: answers a send, in place of `{}`.
-function show(may: Talk = CAN, roles: string[] = ["operator"], send: (url: string, init: RequestInit) => Promise<Response> = () => answer({})): FakeTalk {
+// the same answer against a press as the console's own does (talk.ts). send: answers a send, in place of `{}`. task:
+// answers a read of task t-1.
+function show(
+  may: Talk = CAN,
+  roles: string[] = ["operator"],
+  send: (url: string, init: RequestInit) => Promise<Response> = () => answer({}),
+  task: () => Promise<Response> = () => answer({ id: "t-1", title: "Export button", status: "ready" }),
+): FakeTalk {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (init?.method && init.method !== "GET") return send(url, init);
     if (url === "/v1/goals/g-1") return answer({ id: "g-1", title: "Speed up the build", status: "active", issues: [] });
-    if (url === "/v1/tasks/t-1") return answer({ id: "t-1", title: "Export button", status: "ready" });
+    if (url === "/v1/tasks/t-1") return task();
     return answer(url.startsWith("/v1/me/talk") ? may : { identity: "pat@example.com", roles });
   });
   const fake = fakeTalk({ barred: () => whyNot(may, roles.includes("admin")) });
@@ -55,6 +61,7 @@ function show(may: Talk = CAN, roles: string[] = ["operator"], send: (url: strin
         <Routes>
           <Route path="/" element={<Go to="/goals/g-1" />} />
           <Route path="/goals/:goalId" element={<p>the goal</p>} />
+          <Route path="/tasks/:taskId" element={<p>the task</p>} />
           <Route path="/settings" element={<p>settings</p>} />
           <Route path="/config" element={<p>configuration</p>} />
         </Routes>
@@ -329,6 +336,23 @@ test("a command runs its send once with no question of its own, and its line say
   expect(lines()[1]).toEqual(["done", "DoneMerge the task's pull request: Export button"]);
   expect(screen.queryByRole("dialog", { name: "Merge this pull request?" })).toBeNull();
   expect(sends).toHaveLength(1);
+});
+
+test("asked aloud to merge a change that a person approves, Muxxy opens the task's page and merges nothing", async () => {
+  const approval = { waits: true, sent_back: false, needs: "sysadmin", why: "new_dev", yolo: false, presses: ["yolo", "merge"], merges: true };
+  let row: object | null = { id: "t-1", title: "Export button", status: "ready", approval };
+  const sends: string[] = [];
+  const fake = show(CAN, ["operator"], (url) => (sends.push(url), answer({})), () => (row ? answer(row) : answer({ detail: "Not now." }, 400)));
+  const socket = await turnOn(fake);
+  hear(fake, { type: "run", id: "c-1", command: "tasks.merge", given: { task: "t-1" } });
+  expect(await screen.findByText("the task")).toBeTruthy();
+  const says = "A change to Muxxy is approved on its task's page, which is open now. Read the change there.";
+  await waitFor(() => expect(ranAs(socket.sent)).toEqual([{ type: "ran", id: "c-1", ok: false, says }]));
+  // Its row could not be read, so Muxxy cannot tell whether a merge would approve it.
+  row = null;
+  hear(fake, { type: "run", id: "c-2", command: "tasks.merge", given: { task: "t-1" } });
+  await waitFor(() => expect(ranAs(socket.sent).at(-1)).toEqual({ type: "ran", id: "c-2", ok: false, says: "Muxxy could not read the task, so it did not merge it. Ask again." }));
+  expect(sends).toEqual([]);
 });
 
 test("a command the service refuses tells Muxxy and the person the same sentence a page shows", async () => {

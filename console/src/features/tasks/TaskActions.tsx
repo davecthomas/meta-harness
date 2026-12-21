@@ -4,6 +4,7 @@ import { api, type Task } from "../../api";
 import { CommandButton } from "../../components/CommandButton";
 import { useData } from "../../data";
 import { MERGES, offeredMoves } from "./TaskManagerPanel";
+import { useShownCommit } from "./shownChange";
 import { MERGE_SAYS, TASK } from "./taskCommands";
 
 // What each action does, said on the button's tooltip and in its dialog, so none has to be guessed.
@@ -42,12 +43,13 @@ export function TaskActions({ task, merged }: {
   merged: boolean;
 }) {
   const says = useRetryRule(task);
+  const commit = useShownCommit(task);
   const offered = offeredMoves(task);
-  const canMerge = offered.some((move) => MERGES.includes(move)) && !merged;
+  const canMerge = offered.some((move) => MERGES.includes(move)) && !merged && commit !== null;
   return (
     <>
       {says && <Text size="sm" c="dimmed">{says}</Text>}
-      {canMerge && <CommandButton command={TASK.merge} given={{ task: task.id }} color="teal" variant="light" leftSection={<IconGitMerge size={16} />} />}
+      {canMerge && <CommandButton command={TASK.merge} given={{ task: task.id, commit }} color="teal" variant="light" leftSection={<IconGitMerge size={16} />} />}
     </>
   );
 }

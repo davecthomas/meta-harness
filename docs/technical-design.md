@@ -5773,8 +5773,8 @@ their own level, and nothing it is worked out from, at `GET /v1/me/trust`.
 dev's record (`features/admin/TrustRecord.tsx`): each entry with its outcome, the reason for its review and who decided, and
 the merges nobody reviewed. Mark as reverted, Remove the mark and Start over are there. User activity charts each score
 over time. A dev's Settings show their level and what it means for their changes (`MyTrust.tsx`,
-`components/TrustLevel.tsx`). No page they can open gives a number, a count or the rule behind the level, and the
-Help topic for Muxxy devs, which shows to whoever reads the goals the devs share, says none either. Both pages
+`components/TrustLevel.tsx`). No page they can open gives a number, a count or the rule behind the level. Nor
+does their Help: the topic on scores and their numbers shows only to who reads the Users page. Both pages
 change as the record does: a new entry's event, `trust_entry_added`, reaches sysadmins alone, and `trust_level_changed`
 reaches only the dev whose level moved and says no more than that.
 
@@ -5800,11 +5800,18 @@ and the change waits again with what changed, when:
 - the approver may no longer approve it, which each merge checks again.
 
 **The presses** (`tasks/approval_api.py`) are on the task's page, whose facts come from `GET /v1/tasks/{id}/approval`.
-Each works out again who may make it, and is for the commit the person was shown: another commit answers 409.
+Each works out again who may make it, and is for the commit the person was shown: another commit answers 409. A press
+that names no commit is for the last one Muxxy kept of the change, and answers 409 when it kept none. So while GitHub
+does not answer for a change Muxxy has not read yet, the page offers no press and reads again on a pace. A security
+review is shown with whether it read the change as it is now, by the digest of the files it was about
+(`security_review.for_page`).
 The panel there (`features/tasks/ChangeApproval.tsx`) draws the buttons the answer's `presses` lists, in that order,
 and works out none itself. While the change waits, no other control on the page merges it
-(`TaskManagerPanel.tsx` `offeredMoves`). Whoever may not approve it reads why it waits and who can. A press that is
-refused reads the task and the change again, so the page shows where it stands.
+(`TaskManagerPanel.tsx` `offeredMoves`). A merge before it waits, or after GitHub refused an approved one, is an
+approval too, so those controls name the commit as well (`shownChange.ts`). Nothing away from the page merges a change
+that needs an approval: the command palette offers to open the page, a spoken merge opens it, Needs you opens it for a
+review left unsettled, and Unstick leaves the task and says why. Whoever may not approve it reads why it waits and who
+can. A press that is refused reads the task and the change again, so the page shows where it stands.
 
 - **YOLO** (`POST /v1/tasks/{id}/approval/yolo`), a sysadmin's alone: one new review round with its fixes, a security
   review for a held path, then the merge. When the fix rounds run out, or the security review refuses twice, the

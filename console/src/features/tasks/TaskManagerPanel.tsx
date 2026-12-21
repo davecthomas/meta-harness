@@ -12,6 +12,7 @@ import { retryLimit } from "./Remedies";
 import { TASK } from "./taskCommands";
 import { heldBy, WaitsOnOutside } from "../../components/Outside";
 import { stepOwner } from "./owners";
+import { useShownCommit } from "./shownChange";
 import { Said } from "../../components/Said";
 import type { Run } from "../../action";
 import { useTaskLink } from "../overview/needsYou";
@@ -150,12 +151,15 @@ function OpenApp({ task }: { task: Task }) {
 export function TaskMoves({ task, moves, onChanged }: { task: Task; moves: string[]; onChanged?: () => void }) {
   const [done, setDone] = useState<string | null>(null);
   const known = movesFor(task);
-  const offered = moves.filter((id) => id === OPEN_APP || (known[id] && (!known[id].to || known[id].to!(task))));
+  // A merge that approves the change names the commit its reader was shown, and none is drawn before there is one.
+  const commit = useShownCommit(task);
+  const drawn = (id: string) => known[id] && (!known[id].to || known[id].to!(task)) && !(commit === null && MERGES.includes(id));
+  const offered = moves.filter((id) => id === OPEN_APP || drawn(id));
   if (!offered.length) return null;
 
   const go = (id: string) => async (run: Run) => {
     try {
-      await run(described(known[id].command!, { task: task.id, amount: retryLimit(task, false) }));
+      await run(described(known[id].command!, { task: task.id, amount: retryLimit(task, false), commit: commit ?? undefined }));
       setDone(id);
     } finally {
       onChanged?.();

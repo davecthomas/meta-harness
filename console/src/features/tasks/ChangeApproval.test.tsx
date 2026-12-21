@@ -2,8 +2,9 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import { api, type ChangeApproval as Shown, type Task, type TaskApproval } from "../../api";
+import { api, APPROVAL_CHECKS_MS, type ChangeApproval as Shown, type Task, type TaskApproval } from "../../api";
 import { changed, forget, useData } from "../../data";
+import { fakeTime, pass } from "../../testClock";
 import { theme } from "../../theme";
 import { ChangeApproval } from "./ChangeApproval";
 import { TaskActions } from "./TaskActions";
@@ -134,7 +135,7 @@ test("each finding of the review, a failed check and a refused security review a
   served({
     checks: { state: "failed", failed: ["python tests"], missing: [] }, protected_files: [".github/workflows/deploy.yml"],
     review: { round: 1, verdict: "changes_requested", summary: "One thing to fix.", findings: [{ index: 0, path: "a.py", line: 4, body: "It counts twice." }, { index: 1, path: "a.py", line: 9, body: "Dismissed.", dismissed: { by: "x" } }], head_sha: "0000000", created_at: "2026-12-02T09:00:00Z" } as unknown as Shown["review"],
-    security_review: { passed: false, summary: "It prints a key.", findings: [{ path: "deploy.yml", line: 12, body: "Prints the deploy key." }], reviewer: "x", reviewed_at: "2026-12-02T09:00:00Z" },
+    security_review: { passed: false, summary: "It prints a key.", findings: [{ path: "deploy.yml", line: 12, body: "Prints the deploy key." }], reviewer: "x", reviewed_at: "2026-12-02T09:00:00Z", current: true },
     approved: { by: "dave@example.com", yolo: false, at: "2026-12-01T10:00:00Z", head_sha: "1", ended: "The change got a new commit.", changed_since: ["a.py"] },
   });
   show();
@@ -149,12 +150,67 @@ test("each finding of the review, a failed check and a refused security review a
   expect(panel).toContain("The security review refused itIt prints a key.deploy.yml:12 Prints the deploy key.");
 });
 
+test("a security review of an earlier commit says so, and one Muxxy cannot place says only that it is the last", async () => {
+  for (const [passed, current, says] of [
+    [true, true, "The security review passed"],
+    [true, false, "The security review passed an earlier commit"],
+    [false, false, "The security review refused an earlier commit"],
+    [true, null, "The last security review passed"],
+    [false, null, "The last security review refused it"],
+  ] as const) {
+    served({ security_review: { passed, current, summary: "", findings: [], reviewer: "x", reviewed_at: "2026-12-02T09:00:00Z" } });
+    const { unmount } = show();
+    expect(await screen.findByText(/security review/)).toHaveProperty("textContent", says);
+    unmount();
+    forget();
+  }
+});
+
+test("while GitHub does not answer, a change Muxxy has not read shows no button, and its approver reads why", async () => {
+  fakeTime();
+  const service = served({ read_now: false, head_sha: "", files: [], review: null, checks: null, presses: [] });
+  show();
+  expect(await screen.findByText("GitHub did not answer, so Muxxy has not read this change yet. It keeps trying, and the buttons show here once it has.")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Waiting for your approval" })).toBeTruthy();
+  for (const name of ["Size", "Checks", "Protected files"]) expect(fact(name), name).toBe("Not read yet");
+  expect(screen.queryByTestId("approval-presses")).toBeNull();
+  // Even presses with no commit draw nothing: a press would name none.
+  service.now = { ...service.now, presses: ALL };
+  await pass(APPROVAL_CHECKS_MS + 1000);
+  expect(screen.queryByTestId("approval-presses")).toBeNull();
+  // GitHub answers, and the page reads it with no reload.
+  service.now = change;
+  await pass(APPROVAL_CHECKS_MS + 1000);
+  expect(await screen.findByTestId("approval-presses")).toBeTruthy();
+  expect(screen.queryByText(/GitHub did not answer/)).toBeNull();
+});
+
+test("a merge away from the panel that approves the change names the commit it was shown, and shows once there is one", async () => {
+  // Muxxy's review is unsettled, so the change does not wait yet and the panel is not drawn, and a sysadmin's merge approves it.
+  const held = task({ ...waiting, waits: false, presses: [], merges: true }, { status: "review_unresolved" });
+  const service = served({ head_sha: "", read_now: false, presses: [] });
+  const { unmount } = show(held);
+  await waitFor(() => expect(screen.getByTestId("task-manager-panel")).toBeTruthy());
+  await act(async () => undefined);
+  const merges = () => screen.queryAllByRole("button", { name: /merge/i });
+  expect(merges(), "no commit was shown").toEqual([]);
+  unmount();
+  forget();
+  service.now = change;
+  show(held);
+  await waitFor(() => expect(merges().length).toBeGreaterThan(0));
+  fireEvent.click(merges()[0]);
+  const asks = await screen.findByRole("dialog");
+  fireEvent.click(within(asks).getByRole("button", { name: /^Merge/ }));
+  await waitFor(() => expect(service.sent).toEqual([{ url: "/v1/tasks/t-1/merge", body: { head: HEAD } }]));
+});
+
 test("YOLO says what it does and asks first, and names the commit the page shows", async () => {
   const service = served();
   show();
   fireEvent.click(await screen.findByRole("button", { name: "YOLO" }));
   const asks = await screen.findByRole("dialog", { name: "YOLO this change?" });
-  expect(asks.textContent).toContain("Muxxy reviews the change once more, fixes anything it finds, then merges it. It counts as your approval.");
+  expect(asks.textContent).toContain("Muxxy reviews the change once more, fixes anything it finds, then merges it. It counts as your approval. You're asked again if Muxxy can't fix what it finds, or if someone else changes it.");
   expect(service.sent).toEqual([]);
   fireEvent.click(within(asks).getByRole("button", { name: "YOLO" }));
   await waitFor(() => expect(service.sent).toEqual([{ url: "/v1/tasks/t-1/approval/yolo", body: { head: HEAD } }]));

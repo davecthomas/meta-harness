@@ -349,7 +349,8 @@ export function TaskPage() {
             </Group>
           </Stack>
       <ErrorAlert error={failed?.error ?? null} more={failed?.more} />
-      <ChangeApproval task={task} />
+      {/* One page serves every task, so the commit and the comment one task's panel keeps go with that task. */}
+      <ChangeApproval key={task.id} task={task} />
       <ReviewBanner task={{ ...task, status }} events={events} />
       <OperatorReview task={{ ...task, status }} rounds={rounds ?? []} />
       <BudgetHold task={{ ...task, status }} />

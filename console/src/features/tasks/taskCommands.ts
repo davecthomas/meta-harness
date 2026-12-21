@@ -11,12 +11,12 @@ const task = (given: Given) => taken(given, "task");
 export const MERGE_SAYS = "Merges the pull request through the merge queue, even if the goal's auto-merge is off. The task then waits for the checks on the merge commit.";
 
 export const TASK = {
-  // commit: the one the page showed, given by the approval of a change to Muxxy's own repo (ChangeApproval.tsx).
-  merge: sending("tasks.merge", { label: "Merge the task's pull request", short: "Merge" }, "Merges the task's pull request once its checks pass.", { takes: ["task"], may: ["commit"] }, sends("mergeTask", (given) => [task(given), given.commit]), {
+  // commit: the one the page showed, given when the merge approves a change to Muxxy's own repo (shownChange.ts).
+  merge: { merges: true, ...sending("tasks.merge", { label: "Merge the task's pull request", short: "Merge" }, "Merges the task's pull request once its checks pass.", { takes: ["task"], may: ["commit"] }, sends("mergeTask", (given) => [task(given), given.commit]), {
     title: "Merge this pull request?",
     says: `${MERGE_SAYS} A merge to the repository's default branch cannot be undone from here.`,
     confirm: "Merge",
-  }),
+  }) },
   // amount: the spend limit for the next runs, from the task's row (Remedies.tsx retryLimit). Left out, the task
   // keeps its own. Two commands, since a retry runs on the task's own models or on a stronger one.
   retry: sending("tasks.retry", { label: "Retry the task", short: "Retry" }, "Sends the task back to the queue to run again.", { takes: ["task"], may: ["amount"] }, sends("retryTask", (given) => [task(given), given.amount])),
@@ -86,6 +86,16 @@ export const TASK = {
 // The task's forms, each a command that opens the page that holds it and names the sends it runs. A person fills
 // the form in: the review of the task's changes, and the approval of its workflow change or of its whole change, each
 // read first.
+export const APPROVE_CHANGE: Command = {
+  id: "tasks.approve_change",
+  label: "Approve the task's change",
+  says: "Opens the task, where you read its change and approve it or send it back.",
+  takes: ["task"],
+  changes: false,
+  names: ["approveYolo", "reviewAgain", "sendChangeBack"],
+  runs: opens((given) => `/tasks/${task(given)}`),
+};
+
 export const TASK_FORMS: Command[] = [
   {
     id: "tasks.review",
@@ -106,13 +116,5 @@ export const TASK_FORMS: Command[] = [
     names: ["approveWorkflowChange"],
     runs: opens((given) => `/tasks/${task(given)}`),
   },
-  {
-    id: "tasks.approve_change",
-    label: "Approve the task's change",
-    says: "Opens the task, where you read its change and approve it or send it back.",
-    takes: ["task"],
-    changes: false,
-    names: ["approveYolo", "reviewAgain", "sendChangeBack"],
-    runs: opens((given) => `/tasks/${task(given)}`),
-  },
+  APPROVE_CHANGE,
 ];

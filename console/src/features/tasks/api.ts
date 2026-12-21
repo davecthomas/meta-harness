@@ -115,8 +115,9 @@ export interface WorkflowChange { digest: string; files: string[]; diff: string 
 // needs and why: who may approve it, and why it waits. authors: everyone who steered it, as a page names them.
 // head_sha: the commit these facts are for, which each press names. read_now: false when GitHub did not answer, so
 // the facts are the last ones Muxxy read. protected_files: the files it touches that always wait for a sysadmin.
-// approved: the last approval, with why it ended and the files that changed since. presses: the buttons its reader
-// has, in the order they show.
+// approved: the last approval, with why it ended and the files that changed since. security_review.current: whether
+// that review read the change as it is now, null when Muxxy cannot tell. presses: the buttons its reader has, in the
+// order they show, and none while there is no head_sha.
 export interface ChangeApproval {
   task_id: string;
   state: string;
@@ -135,7 +136,7 @@ export interface ChangeApproval {
   approved?: { by: string; yolo: boolean; at: string; head_sha: string; ended: string; changed_since: string[] } | null;
   sent_back?: { by: string; at: string; comment: string } | null;
   review?: ReviewRound | null;
-  security_review?: { passed: boolean; summary: string; findings: { path?: string | null; line?: number | null; body?: string }[]; reviewer: string; reviewed_at: string } | null;
+  security_review?: { passed: boolean; summary: string; findings: { path?: string | null; line?: number | null; body?: string }[]; reviewer: string; reviewed_at: string; current?: boolean | null } | null;
   presses: string[];
 }
 
@@ -406,12 +407,12 @@ export const tasksApi = {
   mergeTask: (id: string, head?: string) =>
     send<Task>(`/v1/tasks/${id}/merge`, { method: "POST", ...(head ? { body: JSON.stringify({ head }) } : {}) }, { row: { kind: "task", id }, changes: [{ kinds: ["needs"] }] }),
   // What the approver of a change to Muxxy's own repo reads, and their other presses. going: whether its checks
-  // still run, which this read follows.
+  // still run, or GitHub has not answered, which this read follows.
   taskApproval: (id: string, going = false) =>
     read<ChangeApproval>(`/v1/tasks/${id}/approval`, {
       on: ["task"],
       task: id,
-      every: going ? { ms: APPROVAL_CHECKS_MS, why: "the checks run on GitHub, and no event says how they stand while the change waits" } : undefined,
+      every: going ? { ms: APPROVAL_CHECKS_MS, why: "the checks run on GitHub, and no event says how they stand while the change waits, or that GitHub answers again" } : undefined,
     }),
   // One more review with its fixes, and then the merge.
   approveYolo: (id: string, head: string) => send<Task>(...press(id, "yolo", { head })),
