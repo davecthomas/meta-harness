@@ -461,9 +461,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          # A second failure of one commit comments on the open issue with the same title; a failed search opens one.
+          file_issue() {
+            n=$(gh issue list --repo "${{ github.repository }}" --label meta-harness:operations --state open \
+              --search "\"$2\" in:title" --json number,title --jq ".[] | select(.title == \"$2\") | .number" 2>/dev/null | head -n 1) || n=
+            [ -n "$n" ] && gh issue comment "$n" --repo "${{ github.repository }}" --body "$4" && return 0
+            gh issue create --repo "${{ github.repository }}" --label meta-harness:operations "$@"
+          }
           if [ "${{ steps.checks.outcome }}" = "failure" ]; then
             # Nothing was deployed: main's checks failed at this commit, so the issue names them.
-            gh issue create --repo "${{ github.repository }}" --label meta-harness:operations \
+            file_issue \
               --title "Deploy of ${GITHUB_SHA::7} blocked: a check failed on main" \
               --body "The deploy of ${{ github.sha }} did not start, because a check main must pass failed at that commit: $RUN_URL
 
@@ -474,7 +481,7 @@ jobs:
           fi
           result=$(gcloud compute instances get-guest-attributes mh-vm --zone "$ZONE" --project "$PROJECT" \
             --query-path mh/boot --format='value(value)' 2>/dev/null || true)
-          gh issue create --repo "${{ github.repository }}" --label meta-harness:operations \
+          file_issue \
             --title "Deploy of ${GITHUB_SHA::7} failed" \
             --body "The deploy of ${{ github.sha }} failed: $RUN_URL
 

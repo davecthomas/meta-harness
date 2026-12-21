@@ -1780,3 +1780,68 @@ def test_the_journal_goes_to_cloud_logging_without_command_lines():
     processors = [agent["processors"][name] for name in agent["service"]["pipelines"]["mh"]["processors"]]
     dropped = [p["fields"]["jsonPayload._CMDLINE"]["omit_if"] for p in processors if p["type"] == "modify_fields"]
     assert dropped == ['jsonPayload._CMDLINE =~ ".*"']
+
+
+def _failed_deploy_script() -> str:
+    """The run script of the step that opens an issue for a failed deploy, with its expressions filled in."""
+    import yaml
+
+    steps = yaml.safe_load((WORKFLOWS / "deploy.yml").read_text())["jobs"]
+    step = next(
+        s
+        for job in steps.values()
+        for s in job.get("steps", [])
+        if s.get("name") == "open an issue for the failed deploy"
+    )
+    values = {"github.repository": "o/r", "steps.checks.outcome": "success"}
+    return re.sub(r"\$\{\{\s*(.*?)\s*\}\}", lambda m: values.get(m.group(1), "x"), step["run"])
+
+
+def _fail_deploy(tmp_path: Path, sha: str, search_fails: bool = False) -> list[list[str]]:
+    """Run the step as a failed deploy of `sha` with a stand-in gh and gcloud; return the issues, as [title, comments...]."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    state = tmp_path / "issues.json"
+    (bin_dir / "gcloud").write_text("#!/bin/sh\necho nothing\n")
+    (bin_dir / "gh").write_text(
+        f"""#!{sys.executable}
+import json, os, sys
+a, path = sys.argv[1:], {str(state)!r}
+issues = json.load(open(path)) if os.path.exists(path) else []
+def flag(name):
+    return a[a.index(name) + 1]
+if a[:2] == ["issue", "list"]:
+    if {search_fails!r}:
+        sys.exit(1)
+    print("\\n".join(str(i + 1) for i, x in enumerate(issues) if x[0] == a[a.index("--search") + 1].split('"')[1]))
+elif a[:2] == ["issue", "comment"]:
+    issues[int(a[2]) - 1].append(flag("--body"))
+elif a[:2] == ["issue", "create"]:
+    assert flag("--label") == "meta-harness:operations"
+    issues.append([flag("--title")])
+json.dump(issues, open(path, "w"))
+"""
+    )
+    (bin_dir / "gh").chmod(0o755)
+    (bin_dir / "gcloud").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GITHUB_SHA": sha, "ZONE": "z", "PROJECT": "p"}
+    subprocess.run(["bash", "-e", "-c", _failed_deploy_script()], cwd=tmp_path, env=env, check=True)
+    return json.loads(state.read_text())
+
+
+def test_a_second_failed_deploy_of_one_commit_comments_on_its_open_issue(tmp_path: Path):
+    _fail_deploy(tmp_path, "abcdef1234")
+    issues = _fail_deploy(tmp_path, "abcdef1234")
+    assert issues == [["Deploy of abcdef1 failed", issues[0][1]]]
+
+
+def test_a_failed_deploy_of_another_commit_opens_its_own_issue(tmp_path: Path):
+    _fail_deploy(tmp_path, "abcdef1234")
+    issues = _fail_deploy(tmp_path, "1234567abc")
+    assert [i[0] for i in issues] == ["Deploy of abcdef1 failed", "Deploy of 1234567 failed"]
+
+
+def test_a_failed_search_still_opens_an_issue(tmp_path: Path):
+    _fail_deploy(tmp_path, "abcdef1234")
+    issues = _fail_deploy(tmp_path, "abcdef1234", search_fails=True)
+    assert [i[0] for i in issues] == ["Deploy of abcdef1 failed"] * 2
