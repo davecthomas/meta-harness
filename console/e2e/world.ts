@@ -196,22 +196,24 @@ const USERS = [
   { email: "operator@example.com", role: "admin", status: "active", invited_by: "edge", first_name: "Olive", invited_at: "2026-11-01T10:00:00Z", last_sign_in_at: NOW },
   { email: "pat.lee@example.com", role: "user", status: "active", invited_by: "operator@example.com", first_name: "Pat", invited_at: "2026-11-11T10:00:00Z", last_sign_in_at: "2026-12-01T16:30:00Z" },
   { email: "sam.ortiz@example.com", role: "user", status: "invited", invited_by: "operator@example.com", first_name: null, invited_at: "2026-11-28T10:00:00Z", last_sign_in_at: null },
-  { email: "dana.kim@example.com", role: "muxxy_dev", status: "active", invited_by: "operator@example.com", first_name: "Dana", invited_at: "2026-11-12T10:00:00Z", last_sign_in_at: "2026-12-01T18:05:00Z", trust_level: "trusted", trust_share: 86 },
+  { email: "dana.kim@example.com", role: "muxxy_dev", status: "active", invited_by: "operator@example.com", first_name: "Dana", invited_at: "2026-11-12T10:00:00Z", last_sign_in_at: "2026-12-01T18:05:00Z", trust_level: "trusted", trust_share: 80 },
   { email: "lee.park@example.com", role: "muxxy_dev", status: "active", invited_by: "operator@example.com", first_name: "Lee", invited_at: "2026-11-20T10:00:00Z", last_sign_in_at: "2026-12-01T09:10:00Z", trust_level: "new", trust_share: null },
 ];
 // A Muxxy dev's trust record, as the sysadmin reads it (planner/trust_api.py): one change of each outcome, one merged
 // with no review and one marked as reverted.
 const TRUST_ENTRIES = [
-  { id: 9, outcome: "sent back", task_id: "t-26", title: "Show the plan's cost before it starts", change: "https://github.com/o/r/pull/26", why: "spot_check", reason: "The total is wrong when a task has no size", decided_by: "operator@example.com", yolo: false, at: "2026-12-01T15:00:00Z", counts: true },
+  { id: 9, outcome: "sent_back", task_id: "t-26", title: "Show the plan's cost before it starts", change: "https://github.com/o/r/pull/26", why: "spot_check", reason: "The total is wrong when a task has no size", decided_by: "operator@example.com", yolo: false, at: "2026-12-01T15:00:00Z", counts: true },
   { id: 8, outcome: "approved", task_id: "t-25", title: "Name the repo on each need", change: "https://github.com/o/r/pull/25", why: "spot_check", reason: "", decided_by: "operator@example.com", yolo: false, at: "2026-11-30T15:00:00Z", counts: true },
-  { id: 7, outcome: "approved", task_id: "t-24", title: "Read a tracker's statuses once per page", change: "https://github.com/o/r/pull/24", why: "earning", reason: "", decided_by: "pat.lee@example.com", yolo: false, at: "2026-11-28T15:00:00Z", counts: true },
-  { id: 6, outcome: "approved", task_id: "t-23", title: "Keep a filter in the address", change: "https://github.com/o/r/pull/23", why: "earning", reason: "", decided_by: "operator@example.com", yolo: true, at: "2026-11-26T15:00:00Z", counts: true },
+  { id: 7, outcome: "approved", task_id: "t-24", title: "Read a tracker's statuses once per page", change: "https://github.com/o/r/pull/24", why: "not_trusted", reason: "", decided_by: "pat.lee@example.com", yolo: false, at: "2026-11-28T15:00:00Z", counts: true },
+  { id: 6, outcome: "approved", task_id: "t-23", title: "Keep a filter in the address", change: "https://github.com/o/r/pull/23", why: "not_trusted", reason: "", decided_by: "operator@example.com", yolo: true, at: "2026-11-26T15:00:00Z", counts: true },
+  { id: 5, outcome: "approved", task_id: "t-22", title: "Say which check failed on a stopped task", change: "https://github.com/o/r/pull/22", why: "new_dev", reason: "", decided_by: "operator@example.com", yolo: false, at: "2026-11-24T15:00:00Z", counts: true },
 ];
 const TRUST_CHANGES = [
   { change: "https://github.com/o/r/pull/27", task_id: "t-27", title: "Sort the invites by date", reviewed_by: null, merged_at: "2026-12-02T09:00:00Z", reverted: false },
   { change: "https://github.com/o/r/pull/25", task_id: "t-25", title: "Name the repo on each need", reviewed_by: "operator@example.com", merged_at: "2026-11-30T15:20:00Z", reverted: false },
   { change: "https://github.com/o/r/pull/24", task_id: "t-24", title: "Read a tracker's statuses once per page", reviewed_by: "pat.lee@example.com", merged_at: "2026-11-28T15:20:00Z", reverted: false },
   { change: "https://github.com/o/r/pull/23", task_id: "t-23", title: "Keep a filter in the address", reviewed_by: "operator@example.com", merged_at: "2026-11-26T15:20:00Z", reverted: false },
+  { change: "https://github.com/o/r/pull/22", task_id: "t-22", title: "Say which check failed on a stopped task", reviewed_by: "operator@example.com", merged_at: "2026-11-24T15:20:00Z", reverted: false },
 ];
 const trustRecord = (email: string) => {
   const dev = USERS.find((user) => user.email === email);
@@ -225,7 +227,7 @@ const trustRecord = (email: string) => {
 const WAITING_PR = "https://github.com/o/r/pull/30";
 const WAITING_HEAD = "9f3c1ab7d2e4";
 const waitingTask = () => ({
-  id: "t-9", external_ref: "github:o/r#9", title: "Show each goal's cost on the board", status: "ready", shown: "ready", waiting_on: null, status_reason: null, pr_url: WAITING_PR, head_sha: WAITING_HEAD,
+  id: "t-9", external_ref: "github:o/r#9", title: "Show each goal's cost on the board", status: "ready", shown: "needs_approval", waiting_on: null, status_reason: null, pr_url: WAITING_PR, head_sha: WAITING_HEAD,
   repo: "o/r", task_type: "feature", cancel_requested: false, goal_id: null, acceptance_checks: ["make test"], created_at: NOW, updated_at: NOW, max_usd: "10.00", depends_on: [], mine: false, access: "read",
   approval: { waits: true, sent_back: false, needs: "sysadmin", why: "new_dev", yolo: false, presses: ["yolo", "merge", "review", "send_back"], merges: false },
   standing: { owner: "operator", situation: "held_for_approval", reason: "The change waits for a sysadmin's approval.", ask: "Read Muxxy's review, then approve it or send it back.", since: NOW, checked_at: NOW, attempts: 0, last_error: null, moves: ["merge", "open_pull_request", "cancel"], recommended: "merge" },
@@ -527,7 +529,7 @@ export function answer(world: World, url: URL): unknown {
             { user: USERS[1].email, values: values({ merged: [1, 0, 2], goals_started: [1, 0, 0], tasks_run: [2, 1, 3], spend: [4.5, 1.2, 6], active_users: [1, 1, 1] }), by_type: { goals_started: { spec: [1, 0, 0] } } },
             { user: "system", values: values({ merged: [0, 1, 0], tasks_run: [0, 1, 0], spend: [0, 0.8, 0] }), by_type: { goals_started: {} } },
           ],
-          trust: { bar: 80, trusted: 1, devs: [{ user: "dana.kim@example.com", level: "trusted", shares: [null, 75, 86] }, { user: "lee.park@example.com", level: "new", shares: [null, null, null] }] },
+          trust: { bar: 80, trusted: 1, devs: [{ user: "dana.kim@example.com", level: "trusted", shares: [null, 75, 80] }] },
         };
   }
   if (path === "/v1/supervisor") return { every_seconds: 60, last_pass: { at: new Date().toISOString(), looked_at: 2, errors: [] } };

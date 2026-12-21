@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import {
   IconAlertCircle,
   IconAlertTriangle,
+  IconArrowBackUp,
   IconCircle,
   IconCircleCheck,
   IconCircleDashed,
@@ -48,6 +49,7 @@ const ICONS: Record<string, Icon> = {
   review_window: IconClockPause,
   person_reviewing: IconUser,
   needs_approval: IconHandStop,
+  sent_back: IconArrowBackUp,
   needs_you: IconHandStop,
   waits_outside: IconCloudOff,
   review_unresolved: IconHandStop,

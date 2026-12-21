@@ -211,7 +211,7 @@ export function App() {
   return (
     <DisplayLocale signedIn={identity !== null}>
     <AccessProvider value={access}>
-    <AppShell header={{ height: HEADER_HEIGHT + (viewing ? VIEW_BANNER_HEIGHT : 0) }} navbar={{ width: navWidth, breakpoint: "sm", collapsed: { mobile: !opened, desktop: hidden } }} padding="lg">
+    <AppShell header={{ height: viewing ? { base: HEADER_HEIGHT + VIEW_BANNER_HEIGHT.base, sm: HEADER_HEIGHT + VIEW_BANNER_HEIGHT.sm } : HEADER_HEIGHT }} navbar={{ width: navWidth, breakpoint: "sm", collapsed: { mobile: !opened, desktop: hidden } }} padding="lg">
       <SkipLink />
       <RouteFocus />
       <AppShell.Header>

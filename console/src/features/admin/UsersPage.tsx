@@ -70,7 +70,7 @@ export function UsersPage() {
           <NativeSelect
             aria-label={`Role of ${u.email}${suffix}`}
             size="xs"
-            w={150}
+            w={124}
             data={ROLES}
             value={u.role}
             disabled={lastAdmin}
@@ -192,7 +192,7 @@ export function UsersPage() {
                     <Table.Td>{status}</Table.Td>
                     <Table.Td>{by}</Table.Td>
                     <Table.Td>{last}</Table.Td>
-                    <Table.Td><Group gap="xs" justify="flex-end" wrap="nowrap">{actions}</Group></Table.Td>
+                    <Table.Td><Group gap="xs" justify="flex-end">{actions}</Group></Table.Td>
                   </Table.Tr>
                 );
               })}

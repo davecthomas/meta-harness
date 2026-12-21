@@ -4,6 +4,7 @@ import { IconArrowBackUp, IconArrowForwardUp, IconCircleCheck, IconCircleX, Icon
 import { api, type TrustChange, type TrustEntry, type TrustLevelName, type TrustRecordAnswer } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ReadFailed } from "../../components/ReadFailed";
+import { RowCards } from "../../components/RowCards";
 import { TRUST_LEVELS, TrustLevel, colorOf } from "../../components/TrustLevel";
 import { DataTable, Empty, NameCell, PrLink } from "../../components/ui";
 import { useData } from "../../data";
@@ -45,7 +46,7 @@ export function TrustButton({ email, level, share, onOpen }: { email: string; le
 export function TrustRecord({ email, onClose }: { email: string | null; onClose: () => void }) {
   const { data, error, more } = useData(email ? api.trustRecord(email) : null);
   return (
-    <Modal opened={email !== null} onClose={onClose} title={<Text fw={600} style={{ overflowWrap: "anywhere" }}>Trust record of {email}</Text>} size={980} centered>
+    <Modal opened={email !== null} onClose={onClose} title={<Text fw={600} style={{ overflowWrap: "anywhere" }}>Trust record of {email}</Text>} size={1120} centered>
       {error && <ReadFailed what="the trust record" error={error} more={more} />}
       {!data && !error && <Center h={120}><Loader aria-label="Loading the trust record" /></Center>}
       {email && data && <Record email={email} record={data} />}
@@ -109,17 +110,7 @@ function Record({ email, record }: { email: string; record: TrustRecordAnswer })
         {counted.length ? <Lines lines={counted.map(line)} action={mark} /> : <Empty>None yet</Empty>}
       </Section>
       <Section title="Merged with no review">
-        {unread.length ? (
-          <DataTable head={["Change", "Merged", ""]} minWidth={560}>
-            {unread.map((change) => (
-              <Table.Tr key={change.change} data-testid={`unreviewed-${change.task_id}`}>
-                <NameCell><ChangeName {...change} /></NameCell>
-                <Table.Td><Text size="sm" c="dimmed">{dateTimeWithZone(change.merged_at)}</Text></Table.Td>
-                <Table.Td><Group justify="flex-end"><Mark email={email} change={change} /></Group></Table.Td>
-              </Table.Tr>
-            ))}
-          </DataTable>
-        ) : <Empty>None</Empty>}
+        {unread.length ? <Unreviewed email={email} changes={unread} /> : <Empty>None</Empty>}
       </Section>
       {rest.length > 0 && (
         <Stack gap="xs" align="flex-start">
@@ -169,33 +160,80 @@ function Reason({ text }: { text: string }) {
   return <Text size="xs" c="dimmed">{url ? <>PR <PrLink url={url} size="xs" /> {rest}</> : text}</Text>;
 }
 
-function Lines({ lines, action }: { lines: Line[]; action: (line: Line) => ReactNode }) {
-  const actions = lines.map(action);
-  const head = ["Change", "Outcome", "Why it was reviewed", "Decided by", "When"];
+function Outcome({ outcome, reason }: Line) {
+  const { name, icon: Icon, color } = OUTCOMES[outcome] ?? OUTCOMES.merged;
   return (
-    <DataTable head={actions.some(Boolean) ? [...head, ""] : head} minWidth={860}>
-      {lines.map((one, i) => {
-        const { name, icon: Icon, color } = OUTCOMES[one.outcome] ?? OUTCOMES.merged;
-        return (
-          <Table.Tr key={one.key} data-testid={one.key}>
-            <NameCell><ChangeName {...one} /></NameCell>
-            <Table.Td>
-              <Group gap={6} wrap="nowrap" align="flex-start">
-                <Icon size={16} color={colorOf(color)} aria-hidden style={{ flexShrink: 0, marginTop: 2 }} />
-                <div>
-                  <Text size="sm">{name}</Text>
-                  {one.reason && <Reason text={one.reason} />}
-                </div>
-              </Group>
-            </Table.Td>
-            <Table.Td><Text size="sm">{whyHeld(one.why)}</Text></Table.Td>
-            <Table.Td><Text size="sm" c="dimmed" style={{ overflowWrap: "anywhere" }}>{one.decided_by}{one.yolo && ", by YOLO"}</Text></Table.Td>
-            <Table.Td><Text size="sm" c="dimmed">{dateTimeWithZone(one.at)}</Text></Table.Td>
-            {actions.some(Boolean) && <Table.Td><Group justify="flex-end">{actions[i]}</Group></Table.Td>}
-          </Table.Tr>
-        );
-      })}
-    </DataTable>
+    <Group gap={6} wrap="nowrap" align="flex-start">
+      <Icon size={16} color={colorOf(color)} aria-hidden style={{ flexShrink: 0, marginTop: 2 }} />
+      <div>
+        <Text size="sm">{name}</Text>
+        {reason && <Reason text={reason} />}
+      </div>
+    </Group>
+  );
+}
+
+function Lines({ lines, action }: { lines: Line[]; action: (line: Line) => ReactNode }) {
+  const head = ["Change", "Outcome", "Why it was reviewed", "Decided by", "When"];
+  const rows = lines.map((one) => ({
+    key: one.key,
+    name: <ChangeName {...one} />,
+    outcome: <Outcome {...one} />,
+    why: <Text size="sm">{whyHeld(one.why)}</Text>,
+    by: <Text size="sm" c="dimmed" style={{ overflowWrap: "break-word" }}>{one.decided_by}{one.yolo && ", by YOLO"}</Text>,
+    at: <Text size="sm" c="dimmed">{dateTimeWithZone(one.at)}</Text>,
+    button: action(one),
+    reviewed: !!one.why,
+  }));
+  const buttons = rows.some((row) => row.button);
+  return (
+    <RowCards
+      table={
+        <DataTable head={buttons ? [...head, ""] : head} minWidth={860}>
+          {rows.map((row) => (
+            <Table.Tr key={row.key} data-testid={row.key}>
+              <NameCell>{row.name}</NameCell>
+              <Table.Td>{row.outcome}</Table.Td>
+              <Table.Td>{row.why}</Table.Td>
+              <Table.Td>{row.by}</Table.Td>
+              <Table.Td miw={130}>{row.at}</Table.Td>
+              {buttons && <Table.Td><Group justify="flex-end">{row.button}</Group></Table.Td>}
+            </Table.Tr>
+          ))}
+        </DataTable>
+      }
+      cards={rows.map((row) => ({
+        key: row.key,
+        name: row.name,
+        fields: [["Outcome", row.outcome], ...(row.reviewed ? [["Why it was reviewed", row.why] as [string, ReactNode]] : []), ["Decided by", row.by], ["When", row.at]],
+        actions: row.button,
+      }))}
+    />
+  );
+}
+
+function Unreviewed({ email, changes }: { email: string; changes: TrustChange[] }) {
+  const rows = changes.map((change) => ({
+    key: `unreviewed-${change.task_id}`,
+    name: <ChangeName {...change} />,
+    merged: <Text size="sm" c="dimmed">{dateTimeWithZone(change.merged_at)}</Text>,
+    button: <Mark email={email} change={change} />,
+  }));
+  return (
+    <RowCards
+      table={
+        <DataTable head={["Change", "Merged", ""]} minWidth={560}>
+          {rows.map((row) => (
+            <Table.Tr key={row.key} data-testid={row.key}>
+              <NameCell>{row.name}</NameCell>
+              <Table.Td>{row.merged}</Table.Td>
+              <Table.Td><Group justify="flex-end">{row.button}</Group></Table.Td>
+            </Table.Tr>
+          ))}
+        </DataTable>
+      }
+      cards={rows.map((row) => ({ key: row.key, name: row.name, fields: [["Merged", row.merged]], actions: row.button }))}
+    />
   );
 }
 

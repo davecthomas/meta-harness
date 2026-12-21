@@ -40,6 +40,10 @@ def _task(status: str = "running", **more) -> dict:
         (_task("running", waiting_on="review"), "paused", "review_window"),
         (_task("running", waiting_on="operator_review"), "active", "person_reviewing"),
         (_task("running", waiting_on="workflow_change"), "active", "needs_approval"),
+        # A change to Muxxy's own repo whose review passed is not ready to merge while a person has yet to approve it.
+        (_task("ready", approval={"waits": True}), "active", "needs_approval"),
+        (_task("ready", approval={"waits": False, "sent_back": True}), "active", "sent_back"),
+        (_task("ready", approval={"waits": False, "sent_back": False}), "active", "ready"),
         (_task("failed"), "paused", "failed"),
         (_task("closed", reason_kind="paused_with_goal"), "paused", "closed"),
         (_task("failed", standing={"owner": "outside"}), "active", "waits_outside"),
