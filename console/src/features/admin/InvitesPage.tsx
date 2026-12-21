@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Button, Group, Paper, TextInput } from "@mantine/core";
-import { Holds, useAccess, useMayChange } from "../../access";
+import { Holds, useMayChange } from "../../access";
 import { useAction } from "../../action";
 import { api } from "../../api";
 import { Failed } from "../../components/Failed";
@@ -13,7 +13,7 @@ import { InviteEmailEditor } from "./InviteEmail";
 export function InvitesPage() {
   usePageTitle("Invites");
   return (
-    <Holds level={useAccess().level("invites")}>
+    <Holds area="invites">
       <PageHeader title="Invites" />
       <InviteDomains />
       <InviteEmailEditor />

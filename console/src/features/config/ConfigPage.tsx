@@ -6,6 +6,7 @@ import { IconArrowBackUp, IconCode, IconInfoCircle } from "@tabler/icons-react";
 import { atLeast, Holds, useAccess } from "../../access";
 import { api, ApiError, type ConfigKind, type ConfigSummary, type ConfigVersion } from "../../api";
 import { ConfirmButton } from "../../components/ConfirmButton";
+import { ReadOnlyNotice } from "../../components/ReadOnlyLabel";
 import { SideScroll } from "../../components/SideScroll";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { DataTable, ErrorAlert, PageHeader, SectionTitle, usePageTitle } from "../../components/ui";
@@ -231,7 +232,8 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
   // Inside, every shared control reads the kind's level (access.ts Holds): a reader gets no Make active and no field
   // that edits, and the page draws no Edit JSON and no Save.
   return (
-    <Holds level={level}>
+    <Holds area={summary.kind}>
+      <ReadOnlyNotice />
       {unsaved.element}
       <Paper mb="lg" p="md">
         <Group justify="space-between" wrap="wrap" gap="md">
@@ -241,11 +243,7 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
               {current.note && current.origin !== "seed" ? ` · ${current.note}` : ""}
             </Text>
           </Stack>
-          {changes ? (
-            <Button variant="default" leftSection={<IconCode size={16} />} onClick={() => setEditingJson(true)}>Edit JSON</Button>
-          ) : (
-            <Badge variant="light" color="gray" tt="none" data-testid="read-only">Only an admin can change this</Badge>
-          )}
+          {changes && <Button variant="default" leftSection={<IconCode size={16} />} onClick={() => setEditingJson(true)}>Edit JSON</Button>}
         </Group>
       </Paper>
 

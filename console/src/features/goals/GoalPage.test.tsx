@@ -1332,7 +1332,7 @@ function readOnly(more: Record<string, unknown>) {
 test("on a goal Muxxy runs on itself, a Muxxy dev reads it all, is drawn nothing that changes it, and is told a sysadmin can", async () => {
   const sent = readOnly({ audience: "sysadmin", owner: "system", owner_name: "Muxxy", created_by: "system" });
   expect(await screen.findByRole("heading", { name: "Fix the planner's crash" })).toBeTruthy();
-  expect(screen.getByTestId("goal-read-only").textContent).toBe("Only a sysadmin can change this goal.");
+  expect(screen.getByTestId("read-only").textContent).toBe("Read only. Only an admin can change this");
   expect(screen.getByText("Stop the planner crashing on a long plan.")).toBeTruthy();
   for (const name of ["Change goal", "Cancel goal", "Pause", "Stop", "Get 1 task moving"]) expect(screen.queryByRole("button", { name }), name).toBeNull();
   for (const tab of ["Overview", "Plan", "Work", "Spend", "Settings"]) {
@@ -1350,7 +1350,7 @@ test("on a teammate's goal, a Muxxy dev is told its owner can change it, and see
   // A field left undefined is left out of the answer.
   const sent = readOnly({ max_usd: undefined, cost_usd: undefined, spent_usd: undefined, owner: "ana@example.com", owner_name: "Ana" });
   expect(await screen.findByRole("heading", { name: "Fix the planner's crash" })).toBeTruthy();
-  expect(screen.getByTestId("goal-read-only").textContent).toBe("Only its owner, Ana, can change this goal.");
+  expect(screen.getByTestId("read-only").textContent).toBe("Read only. Only its owner, Ana, can change this");
   expect(screen.queryByRole("tab", { name: "Spend" })).toBeNull();
   expect(screen.queryByText(/\$/)).toBeNull();
   expect(within(screen.getByTestId("goal-summary")).queryByText("Budget")).toBeNull();
@@ -1363,6 +1363,6 @@ test("on their own goal the owner is drawn every control as before, and no line 
   expect(await screen.findByRole("button", { name: "Pause" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Change goal" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Cancel goal" })).toBeTruthy();
-  expect(screen.queryByTestId("goal-read-only")).toBeNull();
+  expect(screen.queryByTestId("read-only")).toBeNull();
   expect(screen.getByRole("tab", { name: "Spend" })).toBeTruthy();
 });

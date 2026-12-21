@@ -6,7 +6,8 @@ import { IconChevronDown, IconChevronRight, IconInfoCircle } from "@tabler/icons
 import { issueUrl, refLabel } from "../api";
 import { ApiError, SIGNED_OUT, sessionEnded } from "../client";
 import { statusWords } from "./status";
-import { useAccess } from "../access";
+import { useAccess, useReadOnlySays } from "../access";
+import { ReadOnlyLabel } from "./ReadOnlyLabel";
 import { errorText } from "./ReadFailed";
 import { SettingLink } from "./SettingLink";
 import { Details } from "./Said";
@@ -33,12 +34,14 @@ export function usePageTitle(name: string | null | undefined, kind?: "Goal" | "T
 // A page's title with its actions beside it, and its description below both, across the page's width.
 export function PageHeader(props: { title: ReactNode; actions?: ReactNode }) {
   const phone = usePhone();
+  const readOnly = useReadOnlySays();
   return (
     <Stack gap={6} mb="lg">
       <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
         <Title order={1} size={phone ? "h4" : "h2"} style={{ textWrap: "balance", overflowWrap: "anywhere", minWidth: 0, flex: "1 1 320px" }}>{props.title}</Title>
         {props.actions && <Group gap="sm">{props.actions}</Group>}
       </Group>
+      {readOnly && <ReadOnlyLabel says={readOnly} />}
     </Stack>
   );
 }

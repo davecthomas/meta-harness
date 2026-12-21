@@ -3,6 +3,7 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { IconLogs, IconUsers } from "@tabler/icons-react";
 import { afterEach, expect, test, vi } from "vitest";
+import { AccessProvider, accessOf } from "../access";
 import { theme } from "../theme";
 import { AdminMenu } from "./AdminMenu";
 
@@ -25,8 +26,10 @@ function onPhone(phone: boolean) {
   }));
 }
 
-const show = (path = "/") =>
-  render(<MantineProvider theme={theme}><MemoryRouter initialEntries={[path]}><AdminMenu items={ITEMS} /></MemoryRouter></MantineProvider>);
+// A sysadmin changes the users area, so nothing else decides the name.
+const ADMIN = accessOf({ areas: { users: "change" } });
+const show = (path = "/", access = ADMIN) =>
+  render(<MantineProvider theme={theme}><AccessProvider value={access}><MemoryRouter initialEntries={[path]}><AdminMenu items={ITEMS} /></MemoryRouter></AccessProvider></MantineProvider>);
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -54,4 +57,21 @@ test("on a wider screen, Sysadmin keeps its menu beside the pane", async () => {
   show();
   fireEvent.click(screen.getByRole("button", { name: "Sysadmin" }));
   expect(await screen.findByRole("menu")).toBeTruthy();
+});
+
+test.each([
+  ["a regular user", { areas: { invites: "read" } }, "System settings"],
+  ["a Muxxy dev", { areas: { invites: "read", health: "read", users: "read" } }, "System settings"],
+  ["a sysadmin", { areas: { users: "change" } }, "Sysadmin"],
+] as const)("the menu says %s: %s", async (_who, served, name) => {
+  for (const phone of [false, true]) {
+    onPhone(phone);
+    const { unmount } = show("/", accessOf(served));
+    expect(screen.getByRole("button", { name })).toBeTruthy();
+    if (!phone) {
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect((await screen.findByRole("menu")).textContent).toContain(name);
+    }
+    unmount();
+  }
 });

@@ -9,7 +9,7 @@ import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { errorOpen } from "../../components/ReadFailed";
 import { ActionButton } from "../../components/ActionButton";
 import { useAction } from "../../action";
-import { Holds, useAccess, useMayChange } from "../../access";
+import { Holds, useMayChange } from "../../access";
 import { useLatestAction } from "../goals/useLatestAction";
 import { date } from "../../display";
 
@@ -31,7 +31,7 @@ export function PublicPagesPage() {
   const [params, setParams] = useSearchParams();
   const shown = pages?.find((p) => p.name === params.get("page")) ?? pages?.[0];
   return (
-    <Holds level={useAccess().level("public_pages")}>
+    <Holds area="public_pages">
       <PageHeader title="Privacy and terms" actions={<Refreshing on={refreshing} />} />
       <ErrorAlert error={error && `The pages could not be read: ${error}`} />
       {pages && shown && (

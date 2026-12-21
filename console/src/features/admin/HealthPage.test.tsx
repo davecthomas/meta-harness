@@ -988,6 +988,7 @@ test("a Muxxy dev reads every problem, and is drawn nothing that changes one and
     </MantineProvider>,
   );
   expect((await screen.findAllByTestId("health-problem")).map((row) => row.getAttribute("data-signature"))).toEqual(["sig-a", "sig-held", "sig-setup", "sig-work"]);
+  expect(screen.getByTestId("read-only").textContent).toBe("Read only. Only an admin can change this");
   for (const name of [/^File/, /^Send/, "Dismiss", /^More for the /]) expect(screen.queryAllByRole("button", { name }), String(name)).toEqual([]);
   expect(screen.queryAllByTestId("health-open-logs")).toEqual([]);
   for (const button of screen.queryAllByRole("button")) fireEvent.click(button);

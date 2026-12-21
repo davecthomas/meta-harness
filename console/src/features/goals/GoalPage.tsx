@@ -36,8 +36,7 @@ import { ErrorAlert, PageHeader, StatusBadge, usePageTitle, usePhone } from "../
 import type { Run } from "../../action";
 import { useSent } from "./useSent";
 import { may } from "./moves";
-import { Holds, Offered, rowLevel } from "../../access";
-import { GoalReadOnly } from "./GoalReadOnly";
+import { Holds, Offered } from "../../access";
 import { spendHidden } from "./goalCost";
 
 // How the note of a refresh that failed starts, so the next one that works can take it away.
@@ -325,7 +324,7 @@ export function GoalPage() {
   // read it is drawn none, and a line says who can change it. The header's buttons are the moves the server serves
   // the viewer, drawn all the same (Offered), such as a sysadmin's Stop on another user's goal.
   return (
-    <Holds level={rowLevel(goal)}>
+    <Holds goal={goal}>
       <PageHeader
         title={<TitleField {...editable} />}
         actions={
@@ -391,7 +390,6 @@ export function GoalPage() {
             {changes && <ImproveLink goal={goal} />}
             <Group gap="xs"><StatusBadge status={goalBadge(goal)} label={goalLabel(goal, goalBadge(goal))} /><Text size="sm" c="dimmed" ff="monospace">{goal.id}</Text></Group>
             <StageLine goal={goal} />
-            <GoalReadOnly goal={goal} />
           </Stack>
       <WatchLine goal={goal} changes={changes} onChanged={reload} />
       <WaitsFor goal={goal} />

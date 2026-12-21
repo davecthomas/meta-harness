@@ -146,7 +146,7 @@ const DEV_AREAS = { ...USER_AREAS, system_goal: "read", team_goal: "read", syste
 test.each([
   ["user", USER_AREAS, ["Configuration", "Invites", "Privacy and terms", "Audit", "Reviewer findings"]],
   ["muxxy_dev", DEV_AREAS, ["Configuration", "Invites", "Privacy and terms", "Muxxy Health", "Audit", "Reviewer findings"]],
-])("a %s's Sysadmin menu lists the areas they read, and no other", async (role, areas, listed) => {
+])("a %s's System settings menu lists the areas they read, and no other", async (role, areas, listed) => {
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/me") return respond({ identity: "operator@example.com", roles: ["operator"], role, areas });
     if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
@@ -156,8 +156,9 @@ test.each([
   renderAt("/goals");
 
   expect(await screen.findByRole("heading", { name: "Goals" })).toBeTruthy();
-  fireEvent.click(await screen.findByRole("button", { name: "Sysadmin" }));
+  fireEvent.click(await screen.findByRole("button", { name: "System settings" }));
   await screen.findAllByRole("menuitem");
+  expect(screen.queryByRole("button", { name: "Sysadmin" })).toBeNull();
   expect(screen.queryAllByRole("menuitem", { hidden: true }).map((item) => item.textContent)).toEqual(listed);
   // The goals Muxxy runs on itself are in the pane for one who reads them.
   expect(!!screen.queryByRole("link", { name: "System Health Goals" })).toBe(role === "muxxy_dev");

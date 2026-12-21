@@ -47,7 +47,7 @@ import { errorMore, errorText, ReadFailed } from "../../components/ReadFailed";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { Refreshing } from "../../components/Refreshing";
 import { fresh, useData } from "../../data";
-import { Holds, Offered, rowLevel } from "../../access";
+import { Holds, Offered } from "../../access";
 
 const FIRST = 400;
 
@@ -295,7 +295,7 @@ export function TaskPage() {
   // none. The moves the server serves the reader are drawn all the same (Offered): Cancel and Merge up here, and the
   // panels each move has of its own.
   return (
-    <Holds level={rowLevel(task)}>
+    <Holds task={task} goal={goal}>
       <PageHeader
         title={planner ? planner : taskName(task)}
         actions={

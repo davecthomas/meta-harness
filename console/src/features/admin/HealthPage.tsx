@@ -59,7 +59,7 @@ export function HealthPage() {
 
   // A Muxxy dev reads every problem, and the cards draw none of the buttons that change one (access.ts Holds).
   return (
-    <Holds level={access.level("health")}>
+    <Holds area="health">
       <PageHeader title="Muxxy Health" actions={<Refreshing on={refreshing} />} />
       <ErrorAlert error={error} />
       {list && !list.suggestions && (
