@@ -342,7 +342,10 @@ async def test_after_a_good_check_an_outage_or_a_refused_sign_in_is_no_missing_p
 async def test_whether_muxxy_writes_under_a_persons_name(checks, monkeypatch):
     # A tracker with no sign-in of Muxxy's own writes under none.
     assert not accounts.posts_as_person("github") and not accounts.posts_as_person(own.SCHEME)
-    # Jira before a check, or after one that could not be made: as a person, until a check says otherwise.
+    # Jira before a check, or after one that could not be made: as its sign-in's email says.
+    monkeypatch.setenv("MH_JIRA_EMAIL", SERVICE)
+    assert not accounts.posts_as_person("jira"), "a service account's email is Muxxy's own, with no check made"
+    monkeypatch.setenv("MH_JIRA_EMAIL", "dave@example.com")
     assert accounts.posts_as_person("jira")
     await accounts.check(Planner(jira=TrackerError("Jira did not answer")))
     assert accounts.posts_as_person("jira")

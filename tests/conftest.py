@@ -132,9 +132,13 @@ def no_goal_is_on_muxxys_own_repo(monkeypatch):
 @pytest.fixture(autouse=True)
 def tracker_sign_ins_read_afresh():
     """No test finds a Jira sign-in's address or account from what an earlier one worked out (trackers/jira.py)."""
-    from meta_harness.trackers import jira
+    from meta_harness.trackers import accounts, jira
 
     jira.SIGN_INS.__init__()
+    # Nor what a planner's check of a sign-in found.
+    accounts._found.clear()
+    accounts._last.clear()
+    accounts._asked[0] = False
 
 
 @pytest.fixture(autouse=True)

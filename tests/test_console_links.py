@@ -11,11 +11,12 @@ def nothing_fell_back(monkeypatch):
     monkeypatch.setattr(fallback, "_resend", None)
 
 
-def test_a_missing_or_bad_address_is_listed_at_startup_with_the_release_stack_as_its_fix(monkeypatch):
+def test_a_bad_address_is_listed_at_startup_with_the_release_stack_as_its_fix_and_none_is_quiet(monkeypatch, caplog):
+    # Local development and the zero-cost end-to-end check run with none: no link, and nothing to fix.
     monkeypatch.delenv("MH_CONSOLE_ORIGIN", raising=False)
     console_links.check_settings()
-    entry = fallback.DEFAULTED["MH_CONSOLE_ORIGIN"]
-    assert entry["value"] == "" and "deploy/terraform/release/main.tf" in entry["fix"]
+    assert fallback.DEFAULTED == {} and not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
+    assert console_links.page("task", "t-1") == ""
 
     monkeypatch.setenv("MH_CONSOLE_ORIGIN", "muxxy.example.app")
     console_links.check_settings()

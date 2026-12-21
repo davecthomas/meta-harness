@@ -616,6 +616,9 @@ class Supported:
     # Whether a goal with these settings takes the issues assigned to the meta-harness's account in the
     # tracker (`Tracker.list_assigned`): such a goal has issues to take in with no label and none picked.
     takes_assigned: Callable[[dict[str, Any]], bool] = lambda settings: False
+    # Whether the deployment's sign-in names an account made for Muxxy, from its settings alone, as a service account's
+    # email does: what a process that has made no check of the sign-in goes by (trackers/accounts.py posts_as_person).
+    made_for_muxxy: Callable[[], bool] = lambda: False
     # Builds the adapter.
     build: Callable[[], "Tracker"] | None = None
     # Whether the planner tells the tracker how an issue's task is going (comments, status, the pull request's

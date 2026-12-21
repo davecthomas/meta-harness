@@ -141,6 +141,13 @@ CLOUD_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 # Atlassian Cloud has a gateway; a token for any other host never goes around it to Atlassian.
 SERVICE_ACCOUNTS = "serviceaccount.atlassian.com"
 CLOUD_SITES = ".atlassian.net"
+
+
+def service_account(email: str) -> bool:
+    """Whether an email is a service account's: an account Atlassian made for a system, not a person."""
+    return (email or "").strip().lower().endswith("@" + SERVICE_ACCOUNTS)
+
+
 # Each thing Muxxy does in a Jira project (base.ABILITIES), by the project permission it needs, as Jira's
 # /mypermissions names them. A pull request's and a branch's links are remote issue links.
 PERMISSIONS = {
@@ -780,7 +787,7 @@ class JiraTracker:
             TrackerError: The site did not name its cloud id, or the gateway could not be asked.
         """
         host = httpx.URL(site).host or ""
-        if not (self.email or "").lower().endswith("@" + SERVICE_ACCOUNTS) or not host.endswith(CLOUD_SITES):
+        if not service_account(self.email or "") or not host.endswith(CLOUD_SITES):
             return site
         signed = self._signed(site)
         if found := self.sign_ins.routes.get(signed):
@@ -825,8 +832,8 @@ class JiraTracker:
         """The account /myself names. person: False for a service account, by its email or MH_JIRA_EMAIL (Jira hides
         some accounts' emails), or an app's account."""
         mine = str(me["accountId"])
-        emails = {str(me.get("emailAddress") or "").lower(), (self.email or "").lower()}
-        made_for_a_system = any(e.endswith("@" + SERVICE_ACCOUNTS) for e in emails) or me.get("accountType") == "app"
+        emails = (str(me.get("emailAddress") or ""), self.email or "")
+        made_for_a_system = any(service_account(e) for e in emails) or me.get("accountType") == "app"
         return Account(mine, str(me.get("displayName") or mine), person=not made_for_a_system)
 
     async def _send(self, method: str, url: str, signed: bool = True, **kwargs: Any) -> Any:
@@ -1773,6 +1780,7 @@ SPEC = Supported(
         ),
     ],
     credentials=["MH_JIRA_EMAIL", "MH_JIRA_TOKEN"],
+    made_for_muxxy=lambda: service_account(environment.MH_JIRA_EMAIL()),
     check=check_settings,
     build=JiraTracker,
     writes_progress=True,

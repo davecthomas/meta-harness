@@ -52,13 +52,14 @@ def kept(scheme: str) -> dict[str, Any] | None:
 def posts_as_person(scheme: str) -> bool:
     """Whether what Muxxy writes in the tracker shows under a person's name: Muxxy signs in to it with an account of
     its own, and that account is a person's. False for a tracker with no sign-in of Muxxy's own (GitHub, where it
-    writes with each goal's access, and Muxxy's own tracker). For one with a sign-in, True until a check says the
-    account was made for Muxxy, so nothing passes for Muxxy's own words before it is."""
+    writes with each goal's access, and Muxxy's own tracker). For one with a sign-in, what the last check found; in a
+    process that made none, or whose check could not be made, what the sign-in's settings say
+    (`Supported.made_for_muxxy`), so a service account's comments read as Muxxy's own in every service."""
     spec = registry.spec(scheme)
     if spec is None or not spec.credentials:
         return False
     account = (_found.get(scheme) or {}).get("account")
-    return True if account is None else bool(account.get("person", True))
+    return not spec.made_for_muxxy() if account is None else bool(account.get("person", True))
 
 
 def saved(kind: str) -> None:
