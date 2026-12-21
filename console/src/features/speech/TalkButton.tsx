@@ -132,7 +132,7 @@ export function TalkButton({ conversation = talk }: { conversation?: Conversatio
       <Popover.Target>
         <Tooltip label={tip} events={{ hover: true, focus: true, touch: false }} position={open ? "left" : "bottom"} withArrow>
           <ActionIcon
-            variant={on ? "outline" : "default"}
+            variant={on ? "light" : "default"}
             size="lg"
             className="header-touch"
             aria-label={label}

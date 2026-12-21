@@ -494,7 +494,7 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
       return (
         <Group gap="xs">
           {need.rerun && <CommandButton command={GOAL.rerun_base} given={{ goal: goalId }} size="xs" color="teal" leftSection={<IconRefresh size={14} />} doing="Rerunning…" onDone={onDone} />}
-          {need.fixable !== false && <CommandButton command={GOAL.fix_base} given={{ goal: goalId }} size="xs" color="teal" variant={need.rerun ? "default" : "filled"} leftSection={<IconCheck size={14} />} doing="Starting the fix…" onDone={onDone} />}
+          {need.fixable !== false && <CommandButton command={GOAL.fix_base} given={{ goal: goalId }} size="xs" variant={need.rerun ? "default" : "filled"} leftSection={<IconCheck size={14} />} doing="Starting the fix…" onDone={onDone} />}
           {need.link && <Button size="xs" variant="default" component="a" href={need.link} target="_blank" rel="noreferrer">Open the check</Button>}
         </Group>
       );

@@ -671,6 +671,24 @@ test("an approved plan stays readable on the goal's page: what the planner said,
   expect(screen.queryByTestId("plan-issue-jira:VL-2")).toBeNull();
 });
 
+test("a Plan again that a listed need offers is not drawn again by the plan section", async () => {
+  const approved = { ...OVER_ISSUES(), status: "active", approved_at: "2026-11-19T10:00:00Z" };
+  const need = { key: "fix_plan:g-1", what: "The plan needs fixing.", ref: "", action: "fix_plan", task_id: "", pr_url: "", asks: "Plan again", title: "", since: "", goal_id: "g-1", goal: "Add exports", label: "" };
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/needs")) return Promise.resolve(new Response(JSON.stringify({ needs: [need], waiting: [], informs: [], tasks: [], goals: [], total: 1 }), { status: 200 }));
+    return Promise.resolve(new Response(JSON.stringify(served(approved)), { status: 200 }));
+  });
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <ApprovedPlan goal={{ ...JIRA_GOAL, status: "active" } as Goal} onPlanAgain={() => undefined} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  await screen.findByTestId("approved-plan");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Plan again" })).toBeNull());
+});
+
 test("a goal under way is planned again from its page, with a note, and a goal that has ended is not", async () => {
   const approved = { ...OVER_ISSUES(), status: "active", approved_at: "2026-11-19T10:00:00Z" };
   const asked: { url: string; body: any }[] = [];
