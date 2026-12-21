@@ -9,7 +9,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from meta_harness.planner import actions
+from meta_harness.planner import actions, board
+
+from .test_board import _row
 
 GOAL = {
     "id": "g-0123456789ab",
@@ -126,7 +128,6 @@ WAITED = {"reason_kind": "run_error", "reason_facts": {"cause": "model_error"}, 
         _task("t-1", "queued"),
         _task("t-1", "taken_over"),
         _task("t-1", "failed", standing=TASK_MANAGERS),
-        _task("t-1", "failed", standing=ASKED),
         _task("t-1", "failed", standing=OUTSIDE),
         _task("t-1", "ready", pr_url="https://github.com/o/r/pull/7"),
         _task("t-1", "blocked", standing=BLOCKED),
@@ -141,7 +142,6 @@ WAITED = {"reason_kind": "run_error", "reason_facts": {"cause": "model_error"}, 
         "queued",
         "taken_over",
         "retrying",
-        "asked",
         "outside",
         "ready",
         "waits_on_issues",
@@ -209,3 +209,43 @@ def test_a_goal_held_only_by_a_stale_wait_asks_for_it_or_shows_as_stuck():
     aside = _task("t-1", "failed", standing=SET_ASIDE, **NEEDS_WORK)
     [stuck] = _stuck(LINKS[:1], [aside], {**GOAL, "autonomy": "full"})
     assert stuck["issues"] == ["jira:VL-1"], "nothing asks for it and nothing moves it"
+
+
+def test_a_goal_with_another_need_still_lists_its_stuck_issue(caplog: pytest.LogCaptureFixture):
+    """A failed task asks its person to retry. The second issue has no task and nothing moves it."""
+    caplog.set_level(logging.ERROR, logger="meta_harness.planner")
+    tasks = [_task("t-1", "failed", standing=ASKED)]
+    actions.for_goal(GOAL, LINKS, tasks, now=READ)
+    found = actions.for_goal(GOAL, LINKS, tasks, now=LATER)
+
+    assert [need["action"] for need in found] == ["retry", actions.STUCK]
+    assert found[1]["issues"] == ["jira:VL-2"], "the issue the retry asks about is not stuck"
+    assert [r.args for r in _errors(caplog)] == [("jira:VL-2", GOAL["id"])]
+
+
+PROBLEM = 'Muxxy could not plan it: "Fix the login" waits on something that isn\'t in the plan.'
+
+
+@pytest.mark.parametrize("autonomy", ["standard", "cautious", "full"])
+def test_a_set_aside_issue_held_for_a_plan_problem_is_a_need_and_in_needs_attention(autonomy: str):
+    goal = {**GOAL, "autonomy": autonomy}
+    held = _issue("jira:VL-2", "Fix the login", held_reason=PROBLEM, held_kind="plan_problem", set_aside=PROBLEM)
+    links = [_issue("jira:VL-1", "Add a cache", "t-1"), held]
+    tasks = [_task("t-1", "running")]
+
+    [need] = actions.for_goal(goal, links, tasks)
+    assert (need["ref"], need["action"]) == ("jira:VL-2", "edit_issue")
+    assert actions.held_view(held)["held_buttons"] == ["plan_again_issue", "open_issue"]
+
+    row = _row("jira:VL-2", held_reason=PROBLEM, held_kind="plan_problem", set_aside=PROBLEM)
+    placed = board.place(goal, [row, _row("jira:VL-1", task_id="t-1")], tasks, [need])
+    by_ref = {r["ref"]: r for r in placed}
+    assert by_ref["jira:VL-2"]["column"] == "attention"
+    assert by_ref["jira:VL-1"]["column"] != "attention"
+
+
+def test_a_set_aside_issue_muxxy_lifts_itself_is_not_a_need():
+    after_plan = _issue(
+        "jira:VL-2", "Fix the login", held_reason="it joined after the plan", held_kind="after_plan", set_aside="x"
+    )
+    assert actions.for_goal({**GOAL, "autonomy": "full"}, [after_plan], [_task("t-1", "running")]) == []

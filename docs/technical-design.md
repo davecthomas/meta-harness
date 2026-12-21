@@ -2996,8 +2996,13 @@ only planned. `actions.for_goal` gives it the need `resume` when a goal it waits
 `budget_exhausted`: "<goal> waits for <other goal>, which is <state>." Its label is "Start now", and the button runs
 the goal's Start, which ends the wait.
 
-An active goal can stand still. It has open issues, and no task of it runs or waits its turn. It asks a person nothing,
-and nothing in it waits on a system or a cause Muxxy watches (a failed task's cause whose lift is `wait`). A wait for
+A set-aside issue held for a plan problem, such as a wait on a step the plan no longer has, is in the goal's needs at
+every autonomy level, YOLO included (`actions.person_only_hold`). Its buttons are Plan again, then Open issue. One
+Muxxy lifts itself, one a system outside Muxxy holds and one with a task stay out.
+
+An active goal can stand still. It has open issues, and no task of it runs or waits its turn. It asks a person nothing
+about them (a need that names an issue or a task takes that issue out of the stuck ones, and the goal's other needs no
+longer hide the rest, unless one names neither, such as a plan to approve), and nothing in it waits on a system or a cause Muxxy watches (a failed task's cause whose lift is `wait`). A wait for
 a change a run needs counts only while the Task Manager still waits for it: once that wait goes stale, a person is
 asked or the task is set aside, and it no longer moves the goal (`actions.moving`). Muxxy has
 no next step for those issues, which is its own fault. Once the goal has stood still for `STUCK_AFTER` (15 minutes),

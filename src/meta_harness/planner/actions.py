@@ -322,6 +322,17 @@ def lifts_itself(goal: dict, link: dict | None) -> bool:
     return bool(link) and hold in LIFTED_BY_MUXXY
 
 
+def person_only_hold(goal: dict, link: dict, task: dict | None, shared: Collection[str] | None = None) -> bool:
+    """Whether a set-aside issue is held for a plan problem that only a person lifts (Plan again, or an edit of the
+    issue), at any autonomy: nothing Muxxy does moves it, so the goal's needs list it. One Muxxy lifts itself, one a
+    system outside Muxxy holds and one that has a task are not."""
+    if task is not None or not link.get("held_reason") or splits.was_split(link) or failures.system_of(link):
+        return False
+    if failures.hold_of(link) not in HOLD_BUTTONS or lifts_itself(goal, link):
+        return False
+    return bool(own_lift(link, shared))
+
+
 def waits_for_another(task: dict | None) -> bool:
     """Whether the task's change to Muxxy's own repo waits for someone other than whoever is asking, who has it in
     their own needs. Its row says what this reader may press (tasks/approval_api.py)."""
@@ -982,7 +993,7 @@ def for_goal(
         if link.get("set_aside"):
             if asks_all and task is not None:
                 wanted.append({"what": "", "ref": link["ref"], "action": "open_task"})
-            elif asks_all:
+            elif asks_all or person_only_hold(goal, link, task, for_scope):
                 held.append({"what": "", "ref": link["ref"], "action": "open_issue"})
             continue
         if task is None:
@@ -1158,16 +1169,24 @@ def standing_still(
     goal: dict, links: list[dict], tasks: list[dict], found: list[dict], plan: dict | None
 ) -> list[dict]:
     """The goal's open issues when nothing in it moves, from its records alone; empty while anything does. found:
-    the goal's needs, any of which is a person's step. An issue the goal goes on without (aside.py, ready.py) or
-    whose parts do its work (splits.py) is not open work, and one a system outside Muxxy holds is waited on."""
-    if not goal.get("id") or goal.get("status") != "active" or found:
+    the goal's needs, any of which is a person's step. An issue a need names is already asked about, so it is not
+    stuck, and a need that names none of the goal's issues or tasks (a plan to approve) is what the goal waits on.
+    An issue the goal goes on without (aside.py, ready.py) or whose parts do its work (splits.py) is not open
+    work, and one a system outside Muxxy holds is waited on."""
+    if not goal.get("id") or goal.get("status") != "active":
         return []
+    if any(not need.get("ref") and not need.get("task_id") for need in found):
+        return []
+    asked_refs = {need["ref"] for need in found if need.get("ref")}
+    asked_tasks = {need["task_id"] for need in found if need.get("task_id")}
     if goal.get("plan_task_id") or intake.starting(goal, plan) or any(moving(task) for task in tasks):
         return []
     by_id = {task["id"]: task for task in tasks}
     still = []
     for link in links:
-        if link.get("state") != "open" or link.get("set_aside") or ready.set_aside(link, goal):
+        if link.get("state") != "open" or link["ref"] in asked_refs or link.get("task_id") in asked_tasks:
+            continue
+        if link.get("set_aside") or ready.set_aside(link, goal):
             continue
         if splits.is_replaced(link):
             continue
