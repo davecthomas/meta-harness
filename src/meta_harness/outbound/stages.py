@@ -237,9 +237,12 @@ class Fit(Stage):
 
 def says_posted_by(context: Context) -> bool:
     """Whether a text ends with the line that says Muxxy posted it (provenance.sign) instead of the provenance line:
-    a comment on Jira, since Muxxy signs in to Jira with a person's account and Jira shows that person as the
-    comment's author. The one place that decides it."""
-    return context.destination == JIRA and context.kind == COMMENT
+    a comment on a tracker that Muxxy signs in to with a person's account, which the tracker shows as the comment's
+    author (trackers/accounts.py posts_as_person). Once that tracker's sign-in is an account made for Muxxy, its
+    comments carry the provenance line again. The one place that decides it."""
+    from meta_harness.trackers import accounts
+
+    return context.kind == COMMENT and accounts.posts_as_person(context.destination)
 
 
 class Stamp(Stage):
@@ -268,7 +271,8 @@ async def _posted_name(context: Context) -> str:
     name = await names.of(what, ident) if ident and console_links.address() else ""
     if not name:
         return ""
-    return str(await prepare(name, Context(context.destination, TITLE, PERSON, redact=context.redact)))
+    written = provenance.as_written(name)
+    return str(await prepare(written, Context(context.destination, TITLE, PERSON, redact=context.redact)))
 
 
 STAGES: tuple[Stage, ...] = (Redact(), Deslop(), Inert(), Fit(), Stamp())

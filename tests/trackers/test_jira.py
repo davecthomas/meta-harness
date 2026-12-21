@@ -38,7 +38,9 @@ class Jira:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content) if request.content else None
         self.asked.append((request.method, request.url.path, body))
-        assert request.headers["authorization"].startswith("Basic "), "every call signs in"
+        # A site names its cloud id to anyone (JiraTracker._gateway); every other call signs in.
+        if request.url.path != "/_edge/tenant_info":
+            assert request.headers["authorization"].startswith("Basic "), "every call signs in"
         answer = self.answers.get((request.method, request.url.path), {})
         if callable(answer):
             answer = answer(body)

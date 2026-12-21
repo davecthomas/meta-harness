@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { MhEvent } from "../../api";
-import { STEP_EVENTS, candidateName, linkLabel, mergeChecksTitle, onBaseToo, rows, steps, totals, withBaseFailures, withWait } from "./path";
+import { STEP_EVENTS, candidateName, linkLabel, mergeChecksTitle, mergedBy, onBaseToo, rows, steps, totals, withBaseFailures, withWait } from "./path";
 import { leaks } from "../../said";
 
 let n = 0;
@@ -695,4 +695,27 @@ test("a change that was sent back, and an approval that ended, are noted on the 
     ev("approval_sent_back", {}, 5, { actor: "dave@example.com" }),
   ]);
   expect(path.at(-1)!.notes).toEqual(["dave@example.com approved it", "The change got a new commit.", "The approval ended.", "dave@example.com sent it back"]);
+});
+
+test("a merge the planner found on GitHub names who merged it there, and never the planner", () => {
+  // Rob merged PR #135 by hand, and the timeline said "Merged By planner" (t-ff5a9592cbe1).
+  const found = ev("pull_request_merged", { pr_url: "https://github.com/o/r/pull/135", merged_by: "rob-gh" }, 0, { actor: "planner" });
+  expect(mergedBy(found, found.payload)).toBe("by rob-gh on GitHub");
+  const before = ev("pull_request_merged", { pr_url: "https://github.com/o/r/pull/135" }, 0, { actor: "planner" });
+  expect(mergedBy(before, before.payload)).toBe("");
+  const own = ev("pull_request_merged", { pr_url: "https://github.com/o/r/pull/135" });
+  expect(mergedBy(own, own.payload)).toBe("");
+});
+
+test("a pull request that waits for a reviewer on GitHub is never titled Ready to merge", () => {
+  // Muxxy said "Ready to merge pull request #135" while GitHub wanted an approving review (t-ff5a9592cbe1).
+  const waiting = "GitHub needs an approving review of pull request #257 before it merges.";
+  for (const [kind, title] of [["merge_waits_for_review", "Waiting for an approving review"], ["merge_changes_requested", "Changes requested on GitHub"], ["merge_review_unread", "Checking with GitHub"]]) {
+    const path = steps([
+      ...START(), ...OPENED(), REVIEWED(1, "clean", 0),
+      ev("task_status_changed", { from: "running", to: "ready", reason: waiting, reason_kind: kind, said: said(waiting, kind) }, 1),
+    ]);
+    expect(path.at(-1)!).toMatchObject({ title, column: 4, tone: "warn" });
+    expect(path.filter((step) => step.title.startsWith("Ready to merge"))).toEqual([]);
+  }
 });

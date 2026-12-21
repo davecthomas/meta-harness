@@ -59,6 +59,7 @@ from meta_harness.config.kinds import max_turns_for, remedy_tries
 from meta_harness.run_service import base_failures, checks_again, routing
 from meta_harness.scheduler.admission import has_open_pull_request
 from meta_harness.supervisor.rules import (
+    REVIEW_STATES,
     GOES_STALE,
     OPEN_STATUSES,
     RETRY_WINDOW,
@@ -216,6 +217,8 @@ class Supervisor:
         self._pulls: dict[str, tuple[float, Any]] = {}
         # How each task's pull request stands for a merge, read at most once every MERGEABLE_SECONDS (_Mergeable).
         self._mergeable: dict[str, _Mergeable] = {}
+        # What GitHub last said of each task's pull request's reviews, and at which head (_review_need).
+        self._reviews: dict[str, tuple[str, Any]] = {}
         # Each repo's default branch head, for the tasks that wait for a change to merge (_base_moved).
         self._bases: dict[str, tuple[float, str]] = {}
         # For each task that waits for its repo's time limit: the default branch head and the pull request head its
@@ -306,6 +309,7 @@ class Supervisor:
                     # The version that carries what a person reads at the goal's autonomy (said.py `served`).
                     schema_version=5,
                 )
+            await self._settle_unread(task, decision, facts)
             if decision.action == "end_hold" and await asyncio.to_thread(
                 ledger.applied_within, task["id"], "raise_limit", RAISE_SETTLES_MINUTES
             ):
@@ -315,6 +319,9 @@ class Supervisor:
             if decision.action and _due(decision, earlier if not changed else None, now):
                 await self._act(task, goal, pull, decision, result, facts)
         await asyncio.to_thread(_forget, [task["id"] for task in found])
+        # What was read of the reviews of tasks this pass no longer looks at is let go.
+        looked = {task["id"] for task in found}
+        self._reviews = {task_id: kept for task_id, kept in self._reviews.items() if task_id in looked}
         return result
 
     async def _read_health(self) -> outside.Health:
@@ -400,7 +407,7 @@ class Supervisor:
         ended_outside = (
             not parked
             and pulls.ended_while_held(held, task, now)
-            and not (held_state == "merged" and await asyncio.to_thread(_merged_it, self.events, task))
+            and not (held_state == "merged" and await asyncio.to_thread(pulls.merged_by_muxxy, self.events, task))
         )
         pull_state, pull = (held_state, held) if parked or ended_outside else ("none", None)
         auto_merge = bool(goal and goal.get("auto_merge"))
@@ -541,6 +548,7 @@ class Supervisor:
                 **missing,
                 **_cause(task, stopped),
                 **self._stopped_facts(task, how),
+                **self._review_facts(task, how),
                 **(await self._limit_facts(task, pull, limit) if limit is not None else {}),
             ),
             pull,
@@ -699,9 +707,21 @@ class Supervisor:
         if state == pulls.INHERITED and not whose.unfixed:
             state = pulls.FIXED_ON_BASE
         how = pulls.mergeable(raw, state)
+        need = None
+        no_checks = how == "checks_pending" and state == "none" and raw.get("mergeable_state") == "blocked"
+        if how == "blocked" or no_checks:
+            # Blocked with every check it needs passed, or in a repo that runs none: a reviewer's approval the repo's
+            # rules want is the usual cause, and GitHub says whether it is. A read that fails keeps what the last read
+            # of this pull request said, so its status and the wait's day do not start over.
+            need, read = await self._review_need(task, pull, head)
+            if need is not None and need.required:
+                how = "changes_requested" if need.changes else "review_required"
+            elif (not read and need is None) or (need is not None and need.unread):
+                # Nothing said of its reviews at this head yet: the merge waits, and is never offered.
+                how = "review_unread"
         stopped = [run for run in checks.unpassed if run.name in checks.stopped]
         self._mergeable[task["id"]] = _Mergeable(
-            time.monotonic(), how, tuple(checks.missing), _named_facts(said.stopped_facts(stopped)), base
+            time.monotonic(), how, tuple(checks.missing), _named_facts(said.stopped_facts(stopped)), base, need
         )
         return how
 
@@ -713,6 +733,28 @@ class Supervisor:
         if how != "checks_stopped" or cached is None or failures.check_stop(task):
             return {}
         return {"cause_facts": cached.stopped}
+
+    def _review_facts(self, task: dict, how: str) -> dict[str, Any]:
+        """What GitHub said of the reviews of a pull request that waits for a reviewer (mergeable review_required or
+        changes_requested), for its decision and sentence: who was asked, whether a code owner was, and whether a
+        person may merge past the rule. Nothing for any other state."""
+        cached = self._mergeable.get(task["id"])
+        need = cached.need if cached is not None else None
+        if how not in REVIEW_STATES or need is None:
+            return {}
+        return {"reviewers": tuple(need.reviewers), "code_owner": need.code_owner, "review_bypass": need.bypass}
+
+    async def _review_need(self, task: dict, pull: Any, head: str) -> tuple[Any, bool]:
+        """What GitHub says of the pull request's reviews, kept by task and head, and whether GitHub answered now. A
+        read that fails gives what the last read at that head said, or None when there was none: the merge then waits
+        (review_unread), and never reads as ready."""
+        try:
+            need = await self.host.review_needed(pull.repo, pull.number)
+        except Exception:  # noqa: BLE001 - the last answer stands, and the next read asks again
+            kept = self._reviews.get(task["id"])
+            return (kept[1] if kept is not None and kept[0] == head else None), False
+        self._reviews[task["id"]] = (head, need)
+        return need, True
 
     async def _base_moved(self, task: dict) -> bool:
         """Whether the task's repo's default branch has moved since the commit its last run started from (that
@@ -776,6 +818,35 @@ class Supervisor:
         if not behind or not commits or await asyncio.to_thread(_ran_with, task["id"], head, commits):
             return named
         return {**named, "workflows_behind": commits}
+
+    async def _settle_unread(self, task: dict, decision: Decision, facts: Facts) -> None:
+        """A ready task whose status was written before GitHub said whether its pull request needs a reviewer
+        (failures.REVIEW_UNREAD), once this pass read it: its status says what was read, so its timeline and its row
+        stop saying that GitHub has not answered. A reviewer's wait keeps its kind, and anything else is said as the
+        run would have said it, ready to merge."""
+        if task.get("status") != "ready" or task.get("reason_kind") != failures.REVIEW_UNREAD:
+            return
+        if decision.kind == failures.REVIEW_UNREAD or facts.mergeable == "unknown":
+            # GitHub has not answered this pass either, of its reviews or of the pull request itself.
+            return
+        kind = (
+            decision.kind
+            if decision.kind in failures.REVIEW_KINDS
+            else ("ready_for_merge" if task.get("goal_id") else "ready_no_goal")
+        )
+        named = {**(task.get("reason_facts") or {}), **decision.facts}
+        try:
+            await asyncio.to_thread(
+                self.tasks.set_status,
+                task["id"],
+                "ready",
+                said.kind_text(kind, named),
+                reason_kind=kind,
+                reason_facts=named,
+                only_from="ready",
+            )
+        except TaskApiError as err:
+            log.info("%s: could not say what GitHub answered of its reviews: %s", task["id"], err)
 
     def forget_reads(self, task_id: str) -> None:
         """Drop what was read of the task's pull request, so the next pass reads it fresh after a remedy."""
@@ -927,13 +998,15 @@ def _named_facts(recorded: dict[str, Any]) -> tuple[tuple[str, Any], ...]:
 class _Mergeable:
     """What the Task Manager read of a task's pull request for a merge (_how_mergeable): when, how it stands
     (pulls.MERGEABLE), the required checks its head has no run of, the data of the checks that stopped there, for a
-    sentence (_named_facts), and the branch it merges into."""
+    sentence (_named_facts), the branch it merges into, and who was asked for a review it needs."""
 
     at: float
     how: str
     missing: tuple[str, ...]
     stopped: tuple[tuple[str, Any], ...]
     base: str = ""
+    # With how review_required or changes_requested: what GitHub said of its reviews (code_hosts.ReviewNeed).
+    need: Any = None
 
 
 def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.Standing]) -> tuple[str, str]:
@@ -1162,14 +1235,6 @@ def over_turns(events: Events, task: dict) -> bool:
     merge, a check restart, a retry after an outage and the one counted raise are none of those."""
     most = max_turns_for(_size(task))
     return most is not None and turns_so_far(events, task["id"]) > most
-
-
-def _merged_it(events: Events, task: dict) -> bool:
-    """Whether Muxxy merged the task's pull request itself: its run records pull_request_merged as it merges. The
-    goal sweep and the Task Manager record the same event for a merge they found, which is not Muxxy's own. Only
-    a merge of the pull request the task holds now counts: a reopened task's earlier one may have been Muxxy's."""
-    found = events.read(0, 50, task_id=task["id"], event_type="pull_request_merged").get("events") or []
-    return any(event.get("source") == "run" for event in pulls.of_pull_request(found, task["pr_url"]))
 
 
 def spent_and_last(events: Events, task_id: str) -> tuple[Decimal, Decimal]:

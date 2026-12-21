@@ -131,6 +131,11 @@ def told_for(task: dict, before: str | None = None) -> Told | None:
         cause, step = plain_words.failure(task)
         told = f"A pull request is open. {cause} {step}{_where(task)}"
         return Told(f"in_review:{failures.review_stop(task)}:{pr_url}", IN_REVIEW, told)
+    if status == "ready" and pr_url and (hold := shown.review_hold(task)):
+        # It waits for a reviewer on GitHub: the issue is told that, in the task's own words, and told again that it
+        # is ready to merge once a reviewer approves it, since that is a new state with a key of its own.
+        said = plain_words.kind_text(hold, task.get("reason_facts") or {}, TRACKER_VOICE)
+        return Told(f"in_review:{hold}:{pr_url}", IN_REVIEW, f"A pull request is open. {said}{_where(task)}")
     if status in ("ready", "review_unresolved") and pr_url:
         waits = "it is ready to merge" if status == "ready" else "its review left findings for a person to settle"
         return Told(f"in_review:{status}:{pr_url}", IN_REVIEW, f"A pull request is open, and {waits}.{_where(task)}")

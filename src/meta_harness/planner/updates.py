@@ -262,6 +262,15 @@ def stage(link: dict, task: dict | None, auto_merge: bool) -> str:
             "its pull request is open, and Muxxy is running its checks and its own review. "
             "Nothing is needed from the operator yet"
         )
+    if status == "ready" and (hold := shown.review_hold(task)):
+        if hold == failures.CHANGES_ASKED:
+            return (
+                "a reviewer asked for changes to its pull request on GitHub. It waits on the operator to have them made"
+            )
+        return (
+            "its pull request waits for an approving review on GitHub before it merges. Muxxy goes on by itself once "
+            "it is approved"
+        )
     if status == "ready":
         if failures.of(task).unreviewed:
             return "no model could review its pull request. It waits on the operator to review and merge it"

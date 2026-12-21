@@ -14,7 +14,7 @@ from meta_harness.supervisor import failures
 from meta_harness.tasks import approvals
 from meta_harness.work import Work
 
-from muxxy_change import APP, OWN, PAT, ROOT_USER, SAM, Wire, World, _record, wire, world  # noqa: F401
+from muxxy_change import APP, GRAPHQL, OWN, PAT, ROOT_USER, SAM, Wire, World, _record, wire, world  # noqa: F401
 from planner.test_planner import migrated  # noqa: F401
 from planner.test_trust import people  # noqa: F401
 
@@ -35,7 +35,9 @@ def test_a_change_a_sysadmin_approved_is_merged_by_them_and_every_other_call_is_
     assert world.merge(task).state == "head_changed" and wire.writes == [(APP, BASE_IN)]
     assert world.merge(task).state == "merged"
     assert wire.writes == [(APP, BASE_IN), ("Root@Example.com", MERGE)]
-    assert [who for who, method, _ in wire.calls if method == "GET"] == [APP] * (len(wire.calls) - 2)
+    # Every read, its review decision's included, is the App's.
+    reads = [who for who, method, path in wire.calls if method == "GET" or path == GRAPHQL]
+    assert reads == [APP] * (len(wire.calls) - 2)
     assert world.told("merged_on_approval") == [], "GitHub shows whose merge it is"
 
 
@@ -270,3 +272,42 @@ def test_no_other_call_can_take_the_approving_sysadmins_connection():
     assert _functions(adapter, "_put_merge") == {"merge_pull_request"}
     # GitHub is called as a person here alone: as the work's own (acting.for_repo), or as the merge's.
     assert _files("acting.call(") == {adapter} and _functions(adapter, "acting.call(") == {"_github", "_put_merge"}
+
+
+def test_muxxys_own_merge_waits_for_a_reviewers_approval_and_a_persons_press_may_merge_past_it(world, wire):  # noqa: F811
+    """GitHub wanted an approving review of PR #135 that it did not have (t-ff5a9592cbe1). Muxxy never merges past one
+    on its own, even with access that may; a person who may presses Merge themselves (supervisor/rules.py
+    _review_holds agrees)."""
+    task = world.task()
+    world.approve(task)
+    wire.review, wire.bypass = "REVIEW_REQUIRED", True
+    waits = world.merge(task)
+    assert (waits.state, waits.review, waits.reviewers) == ("blocked", "required", ["sam-gh"])
+    assert world.host.merges == [] and (APP, MERGE) not in wire.writes, "nothing asked GitHub to merge it"
+    pressed = world.merge(task, asked_for=True, by_operator=True)
+    assert pressed.state == "merged", "a person's press may merge past the rule"
+
+
+def test_a_request_for_changes_on_a_repo_with_no_review_rule_does_not_hold_muxxys_merge(world, wire):  # noqa: F811
+    """reviewDecision is CHANGES_REQUESTED after any Request changes review, rule or no rule; only a merge GitHub blocks
+    for it is held (susseau/treadlink#28)."""
+    task = world.task()
+    world.approve(task)
+    wire.review, wire.merge_state = "CHANGES_REQUESTED", "CLEAN"
+    assert world.merge(task).state == "merged"
+
+
+@pytest.mark.parametrize("bypass", [False, True])
+def test_an_unworked_out_merge_state_is_githubs_to_settle_unless_muxxys_access_could_merge_past_it(
+    world,  # noqa: F811
+    wire,  # noqa: F811
+    bypass,
+):
+    task = world.task()
+    world.approve(task)
+    wire.review, wire.merge_state, wire.bypass = "REVIEW_REQUIRED", "UNKNOWN", bypass
+    answer = world.merge(task)
+    if bypass:
+        assert answer.state == "blocked" and world.host.merges == [], "never past the rule on Muxxy's own"
+    else:
+        assert answer.state == "merged", "GitHub decides at the merge"

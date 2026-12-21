@@ -22,6 +22,7 @@ from meta_harness.code_hosts import (
     CodeHostError,
     PullRequest,
 )
+from meta_harness.supervisor import pulls
 from meta_harness.tasks.client import TaskApiError
 import checks_said
 
@@ -37,6 +38,14 @@ class Events:
         self.events.append({"event_type": event_type, "payload": payload or {}, **fields})
         return fields.get("event_id", "id")
 
+    def read(self, from_position=0, limit=500, before_position=None, **filters):
+        types = [t for t in str(filters.get("event_type") or "").split(",") if t]
+        task = filters.get("task_id")
+        found = [
+            e for e in self.events if (not types or e["event_type"] in types) and (not task or e.get("task_id") == task)
+        ]
+        return {"events": found[:limit]}
+
 
 class Tasks:
     def __init__(self, *tasks):
@@ -51,7 +60,9 @@ class Tasks:
         found = self.list(statuses, goal_id, len(self.tasks))
         return {"tasks": found[offset : offset + limit], "total": len(found), "offset": offset, "limit": limit}
 
-    def set_status(self, task_id, status, reason=None, **fields):
+    def set_status(self, task_id, status, reason=None, only_from=None, **fields):
+        if only_from and self.tasks[task_id]["status"] != only_from:
+            raise TaskApiError(409, f"the task is {self.tasks[task_id]['status']} now, not {only_from}")
         self.moves.append((task_id, status, reason))
         self.tasks[task_id]["status"] = status
         return self.tasks[task_id]
@@ -63,6 +74,9 @@ def ends(monkeypatch):
     saved: dict[tuple[str, str], str] = {}
     monkeypatch.setattr(sweep, "_save_end", lambda task_id, pr_url, state: saved.setdefault((task_id, pr_url), state))
     monkeypatch.setattr(sweep, "_ended", lambda pulls: {t for t, url in pulls.items() if (t, url) in saved})
+    monkeypatch.setattr(
+        sweep, "_merged", lambda pulls: {t for t, url in pulls.items() if saved.get((t, url)) == "merged"}
+    )
     return saved
 
 
@@ -206,6 +220,85 @@ async def test_a_canceled_tasks_pull_request_merged_or_closed_later_is_recorded_
     reads = len(host.reads)
     again = await _watch_canceled(tasks, host, events)
     assert again.ended == [] and len(host.reads) == reads, "an ended pull request is not read again"
+
+
+async def test_a_failed_tasks_pull_request_a_person_merged_closes_the_task_as_merged(ends):
+    """Rob merged PR #135 by hand while its task stayed failed and waited for a sysadmin (t-ff5a9592cbe1). A failed
+    task whose pull request merged holds its work on the base: it closes as merged, its timeline names who merged it,
+    and nobody is asked. One whose pull request closed without merging stays failed."""
+    tasks = Tasks(_task("t-f", 31, "failed"), _task("t-x", 32, "failed"))
+    merged = PullRequest(REPO, 31, _url(31), "merged", "h31", "m31", base="main", merged_by="rob-gh")
+    host = Host({31: merged, 32: _pull(32, "closed")})
+    events = Events()
+
+    result = await _watch_canceled(tasks, host, events)
+
+    assert tasks.tasks["t-f"]["status"] == "closed" and ("t-f", "closed", pulls.MERGED_REASON) in tasks.moves
+    assert tasks.tasks["t-x"]["status"] == "failed", "a pull request closed without merging leaves it failed"
+    assert result.merged == ["t-f"] and result.ended == ["t-x"]
+    [found] = [e for e in events.events if e["task_id"] == "t-f"]
+    assert found["event_type"] == "pull_request_merged" and found["payload"]["merged_by"] == "rob-gh"
+
+
+async def test_a_failed_task_whose_merge_was_recorded_already_closes_without_reading_github_again(ends):
+    ends[("t-r", _url(35))] = "merged"
+    tasks = Tasks(_task("t-r", 35, "failed"))
+    host = Host({})
+
+    result = await _watch_canceled(tasks, host, Events())
+
+    assert tasks.tasks["t-r"]["status"] == "closed" and result.merged == ["t-r"] and host.reads == []
+
+
+@pytest.mark.parametrize("kind", ["merge_checks_rounds_used", "merge_checks_fix_nothing", "merge_checks_pending"])
+async def test_a_task_muxxy_merged_and_that_failed_on_the_merge_commits_checks_stays_failed(ends, kind):
+    """Muxxy merged it itself, then its merge commit's checks failed: that failure is the task's to retry or ask about,
+    so neither its kind nor the run's own record of the merge lets the sweep close it."""
+    by_kind = {**_task("t-k", 41, "failed"), "reason_kind": kind}
+    by_event = _task("t-e", 42, "failed")
+    tasks = Tasks(by_kind, by_event)
+    host = Host({41: _pull(41, "merged", merge="m41"), 42: _pull(42, "merged", merge="m42")})
+    events = Events()
+    events.emit("pull_request_merged", {"pr_url": _url(42)}, task_id="t-e", source="run")
+
+    result = await _watch_canceled(tasks, host, events)
+
+    assert tasks.tasks["t-k"]["status"] == tasks.tasks["t-e"]["status"] == "failed" and result.merged == []
+    ends[("t-k", _url(41))] = ends[("t-e", _url(42))] = "merged"
+    again = await _watch_canceled(tasks, host, events)
+    assert again.merged == [] and tasks.moves == [], "a merge recorded already does not close it either"
+
+
+async def test_a_failed_task_retried_before_the_sweep_closes_it_is_left_to_its_new_run(ends):
+    tasks = Tasks(_task("t-q", 43, "failed"))
+
+    class Retried(Host):
+        async def read_pull_request(self, repo, number):
+            tasks.tasks["t-q"]["status"] = "queued"
+            return await super().read_pull_request(repo, number)
+
+    result = await _watch_canceled(tasks, Retried({43: _pull(43, "merged", merge="m43")}), Events())
+
+    assert tasks.tasks["t-q"]["status"] == "queued" and result.merged == [] and tasks.moves == []
+
+
+async def test_an_event_service_that_does_not_answer_leaves_the_task_for_the_next_sweep(ends):
+    from meta_harness import errors
+
+    class Down(errors.OutsideError):
+        pass
+
+    class Silent(Events):
+        def read(self, *args, **filters):
+            raise Down("the event service did not answer")
+
+    tasks = Tasks(_task("t-s", 44, "failed"), _task("t-c", 45, "canceled"))
+    host = Host({44: _pull(44, "merged", merge="m44"), 45: _pull(45, "merged", merge="m45")})
+
+    result = await _watch_canceled(tasks, host, Silent())
+
+    assert tasks.tasks["t-s"]["status"] == "failed" and tasks.moves == [], "left for the next sweep"
+    assert "t-c" in result.ended, "the rest of the goal's watch went on"
 
 
 async def test_a_reopened_tasks_second_pull_request_has_its_end_recorded_beside_the_first(ends):
@@ -438,7 +531,7 @@ def test_the_pull_request_events_are_registered():
     [
         ({"state": "open", "draft": False}, "open"),
         ({"state": "open", "draft": True}, "draft"),
-        ({"state": "closed", "merged": True, "merge_commit_sha": "m9"}, "merged"),
+        ({"state": "closed", "merged": True, "merge_commit_sha": "m9", "merged_by": {"login": "rob-gh"}}, "merged"),
         ({"state": "closed", "merged": False}, "closed"),
     ],
 )
@@ -453,6 +546,7 @@ async def test_read_pull_request_reads_its_state_and_head(monkeypatch, pull, sta
     found = await code_hosts.of().read_pull_request(REPO, 5)
 
     assert found.state == state and found.head_sha == "h1" and found.base == "main"
+    assert found.merged_by == ("rob-gh" if state == "merged" else ""), "who merged it, for the timeline"
     assert found.merge_sha == ("m9" if state == "merged" else "")
     assert calls == [({"pull_requests": "read"}, "GET", f"/repos/{REPO}/pulls/5")]
 

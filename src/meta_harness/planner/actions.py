@@ -408,6 +408,9 @@ def actionable(
                 continue
         elif task and pr and status == "review_unresolved":
             action = "settle_review"
+        elif task and pr and status == "ready" and shown.review_hold(task):
+            # A reviewer on GitHub is what it waits for: the task's page says who, and no Merge is offered.
+            action = "open_task"
         elif task and pr and status == "ready":
             action = "merge"
         elif task and status == "failed":
@@ -1463,7 +1466,8 @@ def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:
         asked = ASKED_OF.get(str(standing.get("owner") or ""), False)
         return asked and standing.get("situation") != "goal_not_active"
     status = task.get("status")
-    ready = status == "ready" and bool(task.get("pr_url")) and not auto_merge
+    # A pull request GitHub merges only once a reviewer approves it is the reviewer's, not a Merge to press.
+    ready = status == "ready" and bool(task.get("pr_url")) and not auto_merge and not shown.review_hold(task)
     # A failed task, and a review loop that stopped on a cause that left no review's findings, are the operator's by
     # what lifts the cause: one Muxxy waits out is not, such as a check that stopped during a GitHub Actions outage
     # or at a time limit that is too low (failures.Read.lift). A review that left findings always is.

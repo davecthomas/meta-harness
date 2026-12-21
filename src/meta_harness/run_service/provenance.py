@@ -128,20 +128,28 @@ def subject(p: Provenance | None) -> tuple[str, str]:
     return "", ""
 
 
+def as_written(name: str) -> str:
+    """A task's or a goal's name as a posted line quotes it: a double quote would end the quotes early and a backtick
+    start code, so each reads as a single quote, and a bracket could start a link, so each reads as a parenthesis.
+    Before the name is prepared (outbound/stages.py), so a credential redacted in it reads "[redacted]", as it does in
+    the rest of the comment."""
+    return " ".join(name.translate(NAME_AS_WRITTEN).split())
+
+
 def posted_line(p: Provenance | None, name: str = "") -> str:
     """The line a comment posted under a person's account ends with: Muxxy as the one who posted it, and the task it
     is for, else its goal, by its name in quotes and a link to its page in the console. name: the name as it may be
-    posted (outbound/stages.py prepares it); none, or no console address to link to, names the id."""
+    posted, `as_written` and then prepared (outbound/stages.py); none, or no console address to link to, names the
+    id."""
     what, ident = subject(p)
     if not ident:
         return POSTED_BY
     link = console_links.page(what, ident)
     if not link:
         return f"{POSTED_BY} for {what} {ident}"
-    # The name is read as written: a double quote would end the quotes early and a backtick start code, so each
-    # reads as a single quote, and a bracket could start a link, so each reads as a parenthesis. The link is written
-    # as a Markdown link, which the tracker's adapter converts, so the closing parenthesis is never taken as part of it.
-    shown = " ".join(name.translate(NAME_AS_WRITTEN).split())
+    # The name comes as written (`as_written`). The link is written as a Markdown link, which the tracker's adapter
+    # converts, so the closing parenthesis is never taken as part of it.
+    shown = " ".join(name.split())
     named = f'"{shown}"' if shown else ident
     return f"{POSTED_BY} for {what} {named} ([{link}]({link}))"
 
@@ -150,15 +158,20 @@ def sign(text: str, p: Provenance | None, name: str = "") -> str:
     """The text ending with its posted line (`posted_line`), and with no other: a posted line anywhere in it goes,
     as one in a part prepared on its own does, and so does a provenance line at its end. So a text signed twice, or
     made of signed parts, carries one."""
+    from meta_harness.run_service import writing
+
     kept: list[str] = []
     lines = text.split("\n")
+    # A posted line inside a code block is the block's text, and stays.
+    fenced = {at for m in writing.FENCE.finditer(text) for at in _lines_of(text, m.start(), m.end())}
     for at, line in enumerate(lines):
-        if not POSTED_LINE.fullmatch(line.strip()):
+        if at in fenced or not POSTED_LINE.fullmatch(line.strip()):
             kept.append(line)
         elif kept and not kept[-1].strip() and (at + 1 == len(lines) or not lines[at + 1].strip()):
             # The blank line that set it apart goes with it.
             kept.pop()
-    body = "\n".join(kept).rstrip()
+    # A text that began with a posted line begins with what came after it.
+    body = "\n".join(kept).rstrip().lstrip("\n")
     while body:
         head, _, last = body.rpartition("\n")
         if not LINE.fullmatch(last.strip()):
@@ -166,6 +179,11 @@ def sign(text: str, p: Provenance | None, name: str = "") -> str:
         body = head.rstrip()
     end = posted_line(p, name)
     return f"{body}\n\n{end}" if body else end
+
+
+def _lines_of(text: str, start: int, end: int) -> range:
+    """The numbers of the lines a span of the text covers, from the first to the last."""
+    return range(text.count("\n", 0, start), text.count("\n", 0, max(start, end - 1)) + 1)
 
 
 def trailers(p: Provenance) -> list[str]:

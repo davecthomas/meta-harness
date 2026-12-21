@@ -31,6 +31,7 @@ from meta_harness.trackers.base import (
     NO_STATUS,
     STATUSES,
     Issue,
+    Login,
     Pickup,
     Ready,
     Source,
@@ -105,6 +106,14 @@ class OwnTracker:
     def __init__(self, connect: Callable[[], psycopg.Connection] | None = None, source: Source | None = None) -> None:
         self.connect = connect or (lambda: db.session(autocommit=True))
         self.source = source
+
+    async def account(self) -> None:
+        """None: Muxxy keeps these tasks itself, and signs in nowhere for them."""
+        return None
+
+    async def login(self) -> Login:
+        """Nothing to check: no sign-in (`account`)."""
+        return Login()
 
     def bound(self, source: Source) -> "OwnTracker":
         return OwnTracker(self.connect, source)

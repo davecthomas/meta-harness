@@ -49,7 +49,7 @@ function respond(body: unknown) {
   return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
 }
 
-function show(document: Record<string, any>, reasons: string[] = [], statuses: string[] | Error = []) {
+function show(document: Record<string, any>, reasons: string[] = [], statuses: string[] | Error = [], trackers: Tracker[] = [GITHUB, JIRA]) {
   const staged: [string[], unknown][] = [];
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/trackers/jira/choices/projects") return respond({ choices: [{ value: "OPS", label: "Operations (OPS)" }, { value: "VL", label: "Voltron (VL)" }] });
@@ -58,7 +58,7 @@ function show(document: Record<string, any>, reasons: string[] = [], statuses: s
       if (statuses instanceof Error) return Promise.resolve(new Response(JSON.stringify({ detail: statuses.message }), { status: 422 }));
       return respond({ choices: statuses.map((name) => ({ value: name, label: name })) });
     }
-    if (url === "/v1/trackers") return respond({ default: document.default, trackers: [GITHUB, JIRA] });
+    if (url === "/v1/trackers") return respond({ default: document.default, trackers });
     if (url === "/v1/repos" || url === "/v1/repos?pushable=1") return respond({ repos: [{ name: "o/r" }] });
     return respond({});
   });
@@ -130,6 +130,49 @@ test("a tracker that is set up shows its settings, its missing sign-in by name, 
   fireEvent.click(jira.getByRole("button", { name: "Make default" }));
   expect(staged).toEqual([[["default"], "jira"]]);
 });
+
+const CHECKED = { every_seconds: 3600 };
+
+test("a signed-in tracker says whose account Muxxy signs in as, what it lacks, and what could not be checked", async () => {
+  const document = { default: "jira", trackers: { github: {}, jira: { site: "https://example.atlassian.net", default_project: "VL", projects: { VL: {} } } } };
+  const missing = "In the project VL, Muxxy's Jira account can't comment on issues.";
+  const unchecked = "In the project OPS, Muxxy couldn't check what its Jira account may do: Jira did not answer.";
+  const person = { account: { id: "acc-1", name: "Dave Thomas", person: true }, missing: [missing], unchecked: [unchecked], failed: "", ...CHECKED };
+  const none = { account: null, missing: [], unchecked: [], failed: "", ...CHECKED };
+  show(document, [], [], [{ ...GITHUB, login: none }, { ...JIRA, configured: true, signed_in: true, missing_credentials: [], login: person }]);
+
+  const jira = within(await screen.findByTestId("tracker-jira"));
+  const login = within(jira.getByTestId("tracker-login"));
+  expect(login.getByText(/Muxxy signs in as Dave Thomas, a person's own account, so what Muxxy writes in Jira shows under their name/)).toBeTruthy();
+  // Only what the account lacks is something to grant: what could not be checked stands apart, outside the alert.
+  const grant = within(login.getByRole("alert"));
+  expect(grant.getByText(missing)).toBeTruthy();
+  expect(grant.getByText("A Jira admin grants these.")).toBeTruthy();
+  expect(grant.queryByText(unchecked)).toBeNull();
+  expect(login.getByText(unchecked)).toBeTruthy();
+  // How often it is checked, as the planner says.
+  expect(login.getByText("Muxxy checks its sign-in every hour, and when you save this page.")).toBeTruthy();
+  // GitHub has no sign-in of Muxxy's own, so it says nothing of one.
+  expect(within(screen.getByTestId("tracker-github")).queryByTestId("tracker-login")).toBeNull();
+});
+
+test("a service account reads as Muxxy's own, and a check that could not be made says why", async () => {
+  cleanup();
+  const document = { default: "jira", trackers: { jira: { site: "https://example.atlassian.net", default_project: "VL", projects: { VL: {} } } } };
+  const own = { account: { id: "svc-1", name: "Muxxy", person: false }, missing: [], unchecked: [], failed: "", ...CHECKED };
+  show(document, [], [], [{ ...JIRA, configured: true, signed_in: true, missing_credentials: [], login: own }]);
+  const login = within(await screen.findByTestId("tracker-login"));
+  expect(login.getByText("Muxxy signs in as Muxxy.")).toBeTruthy();
+  expect(login.queryByText(/a person's own account/)).toBeNull();
+  expect(login.queryByRole("alert")).toBeNull();
+
+  cleanup();
+  forget();
+  const failed = { account: null, missing: [], unchecked: [], failed: "Jira did not answer after several tries.", ...CHECKED };
+  show(document, [], [], [{ ...JIRA, configured: true, signed_in: true, missing_credentials: [], login: failed }]);
+  expect(await screen.findByText("Muxxy couldn't check its sign-in: Jira did not answer after several tries.")).toBeTruthy();
+});
+
 
 test("a field's help is never at the smallest size and dimmed at once", async () => {
   show(WITH_JIRA({}));

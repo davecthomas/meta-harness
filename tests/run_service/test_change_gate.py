@@ -86,6 +86,9 @@ def test_an_approval_of_a_change_with_a_picture_holds_as_main_moves_and_ends_wit
     """GitHub gives a picture no patch, so the approval goes by its content."""
 
     async def github(host, repo, permissions, method, path, **kwargs):
+        if path == "/graphql" or path.endswith("/requested_reviewers"):
+            # A read of what the pull request needs from a reviewer: no rule wants a review here.
+            return {"data": {"repository": {"pullRequest": {"reviewDecision": None}}}}
         change = world.host.commits[path.rsplit("...", 1)[-1]]
         return {
             "files": [

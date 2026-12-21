@@ -55,7 +55,7 @@ from urllib.parse import quote
 
 from meta_harness import acting, display, errors, github_app, local_repos, logins, outbound, passes, remote
 from meta_harness import work as _work
-from meta_harness.github_app import GitHubAppError, GitHubApps, git_auth_env
+from meta_harness.github_app import GRAPHQL, GitHubAppError, GitHubApps, git_auth_env
 from meta_harness.said import capped
 from meta_harness.run_service.provenance import Provenance, commit_message, stamp
 from meta_harness.code_hosts.base import (
@@ -73,6 +73,8 @@ from meta_harness.code_hosts.base import (
     CheckRun,
     ChecksState,
     PullRequest,
+    REVIEW_DECISIONS,
+    ReviewNeed,
     Release,
     WorkflowRun,
     app_place,
@@ -815,6 +817,14 @@ def _check_summary(output: dict) -> str:
 CLEAR_STATES = frozenset({"clean", "unstable", "has_hooks"})
 CLEAR_WAITS = (2.0, 4.0)
 NOT_CLEAR = "not_clear"
+# What GitHub's GraphQL API says of a pull request's approving reviews (review_needed): its reviewDecision, whether its
+# rules block the merge now, whether the access asking may merge past them, and whether a code owner was asked. No team's fields: those need read:org,
+# which a person's connection does not grant. Who was asked is read from REST (requested_reviewers).
+REVIEW_QUERY = (
+    "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { "
+    "pullRequest(number: $number) { reviewDecision mergeStateStatus viewerCanMergeAsAdmin reviewRequests(first: 20) { "
+    "nodes { asCodeOwner } } } } }"
+)
 
 MERGE = {"contents": "write", "pull_requests": "write"}
 # A push that changes a workflow file.
@@ -2083,6 +2093,7 @@ class GitHub:
             merge_sha=str(pull.get("merge_commit_sha") or "") if state == "merged" else "",
             ended_at=str(pull.get("merged_at") or pull.get("closed_at") or "") if state in ("merged", "closed") else "",
             base=str((pull.get("base") or {}).get("ref") or ""),
+            merged_by=str((pull.get("merged_by") or {}).get("login") or "") if state == "merged" else "",
         )
 
     async def head_commit(self, repo: str) -> dict[str, str]:
@@ -2221,6 +2232,48 @@ class GitHub:
     async def pull_request(self, repo: str, number: int) -> dict:
         """The pull request as the code host returns it: its state, whether it merged, and its head and base."""
         return await self._github(repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}") or {}
+
+    async def review_needed(self, repo: str, number: int) -> ReviewNeed:
+        """What the pull request still needs from a reviewer before its repo's rules let it merge (ReviewNeed), from
+        GitHub's reviewDecision, which weighs branch protection, rulesets and code owners together. Only GitHub's
+        GraphQL API gives it. An answer with errors beside its data still says the decision, which is read. Who was
+        asked comes from REST, which needs no organization access. A local repo needs none.
+
+        Raises:
+            CodeHostError: GitHub could not be asked, or did not say the decision.
+        """
+        if is_local(repo):
+            return ReviewNeed()
+        owner, name = repo.split("/", 1)
+        query = {"query": REVIEW_QUERY, "variables": {"owner": owner, "name": name, "number": number}}
+        answer = await self._github(repo, READ_PULL_REQUEST, "POST", GRAPHQL, json=query) or {}
+        pull = ((answer.get("data") or {}).get("repository") or {}).get("pullRequest")
+        if not pull:
+            said = "; ".join(str(e.get("message") or e) for e in answer.get("errors") or []) or "no pull request"
+            raise CodeHostError(f"GitHub did not say whether {repo}#{number} needs a review: {said}", retryable=True)
+        decision = str(pull.get("reviewDecision") or "")
+        code_owner = any(
+            (node or {}).get("asCodeOwner") for node in (pull.get("reviewRequests") or {}).get("nodes") or []
+        )
+        try:
+            asked = await self._github(
+                repo, READ_PULL_REQUEST, "GET", f"/repos/{repo}/pulls/{number}/requested_reviewers"
+            )
+        except CodeHostError as err:
+            # Who was asked only names them: the decision stands without it.
+            log.info("%s#%s: could not read who was asked for a review: %s", repo, number, err)
+            asked = {}
+        asked = asked or {}
+        reviewers = [str(u["login"]) for u in asked.get("users") or [] if u.get("login")]
+        reviewers += [f"{owner}/{t['slug']}" for t in asked.get("teams") or [] if t.get("slug")]
+        return ReviewNeed(
+            decision=decision if decision in REVIEW_DECISIONS else "",
+            reviewers=tuple(reviewers),
+            code_owner=code_owner,
+            bypass=bool(pull.get("viewerCanMergeAsAdmin")),
+            blocked=pull.get("mergeStateStatus") == "BLOCKED",
+            unknown=pull.get("mergeStateStatus") == "UNKNOWN",
+        )
 
     async def post_review(
         self,

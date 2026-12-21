@@ -12,7 +12,7 @@ from meta_harness.run_service.shared import NO_REVIEWER, WAITS_FOR_BASE
 from meta_harness import db, migrations
 from meta_harness.planner import store as goal_store
 from meta_harness.check_endings import STOPPED, TIME_LIMIT
-from meta_harness.code_hosts import FAILED, PASSED, CheckRun, PullRequest
+from meta_harness.code_hosts import FAILED, PASSED, CheckRun, CodeHostError, PullRequest
 from meta_harness.supervisor import loop, standing
 from meta_harness.supervisor.loop import GRACE, Supervisor, spent_so_far
 from meta_harness.tasks.client import TaskApiError
@@ -143,6 +143,12 @@ class Host:
 
     async def pull_request(self, repo, number):
         return {"head": {"sha": f"head-{number}"}, **self.raw[number]}
+
+    async def review_needed(self, repo, number):
+        # No review rule holds any pull request here, unless a test says so.
+        from meta_harness.code_hosts import ReviewNeed
+
+        return ReviewNeed()
 
     async def check_runs(self, repo, sha):
         return self.checks.get(int(sha.removeprefix("head-")), [])
@@ -424,6 +430,102 @@ async def test_a_merge_the_code_host_refuses_waits_for_whoever_may_act_there(wor
     found = _standing(task["id"])
     assert (found["owner"], found["situation"]) == ("operator", situation)
     assert ("dave", REPO) in asked
+
+
+@pytest.mark.parametrize("auto_merge", [True, False], ids=["the goal merges by itself", "a person merges"])
+async def test_a_pull_request_that_needs_an_approving_review_waits_for_it_with_no_merge(world, monkeypatch, auto_merge):
+    """GitHub blocked PR #135 of t-ff5a9592cbe1 until its repo's required approving review was given, while Muxxy said it
+    was ready and offered Merge. A blocked pull request's review decision is read: one that still needs an approving
+    review waits for it, and goes on by itself once it is approved."""
+    from meta_harness.code_hosts import ReviewNeed
+
+    supervisor, tasks, _, _, host = world
+    need = {"now": ReviewNeed("REVIEW_REQUIRED", ("sarath-cat",), blocked=True)}
+
+    async def review_needed(repo, number):
+        return need["now"]
+
+    host.review_needed = review_needed
+    goal_id = _auto_merge_goal() if auto_merge else _goal("active")
+    task = tasks.add("ready", pr_url=f"https://github.com/{REPO}/pull/35", goal_id=goal_id)
+    host.pulls, host.raw = {35: "open"}, {35: {"mergeable": True, "mergeable_state": "blocked"}}
+    host.checks = {35: [CheckRun("ci", "completed", PASSED, "")]}
+
+    await supervisor.pass_once()
+
+    found = _standing(task["id"])
+    assert (found["owner"], found["situation"]) == ("supervisor", "merge_waits_for_review")
+    with db.connect(autocommit=True) as conn:
+        [facts] = conn.execute("SELECT facts FROM supervisor.standing WHERE task_id = %s", (task["id"],)).fetchone()
+    assert facts["reviewers"] == ["sarath-cat"] and not tasks.driven, "nothing merged, no Merge asked for"
+
+    # A read of the reviews that fails keeps what the last one said: no flip back to ready, and the wait's day goes on.
+    async def fails(repo, number):
+        raise CodeHostError("GitHub answered 502")
+
+    host.review_needed = fails
+    supervisor._mergeable.clear()
+    await supervisor.pass_once()
+    assert _standing(task["id"])["situation"] == "merge_waits_for_review"
+    host.review_needed = review_needed
+
+    need["now"] = ReviewNeed("APPROVED")
+    host.raw = {35: {"mergeable": True, "mergeable_state": "clean"}}
+    supervisor._mergeable.clear()
+    await supervisor.pass_once()
+
+    if auto_merge:
+        assert [(t, a) for t, a, _, _ in tasks.driven] == [(task["id"], "merge")]
+    else:
+        assert (_standing(task["id"])["owner"], _standing(task["id"])["situation"]) == ("operator", "ready")
+
+
+async def test_a_failed_review_read_with_nothing_said_before_waits_and_offers_no_merge(world):
+    """GitHub blocks it, and the read of its reviews fails with nothing read before at that head: the merge waits for
+    GitHub's answer, whoever merges it, and nothing says it is ready."""
+    supervisor, tasks, _, _, host = world
+
+    async def fails(repo, number):
+        raise CodeHostError("GitHub answered 502")
+
+    host.review_needed = fails
+    task = tasks.add("ready", pr_url=f"https://github.com/{REPO}/pull/36", goal_id=_goal("active"))
+    host.pulls, host.raw = {36: "open"}, {36: {"mergeable": True, "mergeable_state": "blocked"}}
+    host.checks = {36: [CheckRun("ci", "completed", PASSED, "")]}
+
+    await supervisor.pass_once()
+
+    found = _standing(task["id"])
+    assert (found["owner"], found["situation"]) == ("supervisor", "merge_review_unread") and not tasks.driven
+
+
+async def test_a_placeholder_status_is_rewritten_only_once_github_answered(world):
+    """A ready status written before GitHub said whether a reviewer holds the pull request (merge_review_unread) says
+    what GitHub said once the Task Manager reads it, and stays as it is while GitHub still does not answer."""
+    supervisor, tasks, _, _, host = world
+    unread = "GitHub has not said yet whether pull request #37 needs an approving review before it merges."
+    task = tasks.add(
+        "ready",
+        pr_url=f"https://github.com/{REPO}/pull/37",
+        goal_id=_goal("active"),
+        reason_kind="merge_review_unread",
+        status_reason=unread,
+    )
+
+    async def fails(repo, number):
+        raise CodeHostError("GitHub answered 502")
+
+    real = host.pull_request
+    host.pull_request = fails
+    await supervisor.pass_once()
+    assert tasks.tasks[task["id"]]["status_reason"] == unread, "no rewrite while GitHub has not answered"
+
+    host.pull_request = real
+    host.pulls, host.raw = {37: "open"}, {37: {"mergeable": True, "mergeable_state": "clean"}}
+    host.checks = {37: [CheckRun("ci", "completed", PASSED, "")]}
+    supervisor._mergeable.clear()
+    await supervisor.pass_once()
+    assert tasks.tasks[task["id"]]["status_reason"] != unread, "it says what GitHub said once it answered"
 
 
 async def test_a_pull_request_the_code_host_would_take_is_merged_once_per_commit_whatever_the_tries(world):

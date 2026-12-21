@@ -34,6 +34,9 @@ def _because_kinds(call: ast.Call) -> set[str]:
         return set(failures.CHECKS_WAIT_CAUSES)
     if isinstance(first, ast.Subscript) and getattr(first.value, "attr", "") == "HELD_KINDS":
         return set(failures.HELD_KINDS.values())
+    if isinstance(first, ast.Call) and getattr(first.func, "id", "") == "_review_kind":
+        # A merge that waits for a reviewer on GitHub, by the merge's answer (workflows._review_kind).
+        return {failures.REVIEW_WAIT, failures.CHANGES_ASKED}
     found = strings(first)
     assert found, f"workflows.py:{call.lineno}: a kind this test cannot read"
     return found

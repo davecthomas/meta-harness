@@ -96,6 +96,10 @@ class TaskError(errors.NotNow, ValueError):
     """A request the task service refuses as the task stands. The message says why."""
 
 
+class StatusChanged(TaskError):
+    """A move asked for from one status found the task in another: someone moved it first (set_status only_from)."""
+
+
 class Invalid(TaskError):
     """A task that cannot be created as it was sent: the sender changes it."""
 
@@ -692,10 +696,16 @@ def goals_of(conn: psycopg.Connection, task_ids: list[str]) -> tuple[dict[str, s
 
 
 def set_status(
-    conn: psycopg.Connection, task_id: str, status: str, reason: str | None = None, **fields: Any
+    conn: psycopg.Connection,
+    task_id: str,
+    status: str,
+    reason: str | None = None,
+    only_from: str | None = None,
+    **fields: Any,
 ) -> tuple[dict, str]:
     """Move a task to a new status, with any of pr_url, head_sha, owner and waiting_on ("" clears it; a task
-    that leaves running stops waiting). Returns (task, previous status).
+    that leaves running stops waiting). Returns (task, previous status). only_from: the status the move is for; a
+    task that has left it since, such as one a person retried, is not moved (StatusChanged).
 
     A task started over keeps the old pull request's pr_url until its run records the new one. The new pr_url
     ends its `restart`, so from then on the task holds that pull request as any task does
@@ -717,6 +727,8 @@ def set_status(
         if row is None:
             raise NotFound(task_id)
         previous = row["status"]
+        if only_from and previous != only_from:
+            raise StatusChanged(f"the task is {previous} now, not {only_from}, so it was not made {status}")
         if status != previous and status not in TRANSITIONS[previous]:
             raise TaskError(f"a {previous} task cannot become {status}")
         sets = ["status = %s", "status_reason = %s", "updated_at = now()"]
