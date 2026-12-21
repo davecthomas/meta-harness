@@ -38,7 +38,7 @@ from datetime import UTC, datetime
 from dataclasses import dataclass, field
 from typing import Any
 
-from meta_harness import db, github_user, goal_repos, owners, passes, work
+from meta_harness import db, github_user, goal_repos, owners, passes, said, work
 from meta_harness.events.client import Events
 from meta_harness.planner import epics, muxxy_devs, planning, reach, repo_pick, store, watch
 from meta_harness.planner import repos as registered
@@ -94,11 +94,12 @@ class Hooks:
 @dataclass
 class Placed:
     """Where an issue goes: its repo, why it was picked when the planner picked it, and why it is held (None
-    when it is not)."""
+    when it is not), with the repo its work is in when the goal cannot add that one."""
 
     repo: str
     reason: str | None = None
     held: str | None = None
+    apart: str | None = None
 
 
 @dataclass
@@ -227,8 +228,8 @@ async def _route(hooks: Hooks, goal: dict, issue: Issue, limit: list[str], writa
     placed = await _place(goal, issue, limit, writable, again=how == PLACE)
     if placed is None:
         return False
-    if placed.held is None and (apart := await asyncio.to_thread(muxxy_devs.why_apart, goal, placed.repo)):
-        placed = Placed("", held=apart)
+    if placed.held is None and await asyncio.to_thread(muxxy_devs.apart, goal, placed.repo):
+        placed = Placed("", held=said.held_text(store.NO_REPO, repo=placed.repo), apart=placed.repo)
     if placed.held is None and not _has(goal["repos"], placed.repo):
         try:
             goal, _ = await asyncio.to_thread(
@@ -291,7 +292,7 @@ def _add(goal_id: str, ref: str, repo: str, placed: Placed) -> bool:
         if placed.reason:
             store.set_link_repo_reason(conn, ref, placed.reason)
         if placed.held:
-            store.set_link_held(conn, ref, placed.held, store.NO_REPO)
+            store.set_link_held(conn, ref, placed.held, store.NO_REPO, repo=placed.apart)
         return True
 
 
@@ -302,7 +303,7 @@ def _place_again(goal_id: str, ref: str, repo: str, placed: Placed) -> bool:
     with db.session(autocommit=True) as conn:
         if placed.held:
             store.set_link_repo_reason(conn, ref, None)
-            store.set_link_held(conn, ref, placed.held, store.NO_REPO)
+            store.set_link_held(conn, ref, placed.held, store.NO_REPO, repo=placed.apart)
             return False
         return store.place_link(conn, goal_id, ref, repo, placed.reason)
 

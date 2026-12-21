@@ -252,7 +252,11 @@ def held_view(link: dict, outgrown: bool = False, muxxy_lifts: bool = False) -> 
         "held_buttons": list(buttons),
         # What its run_anyway button says (RUN_LABELS).
         "run_label": run_label(kind) if held else None,
-        "held_said": plain_words.held_served(link.get("held_reason"), kind, watching=muxxy_lifts) if held else None,
+        "held_said": plain_words.held_served(
+            link.get("held_reason"), kind, watching=muxxy_lifts, repo=link.get("held_repo")
+        )
+        if held
+        else None,
         # Where a person's step is done, as System health's setup card draws it (health/destination.py).
         "held_fix": destination.button(link.get("held_fix_at")) if kind == person_steps.HOLD else None,
     }
@@ -1997,7 +2001,9 @@ def _held_said(link: dict | None) -> str:
     recorded), so the needs list and the card say the same; for a refusal, what its words are about. "" for none."""
     found = link or {}
     if found.get("held_reason") and not found.get("refused_reason"):
-        said_now = plain_words.held_text(failures.hold_of(found), None, found.get("held_reason"))
+        said_now = plain_words.held_text(
+            failures.hold_of(found), None, found.get("held_reason"), repo=found.get("held_repo")
+        )
         if said_now:
             return said_now
     text = " ".join(str(found.get("refused_reason") or found.get("held_reason") or "").split())

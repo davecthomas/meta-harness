@@ -1956,13 +1956,13 @@ def _plan_problem(reason: str | None) -> str:
     return plan_holds.problem(reason)
 
 
-def _is_apart(reason: str | None) -> bool:
-    """Whether a no_repo hold is an issue whose repo its goal cannot add beside Muxxy's own (muxxy_devs.why_apart)."""
-    from meta_harness.planner import muxxy_devs
-
-    return muxxy_devs.is_apart(reason)
-
-
+# What a hold for a repo (`no_repo`) says instead when the issue's repo is known and its goal cannot add it beside the
+# ones it has (planner/muxxy_devs.py apart). The issue is the goal's until a person removes it, and no other goal takes
+# it before.
+HELD_APART = Kind(
+    "This issue's work is in {repo}, and a goal on Muxxy's own repo works on no other repo.",
+    "Remove the issue from this goal, then pick it in a new goal for {repo}.",
+)
 # What a hold says instead on a goal that plans its new issues by an intake (planner/intake.py): its issue that
 # waits for a plan is being planned at every level, whether or not a plan was approved before.
 HELD_WATCHING: dict[str, Kind] = {
@@ -1970,16 +1970,21 @@ HELD_WATCHING: dict[str, Kind] = {
 }
 
 
-def held_text(hold: str, voice: dict[str, Any] | None = None, reason: str | None = None, watching: bool = False) -> str:
+def held_text(
+    hold: str,
+    voice: dict[str, Any] | None = None,
+    reason: str | None = None,
+    watching: bool = False,
+    repo: str | None = None,
+) -> str:
     """The sentence for a kind of hold at this voice; empty for a hold `HELD` does not know. A `person` hold names
     the step its `reason` holds, when it names one. watching: the issue's goal takes in its new issues by an
-    intake (HELD_WATCHING)."""
+    intake (HELD_WATCHING). repo: the repo a hold for one recorded, which the goal cannot add (HELD_APART)."""
     known = (HELD_WATCHING.get(hold) if watching else None) or HELD.get(hold)
     if known is None:
         return ""
-    if hold == "no_repo" and _is_apart(reason):
-        # The reason is the sentence: it names the repo and the step that moves this issue on.
-        return _tone(str(reason).strip(), voice_settings.of({"voice": voice or {}})["tone"])
+    if hold == "no_repo" and repo:
+        known = Kind(HELD_APART.what.format(repo=repo), HELD_APART.next.format(repo=repo))
     step = _person_step(reason) if hold == "person" else ""
     if step:
         return _tone(f"Only a person can do this: {step}.", voice_settings.of({"voice": voice or {}})["tone"])
@@ -2007,22 +2012,24 @@ def stated(text: str, raw: str | None = None, raw_by: str | None = None) -> dict
     }
 
 
-def held_served(raw: str | None, hold: str, raw_by: str | None = None, watching: bool = False) -> dict[str, Any] | None:
+def held_served(
+    raw: str | None, hold: str, raw_by: str | None = None, watching: bool = False, repo: str | None = None
+) -> dict[str, Any] | None:
     """What an issue's card draws for its hold, in `served`'s shape: the hold's sentence at every voice, and the
     recorded reason whole as `raw`, marked by `raw_by` (Muxxy's when none). A hold `HELD` does not know is the reason
-    cleaned. None when nothing holds it. watching: as `held_text` says."""
+    cleaned. None when nothing holds it. watching, repo: as `held_text` says."""
     raw = (raw or "").strip()
     if not raw:
         return None
     if hold not in HELD:
         return {**served(raw, raw_by=raw_by), "kind": None}
     every = {
-        f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail}, raw, watching)
+        f"{tone}.{detail}": held_text(hold, {"tone": tone, "detail": detail}, raw, watching, repo)
         for tone in voice_settings.TONES
         for detail in voice_settings.DETAILS
     }
     return {
-        "text": held_text(hold, None, raw, watching),
+        "text": held_text(hold, None, raw, watching, repo),
         "raw": raw,
         "raw_by": _author(raw_by),
         "kind": f"held_{hold}",

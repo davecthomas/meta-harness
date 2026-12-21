@@ -115,8 +115,9 @@ LINK_COLUMNS = (
     "repo_reason, "
     # The closing comment the issue's tracker took before it refused the close (closing.py).
     "closing_said, "
-    # The repos a plan found the issue's code is not in (issue_repo.py).
-    "not_in_repos"
+    # The repos a plan found the issue's code is not in (issue_repo.py), and the one its work is in when its goal cannot
+    # add it (muxxy_devs.apart).
+    "not_in_repos, held_repo"
 )
 
 
@@ -1119,8 +1120,8 @@ def place_link(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, reas
     with conn.transaction():
         done = conn.execute(
             "UPDATE planner.issue_link SET repo = %s, repo_reason = %s, held_reason = NULL, held_kind = NULL, "
-            "held_system = NULL WHERE ref = %s AND goal_id = %s AND state = 'open' AND task_id IS NULL "
-            "AND NOT dropped AND held_kind = %s AND split_into IS NULL",
+            "held_system = NULL, held_repo = NULL WHERE ref = %s AND goal_id = %s AND state = 'open' "
+            "AND task_id IS NULL AND NOT dropped AND held_kind = %s AND split_into IS NULL",
             (repo, reason, ref, goal_id, NO_REPO),
         )
         return done.rowcount > 0
@@ -1143,7 +1144,7 @@ def hold_for_repo(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, r
             return False
         cur.execute(
             "UPDATE planner.issue_link SET held_reason = %s, held_kind = %s, held_system = NULL, held_fix_at = NULL, "
-            "planned_at = NULL, run_anyway = false, dropped = false, last_seen_at = now(), "
+            "held_repo = NULL, planned_at = NULL, run_anyway = false, dropped = false, last_seen_at = now(), "
             "not_in_repos = ARRAY(SELECT DISTINCT "
             "lower(name) FROM unnest(coalesce(not_in_repos, '{}') || %s::text[]) AS name ORDER BY 1) "
             "WHERE ref = %s AND goal_id = %s AND state = 'open' AND split_into IS NULL",
@@ -1208,18 +1209,24 @@ def earlier_copy(conn: psycopg.Connection, goal_id: str, ref: str, content: str)
 
 
 def set_link_held(
-    conn: psycopg.Connection, ref: str, reason: str | None, kind: str | None = None, system: str | None = None
+    conn: psycopg.Connection,
+    ref: str,
+    reason: str | None,
+    kind: str | None = None,
+    system: str | None = None,
+    repo: str | None = None,
 ) -> None:
     """Hold the issue for an operator, saying why and what holds it (failures.HOLDS), or with None let it go on
-    to be a task. system: the outside system a hold of kind `outside` waits on. An issue split, or being split,
+    to be a task. system: the outside system a hold of kind `outside` waits on. repo: the repo its work is in, for an
+    issue whose goal cannot add that repo (muxxy_devs.apart). An issue split, or being split,
     keeps the reason its split recorded. A hold clears a refusal from before: the card says one."""
     with conn.transaction():
         conn.execute(
             "UPDATE planner.issue_link SET held_reason = %s, held_kind = CASE WHEN %s::text IS NULL THEN NULL "
-            "ELSE %s END, held_system = CASE WHEN %s::text IS NULL THEN NULL ELSE %s END, "
+            "ELSE %s END, held_system = CASE WHEN %s::text IS NULL THEN NULL ELSE %s END, held_repo = %s, "
             "refused_reason = CASE WHEN %s::text IS NULL THEN refused_reason END "
             "WHERE ref = %s AND split_into IS NULL",
-            (reason, reason, kind, reason, system, reason, ref),
+            (reason, reason, kind, reason, system, repo if reason is not None else None, reason, ref),
         )
 
 

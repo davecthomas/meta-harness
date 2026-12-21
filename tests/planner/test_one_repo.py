@@ -178,7 +178,8 @@ def test_a_watched_issue_in_a_repo_a_devs_goal_cannot_add_waits_and_says_a_step_
 
     with db.connect(autocommit=True) as conn:
         link = store.link(conn, ref)
-    assert link is not None and link["goal_id"] == goal["id"] and link["held_kind"] == store.NO_REPO
+    assert link is not None and link["goal_id"] == goal["id"]
+    assert (link["held_kind"], link["held_repo"]) == (store.NO_REPO, named), "the repo is a fact, not words to match"
     shown = actions.held_view(link)["held_said"]
     said = (
         f"This issue's work is in {named}, and a goal on Muxxy's own repo works on no other repo. Remove the issue "
@@ -281,3 +282,19 @@ def test_a_pick_is_never_offered_muxxys_repo_for_a_person_who_may_not_work_in_it
     model.answer = [{"name": OWN, "reason": "It holds it."}, {"name": OTHER, "reason": "It uses it."}]
     assert list(_pick("someone@example.com")) == [OTHER]
     assert OWN not in model.calls[0][2]
+
+
+def test_a_goal_that_moves_to_the_issues_repo_takes_the_issue_and_keeps_no_mark_of_the_hold(
+    api, app, parts, swept, monkeypatch
+):
+    _, tracker, _ = parts
+    _pushes_to(monkeypatch, OWN, OTHER)
+    label = _label()
+    goal = _made(api, label, repos=[OWN])
+    ref = tracker.jira(f"WATCH-{_number()}", label, body=f"Fix it.\n\nRepo: {OTHER}\n")
+    _turn(app)
+    assert api.patch(f"/v1/goals/{goal['id']}", json={"repos": [OTHER]}, headers=OPERATOR).status_code == 200
+    _turn(app)
+    with db.connect(autocommit=True) as conn:
+        link = store.link(conn, ref)
+    assert link is not None and (link["repo"], link["held_kind"], link["held_repo"]) == (OTHER, None, None)

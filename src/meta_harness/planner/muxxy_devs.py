@@ -31,7 +31,6 @@ kept as still to be read, and each later look at the new issue, a merge's includ
 """
 
 import asyncio
-import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -65,13 +64,6 @@ WORKS_ON_OURS = "This goal works on Muxxy's own repo, so it works on no other re
 ONE_REPO = "A goal that works on {repo}, Muxxy's own repo, works on no other repo. Start another goal for {adding}"
 # What Muxxy adds to its reason for the repos it picked, when the goal needed others it cannot have beside them.
 LEFT_OUT = "Start another goal for {adding}: a goal on Muxxy's own repo works on no other repo."
-# Why an issue a goal watches waits, when its work is in a repo the goal cannot add. The issue is the goal's until a
-# person removes it, and no other goal takes it before.
-APART = (
-    "This issue's work is in {repo}, and a goal on Muxxy's own repo works on no other repo. Remove the issue from this "
-    "goal, then pick it in a new goal for {repo}."
-)
-_APART = re.compile(re.escape(APART).replace(re.escape("{repo}"), r"\S+"))
 
 
 # An author no tracker names, such as a Jira reporter whose profile hides their email, or whoever wrote an issue that is
@@ -550,18 +542,13 @@ def fitting(owner: str, repos: Iterable[str], held: Iterable[str]) -> list[str]:
         ]
 
 
-def why_apart(goal: dict[str, Any], repo: str) -> str:
-    """Why an issue whose work is in this repo waits on a goal that cannot add it, with the step that moves the issue
-    on (APART). "" when the goal may add it."""
+def apart(goal: dict[str, Any], repo: str) -> bool:
+    """Whether an issue whose work is in this repo waits on the goal, which cannot add it (`why_not_together`). Its hold
+    records the repo (store.set_link_held), and its card says the step that moves the issue on (said.HELD_APART)."""
     from meta_harness import owners
 
     have = goal.get("repos") or []
-    return APART.format(repo=repo) if why_not_together(owners.owner_of(goal), [*have, repo], have) else ""
-
-
-def is_apart(reason: str | None) -> bool:
-    """Whether an issue's recorded reason is `why_apart`'s, whose own words are the sentence a page shows (said.py)."""
-    return bool(_APART.fullmatch(reason or ""))
+    return bool(why_not_together(owners.owner_of(goal), [*have, repo], have))
 
 
 def check_reader(conn: Any, goal_id: str) -> None:
