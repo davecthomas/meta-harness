@@ -7,8 +7,8 @@ import dataclasses
 
 import pytest
 
-from meta_harness import db, said
-from meta_harness.planner import actions, intake, needs, plan_holds, plans
+from meta_harness import db, errors, said
+from meta_harness.planner import actions, goal_changes, intake, needs, plan_holds, planning, plans
 
 from . import test_intake
 from .test_intake import (
@@ -188,6 +188,61 @@ def test_plan_again_on_the_held_issue_plans_it(client, parts):
     assert _plan_issues(goal) == [ref]
     assert "could not plan before" in again["description"]
     assert _link(ref)["held_kind"] != plan_holds.HOLD
+
+
+def _plan_again(client, goal, ref):
+    return client.post(f"/v1/goals/{goal['id']}/issues/{ref.replace('#', '%23')}/plan-again", headers=OPERATOR)
+
+
+def test_plan_again_whose_run_is_refused_puts_the_hold_back(client, parts, monkeypatch):
+    _, _, tasks = parts
+    goal, ref = _held_alone(client, parts)
+
+    def refused(*args, **kwargs):
+        raise errors.NotNow("this goal has spent its budget")
+
+    monkeypatch.setattr(planning, "start", refused)
+    pressed = _plan_again(client, goal, ref)
+
+    assert pressed.status_code == 200 and pressed.json()["lifted"] is False, pressed.text
+    assert pressed.json()["said"][-1] == plan_holds.kept(ref)
+    assert "spent its budget" in pressed.json()["said"][0]
+    _held_for_its_problem(ref)
+    assert len(_planning(tasks, goal)) == 1
+
+    _sweep(client, goal)
+    _held_for_its_problem(ref)
+
+
+def test_plan_again_that_starts_no_run_puts_the_hold_back(client, parts, monkeypatch):
+    goal, ref = _held_alone(client, parts)
+
+    async def started_none(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(planning, "start", started_none)
+    pressed = _plan_again(client, goal, ref)
+
+    assert pressed.status_code == 200 and pressed.json()["lifted"] is False, pressed.text
+    assert pressed.json()["said"] == [plan_holds.kept(ref)]
+    _held_for_its_problem(ref)
+
+
+def test_plan_again_whose_change_is_not_saved_puts_the_hold_back(client, parts, monkeypatch):
+    goal, ref = _held_alone(client, parts)
+
+    def unsaved(*args, **kwargs):
+        raise errors.OutsideError("the database did not answer")
+
+    monkeypatch.setattr(goal_changes, "add", unsaved)
+    pressed = _plan_again(client, goal, ref)
+
+    assert pressed.status_code >= 500, pressed.text
+    _held_for_its_problem(ref)
+
+
+def test_the_words_said_when_the_hold_stays_read_simply():
+    assert not said.breaks(plan_holds.kept(f"github:{REPO}#12"))
 
 
 def test_a_held_issue_whose_text_is_the_same_stays_held_and_one_that_changed_lifts(client, parts):

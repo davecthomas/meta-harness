@@ -13,7 +13,7 @@ sweep starts an intake for the issues that joined since.
 
 A held issue is planned again only when its text changes (`still_held`, which the sweep asks) or its owner
 presses Plan again (`lift`). No sweep plans it otherwise, so a problem the planner cannot fix spends no more
-planning runs.
+planning runs. When Plan again starts no planning run, the hold goes back on (`restore`).
 """
 
 import logging
@@ -30,6 +30,9 @@ log = logging.getLogger("meta_harness.planner")
 # The kind of hold (failures.HOLDS), and the words its reason starts with (failures reads a hold by them too).
 HOLD = "plan_problem"
 OPENING = "Muxxy could not plan it: "
+# The hold the sweep gives an issue no plan has decided on yet (sweep.py). An issue whose hold Plan again lifted
+# may get it before `restore` puts the hold back.
+UNPLANNED = "after_plan"
 
 
 def problems_of(goal: dict[str, Any], plan: dict[str, Any]) -> list[plans.Problem]:
@@ -156,6 +159,25 @@ def lift(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
         (ref, goal_id, HOLD),
     )
     return done.rowcount > 0
+
+
+def restore(conn: psycopg.Connection, goal_id: str, ref: str, held_reason: str | None) -> bool:
+    """Puts back the hold Plan again lifted when no planning run started for the issue. Without it, the next
+    sweep would show the issue as being planned, and its owner would lose its reason and its Plan again button.
+    Leaves an issue that got a task, left the goal, was split or took another hold meanwhile. The next sweep takes
+    the hash of its text again (`still_held`). Returns whether the hold is back."""
+    done = conn.execute(
+        "UPDATE planner.issue_link SET held_kind = %s, held_reason = %s, held_system = NULL, held_fix_at = NULL, "
+        "held_text_hash = NULL WHERE ref = %s AND goal_id = %s AND task_id IS NULL AND NOT dropped "
+        "AND split_into IS NULL AND (held_kind IS NULL OR held_kind = %s)",
+        (HOLD, held_reason, ref, goal_id, UNPLANNED),
+    )
+    return done.rowcount > 0
+
+
+def kept(ref: str) -> str:
+    """What Plan again says when no planning run started, so the issue stays on hold."""
+    return f"{splits.short(ref)} stays on hold. Press Plan again once a planning run can start."
 
 
 def still_held(goal_id: str, issue: Issue) -> bool:
