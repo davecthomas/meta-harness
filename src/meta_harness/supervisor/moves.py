@@ -45,7 +45,7 @@ MOVES = {
     ),
     "cancel": "Cancel the task. Its pull request stays open on the code host.",
     # What only a person can give. Each button goes to where it is given.
-    "reconnect_github": "Open Settings at the GitHub connection, to connect GitHub again.",
+    "reconnect_github": "Open Settings at the GitHub connection, to connect GitHub.",
     "add_model_key": "Open Settings at Model keys, to add a model key.",
     "edit_issue": "Open the task's issue on the code host, to edit what it asks for.",
     "open_egress_setting": "Ask a sysadmin to allow what the agent needed in the sandbox.",

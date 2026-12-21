@@ -217,8 +217,8 @@ KINDS: dict[str, Kind] = {
     ),
     "waits_on_outside": Kind("{outside}", ""),
     "needs_github_connection": Kind(
-        "GitHub no longer accepts the connection this task works through.",
-        "Reconnect GitHub, then retry the task.",
+        "Muxxy can't reach this task's repository: its goal has no GitHub connection that works.",
+        "The goal's owner presses Reconnect GitHub, presses Act as me on the goal's page, then retries the task.",
     ),
     "needs_model_key": Kind(
         "The task has no model key to run with.", "Add a model key in Settings, under Model keys, then retry the task."

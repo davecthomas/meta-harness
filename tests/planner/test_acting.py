@@ -6,6 +6,7 @@ import pytest
 from meta_harness import acting
 from meta_harness.planner import github_api
 from meta_harness import code_hosts
+from meta_harness.run_service.activities import cleanup_run, goal_auto_merge, publish
 from meta_harness.run_service.shared import PublishRequest
 
 from .test_github_connection import _connect, configured, reaching  # noqa: F401
@@ -38,7 +39,9 @@ def test_a_goal_acts_as_the_operator_who_made_it_once_they_have_connected_github
     assert acting.of_goal(goal["id"]) == "dave" and acting.of_goal(before["id"]) == "" and acting.of_goal(None) == ""
     # An activity's request names its goal, or its task: the worker reads the operator from either.
     request = PublishRequest("r", "acme/api", "T-1", "t", "c", None, "0", goal_id=goal["id"])
-    assert acting.of_request(request) == "dave" and acting.of_request("a-run-id") == ""
+    assert acting.of_activity(publish, [request]) == "dave" and acting.of_activity(cleanup_run, ["a-run-id"]) == ""
+    # A bare goal id names the goal too.
+    assert acting.of_activity(goal_auto_merge, [goal["id"]]) == "dave"
     assert acting.token("dave") == "gho_secret_token"
     with pytest.raises(
         acting.ActingError, match="pat has no working GitHub connection.*Connect GitHub again in Settings"

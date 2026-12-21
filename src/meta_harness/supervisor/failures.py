@@ -139,11 +139,14 @@ _RESTART = re.compile(r"WorkerShutdown|worker shutdown", re.IGNORECASE)
 # run_service/activities.py NoModelKey, planner/user_keys_api.py).
 PERMISSIONS = ("github_connection", "model_key", "github_app", "github_app_permission", "sandbox")
 _PERMISSION: tuple[tuple[str, re.Pattern[str]], ...] = (
+    # A person's connection, missing or broken. "no GitHub App for <owner>" is one: the deployment has no App for that
+    # owner at all, so no sysadmin installs one, and the work reaches those repos only through a person's connection
+    # (a goal that names no one falls back to the App, acting.py).
     (
         "github_connection",
         re.compile(
             r"no longer accepts .{0,120}?connection|no working GitHub connection|Connect GitHub again"
-            r"|has not connected GitHub",
+            r"|has not connected GitHub|no GitHub App for",
             re.IGNORECASE,
         ),
     ),
@@ -158,7 +161,7 @@ _PERMISSION: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "github_app",
         re.compile(
-            r"no GitHub App for|cannot read the GitHub App key|GitHub App .{0,80}?is not installed"
+            r"cannot read the GitHub App key|GitHub App .{0,80}?is not installed"
             r"|installation .{0,80}?(?:not found|suspended)|/installation answered 40[34]",
             re.IGNORECASE,
         ),

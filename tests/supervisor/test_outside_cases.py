@@ -83,11 +83,22 @@ def test_case_01_an_expired_github_token_goes_to_the_person_with_reconnect_at_ev
 
 
 @pytest.mark.parametrize("level", LEVELS)
-def test_case_02_a_missing_github_app_goes_to_the_person_with_install_at_every_level(level):
-    assert failures.from_words(NO_APP).permission == "github_app" and failures.kind(NO_APP) == "permanent"
+def test_case_02_no_app_for_the_owner_goes_to_the_goals_owner_to_connect_github_at_every_level(level):
+    # The deployment has no App for the repo's owner, so no sysadmin installs one: the work reaches that owner's repos
+    # only through a person's connection, and the goal's owner connects GitHub (t-ff5a9592cbe1).
+    assert failures.from_words(NO_APP).permission == "github_connection" and failures.kind(NO_APP) == "permanent"
     decision = decide(_failed(NO_APP, autonomy=level))
-    assert (decision.owner, decision.situation, decision.moves[0]) == ("operator", "needs_github_app", "install_app")
+    assert (decision.owner, decision.situation, decision.moves[0]) == (
+        "operator",
+        "needs_github_connection",
+        "reconnect_github",
+    )
     assert decision.situation not in SETS_ASIDE and not decision.action
+    assert decision.situation not in rules.FOR_SYSADMIN, "a regular user's task never waits for a sysadmin for this"
+    # An App the deployment names whose key it cannot read is a sysadmin's to fix.
+    unreadable = "run_harness failed (HarnessConfigError): cannot read the GitHub App key /k.pem: gone. Restore it"
+    app = decide(_failed(unreadable, autonomy=level))
+    assert (app.owner, app.situation, app.moves[0]) == ("operator", "needs_github_app", "install_app")
     # GitHub's own refusal words prove no App: a goal that acts as a person gets them through their connection too.
     # Only the error the App's own call raised (GrantMissing, recorded as the run's cause) asks for an App's permission.
     refused = "GitHub POST /repos/o/r/git/refs answered 403: Resource not accessible by integration"
