@@ -9,6 +9,7 @@ import { DataTable, Empty, ErrorAlert, PageHeader, NameCell, usePageTitle } from
 import { Refreshing } from "../../components/Refreshing";
 import { ActionButton } from "../../components/ActionButton";
 import { Failed } from "../../components/Failed";
+import { Address } from "../../components/Address";
 import { RowCards } from "../../components/RowCards";
 import { useData } from "../../data";
 import { useAction } from "../../action";
@@ -29,12 +30,6 @@ const ROLES = [
 const ROLE_LABEL: Record<string, string> = Object.fromEntries(ROLES.map((r) => [r.value, r.label]));
 const STATUS_COLOR: Record<string, string> = { active: "teal", invited: "blue", deprovisioned: "gray" };
 const STATUS_NAME: Record<string, string> = { active: "Active", invited: "Invited", deprovisioned: "Access ended" };
-
-// An email that breaks after its "@" when its column is narrow, so the columns after it keep their room.
-function Address({ of }: { of: string }) {
-  const at = of.indexOf("@") + 1;
-  return <>{of.slice(0, at)}<wbr />{of.slice(at)}</>;
-}
 
 export function UsersPage() {
   usePageTitle("Users");

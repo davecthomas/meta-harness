@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Box, Button, Center, Group, Loader, Modal, Stack, Table, Text, Title } from "@mantine/core";
 import { IconArrowBackUp, IconArrowForwardUp, IconCircleCheck, IconCircleX, IconGitMerge, IconRestore, type Icon } from "@tabler/icons-react";
 import { api, type TrustChange, type TrustEntry, type TrustLevelName, type TrustRecordAnswer } from "../../api";
+import { Address } from "../../components/Address";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ReadFailed } from "../../components/ReadFailed";
 import { RowCards } from "../../components/RowCards";
@@ -180,7 +181,7 @@ function Lines({ lines, action }: { lines: Line[]; action: (line: Line) => React
     name: <ChangeName {...one} />,
     outcome: <Outcome {...one} />,
     held: <Text size="sm">{whyHeld(one.why)}</Text>,
-    by: <Text size="sm" c="dimmed" style={{ overflowWrap: "break-word" }}>{one.decided_by}{one.yolo && ", by YOLO"}</Text>,
+    by: <Text size="sm" c="dimmed" style={{ overflowWrap: "break-word" }}><Address of={one.decided_by} />{one.yolo && ", by YOLO"}</Text>,
     at: <Text size="sm" c="dimmed">{dateTimeWithZone(one.at)}</Text>,
     button: action(one),
     reviewed: !!one.why,
