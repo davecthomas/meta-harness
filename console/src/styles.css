@@ -222,3 +222,7 @@ button:focus-visible > .mh-choice { outline: 2px solid var(--mantine-primary-col
   .mantine-InputWrapper-description,
   .mantine-InputWrapper-error { overflow-wrap: anywhere; }
 }
+
+/* A link to a section of a page scrolls it below the fixed top bar. Mantine keeps the bar's height on html and
+   changes it in the View as mode. */
+html { scroll-padding-top: calc(var(--app-shell-header-height, 0px) + 16px); }

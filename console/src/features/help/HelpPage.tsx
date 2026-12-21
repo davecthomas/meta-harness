@@ -80,7 +80,7 @@ export function HelpPage() {
         {topics.map((t) => <Anchor key={t.slug} component={Link} to={`/help#${t.slug}`} size="sm">{t.title}</Anchor>)}
       </SimpleGrid>
       {topics.map((t) => (
-        <Stack key={t.slug} gap="sm" component="section" id={t.slug} style={{ scrollMarginTop: 72 }}>
+        <Stack key={t.slug} gap="sm" component="section" id={t.slug}>
           <Title order={2} size="h3">{t.title}</Title>
           {t.blocks.map((block, n) => <Shown key={n} block={block} />)}
         </Stack>
