@@ -133,6 +133,7 @@ with workflow.unsafe.imports_passed_through():
         wait_merge_checks,
     )
     from meta_harness.run_service.base_activities import bring_base
+    from meta_harness.run_service.change_gate import APPROVED, WAITS, approval_due
     from meta_harness.run_service.base_checks import (
         BaseChecksRequest,
         BaseChecksResult,
@@ -159,6 +160,7 @@ with workflow.unsafe.imports_passed_through():
     from meta_harness import display
     from meta_harness import budget_request
     from meta_harness.run_service.shared import (
+        ApprovalRequest,
         FollowUpsRequest,
         ALREADY_DONE,
         ASKED_CHECKS,
@@ -317,6 +319,9 @@ SECURITY_ASKS = (
 # The patch behind which a fix round asked only for failed checks that changes nothing runs those checks once more at
 # the same head, and their result decides (RunTask._fix, _review_loop). A workflow from before it ends the loop there.
 CHECKS_AGAIN_PATCH = "fix-changed-nothing-checks-again"
+# The patch behind which a change to Muxxy's own repo whose review passed asks whether it waits for a person's approval
+# (change_gate.approval_due) before its goal is asked whether to merge it (RunTask._merge).
+APPROVAL_PATCH = "own-repo-approval"
 # Who makes a sent-back task's fix runs, as the status that sends it back to review records it (RunTask._fix_author):
 # a pair routed at the task's floor, above the tier its work was written at, or the pair that wrote it, when routing
 # gave none stronger. said.py FIXES_BY words each. A task whose floor is not above that tier records neither.
@@ -2458,8 +2463,9 @@ class RunTask:
             if outcome != "merged" or not loop.merge_sha:
                 if outcome == "merged":
                     outcome = "merge_checks_failed"
-                # A refusal of the security review keeps its kind: a person merges such a task, at every level.
-                if not (self._why and self._why[0] == "security_refused"):
+                # A refusal of the security review and a merge held for a person keep their kinds: a person merges such a
+                # task, at every level, and the Task Manager spends no try on it.
+                if not (self._why and self._why[0] in ("security_refused", *failures.HELD_KINDS.values())):
                     # The cause the fix's own loop ended on, which the table reads (failures.RECORDS_CAUSE).
                     cause = failures.wrapped_cause(*(self._why or ("", {})))
                     self._because("merge_fix_unresolved", checks=failed, cause=cause, **_pr_facts(merged_pr))
@@ -2480,8 +2486,10 @@ class RunTask:
         # it waits as it did.
         goal_id = loop.request.goal_id or self._goal_id
         if goal_id and workflow.patched("no-review-hold"):
+            # A change to Muxxy's own repo names its task too: the sysadmin's YOLO on it asks nobody either.
+            asked = [goal_id, self._task_id] if loop.prepared.on_muxxy else [goal_id]
             if await self._activity(
-                asks_nobody, goal_id, start_to_close_timeout=TASK_API_TIMEOUT, retry_policy=TASK_API_RETRY
+                asks_nobody, args=asked, start_to_close_timeout=TASK_API_TIMEOUT, retry_policy=TASK_API_RETRY
             ):
                 return findings
         # A dismissal names a finding by its number in the reviewer's list, as the task's page shows it. The
@@ -2756,17 +2764,32 @@ class RunTask:
     async def _merge(self, loop: "_Loop", clean: str, asked_for: bool = False):
         """The merge after a clean review, when the goal allows it or an operator asked for it. Returns the
         merge's result, whose detail is the reason the task ends with."""
+        # The reasons below are what a person reads on the task: the pull request by its number, what happens
+        # next, and no commit, model or profile. GitHub's own refusal goes to the log only.
+        said, pr = _review_said(clean), _pull_named(loop.published.pr_url)
         auto = asked_for
-        if loop.request.goal_id and not asked_for:
+        if self._task_id and loop.prepared.on_muxxy and not asked_for and workflow.patched(APPROVAL_PATCH):
+            # A Muxxy dev's change to Muxxy's own repo waits for a person whatever its goal says, and merges once one
+            # approved it. merge_pr asks the same gate itself.
+            due = await self._activity(
+                approval_due,
+                ApprovalRequest(self._task_id, loop.published.pr_url),
+                start_to_close_timeout=CODE_HOST_TIMEOUT,
+                retry_policy=CODE_HOST_RETRY,
+            )
+            if due.state == WAITS:
+                held, facts = failures.HELD_APPROVAL, {"needs": due.needs, "why": due.why}
+                self._because(failures.HELD_KINDS[held], **facts)
+                detail = f"{said} {_first_upper(pr)} is {due.detail}"
+                return MergeResult(state="blocked", head_sha=loop.head, detail=detail, held=held, approval=facts)
+            auto = due.state == APPROVED
+        if loop.request.goal_id and not auto:
             auto = await self._activity(
                 goal_auto_merge,
                 loop.request.goal_id,
                 start_to_close_timeout=TASK_API_TIMEOUT,
                 retry_policy=TASK_API_RETRY,
             )
-        # The reasons below are what a person reads on the task: the pull request by its number, what happens
-        # next, and no commit, model or profile. GitHub's own refusal goes to the log only.
-        said, pr = _review_said(clean), _pull_named(loop.published.pr_url)
         if not auto:
             # goal_merge_opens answers "" since System health fixes stopped waiting for off hours, so this branch
             # never says ready_off_hours now. The call stays behind its patch so workflows from before replay.
@@ -2865,7 +2888,7 @@ class RunTask:
             # Muxxy held it: for an operator, or for the owner of the document it fixes (failures.HELD_KINDS). Which
             # kind is data the merge's answer carries, so no patch: the same activities run in the same order.
             merged.detail = f"{said} {_first_upper(pr)} is {merged.detail}"
-            self._because(failures.HELD_KINDS[held])
+            self._because(failures.HELD_KINDS[held], **merged.approval)
         elif merged.state == "blocked":
             merged.detail = _refused(said, pr, merged, _pr_facts(loop.published.pr_url))
             # Which kind is data the merge's answer carries, so no patch: the same activities run in the same order.

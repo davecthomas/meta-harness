@@ -13,6 +13,8 @@
   (skills.py), seeded from config/skills/.
 - `system_health`: the sysadmin's System health settings, as in
   config/system_health.json (health/settings.py).
+- `trust`: the numbers that decide a Muxxy dev's trust level, as in
+  config/trust.json (trust.py).
 
 A kind's first version is seeded from the deployment's file. A new version is
 refused, with every reason, when the service that reads it would refuse it at
@@ -724,6 +726,18 @@ def _check_machine_prices(document: dict[str, Any], others: dict[str, dict[str, 
     return scale.check(document, others)
 
 
+def _seed_trust() -> dict[str, Any]:
+    from meta_harness.config import trust
+
+    return trust.seed()
+
+
+def _check_trust(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
+    from meta_harness.config import trust
+
+    return trust.check(document, others)
+
+
 # The kinds in the order a goal runs, which is the order of the Configuration page's tabs and the order GET /v1/config
 # reads them in. On a new deployment that read saves each kind's first version, and a first version may read only a
 # kind before it (tests/config/test_kind_order.py). A kind with no tab sits beside its tab: Repositories after
@@ -792,6 +806,13 @@ KINDS: dict[str, Kind] = {
         "How Muxxy files and fixes its own defects, and what those fixes may spend.",
         _seed_system_health,
         _check_system_health,
+    ),
+    "trust": Kind(
+        "trust",
+        "Trust",
+        "When a Muxxy dev's changes to Muxxy's own repo merge with no second person.",
+        _seed_trust,
+        _check_trust,
     ),
     "machine_prices": Kind(
         "machine_prices",

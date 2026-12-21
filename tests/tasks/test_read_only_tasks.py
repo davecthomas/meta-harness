@@ -12,6 +12,8 @@ import pytest
 
 from meta_harness import access_levels, db, owners, work
 from meta_harness.planner import muxxy_devs
+from meta_harness.planner.change_authors import Standing
+from meta_harness.run_service import change_gate
 
 from .test_task_service import SERVICE_KEY, _as, _task, api, events, migrated  # noqa: F401
 import goal_rows
@@ -100,6 +102,8 @@ def test_an_admin_approves_the_merge_of_a_muxxy_devs_task_on_muxxys_repo_and_cha
     assert refused.json()["detail"] == (
         f"{READ_ONLY} approve its changes. Only its owner, {owner}, or a sysadmin can do that. Ask one of them."
     )
+    # The planner says whose change it is (tests/tasks/test_approval_api.py presses on one).
+    monkeypatch.setattr(change_gate, "ask_standing", lambda task_id: Standing(task_id, on_muxxy=True))
     merged = api.post(f"/v1/tasks/{task['id']}/merge", headers=_for(admin, "admin"))
     assert merged.status_code == 202, merged.text
 

@@ -154,6 +154,7 @@ function afterLabel(reason: string, label: string): string {
 const SYSTEM_HEALTH_FIELDS = [
   "suggestions", "file_issues", "tracker", "project", "issue_type", "assignee", "high.per_day", "high.spread", "high.hours",
 ];
+const TRUST_FIELDS = ["to_start", "last", "trusted_percent", "spot_check_one_in"];
 
 // The task policy settings a refused save's reason starts with (`check_task_policy` in config/kinds.py), each with
 // the target of the control that shows it. A reason names a setting whole (fieldOf): remedies.retry is the start of
@@ -255,6 +256,10 @@ export function reasonTarget(kind: ConfigKind, document: Record<string, any>, re
   // Machine prices: as other harnesses, "machines.2.usd_per_hour", or the region.
   if (kind === "machine_prices") {
     return reason.match(/^(machines\.\d+(\.\w+)?|region) /)?.[1] ?? null;
+  }
+  // Trust: each reason starts with the setting it is about.
+  if (kind === "trust") {
+    return TRUST_FIELDS.find((key) => reason.startsWith(`${key} `)) ?? null;
   }
   // Advanced: each reason starts with its setting's key (`check` in config/advanced.py), or "<key>.<size>" for one
   // size of a size setting, which goes on that size's field.

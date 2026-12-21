@@ -251,7 +251,8 @@ def test_a_team_goals_spend_stays_its_owners_on_every_read(console, tasks, monke
 
 
 def test_a_list_of_goals_the_devs_share_is_judged_in_one_read(monkeypatch):
-    """owners.give reads whether each goal is the team's for the whole list at once, however many goals it holds."""
+    """owners.give reads whether each goal is the team's for the whole list at once, however many goals it holds, and
+    whether the Muxxy dev asking is trusted once."""
     monkeypatch.setattr(muxxy_devs, "own_repo", lambda: REPO.lower())
     devs = [person("muxxy_dev") for _ in range(4)]
     stranger = person("user")
@@ -268,7 +269,7 @@ def test_a_list_of_goals_the_devs_share_is_judged_in_one_read(monkeypatch):
     monkeypatch.setattr(db, "session", counted)
     with work.Work.as_user(person("muxxy_dev"), "muxxy_dev").run():
         hidden = owners.give(rows)
-    assert len(opened) == 1
+    assert len(opened) == 2
     assert [row["access"] for row in rows] == ["read"] * 4 + ["none"]
     assert hidden == {f"g-{n}" for n in range(4)}
     opened.clear()

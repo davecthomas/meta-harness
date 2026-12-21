@@ -110,7 +110,7 @@ TABLE: dict[str, dict[str, str]] = {
     # The limits on a person's tasks: how many run at once, what each may spend, who reviews them, which autonomy
     # levels a goal may take.
     "task_policy": _row(CHANGE, READ, READ),
-    # Measure: the numbers that decide a Muxxy dev's trust level (is_trusted). A dev who knew them could
+    # Measure: the numbers that decide a Muxxy dev's trust level (config/trust.py). A dev who knew them could
     # steer their own level.
     "trust": _row(CHANGE),
     # Follows: it decides only System health's goals, which a user does not see. A Muxxy dev reads those goals.
@@ -186,6 +186,9 @@ TABLE: dict[str, dict[str, str]] = {
 # in the Goals list. Outside such a read their level is none, so a change, and every other list (the Tasks page,
 # Activity, Search, costs, needs, the Overview), finds no such goal.
 WHILE_READING = frozenset({OTHERS_GOAL})
+# The areas whose request answers 404 to a role with no level for them, as if they were not there. Every other area a
+# role has no level for answers 403 with who can see it.
+UNSAID = frozenset({"trust"})
 # The roles whose approve holds only once the person is trusted. Until then they read.
 APPROVE_NEEDS_TRUST = frozenset({MUXXY_DEV})
 # The areas whose spend stays its owner's, and the roles it stays hidden from: a Muxxy dev who reads another dev's
@@ -238,8 +241,9 @@ SYSADMIN_PREFIXES = ("/v1/admin", "/v1/sysadmin")
 
 # The requests whose method does not say the level they need. A GET that makes the server reach an address the asker
 # names is a change: GET /v1/config/skills/source runs `git ls-remote` on any URL it is given. The task routes that
-# approve a change its pull request holds ask approve: its merge, a decision on a held review, and its workflow
-# change's push (tasks/service.py loads each with store.get_to_approve).
+# approve a change its pull request holds ask approve: its merge, a decision on a held review, its workflow
+# change's push, and the presses on a change that waits for an approval (tasks/service.py loads each with
+# store.get_to_approve, and tasks/approvals.py holds each to who may approve that change).
 CHANGES_ON_READ = frozenset({"/v1/config/skills/source"})
 APPROVES = frozenset(
     {
@@ -250,6 +254,9 @@ APPROVES = frozenset(
         ("POST", "/v1/tasks/{task_id}/review/release"),
         ("POST", "/v1/tasks/{task_id}/review/verdict"),
         ("POST", "/v1/tasks/{task_id}/workflow-change/approve"),
+        ("POST", "/v1/tasks/{task_id}/approval/yolo"),
+        ("POST", "/v1/tasks/{task_id}/approval/review"),
+        ("POST", "/v1/tasks/{task_id}/approval/send-back"),
     }
 )
 # The methods that change nothing.
@@ -264,6 +271,9 @@ AUDITED: dict[str, str] = {
     "user_invited": AUDIT_USERS,
     "user_role_changed": AUDIT_USERS,
     "user_deprovisioned": AUDIT_USERS,
+    "trust_started_over": AUDIT_USERS,
+    "trust_change_marked_reverted": AUDIT_USERS,
+    "trust_mark_removed": AUDIT_USERS,
 }
 
 
@@ -314,26 +324,30 @@ def asks(method: str, path: str) -> tuple[str, str] | None:
     return None if found is None else (found, wanted(method, path))
 
 
-def levels_of(role: str, user: str) -> dict[str, str]:
+def levels_of(role: str, user: str, trusted: bool | None = None) -> dict[str, str]:
     """Each area's level for this person, in this role, as GET /v1/me serves them to the console, which reads them
     and never works access out from a role. A goal area's level is the one a read of the goal gives (WHILE_READING);
-    each goal's row carries the asker's level for it besides."""
-    return {found: level(role, found, user, reading=True) for found in TABLE if found != UNLISTED}
+    each goal's row carries the asker's level for it besides. trusted: as `level` takes it."""
+    return {found: level(role, found, user, reading=True, trusted=trusted) for found in TABLE if found != UNLISTED}
 
 
 def is_trusted(user: str) -> bool:
-    """Whether this Muxxy dev is trusted to approve another dev's change. The trust score in docs/specs/muxxy-devs.md
-    answers it. Until that score is built, no Muxxy dev is trusted, so only an admin approves."""
-    return False
+    """Whether this Muxxy dev is trusted to approve another dev's change, by their trust record (planner/trust.py).
+    Reads the database."""
+    from meta_harness.planner import trust
+
+    return trust.is_trusted(user)
 
 
-def level(role: str, area: str, user: str, reading: bool = False) -> str:
+def level(role: str, area: str, user: str, reading: bool = False, trusted: bool | None = None) -> str:
     """The level this person, in this role, has for this area, while their work reads widely or not (reading). A
-    role the table does not name has none, and so does an area of WHILE_READING outside such a read."""
+    role the table does not name has none, and so does an area of WHILE_READING outside such a read. trusted: whether
+    the person is trusted, for a caller with no database, the edge, which has it from the planner's list of users;
+    read here when not given."""
     if area in WHILE_READING and not reading:
         return NONE
     found = TABLE[area].get(role, NONE)
-    if found == APPROVE and role in APPROVE_NEEDS_TRUST and not is_trusted(user):
+    if found == APPROVE and role in APPROVE_NEEDS_TRUST and not (is_trusted(user) if trusted is None else trusted):
         return READ
     return found
 

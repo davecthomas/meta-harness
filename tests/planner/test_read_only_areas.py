@@ -73,8 +73,11 @@ def _concrete(path: str) -> list[str]:
 QUERIES = {"/v1/sysadmin/health-preview": {"per_day": 1, "spread": 1, "hours": 1}}
 
 
-def _told(role: str, answer: Any) -> bool:
-    """Whether the answer is the access table's 403 to this role's person, which says who can do it."""
+def _told(role: str, area: str, answer: Any) -> bool:
+    """Whether the answer is the access table's 403 to this role's person, which says who can do it, or its 404 for an
+    area nobody else is told of (access_levels.UNSAID)."""
+    if area in access_levels.UNSAID:
+        return answer.status_code == 404 and answer.json()["detail"].startswith("There is nothing here.")
     who = _as(role)["X-MH-Actor"]
     return answer.status_code == 403 and answer.json()["detail"] in (
         f"{who} can read this, but not change it. Only a sysadmin can change it. Ask a sysadmin.",
@@ -117,7 +120,7 @@ def test_the_planner_answers_each_area_as_the_edge_does(planner):
                 answer = planner.request(method, path, json={}, params=QUERIES.get(path), headers=_as(role))
                 reads = access_levels.at_least(access_levels.level(role, area, "x"), wanted)
                 # A read the table gives is refused by nothing else either, and anything else is the table's 403.
-                if (answer.status_code == 403) if reads else not _told(role, answer):
+                if (answer.status_code == 403) if reads else not _told(role, area, answer):
                     wrong.append(f"{role} {method} {path}: {answer.status_code} {answer.text[:160]}")
     assert seen > 60, "every area route of the planner is enumerated"
     assert wrong == [], "\n".join(wrong)

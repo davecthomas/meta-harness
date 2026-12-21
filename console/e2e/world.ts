@@ -178,6 +178,7 @@ const KINDS: [string, string, string][] = [
   ["planning", "Planning", "How the planner plans a goal and talks to you."],
   ["task_policy", "Task policy", "Limits on running tasks: how many at once, what they may spend, and who reviews them."],
   ["system_health", "System health", "How Muxxy files and fixes its own defects, and what those fixes may spend."],
+  ["trust", "Trust", "When a Muxxy dev's changes to Muxxy's own repo merge with no second person."],
   ["other_harnesses", "Other harnesses", "The coding harnesses the Costs page compares Muxxy with: the model each one runs and what its seats cost."],
   ["machine_prices", "Machine prices", "The machine types Muxxy's VM can run on and what each costs per hour, for the Scale and cost page."],
 ];

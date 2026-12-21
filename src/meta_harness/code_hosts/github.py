@@ -385,6 +385,8 @@ def workflow_files(paths: Iterable[str]) -> list[str]:
 # Written into a clone's git directory once the clone, its checkout and its merge are done. The sandbox mounts
 # that directory read-only, so only the host writes it.
 CLONE_DONE = "mh-clone-done"
+# Written there before a push: the commit it built on (_built_on), which the push itself then hides.
+BUILT_ON = "mh-built-on"
 
 
 def is_local(repo: str) -> bool:
@@ -411,6 +413,31 @@ def reader(workspace: Path, git_dir: Path) -> Callable[..., Awaitable[str]]:
 async def branch_at(workspace: Path, git_dir: Path) -> str:
     """The branch a run's workspace is on."""
     return await run_git(git_dir, workspace, "rev-parse", "--abbrev-ref", "HEAD")
+
+
+async def _built_on(git_dir: Path, workspace: Path, branch: str, base: str) -> str | None:
+    """The commit of the branch this clone's commits were made on: "" when they start from the base, and None when
+    the branch about to be pushed holds commits this clone neither made nor found on that branch. A retry after the
+    push reads what the first attempt found."""
+    kept = git_dir / BUILT_ON
+    if kept.is_file():
+        found = kept.read_text(encoding="utf-8")
+        return None if found == "unknown" else found
+
+    async def count(*without: str) -> str:
+        return await run_git(git_dir, workspace, "rev-list", "--count", "HEAD", "--not", *without)
+
+    made_here = await count("--remotes=origin")
+    before: str | None = None
+    if made_here == await count(f"refs/remotes/origin/{base}"):
+        before = ""
+    else:
+        ref = f"refs/remotes/origin/{branch}"
+        there = await run_git(git_dir, workspace, "for-each-ref", "--format=%(objectname)", ref)
+        if there and made_here == await count(f"refs/remotes/origin/{base}", ref):
+            before = there
+    kept.write_text("unknown" if before is None else before, encoding="utf-8")
+    return before
 
 
 async def created_files(git_dir: Path, workspace: Path) -> list[str]:
@@ -810,6 +837,15 @@ BROUGHT = "merged the latest"
 LEFT_MERGED = "the pull request had already merged"
 # A hunk's header: where its lines sit in the old and the new file.
 _HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@", re.MULTILINE)
+
+
+# What stands in a pull request's diff for the patch of a file GitHub gives none for (pull_request_diff).
+NO_PATCH = "no patch: "
+
+
+def _no_patch(change: str) -> bool:
+    """Whether this is the change of a file GitHub gives no patch for."""
+    return change.partition("\n")[2].startswith(NO_PATCH)
 
 
 def _unplaced(patch: str) -> str:
@@ -1388,6 +1424,7 @@ class GitHub:
         if not files:
             return None
         commit = await run_git(git_dir, workspace, "rev-parse", "HEAD")
+        before = await _built_on(git_dir, workspace, branch, base)
         refuse_unlisted_local(repo)
         permissions = WRITE_CODE
         change = None if is_local(repo) else await workflow_change(git_dir, workspace, f"origin/{base}", commit)
@@ -1445,7 +1482,7 @@ class GitHub:
                 # sections earlier runs added; only the head it names moves to the new commit.
                 record = _HEAD_LINE.sub(lambda _: f"head: {branch} at {commit}", existing_record, count=1)
             pr_record.write_text(record, encoding="utf-8")
-            return Published(branch, base, commit, files, f"file://{pr_record}", created, stamped=stamped)
+            return Published(branch, base, commit, files, f"file://{pr_record}", created, stamped, before)
         owner = repo.split("/", 1)[0]
         existing = await self._github(
             repo,
@@ -1455,7 +1492,7 @@ class GitHub:
             params={"head": f"{owner}:{branch}", "state": "open"},
         )
         if existing:
-            return Published(branch, base, commit, files, existing[0]["html_url"], False, stamped=stamped)
+            return Published(branch, base, commit, files, existing[0]["html_url"], False, stamped, before)
         if not isinstance(body, str):
             body = await body(files)
         outbound.require(title, "a pull request's title", outbound.GITHUB, title=True)
@@ -1475,7 +1512,7 @@ class GitHub:
             f"/repos/{repo}/issues/{pull['number']}/labels",
             json={"labels": [PR_LABEL]},
         )
-        return Published(branch, base, commit, files, pull["html_url"], True, stamped=stamped)
+        return Published(branch, base, commit, files, pull["html_url"], True, stamped, before)
 
     async def pending_suites(self, repo: str, sha: str) -> int:
         """How many GitHub Actions check suites on a commit have not completed. A workflow that is queued or
@@ -2430,29 +2467,36 @@ class GitHub:
 
     async def pull_request_diff(self, repo: str, base: str, head_sha: str) -> dict[str, str] | None:
         """The pull request's own change at head_sha: each file it changes against where it left base, with its
-        patch. None when it cannot be read whole: too many files, or a file with no patch (binary, or too large)."""
+        patch. One GitHub gives no patch for (a picture, a file too large, one only moved) has its old path and its
+        content's blob in place of it, so the same file reads the same and any other content does not. None when it
+        cannot be read whole: too many files, or a file with neither."""
         compare = await self._github(repo, READ_CODE, "GET", f"/repos/{repo}/compare/{base}...{head_sha}") or {}
         files = compare.get("files")
         if files is None or len(files) >= COMPARE_FILES:
             return None
         diff: dict[str, str] = {}
         for changed in files:
-            if changed.get("patch") is None:
-                return None
-            diff[str(changed["filename"])] = f"{changed.get('status')}\n{changed['patch']}"
+            what = changed.get("patch")
+            if what is None:
+                if not changed.get("sha"):
+                    return None
+                what = f"{NO_PATCH}{changed.get('previous_filename') or ''} {changed['sha']}"
+            diff[str(changed["filename"])] = f"{changed.get('status')}\n{what}"
         return diff
 
     async def moved_files(self, repo: str, base: str, before: str, after: str) -> list[str] | None:
         """The files whose change differs at after from what it was at before, ignoring where in each file the
         change sits: when the base was brought in and only shifted the lines above a change, it is the same change.
-        Empty when the pull request changes the same lines; None when either diff cannot be read whole."""
+        Empty when the pull request changes the same lines; None when either diff cannot be read whole, or a file
+        with no patch has other content now, since nothing says what changed in it."""
         old = await self.pull_request_diff(repo, base, before)
         if old is None:
             return None
         new = await self.pull_request_diff(repo, base, after)
         if new is None:
             return None
-        return sorted(f for f in old.keys() | new.keys() if _unplaced(old.get(f, "")) != _unplaced(new.get(f, "")))
+        moved = sorted(f for f in old.keys() | new.keys() if _unplaced(old.get(f, "")) != _unplaced(new.get(f, "")))
+        return None if any(_no_patch(diff.get(file, "")) for file in moved for diff in (old, new)) else moved
 
     async def same_diff(self, repo: str, base: str, before: str, after: str) -> bool:
         """Whether the pull request changes the same lines at after as at before, as it does when the base was

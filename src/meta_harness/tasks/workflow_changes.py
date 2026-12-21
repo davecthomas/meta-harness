@@ -45,11 +45,24 @@ def keep(conn: psycopg.Connection, task_id: str, digest: str, run_id: str, files
 
 def approved(conn: psycopg.Connection, task_id: str, digest: str) -> bool:
     """Whether a person approved exactly this change of this task."""
+    return bool(approver(conn, task_id, digest))
+
+
+def approver(conn: psycopg.Connection, task_id: str, digest: str) -> str:
+    """Who approved exactly this change of this task; "" when nobody has."""
     row = conn.execute(
-        "SELECT approved_at IS NOT NULL FROM tasks.workflow_change WHERE task_id = %s AND digest = %s",
+        "SELECT approved_by FROM tasks.workflow_change WHERE task_id = %s AND digest = %s AND approved_at IS NOT NULL",
         (task_id, digest),
     ).fetchone()
-    return bool(row and row[0])
+    return str(row[0] or "") if row else ""
+
+
+def withdraw(conn: psycopg.Connection, task_id: str, digest: str) -> None:
+    """Takes back the approval of a change, so it waits for a person again: its approver may no longer give one."""
+    conn.execute(
+        "UPDATE tasks.workflow_change SET approved_by = NULL, approved_at = NULL WHERE task_id = %s AND digest = %s",
+        (task_id, digest),
+    )
 
 
 def diff_of(conn: psycopg.Connection, task_id: str, digest: str) -> str:

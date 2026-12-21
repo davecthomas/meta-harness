@@ -29,6 +29,10 @@ export const SAMPLES: { name: string; notice: Notice }[] = [
     name: "First goal met",
     notice: { key: "sample:first_goal_met", kind: "first_goal_met", says: "You met your first goal on Muxxy:", label: "Sample goal", link: "", celebrate: true, due_at: "" },
   },
+  {
+    name: "Trusted Muxxy dev",
+    notice: { key: "sample:trusted", kind: "trusted", says: "You are a trusted Muxxy dev. Your changes to Muxxy now merge on their own at YOLO.", label: "", link: "", celebrate: true, due_at: "" },
+  },
 ];
 
 // Read again when one comes due: the event that says so reaches its person alone.

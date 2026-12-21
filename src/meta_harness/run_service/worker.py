@@ -54,6 +54,7 @@ from meta_harness.run_service.activities import (
 )
 from meta_harness.run_service.acting_interceptor import ActingInterceptor
 from meta_harness.run_service.errors_interceptor import ErrorsInterceptor
+from meta_harness.run_service.change_gate import approval_due
 from meta_harness.run_service.base_activities import bring_base
 from meta_harness.run_service.base_checks import known_base_checks, run_base_checks
 from meta_harness.run_service.budget_activities import budget_hold, goal_budget, goal_parallel_budget
@@ -197,6 +198,7 @@ async def main() -> None:
             review_follow_ups,
             goal_auto_merge,
             goal_merge_opens,
+            approval_due,
             merge_pr,
             load_task,
             set_task_status,

@@ -225,6 +225,8 @@ def test_every_users_table_has_a_rule() -> None:
         + len(row_rules.BY_TASK)
         + len(row_rules.BY_OWNER)
         + len(row_rules.BY_STORE)
+        + len(row_rules.BY_SYSADMIN)
+        + len(row_rules.BY_SERVICE)
         + 2
     )
 

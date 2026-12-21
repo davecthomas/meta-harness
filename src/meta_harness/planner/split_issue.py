@@ -100,6 +100,7 @@ async def split_issue(
                 by=who,
                 where=ref,
                 goal=goal,
+                split_from=ref,
             )
             await issue_builder.write(draft, writer, events, made)
         # The original's own task never starts, so it is assigned here, if it has no assignee.

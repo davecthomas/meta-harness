@@ -58,6 +58,7 @@ from meta_harness import charter, db, display, outbound, outside, said
 from meta_harness.said import capped
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
+    change_gate,
     disk_watch,
     earlier_rounds,
     owner_route,
@@ -159,7 +160,8 @@ async def prepare(request: RunTaskInput) -> PreparedRun:
         except (routing.CandidateError, ValueError) as err:
             raise ApplicationError(str(err), type="HarnessConfigError", non_retryable=True) from err
     if request.repo or request.ticket:
-        return replace(await _prepare_repo_task(request, pinned), pinned_more=more)
+        prepared = replace(await _prepare_repo_task(request, pinned), pinned_more=more)
+        return replace(prepared, on_muxxy=await asyncio.to_thread(change_gate.on_muxxy, prepared.repo))
     if request.task:
         activity.logger.info("prepare attempt %d: using the task text from the caller", info.attempt)
         return PreparedRun(template=INLINE_TEMPLATE, prompt=request.task.strip(), pinned=pinned, pinned_more=more)
@@ -674,7 +676,8 @@ async def publish(request: PublishRequest) -> PublishResult:
 
     async def approved(change: code_hosts.WorkflowChange) -> bool:
         """Whether a person approved exactly this change, or, at a level that asks nobody, a security review
-        passed it. The change is kept to be read when not."""
+        passed it. The change is kept to be read when not. On Muxxy's own repo the person is a sysadmin, and a review
+        stands in for them on a Muxxy dev's change only while the sysadmin's YOLO does (leaves_it_to_review)."""
         if len(change.diff) > workflow_changes.MAX_DIFF_CHARS:
             raise code_hosts.CodeHostError(
                 f"the change to {', '.join(change.files)} is too long for a person to approve "
@@ -686,8 +689,10 @@ async def publish(request: PublishRequest) -> PublishResult:
 
         def ask() -> bool:
             with db.session(autocommit=True) as conn:
-                if workflow_changes.approved(conn, request.task_id, change.digest):
-                    return True
+                if who := workflow_changes.approver(conn, request.task_id, change.digest):
+                    if change_gate.may_approve_workflow(conn, request.repo, who):
+                        return True
+                    workflow_changes.withdraw(conn, request.task_id, change.digest)
                 workflow_changes.keep(conn, request.task_id, change.digest, request.run_id, change.files, change.diff)
                 return False
 
@@ -727,6 +732,7 @@ async def publish(request: PublishRequest) -> PublishResult:
     if published is None:
         print(f"[{request.run_id} publish] pi changed nothing in {workspace}, so there is no pull request", flush=True)
         return PublishResult(branch="", base="", commit="", files=[], pr_url="", created=False)
+    await asyncio.to_thread(change_gate.keep_push, request.task_id, request.repo, published.commit, published.before)
     if published.created and opened:
         _record_summary(request, published.pr_url, opened[-1])
     elif not published.created and not request.fix_round:
@@ -3362,12 +3368,20 @@ async def _branch_of(ref: str, run_id: str) -> str:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
 
 
-async def leaves_it_to_review(goal_id: str) -> bool:
-    """Whether the goal's level leaves what a person would approve to a security review: Assertive and YOLO,
-    read when it is needed, so a change of level applies at once. Never for a task of no goal."""
+async def leaves_it_to_review(goal_id: str, task_id: str = "") -> bool:
+    """Whether what a person would approve is left to a security review: by the goal's level, Assertive and YOLO,
+    or by the sysadmin's YOLO on the task's change (tasks/approvals.py). Read when it is needed, so a change of level
+    applies at once. Never for a task of no goal with no such YOLO.
+
+    task_id: the task whose change it is. A Muxxy dev's change to Muxxy's own repo is left to it by the sysadmin's
+    YOLO alone, whatever its goal's level."""
     from meta_harness.planner.store import MERGES_ITSELF
 
+    if await change_gate.yolo_covers(task_id):
+        return True
     if not goal_id:
+        return False
+    if task_id and await change_gate.a_devs(task_id):
         return False
     planner = clients.planner(strict=True)
     try:
@@ -3380,8 +3394,11 @@ async def leaves_it_to_review(goal_id: str) -> bool:
 
 
 @activity.defn
-async def asks_nobody(goal_id: str) -> bool:
-    """Whether the goal's level asks no person, read when it is needed (leaves_it_to_review)."""
+async def asks_nobody(goal_id: str, task_id: str = "") -> bool:
+    """Whether a review's findings go to their fix run with no person asked: by the goal's level, read when it is
+    needed (leaves_it_to_review), or by the sysadmin's YOLO on this task's change to Muxxy's own repo."""
+    if await change_gate.yolo_covers(task_id):
+        return True
     return await leaves_it_to_review(goal_id)
 
 
@@ -3404,7 +3421,7 @@ async def _as_result(verdict: security_review.Verdict, task_id: str, subject: st
 async def review_passed(task_id: str, goal_id: str, subject: str) -> bool:
     """Whether a security review passed exactly this subject, for a task whose goal's level leaves it to one
     now. The push and the merge ask this themselves, so nothing the workflow is told lets either through."""
-    if not task_id or not await leaves_it_to_review(goal_id):
+    if not task_id or not await leaves_it_to_review(goal_id, task_id):
         return False
     verdict = await asyncio.to_thread(_reviewed, task_id, subject)
     return bool(verdict and verdict.passed)
@@ -3430,7 +3447,7 @@ async def security_prompt(request: SecurityRequest) -> SecurityResult:
     """What a security review of the change needs: the verdict it already has, or the prompt for a review run.
     Not asked when the goal's level leaves the change to a person, or when a pull request changes nothing that
     runs with the control plane's access."""
-    if code_hosts.is_local(request.repo) or not await leaves_it_to_review(request.goal_id):
+    if code_hosts.is_local(request.repo) or not await leaves_it_to_review(request.goal_id, request.task_id):
         return SecurityResult(asked=False)
     subject = request.subject
     try:
@@ -3529,18 +3546,33 @@ HELD_PATHS: dict[str, str] = {
     "src/meta_harness/run_service/security_review.py": "the security review a held change needs at Assertive",
     "src/meta_harness/prompts.py": "where every prompt, the security review's among them, is read from",
     "src/meta_harness/tasks/workflow_changes.py": "a person's approval of a workflow change",
+    "src/meta_harness/tasks/approvals.py": "a person's approval of a Muxxy dev's change to Muxxy's own repo",
+    "src/meta_harness/tasks/approval_api.py": "who may approve such a change, and what they are shown",
+    "src/meta_harness/tasks/pushes.py": "which commits on such a change are Muxxy's own",
+    "src/meta_harness/run_service/change_gate.py": "the gate that holds such a change until a person approves it",
+    "src/meta_harness/run_service/change_facts.py": "what the gate reads of a pull request",
     "src/meta_harness/run_service/sandbox.py": "the sandbox a run is kept in",
     "src/meta_harness/run_service/workflows.py": "when a task's change is reviewed, held, pushed and merged",
     "src/meta_harness/tasks/service.py": "who may retry, merge, approve or raise the spend limit of a task",
     "src/meta_harness/owners.py": "whose tasks and goals a request may read and change",
     "src/meta_harness/auth.py": "sign-in and the roles a person has",
+    "src/meta_harness/access_levels.py": "what each role reads, approves and changes",
+    "src/meta_harness/acting.py": "whose GitHub access a task's work uses",
+    "src/meta_harness/planner/muxxy_devs.py": "who is a Muxxy dev, and whose words an issue holds",
+    "src/meta_harness/planner/change_authors.py": "whose change a pull request is, and who approves it",
+    "src/meta_harness/planner/trust.py": "how far a Muxxy dev is trusted",
+    "src/meta_harness/planner/trust_api.py": "who may read and change a Muxxy dev's trust record",
+    "src/meta_harness/planner/users.py": "who may sign in, and the role each person has",
     "src/meta_harness/supervisor/rules.py": "what the Task Manager does by itself and what it asks a person",
     "src/meta_harness/supervisor/remedies/raise_limit.py": "how far a task's spend limit is raised with nobody asked",
     "src/meta_harness/planner/store.py": "a goal's autonomy, its budget and whether it merges by itself",
     "images/": "the harness image every run starts from",
     "samples/temporal-run-task/Makefile": "the egress allow list, which production builds its proxy from",
     "samples/temporal-run-task/egress-proxy/": "the egress proxy production runs",
+    "samples/temporal-run-task/stack.sh": "the egress allow list production starts its proxy with",
     "config/": "models, harness profiles, the task policy and the prompts production runs with",
+    "src/meta_harness/config/kinds.py": "which settings only a sysadmin reads and changes",
+    "src/meta_harness/config/trust.py": "the numbers that decide when a Muxxy dev is trusted",
 }
 OPERATOR_MERGE_PATHS = tuple(HELD_PATHS)
 HELD_FOR_OPERATOR = "held for an operator"
@@ -3560,7 +3592,7 @@ async def operator_merge_paths(repo: str, number: int) -> list[str]:
 async def _pull_passed(request: MergeRequest, repo: str, number: int) -> bool:
     """Whether a security review passed the pull request's whole change, read again here at the commit to be
     merged. GitHub merges only that commit."""
-    if not request.task_id or not await leaves_it_to_review(request.goal_id):
+    if not request.task_id or not await leaves_it_to_review(request.goal_id, request.task_id):
         return False
     try:
         subject, _ = await _pull_change(repo, number, request.head_sha)
@@ -3646,12 +3678,25 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
     moved: list[str] = []
     checks: code_hosts.ChecksState | None = None
     merged_by = provenance.Provenance(provenance.COMMIT, task=request.task_id)
+    gate: change_gate.Decision | None = None
     try:
         async with merge_lock(request.repo):
+            if not code_hosts.is_local(request.repo):
+                # A change to Muxxy's own repo merges as the gate says, whatever this request says of who asked.
+                gate = await change_gate.decide(request.task_id, request.pr_url)
+                if gate is not None and not gate.merges:
+                    await asyncio.to_thread(change_gate.tell_wait, gate, request.task_id)
+                    return MergeResult(
+                        state="blocked",
+                        head_sha=gate.change.head,
+                        detail=change_gate.refused(gate),
+                        held=failures.HELD_APPROVAL,
+                        approval=gate.said,
+                    )
             # A document's fix merges by itself only when it changes the document alone, at every level.
             only = (
                 None
-                if request.by_operator
+                if request.by_operator or (gate is not None and gate.approved)
                 else await asyncio.to_thread(
                     document_fix.path_of, request.task_id, request.task_kind, request.only_path, request.task_type
                 )
@@ -3667,7 +3712,10 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                 state, sha, head, detail = await code_hosts.merge_local(request.repo, request.base, request.head_sha)
             else:
                 repo, number = code_hosts.pr_number(request.pr_url)
-                held = [] if request.by_operator else await operator_merge_paths(repo, number)
+                if gate is None:
+                    held = [] if request.by_operator else await operator_merge_paths(repo, number)
+                else:
+                    held = [] if gate.clears_protected(request.by_operator) else list(gate.change.shown.protected)
                 if held and not await _pull_passed(request, repo, number):
                     shown = ", ".join(held[:5]) + (f" and {len(held) - 5} more" if len(held) > 5 else "")
                     return MergeResult(
@@ -3682,13 +3730,19 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                 kept = await document_fix.held(only, repo, number) if only is not None else ""
                 if kept:
                     return MergeResult(state="blocked", detail=kept, held=failures.HELD_IMPROVE)
-                state, sha, head, detail = await code_hosts.of().merge_pull_request(
-                    repo, number, request.head_sha, request.base, request.kind, provenance=merged_by
-                )
+                if gate is not None and gate.change.head != request.head_sha and gate.change.state != "merged":
+                    # The gate read another commit than the one asked for, so nothing merges until both agree.
+                    pushed = f"{gate.change.head[:12]} was pushed after {request.head_sha[:12]}"
+                    state, sha, head, detail = "head_changed", "", gate.change.head, pushed
+                else:
+                    state, sha, head, detail = await code_hosts.of().merge_pull_request(
+                        repo, number, request.head_sha, request.base, request.kind, provenance=merged_by
+                    )
                 if state == "head_changed" and head:
                     found = await code_hosts.of().moved_files(repo, request.base, request.head_sha, head)
                     same = found == []
                     if detail.startswith(code_hosts.BROUGHT):
+                        await change_gate.keep_base(request.task_id, repo, head)
                         moved = found if found is not None else []
                         if request.task_id:
                             _base_brought_in(request, head, same, moved)
@@ -3696,6 +3750,8 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                     checks = await _refused_checks(repo, request.head_sha, request.base)
     except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
+    if state == "merged" and gate is not None:
+        await change_gate.merged(gate, request.task_id, request.head_sha)
     if state == "merged" and request.task_id:
         events.emit(
             "pull_request_merged",

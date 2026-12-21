@@ -24,7 +24,7 @@ from psycopg.rows import dict_row
 from meta_harness.work import Work
 from meta_harness import access_levels, inbound, kept, owners, shown
 from meta_harness.config import kinds
-from meta_harness.planner import activity, goal_types, store, user_activity
+from meta_harness.planner import activity, goal_types, store, trust_over_time, user_activity
 from meta_harness.planner.progress import EventReader
 
 # A task in the Running stage, as the Board and the Tasks page count it (shown.py).
@@ -219,7 +219,8 @@ def register(app: FastAPI, operator: Callable[..., str], events: EventReader) ->
     def users_over_time(tz: str | None = None, who: str = Depends(operator)) -> dict:
         """Each user's use of Muxxy over time, and System's, for the User activity tab: each figure per bucket from
         the first record to today, dated in the time zone tz names (user_activity.answer). Counts and sums only:
-        it names users, and no goal, task or document. Read as the deployment, as the counts above are. The answer
+        it names users, and no goal, task or document. `trust` holds each Muxxy dev's trust score per bucket, the bar
+        and how many are trusted (trust_over_time.py). Read as the deployment, as the counts above are. The answer
         is kept by zone and day until a goal, a task or a user changes, and a minute at most."""
         zone = activity.zone_of(tz)
 
@@ -230,7 +231,10 @@ def register(app: FastAPI, operator: Callable[..., str], events: EventReader) ->
             ):
                 with app.state.pool.connection() as conn:
                     found = rows(conn)
-                return user_activity.answer(found, events, tz=tz), True
+                answer = user_activity.answer(found, events, tz=tz)
+                with app.state.pool.connection() as conn:
+                    answer["trust"] = trust_over_time.for_activity(conn, answer, zone)
+                return answer, True
 
         today = datetime.now(zone).date().isoformat()
         return answers.answer(

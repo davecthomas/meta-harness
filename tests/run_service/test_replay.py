@@ -40,6 +40,7 @@ from meta_harness.run_service.base_checks import FailedBaseCheck
 from meta_harness.run_service.budget_activities import BudgetHold, GoalBudget
 from meta_harness.run_service.prompt_activities import RunPromptRecord
 from meta_harness.run_service.shared import (
+    ApprovalDue,
     AttemptRecord,
     ChecksResult,
     DeliverRequest,
@@ -418,6 +419,29 @@ SCENARIOS = {
         "checks": {"c0": "failed"},
         "checks_again": {"c0": "passed"},
         "fix_commits": ["c0"],
+    },
+    # After the own-repo-approval patch: the review passed a Muxxy dev's change to Muxxy's own repo, and it waits for
+    # a person, whatever its goal says. No merge is asked for.
+    "patched-own-repo-approval-waits": {
+        "verdicts": [CLEAN],
+        "goal_id": "g-1",
+        "auto_merge": True,
+        "own_repo": True,
+        "dues": [ApprovalDue("waits", "sysadmin", "new_dev", "held for approval")],
+    },
+    # The same, once a person approved it: it merges, and its goal is not asked.
+    "patched-own-repo-approval-merged": {
+        "verdicts": [CLEAN],
+        "goal_id": "g-1",
+        "own_repo": True,
+        "dues": [ApprovalDue("approved", "sysadmin", "new_dev")],
+    },
+    # On Muxxy's own repo a change that waits for nobody follows its goal.
+    "patched-own-repo-approval-not-needed": {
+        "verdicts": [CLEAN],
+        "goal_id": "g-1",
+        "auto_merge": True,
+        "own_repo": True,
     },
 }
 
