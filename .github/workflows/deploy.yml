@@ -158,10 +158,11 @@ jobs:
     needs: [version, production]
     if: ${{ !cancelled() && needs.version.result == 'success' && needs.production.outputs.needed != 'false' }}
     runs-on: ubuntu-24.04
-    # Every step that can run long has a limit of its own, and the drain stops waiting at 30 minutes, so the smoke
-    # task, putting the VM back and the issue still run inside this one: a job that runs out is canceled, and a
-    # canceled job runs no step after.
-    timeout-minutes: 180
+    # Every step that can run long has a limit of its own. This one leaves room for the drain's wait (the longest
+    # harness profile's max_minutes plus ten) and the rest of a deploy whose smoke task fails, so on the usual paths the
+    # smoke task, putting the VM back and the issue still run: a job that runs out is canceled, and a canceled job runs
+    # no step after. GitHub allows 360.
+    timeout-minutes: 320
     env:
       # From the version job. Read from the environment, never written into a script, and checked before use.
       MH_VERSION: ${{ needs.version.outputs.version }}
@@ -322,6 +323,7 @@ jobs:
           done
           BOOT="$boot" IMAGE="$image" python3 deploy/production_needs.py back | tee back.txt || true
           grep '^commit=' back.txt >>"$GITHUB_OUTPUT" || echo "commit=" >>"$GITHUB_OUTPUT"
+          grep '^why=' back.txt >>"$GITHUB_OUTPUT" || echo "why=the commit to go back to could not be worked out" >>"$GITHUB_OUTPUT"
       - name: plan the VM's move to the commit
         id: release_plan
         timeout-minutes: 10
@@ -355,18 +357,15 @@ jobs:
           echo "the VM is $([ "$deleted" = true ] && echo replaced || ([ "$resized" = true ] && echo "stopped, resized and started" || ([ "$created" = true ] && echo created || echo updated in place)))"
       - name: drain running tasks before the VM is replaced
         # Replacing or restarting the VM stops every sandbox on it. So no new task starts, and the deploy waits
-        # for running ones to finish, up to the longest harness profile's max_minutes plus ten, and never more than
-        # 30 minutes, so the smoke task and going back still fit in the job. Past that it applies anyway and names the
-        # tasks it interrupts. The new VM's boot ends the drain.
+        # for running ones to finish, up to the longest harness profile's max_minutes plus ten. Past that it
+        # applies anyway and names the tasks it interrupts. The new VM's boot ends the drain. The step's own limit is
+        # longer than that wait (tests/test_deploy.py), so only the wait running out goes on to the apply.
         if: steps.release_plan.outputs.replaced == 'true'
-        timeout-minutes: 35
-        # A drain that runs out of time goes on to the apply, as one past its ceiling does.
-        continue-on-error: true
+        timeout-minutes: 140
         run: |
           source deploy/vm_ssh.sh
           ssh() { vm_ssh "$1" 120; }
           ceiling=$(( $(jq '[.profiles[].max_minutes] | max' config/harness_profiles.json) + 10 ))
-          [ "$ceiling" -le 30 ] || ceiling=30
           if ! ssh "sudo bash /opt/meta-harness/deploy/vm/drain.sh on"; then
             echo "could not reach the VM to drain it; it may already be down, so the apply goes ahead"
             exit 0
@@ -416,7 +415,7 @@ jobs:
           # onto it one at a time, in a unit of its own. A dropped or timed-out connection leaves it running, and the
           # next step reads how it went from the VM's report either way, so the checks after it still run.
           VM_STARTUP_SECONDS=1200 vm_startup "mh-update-${GITHUB_RUN_ID}" update ||
-            echo "::warning::The SSH connection ended before the update did. The next step reads how it went from the VM's report."
+            echo "::warning::The update failed, or its connection dropped before it ended. The next step reads how it went from the VM's report."
       - name: wait for the VM to boot the commit
         id: wait
         timeout-minutes: 35
@@ -515,34 +514,35 @@ jobs:
           echo "the VM reported: ${result:-nothing}"
           [[ "$result" == *"rolled back to $BACK" ]] || stays "Going back to ${BACK::7} did not finish (the VM's report: ${result:-nothing}). Read /var/log/mh-boot.log on mh-vm."
           echo "the VM runs ${BACK::7} again; the edge and the console never left it"
-      - name: name the commit the VM went back to in its metadata
-        # A VM that went back, by its update's own rollback or by the step before, runs another commit than its
-        # metadata names, and a reboot would boot the one that failed. So mh-ref names the commit it runs, and the
+      - name: name the commit the VM runs in its metadata
+        # A VM that runs another commit than its metadata names would boot that one at a reboot: after the update's own
+        # rollback, after the step before, or when the update never started and the VM still runs the commit before.
+        # So whenever the VM's report names a commit other than this deploy's, mh-ref names the one it runs, and the
         # startup script is that commit's. The step tries each change to the metadata three times.
         if: failure()
         timeout-minutes: 10
         run: |
           source deploy/vm_ssh.sh
           result=$(vm_read)
-          if ! [[ "$result" =~ ^failed\ $GITHUB_SHA.*rolled\ back\ to\ ([0-9a-f]{40})$ ]]; then
-            echo "the VM did not go back (its report: ${result:-nothing}), so its metadata stays"
+          runs=$(BOOT="$result" python3 deploy/production_needs.py runs || true)
+          if ! [[ "$runs" =~ ^[0-9a-f]{40}$ ]] || [ "$runs" = "$GITHUB_SHA" ]; then
+            echo "the VM's report names no commit other than ${GITHUB_SHA::7} (${result:-nothing}), so its metadata stays"
             exit 0
           fi
-          back=${BASH_REMATCH[1]}
-          git fetch -q --depth=1 origin "$back"
-          git show "$back:deploy/vm/startup.sh" >startup-back.sh
+          git fetch -q --depth=1 origin "$runs"
+          git show "$runs:deploy/vm/startup.sh" >startup-runs.sh
           for try in 1 2 3; do
             if gcloud compute instances add-metadata mh-vm --zone "$ZONE" --project "$PROJECT" \
-              --metadata "mh-ref=$back" --metadata-from-file "startup-script=startup-back.sh"; then
-              echo "the VM's metadata names ${back::7}, so a reboot boots it"
+              --metadata "mh-ref=$runs" --metadata-from-file "startup-script=startup-runs.sh"; then
+              echo "the VM's metadata names ${runs::7}, the commit it runs, so a reboot boots it"
               exit 0
             fi
             [ "$try" = 3 ] && break
             echo "::warning::could not set the VM's metadata (try $try of 3); trying again in $((try * 20)) seconds"
             sleep $((try * 20))
           done
-          echo "::error::The VM runs ${back::7}, but its metadata still names ${GITHUB_SHA::7}, so a reboot would boot the commit that failed. Set it by hand: gcloud compute instances add-metadata mh-vm --metadata mh-ref=$back"
-          echo "The VM runs ${back::7}, but its metadata still names ${GITHUB_SHA::7}: a reboot would boot the commit that failed." >>rollback.txt
+          echo "::error::The VM runs ${runs::7}, but its metadata still names ${GITHUB_SHA::7}, so a reboot would boot that one. Set it by hand: gcloud compute instances add-metadata mh-vm --metadata mh-ref=$runs"
+          echo "The VM runs ${runs::7}, but its metadata still names ${GITHUB_SHA::7}: a reboot would boot that one." >>rollback.txt
           exit 1
       - name: move the edge and the console to the commit
         # Once the VM runs the commit and has passed the smoke task: an edge or a console that moved first called
@@ -596,6 +596,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ROLLBACK: ${{ steps.rollback.outcome }}
+          BACK_WHY: ${{ steps.before.outputs.why }}
         run: |
           # A second failure of one commit comments on the open issue with the same title; a failed search opens one.
           file_issue() {
@@ -621,6 +623,10 @@ jobs:
           after=
           if [[ "$result" == *"rolled back to "* ]]; then
             after="Task runs were not checked again after the VM went back. "
+          fi
+          # Which commit it went back to, and why: the edge's, or the VM's when the edge's could not be read.
+          if [ -n "$ROLLBACK" ] && [ "$ROLLBACK" != skipped ]; then
+            after+="The commit to go back to: ${BACK_WHY:-not known}. "
           fi
           if [ "${{ steps.platform.outputs.applied }}" = true ]; then
             after+="This deploy changed the platform stack, and going back does not undo that: read the platform step's log. "

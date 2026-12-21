@@ -394,7 +394,7 @@ def test_a_failed_smoke_task_puts_the_vm_back_before_the_edge_and_the_console_mo
         "wait for the VM to boot the commit",
         "run a smoke task through the deployed system",
         "put the VM back on the commit before",
-        "name the commit the VM went back to in its metadata",
+        "name the commit the VM runs in its metadata",
         "move the edge and the console to the commit",
         "publish the deployed version as a release",
         "open an issue for the failed deploy",
@@ -419,7 +419,24 @@ def test_a_failed_smoke_task_puts_the_vm_back_before_the_edge_and_the_console_mo
     # Each step that can run long has a limit, so a job that runs out never skips going back or the issue.
     for name in ("drain running tasks before the VM is replaced", "run a smoke task through the deployed system"):
         assert "timeout-minutes:" in job.split(f"- name: {name}")[1].split("- name:")[0], name
-    assert "timeout-minutes:" in rollback and '[ "$ceiling" -le 30 ] || ceiling=30' in job
+    assert "timeout-minutes:" in rollback
+    assert "BACK_WHY: ${{ steps.before.outputs.why }}" in issue and "The commit to go back to:" in issue
+
+
+def test_the_drain_waits_as_long_as_the_longest_task_may_run_and_the_job_leaves_room_for_it():
+    """A drain cut short interrupts long tasks. The step's limit is longer than its own wait, so only the wait running
+    out goes on to the apply, and the job's limit holds the wait and the rest of a deploy that goes back."""
+    import yaml
+
+    job = yaml.safe_load((WORKFLOWS / "deploy.yml").read_text())["jobs"]["deploy"]
+    drain = next(step for step in job["steps"] if step.get("name") == "drain running tasks before the VM is replaced")
+    profiles = json.loads((ROOT / "config" / "harness_profiles.json").read_text())["profiles"]
+    longest = max(profile["max_minutes"] for profile in profiles.values())
+    assert "+ 10 ))" in drain["run"] and "ceiling=30" not in drain["run"]
+    assert drain["timeout-minutes"] > longest + 10 and "continue-on-error" not in drain
+    assert drain["timeout-minutes"] + 150 <= job["timeout-minutes"] <= 360, (
+        "the drain, a deploy that goes back, GitHub's most"
+    )
 
 
 def test_an_update_keeps_the_databases_running_and_swaps_services_one_at_a_time():
@@ -2054,7 +2071,8 @@ esac
     for stub in bin_dir.iterdir():
         stub.chmod(0o755)
     (tmp_path / "deploy").mkdir(exist_ok=True)
-    (tmp_path / "deploy" / "vm_ssh.sh").write_text(VM_SSH.read_text())
+    for helper in ("vm_ssh.sh", "production_needs.py"):
+        (tmp_path / "deploy" / helper).write_text((ROOT / "deploy" / helper).read_text())
     path = f"{bin_dir}:{os.environ['PATH']}"
     run_env = {
         **os.environ,
@@ -2073,7 +2091,7 @@ esac
 
 
 ROLLBACK = "put the VM back on the commit before"
-METADATA = "name the commit the VM went back to in its metadata"
+METADATA = "name the commit the VM runs in its metadata"
 
 
 def test_going_back_waits_through_a_failed_read_and_a_dropped_connection_for_the_vms_report(tmp_path: Path):
@@ -2106,22 +2124,22 @@ def test_going_back_with_no_commit_to_go_back_to_changes_nothing_and_says_why(tm
 
 
 @pytest.mark.parametrize(
-    "report", [f"failed {B}: the smoke task failed; rolled back to {A}", f"failed {B}: rolled back to {A}"]
+    "report", [f"failed {B}: the smoke task failed; rolled back to {A}", f"failed {B}: rolled back to {A}", f"ok {A}"]
 )
-def test_a_vm_that_went_back_gets_that_commit_and_its_startup_script_in_its_metadata(tmp_path: Path, report: str):
-    """After the smoke task's rollback or the update's own, a reboot must boot the commit the VM went back to."""
+def test_a_vm_that_runs_another_commit_gets_it_and_its_startup_script_in_its_metadata(tmp_path: Path, report: str):
+    """After the smoke task's rollback, the update's own, or an update that never started, a reboot must boot the
+    commit the VM runs, not the one this deploy named."""
     run, calls = _run_step(tmp_path, METADATA, {}, [report], fails=1)
     assert run.returncode == 0, run.stdout + run.stderr
     changes = [call for call in calls if "add-metadata" in call]
     assert len(changes) == 2, "a change that failed is tried again"
-    assert (
-        f"--metadata mh-ref={A}" in changes[-1] and "--metadata-from-file startup-script=startup-back.sh" in changes[-1]
-    )
-    assert (tmp_path / "startup-back.sh").read_text().strip() == f"the startup script of {A}"
+    assert f"--metadata mh-ref={A}" in changes[-1]
+    assert "--metadata-from-file startup-script=startup-runs.sh" in changes[-1]
+    assert (tmp_path / "startup-runs.sh").read_text().strip() == f"the startup script of {A}"
 
 
-def test_a_vm_that_did_not_go_back_keeps_its_metadata(tmp_path: Path):
-    for report in (f"ok {B}", f"failed {B}", f"failed {B}: rollback failed, a service is down"):
+def test_a_vm_that_runs_this_deploys_commit_or_none_for_certain_keeps_its_metadata(tmp_path: Path):
+    for report in (f"ok {B}", f"failed {B}", f"failed {B}: rollback failed, a service is down", "running"):
         run, calls = _run_step(tmp_path, METADATA, {}, [report])
         assert run.returncode == 0 and not [call for call in calls if "add-metadata" in call], report
         (tmp_path / "reads").unlink()

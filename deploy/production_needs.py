@@ -17,6 +17,7 @@ Anything else deploys: when in doubt, it deploys. `docs` reads changed paths on 
 all of them are documentation. `needed COMMIT` reads what production runs from the environment (BOOT, IMAGE,
 RUNS) and prints `needed=` and `why=` as a job's outputs. `back` prints, the same way, `commit=` and `why=`: the
 commit a deploy goes back to when its commit fails its smoke task or its boot (BOOT and IMAGE, read before it moved).
+`runs` prints the commit the VM's report (BOOT) says it runs, or nothing.
 """
 
 import json
@@ -116,6 +117,9 @@ def changed_since(commit: str, head: str) -> list[str] | None:
 def main(args: list[str]) -> None:
     if args[:1] == ["docs"]:
         print("true" if only_docs(sys.stdin.read().splitlines()) else "false")
+        return
+    if args[:1] == ["runs"]:
+        print(vm_runs(os.environ.get("BOOT", "")))
         return
     if args[:1] == ["back"]:
         commit, why = back_to(os.environ.get("BOOT", ""), os.environ.get("IMAGE", ""))
