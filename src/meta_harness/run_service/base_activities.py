@@ -10,7 +10,7 @@ and resolved, before any review is spent on a commit that could not merge.
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from meta_harness.run_service import provenance
+from meta_harness.run_service import change_gate, provenance
 from meta_harness import code_hosts
 from meta_harness.said import capped
 from meta_harness.run_service.shared import BaseRequest, MergeResult
@@ -31,6 +31,8 @@ async def bring_base(request: BaseRequest) -> MergeResult:
             repo, number, request.base, request.head_sha, provenance=brought_by
         )
         if state == "head_changed" and head:
+            if detail.startswith(code_hosts.BROUGHT):
+                await change_gate.keep_base(request.task_id, repo, head)
             same = await code_hosts.of().same_diff(repo, request.base, request.head_sha, head)
     except code_hosts.CodeHostError as err:
         raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err

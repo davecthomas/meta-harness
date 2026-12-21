@@ -7,7 +7,7 @@ so nothing a workflow or a caller says stands in for an approval.
 
 An approval holds while Muxxy brings in the base, resolves a conflict and fixes failed checks, as long as it stays
 inside the files the approver read and touches no protected one. YOLO holds through whatever Muxxy's review changes. A
-run an author asks for ends either, and so does a change to the issue's words.
+run an author asks for ends either, and so do a change to the issue's words and a push that was not Muxxy's (pushes.py).
 
 approval_api.py has the presses. The comment of a change sent back is kept here for the people who read the task, and
 no agent's prompt reads it.
@@ -24,6 +24,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import db, errors
 from meta_harness.planner import muxxy_devs
+from meta_harness.tasks import pushes
 from meta_harness.work import Work
 
 # Nothing decided, waiting for a person, approved, sent back to its author, and merged.
@@ -35,6 +36,7 @@ SYSADMIN, TRUSTED_DEV, OPERATOR_KEY, OWNER = "sysadmin", "trusted", "operator_ke
 AS_SYSADMIN = frozenset({SYSADMIN, OPERATOR_KEY})
 
 KEEPS = Work.for_deployment("what a change to Muxxy's own repo waits for")
+REWORDED = "The issue's words changed after it was approved."
 
 
 class ApprovalError(errors.NotNow, RuntimeError):
@@ -321,14 +323,6 @@ def is_yolo(row: dict[str, Any] | None) -> bool:
     )
 
 
-def yolo_stands(task_id: str) -> bool:
-    """Whether a sysadmin's YOLO is the task's approval now. Reads the database."""
-    if not task_id or not muxxy_devs.holds_changes():
-        return False
-    with db.session(KEEPS, autocommit=True) as conn:
-        return is_yolo(get(conn, task_id))
-
-
 def round_asked_after(task_id: str, reviewed_at: datetime | None) -> bool:
     """Whether an approver asked for a new review round after this review ended, so it does not stand in for the
     round. A review whose time is not known does not either."""
@@ -345,6 +339,7 @@ async def standing_for(
     now: Shown,
     words: str,
     may_still: bool,
+    pushed: Callable[[str], Awaitable[bool]],
     moved: Callable[[str, str], Awaitable[list[str] | None]],
     protected: Callable[[Iterable[str]], Collection[str]],
 ) -> Held:
@@ -352,8 +347,9 @@ async def standing_for(
     taken as changed.
 
     now: the pull request at the commit to be merged. words: a hash of the issue's words now. may_still: whether the
-    approver may approve this change now. moved(before, after): the files whose change differs between two commits
-    of the pull request, None when they cannot be read. protected(paths): those only a sysadmin merges."""
+    approver may approve this change now. pushed(since): whether every push since that commit was Muxxy's own, or
+    since the branch's start for "". moved(before, after): the files whose change differs between two commits of the
+    pull request, None when they cannot be read. protected(paths): those only a sysadmin merges."""
     if row is None or row["approved_at"] is None:
         return Held(False)
     if row["ended_at"] is not None:
@@ -363,15 +359,21 @@ async def standing_for(
     if not may_still:
         return Held(False, f"{row['approved_by'] or 'Its approver'} may no longer approve it.")
     if words != row["approved_words"]:
-        return Held(False, "The issue's words changed after it was approved.")
+        return Held(False, REWORDED)
     if row["yolo"] and row["approved_as"] not in AS_SYSADMIN:
         return Held(False, "Only a sysadmin can press YOLO.")
     # A YOLO that merged goes on to the pull request that repairs its merge commit. No other approval covers a second.
     if row["state"] == MERGED and not row["yolo"] or row["state"] == SAID_YES and now.pr_url != row["pr_url"]:
         return Held(False, "It has another pull request since it was approved.")
-    if row["yolo"] or now.head_sha == row["approved_head"]:
+    if now.head_sha == row["approved_head"]:
+        return Held(True)
+    own = await pushed(row["approved_head"] if now.pr_url == row["pr_url"] else pushes.NEW_BRANCH)
+    if row["yolo"] and own:
         return Held(True)
     found = await moved(row["approved_head"], now.head_sha)
+    if not own:
+        why = "Someone pushed to its branch on GitHub, outside Muxxy, after it was approved."
+        return Held(False, why, tuple(sorted(found or ())))
     if found is None:
         return Held(False, "It has new commits since it was approved, and Muxxy could not read what they changed.")
     # A file the update moved is known by both its paths.

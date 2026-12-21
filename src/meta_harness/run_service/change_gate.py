@@ -24,7 +24,7 @@ from meta_harness.planner.change_authors import Need, Standing
 from meta_harness.run_service import change_facts, events
 from meta_harness.run_service.change_facts import Change
 from meta_harness.run_service.shared import ApprovalDue, ApprovalRequest
-from meta_harness.tasks import approvals
+from meta_harness.tasks import approvals, pushes
 from meta_harness.tasks.approvals import Approver
 from meta_harness.work import Work
 
@@ -131,6 +131,74 @@ def may_approve_workflow(conn: psycopg.Connection, repo: str, who: str) -> bool:
         return who.strip().lower() in muxxy_devs.sysadmins(conn)
 
 
+def keep_push(task_id: str, repo: str, head: str, before: str | None) -> None:
+    """Keeps a push Muxxy made to a task's branch on its own repo. before: the commit it built on, None when that
+    could not be told, which keeps nothing: the change then reads as someone else's too."""
+    if before is None or not task_id or not on_muxxy(repo):
+        return
+    with db.session(READS, autocommit=True) as conn:
+        pushes.keep(conn, task_id, head, before)
+
+
+async def keep_base(task_id: str, repo: str, head: str) -> None:
+    """Keeps the merge of the base Muxxy made into a task's branch on its own repo. What it built on is read from the
+    commit itself: a push that landed just before it is then under it, and is nobody's Muxxy knows."""
+    if task_id and await asyncio.to_thread(on_muxxy, repo):
+        await asyncio.to_thread(keep_push, task_id, repo, head, await code_hosts.of().parent_of(repo, head))
+
+
+async def own_pushes(task_id: str, change: Change, since: str = pushes.NEW_BRANCH) -> bool:
+    """Whether every push to the pull request since this commit was Muxxy's own: since the branch's start by default.
+    A commit with exactly the change of the last one Muxxy pushed, or of `since`, adds nothing of anyone else's, as
+    when the base came in through GitHub's own button, or Muxxy's push was made and never kept."""
+
+    def read() -> dict[str, str]:
+        with db.session(READS, autocommit=True) as conn:
+            return pushes.of(conn, task_id)
+
+    kept = await asyncio.to_thread(read)
+    if pushes.leads(kept, since, change.head):
+        return True
+    known = next((head for head in kept if pushes.leads(kept, since, head)), since)
+    if not known or await change_facts.moved(change, known, change.head) != []:
+        return False
+    await asyncio.to_thread(keep_push, task_id, change.repo, change.head, known)
+    return True
+
+
+async def need_of(task_id: str, standing: Standing, change: Change) -> Need:
+    """Who must approve the change as it is now. A Muxxy dev's change that holds a push from outside Muxxy is also
+    whoever pushed's, whom Muxxy cannot name, so a sysadmin reads it."""
+    need = standing.need(bool(change.shown.protected))
+    if not standing.authors or need.who == change_authors.SYSADMIN or await own_pushes(task_id, change):
+        return need
+    return Need(change_authors.SYSADMIN, trust.OUTSIDE_PUSH)
+
+
+async def yolo_covers(task_id: str) -> bool:
+    """Whether a sysadmin's YOLO leaves the task's next steps to Muxxy's review: its fixes, the push of a workflow
+    change and the merge. It covers the issue as the sysadmin read it, so new words in the issue end it here, before
+    a run that read them gets a review in the sysadmin's place."""
+
+    def read() -> dict[str, Any] | None:
+        if not task_id or not muxxy_devs.holds_changes():
+            return None
+        with db.session(READS, autocommit=True) as conn:
+            return approvals.get(conn, task_id)
+
+    def end() -> None:
+        with db.session(READS, autocommit=True) as conn:
+            approvals.end(conn, task_id, approvals.REWORDED)
+
+    row = await asyncio.to_thread(read)
+    if row is None or not approvals.is_yolo(row):
+        return False
+    if (await standing_of(task_id)).words == row["approved_words"]:
+        return True
+    await asyncio.to_thread(end)
+    return False
+
+
 async def a_devs(task_id: str) -> bool:
     """Whether the task's change is one to Muxxy's own repo with a Muxxy dev among its authors, or someone Muxxy
     cannot name. Reads the planner only for a task on that repo."""
@@ -170,7 +238,7 @@ async def decide(task_id: str, pr_url: str) -> Decision | None:
     if not standing.on_muxxy or standing.task_id != task_id:
         raise Unmatched("the planner does not know it as a change to Muxxy's own repo")
     change = await change_facts.read(pr_url)
-    need = standing.need(bool(change.shown.protected))
+    need = await need_of(task_id, standing, change)
 
     def may_still() -> bool:
         if row is None or not row["approved_at"]:
@@ -184,6 +252,7 @@ async def decide(task_id: str, pr_url: str) -> Decision | None:
         change.shown,
         standing.words,
         await asyncio.to_thread(may_still),
+        lambda since: own_pushes(task_id, change, since),
         lambda before, after: change_facts.moved(change, before, after),
         change_facts.protected,
     )

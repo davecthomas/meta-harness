@@ -154,6 +154,9 @@ class Published:
     created: bool
     # The files the run created that carry a provenance header (run_service/provenance_headers.py).
     stamped: list[str] = field(default_factory=list)
+    # The commit this push built on: "" for a branch that starts from the base, and None when it holds someone
+    # else's commits or that could not be told.
+    before: str | None = None
 
 
 @dataclass

@@ -76,6 +76,7 @@ BY_TASK = (
     "scheduler.task_hold",
     "supervisor.standing",
     "tasks.approval",
+    "tasks.pushed",
     "tasks.security_review",
     "tasks.task_message",
     "tasks.workflow_change",

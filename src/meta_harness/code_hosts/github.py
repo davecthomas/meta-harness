@@ -385,6 +385,8 @@ def workflow_files(paths: Iterable[str]) -> list[str]:
 # Written into a clone's git directory once the clone, its checkout and its merge are done. The sandbox mounts
 # that directory read-only, so only the host writes it.
 CLONE_DONE = "mh-clone-done"
+# Written there before a push: the commit it built on (_built_on), which the push itself then hides.
+BUILT_ON = "mh-built-on"
 
 
 def is_local(repo: str) -> bool:
@@ -411,6 +413,31 @@ def reader(workspace: Path, git_dir: Path) -> Callable[..., Awaitable[str]]:
 async def branch_at(workspace: Path, git_dir: Path) -> str:
     """The branch a run's workspace is on."""
     return await run_git(git_dir, workspace, "rev-parse", "--abbrev-ref", "HEAD")
+
+
+async def _built_on(git_dir: Path, workspace: Path, branch: str, base: str) -> str | None:
+    """The commit of the branch this clone's commits were made on: "" when they start from the base, and None when
+    the branch about to be pushed holds commits this clone neither made nor found on that branch. A retry after the
+    push reads what the first attempt found."""
+    kept = git_dir / BUILT_ON
+    if kept.is_file():
+        found = kept.read_text(encoding="utf-8")
+        return None if found == "unknown" else found
+
+    async def count(*without: str) -> str:
+        return await run_git(git_dir, workspace, "rev-list", "--count", "HEAD", "--not", *without)
+
+    made_here = await count("--remotes=origin")
+    before: str | None = None
+    if made_here == await count(f"refs/remotes/origin/{base}"):
+        before = ""
+    else:
+        ref = f"refs/remotes/origin/{branch}"
+        there = await run_git(git_dir, workspace, "for-each-ref", "--format=%(objectname)", ref)
+        if there and made_here == await count(f"refs/remotes/origin/{base}", ref):
+            before = there
+    kept.write_text("unknown" if before is None else before, encoding="utf-8")
+    return before
 
 
 async def created_files(git_dir: Path, workspace: Path) -> list[str]:
@@ -1388,6 +1415,7 @@ class GitHub:
         if not files:
             return None
         commit = await run_git(git_dir, workspace, "rev-parse", "HEAD")
+        before = await _built_on(git_dir, workspace, branch, base)
         refuse_unlisted_local(repo)
         permissions = WRITE_CODE
         change = None if is_local(repo) else await workflow_change(git_dir, workspace, f"origin/{base}", commit)
@@ -1445,7 +1473,7 @@ class GitHub:
                 # sections earlier runs added; only the head it names moves to the new commit.
                 record = _HEAD_LINE.sub(lambda _: f"head: {branch} at {commit}", existing_record, count=1)
             pr_record.write_text(record, encoding="utf-8")
-            return Published(branch, base, commit, files, f"file://{pr_record}", created, stamped=stamped)
+            return Published(branch, base, commit, files, f"file://{pr_record}", created, stamped, before)
         owner = repo.split("/", 1)[0]
         existing = await self._github(
             repo,
@@ -1455,7 +1483,7 @@ class GitHub:
             params={"head": f"{owner}:{branch}", "state": "open"},
         )
         if existing:
-            return Published(branch, base, commit, files, existing[0]["html_url"], False, stamped=stamped)
+            return Published(branch, base, commit, files, existing[0]["html_url"], False, stamped, before)
         if not isinstance(body, str):
             body = await body(files)
         outbound.require(title, "a pull request's title", outbound.GITHUB, title=True)
@@ -1475,7 +1503,7 @@ class GitHub:
             f"/repos/{repo}/issues/{pull['number']}/labels",
             json={"labels": [PR_LABEL]},
         )
-        return Published(branch, base, commit, files, pull["html_url"], True, stamped=stamped)
+        return Published(branch, base, commit, files, pull["html_url"], True, stamped, before)
 
     async def pending_suites(self, repo: str, sha: str) -> int:
         """How many GitHub Actions check suites on a commit have not completed. A workflow that is queued or

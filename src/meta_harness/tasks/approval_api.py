@@ -168,7 +168,8 @@ class Approvals:
             # A sysadmin's or Muxxy's own work waits for nobody's reading: only who asked for the merge is kept.
             repo, number = code_hosts.pr_number(task["pr_url"])
             change = Change(repo, number, "", "open", approvals.Shown(task["pr_url"], task["head_sha"] or ""))
-        need = standing.need(bool(change.shown.protected))
+        with inbound.reading("the pull request from GitHub", "Try again in a minute"):
+            need = await change_gate.need_of(task_id, standing, change)
         approver = approver_of(who, standing)
         # A change that waits is approved where the person was shown it. A button that asks for many things at once,
         # which a service passes on, approves none.
@@ -370,8 +371,10 @@ class Approvals:
         if row is not None and row["pr_url"] == task["pr_url"]:
             shown = approvals.Shown(row["pr_url"], row["head_sha"], row["files"], row["protected_files"])
         checks, read_now = None, False
+        need = standing.need(bool(shown.protected))
         try:
             change = await _read(task_id, task["pr_url"])
+            need = await change_gate.need_of(task_id, standing, change)
             shown, read_now = change.shown, True
             found = await code_hosts.of().head_checks(change.repo, change.head, change.base)
             checks = {"state": found.state, "failed": found.failed, "missing": found.missing}
@@ -379,7 +382,8 @@ class Approvals:
             # The page says what it shows is not from now; the press reads it again and says why it cannot.
             pass
         waiting = row is not None and row["state"] == approvals.WAITING
-        need = standing.need(bool(shown.protected)) if not waiting or row is None else Need(row["needs"], row["why"])
+        if waiting and row is not None:
+            need = Need(row["needs"], row["why"])
         authors = sorted(set(standing.authors) | set(row["authors"] if row is not None and waiting else ()))
         with inbound.reading("the task's reviews", "Reload to try again"):
             recorded = await asyncio.to_thread(

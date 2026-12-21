@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS planner.trust_record (
     -- The task and the pull request the entry is about; NULL for a record started over.
     task_id text,
     change text,
-    -- Why the change waited: new_dev, not_trusted, spot_check, protected_file, sysadmin_goal or unknown_author; NULL
+    -- Why the change waited: new_dev, not_trusted, spot_check, protected_file, sysadmin_goal, unknown_author or outside_push; NULL
     -- when none.
     why text,
     -- What happened, as a sentence for the sysadmin.

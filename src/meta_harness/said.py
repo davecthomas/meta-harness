@@ -1343,6 +1343,7 @@ WAITS_WHY = {
     "protected_file": "It changes files that run with Muxxy's own access once merged.",
     "sysadmin_goal": "A Muxxy dev wrote part of its issue, and the work is a sysadmin's.",
     "unknown_author": "Part of its issue is from someone who is not a Muxxy dev.",
+    "outside_push": "Someone pushed to its branch on GitHub, outside Muxxy.",
 }
 YOLO_ENDED = "YOLO ended: Muxxy's review could not get it ready to merge."
 

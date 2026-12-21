@@ -86,7 +86,7 @@ from meta_harness.run_service.prompt_activities import loop_template
 from meta_harness.planner.tracker import task_text
 from meta_harness.tasks import kinds as task_kinds
 from meta_harness.tasks.client import TaskApiError
-from meta_harness.tasks import approvals, workflow_changes
+from meta_harness.tasks import workflow_changes
 from meta_harness import errors, prompts
 from meta_harness import passes
 from meta_harness import remote
@@ -732,6 +732,7 @@ async def publish(request: PublishRequest) -> PublishResult:
     if published is None:
         print(f"[{request.run_id} publish] pi changed nothing in {workspace}, so there is no pull request", flush=True)
         return PublishResult(branch="", base="", commit="", files=[], pr_url="", created=False)
+    await asyncio.to_thread(change_gate.keep_push, request.task_id, request.repo, published.commit, published.before)
     if published.created and opened:
         _record_summary(request, published.pr_url, opened[-1])
     elif not published.created and not request.fix_round:
@@ -3376,7 +3377,7 @@ async def leaves_it_to_review(goal_id: str, task_id: str = "") -> bool:
     YOLO alone, whatever its goal's level."""
     from meta_harness.planner.store import MERGES_ITSELF
 
-    if task_id and await asyncio.to_thread(approvals.yolo_stands, task_id):
+    if await change_gate.yolo_covers(task_id):
         return True
     if not goal_id:
         return False
@@ -3396,7 +3397,7 @@ async def leaves_it_to_review(goal_id: str, task_id: str = "") -> bool:
 async def asks_nobody(goal_id: str, task_id: str = "") -> bool:
     """Whether a review's findings go to their fix run with no person asked: by the goal's level, read when it is
     needed (leaves_it_to_review), or by the sysadmin's YOLO on this task's change to Muxxy's own repo."""
-    if task_id and await asyncio.to_thread(approvals.yolo_stands, task_id):
+    if await change_gate.yolo_covers(task_id):
         return True
     return await leaves_it_to_review(goal_id)
 
@@ -3547,6 +3548,7 @@ HELD_PATHS: dict[str, str] = {
     "src/meta_harness/tasks/workflow_changes.py": "a person's approval of a workflow change",
     "src/meta_harness/tasks/approvals.py": "a person's approval of a Muxxy dev's change to Muxxy's own repo",
     "src/meta_harness/tasks/approval_api.py": "who may approve such a change, and what they are shown",
+    "src/meta_harness/tasks/pushes.py": "which commits on such a change are Muxxy's own",
     "src/meta_harness/run_service/change_gate.py": "the gate that holds such a change until a person approves it",
     "src/meta_harness/run_service/change_facts.py": "what the gate reads of a pull request",
     "src/meta_harness/run_service/sandbox.py": "the sandbox a run is kept in",
@@ -3740,6 +3742,7 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
                     found = await code_hosts.of().moved_files(repo, request.base, request.head_sha, head)
                     same = found == []
                     if detail.startswith(code_hosts.BROUGHT):
+                        await change_gate.keep_base(request.task_id, repo, head)
                         moved = found if found is not None else []
                         if request.task_id:
                             _base_brought_in(request, head, same, moved)

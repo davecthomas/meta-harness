@@ -57,7 +57,7 @@ COUNTED = (*DECISIONS, REVERTED)
 
 # Why a change waited for someone who is not its author, as an entry and the task's page name it.
 NEW_DEV, NOT_TRUSTED, SPOT_CHECK, PROTECTED_FILE = "new_dev", "not_trusted", "spot_check", "protected_file"
-SYSADMIN_GOAL, UNKNOWN_AUTHOR = "sysadmin_goal", "unknown_author"
+SYSADMIN_GOAL, UNKNOWN_AUTHOR, OUTSIDE_PUSH = "sysadmin_goal", "unknown_author", "outside_push"
 
 # Who an entry Muxxy adds by itself names: a merge it found undid another.
 MUXXY = "Muxxy"

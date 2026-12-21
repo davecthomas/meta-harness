@@ -463,6 +463,7 @@ def test_the_files_that_define_the_controls_are_held_with_the_controls():
         "src/meta_harness/tasks/workflow_changes.py",
         "src/meta_harness/tasks/approvals.py",
         "src/meta_harness/tasks/approval_api.py",
+        "src/meta_harness/tasks/pushes.py",
         "src/meta_harness/run_service/change_gate.py",
         "src/meta_harness/run_service/change_facts.py",
         "src/meta_harness/run_service/sandbox.py",

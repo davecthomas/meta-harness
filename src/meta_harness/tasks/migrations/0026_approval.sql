@@ -44,3 +44,13 @@ CREATE TABLE IF NOT EXISTS tasks.approval (
     steered_by text[] NOT NULL DEFAULT '{}',
     updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Each commit Muxxy itself pushed to a task's branch on its own repo, with the commit it built on: '' for a new
+-- branch (tasks/pushes.py). A commit on the pull request that these do not lead to is someone else's push.
+CREATE TABLE IF NOT EXISTS tasks.pushed (
+    task_id text NOT NULL REFERENCES tasks.task (id) ON DELETE CASCADE,
+    head_sha text NOT NULL,
+    before_sha text NOT NULL DEFAULT '',
+    pushed_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (task_id, head_sha)
+);
