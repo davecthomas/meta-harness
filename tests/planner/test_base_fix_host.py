@@ -11,7 +11,7 @@ from meta_harness import db
 from meta_harness.planner import base_fix, needs
 from meta_harness.planner.store import AUTONOMY
 from meta_harness.planner import store as goal_store
-from meta_harness.run_service import base_repair
+from meta_harness.run_service import base_repair, provenance
 from meta_harness import code_hosts
 from meta_harness.trackers.base import TrackerError
 
@@ -353,8 +353,13 @@ def test_a_stop_that_is_not_the_codes_starts_no_fix_task_and_asks_its_operator_a
     assert "start a task" not in need["what"] and need["what"].endswith("Run it again.")
 
 
-def test_beside_a_failure_of_the_code_a_stop_is_said_and_the_fix_task_fixes_only_the_failure(world):  # noqa: F811
+def test_beside_a_failure_of_the_code_a_stop_is_said_and_the_fix_task_fixes_only_the_failure(
+    world,  # noqa: F811
+    monkeypatch,
+):
     client, events, tracker, tasks = world
+    # Keep "e2e" in the goal id so the provenance trailer always carries it and must be split off below.
+    monkeypatch.setattr(goal_store, "new_goal_id", lambda: f"g-{uuid.uuid4().hex[:9]}e2e")
     goal = _goal(client, "ask")
     _base("c1", goal_id=goal["id"], checks=("e2e",), said=LOST)
     with db.connect(autocommit=True) as conn:
@@ -371,7 +376,9 @@ def test_beside_a_failure_of_the_code_a_stop_is_said_and_the_fix_task_fixes_only
     assert client.post(f"/v1/goals/{goal['id']}/base-fix", headers=OPERATOR).status_code == 200
     [issue] = tracker.created
     assert issue.title == "Fix the checks that fail on the default branch: tests", "the stop is no task's"
-    assert "e2e" not in issue.body and "stopped" not in issue.body
+    body, sep, trailer = issue.body.rstrip().rpartition("\n\n")
+    assert sep and provenance.LINE.fullmatch(trailer) and "e2e" in trailer
+    assert "tests failed" in body and "e2e" not in body.lower() and "stopped" not in body.lower()
 
 
 def test_a_person_cannot_start_a_fix_task_for_a_base_where_nothing_is_the_codes_to_fix(world):  # noqa: F811
