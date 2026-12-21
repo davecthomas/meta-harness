@@ -309,6 +309,8 @@ jobs:
         id: before
         timeout-minutes: 5
         run: |
+          # The answer is read from the file: a deploy goes on with no commit to go back to, as the next step says.
+          set -o pipefail
           source deploy/vm_ssh.sh
           boot=$(vm_read)
           image=
@@ -318,7 +320,7 @@ jobs:
             [ -n "$image" ] && break
             [ "$try" = 3 ] || sleep 10
           done
-          BOOT="$boot" IMAGE="$image" python3 deploy/production_needs.py back | tee back.txt
+          BOOT="$boot" IMAGE="$image" python3 deploy/production_needs.py back | tee back.txt || true
           grep '^commit=' back.txt >>"$GITHUB_OUTPUT" || echo "commit=" >>"$GITHUB_OUTPUT"
       - name: plan the VM's move to the commit
         id: release_plan
@@ -440,6 +442,8 @@ jobs:
         env:
           BOOTED: ${{ steps.release_plan.outputs.boots }}
         run: |
+          # The result comes from the smoke script's own last line, not from the pipe.
+          set -o pipefail
           source deploy/vm_ssh.sh
           # say LEVEL MESSAGE: an annotation in the log, and the message in smoke.txt, which the issue quotes.
           say() {
