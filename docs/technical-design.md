@@ -5721,6 +5721,9 @@ gets only what its run needs. Local development doesn't have the VM's separate L
   stays. Their trust record starts over in the same write as the role, once, and what Muxxy then closes adds nothing
   to it. Making a Muxxy dev a sysadmin ends nothing, and their record stays. A former dev's goal there starts again
   only once they are a Muxxy dev again (`store.update`), and until then Muxxy pushes and merges nothing of it.
+  The moves a goal's row serves leave out each one that puts it back to work (Start, Resume, Reopen, Raise budget,
+  Build, Improve, Plan, Plan and build) while `muxxy_devs.may_work` says no. Cancel, Delete and the rest stay. A list
+  of goals reads the answer once for all of them (`muxxy_devs.may_work_each`, `goal_moves.give`).
 - **Sessions:** cookies are `HttpOnly`, `Secure` and `SameSite=Strict`. Changes must come from `MH_CONSOLE_ORIGIN`.
 - **Paths:** the edge refuses paths that could get past role checks, event writes and service-only task calls
   (`edge/app.py`). Only the edge stops users from submitting tasks. Keep its page policy, which blocks inline scripts

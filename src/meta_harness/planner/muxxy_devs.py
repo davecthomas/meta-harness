@@ -484,6 +484,18 @@ def may_work(goal: dict[str, Any]) -> bool:
         return may_hold(conn, owners.owner_of(goal), goal["repos"])
 
 
+def may_work_each(goals: list[dict[str, Any]]) -> dict[int, bool]:
+    """`may_work` for each goal of a list, by `id(goal)`, read in one session for the whole list. Goals that do not
+    work on Muxxy's own repo are left out (they may work), and no session opens when there are none."""
+    from meta_harness import owners
+
+    ours = [goal for goal in goals if works_on_muxxy(goal)]
+    if not ours:
+        return {}
+    with db.session(autocommit=True) as conn:
+        return {id(goal): may_hold(conn, owners.owner_of(goal), goal["repos"]) for goal in ours}
+
+
 def bound(owner: str, conn: Any = None) -> bool:
     """Whether a goal with this owner works on Muxxy's own repo alone, or on none but others: its owner is a Muxxy dev,
     whose goal has the App's access there and theirs elsewhere (acting.of). A sysadmin's has theirs on every repo, and
