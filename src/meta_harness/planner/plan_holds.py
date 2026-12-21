@@ -12,7 +12,7 @@ When no part of the plan is sound, every issue in it is held the same way and th
 sweep starts an intake for the issues that joined since.
 
 A held issue is planned again only when its text changes (`still_held`, which the sweep asks) or its owner
-presses Plan again (`lift`). One exception: a hold for a wait on a name no plan has (`UNKNOWN_WAITS`) lifts once
+presses Plan again (`lift`). One exception: a hold for a wait on a name no plan has (`plans.UNKNOWN_WAIT`) lifts once
 by itself, since an earlier plan's task may have become an issue since (planning.named_before). If the next plan
 holds it for the same problem, it stays held. No sweep plans it otherwise, so a problem the planner cannot fix spends no more
 planning runs. When Plan again starts no planning run that plans the issue (`in_run`), the hold goes back on
@@ -36,9 +36,6 @@ OPENING = "Muxxy could not plan it: "
 # The hold the sweep gives an issue no plan has decided on yet (sweep.py). An issue whose hold Plan again lifted
 # may get it before `restore` puts the hold back.
 UNPLANNED = "after_plan"
-# How the planner words a wait on a name no plan has (plans.problems), now and before.
-# Matched in SQL, since a hold records no cause apart from its reason.
-UNKNOWN_WAITS = ("%isn't in the plan%", "%is not in the plan%")
 
 
 def problems_of(goal: dict[str, Any], plan: dict[str, Any]) -> list[plans.Problem]:
@@ -81,8 +78,9 @@ def go_on(goal: dict[str, Any], plan: dict[str, Any], who: str, events: Any) -> 
     kept = {i["ref"] for i in part.issues} if part else set()
     why = {each["name"]: each["why"] for each in part.left_out} if part else {}
     reasons = _reasons(plan, found, why)
+    causes = _causes(plan, found, why)
     with db.session(autocommit=True) as conn:
-        held = hold(conn, goal["id"], {ref: reasons[ref] for ref in refs if ref not in kept})
+        held = hold(conn, goal["id"], {ref: reasons[ref] for ref in refs if ref not in kept}, causes)
         if part is not None:
             # The new tasks left out with them, for the goal's report (sound.keep). A held issue shows on its card.
             sound.keep(conn, goal["id"], [each for each in part.left_out if each["name"] not in refs])
@@ -109,20 +107,40 @@ def collected(goal_id: str, plan: dict[str, Any], events: Any) -> dict | None:
     return go_on(goal, latest, "planner", events)
 
 
+def _direct(plan: dict[str, Any], found: list[plans.Problem]) -> dict[str, plans.Problem]:
+    """The problem about each issue of the plan, or about a task of its split."""
+    direct: dict[str, plans.Problem] = {}
+    for problem in found:
+        for name in problem.names:
+            direct.setdefault(name, problem)
+    for item in plan.get("items") or []:
+        if item["decision"] == plans.SPLIT:
+            named = next((direct[d] for d in item["replaced_by"] if d in direct), None)
+            if named:
+                direct.setdefault(item["ref"], named)
+    return direct
+
+
 def _reasons(plan: dict[str, Any], found: list[plans.Problem], why: dict[str, str]) -> dict[str, str]:
     """Why each issue of the plan is held: the problem about it, or about a task of its split; else why the
     sound part went on without it; else the plan's first problem."""
-    direct: dict[str, str] = {}
-    for problem in found:
-        for name in problem.names:
-            direct.setdefault(name, problem.plain)
-    for item in plan.get("items") or []:
-        if item["decision"] == plans.SPLIT:
-            named = next((direct[d] for d in item["replaced_by"] if d in direct), "")
-            if named:
-                direct.setdefault(item["ref"], named)
+    direct = _direct(plan, found)
     first = found[0].plain if found else ""
-    return {str(i["ref"]): reason(direct.get(i["ref"]) or why.get(i["ref"]) or first) for i in plan.get("issues") or []}
+    return {
+        str(i["ref"]): reason((direct[i["ref"]].plain if i["ref"] in direct else "") or why.get(i["ref"]) or first)
+        for i in plan.get("issues") or []
+    }
+
+
+def _causes(plan: dict[str, Any], found: list[plans.Problem], why: dict[str, str]) -> dict[str, str]:
+    """The cause each held issue's problem has (`plans.cause_of`), chosen as `_reasons` chooses its words. An
+    issue held only for why the sound part went on without it has none."""
+    direct = _direct(plan, found)
+    first = plans.cause_of(found[0]) if found else ""
+    return {
+        str(i["ref"]): plans.cause_of(direct[i["ref"]]) if i["ref"] in direct else ("" if why.get(i["ref"]) else first)
+        for i in plan.get("issues") or []
+    }
 
 
 def reason(problem: str) -> str:
@@ -139,17 +157,19 @@ def problem(held_reason: str | None) -> str:
     return words[0].lower() + words[1:] if words[1:2].islower() else words
 
 
-def hold(conn: psycopg.Connection, goal_id: str, reasons: dict[str, str]) -> list[str]:
-    """Holds each issue for its reason. Leaves an issue with a task, one removed from the goal and one split.
+def hold(
+    conn: psycopg.Connection, goal_id: str, reasons: dict[str, str], causes: dict[str, str] | None = None
+) -> list[str]:
+    """Holds each issue for its reason, and records its cause when it has one. Leaves an issue with a task, one removed from the goal and one split.
     Returns the refs held."""
     done = []
     with conn.transaction():
         for ref, why in reasons.items():
             made = conn.execute(
                 "UPDATE planner.issue_link SET held_kind = %s, held_reason = %s, held_system = NULL, "
-                "held_fix_at = NULL, held_text_hash = NULL WHERE ref = %s AND goal_id = %s AND task_id IS NULL "
-                "AND NOT dropped AND split_into IS NULL",
-                (HOLD, why, ref, goal_id),
+                "held_fix_at = NULL, held_text_hash = NULL, held_cause = %s WHERE ref = %s AND goal_id = %s "
+                "AND task_id IS NULL AND NOT dropped AND split_into IS NULL",
+                (HOLD, why, (causes or {}).get(ref) or None, ref, goal_id),
             )
             if made.rowcount:
                 done.append(ref)
@@ -161,7 +181,7 @@ def lift(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
     holds the issue open, with no task, for its plan's problem."""
     done = conn.execute(
         "UPDATE planner.issue_link SET held_kind = NULL, held_reason = NULL, held_text_hash = NULL, "
-        "hold_auto_lifted = false WHERE ref = %s AND goal_id = %s AND held_kind = %s AND state = 'open' AND task_id IS NULL AND NOT dropped",
+        "held_cause = NULL, hold_auto_lifted = false WHERE ref = %s AND goal_id = %s AND held_kind = %s AND state = 'open' AND task_id IS NULL AND NOT dropped",
         (ref, goal_id, HOLD),
     )
     return done.rowcount > 0
@@ -202,16 +222,16 @@ def still_held(goal_id: str, issue: Issue) -> bool:
     now = copies.text_hash(issue.title, issue.body)
     with db.session(autocommit=True) as conn, conn.transaction():
         row = conn.execute(
-            "SELECT held_text_hash, held_reason LIKE ANY(%s), hold_auto_lifted FROM planner.issue_link "
+            "SELECT held_text_hash, held_cause, hold_auto_lifted FROM planner.issue_link "
             "WHERE ref = %s AND goal_id = %s AND held_kind = %s FOR UPDATE",
-            (list(UNKNOWN_WAITS), issue.ref, goal_id, HOLD),
+            (issue.ref, goal_id, HOLD),
         ).fetchone()
         if row is None:
             return False
-        if row[1] and not row[2]:
+        if row[1] == plans.UNKNOWN_WAIT and not row[2]:
             conn.execute(
                 "UPDATE planner.issue_link SET held_kind = NULL, held_reason = NULL, held_text_hash = NULL, "
-                "hold_auto_lifted = true WHERE ref = %s AND goal_id = %s AND state = 'open' AND task_id IS NULL "
+                "held_cause = NULL, hold_auto_lifted = true WHERE ref = %s AND goal_id = %s AND state = 'open' AND task_id IS NULL "
                 "AND NOT dropped",
                 (issue.ref, goal_id),
             )
