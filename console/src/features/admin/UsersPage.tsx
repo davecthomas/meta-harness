@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
+import { useAccess } from "../../access";
 import { InviteDialog } from "./InviteEmail";
 import { UserActivity } from "./UserActivity";
+import { InvitesTab } from "./InvitesTab";
 import { Badge, Button, Group, Modal, NativeSelect, Paper, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
 import { useSearchParams } from "react-router-dom";
 import { IconUserPlus } from "@tabler/icons-react";
@@ -18,7 +20,7 @@ import { TrustButton, TrustRecord } from "./TrustRecord";
 
 // The console's users, for an admin: invite one, set each one's role, and end one's access. There is always an
 // admin: the last one's row says why it cannot be changed, and the server refuses it too. Who may be invited, and the
-// email an invite sends, are on the Invites page (InvitesPage.tsx).
+// email an invite sends, are on the Invites tab (InvitesTab.tsx). Each tab shows to someone who reads its area.
 
 // A Muxxy dev is a regular user who may also start goals on Muxxy's own repo, whose issues there need no one to read
 // them first (planner/muxxy_devs.py).
@@ -33,9 +35,11 @@ const STATUS_NAME: Record<string, string> = { active: "Active", invited: "Invite
 
 export function UsersPage() {
   usePageTitle("Users");
-  const { data: users, error: usersError, refreshing } = useData(api.users());
+  const access = useAccess();
+  // Someone who reads only invites never asks for the users.
+  const { data: users, error: usersError, refreshing } = useData(access.reads("users") ? api.users() : null);
   // The domains an invite may go to, for the address the invite field suggests.
-  const savedDomains = useData(api.inviteDomains()).data;
+  const savedDomains = useData(access.reads("users") ? api.inviteDomains() : null).data;
   const me = useData(api.me()).data?.identity ?? "";
   const error = usersError;
   const [email, setEmail] = useState("");
@@ -47,7 +51,12 @@ export function UsersPage() {
   const asking = changing && roleChange(changing.email, changing.was, changing.role, me);
   const [params, setParams] = useSearchParams();
   const asked = params.get("tab");
-  const tab = asked === "activity" ? asked : "users";
+  const tabs = [
+    { value: "users", label: "Users", area: "users" },
+    { value: "invites", label: "Invites", area: "invites" },
+    { value: "activity", label: "User activity", area: "user_activity" },
+  ].filter((t) => access.reads(t.area));
+  const tab = tabs.find((t) => t.value === asked)?.value ?? tabs[0]?.value;
   const saved = savedDomains ?? [];
   // The form submits by its button or by Enter, and a change of role waits on the dialog's button.
   const invite = useAction();
@@ -120,10 +129,10 @@ export function UsersPage() {
       {/* The people, and how each one uses Muxxy over time. */}
       <Tabs value={tab} onChange={(value) => setParams(value && value !== "users" ? { tab: value } : {})} keepMounted={false} mb="md">
         <Tabs.List>
-          <Tabs.Tab value="users">Users</Tabs.Tab>
-          <Tabs.Tab value="activity">User activity</Tabs.Tab>
+          {tabs.map((t) => <Tabs.Tab key={t.value} value={t.value}>{t.label}</Tabs.Tab>)}
         </Tabs.List>
       </Tabs>
+      {tab === "invites" && <InvitesTab />}
       {tab === "activity" && <UserActivity devs={users?.filter((u) => u.role === "muxxy_dev" && u.status !== "deprovisioned").length} />}
       {tab === "users" && <ErrorAlert error={error} />}
       <TrustRecord email={trusting} onClose={() => setTrusting(null)} />

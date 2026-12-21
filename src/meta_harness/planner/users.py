@@ -165,7 +165,7 @@ def invite(conn: psycopg.Connection, email: str, role: str, by: str) -> dict:
     if email.rpartition("@")[2] not in allowed:
         raise UserError(
             f"{email} is not at a domain invites are allowed from ({', '.join(allowed) or 'none'}). "
-            "Change the allowed domains on the Users page, then invite again"
+            "Change the allowed domains on the Invites tab of the Users page, then invite again"
         )
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT status FROM planner.console_user WHERE email = %s FOR UPDATE", (email,))

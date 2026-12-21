@@ -144,8 +144,8 @@ const USER_AREAS = { own_goal: "change", ...READS };
 const DEV_AREAS = { ...USER_AREAS, system_goal: "read", team_goal: "read", system_health: "read", health: "read" };
 
 test.each([
-  ["user", USER_AREAS, ["Configuration", "Invites", "Privacy and terms", "Audit", "Reviewer findings"]],
-  ["muxxy_dev", DEV_AREAS, ["Configuration", "Invites", "Privacy and terms", "Muxxy Health", "Audit", "Reviewer findings"]],
+  ["user", USER_AREAS, ["Configuration", "Users", "Privacy and terms", "Audit", "Reviewer findings"]],
+  ["muxxy_dev", DEV_AREAS, ["Configuration", "Users", "Privacy and terms", "Muxxy Health", "Audit", "Reviewer findings"]],
 ])("a %s's System settings menu lists the areas they read, and no other", async (role, areas, listed) => {
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/me") return respond({ identity: "operator@example.com", roles: ["operator"], role, areas });
@@ -626,4 +626,21 @@ test("a theme press whose settings cannot be read says beside it that the theme 
   expect(screen.getByRole("button", { name: "Toggle theme" }).getAttribute("aria-busy")).toBe("true");
   expect((await screen.findByTestId("action-failed")).textContent).toContain("Muxxy could not read your settings, so it did not save the theme.");
   expect(saved).toEqual([]);
+});
+
+test("/sysadmin/invites opens the Users page with the Invites tab selected", async () => {
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/me") return respond({ identity: "dave@example.com", roles: ["operator", "admin"] });
+    if (url === "/v1/admin/invite-domains") return respond({ domains: ["example.com"] });
+    if (url === "/v1/admin/invite-email") return respond({ subject: "s", body: "b", shipped: true, saved_by: null, saved_at: null });
+    if (url.startsWith("/v1/admin/users")) return respond({ users: [] });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    return respond({ detail: "not stubbed" }, 404);
+  });
+
+  renderAt("/sysadmin/invites");
+
+  expect(await screen.findByRole("heading", { name: "Users" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Invites" }).getAttribute("aria-selected")).toBe("true");
+  expect(await screen.findByLabelText("Only allow invites to these email domains")).toBeTruthy();
 });

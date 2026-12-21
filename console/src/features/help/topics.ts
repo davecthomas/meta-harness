@@ -751,14 +751,14 @@ export const TOPICS: Topic[] = [
       {
         kind: "steps",
         items: [
-          "Open [Invites](/sysadmin/invites) from the Sysadmin menu.",
-          "Check that the person's email domain is under Only allow invites to these email domains. If it isn't, add it and press Save.",
-          "Open [Users](/sysadmin/users). Enter their email address under Invite a user, choose a role and press Invite.",
+          "Open [Users](/sysadmin/users) from the Sysadmin menu.",
+          "On the [Invites](/sysadmin/users?tab=invites) tab, check that the person's email domain is under Only allow invites to these email domains. If it isn't, add it and press Save.",
+          "On the Users tab, enter their email address under Invite a user, choose a role and press Invite.",
           "Press Email invite on their row.",
           "Press Copy and open Gmail, or Copy and open my mail app. Paste the email into the draft and send it.",
         ],
       },
-      { kind: "text", text: "To change the invitation, edit it on the [Invites](/sysadmin/invites) page. Press Save to use your text for the next invite." },
+      { kind: "text", text: "To change the invitation, edit it on the [Invites](/sysadmin/users?tab=invites) tab of Users. Press Save to use your text for the next invite." },
       {
         kind: "terms",
         items: [
