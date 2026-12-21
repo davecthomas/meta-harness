@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
+import { TicketText } from "../../components/TicketText";
 import { Alert, Anchor, Badge, Collapse, Group, List, Loader, Paper, Stack, Switch, Text, Timeline, UnstyledButton } from "@mantine/core";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { type Goal, type GoalPlan as Plan, type PlanAsk, type PlanGlance, type PlanQuestion, type PlanVersion } from "../../api";
@@ -113,7 +114,7 @@ export function DecisionBar({ decision, onAct, action, questions = [], settleAll
     <Group gap="sm" wrap="nowrap" style={weighFirst ? undefined : { flex: "1 1 320px" }}>
       {working && <Loader size="sm" />}
       <Stack gap={2}>
-        <Text size="lg" fw={600} lh={1.35} data-testid="plan-decision-says">{decision.says}</Text>
+        <Text size="lg" fw={600} lh={1.35} data-testid="plan-decision-says"><TicketText>{decision.says}</TicketText></Text>
         {/* While the planner or its reviewer works, nothing is asked: the page follows it as it goes. */}
         {working && (waits || decision.link) && (
           <Text size="sm" c="dimmed" data-testid="plan-decision-waits">
@@ -331,7 +332,7 @@ export function ReviewPart({ plan, goal, onChanged, openInDecision = false }: { 
         // decision's box when the decision is about them: not said twice.
         <ReviewFindings
           review={review}
-          says={`${review.says ?? ""}${review.state === "done" || review.state === "partial" ? changedByReview(plan) : ""}`}
+          says={[review.says ?? "", review.state === "done" || review.state === "partial" ? changedByReview(plan) : ""].join("")}
           hideOpen={openInDecision}
           action={action}
           onDismiss={changes ? (id) => (run) => change(run, planApi.dismissPlanFinding(goal.id, id)) : undefined}
@@ -458,7 +459,7 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
     <Alert color="yellow" variant="light" p="sm" data-testid="plan-review-failed">
       <Group justify="space-between" wrap="wrap" gap="sm">
         {/* Left out when the decision's own sentence already says it. */}
-        {decision && covered(again.says, [decision.says]) ? <span /> : <Text size="sm">{again.says}</Text>}
+        {decision && covered(again.says, [decision.says]) ? <span /> : <Text size="sm"><TicketText>{again.says}</TicketText></Text>}
         <CommandButton command={PLAN.review} given={{ goal: goalId }} label={again.label} size="xs" variant="default" action={action} doing="Asking for the review…" />
       </Group>
     </Alert>

@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { TicketText } from "../../components/TicketText";
 import { Badge, Code, Collapse, Group, List, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
 import type { Finding, ReviewShown } from "../../api";
 import { ActionButton } from "../../components/ActionButton";
@@ -24,7 +25,7 @@ const KIND_NAMES: Record<string, string> = {
 
 // What would settle a finding: new text, or a question for the document's author.
 function settles(finding: Finding): string {
-  return finding.change ? `${finding.asks ? "Ask the author" : "To fix it"}: ${finding.change}` : "";
+  return finding.change ? [finding.asks ? "Ask the author" : "To fix it", finding.change].join(": ") : "";
 }
 
 // One finding that blocks and is still open, as a card: its kind, the line or tasks it is about, what is wrong and
@@ -43,7 +44,7 @@ export function FindingCard({ finding, action, onDismiss }: { finding: Finding; 
             ) : null}
             {finding.tasks.map((task) => <Badge key={task} variant="outline" tt="none" radius="sm">{task}</Badge>)}
           </Group>
-          <Text size="sm">{finding.says}</Text>
+          <Text size="sm"><TicketText>{finding.says}</TicketText></Text>
           {finding.passage ? (
             // The passage as reviewed beside the new text, so the owner reads what changes before Improve.
             <Group align="flex-start" wrap="wrap" gap="sm" data-testid="review-finding-change">
@@ -51,10 +52,10 @@ export function FindingCard({ finding, action, onDismiss }: { finding: Finding; 
                 <Text size="xs" c="dimmed">The passage now</Text>
                 <Code block data-testid="review-finding-passage">{finding.passage}</Code>
               </Stack>
-              {finding.change && <Text size="sm" style={{ flex: "1 1 200px" }}>{settles(finding)}</Text>}
+              {finding.change && <Text size="sm" style={{ flex: "1 1 200px" }}><TicketText>{settles(finding)}</TicketText></Text>}
             </Group>
           ) : (
-            finding.change && <Text size="sm">{settles(finding)}</Text>
+            finding.change && <Text size="sm"><TicketText>{settles(finding)}</TicketText></Text>
           )}
         </Stack>
         {onDismiss && <ActionButton size="xs" variant="default" action={action} doing="Dismissing…" run={onDismiss}>Not a problem</ActionButton>}
@@ -93,7 +94,7 @@ export function ReviewFindings({ review, says, hideOpen = false, action, onDismi
   const cards = open === "advice" ? shown : [];
   return (
     <Stack gap="sm">
-      <Text size="sm" data-testid="review-says">{says ?? review.says ?? ""}</Text>
+      <Text size="sm" data-testid="review-says"><TicketText>{says ?? review.says ?? ""}</TicketText></Text>
       {children}
       {!hideOpen && !grouped && still.map(card)}
       {!hideOpen && grouped && (
@@ -122,7 +123,7 @@ export function ReviewFindings({ review, says, hideOpen = false, action, onDismi
         <List size="sm" spacing={4} data-testid="review-list">
           {shown.map((f) => (
             // One size and one color: what was wrong, then what settles it, read as one sentence after another.
-            <List.Item key={f.id}>{f.says}{f.change ? ` ${settles(f)}` : ""}</List.Item>
+            <List.Item key={f.id}><TicketText>{[f.says, f.change ? settles(f) : ""].filter(Boolean).join(" ")}</TicketText></List.Item>
           ))}
         </List>
       </Collapse>

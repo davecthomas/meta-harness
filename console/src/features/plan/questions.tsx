@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { TicketText } from "../../components/TicketText";
 import { Alert, Anchor, Button, Group, List, Stack, Text, TextInput } from "@mantine/core";
 import type { Action, Run } from "../../action";
 import type { GoalPlan, PlanQuestion } from "../../api";
@@ -99,7 +100,7 @@ function GapButtons({ question, gap, action, answers }: { question: PlanQuestion
             return null;
           })}
         </Group>
-        {question.note && <Text size="xs" c="dimmed">{question.note}</Text>}
+        {question.note && <Text size="xs" c="dimmed"><TicketText>{question.note}</TicketText></Text>}
       </Stack>
     );
   }

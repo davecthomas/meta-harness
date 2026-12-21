@@ -8,6 +8,7 @@ import { Anchor } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { api, refLabel } from "../../api";
 import { TaskName } from "../../components/TaskName";
+import { IssueLink } from "../../components/ui";
 import { useData } from "../../data";
 
 // Why a queued or blocked task waits, in one line, wherever a task is listed: a card on a goal's board, a
@@ -36,7 +37,7 @@ function BlockedLine({ task }: { task: Pick<Task, "goal_id" | "depends_on" | "wa
           return task.goal_id ? (
             <Anchor key={ref} component={Link} to={`/goals/${task.goal_id}`} size="xs">{names.get(ref)}</Anchor>
           ) : (
-            <span key={ref}>{names.get(ref)}</span>
+            <IssueLink key={ref} issueRef={ref} />
           );
         }),
       )}{" "}

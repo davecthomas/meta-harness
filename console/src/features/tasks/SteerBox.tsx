@@ -1,4 +1,5 @@
 import { speaking } from "../speech/SpeakButton";
+import { TicketText } from "../../components/TicketText";
 import { useState } from "react";
 import { Group, Paper, Stack, Text, Textarea } from "@mantine/core";
 import { IconPlayerStop, IconSend } from "@tabler/icons-react";
@@ -64,8 +65,8 @@ function AskMuxxy({ taskId }: { taskId: string }) {
         <SubTitle>Ask Muxxy about this task</SubTitle>
         {asked && (
           <Stack gap={4} data-testid="ask-asked">
-            <Text size="sm">{asked.question}</Text>
-            {asked.answer === null ? <AiTyping>Muxxy is writing the answer</AiTyping> : <Text size="sm" data-testid="ask-answer">{asked.answer}</Text>}
+            <Text size="sm"><TicketText>{asked.question}</TicketText></Text>
+            {asked.answer === null ? <AiTyping>Muxxy is writing the answer</AiTyping> : <Text size="sm" data-testid="ask-answer"><TicketText>{asked.answer}</TicketText></Text>}
           </Stack>
         )}
         <Textarea aria-label="Question about the task" placeholder="Ask what the task is doing or waiting for" autosize minRows={2} value={text} onChange={(e) => setText(e.currentTarget.value)} {...speaking(text, setText)} />

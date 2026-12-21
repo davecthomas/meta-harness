@@ -1,5 +1,6 @@
 // Created by the meta-harness in run t-e5c6346d9d97:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
+import { TicketText } from "../../components/TicketText";
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { Anchor, Modal, Stack, Text } from "@mantine/core";
 import { Link } from "react-router-dom";
@@ -33,7 +34,7 @@ function Panel({ issue, by, onClose }: { issue: IssueProgress; by: (ref: string)
     >
       {opens?.kind === "parts" ? (
         <Stack gap="xs" data-testid="opens-parts">
-          <Text size="sm">{inPlace}</Text>
+          <Text size="sm"><TicketText>{inPlace}</TicketText></Text>
           {opens.parts.map((part) => (
             <Text key={part.ref} size="sm" component="div">
               {part.task_id ? (

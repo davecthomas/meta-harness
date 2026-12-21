@@ -1,5 +1,6 @@
 // Created by Muxxy in run t-33d72d7e8075:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
+import { TicketText } from "../../components/TicketText";
 import { useRef, useState } from "react";
 import { useData } from "../../data";
 import { Anchor, Button, Group, Paper, Stack, Text, TextInput, Title } from "@mantine/core";
@@ -53,7 +54,7 @@ function Items({ title, items, actions, shown, onDone, waits }: { title: string;
           <Stack key={i} gap={6} data-testid="report-row">
             <Text size="sm">
               {item.goal && (item.goal_id ? <><Anchor component={Link} to={`/goals/${item.goal_id}`}>{item.goal}</Anchor>: </> : item.goal + ": ")}
-              {item.what ?? <Said inline raw={item.why} />}{item.what && item.why ? <>{" "}<Said inline raw={item.why} /></> : ""}
+              {item.what ? <TicketText>{item.what}</TicketText> : <Said inline raw={item.why} />}{item.what && item.why ? <>{" "}<Said inline raw={item.why} /></> : ""}
             </Text>
             {first && (
               <Stack gap={6} pl="md" data-testid="report-actions" style={{ borderLeft: "2px solid var(--mantine-color-default-border)" }}>
@@ -164,7 +165,7 @@ export function WorkReport() {
           </>
         )}
         {found?.error && (found.said ? <div><Said served={found.said} /></div> : <div><Text size="xs" c="dimmed" span>Muxxy could not write a new report: </Text><Said raw={found.error} /></div>)}
-        {found?.note && <Text size="xs" c="dimmed">{found.note} <SettingLink field={found.fix_field} /></Text>}
+        {found?.note && <Text size="xs" c="dimmed"><TicketText>{found.note}</TicketText> <SettingLink field={found.fix_field} /></Text>}
         <form onSubmit={(e) => { e.preventDefault(); if (question.trim()) void asking.act(ask); }}>
           <Group gap="xs" align="flex-start" wrap="nowrap">
             <TextInput style={{ flex: 1 }} aria-label="Ask a question about the goals and tasks" placeholder="Ask a question about the goals and tasks" value={question}
@@ -174,7 +175,7 @@ export function WorkReport() {
         </form>
         {answer && (
           <div data-testid="work-answer">
-            {answer.said ? <Said served={answer.said} /> : <Text size="sm">{answer.answer}</Text>}
+            {answer.said ? <Said served={answer.said} /> : <Text size="sm"><TicketText>{answer.answer}</TicketText></Text>}
             {!answer.in_record && <Text size="xs" c="dimmed">Muxxy's records do not have the answer.</Text>}
             <Suggested actions={answer.actions ?? []} onDone={acted} />
           </div>

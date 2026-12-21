@@ -1,5 +1,6 @@
 // Created by the meta-harness in run t-0dc1dc0e11de:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
+import { TicketText } from "../../../components/TicketText";
 import { useEffect, useRef } from "react";
 import { Group, Loader, Text } from "@mantine/core";
 import { api, type GoalPlan as Plan } from "../../../api";
@@ -64,7 +65,7 @@ function PlanParts({ goal, load, loadProgress, reload }: GoalTabProps) {
   if (steps?.length) {
     return (
       <>
-        {shown?.decision?.says && <Text size="sm" mb="sm">{shown.decision.says}</Text>}
+        {shown?.decision?.says && <Text size="sm" mb="sm"><TicketText>{shown.decision.says}</TicketText></Text>}
         <PlanSteps steps={steps} />
       </>
     );

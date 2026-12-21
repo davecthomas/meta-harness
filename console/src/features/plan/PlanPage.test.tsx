@@ -768,3 +768,14 @@ test("a plan whose goal is served with no move shows its decision and questions 
   expect(screen.queryByTestId("plan-review-setting")).toBeNull();
   expect(posts).toEqual([]);
 });
+
+test("a question that names two tickets shows two links that open in a new tab, and a button's words show none", () => {
+  const question = asks("Does github:o/r#1 or o/r#2 come first?", [{ action: "settle_gap", label: "Do o/r#3 first" }, { action: "write_answer", label: "Change it" }]);
+  shown(<Questions questions={[question]} answers={{ goalId: "g-1", onSettle: async () => {}, onSend: async () => {}, onSettleAll: async () => {} } as never} />);
+  const list = screen.getByTestId("plan-questions");
+  const links = within(list).getAllByRole("link");
+  expect(links.length).toBe(2);
+  expect(links.every((a) => a.getAttribute("target") === "_blank")).toBe(true);
+  const button = within(list).getByRole("button", { name: "Do o/r#3 first" });
+  expect(within(button).queryByRole("link")).toBeNull();
+});
