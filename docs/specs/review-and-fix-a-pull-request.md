@@ -109,3 +109,5 @@ no task yet says "Muxxy is making the task that reviews the pull request." Help 
 - A locked pull request review skill, on a review core shared with the document and plan reviews: its own pull
   request next.
 - The design doc: its notes go in this pull request's description, for the next docs pull request.
+
+<!-- A throwaway line for checking the pull request goal on the live site. This pull request is closed unmerged. -->
