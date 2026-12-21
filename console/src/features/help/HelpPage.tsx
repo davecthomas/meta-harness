@@ -4,9 +4,10 @@ import { Link, Navigate, useLocation, useParams } from "react-router-dom";
 import { Splash } from "../../brand/Splash";
 import { PageHeader, usePageTitle } from "../../components/ui";
 import { MOVED, TOPICS, type Block } from "./topics";
+import { useAccess } from "../../access";
 
 // Help is one page: every topic in reading order, with a link to each at the top. A link to a topic
-// (/help#spend-limits) opens the page there.
+// (/help#spend-limits) opens the page there. A topic about an area of the access table shows to those who read it.
 
 // A link, [words](address), or code between backticks (\x60), in a topic string. Written as \x60, since the
 // check of the console strings (tests/outbound/test_fixed_strings.py) reads a lone backtick as one that opens a string.
@@ -63,6 +64,8 @@ export function HelpPage() {
   const { hash, key } = useLocation();
   const asked = hash.slice(1);
   const moved = MOVED[asked];
+  const access = useAccess();
+  const topics = TOPICS.filter((t) => !t.area || access.reads(t.area));
   // The key changes on every press, so a link to the topic already in the address scrolls back to it.
   useEffect(() => {
     if (asked) document.getElementById(asked)?.scrollIntoView?.();
@@ -74,9 +77,9 @@ export function HelpPage() {
       {/* Help opens on the octopus: it plays in full the first time in a session, then stays settled. */}
       <Splash where="help" />
       <SimpleGrid cols={{ base: 1, xs: 2 }} spacing="md" verticalSpacing={6} component="nav" aria-label="Help topics" data-testid="help-sections">
-        {TOPICS.map((t) => <Anchor key={t.slug} component={Link} to={`/help#${t.slug}`} size="sm">{t.title}</Anchor>)}
+        {topics.map((t) => <Anchor key={t.slug} component={Link} to={`/help#${t.slug}`} size="sm">{t.title}</Anchor>)}
       </SimpleGrid>
-      {TOPICS.map((t) => (
+      {topics.map((t) => (
         <Stack key={t.slug} gap="sm" component="section" id={t.slug} style={{ scrollMarginTop: 72 }}>
           <Title order={2} size="h3">{t.title}</Title>
           {t.blocks.map((block, n) => <Shown key={n} block={block} />)}

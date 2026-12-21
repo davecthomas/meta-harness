@@ -16,6 +16,7 @@ import { WorkflowApproval } from "./WorkflowApproval";
 import { WaitingToStart } from "./WaitingToStart";
 import { ReviewBanner } from "./reviewing";
 import { OperatorReview } from "./OperatorReview";
+import { ChangeApproval } from "./ChangeApproval";
 import { TaskActions } from "./TaskActions";
 import { cancelOnTop, TaskManagerPanel } from "./TaskManagerPanel";
 import { TaskFailure, TITLES } from "./TaskFailure";
@@ -348,6 +349,7 @@ export function TaskPage() {
             </Group>
           </Stack>
       <ErrorAlert error={failed?.error ?? null} more={failed?.more} />
+      <ChangeApproval task={task} />
       <ReviewBanner task={{ ...task, status }} events={events} />
       <OperatorReview task={{ ...task, status }} rounds={rounds ?? []} />
       <BudgetHold task={{ ...task, status }} />

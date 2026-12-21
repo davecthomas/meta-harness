@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { InviteDialog } from "./InviteEmail";
 import { UserActivity } from "./UserActivity";
 import { Badge, Button, Group, Modal, NativeSelect, Paper, Stack, Table, Tabs, Text, TextInput } from "@mantine/core";
@@ -13,6 +13,7 @@ import { RowCards } from "../../components/RowCards";
 import { useData } from "../../data";
 import { useAction } from "../../action";
 import { dateTimeWithZone } from "../../display";
+import { TrustButton, TrustRecord } from "./TrustRecord";
 
 // The console's users, for an admin: invite one, set each one's role, and end one's access. There is always an
 // admin: the last one's row says why it cannot be changed, and the server refuses it too. Who may be invited, and the
@@ -52,6 +53,8 @@ export function UsersPage() {
   const change = useAction();
 
   const [inviting, setInviting] = useState<ConsoleUser | null>(null);
+  // The Muxxy dev whose trust record is open.
+  const [trusting, setTrusting] = useState<string | null>(null);
   const admins = (users ?? []).filter((u) => u.role === "admin" && u.status !== "deprovisioned").length;
   // The cells of one user's row, shared by the table and the phone cards. The suffix keeps labels apart.
   const parts = (u: ConsoleUser, suffix: string) => {
@@ -79,6 +82,8 @@ export function UsersPage() {
           {lastAdmin && <Text size="sm" c="dimmed">The only admin: make someone else an admin first.</Text>}
         </Stack>
       ),
+      // Empty for anyone but a Muxxy dev.
+      trust: u.trust_level ? <TrustButton email={`${u.email}${suffix}`} level={u.trust_level} share={u.trust_share} onOpen={() => setTrusting(u.email)} /> : null,
       status: <Badge color={STATUS_COLOR[u.status] ?? "gray"} variant="light" tt="none">{STATUS_NAME[u.status] ?? u.status}</Badge>,
       by: <Text size="sm" c="dimmed">{u.invited_by}, {dateTimeWithZone(u.invited_at)}</Text>,
       last: <Text size="sm" c="dimmed">{u.last_sign_in_at ? dateTimeWithZone(u.last_sign_in_at) : "Never"}</Text>,
@@ -118,8 +123,9 @@ export function UsersPage() {
           <Tabs.Tab value="activity">User activity</Tabs.Tab>
         </Tabs.List>
       </Tabs>
-      {tab === "activity" && <UserActivity />}
+      {tab === "activity" && <UserActivity devs={users?.filter((u) => u.role === "muxxy_dev" && u.status !== "deprovisioned").length} />}
       {tab === "users" && <ErrorAlert error={error} />}
+      <TrustRecord email={trusting} onClose={() => setTrusting(null)} />
       {inviting && <InviteDialog email={inviting.email} by={inviting.invited_by} byName={(users ?? []).find((u) => u.email === inviting.invited_by)?.first_name} onClose={() => setInviting(null)} />}
       <Modal opened={changing !== null} onClose={() => !change.busy && setChanging(null)} title={asking?.title} centered>
         <Stack>
@@ -175,13 +181,14 @@ export function UsersPage() {
       {users && users.length > 0 && (
         <RowCards
           table={
-            <DataTable head={["User", "Role", "Status", "Invited by", "Last sign-in", ""]}>
+            <DataTable head={["User", "Role", "Trust", "Status", "Invited by", "Last sign-in", ""]}>
               {users.map((u) => {
-                const { gone, name, role, status, by, last, actions } = parts(u, "");
+                const { gone, name, role, trust, status, by, last, actions } = parts(u, "");
                 return (
                   <Table.Tr key={u.email} data-testid={`user-${u.email}`} opacity={gone ? 0.6 : 1}>
                     <NameCell>{name}</NameCell>
                     <Table.Td>{role}</Table.Td>
+                    <Table.Td>{trust}</Table.Td>
                     <Table.Td>{status}</Table.Td>
                     <Table.Td>{by}</Table.Td>
                     <Table.Td>{last}</Table.Td>
@@ -192,11 +199,11 @@ export function UsersPage() {
             </DataTable>
           }
           cards={users.map((u) => {
-            const { name, role, status, by, last, actions } = parts(u, " (card)");
+            const { name, role, trust, status, by, last, actions } = parts(u, " (card)");
             return {
               key: `user-${u.email}`,
               name,
-              fields: [["Role", role], ["Status", status], ["Invited by", by], ["Last sign-in", last]],
+              fields: [["Role", role], ...(trust ? [["Trust", trust] as [string, ReactNode]] : []), ["Status", status], ["Invited by", by], ["Last sign-in", last]],
               actions,
             };
           })}
@@ -244,7 +251,7 @@ function roleChange(
   if (role === "muxxy_dev") {
     return {
       title: "Make this user a Muxxy dev?",
-      says: `${email} will be able to ${dev} without anyone reading them first.`,
+      says: `${email} will be able to ${dev} without anyone reading them first. Once trusted, they can approve other Muxxy devs' changes, and their own changes can go live with no second person.`,
       confirm: "Make Muxxy dev",
       loses: false,
     };

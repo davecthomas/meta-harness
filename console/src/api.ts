@@ -368,6 +368,23 @@ export interface Task {
   said?: Served | null;
   // Whether the task has ended (closed, failed or canceled), as the Task API decides it.
   ended?: boolean;
+  // What its change to Muxxy's own repo waits for, and what its reader may press; null for any other task.
+  approval?: TaskApproval | null;
+}
+
+// How a change to Muxxy's own repo stands with the people who may approve it, on its task's row
+// (tasks/approval_api.py). waits: it waits for one of them now. sent_back: one of them sent it back.
+// needs and why: who may approve it, and why it waits, each empty until it waits for a reader who may not approve
+// it. yolo: a sysadmin's YOLO stands. presses: the buttons its reader has, in the order they show. merges: whether
+// its reader may merge it at all.
+export interface TaskApproval {
+  waits: boolean;
+  sent_back: boolean;
+  needs: "" | "sysadmin" | "trusted";
+  why: string;
+  yolo: boolean;
+  presses: string[];
+  merges: boolean;
 }
 
 // A queued task's hold, from the scheduler. kind says what to do about it without reading the reason's words;
@@ -526,16 +543,20 @@ export interface Outside {
   checked_at: string;
 }
 
+// Whose console a sysadmin sees (edge/app.py VIEWS): their own, or that of one of the other roles.
+export type View = "sysadmin" | "user" | "muxxy_dev";
+
 export const api = {
   // A deploy restarts the service that sends the stream, so the stream opens again and this is read with
   // everything else shown (data.ts).
   version: () => read<{ version: string; commit: string | null }>("/v1/version", { on: [] }),
   // role and areas: the person's role and their level for each area of the access table, which access.ts reads (an
-  // edge from before them serves `roles` alone). view: for a sysadmin only, whether they see the console as themselves
-  // or as a regular user.
-  me: () => read<{ identity: string; roles?: string[]; role?: string; areas?: Record<string, Level>; view?: "user" | "sysadmin" }>("/v1/me", { on: ["account", "users"] }),
-  // A sysadmin switches between the console as a regular user sees it and their own.
-  viewAs: (to: "user" | "sysadmin") => send<{ identity: string; view: string }>("/auth/view", { method: "POST", body: JSON.stringify({ as: to }) }, { changes: [{ kinds: ["account"] }] }),
+  // edge from before them serves `roles` alone). view: for a sysadmin only, whose console they see: their own, a
+  // regular user's or a Muxxy dev's.
+  me: () => read<{ identity: string; roles?: string[]; role?: string; areas?: Record<string, Level>; view?: View }>("/v1/me", { on: ["account", "users"] }),
+  // A sysadmin switches between their own console and the one a regular user or a Muxxy dev sees. The edge answers
+  // every request with that role's access until they switch back.
+  viewAs: (to: View) => send<{ identity: string; view: string }>("/auth/view", { method: "POST", body: JSON.stringify({ as: to }) }, { changes: [{ kinds: ["account"] }] }),
   // The newest `limit` events of these types, oldest first.
   // every: how often to read them again, for a part that follows runs as they start and end.
   // on: the kinds of change that bring a new event of these types, when fewer than every task change.

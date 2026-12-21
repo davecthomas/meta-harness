@@ -15,7 +15,7 @@ test("Back to sysadmin view is busy from the press, and a refusal says why in th
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <ViewAsBanner />
+        <ViewAsBanner view="user" />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -42,7 +42,7 @@ test("Show celebration plays each milestone's celebration with a sample line, an
   render(
     <MantineProvider theme={theme} env="test">
       <MemoryRouter>
-        <ViewAsBanner />
+        <ViewAsBanner view="user" />
       </MemoryRouter>
     </MantineProvider>,
   );
@@ -71,7 +71,7 @@ test("with reduced motion the preview shows still, with no confetti", async () =
   render(
     <MantineProvider theme={theme} env="test">
       <MemoryRouter>
-        <ViewAsBanner />
+        <ViewAsBanner view="user" />
       </MemoryRouter>
     </MantineProvider>,
   );

@@ -5,12 +5,15 @@ import { useData } from "../../data";
 import { ReadFailed } from "../../components/ReadFailed";
 import { SeriesChart, countText, perBucket, seriesColor, summed, type ChartSeries } from "../../components/SeriesChart";
 import { StatGrid, StatTile } from "../../components/StatTile";
-import { date, money, moneyTick } from "../../display";
+import { date, money, moneyTick, number } from "../../display";
+import { TrustChart } from "./TrustChart";
 
 // The views of a figure: all users as one series, one series for each user, or one for each goal type.
 const ALL = "all";
 const BY_USER = "user";
 const BY_TYPE = "type";
+// The figure that is no count of work: the Muxxy devs' trust scores, served apart from the rest.
+const TRUST = "trust";
 // Muxxy's own goals, the sysadmin goals: the name no person may have (owners.SYSTEM).
 const SYSTEM = "system";
 
@@ -20,8 +23,10 @@ const sum = (values: (number | null)[]) => values.reduce<number>((all, v) => all
 // over the span, and a chart of the figure picked in each day, week or month from the first record to today. All
 // users draws one series, their sum; By user draws one for each user and System, with a chip that hides it, and the
 // tiles, the total and the trend count only the users shown. Goals started can be drawn by goal type too. Trend only
-// leaves the trend line, the average and the median. It names users and counts, and no goal, task or document.
-export function UserActivity() {
+// leaves the trend line, the average and the median. It names users and counts, and no goal, task or document. Trust
+// score draws a line per Muxxy dev in its place (TrustChart.tsx).
+// devs: how many Muxxy devs there are, for the tile that says how many of them are trusted. Undefined until known.
+export function UserActivity({ devs }: { devs?: number }) {
   const { data: found, error, more } = useData(api.userActivity());
   const [picked, setPicked] = useState<string | null>(null);
   const [view, setView] = useState(ALL);
@@ -30,10 +35,13 @@ export function UserActivity() {
   if (!found && !error) return <Center h={120}><Loader aria-label="Loading each user's activity" /></Center>;
   const figures = found?.figures ?? [];
   const figure = figures.find((f) => f.key === picked) ?? figures[0];
+  const trust = found?.trust;
+  const scores = picked === TRUST ? trust : undefined;
   const users = found?.users ?? [];
   const n = found?.buckets.length ?? 0;
-  // A figure with no goal types draws By user in place of By goal type.
-  const by = view === BY_TYPE && !figure?.by_type ? BY_USER : view;
+  // A figure with no goal types draws By user in place of By goal type. Beside the trust scores, whose chips hide a
+  // line alone, the tiles count every user.
+  const by = scores ? ALL : view === BY_TYPE && !figure?.by_type ? BY_USER : view;
   const shownUsers = by === BY_USER ? users.filter((u) => !hidden.includes(u.user)) : users;
   const types = found?.goal_types ?? [];
   const typeLabel = Object.fromEntries(types.map((t) => [t.key, t.label]));
@@ -76,6 +84,7 @@ export function UserActivity() {
             {figures.map((f) => (
               <StatTile key={f.key} label={f.label} value={show(f)(total(f))} />
             ))}
+            {trust && <StatTile label="Trusted devs" value={devs ? `${number(trust.trusted)} of ${number(devs)}` : number(trust.trusted)} />}
           </StatGrid>
           <Paper p="md" withBorder>
             <NativeSelect
@@ -83,11 +92,11 @@ export function UserActivity() {
               w={240}
               mb="sm"
               aria-label="Show"
-              data={figures.map((f) => ({ value: f.key, label: f.label }))}
-              value={figure.key}
+              data={[...figures.map((f) => ({ value: f.key, label: f.label })), ...(trust ? [{ value: TRUST, label: "Trust score" }] : [])]}
+              value={scores ? TRUST : figure.key}
               onChange={(e) => setPicked(e.currentTarget.value)}
             />
-            <SeriesChart
+            {scores ? <TrustChart found={found} trust={scores} order={users.map((u) => u.user)} /> : <SeriesChart
               buckets={found.buckets}
               bucket={found.bucket}
               series={series}
@@ -105,7 +114,7 @@ export function UserActivity() {
               nothing="None"
               testId="activity-chart"
               legendTestId="activity-legend"
-            />
+            />}
           </Paper>
         </>
       )}

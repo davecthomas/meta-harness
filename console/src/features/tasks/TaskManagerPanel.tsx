@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Anchor, Button, Group, Stack, Text } from "@mantine/core";
 import { IconArrowBackUp, IconExternalLink, IconGitMerge, IconRefresh, IconX } from "@tabler/icons-react";
-import type { Task } from "../../api";
+import { issueUrl, type Task } from "../../api";
 import { buttonLabel, described, type Sends } from "../../commands";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { ActionButton } from "../../components/ActionButton";
@@ -38,17 +38,22 @@ interface Move {
   to?: (task: Task) => { href: string; outside?: boolean } | null;
 }
 
+// The moves that merge a task's pull request.
+export const MERGES = ["merge", "resolve_and_merge", "merge_as_is"];
+
 // The moves a person is offered for this task, best first, as the server serves them (moves.served): the ones
 // the supervisor ranked for a task it handed to a person or set aside, and what a person may always do. A step
 // Muxxy takes itself is not among them, and work an outside system holds has none. Every page that draws a
-// button for a task's move reads them here.
-export function offeredMoves(task: Pick<Task, "standing">): string[] {
+// button for a task's move reads them here. A change that waits for an approval is merged from its own panel alone
+// (ChangeApproval.tsx), where the person reads it first, so no merge is among its moves.
+export function offeredMoves(task: Pick<Task, "standing" | "approval">): string[] {
   if (heldBy(task)) return [];
-  return task.standing?.moves ?? [];
+  const moves = task.standing?.moves ?? [];
+  return task.approval?.waits ? moves.filter((move) => !MERGES.includes(move)) : moves;
 }
 
 // Whether this task's served moves offer the move: what a panel with its own form asks before it shows.
-export function offers(task: Pick<Task, "standing">, move: string): boolean {
+export function offers(task: Pick<Task, "standing" | "approval">, move: string): boolean {
   return offeredMoves(task).includes(move);
 }
 
@@ -101,6 +106,12 @@ function movesFor(task: Task): Record<string, Move> {
       label: "Open the pull request",
       icon: <IconExternalLink size={14} />,
       to: (t) => (t.pr_url && /^https?:/.test(t.pr_url) ? { href: t.pr_url, outside: true } : null),
+    },
+    // A change its approver sent back: its next run reads the issue, which its author changes in the tracker.
+    edit_issue: {
+      label: "Edit the issue",
+      icon: <IconExternalLink size={14} />,
+      to: (t) => (issueUrl(t.external_ref) ? { href: issueUrl(t.external_ref)!, outside: true } : null),
     },
     open_goal: { label: "Open the goal", to: (t) => (t.goal_id ? { href: `/goals/${t.goal_id}` } : null) },
     restart_checks: {

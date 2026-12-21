@@ -1,5 +1,6 @@
 import { setVoice } from "../../said";
 import { GitHubSection } from "../github/GitHubConnect";
+import { MyTrust } from "./MyTrust";
 import { ModelKeysSection } from "../keys/ModelKeys";
 import { UnderstoodSection } from "../speech/UnderstoodSection";
 import { AccountChoice, TrackerChoice, useTrackerDefaults } from "./TrackerDefaults";
@@ -131,6 +132,7 @@ export function SettingsPage() {
     <>
       <PageHeader title="Settings" actions={<Refreshing on={refreshing} />} />
       <ErrorAlert error={error} />
+      <MyTrust />
       <GitHubSection />
       <ModelKeysSection />
       <Paper p="md" withBorder maw={720} mb="lg">

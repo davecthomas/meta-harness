@@ -3,13 +3,8 @@ import { IconGitMerge } from "@tabler/icons-react";
 import { api, type Task } from "../../api";
 import { CommandButton } from "../../components/CommandButton";
 import { useData } from "../../data";
-import { offeredMoves } from "./TaskManagerPanel";
+import { MERGES, offeredMoves } from "./TaskManagerPanel";
 import { MERGE_SAYS, TASK } from "./taskCommands";
-
-// The supervisor's moves (supervisor/moves.py) each button here stands for. A button shows when the task's
-// served standing offers one of its moves to a person (moves.served): a step Muxxy takes itself is never among
-// them, and a task an outside system holds has none. Cancel is the Task Manager's panel's.
-const MERGES = ["merge", "resolve_and_merge", "merge_as_is"];
 
 // What each action does, said on the button's tooltip and in its dialog, so none has to be guessed.
 export function describe(action: "retry" | "merge" | "cancel" | "done", task: Task): string {
@@ -36,7 +31,8 @@ function useRetryRule(task: Task): string {
   return rule?.coming ? rule.says : "";
 }
 
-// Merge, saying what it does, when the task's served moves offer it: the task's command (taskCommands.ts). Retry is
+// Merge, saying what it does, when the task's served moves offer one that merges (MERGES), so never for a step Muxxy
+// takes itself: the task's command (taskCommands.ts). Retry is
 // the Task Manager's move, drawn once in its panel. A merged task's end is Muxxy's to record (the supervisor's
 // pull_request_ended), so none offers Mark done. The merge's answer is the task, which every page shows at once
 // (action.ts).
