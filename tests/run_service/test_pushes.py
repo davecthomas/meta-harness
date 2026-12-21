@@ -1,15 +1,18 @@
 """Which commits on a pull request are Muxxy's own (tasks/pushes.py): what each push built on, as the clone that made it
 knows (code_hosts/github.py _built_on), and what the kept pushes lead to."""
 
+import asyncio
 from pathlib import Path
 
 import pytest
+from temporalio.testing import ActivityEnvironment
 
 from meta_harness import code_hosts
-from meta_harness.run_service import change_gate
+from meta_harness.run_service import activities, base_activities, change_gate
+from meta_harness.run_service.shared import BaseRequest, PublishRequest
 from meta_harness.tasks import pushes
 
-from tests.muxxy_change import OWN, world  # noqa: F401
+from tests.muxxy_change import OWN, READ, world  # noqa: F401
 from tests.planner.test_planner import migrated  # noqa: F401
 from tests.planner.test_trust import people  # noqa: F401
 
@@ -88,3 +91,61 @@ def test_a_push_is_kept_for_a_task_on_muxxys_own_repo_alone(world):  # noqa: F81
     # What was kept of a commit stands: a later word on the same one changes nothing.
     change_gate.keep_push(task, OWN, world.host.head, "another")
     assert pushes.of(world.conn, task) == kept
+
+
+def _published(world, monkeypatch, task: str, change: dict[str, str], before: str | None) -> str:  # noqa: F811
+    """The publish activity's own run for the task, whose push made this change. Returns the pull request's head."""
+    head = world.host.push(change)
+
+    async def publish(**_: object) -> code_hosts.Published:
+        return code_hosts.Published("mh/t", "main", head, [*change], world.url(task), False, before=before)
+
+    async def description(*_: object) -> str:
+        return ""
+
+    monkeypatch.setattr(code_hosts.GitHub, "publish", staticmethod(publish))
+    monkeypatch.setattr(code_hosts.GitHub, "description", staticmethod(description))
+    request = PublishRequest(
+        run_id=f"{task}:r", repo=OWN, ticket="", title="t", candidate="harness:a/b:c", summary="", spent_usd="0",
+        task_id=task,
+    )  # fmt: skip
+    asyncio.run(ActivityEnvironment().run(activities.publish, request))
+    return head
+
+
+@pytest.mark.db
+def test_the_publish_records_its_push_so_an_approval_holds_through_it_and_not_through_one_it_cannot_place(
+    world,  # noqa: F811
+    monkeypatch,
+):
+    task = world.task()
+    read = world.host.head
+    world.approve(task)
+    fixed = _published(world, monkeypatch, task, {READ: "+two"}, read)
+    assert pushes.of(world.conn, task)[fixed] == read
+    assert world.due(task).state == change_gate.APPROVED
+    # A push whose clone found someone else's commit under it, or could not say, is nobody's Muxxy knows.
+    unknown = _published(world, monkeypatch, task, {READ: "+three"}, None)
+    assert unknown not in pushes.of(world.conn, task)
+    assert world.due(task).state == change_gate.WAITS and world.merge(task).state == "blocked"
+
+
+@pytest.mark.db
+def test_bringing_the_base_in_before_a_review_records_the_merge_muxxy_made(world, monkeypatch):  # noqa: F811
+    task = world.task()
+    read = world.host.head
+    world.approve(task)
+    brought = world.host.push({READ: "+one"})
+
+    async def bring(repo: str, number: int, base: str, head: str, provenance: object = None):
+        return "head_changed", "", brought, f"{code_hosts.BROUGHT} main into the branch: 1 new commits"
+
+    async def same(*_: object) -> bool:
+        return True
+
+    monkeypatch.setattr(code_hosts.GitHub, "bring_base_in", staticmethod(bring))
+    monkeypatch.setattr(code_hosts.GitHub, "same_diff", staticmethod(same))
+    request = BaseRequest(task, OWN, world.url(task), "main", read)
+    asyncio.run(ActivityEnvironment().run(base_activities.bring_base, request))
+    assert pushes.of(world.conn, task)[brought] == read
+    assert world.due(task).state == change_gate.APPROVED
