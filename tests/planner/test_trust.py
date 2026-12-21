@@ -286,10 +286,12 @@ def test_a_dev_is_served_their_level_and_nothing_else(world):
     assert client.get("/v1/me/trust", headers=_as(SAM, "muxxy_dev")).json() == {"level": "new"}
     assert client.get("/v1/me/trust", headers=_as("ana@example.com", "user")).json() == {"level": None}
     assert client.get("/v1/me/trust", headers=_as(ROOT_USER, "admin")).json() == {"level": None}
-    # A sysadmin viewing Muxxy as a Muxxy dev reads New, with a record from before they were one or with none.
-    _record(conn, "aaa", dev=ROOT_USER)
-    assert trust.level(ROOT_USER) == trust.TRUSTED
+    # A sysadmin viewing Muxxy as a Muxxy dev reads New, with no record or with one from when they were a dev.
     assert client.get("/v1/me/trust", headers=_as(ROOT_USER, "muxxy_dev")).json() == {"level": "new"}
+    _record(conn, "aaa", dev=SAM)
+    conn.execute("UPDATE planner.console_user SET role = 'admin', muxxy_dev = false WHERE email = %s", (SAM,))
+    assert trust.level(SAM) == trust.TRUSTED
+    assert client.get("/v1/me/trust", headers=_as(SAM, "muxxy_dev")).json() == {"level": "new"}
 
 
 def test_only_muxxys_services_read_who_must_approve_a_change(world):
