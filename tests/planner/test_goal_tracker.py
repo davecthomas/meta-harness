@@ -316,12 +316,13 @@ async def _no_branch(repo: str, branch: str) -> str:
 
 
 def _unsigned(told: list[tuple]) -> list[tuple]:
-    """What the tracker was told, each comment without the provenance line it ends with."""
+    """What the tracker was told, each comment without the line it ends with: on Jira the line that says Muxxy
+    posted it, since Muxxy signs in there with a person's account (outbound/stages.py says_posted_by)."""
     plain = []
     for kind, ref, value in told:
         if kind == "comment":
             value, _, signed = value.rpartition("\n\n")
-            assert provenance.parse(signed), f"a comment with no provenance: {value!r}"
+            assert provenance.POSTED_LINE.fullmatch(signed), f"a comment that does not say Muxxy posted it: {value!r}"
         plain.append((kind, ref, value))
     return plain
 
@@ -339,8 +340,8 @@ def test_a_jira_issue_is_told_how_its_task_goes_once_per_change_and_done_closes_
 
     task["status"] = "running"
     assert sweep()["told"] == [ref]
-    [said] = provenance.parse(jira.told[1][2])
-    assert (said["kind"], said["goal"], said["task"]) == ("comment", goal["id"], task["id"]), "it names its task"
+    signed = jira.told[1][2].rpartition("\n\n")[2]
+    assert signed == f"{provenance.POSTED_BY} for task {task['id']}", "it names its task"
     assert _unsigned(jira.told) == [
         ("status", ref, "in_progress"),
         ("comment", ref, f"Muxxy started work on this issue (task {task['id']})."),
