@@ -14,7 +14,9 @@ Columns:
     running     its task is at work
     review      its pull request is open
     done        its work is finished, or every issue it was split into is
-    stopped     its task failed or was canceled, or the goal set it aside, and nobody is asked about it
+    stopped     its task failed, or the goal set it aside, and nobody is asked about it
+    canceled    its task was canceled, the goal's Cancel included, and nobody is asked about it. A task canceled
+                because its issue closed elsewhere is in done (`finished`)
 
 An issue an outside system holds (`held_by_system`) is never in attention or stopped, and offers nothing: it
 goes on once that system is back. Neither is one whose task Muxxy holds for something it watches and sends back
@@ -39,7 +41,8 @@ from meta_harness.supervisor import failures, moves
 from meta_harness.tasks import kinds as task_kinds
 
 # The Board's columns: a task's stage (shown.STAGES), and Needs attention for what the list of needs asks about.
-COLUMNS = (shown.QUEUED, shown.RUNNING, shown.REVIEW, shown.DONE, "attention", shown.STOPPED)
+CANCELED = "canceled"
+COLUMNS = (shown.QUEUED, shown.RUNNING, shown.REVIEW, shown.DONE, "attention", shown.STOPPED, CANCELED)
 # How a task's status is named in a sentence (the console's statusLabel, lowercased).
 STATUS_WORDS = {"closed": "done", "failed": "failed", "canceled": "canceled"}
 # The goal statuses under which a set-aside issue can be tried again: an active goal takes it back, and a met
@@ -232,7 +235,8 @@ def column(
     stage = row_stage(row)
     watched = bool(held) or waits
     if not watched and (stage == shown.STOPPED or row.get("refused_reason") or _set_aside(row)):
-        return "stopped"
+        canceled = row.get("task_status") == CANCELED and not (row.get("refused_reason") or _set_aside(row))
+        return CANCELED if canceled else "stopped"
     # A task an outside system or Muxxy holds may have stopped while its pull request is still open: it is in review.
     if stage == shown.REVIEW or (watched and pull_request_open(row)):
         return "review"
@@ -343,7 +347,7 @@ def _where(
     if where == "done":
         return "Done", False
     status = row.get("task_status")
-    if where == "stopped" or ended:
+    if where in ("stopped", CANCELED) or ended:
         if status == "failed":
             return "Left failed" if ended else "Failed", False
         if status == "canceled":
