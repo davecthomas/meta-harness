@@ -5774,7 +5774,9 @@ dev's record (`features/admin/TrustRecord.tsx`): each entry with its outcome, th
 the merges nobody reviewed. Mark as reverted, Remove the mark and Start over are there. User activity charts each score
 over time. A dev's Settings show their level and what it means for their changes (`MyTrust.tsx`,
 `components/TrustLevel.tsx`). No page they can open gives a number, a count or the rule behind the level, and the
-Help topic for Muxxy devs, which shows to whoever reads the goals the devs share, says none either.
+Help topic for Muxxy devs, which shows to whoever reads the goals the devs share, says none either. Both pages
+change as the record does: a new entry's event, `trust_entry_added`, reaches sysadmins alone, and `trust_level_changed`
+reaches only the dev whose level moved and says no more than that.
 
 **The gate** (`run_service/change_gate.py`). `merge_pr` asks it at the commit it is about to merge, for every task on
 the repo and every kind of merge: a person's press, a goal's own, the Task Manager's, a document's fix and the repair
