@@ -2114,7 +2114,12 @@ could not plan it:" and names the problem, and its card offers Plan again (`plan
 (`actions.HOLD_BUTTONS`). When no part is sound, every issue in the plan is held the same way and the intake ends
 (`intake.close`), so the next sweep plans the issues that joined since. `intake.refs` leaves a held issue out, so
 no sweep plans it by itself. The first sweep after the hold keeps a hash of its text (`issue_link.held_text_hash`).
-When the text changes, the sweep lifts the hold (`plan_holds.still_held`) and the next intake plans it. Plan again
+When the text changes, the sweep lifts the hold (`plan_holds.still_held`) and the next intake plans it. A hold whose
+reason is a wait on something that "isn't in the plan" (`plan_holds.unknown_wait`) also lifts on the sweep, once,
+with no change, since a wait on an earlier plan's task is met by the rules of `planning.named_before`.
+`issue_link.hold_auto_lifted` records the lift. If the next plan holds the issue for the same problem, it stays
+held until its text changes or Plan again is pressed, which clear the record. Other plan problems never lift
+unasked. Plan again
 on the card lifts the hold too (`plan_holds.lift`, through `POST /v1/goals/{id}/issues/{ref}/plan-again`) and
 starts the goal's planning run with the issue named in its change (`goal_changes_apply`). If saving the change
 fails, or the planning run under way afterwards was not given the issue (`plan_holds.in_run`), the hold goes back

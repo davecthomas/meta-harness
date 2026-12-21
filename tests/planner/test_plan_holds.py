@@ -30,11 +30,17 @@ pytestmark = pytest.mark.db
 # The intake's fixtures: its tracker, tasks and client, a budget that stops, and YOLO offered.
 parts, client = test_intake.parts, test_intake.client
 budgets_stop, yolo_offered = test_intake.budgets_stop, test_intake.yolo_offered
-# What the planner keeps writing for an issue: it waits on something no plan has.
-WHY = "waits on something that isn't in the plan"
+# What the planner keeps writing for an issue: a decision the plan cannot use.
+WHY = "doesn't say whether to keep"
+# The problem of a wait on a name no plan has, which the sweep lifts once.
+UNKNOWN = "waits on something that isn't in the plan"
 
 
 def _broken(ref):
+    return ("issue_planned", {"ref": ref, "decision": "maybe"})
+
+
+def _unknown(ref):
     return ("issue_planned", {"ref": ref, "decision": "keep", "depends_on": ["nowhere"]})
 
 
@@ -55,10 +61,10 @@ def _asked(goal):
     return [n["action"] for n in needs.of_goal(_goal(goal["id"]), [])]
 
 
-def _held_for_its_problem(ref):
+def _held_for_its_problem(ref, why=WHY):
     link = _link(ref)
     assert link["held_kind"] == plan_holds.HOLD, link
-    assert link["held_reason"].startswith(plan_holds.OPENING) and WHY in link["held_reason"], link["held_reason"]
+    assert link["held_reason"].startswith(plan_holds.OPENING) and why in link["held_reason"], link["held_reason"]
     assert link["task_id"] is None and link["planned_at"] is None
 
 
@@ -146,16 +152,16 @@ def test_a_plan_whose_only_issue_has_the_problem_holds_it_ends_the_intake_and_pl
     _held_for_its_problem(ref)
 
 
-def _held_alone(client, parts):
+def _held_alone(client, parts, broken=_broken, why=WHY):
     """A watching goal whose one issue is held for its plan's problem, with no intake open."""
     events, tracker, tasks = parts
     label = _label()
     goal = _made(client, label)
     ref = _joins(client, tracker, label)
     [run] = _planning(tasks, goal)
-    _ends(events, run, [_broken(ref)])
+    _ends(events, run, [broken(ref)])
     _turn_of_plan(client, goal)
-    _held_for_its_problem(ref)
+    _held_for_its_problem(ref, why)
     return goal, ref
 
 
@@ -349,3 +355,48 @@ def test_the_reason_names_the_problem_in_one_sentence():
     assert reason == plan_holds.OPENING + '"Fix it" waits on something that isn\'t in the plan.'
     assert plan_holds.problem(reason) == '"Fix it" waits on something that isn\'t in the plan'
     assert plan_holds.problem(plan_holds.OPENING + "The plan has no tasks.") == "the plan has no tasks"
+
+
+def test_a_hold_for_an_unknown_wait_lifts_on_the_sweep_and_the_next_intake_plans_it(client, parts):
+    events, _, tasks = parts
+    goal, ref = _held_alone(client, parts, _unknown, UNKNOWN)
+    assert plan_holds.unknown_wait(_link(ref)["held_reason"])
+
+    _sweep(client, goal)
+
+    assert len(_planning(tasks, goal)) == 2, "no text change and no press, yet it is planned"
+    assert _plan_issues(goal) == [ref]
+    assert _link(ref)["held_kind"] == plan_holds.UNPLANNED
+    [_, run] = _planning(tasks, goal)
+    _ends(events, run, [("issue_planned", {"ref": ref, "decision": "keep"})])
+    _turn_of_plan(client, goal)
+    assert _link(ref)["held_kind"] != plan_holds.HOLD, "a wait that is met leaves no problem"
+
+
+def test_an_issue_held_again_for_the_same_unknown_wait_stays_held(client, parts):
+    events, _, tasks = parts
+    goal, ref = _held_alone(client, parts, _unknown, UNKNOWN)
+    _sweep(client, goal)
+    [_, run] = _planning(tasks, goal)
+    _ends(events, run, [_unknown(ref)])
+    _turn_of_plan(client, goal)
+    _held_for_its_problem(ref, UNKNOWN)
+
+    for _ in range(5):
+        _sweep(client, goal)
+        _turn(client.app)
+
+    assert len(_planning(tasks, goal)) == 2, "no later sweep plans it"
+    _held_for_its_problem(ref, UNKNOWN)
+
+
+def test_a_hold_for_another_plan_problem_stays_held_across_sweeps(client, parts):
+    _, _, tasks = parts
+    goal, ref = _held_alone(client, parts)
+
+    for _ in range(5):
+        _sweep(client, goal)
+        _turn(client.app)
+
+    assert len(_planning(tasks, goal)) == 1
+    _held_for_its_problem(ref)
