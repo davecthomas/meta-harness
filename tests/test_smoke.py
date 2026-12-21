@@ -81,11 +81,13 @@ def test_a_smoke_task_that_never_ends_is_canceled_and_counts_as_failed(tmp_path:
     assert not ok and "was still running after 0 seconds" in what and tasks.canceled == ["t-1"]
 
 
-def test_no_smoke_task_runs_while_no_task_may_start(tmp_path: Path):
+@pytest.mark.parametrize(("held", "code"), [(smoke.KILL_SWITCH_ON, 10), (smoke.DRAINING, 11)])
+def test_no_smoke_task_runs_while_no_task_may_start_and_the_code_says_why(tmp_path: Path, held: str, code: int):
+    """The deploy reads the code: a skip is no pass, and after a VM boot a scheduler that still drains fails it."""
     tasks = Tasks([])
-    code, said = _run(tasks, tmp_path, held="the kill switch is on")
-    assert code == 0 and not tasks.created
-    assert said == ["no smoke task: the kill switch is on, so no task may start"]
+    ended, said = _run(tasks, tmp_path, held=held)
+    assert ended == code and code not in (smoke.PASSED, smoke.FAILED) and not tasks.created
+    assert said == [f"no smoke task: {held}, so no task may start"]
 
 
 def test_the_scratch_repo_is_made_once_with_a_commit_on_main(tmp_path: Path):
@@ -116,8 +118,9 @@ def test_the_deploy_runs_the_smoke_task_after_the_vm_reports_and_shows_it_in_a_f
         deploy.index("run a smoke task through the deployed system"),
     )
     assert booted < smoked < deploy.index("open an issue for the failed deploy")
-    assert "deploy/vm/smoke.sh ${{ github.sha }}" in deploy and "tee smoke.txt" in deploy
+    assert "deploy/vm/smoke.sh $GITHUB_SHA" in deploy and "tee -a smoke.txt" in deploy
     step = deploy[smoked : deploy.index("open an issue for the failed deploy")]
-    assert step.index("set -o pipefail") < step.index("tee smoke.txt"), "a failed smoke command fails the step"
+    # The step reads the smoke script's own exit status from its last line: the connection's can be the SSH client's.
+    assert step.index("tee -a smoke.txt") < step.index("[smoke\\] exit")
     script = (root / "deploy/vm/smoke.sh").read_text()
     assert "mh deploy smoke" in script and "source /etc/meta-harness/env" in script

@@ -4,7 +4,12 @@
 # deploy workflow over IAP SSH): mount the data disk, get the meta-harness at the commit in the mh-ref
 # metadata, and run its boot script. Output goes to /var/log/mh-boot.log, and the result to the guest
 # attribute mh/boot, which the deploy waits for: "running", "ok <commit>", or "failed <commit>" with
-# what happened after it (": rolled back to <commit>" when an update went back to the commit it replaced).
+# what happened after it (ending "rolled back to <commit>" when the VM runs that commit again, healthy).
+#
+# A deploy whose commit, the one in mh-ref, failed its smoke task or its boot runs it once more
+# (MH_DEPLOY_MODE=rollback, MH_ROLLBACK_FOR smoke or boot) to go back to MH_ROLLBACK_TO, the last commit whose smoke
+# task passed: an update to that commit, the same one any deploy runs. Its reports name the commit that failed, and
+# each says "back to <commit>", so the deploy tells them from the report before.
 exec >>/var/log/mh-boot.log 2>&1
 # One update at a time. A deploy whose SSH timed out leaves its update running here, and a second update would
 # remove the releases the first one rolls back to.
@@ -14,8 +19,45 @@ echo "[startup] $(date -u +%FT%TZ)"
 MD=http://metadata.google.internal/computeMetadata/v1/instance
 H="Metadata-Flavor: Google"
 REF=$(curl -fs -H "$H" "$MD/attributes/mh-ref")
+MODE=${MH_DEPLOY_MODE:-boot}
+FAILED=
+WHY=
+if [ "$MODE" = rollback ]; then
+  FAILED=${REF:-the commit in mh-ref}
+  REF=${MH_ROLLBACK_TO:-}
+  case ${MH_ROLLBACK_FOR:-} in
+    smoke) WHY="the smoke task failed" ;;
+    boot) WHY="its boot failed" ;;
+    *) WHY="it failed" ;;
+  esac
+fi
 report() { curl -fs -X PUT -H "$H" --data "$1" "$MD/guest-attributes/mh/boot" >/dev/null || echo "[startup] could not report: $1"; }
+# result STATUS: the report for boot.sh's exit STATUS: 0 done, 3 rolled back to the commit it replaced, 4 a
+# rollback that left a service down, anything else failed. A rollback's update replaced the commit that failed, so
+# when going back fails, the VM runs that one again.
+result() {
+  if [ "$MODE" = rollback ]; then
+    case $1 in
+      0) echo "failed $FAILED: $WHY; rolled back to $REF" ;;
+      3) echo "failed $FAILED: $WHY, and going back to $REF failed, so the VM runs $FAILED again" ;;
+      4) echo "failed $FAILED: $WHY, and going back to $REF left a service down" ;;
+      *) echo "failed $FAILED: $WHY, and going back to ${REF:-no commit} failed" ;;
+    esac
+    return
+  fi
+  case $1 in
+    0) echo "ok $REF" ;;
+    3) echo "failed $REF: rolled back to $MH_PREVIOUS_COMMIT" ;;
+    4) echo "failed $REF: rollback failed, a service is down" ;;
+    *) echo "failed $REF" ;;
+  esac
+}
 report running
+if [ "$MODE" = rollback ] && ! [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "[startup] a rollback needs the commit to go back to, and MH_ROLLBACK_TO holds '$REF'"
+  report "$(result 1)"
+  exit 1
+fi
 
 # The data disk (device name "data" in the release stack) holds Postgres, Temporal's history and run
 # workspaces. A new disk has no file system and gets one; a disk from the last VM is mounted as it is.
@@ -47,27 +89,17 @@ else
 fi
 if ! git -C /opt/meta-harness fetch -q origin "$REF"; then
   echo "[startup] could not fetch $REF"
-  report "failed $REF"
+  report "$(result 1)"
   exit 1
 fi
 git -C /opt/meta-harness checkout -q -f FETCH_HEAD
 bash /opt/meta-harness/deploy/vm/boot.sh "$REF"
 status=$?
 case $status in
-  0) report "ok $REF" ;;
-  3)
-    echo "[startup] boot.sh failed and rolled back to $MH_PREVIOUS_COMMIT"
-    report "failed $REF: rolled back to $MH_PREVIOUS_COMMIT"
-    exit 1
-    ;;
-  4)
-    echo "[startup] boot.sh failed and could not roll back to ${MH_PREVIOUS_COMMIT:-a previous commit}"
-    report "failed $REF: rollback failed, a service is down"
-    exit 1
-    ;;
-  *)
-    echo "[startup] boot.sh failed"
-    report "failed $REF"
-    exit 1
-    ;;
+  0) [ "$MODE" != rollback ] || echo "[startup] $FAILED failed ($WHY): back on $REF" ;;
+  3) echo "[startup] boot.sh failed and rolled back to $MH_PREVIOUS_COMMIT" ;;
+  4) echo "[startup] boot.sh failed and could not roll back to ${MH_PREVIOUS_COMMIT:-a previous commit}" ;;
+  *) echo "[startup] boot.sh failed" ;;
 esac
+report "$(result "$status")"
+[ "$status" = 0 ]

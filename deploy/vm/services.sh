@@ -575,11 +575,16 @@ retire_egress() {
 # (swap_gateway). Each service the edge calls starts beside its old copy, one at a time, each serving before the
 # next (swap_services), so none stops answering. Then the worker restarts.
 # Then a new egress proxy starts beside the old one, which keeps its open connections until they end. The update
-# fails, and rolls back, when the proxy then runs another image or allowlist than expected.
+# fails, and rolls back, when the proxy then runs another image or allowlist than expected. With rollback, it goes
+# back to the commit before one that failed its smoke task or its boot (boot.sh, MH_DEPLOY_MODE=rollback): it runs no
+# migration, since the schema is the newer commit's and the older code runs against it (a migration only adds), and
+# the older commit's row rules and functions must not replace the newer ones beside running services. System health
+# then hears it ended rolled_back.
 update_services() {
+  local mode=${1:-update}
   deploy_window started
   systemctl start mh-postgres mh-temporal
-  apply_migrations
+  [ "$mode" = rollback ] || apply_migrations
   # Units start from this commit's release from here on. Not before the migrations: a unit that crashed and
   # restarted then would run code a rollback does not restart.
   use_release "$REL"
@@ -606,7 +611,7 @@ update_services() {
   retire_egress "$worker_started"
   prune_releases || log "could not remove the old releases: the next update tries again"
   prune_gateway_releases || log "could not remove the old gateway releases: the next update tries again"
-  deploy_window ended updated
+  deploy_window ended "$([ "$mode" = rollback ] && echo rolled_back || echo updated)"
 }
 
 # The id an update's start and its end share (health/deploys.py), once its start was sent. An end goes only with it.

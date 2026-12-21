@@ -247,6 +247,69 @@ def test_a_healthy_update_starts_each_service_beside_its_old_copy_on_the_new_com
     assert calls[0] == "window started" and calls[-1] == "window ended updated", "System health knows the deploy"
 
 
+def _back(tmp_path: Path, broken: str = "") -> tuple[int, list[str], str, str, str]:
+    """Runs the update boot.sh makes when the deploy's smoke task failed (MH_DEPLOY_MODE=rollback): from the commit
+    whose smoke task failed, which the services run in slot 1, back to the one before it, as an update to that
+    commit, with the ERR trap boot.sh sets. Both commits have releases and run the services in slots. BROKEN: the
+    service whose health check fails on the commit it goes back to."""
+    mh, gw = tmp_path / "mh", tmp_path / "gw"
+    good, failed = _repo(mh, 2, files=SLOT_UNITS)
+    _repo(gw, 1)
+    (tmp_path / "current").symlink_to(_ready_release(tmp_path, failed))
+    _ready_release(tmp_path, good)
+    _git("checkout", "--quiet", good, cwd=mh)
+    _running(tmp_path / "units", True)
+    calls = tmp_path / "calls"
+    calls.touch()
+    (tmp_path / "expected").write_text(EXPECTED)
+    (tmp_path / "image").write_text("sha256:new\n")
+    (tmp_path / "env").write_text(PROXY_ENV)
+    script = f"""
+set -eEuo pipefail
+MH={mh} GW={gw} PREVIOUS={failed} NEW={good} CALLS={calls} BROKEN={broken} BROKEN_ALWAYS=
+{_releases(tmp_path)} REL={tmp_path / "releases" / good} UNITS_STATE={tmp_path / "units"}
+EXPECTED={tmp_path / "expected"} RUNNING_IMAGE={tmp_path / "image"} RUNNING_ENV={tmp_path / "env"}
+HEALTH_TRIES=2
+source {SERVICES}
+{STUBS}
+apply_migrations() {{ echo migrate >>"$CALLS"; }}
+trap rollback ERR
+update_services rollback
+"""
+    run = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    return run.returncode, calls.read_text().splitlines(), _git("rev-parse", "HEAD", cwd=mh), good, failed
+
+
+def test_a_failed_smoke_task_goes_back_to_the_commit_before_as_an_update_with_no_gap(tmp_path):
+    code, calls, head, good, failed = _back(tmp_path)
+
+    assert code == 0
+    assert head == good
+    assert (tmp_path / "current").resolve() == (tmp_path / "releases" / good).resolve()
+    assert _starts(calls) == [f"start mh-{name}@2 {good}" for name in SERVICES_NAMES] + [f"restart mh-worker {good}"]
+    for name in SERVICES_NAMES:
+        assert calls.index(f"start mh-{name}@2 {good}") < calls.index(f"stop --no-block mh-{name}@1"), (
+            f"{name} on the commit before serves before the one that failed stops"
+        )
+    assert calls[0] == "window started" and calls[-1] == "window ended rolled_back"
+    assert "migrate" not in calls, "the older commit's row rules and functions never replace the newer ones"
+    assert sorted(p.name for p in (tmp_path / "releases").iterdir()) == sorted([good, failed])
+
+
+def test_an_update_that_is_no_rollback_applies_its_migrations(tmp_path):
+    code, calls, *_ = _update(tmp_path, extra='apply_migrations() { echo migrate >>"$CALLS"; }')
+    assert code == 0 and calls.count("migrate") == 1
+
+
+def test_going_back_that_fails_puts_the_failed_commit_back_and_says_so(tmp_path):
+    code, calls, head, _good, failed = _back(tmp_path, broken="planner")
+
+    assert code == 3, "the startup script then reports that the VM runs the commit that failed again"
+    assert head == failed
+    assert (tmp_path / "current").resolve() == (tmp_path / "releases" / failed).resolve()
+    assert calls[-1] == "window ended rolled_back", "the trap's rollback, back on the commit that failed"
+
+
 def test_an_update_applies_migrations_beside_the_running_services_and_a_stop_never_waits_long():
     services = SERVICES.read_text()
     update = services[services.index("update_services() {") :]
@@ -479,7 +542,7 @@ def test_boot_sets_the_rollback_trap_for_an_update_only():
     assert boot.index("trap rollback ERR") < boot.index('log "code at $REF')
     assert "update_services" in boot
     startup = (ROOT / "deploy" / "vm" / "startup.sh").read_text()
-    assert 'report "failed $REF: rolled back to $MH_PREVIOUS_COMMIT"' in startup
+    assert '3) echo "failed $REF: rolled back to $MH_PREVIOUS_COMMIT" ;;' in startup
 
 
 def test_one_update_runs_at_a_time_and_it_replaces_the_commit_the_link_names():
