@@ -73,3 +73,18 @@ def test_no_planner_query_writes_out_the_statuses_it_reads():
         if re.search(r"status\s+IN\s*\(\s*'(reviewing|planning|active)'", path.read_text(), re.IGNORECASE)
     ]
     assert found == [], f"{found} write statuses into a query: pass store's set as a parameter (status = ANY(%s))"
+
+
+def test_a_goal_that_ended_puts_its_canceled_task_in_canceled_and_its_failed_one_in_stopped():
+    from meta_harness.planner import board
+
+    def row(ref: str, status: str) -> dict:
+        return {
+            "ref": ref, "title": "x", "state": "open", "depends_on": [], "task_id": ref, "task_status": status,
+            "split_into": [], "replaced": False,
+        }  # fmt: skip
+
+    rows = [row("a", "canceled"), row("b", "failed")]
+    tasks = [{"id": r["ref"], "status": r["task_status"], "standing": {"owner": "workflow"}} for r in rows]
+    placed = board.place({"id": "g-1", "status": "canceled"}, rows, tasks, [])
+    assert [r["column"] for r in placed] == ["canceled", "stopped"]

@@ -19,7 +19,8 @@ export const TIPS = {
 
   // The board and its cards.
   needsAttention: "Issues that wait for you or have a problem. Each card has the button that fixes it.",
-  stopped: "Issues Muxxy no longer works on, because you set them aside or someone stopped their task.",
+  stopped: "Issues Muxxy no longer works on, because their task failed or you set them aside.",
+  canceled: "Issues whose task someone canceled, or the goal's Cancel ended.",
   size: "How big the planner judges this issue. A big issue is more likely to need splitting.",
   missing: "The issue lacks something Muxxy needs to check its work. Add it in the tracker.",
   acceptanceChecks: "Commands that must pass before the task counts as done.",

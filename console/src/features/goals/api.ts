@@ -471,7 +471,7 @@ export interface IssueProgress {
 // goal_repos: the goal's Repos field, for an issue held for its repo: a change there places the issue.
 export type HeldButton = "split" | "run_anyway" | "open_issue" | "remove_issue" | "replan" | "open_fix" | "step_done" | "plan_again_issue" | "goal_repos";
 
-export type BoardColumn = "queued" | "running" | "review" | "done" | "attention" | "stopped";
+export type BoardColumn = "queued" | "running" | "review" | "done" | "attention" | "stopped" | "canceled";
 
 // What canceling a goal does to its tasks (GET /v1/goals/{id}/cancel-effects): task ids by what happens to them.
 export interface CancelEffects {

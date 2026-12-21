@@ -35,10 +35,13 @@ export const COLUMNS = [
   { key: "review", label: "In review", color: "violet" },
   { key: "done", label: "Done", color: "teal" },
   { key: "attention", label: "Needs attention", color: "red" },
-  // Hidden while empty: a task that failed or was canceled, which nobody is asked about.
+  // Both hidden while empty. Stopped: a task that failed, or an issue the goal set aside, which nobody is asked about.
   { key: "stopped", label: "Stopped", color: "gray" },
+  // A task someone canceled, the goal's Cancel included.
+  { key: "canceled", label: "Canceled", color: "orange" },
 ] as const;
 export type Column = (typeof COLUMNS)[number]["key"];
+const HIDDEN_WHEN_EMPTY: readonly Column[] = ["stopped", "canceled"];
 
 // The need each issue's card offers, from the goal's needs (GET /v1/needs, through needsYou.ts). The planner names
 // it on the issue by its key (need_key, planner/board.py), split issues and the shared GitHub permission included.
@@ -348,16 +351,18 @@ export function GoalBoard(props: {
   const { column } = layout(withCards);
   const from = originals(props.all ?? props.issues);
   const goalId = props.goalId;
+  // Stopped and Canceled show only while they hold a card, so the others fit one row on a laptop.
+  const shownColumns = COLUMNS.map((c) => ({ c, cards: withCards.filter((i) => column.get(i.ref) === c.key).sort(newestFirst) })).filter(
+    ({ c, cards }) => cards.length > 0 || !HIDDEN_WHEN_EMPTY.includes(c.key),
+  );
   return (
     // Split windows live above the columns: a card that changes column keeps its open window and drafts.
     <IssueOpensProvider issues={props.all ?? props.issues}>
     <SplitWindows>
-      <SimpleGrid cols={{ base: 1, sm: 3, lg: 5 }} spacing="sm" mb="lg">
-        {COLUMNS.map((c) => {
-          const cards = withCards.filter((i) => column.get(i.ref) === c.key).sort(newestFirst);
-          if (c.key === "stopped" && !cards.length) return null;
+      <SimpleGrid cols={{ base: 1, sm: 3, lg: shownColumns.length }} spacing="xs" mb="lg" data-testid="board">
+        {shownColumns.map(({ c, cards }) => {
           return (
-            <Stack key={c.key} gap="xs" data-testid={`column-${c.key}`}>
+            <Stack key={c.key} gap="xs" data-testid={`column-${c.key}`} style={{ minWidth: 0, overflowWrap: "anywhere" }}>
               <Group gap={6}>
                 {/* In a paused goal nothing starts: its Running column is Paused, holding only runs finishing their step. */}
                 <Badge color={props.goalPaused && c.key === "running" ? "yellow" : c.color} variant="light">
@@ -365,6 +370,7 @@ export function GoalBoard(props: {
                 </Badge>
                 {c.key === "attention" && <LabelTip label="" info={TIPS.needsAttention} named="What Needs attention is" />}
                 {c.key === "stopped" && <LabelTip label="" info={TIPS.stopped} named="What Stopped is" />}
+                {c.key === "canceled" && <LabelTip label="" info={TIPS.canceled} named="What Canceled is" />}
                 <Text size="xs" c="dimmed">{cards.length}</Text>
               </Group>
               {cards.map((i) => (
@@ -410,6 +416,7 @@ const NODE_COLORS: Record<Column, BoxColor> = {
   done: "teal",
   attention: "red",
   stopped: "neutral",
+  canceled: "neutral",
 };
 // SVG centers a stroke on the rectangle's edge: the rectangle is drawn this far inside its node, so the
 // whole border shows inside the node's box and no edge of the picture cuts it.

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
@@ -115,6 +115,22 @@ test("a stopped task with nothing asked is in Stopped, which shows only when it 
   expect(within(screen.getByTestId("column-attention")).queryAllByTestId("issue-card")).toHaveLength(0);
 });
 
+test("a canceled issue is in Canceled, apart from Stopped, and the Graph draws it as Canceled", () => {
+  const canceled = issue(9, { task_status: "canceled", column: "canceled", says: "Canceled" });
+  const failed = issue(10, { task_status: "failed", column: "stopped", says: "Failed" });
+  const { unmount } = renderIn(<GoalBoard issues={[canceled, failed]} tasks={{}} spend={{}} />);
+  expect(within(screen.getByTestId("column-canceled")).getAllByTestId("issue-card")).toHaveLength(1);
+  expect(within(within(screen.getByTestId("column-canceled")).getByTestId("issue-card")).getByText("Canceled")).toBeTruthy();
+  expect(within(screen.getByTestId("column-stopped")).getAllByTestId("issue-card")).toHaveLength(1);
+  unmount();
+  renderIn(<GoalBoard issues={[failed]} tasks={{}} spend={{}} />);
+  expect(screen.queryByTestId("column-canceled")).toBeNull();
+  cleanup();
+  renderIn(<GoalGraph issues={[canceled, issue(11, { depends_on: [canceled.ref], column: "queued" })]} tasks={{}} />);
+  expect(screen.getByTestId(`node-${canceled.ref}`).getAttribute("data-column")).toBe("canceled");
+  expect(screen.getByTestId(`node-${canceled.ref}`).textContent).toContain("Canceled");
+});
+
 test("a set-aside issue is in Stopped with why and its button", () => {
   const aside = issue(9, {
     task_status: "review_unresolved", column: "stopped", set_aside: "its review found problems",
@@ -204,7 +220,7 @@ for (const scheme of ["light", "dark"] as const) {
 
     renderIn(<GoalGraph issues={ISSUES} tasks={{}} needs={NEEDS} />, scheme);
     // The graph colors done work and work that needs the owner; the rest is neutral.
-    const expected: Record<Column, keyof typeof colors> = { queued: "neutral", running: "neutral", review: "neutral", done: "teal", attention: "red", stopped: "neutral" };
+    const expected: Record<Column, keyof typeof colors> = { queued: "neutral", running: "neutral", review: "neutral", done: "teal", attention: "red", stopped: "neutral", canceled: "neutral" };
     const seen = new Set<string>();
     for (const i of ISSUES) {
       const node = screen.getByTestId(`node-${i.ref}`);
