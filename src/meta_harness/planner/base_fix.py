@@ -565,7 +565,7 @@ async def _with_host(
             await _remove_unstarted(goal, link, name, tasks, events, tracker, errors)
             await asyncio.to_thread(_repaired, name)
             continue  # its issue was closed above: no comment says its fix is confirmed
-        if healthy:
+        if kept is not None and healthy:
             if await asyncio.to_thread(_repaired, name) and row["ref"]:
                 await _say_confirmed(goal, row, kept["commit_sha"], tracker, errors)
     return found
