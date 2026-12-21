@@ -6,6 +6,7 @@ import { api, type TaskSpend } from "../../api";
 import { DataTable, Empty, ErrorAlert } from "../../components/ui";
 import { money, numberShort, share } from "../../display";
 import { useData } from "../../data";
+import { handedOver } from "./handover";
 
 const KIND_NAMES: Record<string, string> = { task: "the task's own run", review: "review", fix: "fix" };
 
@@ -78,7 +79,7 @@ export function SpendReport({ taskId }: { taskId: string }) {
                 </Group>
                 <Progress aria-label="Cost against the costliest run" value={costliest ? (100 * usd) / costliest : 0} size="xs" mt={4} />
               </Table.Td>
-              <Table.Td><Text size="xs" c={run.status === "FINISHED" ? "dimmed" : "red"}>{run.status === "FINISHED" ? "finished" : <>{run.status ?? "did not start"}{run.end_reason ? <> (<AsWritten>{run.end_reason}</AsWritten>)</> : null}</>}</Text></Table.Td>
+              <Table.Td><Text size="xs" c={run.status === "FINISHED" || handedOver(run) ? "dimmed" : "red"}>{run.status === "FINISHED" ? "finished" : handedOver(run) ? "handed over" : <>{run.status ?? "did not start"}{run.end_reason ? <> (<AsWritten>{run.end_reason}</AsWritten>)</> : null}</>}</Text></Table.Td>
             </Table.Tr>
           );
         })}

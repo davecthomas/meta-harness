@@ -6,6 +6,7 @@ import { provenanceLine } from "./provenanceHeaders";
 import { writingLine } from "./writing";
 import { summaryLine } from "./summaries";
 import { lookedWords, sizedDraft, sizedWords } from "./planning";
+import { handedOver } from "./handover";
 
 // The stages a task passes through, left to right. A step sits in its stage's column, and a step that
 // belongs to an earlier stage than the one before it starts a new row: that is how a loop back shows.
@@ -520,10 +521,13 @@ export function steps(events: MhEvent[]): Step[] {
           earlier = null;
         }
         const finished = p.decision === "finished";
-        // A run its goal's pause stopped after its turn did not fail: the next run goes on from its work.
+        // A run its goal's pause stopped after its turn did not fail: the next run goes on from its work. Nor did one
+        // that handed its work to a stronger model at its turn checkpoint.
         const paused = p.decision === "paused";
-        if (step.tone === "plain" && !paused) step.tone = finished ? "ok" : "bad";
+        const handed = handedOver(p);
+        if (step.tone === "plain" && !paused && !handed) step.tone = finished ? "ok" : "bad";
         if (paused) step.detail = "Its goal paused, so it stopped after its turn. The next run goes on from its work";
+        else if (handed) step.detail = "It was still going at its turn checkpoint, so a stronger model goes on from its work";
         else if (!finished) step.detail = moneyText(String(written)) + (p.decision === "next_candidate" ? ". The next model takes over" : "");
         break;
       }

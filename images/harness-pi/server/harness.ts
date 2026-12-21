@@ -117,6 +117,11 @@ export interface RunRequest {
 	 * false, and an agent whose work waits on an unmerged change has only blocked to stop with.
 	 */
 	needs_work?: boolean;
+	/**
+	 * The turn checkpoint: a run still going after this many turns stops once its turn ends, and the control plane
+	 * hands its work to a stronger model. Absent: no checkpoint, as for a run with no stronger tier above it.
+	 */
+	step_up_turns?: number;
 }
 
 export interface FollowupRequest {
@@ -145,7 +150,7 @@ export interface RunState {
 	profile: string;
 	acceptance_checks: string[];
 	status: RunStatus;
-	/** Why the run ended: completed, blocked, needs_work, cut_off, model_error, harness_error, canceled, max_turns, max_minutes, spend_limit, server_shutdown. */
+	/** Why the run ended: completed, blocked, needs_work, cut_off, model_error, harness_error, canceled, max_turns, max_minutes, spend_limit, server_shutdown, stopped_by_operator, step_up. */
 	end_reason: string | null;
 	error: string | null;
 	turns: number;
@@ -179,7 +184,7 @@ export class HttpError extends Error {
 	}
 }
 
-type StopReason = "canceled" | "max_turns" | "max_minutes" | "spend_limit" | "server_shutdown" | "operator_stop";
+type StopReason = "canceled" | "max_turns" | "max_minutes" | "spend_limit" | "server_shutdown" | "operator_stop" | "step_up";
 
 const ACTIVE: readonly RunStatus[] = ["CREATING", "RUNNING"];
 const PREVIEW_CHARS = 2000;
@@ -226,6 +231,8 @@ export class Harness {
 	private stopReason?: StopReason;
 	// An operator asked to stop once the turn in progress ends.
 	private stopAfterThisTurn = false;
+	// The run's turn checkpoint (RunRequest.step_up_turns). A follow-up has none.
+	private stepUpTurns?: number;
 	private lastAssistantError?: string;
 	/** Replies in a row that ended at the output limit, and whether the last turn was one. */
 	private cutOffStreak = 0;
@@ -342,6 +349,7 @@ export class Harness {
 		const run = this.newRun(request.run_id, "run", request.harness_session_id, request.profile, request.acceptance_checks);
 		this.sessionProfile = request.profile;
 		this.context = { grantKey: request.grant_key, cacheKey: request.harness_session_id, thinking: request.thinking, maxOutputTokens: request.max_output_tokens };
+		this.stepUpTurns = request.step_up_turns;
 		this.track(run, async () => {
 			this.session = await this.createSession(
 				request.harness_session_id,
@@ -373,6 +381,7 @@ export class Harness {
 			thinking: this.context?.thinking,
 			maxOutputTokens: this.context!.maxOutputTokens,
 		};
+		this.stepUpTurns = undefined;
 		this.track(run, () => this.execute(run, request.prompt));
 		return { created: true, run };
 	}
@@ -606,6 +615,10 @@ export class Harness {
 			case "operator_stop":
 				// Stopped after a turn on an operator's word: the work so far is the run's work, and it publishes.
 				return this.end(run, "FINISHED", "stopped_by_operator", null);
+			case "step_up":
+				// Still going at its checkpoint: the control plane keeps the work and a stronger model goes on from it. An
+				// ERROR, so control-plane code from before the checkpoint fails the run and publishes nothing.
+				return this.end(run, "ERROR", "step_up", `The run was still going at its ${this.stepUpTurns}-turn checkpoint, so a stronger model goes on from its work.`);
 		}
 		// The agent called blocked or needs_work: the run ends with that outcome, whatever pi did after the call.
 		if (run.blocked) return this.end(run, "FINISHED", "blocked", null);
@@ -644,6 +657,19 @@ export class Harness {
 		this.stopReason = reason;
 		this.config.log(`run ${run.run_id}: stopping pi (${reason})`);
 		await this.session?.abort();
+	}
+
+	/**
+	 * The stop to make as a turn ends, if any. An operator's stop, which a goal's pause also sends, comes first. Then
+	 * the turn checkpoint: only after a turn whose tool calls ran, since a turn with none is the agent finishing,
+	 * and never once the agent called blocked or needs_work, whose outcome the run ends with.
+	 */
+	private stopAtTurnEnd(run: RunState, toolCalls: number): StopReason | undefined {
+		if (this.stopAfterThisTurn) return "operator_stop";
+		const checkpoint = this.stepUpTurns;
+		if (!checkpoint || run.turns < checkpoint || toolCalls === 0 || this.lastReplyCutOff) return undefined;
+		if (run.blocked || run.needs_work) return undefined;
+		return "step_up";
 	}
 
 	/** update_plan's checklist, for the run in progress. */
@@ -762,6 +788,8 @@ export class Harness {
 		if (!run) return;
 		switch (event.type) {
 			case "turn_start": {
+				// A turn pi starts after a stop was asked for never reaches the model, so it is no turn of the run's.
+				if (this.stopReason) return;
 				run.turns += 1;
 				if (run.turns > this.sessionProfile!.max_turns) {
 					void this.stop("max_turns");
@@ -810,7 +838,8 @@ export class Harness {
 					tool_calls: toolCalls,
 					text_shown: this.textShown === run.turns,
 				});
-				if (this.stopAfterThisTurn) void this.stop("operator_stop");
+				const stop = this.stopAtTurnEnd(run, toolCalls);
+				if (stop) void this.stop(stop);
 				return;
 			}
 			case "tool_execution_start": {

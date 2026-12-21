@@ -1,0 +1,7 @@
+Another model worked on this task for $turns turns and did not finish, so you take over from it. You run on a stronger model. $work
+
+Its checklist when it stopped:
+$checklist
+
+Its notes when it stopped:
+$notes

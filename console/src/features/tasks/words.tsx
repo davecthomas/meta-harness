@@ -26,6 +26,7 @@ const DECISIONS: Record<string, Words> = {
   next_candidate: { label: "Did not finish", color: "orange", meaning: "The run did not finish the work, so Muxxy tried the tier's next model." },
   final: { label: "Did not finish (last try)", color: "red", meaning: "The run did not finish the work, and there were no more models to try." },
   paused: { label: "Paused", color: "gray", meaning: "Its goal paused, so the run stopped after its turn. The next run goes on from its work." },
+  step_up: { label: "Handed over", color: "blue", meaning: "The run was still going at its turn checkpoint, so a stronger model went on from its work." },
 };
 
 // A value the table does not hold reads as its own name, spaced, so a new one is never hidden.

@@ -9,6 +9,7 @@ import { callTitle, modelCallText } from "../../toolCalls";
 import { provenanceLine } from "./provenanceHeaders";
 import { writingLine } from "./writing";
 import { summaryLine } from "./summaries";
+import { handedOver } from "./handover";
 
 // One entry on the timeline: a turn with what happened in it, or an event between turns.
 export type Entry =
@@ -84,11 +85,11 @@ export function entries(events: MhEvent[]): Entry[] {
         out.push({ kind: "status", position: e.position, text: `Routed to tier ${p.tier}`, hidden: (p.candidates ?? []).join(", "), error: false });
         break;
       case "attempt_finished":
-        out.push({ kind: "status", position: e.position, text: `Attempt ${p.attempt}: ${p.decision}, ${money(p.spent_usd)}`, raw: recorded(p, "detail"), hidden: String(p.candidate ?? ""), error: p.decision !== "finished" });
+        out.push({ kind: "status", position: e.position, text: `Attempt ${p.attempt}: ${p.decision}, ${money(p.spent_usd)}`, raw: recorded(p, "detail"), hidden: String(p.candidate ?? ""), error: p.decision !== "finished" && !handedOver(p) });
         turn = null;
         break;
       case "run_finished":
-        out.push({ kind: "status", position: e.position, text: `Run ${p.status}`, raw: recorded(p, "end_reason", "error"), error: p.status !== "FINISHED" });
+        out.push({ kind: "status", position: e.position, text: `Run ${p.status}`, raw: recorded(p, "end_reason", "error"), error: p.status !== "FINISHED" && !handedOver(p) });
         turn = null;
         break;
       case "pull_request_opened":

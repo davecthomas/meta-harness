@@ -4930,5 +4930,58 @@
       "merged_as"
     ],
     "type": "object"
+  },
+  "attempt_finished v3": {
+    "additionalProperties": true,
+    "properties": {
+      "attempt": {
+        "type": "integer"
+      },
+      "candidate": {
+        "type": "string"
+      },
+      "decision": {
+        "enum": [
+          "finished",
+          "next_candidate",
+          "final",
+          "paused",
+          "step_up"
+        ],
+        "type": "string"
+      },
+      "detail": {
+        "type": "string"
+      },
+      "end_reason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "spent_usd": {
+        "type": "string"
+      },
+      "status": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "tier": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "attempt",
+      "candidate",
+      "decision",
+      "detail",
+      "spent_usd"
+    ],
+    "type": "object"
   }
 }

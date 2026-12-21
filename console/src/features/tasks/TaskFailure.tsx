@@ -3,6 +3,7 @@ import { IconAlertTriangle } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import type { MhEvent, Task } from "../../api";
 import { useAccess } from "../../access";
+import { handedOver } from "./handover";
 
 export const TITLES: Record<string, string> = {
   failed: "This task failed",
@@ -11,7 +12,7 @@ export const TITLES: Record<string, string> = {
 
 // A run that ended without finishing, from its attempt_finished event.
 function unfinished(events: MhEvent[]): MhEvent[] {
-  return events.filter((e) => e.event_type === "attempt_finished" && e.payload.status !== "FINISHED");
+  return events.filter((e) => e.event_type === "attempt_finished" && e.payload.status !== "FINISHED" && !handedOver(e.payload));
 }
 
 // A failed or unresolved task says so at the top of its page: why it ended, each run that did not finish, and

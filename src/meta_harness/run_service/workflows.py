@@ -94,7 +94,7 @@ import itertools
 import json
 import re
 from collections.abc import Iterator, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
@@ -141,7 +141,7 @@ with workflow.unsafe.imports_passed_through():
         run_base_checks,
         said_to_run,
     )
-    from meta_harness.run_service.pause_activities import keep_paused_work
+    from meta_harness.run_service.pause_activities import keep_paused_work, step_up_work
     from meta_harness.supervisor import failures, pulls
     from meta_harness import outside
     from meta_harness.tasks import kinds as task_kinds
@@ -206,6 +206,7 @@ with workflow.unsafe.imports_passed_through():
         RouteResult,
         RunTaskInput,
         RunTaskResult,
+        StepUpRequest,
         run_id_for,
     )
     from meta_harness.run_service.task_activities import (
@@ -275,6 +276,23 @@ RETRIED = (
     "The last try at this task stopped when a system it needed failed. The work it did before it stopped is in the "
     "workspace, uncommitted. Read it first, then finish the task.\n\n"
 )
+# How the harness ends a run still going at its turn checkpoint, and the run loop's decision for it: a stronger
+# tier's model goes on from its work (RunTask._step_up). Behind the patch of the same name.
+STEP_UP = "step_up"
+STEP_UP_PATCH = "run-step-up"
+
+
+@dataclass
+class _GoOn:
+    """What the next run goes on from: the run whose kept work it starts with ("" for none), what its prompt starts
+    with, and the pair that goes first (None: the route's first). A paused run, a retried task and a step up each
+    leave one, and the run loop reads this one value (RunTask._run_loop). Data only."""
+
+    from_run: str
+    told: str
+    by: Candidate | None = None
+
+
 # The review loop's steps. A repo's checks may take a while; wait_checks heartbeats while it polls.
 CHECKS_TIMEOUT = timedelta(minutes=75)
 CHECKS_HEARTBEAT_TIMEOUT = timedelta(minutes=2)
@@ -401,9 +419,11 @@ class RunTask:
         self._live: dict[str, str] = {}
         # The runs whose cancel was counted (_record_canceled), so a run is counted once wherever its cancel came.
         self._canceled_runs: set[str] = set()
-        # The run a retried task's first run goes on from, and that run's pair, when the task was sent back after a
-        # failure that was not the work's and the run left work (_kept_work). Data only: set where it is decided.
-        self._go_on: tuple[str, Candidate] | None = None
+        # What a retried task's first run goes on from, when the task was sent back after a failure that was not the
+        # work's and the run left work (_kept_work). Data only: set where it is decided.
+        self._go_on: _GoOn | None = None
+        # Whether a run of this workflow stepped up at its turn checkpoint: a workflow steps up once (_may_step_up).
+        self._stepped_up = False
 
     @workflow.signal
     def operator_message(self, message: OperatorMessage) -> None:
@@ -587,6 +607,7 @@ class RunTask:
             task_type=spec.task_type,
             task_kind=spec.task_kind,
             only_path=spec.only_path,
+            own_ceiling=spec.own_ceiling,
         )
         self._task_type = spec.task_type
         self._task_kind, self._only_path = spec.task_kind, spec.only_path
@@ -953,13 +974,11 @@ class RunTask:
                 route_result = await self._route(prepared.prompt, floor, request.ceiling)
                 tier, candidates = route_result.tier, route_result.candidates
             pending = list(candidates)
-            # The paused run the next one goes on from, and whether its prompt says it was paused.
-            resume_from, resumed = "", False
-            if self._go_on is not None:
+            # What the next run goes on from: a retry's kept work first, then a paused run's or a step up's.
+            go_on, self._go_on = self._go_on, None
+            if go_on is not None and go_on.by is not None:
                 # A retry after a failure that was not the work's: the pair of the last try goes first, on its work.
-                resume_from, kept_by = self._go_on
-                self._go_on = None
-                pending = [kept_by, *(c for c in pending if c.label != kept_by.label)]
+                pending = [go_on.by, *(c for c in pending if c.label != go_on.by.label)]
             while pending:
                 candidate = pending.pop(0)
                 if not self._base_asked and prepared.repo and request.task_type not in ("plan", "smoke"):
@@ -982,10 +1001,9 @@ class RunTask:
                 attempt = len(attempts) + 1
                 run_id = run_id_for(info.workflow_id, attempt)
                 self._current_run_id = run_id
+                from_run, told = (go_on.from_run, go_on.told) if go_on is not None else ("", "")
                 harness, decision, detail, run_spent = await self._try(
-                    (RESUMED if resumed else RETRIED if resume_from else "")
-                    + prepared.prompt
-                    + said_to_run(self._base.failing),
+                    told + prepared.prompt + said_to_run(self._base.failing),
                     run_id,
                     candidate,
                     left,
@@ -996,9 +1014,10 @@ class RunTask:
                     tier=tier,
                     follows=attempts[-1].run_id if attempts else "",
                     attempt=attempt,
-                    **({"from_run": resume_from} if resume_from else {}),
+                    step_up=self._may_step_up(request, prepared, route_result, candidate),
+                    **({"from_run": from_run} if from_run else {}),
                 )
-                resume_from = ""
+                go_on = None
                 spent += run_spent
                 attempts.append(
                     Attempt(
@@ -1023,7 +1042,16 @@ class RunTask:
                     spent,
                     limit,
                 )
-                if decision != "finished":
+                if decision == STEP_UP:
+                    log.info(
+                        "%s: run %d (%s tier) on %s was still going at its turn checkpoint: %s",
+                        self._where(run_id),
+                        attempt,
+                        tier,
+                        candidate.label,
+                        detail,
+                    )
+                elif decision != "finished":
                     log.warning(
                         "%s: run %d (%s tier) on %s did not finish: %s",
                         self._where(run_id),
@@ -1036,10 +1064,19 @@ class RunTask:
                 self._unclosed_end(attempts[-1:], attempts)
                 if decision == "paused":
                     # Its goal was paused: the work is kept, and the same candidate goes on from it on resume.
-                    resume_from = await self._keep_paused(run_id)
-                    resumed = resumed or bool(resume_from)
+                    kept = await self._keep_paused(run_id)
+                    go_on = _GoOn(kept, RESUMED) if kept else None
                     pending.insert(0, candidate)
                     continue
+                if decision == STEP_UP and harness is not None and route_result is not None:
+                    # Still going at its turn checkpoint: the tier above's first model goes on from its work.
+                    stepped = await self._step_up(route_result, harness)
+                    if stepped is not None:
+                        route_result, go_on = stepped
+                        tier, pending = route_result.tier, list(route_result.candidates)
+                        continue
+                    # Its work could not be handed over: the run ends as one at its limit did before the checkpoint.
+                    decision = "final"
                 if decision == "finished" and harness is not None:
                     return await self._finish(
                         request, prepared, route_result, candidate, harness, attempt, attempts, limit, spent
@@ -1826,9 +1863,7 @@ class RunTask:
             outcome, reason = await self._after_merge(loop, reason)
         return result(outcome, reason, loop.published, loop.spent), attempts
 
-    async def _kept_work(
-        self, request: RunTaskInput, prepared: PreparedRun, state: ResumeState
-    ) -> tuple[str, Candidate] | None:
+    async def _kept_work(self, request: RunTaskInput, prepared: PreparedRun, state: ResumeState) -> _GoOn | None:
         """The run a retried task goes on from, and the pair that made it: its last coding run, once that run's
         work is kept as a commit that is never pushed, the way a paused run's is (_keep). Its sandbox is gone, and
         its workspace stays in the task's run folder. None, so the task's first run starts from the base, when the
@@ -1857,7 +1892,7 @@ class RunTask:
             workflow.logger.info("%s: run %s left no work, so the task starts from the base", where, state.last_run)
             return None
         workflow.logger.info("%s: goes on from the work of run %s on %s", where, kept, state.last_by.label)
-        return kept, state.last_by
+        return _GoOn(kept, RETRIED, state.last_by)
 
     async def _fix_author(
         self, loop: "_Loop", request: RunTaskInput, prepared: PreparedRun, state: ResumeState
@@ -3177,8 +3212,10 @@ class RunTask:
         follows: str = "",
         from_run: str = "",
         attempt: int = 0,
+        step_up: bool = False,
     ) -> tuple[HarnessResult | None, str, str, Decimal]:
-        """One run on one candidate. Returns the result, the decision, why, and what the run spent.
+        """One run on one candidate. Returns the result, the decision, why, and what the run spent. step_up: the run
+        may stop at its turn checkpoint (_may_step_up), and then its decision is STEP_UP.
 
         A Task API task's run first records its prompt as run_prompt, so an operator sees what the run was given,
         and its provenance as run_provenance: the task it came from and the run it follows (follows).
@@ -3247,6 +3284,7 @@ class RunTask:
                         reads=self._reads,
                         # A coding task's run may end needs_work: _finish reads that end before it publishes.
                         needs_work=run_kind == "task" and self._task_type not in ("plan", "smoke"),
+                        step_up=step_up,
                         task_type=self._task_type,
                         task_kind=self._task_kind,
                         only_path=self._only_path,
@@ -3347,6 +3385,9 @@ class RunTask:
             return stopped, "paused", f"{detail}: its goal was paused", run_spent
         if harness.status == "FINISHED":
             return harness, "finished", detail, run_spent
+        if harness.end_reason == STEP_UP and workflow.patched(STEP_UP_PATCH):
+            # Still going at its turn checkpoint, which only a run that may step up has: no failure of anyone's.
+            return harness, STEP_UP, f"{detail}: {harness.error}", run_spent
         answer = failures.of_run("", harness.end_reason or "", harness.error or "")
         decision = self._decide(answer, failures.earlier_step("", harness.end_reason or ""))
         return harness, decision, f"{detail}: {harness.error}", run_spent
@@ -3505,6 +3546,76 @@ class RunTask:
             err.cause or err,
             extra={"problem": "outside"},
         )
+
+    def _may_step_up(
+        self, request: RunTaskInput, prepared: PreparedRun, route_result: RouteResult | None, candidate: Candidate
+    ) -> bool:
+        """Whether a task's coding run may stop at its turn checkpoint and hand its work to the tier above
+        (docs/specs/run-step-up.md): once a workflow, for a routed run on one of its route's own pairs, when the
+        route found a tier above with a different first model, under the task's own max_tier. Not a planning or smoke
+        task. A workflow from before own_ceiling was sent keeps its ceiling, which may be a person's."""
+        if self._stepped_up or prepared.pinned or route_result is None or not self._task_id:
+            return False
+        if request.task_type in ("plan", "smoke") or not route_result.above or not route_result.above_candidates:
+            return False
+        if candidate.label not in {c.label for c in route_result.candidates}:
+            # A retry's pair that goes first is not this tier's: its own tier may be the one above.
+            return False
+        if route_result.above_candidates[0].model == candidate.model:
+            # The same model on another profile: a handover would only lose the run's context.
+            return False
+        ceiling = request.ceiling if request.own_ceiling is None else request.own_ceiling
+        if ceiling and (
+            ceiling not in route_result.tiers
+            or route_result.tiers.index(route_result.above) > route_result.tiers.index(ceiling)
+        ):
+            return False
+        return workflow.patched(STEP_UP_PATCH)
+
+    async def _step_up(self, route_result: RouteResult, harness: HarnessResult) -> tuple[RouteResult, _GoOn] | None:
+        """Hands a run still going at its turn checkpoint to the tier above: keeps its work, writes the brief the next
+        model starts with, and records the route to that tier (method step_up), so what reads the task's tier reads
+        the stronger one. None when the work could not be kept or told: the run then ends as one at its limit did."""
+        try:
+            work = await self._activity(
+                step_up_work,
+                StepUpRequest(harness.run_id, harness.turns, list(harness.plan), harness.answer or ""),
+                start_to_close_timeout=CLEANUP_TIMEOUT,
+                retry_policy=PREPARE_RETRY,
+            )
+        except ActivityError as err:
+            if isinstance(err.cause, CancelledError):
+                raise
+            workflow.logger.warning(
+                "%s: could not hand the run's work to a stronger model: %s",
+                self._where(harness.run_id),
+                err.cause or err,
+                extra={"problem": "defect"},
+            )
+            return None
+        self._stepped_up = True
+        up = RouteResult(
+            tier=route_result.above,
+            method=STEP_UP,
+            confidence=None,
+            candidates=list(route_result.above_candidates),
+            tiers=list(route_result.tiers),
+            on_exhausted=route_result.on_exhausted,
+            classifier_usd="0",
+            config_id=route_result.config_id,
+            thinking=route_result.above_thinking,
+        )
+        if self._task_id:
+            self._route_no += 1
+            await self._record(record_route, RouteRecord(self._task_id, self._route_no, up.tier, "", up))
+        workflow.logger.info(
+            "%s: steps up from tier %s to %s, candidates %s",
+            self._where(harness.run_id),
+            route_result.tier,
+            up.tier,
+            ", ".join(c.label for c in up.candidates),
+        )
+        return up, _GoOn(work.from_run, work.told)
 
     @staticmethod
     def _escalation(route_result: RouteResult | None, request: RunTaskInput) -> str | None:

@@ -243,6 +243,26 @@ def with_a_key(candidates: list[Candidate], providers: list[str] | None, tier: s
     return kept
 
 
+def above(config: Any, tier: str, providers: list[str] | None) -> tuple[str, list[Candidate], str | None]:
+    """The tier above TIER in the router's order, its candidates that the payer's keys can run (with_a_key), and its
+    thinking level, else the router's: where a run still going at its turn checkpoint steps up to (workflows.py,
+    RunTask._may_step_up). ("", [], None) on the top tier, for a tier the router does not name, and when no candidate
+    of the tier above has a key."""
+    names = [str(t.name) for t in config.tiers]
+    if tier not in names or names.index(tier) + 1 >= len(names):
+        return "", [], None
+    up = config.tiers[names.index(tier) + 1]
+    try:
+        pairs = [candidate(c.engine, c.model) for c in getattr(up, "candidates", None) or ()]
+        candidates = with_a_key(pairs, providers, str(up.name))
+    except ValueError:
+        return "", [], None
+    if not candidates:
+        return "", [], None
+    thinking = getattr(up, "thinking", None) or getattr(config, "thinking", None)
+    return str(up.name), candidates, getattr(thinking, "value", thinking)
+
+
 @cache
 def _file_router() -> AiRouteClassifier:
     return AIFactory.get_route_classifier()
