@@ -5993,6 +5993,7 @@ name used more than once in the code has its module beside it.
 |---|---|---|
 | `Job` | none (dataclass) | Describes a job that models do, and what it requires. |
 | `Kind` | none (dataclass) | Defines a configuration kind, its first version and its checks. |
+| `Numbers` (`config/trust.py`) | none (dataclass) | Holds the numbers a Muxxy dev's trust is worked out from. |
 
 #### `costs`
 
@@ -6033,6 +6034,7 @@ name used more than once in the code has its module beside it.
 
 | Class | Parent | Purpose |
 |---|---|---|
+| `Added` (`planner/trust.py`) | none (dataclass) | One new entry on a Muxxy dev's trust record, with their level before and after it. |
 | `Answered` | none (dataclass) | Returns an Overview answer, its suggested steps and cost. |
 | `Cache` | none | Briefly keeps the last successful reading of goal costs. |
 | `Check` (`planner/check_limits.py`) | none (dataclass) | Names a check whose time limit is too low, with its limit and its usual time. |
@@ -6051,6 +6053,7 @@ name used more than once in the code has its module beside it.
 | `Review`, `Improve` (`planner/stages.py`) | none; meet `stages.Stage` | The stages of a goal's document: each one's turn, need, standing, awaited kind and what the goal's read shows of it. `Improve` and `Plan` meet `stages.Follows`: the button that offers the stage after a stop. |
 | `Lives` (`planner/specs.py`) | none (dataclass) | Where a goal's specification lives: a file with its repo and path, an issue with its ref, or an upload. |
 | `Narratives` | none | Serves stored narratives, rewriting in the background when facts change. |
+| `Need`, `Standing` (`planner/change_authors.py`) | none (dataclasses) | Say whose change to Muxxy's own repo a task's is, who must approve it and why. |
 | `NewGoal` | none (dataclass) | Carries the values for creating a goal. |
 | `NextSteps` | none | Serves a goal's What's left: its follow-ups, the issues it left, and the stored suggestions, rewritten in the background when facts change. |
 | `Overview` | none | Keeps one Overview's report and its daily model costs. |
@@ -6060,6 +6063,7 @@ name used more than once in the code has its module beside it.
 | `Proposal` | none (dataclass) | Returns a proposed goal statement, its additions, questions and cost. |
 | `Repo` | none (dataclass) | Describes a registered repo, its tracker and its checks. |
 | `Reads` | none (dataclass) | Names the planner's own reads a conversation's tools answer from: the goal list, a goal's row, its plan and the search. |
+| `Score` (`planner/trust.py`) | none (dataclass) | Gives a Muxxy dev's level, the share of their changes approved and how many it counts. |
 | `Starts` (`planner/start_items.py`) | none | Starts one goal from items of another goal's What's left. |
 | `Item`, `Started` (`planner/started_items.py`) | none (dataclasses) | Hold an item a goal was started from as it was shown, and the goal it started. |
 | `Session` | none (dataclass) | Holds what one conversation's tools share: what they read through, the needs Muxxy described, the tools called, the goal or task the conversation is on and whether its console runs commands. |
@@ -6092,6 +6096,8 @@ name used more than once in the code has its module beside it.
 | `_Loop` | none | Carries pull request, head and spend through the review loop. |
 | `ActingInterceptor` | `Interceptor` | Sets the acting operator around each Temporal activity. |
 | `Again` | none (dataclass) | Reports the checks run again on a commit, and the workflow runs GitHub refused. |
+| `ApprovalDue` | none (dataclass) | Tells a workflow whether a change to Muxxy's own repo waits for a person, was approved or needs nobody. |
+| `ApprovalRequest` | none (dataclass) | Asks that about one task's pull request. |
 | `Attempt` | none (dataclass) | Records one attempted candidate and how its outcome was read. |
 | `AttemptRecord` | none (dataclass) | Records a run in the run table and an event. |
 | `Base` | none (dataclass) | Reports base-branch checks, including those this look reran. |
@@ -6104,10 +6110,12 @@ name used more than once in the code has its module beside it.
 | `BaseRequest` | none (dataclass) | Asks to bring base commits into a pull request's branch. |
 | `BudgetHold` | none (dataclass) | Marks a running task as waiting on an operator, or not. |
 | `Candidate` | none (dataclass) | Pairs a harness profile with a model for a run. |
+| `Change` (`run_service/change_facts.py`) | none (dataclass) | Holds a pull request as the code host has it now: its head, base and files. |
 | `ChecksRequest` | none (dataclass) | Asks for the checks on a commit, with the pull request whose head may have moved. |
 | `ChecksResult` | none (dataclass) | Reports how a commit's checks ended, or that they're pending, with the base's failures and the stopped checks apart. |
 | `CleanupResult` | none (dataclass) | Reports a run's grant spend after its cleanup. |
 | `CommentRequest` | none (dataclass) | Asks to comment on a task's pull request. |
+| `Decision` (`run_service/change_gate.py`) | none (dataclass) | Says whether a change to Muxxy's own repo may merge, and who approved it or must. |
 | `DeliverRequest` | none (dataclass) | Carries an operator's message to a run. |
 | `Earlier` | none (dataclass) | Holds what a task ran again before: re-runs since a person's retry, and starts at a commit. |
 | `FailedBaseCheck` | none (dataclass) | Describes a failed base check and its final output. |
@@ -6197,8 +6205,12 @@ name used more than once in the code has its module beside it.
 
 | Class | Parent | Purpose |
 |---|---|---|
+| `Approvals` (`tasks/approval_api.py`) | none | Serves the presses on a change that waits for an approval, and what its approver reads. |
+| `Approver` (`tasks/approvals.py`) | none (dataclass) | Names who approved a change, and what let them. |
 | `Caller` | none (dataclass) | Identifies a Task API caller and the actor for audit events. |
+| `Held`, `Shown` (`tasks/approvals.py`) | none (dataclasses) | Say whether an approval covers a change now, and what its approver was shown. |
 | `NewTask` | none (dataclass) | Carries the values for creating a task. |
+| `Press` (`tasks/approval_api.py`) | none (dataclass) | One press a person may make, with the change as it was read for it. |
 | `TaskClient` | none; meets `TaskPages` | Calls the Task API to create, read and change tasks. |
 
 #### `trackers`
