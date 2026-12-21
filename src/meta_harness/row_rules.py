@@ -81,6 +81,11 @@ BY_TASK = (
 )
 # The tables whose rows belong to one person, by their owner: no other reads them, an admin included.
 BY_OWNER = ("planner.talk_line", "planner.user_notice")
+# The tables a Muxxy dev's trust is decided from (planner/trust.py, planner/muxxy_devs.py): a sysadmin's and the
+# services' alone. A dev who read them would know their score. The secret the spot checks are drawn with is nobody's
+# but the services'.
+BY_SYSADMIN = ("planner.trust_record", "planner.muxxy_change", "planner.issue_authors")
+BY_SERVICE = ("planner.trust_secret",)
 # Read only through their store, which applies the owner's rule itself.
 BY_STORE = ("events.event",)
 
@@ -146,6 +151,8 @@ RULES: dict[str, str] = {
     },
     **{table: f"{EVERYTHING} OR task_id IS NULL OR task_id IN (SELECT id FROM {TASK})" for table in BY_TASK},
     **{table: f"{EVERYTHING} OR lower(owner) = {READER}" for table in BY_OWNER},
+    **{table: f"{EVERYTHING} OR {ADMIN}" for table in BY_SYSADMIN},
+    **{table: EVERYTHING for table in BY_SERVICE},
 }
 
 

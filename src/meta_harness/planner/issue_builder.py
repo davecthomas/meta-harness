@@ -68,7 +68,7 @@ from typing import Any
 
 from meta_harness import ai, errors, issue_text, outbound, spend
 from meta_harness.outbound import credentials
-from meta_harness.planner import assignees, completing, copies, filings, ready, sizing, splits
+from meta_harness.planner import assignees, completing, copies, filings, muxxy_devs, ready, sizing, splits
 from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
 from meta_harness.run_service import provenance, writing
 from meta_harness.trackers.base import TrackerError, has_section, with_section
@@ -149,6 +149,9 @@ class Draft:
     sized: sizing.Sized | None = None
     # The ref of the issue a goal took in, which `take_in` makes ready in place; "" for an issue to file.
     ref: str = ""
+    # The ref of the issue whose words this one holds a part of, whose authors are then its own (muxxy_devs.of_draft);
+    # "" for one written from its goal. The parts of an issue a goal took in (`ref`) hold that issue's.
+    split_from: str = ""
 
 
 @dataclass(frozen=True)
@@ -277,6 +280,10 @@ async def _write(
     )
     if issue is None:
         return await _write_parts(draft, split[0], writer, events, filed)
+    if new or await asyncio.to_thread(muxxy_devs.kept, issue.ref) is None:
+        # Before any goal is told of it: who wrote the words it holds decides who approves the change that comes of it.
+        whose = await asyncio.to_thread(muxxy_devs.of_draft, draft.goal_id, draft.split_from or draft.ref)
+        await asyncio.to_thread(muxxy_devs.keep, issue.ref, whose)
     if filed is not None:
         await filed(issue, part)
     if draft.epic or getattr(issue, "state", "open") != "open":
@@ -509,6 +516,9 @@ async def write_sections(
         outbound.Blocked: A text could not be checked for credentials.
     """
     added = [] if added is None else added
+    if sections and (whose := await asyncio.to_thread(muxxy_devs.people, [signed.by])):
+        # The tracker names Muxxy as who changed the issue, so the person whose words these are is kept here.
+        await asyncio.to_thread(muxxy_devs.keep, ref, whose)
     for heading, text in sections:
         title = await outbound.for_tracker(heading, ref, outbound.TITLE, outbound.FIXED)
         said = await outbound.for_tracker(text, ref, outbound.BODY, source, provenance=signed)

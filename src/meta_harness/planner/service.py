@@ -188,6 +188,7 @@ from meta_harness.planner import (
     yolo,
     planning_spend,
     users,
+    trust_api,
     splits,
     shipped,
     filings,
@@ -3898,6 +3899,7 @@ def create_app(
 
     spec_draft.register(app, operator, spec_issue, spec_drafter)
     users.register(app, operator, events)
+    trust_api.register(app, operator, events, tracker)
     notices.register(app, operator)
     invite_email.register(app, operator, events)
     public_pages.register(app, operator, events)

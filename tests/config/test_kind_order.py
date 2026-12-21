@@ -20,6 +20,7 @@ TABS = [
     "profiles",
     "skills",
     "system_health",
+    "trust",
     "machine_prices",
     "other_harnesses",
     "advanced",

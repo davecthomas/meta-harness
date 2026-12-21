@@ -1254,6 +1254,33 @@ REGISTRY: list[EventType] = [
         _object({"email": {"type": "string"}, "from": {"type": "string"}, "to": {"type": "string"}}, ["email", "to"]),
     ),
     EventType("user_deprovisioned", 1, _object({"email": {"type": "string"}}, ["email"])),
+    # A Muxxy dev's trust record gained an entry (planner/trust.py). It names no goal, task or owner, so only
+    # sysadmins receive it (owners.event_clause).
+    EventType(
+        "trust_entry_added",
+        1,
+        _object({"email": {"type": "string"}, "outcome": {"type": "string"}}, ["email", "outcome"]),
+    ),
+    # A Muxxy dev's trust level moved. It names only them, whose console alone is told, and not the level: their own
+    # read says it (GET /v1/me/trust).
+    EventType("trust_level_changed", 1, _object({"owner": {"type": "string"}}, ["owner"])),
+    # What a sysadmin did to a dev's trust record, for the Audit page: started it over, marked a merged change as
+    # reverted, or removed that mark. change: the change's pull request.
+    EventType(
+        "trust_started_over",
+        1,
+        _object({"email": {"type": "string"}, "reason": {"type": "string"}}, ["email"]),
+    ),
+    EventType(
+        "trust_change_marked_reverted",
+        1,
+        _object({"email": {"type": "string"}, "change": {"type": "string"}}, ["email", "change"]),
+    ),
+    EventType(
+        "trust_mark_removed",
+        1,
+        _object({"email": {"type": "string"}, "change": {"type": "string"}}, ["email", "change"]),
+    ),
     # A user signed in for the first time since they were invited (planner/users.py signed_in). Every sysadmin's
     # Inbox tells of it (planner/informs.py). first_name: the one Google gave, or none.
     EventType(
@@ -2325,6 +2352,12 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "post_withheld": (),
     "tool_call": (),
     "tool_result": (),
+    "trust_change_marked_reverted": ("users",),
+    "trust_entry_added": ("users",),
+    # What the dev may approve moves with their level, and so do their needs.
+    "trust_level_changed": ("account", "needs"),
+    "trust_mark_removed": ("users",),
+    "trust_started_over": ("users",),
     "turn_finished": (),
     "turn_started": (),
     "user_deprovisioned": ("users",),

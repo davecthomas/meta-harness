@@ -125,6 +125,16 @@ def no_goal_is_on_muxxys_own_repo(monkeypatch):
     from meta_harness.planner import muxxy_devs
 
     monkeypatch.setattr(muxxy_devs, "own_repo", lambda: "")
+    # A deployment that cannot name its repo holds every repo's merge once there is a Muxxy dev (muxxy_devs.is_own).
+    monkeypatch.setattr(muxxy_devs, "any_dev", lambda: False)
+
+
+@pytest.fixture(autouse=True)
+def trust_is_read_afresh():
+    """No test reads whether a Muxxy dev is trusted from what an earlier one remembered (planner/trust.py)."""
+    from meta_harness.planner import trust
+
+    trust.forget()
 
 
 @pytest.fixture

@@ -470,12 +470,14 @@ def create_app(
         return session_claims(request.cookies.get(SESSION_COOKIE, ""), signing_key).get("view") == "user"
 
     def refused_by_table(request: Request, who: str) -> Response | None:
-        """The 403 for a request about an area of the access table the person's role does not hold at the level it
-        needs, or None (auth.table_refusal). Every check of a request uses this with the role it sends (role_of), so a
+        """The 403 or 404 for a request about an area of the access table the person's role does not hold at the level
+        it needs, or None (auth.table_refusal). Every check of a request uses this with the role it sends (role_of), so a
         sysadmin's view as a regular user is held here and in the services, not only on the page. It reads the path
         the edge forwards, so a service's own check of the same table answers the same."""
         refused = auth.table_refusal(who, role_of(who, as_user(request)), request.method, request.scope["path"])
-        return None if refused is None else private(JSONResponse({"detail": str(refused)}, status_code=403))
+        return (
+            None if refused is None else private(JSONResponse({"detail": str(refused)}, status_code=refused.answers()))
+        )
 
     def role_of(who: str, viewing_as_user: bool) -> str:
         """The role a service is told the user has (X-MH-Role): admin for the sysadmin, muxxy_dev for a Muxxy dev,
@@ -677,7 +679,7 @@ def create_app(
             "identity": who,
             "roles": roles,
             "role": role,
-            "areas": access_levels.levels_of(role, who),
+            "areas": access_levels.levels_of(role, who, trusted=users.trusted(who)),
         }
         if is_admin(who) and verify is not None:
             # A sysadmin may view the console as a regular user, and is told when they are.

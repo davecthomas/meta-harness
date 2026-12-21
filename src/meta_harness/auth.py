@@ -65,11 +65,12 @@ def not_system(actor: str | None) -> None:
         raise NotAllowed(f"{actor!r} is the name of Muxxy's own goals. Send your own name as who is acting")
 
 
-def table_refusal(who: str, role: str, method: str, path: str) -> NotAllowed | None:
+def table_refusal(who: str, role: str, method: str, path: str) -> NotAllowed | errors.NotThere | None:
     """The error for a request about an area of the access table (access_levels.py) that the person, in this role,
     does not hold at the level the request needs, or None when they do or it is about no area. The edge asks it of
     every request it forwards or answers, and every service's routes ask it again (held_to_table), of the same path,
-    so the two never disagree. Every change in the table is a sysadmin's, so the error names them."""
+    so the two never disagree. Every change in the table is a sysadmin's, so the error names them. An area whose
+    level is none answers 403, but for the ones that answer 404 (access_levels.UNSAID)."""
     found = access_levels.asks(method, path)
     if found is None:
         return None
@@ -81,6 +82,8 @@ def table_refusal(who: str, role: str, method: str, path: str) -> NotAllowed | N
         return NotAllowed(
             f"{who or 'You'} can read this, but not change it.", "Only a sysadmin can change it. Ask a sysadmin."
         )
+    if area in access_levels.UNSAID:
+        return errors.NotThere("There is nothing here. Check the address, or go back to the page you came from")
     return NotAllowed(f"{who or 'You'} cannot see this.", "Only a sysadmin can see it. Ask a sysadmin.")
 
 

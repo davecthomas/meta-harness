@@ -4735,5 +4735,80 @@
       "asks"
     ],
     "additionalProperties": true
+  },
+  "trust_entry_added v1": {
+    "additionalProperties": true,
+    "properties": {
+      "email": {
+        "type": "string"
+      },
+      "outcome": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "email",
+      "outcome"
+    ],
+    "type": "object"
+  },
+  "trust_level_changed v1": {
+    "additionalProperties": true,
+    "properties": {
+      "owner": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "owner"
+    ],
+    "type": "object"
+  },
+  "trust_started_over v1": {
+    "additionalProperties": true,
+    "properties": {
+      "email": {
+        "type": "string"
+      },
+      "reason": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "email"
+    ],
+    "type": "object"
+  },
+  "trust_change_marked_reverted v1": {
+    "additionalProperties": true,
+    "properties": {
+      "change": {
+        "type": "string"
+      },
+      "email": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "email",
+      "change"
+    ],
+    "type": "object"
+  },
+  "trust_mark_removed v1": {
+    "additionalProperties": true,
+    "properties": {
+      "change": {
+        "type": "string"
+      },
+      "email": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "email",
+      "change"
+    ],
+    "type": "object"
   }
 }

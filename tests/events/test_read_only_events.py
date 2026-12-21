@@ -145,7 +145,10 @@ def test_a_team_goals_events_reach_another_dev_without_those_that_carry_spend(mo
 
 
 # The Audit page's changes by people, as it asks for them (console/src/features/admin/AdminPages.tsx).
-AUDIT_TYPES = "config_changed,kill_switch_changed,user_invited,user_role_changed,user_deprovisioned"
+AUDIT_TYPES = (
+    "config_changed,kill_switch_changed,user_invited,user_role_changed,user_deprovisioned,"
+    "trust_change_marked_reverted,trust_mark_removed,trust_started_over"
+)
 
 
 def test_audit_gives_each_reader_the_changes_by_people_they_read():
@@ -164,6 +167,13 @@ def test_audit_gives_each_reader_the_changes_by_people_they_read():
         ("user_invited", 2, {"email": f"{mark}@example.com", "role": "user"}),
         ("user_role_changed", 1, {"email": f"{mark}@example.com", "from": "user", "to": "muxxy_dev"}),
         ("user_deprovisioned", 1, {"email": f"{mark}@example.com"}),
+        (
+            "trust_change_marked_reverted",
+            1,
+            {"email": f"{mark}@example.com", "change": "https://github.com/a/b/pull/9"},
+        ),
+        ("trust_mark_removed", 1, {"email": f"{mark}@example.com", "change": "https://github.com/a/b/pull/9"}),
+        ("trust_started_over", 1, {"email": f"{mark}@example.com"}),
     ]
     with TestClient(create_app(service_keys=KEYS), headers=AUTH) as http:
         events = [

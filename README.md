@@ -492,6 +492,7 @@ the console's **Configuration** page, which checks them when saved. At startup, 
 | `repos.json` | The repositories tasks may run on |
 | `trackers.json` | Issue trackers and their sites |
 | `system_health.json` | Muxxy Health: filing and fixing Muxxy's own defects, when a defect is high, the monthly budget and the fix goals' level |
+| `trust.json` | When a Muxxy dev's changes to Muxxy's own repo merge with no second person |
 | `other_harnesses.json` | The coding harnesses the Costs page compares Muxxy with: each one's model and seat price |
 | `machine_prices.json` | The machine types the Scale and cost page models: each one's CPUs, memory and hourly price |
 | `output_limits.json` | The most output tokens a run asks each model for in one reply |

@@ -220,6 +220,12 @@ first versions.
   seat prices. A save refuses a model ai-api-unified cannot price, a bad price or seat count, and a name used twice.
   A bad entry read later falls back on the shipped harness of the same name, or is left out, and the planner lists
   it in Needs you, since a wrong comparison costs nothing.
+- `trust` holds the four numbers that decide a Muxxy dev's trust level (`config/trust.py`): how many of a new dev's
+  changes the sysadmin reviews first, how many entries the score counts, the share that makes a dev trusted and how
+  often a trusted dev's change is spot checked. Its first version is `config/trust.json`: 3, 10, 80% and one in 5.
+  Only a sysadmin reads it, and to anyone else it answers 404. A save refuses a number that is missing or outside 1 to
+  100. A saved document that breaks this holds every merge of a Muxxy dev's change until it is fixed, since a default
+  taken in its place could trust someone the sysadmin does not. See [Muxxy devs](#muxxy-devs).
 - `machine_prices` holds the machine types the Scale and cost page models (`costs/scale.py`), up to twenty, and the
   region their prices are for: each one's machine type, CPUs, memory in GiB and price per hour. Its first version is
   `config/machine_prices.json`, on-demand prices in us-central1. A save refuses a name that is not a Compute Engine
