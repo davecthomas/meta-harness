@@ -19,7 +19,7 @@ import { KeyNumbers } from "./KeyNumbers";
 import { RecordsStart } from "./RecordsStart";
 import { CostChart } from "./CostChart";
 import { seriesColor } from "../../components/SeriesChart";
-import { cssPercent, dateTimeWithZone, money, percentChange, share } from "../../display";
+import { cssPercent, dateRange, dateTimeWithZone, money, percentChange, share } from "../../display";
 import { StatGrid, StatTile } from "../../components/StatTile";
 
 // Performance: what Muxxy costs over time, where the money goes, and where it is heading. An admin
@@ -358,7 +358,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
               note={
                 <>
                   <Rate value={costs.rates?.total} per={per} />
-                  <span style={{ display: "block" }}>{`${costs.from} to ${costs.to}`}</span>
+                  <span style={{ display: "block" }}>{dateRange(costs.from, costs.to)}</span>
                 </>
               }
               info="Everything spent in these days, in the category and filters chosen above."
