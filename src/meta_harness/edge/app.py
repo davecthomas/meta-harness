@@ -139,7 +139,7 @@ ROUTES: list[tuple[str, str, str]] = [
     # How each reviewer's findings turned out, for the Admin menu's Reviewers page.
     ("/v1/reviewers", "MH_TASKS_URL", "http://127.0.0.1:8302"),
     ("/v1/events", "MH_EVENTS_URL", "http://127.0.0.1:8301"),
-    ("/v1/kill-switch", "MH_SCHEDULER_URL", "http://127.0.0.1:8304"),
+    ("/v1/kill-switch", environment.MH_SCHEDULER_URL.name, environment.MH_SCHEDULER_URL.default),
 ]
 # A deploy restarts each service for a few seconds. A request that cannot connect is tried again for this
 # long: a refused connection means the service never saw it, so even a change is safe to send again.

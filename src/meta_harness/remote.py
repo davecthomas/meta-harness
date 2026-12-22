@@ -76,6 +76,7 @@ SYSTEMS: dict[str, System] = {
     "tasks": System("Muxxy's task service", 30.0, retrying.THROUGH_RESTART),
     "planner": System("Muxxy's planner", 30.0, retrying.THROUGH_RESTART),
     "events": System("Muxxy's event service", 10.0, retrying.THROUGH_RESTART),
+    "scheduler": System("Muxxy's scheduler", 5.0, retrying.THROUGH_RESTART),
     "harness": System("the run's sandbox", 10.0),
 }
 

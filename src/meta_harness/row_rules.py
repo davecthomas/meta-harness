@@ -74,6 +74,7 @@ BY_TASK = (
     "run_service.routing_decision",
     "run_service.run",
     "scheduler.repo_area_lock",
+    "scheduler.sandbox_slot",
     "scheduler.task_hold",
     "supervisor.standing",
     "tasks.approval",

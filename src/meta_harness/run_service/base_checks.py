@@ -332,6 +332,8 @@ async def run_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
                 request.image,
                 sandbox.Resources.from_profile(request.profile),
                 await asyncio.to_thread(sandbox.services_for, request.profile),
+                # The slot is its task's, which is in flight while its base is checked.
+                task_id=request.task_id,
             ),
         )
         for command in mine:

@@ -6,11 +6,14 @@ Every MH_ADMISSION_SECONDS the meta-harness scheduler runs one admission pass:
    running, and renews the rest by LOCK_TTL, so a review loop that runs for
    hours keeps its lock. A lock row is a task slot in use: a task that ends
    `ready` or `review_unresolved` gives its row back, and its open pull
-   request keeps its paths (step 3).
+   request keeps its paths (step 3). It frees the sandbox slots whose sandbox
+   must be gone (slots.py), which are a record and decide nothing here.
 2. It takes queued tasks by priority, then age, users taking turns
    (fair_order). A task starts while fewer tasks hold locks than the task
    policy's max_parallel, a sysadmin goal's as any other. The limit is read
-   each pass, so a saved change applies at the next one.
+   each pass, so a saved change applies at the next one. It is the last check,
+   after those of step 3, so a task held for it (`system_parallel`) waits for
+   nothing else.
 3. It holds a task whose goal is not active, whose `block` goal has spent
    to its blocking line (its `max_usd` plus its allowed overage; a `warn`
    goal is never held for budget), whose goal already runs its
@@ -37,6 +40,8 @@ a pass admits nothing but stops nothing: running tasks finish.
 Every task a pass does not start has a reason, saved as its hold (holds.py)
 with a kind a page can act on, and recorded as `task_held` when the reason
 is new or has changed. The Task API serves a queued task's hold as `held`.
+With its holds each pass records the minute's demand: the slots held, the
+tasks that wait only for a slot, and the tasks in flight (slots.py).
 
 Blocked tasks are not queued: the planner queues them once their
 dependencies close.
@@ -49,12 +54,14 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Any, Awaitable, Callable
 
-from meta_harness import db, local_repos, outside, shown
+import psycopg
+
+from meta_harness import db, local_repos, outside, passes, shown
 from meta_harness.tasks import kinds
 from meta_harness.tasks import spend as spend_sum
 from meta_harness.events.client import stable_event_id
 from meta_harness import display
-from meta_harness.scheduler import holds
+from meta_harness.scheduler import holds, slots
 from meta_harness.supervisor import pulls
 from meta_harness.scheduler.holds import Hold
 
@@ -67,6 +74,8 @@ MARK_SECONDS = 5.0
 # The lock row of a task that takes no area: it only counts the task as running.
 NO_AREA = ""
 LOCK_TTL = timedelta(hours=6)
+# How often a pass deletes old slots and demand.
+DAY_SECONDS = 86400.0
 # The statuses of a task that ended with its pull request open. A goal sweep watches that pull request and moves the
 # task on when it merges (closed) or closes unmerged (canceled): planner/sweep.py.
 AT_PULL_REQUEST = ("ready", "review_unresolved")
@@ -191,6 +200,8 @@ class Admission:
         await self._stop_running(engaged, result)
         await self._hand_over_messages()
         await self._release_and_renew(result)
+        # The slots are a record, so a failure to free one stops nothing.
+        await passes.part("stale slots", lambda: asyncio.to_thread(slots.free_stale))
         queued = await asyncio.to_thread(self.tasks.list, ["queued"], None, None)
         found: dict[str, Hold] = {}
         if engaged or draining:
@@ -223,13 +234,17 @@ class Admission:
                 per_goal[goal_id] = per_goal.get(goal_id, 0) + 1
         ordered = await self._in_turn(queued, in_flight, goals)
 
-        async def admit(task: dict) -> None:
-            """Starts the task if its goal, its budget and its repo's areas let it; else records why it waits."""
+        async def admit(task: dict, full: bool) -> None:
+            """Starts the task if its goal, its budget, its repo's areas and the limit let it; else records why it
+            waits. full: as many tasks run as may at once. The task's areas are then only looked at, and the limit
+            holds it when nothing else does."""
             hold = await self._goal_hold(task, goals, spend)
             if hold is None:
                 hold = self._goal_parallel_hold(task, goals, per_goal)
             if hold is None:
-                hold = await self._take_areas(task, opened, goals)
+                hold = await self._take_areas(task, opened, goals, take=not full)
+            if hold is None and full:
+                hold = _limit_hold(in_flight)
             if hold is not None:
                 found[task["id"]] = hold
                 return
@@ -280,17 +295,8 @@ class Admission:
                     {"goal_id": task["goal_id"]},
                 )
                 continue
-            if len(in_flight) >= limit and not smoke:
-                found[task["id"]] = Hold(
-                    # Its name is from before System health's slots: see holds.KINDS.
-                    "system_parallel",
-                    f"{_tasks(len(in_flight))} {'is' if len(in_flight) == 1 else 'are'} running, the most Muxxy "
-                    "runs at once. This one starts when one ends",
-                    {"holders": sorted(in_flight)},
-                )
-                continue
-            await admit(task)
-        await self._save_holds(found, result)
+            await admit(task, full=len(in_flight) >= limit and not smoke)
+        await self._save_holds(found, result, limit)
         return result
 
     async def _down(self) -> outside.System | None:
@@ -305,15 +311,26 @@ class Admission:
             )
             return None
 
-    async def _save_holds(self, found: dict[str, Hold], result: AdmissionResult) -> None:
+    async def _save_holds(self, found: dict[str, Hold], result: AdmissionResult, limit: int | None = None) -> None:
         """Saves why each task this pass did not start waits, and records task_held for each reason that is new
-        or has changed. A task the pass started, or that is queued no longer, has no hold any more."""
+        or has changed. A task the pass started, or that is queued no longer, has no hold any more. The minute's
+        demand is saved with them. limit: the most tasks at once, when the pass read it to admit by."""
         result.held.update({task_id: hold.reason for task_id, hold in found.items()})
-        for task_id in await asyncio.to_thread(holds.save, found):
+        if limit is None:
+            limit = await passes.part("demand limit", lambda: _read(self.max_running))
+        saved = await passes.part("demand", lambda: asyncio.to_thread(_save_with_demand, found, limit))
+        if saved is None:
+            # The demand could not be recorded, which undid the holds saved with it: they are saved on their own.
+            saved = await asyncio.to_thread(holds.save, found), False
+        changed, new_minute = saved
+        for task_id in changed:
             hold = found[task_id]
             self.events.emit(
                 "task_held", {"reason": hold.reason, "kind": hold.kind}, task_id=task_id, actor="scheduler"
             )
+        if new_minute:
+            # Asked once a minute, not every pass.
+            await passes.when_due("old slots", DAY_SECONDS, lambda: asyncio.to_thread(slots.delete_old))
 
     async def _hand_over_messages(self) -> None:
         """Hands each operator message to its task's RunTask workflow as a signal, then marks it delivered. One
@@ -420,11 +437,11 @@ class Admission:
             task["id"]: task for task in [*self._holding.values(), *queued, *waiting] if has_open_pull_request(task)
         }
 
-    async def _take_areas(self, task: dict, opened: dict[str, dict], goals: dict) -> Hold | None:
+    async def _take_areas(self, task: dict, opened: dict[str, dict], goals: dict, take: bool = True) -> Hold | None:
         """Locks the task's areas, or says which tasks hold them: a task writing in them, and, for a task that
         writes a new change, a task whose pull request on them is open, in any goal. A task that goes back to its
         own open pull request waits only for a writer: two open pull requests waiting for each other would never
-        start."""
+        start. With take False it locks nothing, for a task that cannot start in this pass."""
         areas = areas_for(task)
         repo = task["repo"].lower()
         reviewed: dict[str, list[str]] = {}
@@ -434,7 +451,7 @@ class Admission:
                 if other["id"] != task["id"] and other["repo"].lower() == repo and conflicts(areas, paths):
                     reviewed[other["id"]] = paths
         # The rows of a task with its pull request open count no writer: its pull request holds its paths above.
-        writing = await asyncio.to_thread(_lock, task["id"], repo, areas, set(opened), not reviewed)
+        writing = await asyncio.to_thread(_lock, task["id"], repo, areas, set(opened), take and not reviewed)
         if not writing and not reviewed:
             return None
         about = {**self._holding, **opened}
@@ -596,6 +613,36 @@ def _while_reviewing(task: dict) -> bool:
     return kinds.of(task) in kinds.WHILE_REVIEWING
 
 
+def _limit_hold(in_flight: set[str]) -> Hold:
+    """Why a task waits when as many run as may at once and nothing else holds it."""
+    return Hold(
+        # Its name is from before System health's slots: see holds.KINDS.
+        "system_parallel",
+        f"{_tasks(len(in_flight))} {'is' if len(in_flight) == 1 else 'are'} running, the most Muxxy "
+        "runs at once. This one starts when one ends",
+        {"holders": sorted(in_flight)},
+    )
+
+
+def _save_with_demand(found: dict[str, Hold], limit: int | None) -> tuple[list[str], bool]:
+    """Saves a pass's holds and the minute's demand in one transaction, so the two never disagree. Returns the tasks
+    whose reason is new or changed, and whether the pass began the minute."""
+    waiting = sum(1 for hold in found.values() if hold.kind == "system_parallel")
+    with db.session(autocommit=True) as conn, conn.transaction():
+        changed = holds.save_in(conn, found)
+        return changed, slots.record_demand(conn, waiting, _running(conn), limit)
+
+
+def _running(conn: psycopg.Connection) -> int:
+    """How many tasks are in flight, a deploy's smoke task left out: it is not work an operator would stop, and no
+    demand for a larger VM. Every admitted task holds at least one area lock row."""
+    row = conn.execute(
+        "SELECT count(DISTINCT task_id) FROM scheduler.repo_area_lock WHERE expires_at > now() AND repo <> %s",
+        (str(local_repos.smoke_repo()).lower(),),
+    ).fetchone()
+    return int(row[0]) if row else 0
+
+
 def _tasks(count: int) -> str:
     """A count of tasks as a person says it: 1 task, 2 tasks."""
     return f"{count} task{'' if count == 1 else 's'}"
@@ -619,19 +666,16 @@ def kill_switch() -> dict:
         row = conn.execute(
             "SELECT engaged, changed_by, reason, changed_at, draining FROM scheduler.kill_switch WHERE id = 1"
         ).fetchone()
-        # A deploy's smoke task is not work an operator would stop: with only one running, nothing is running,
-        # and the console's Stop everything stays away. It showed after every deploy.
-        running = conn.execute(
-            "SELECT count(DISTINCT task_id) FROM scheduler.repo_area_lock WHERE expires_at > now() AND repo <> %s",
-            (str(local_repos.smoke_repo()),),
-        ).fetchone()[0]
+        # With only a deploy's smoke task running, nothing is running, and the console's Stop everything stays away.
+        # It showed after every deploy.
+        running = _running(conn)
     return {
         "engaged": row[0],
         "changed_by": row[1],
         "reason": row[2],
         "changed_at": row[3].isoformat(),
         "draining": row[4],
-        "running": int(running),
+        "running": running,
     }
 
 

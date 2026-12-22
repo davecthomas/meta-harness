@@ -6,8 +6,9 @@ reading the reason's words:
 - `goal_budget`: its goal has spent to its blocking line, or is stopped by its budget
 - `goal_status`: its goal is paused, planning or closed
 - `goal_parallel`: its goal already runs its own parallel limit
-- `system_parallel`: running tasks already fill the task policy's max_parallel. The name is older than the slots
-  once kept for System health's goals, and means the deployment's limit
+- `system_parallel`: running tasks already fill the task policy's max_parallel, and nothing else holds the task: a
+  pass looks at it last. The name is older than the slots once kept for System health's goals, and means the
+  deployment's limit
 - `goal_unread`: its goal could not be read, so whether it may start is not known
 - `repo_area`: another task holds its repo area, in any goal: it is writing its change there, or its pull request
   there is open (admission.has_open_pull_request). detail.goals names each holder's goal, and
@@ -62,26 +63,30 @@ class Hold:
 def save(held: dict[str, Hold]) -> list[str]:
     """Save one pass's holds: every task the pass did not start, with why. Any other task loses its row: it
     started, or is queued no longer. Returns the tasks whose reason is new or changed, for task_held."""
-    changed: list[str] = []
     with db.session(autocommit=True) as conn, conn.transaction():
-        known = {
-            row[0]: row[1]
-            for row in conn.execute("SELECT task_id, reason FROM scheduler.task_hold FOR UPDATE").fetchall()
-        }
-        gone = [task_id for task_id in known if task_id not in held]
-        if gone:
-            conn.execute("DELETE FROM scheduler.task_hold WHERE task_id = ANY(%s)", (gone,))
-        for task_id, hold in held.items():
-            if known.get(task_id) == hold.reason:
-                conn.execute("UPDATE scheduler.task_hold SET last_checked = now() WHERE task_id = %s", (task_id,))
-                continue
-            conn.execute(
-                "INSERT INTO scheduler.task_hold (task_id, kind, reason, detail) VALUES (%s, %s, %s, %s) "
-                "ON CONFLICT (task_id) DO UPDATE SET kind = EXCLUDED.kind, reason = EXCLUDED.reason, "
-                "detail = EXCLUDED.detail, since = now(), last_checked = now()",
-                (task_id, hold.kind, hold.reason, Jsonb(hold.detail)),
-            )
-            changed.append(task_id)
+        return save_in(conn, held)
+
+
+def save_in(conn: psycopg.Connection, held: dict[str, Hold]) -> list[str]:
+    """`save`, in the caller's transaction, for a pass that records more beside its holds."""
+    changed: list[str] = []
+    known = {
+        row[0]: row[1] for row in conn.execute("SELECT task_id, reason FROM scheduler.task_hold FOR UPDATE").fetchall()
+    }
+    gone = [task_id for task_id in known if task_id not in held]
+    if gone:
+        conn.execute("DELETE FROM scheduler.task_hold WHERE task_id = ANY(%s)", (gone,))
+    for task_id, hold in held.items():
+        if known.get(task_id) == hold.reason:
+            conn.execute("UPDATE scheduler.task_hold SET last_checked = now() WHERE task_id = %s", (task_id,))
+            continue
+        conn.execute(
+            "INSERT INTO scheduler.task_hold (task_id, kind, reason, detail) VALUES (%s, %s, %s, %s) "
+            "ON CONFLICT (task_id) DO UPDATE SET kind = EXCLUDED.kind, reason = EXCLUDED.reason, "
+            "detail = EXCLUDED.detail, since = now(), last_checked = now()",
+            (task_id, hold.kind, hold.reason, Jsonb(hold.detail)),
+        )
+        changed.append(task_id)
     return changed
 
 

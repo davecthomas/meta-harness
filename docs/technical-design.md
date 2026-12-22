@@ -140,8 +140,8 @@ workflow's history is in Temporal, so a service continues from there after a res
 goals every minute, and the scheduler checks tasks every three seconds. Both intervals are defaults.
 
 **Connections.** The planner sends tasks to the task service. The scheduler reads them and starts workflows in
-Temporal. The worker takes its work from Temporal and updates the task service. The edge forwards the console's
-requests to the API services.
+Temporal. The worker takes its work from Temporal and updates the task service. It tells the scheduler when each
+sandbox starts and goes. The edge forwards the console's requests to the API services.
 
 **When one fails.** systemd restarts it. An error in one goal's sweep does not stop the others. A failed scheduler or
 Task Manager pass is logged, and the next pass runs. If a workflow cannot start, the scheduler releases the task's
@@ -4444,27 +4444,26 @@ who must act on each task, and acts when its rules allow. Stopped work always ha
 
 ### What stops a task from starting
 
-`scheduler/admission.py` checks every `MH_ADMISSION_SECONDS` (3) and saves why each task waits.
+`scheduler/admission.py` checks every `MH_ADMISSION_SECONDS` (3) and saves why each task waits. It looks at the kill
+switch and the systems outside Muxxy first, then for each task at its goal, its goal's budget, its goal's own limit, its
+paths and, last, the global limit. The first that holds the task is its reason.
 
 - **Kill switch:** `stop` and `drain` block new tasks.
-- **Global limit:** `max_parallel` (10 as shipped) limits running users' tasks, but smoke tasks are exempt. A task
-  waiting for it has the hold `system_parallel`, a name older than the system slots.
-- **System slots:** a sysadmin goal's task (`audience` sysadmin) runs only in the task policy's `system_parallel`
-  slots (2 as shipped, 0 turns them off), and every other task only in the `max_parallel` slots. A user's task never takes a
-  system slot, and a sysadmin goal's task never takes a user's slot. A sysadmin goal's task waiting for a system slot
-  has the hold `system_lane`. Users take turns for a free slot:
-  the next task is the first waiting task of the user with the fewest tasks running or already picked
-  (`admission.fair_order`), so one user's queue of twenty does not delay another's one. Both lanes share the path
-  locks. A task whose goal cannot be read waits (`goal_unread`), and a running one counts against both lanes. No
-  task but smoke starts while both lanes' slots together are in use.
+- **Global limit:** `max_parallel` (10 as shipped) limits the tasks in flight, a sysadmin goal's as any other. Smoke
+  tasks are exempt. A task is in flight from its start until it ends or stops at its pull request, between its runs
+  too. A task waiting for the limit has the hold `system_parallel`. The limit is checked last, so nothing else held
+  that task at that pass. Users take turns for a free slot: the next task is the first waiting task of the user with
+  the fewest tasks running or already picked (`admission.fair_order`), so one user's queue of twenty does not delay
+  another's one.
 - **The VM's ceiling:** `MH_MAX_SANDBOXES`, which the VM works out at each boot from its own memory
   (`capacity.py`). It keeps 16 GB for the services. Each run takes its sandbox, at the largest profile's memory cap,
   and its own Postgres, and one run more is left for a deploy's smoke task. So the machine type is the one setting
-  a resize changes (VM replacement, below). A save refuses a `max_parallel` that, with `system_parallel` (2 when the policy names none), is above
-  the ceiling. A policy the VM outgrew runs at the room the VM has beside `system_parallel`. The scheduler lists it
-  in what needs the operator, and sends its settings report again when it fits, so the need goes without a restart.
+  a resize changes (VM replacement, below). A save refuses a `max_parallel` above the ceiling. A policy the VM outgrew
+  runs at the ceiling. The scheduler lists it in what needs the operator, and sends its settings report again when it
+  fits, so the need goes without a restart.
 - **Goal:** it must be active, except for a planning goal's planning task, and a reviewing goal's document review
-  runs and its document's fix task, known by their kind (`tasks/kinds.py`). It can have its own `max_parallel`.
+  runs and its document's fix task, known by their kind (`tasks/kinds.py`). It can have its own `max_parallel`. A task
+  whose goal cannot be read waits (`goal_unread`).
 - **Budget:** goal spending plus reserved budget must be below any blocking line.
 - **Dependencies:** a task stays `blocked` until they close.
 - **Paths:** a task waits while another task in any goal holds the same path, or one above or below it. A task
@@ -4486,6 +4485,25 @@ who must act on each task, and acts when its rules allow. Stopped work always ha
   its end.
 
 Unrenewed path locks expire after 6 hours. A lock per repo stops two schedulers taking the same path.
+
+### Sandbox slots and demand
+
+The scheduler records which sandboxes are alive and how many the work wanted (`scheduler/slots.py`). It is a record
+only. The global limit above still counts tasks in flight.
+
+- **A slot:** one row of `scheduler.sandbox_slot` for each run's sandbox. The worker's Lease step asks for it before the
+  sandbox starts (`POST /v1/slots`), with the run, its task, its workflow and the sandbox's memory limit. Every ask is
+  given at once.
+- **Giving it back:** the worker reads the peak memory of the sandbox and of its database from each container's
+  `memory.peak`. It removes the sandbox, then sends the peaks (`POST /v1/slots/{run_id}/release`). A sandbox that could
+  not be removed keeps its slot. A peak that could not be read is null.
+- **When the scheduler cannot be told:** the worker stops trying after 10 seconds and logs a warning. The run goes on.
+- **Stale slots:** each admission pass frees the slot of a task no longer in flight. It frees a slot with no task, such
+  as a base check's, once the slot is older than the longest harness profile's `max_minutes` plus 10 minutes.
+- **Each minute's demand:** a row of `scheduler.demand_minute` holds the most slots held in that minute, the most tasks
+  that waited only for the global limit, the most tasks in flight, and the limit. Each pass saves it in the transaction
+  that saves its holds. It leaves smoke tasks out. When it cannot save the demand, it saves the holds without it.
+- **Kept for 90 days:** once a day a pass deletes older rows of both.
 
 ### Kill switch
 
@@ -4925,7 +4943,7 @@ Each source file lists its routes. A new path prefix also needs an entry in `ROU
 | Planner | `planner/service.py` and the modules it registers | Services, operator keys and users, each user held to the access table |
 | Configuration, in the planner | `config/api.py` | Every user reads most kinds, the lists a form picks from, and `GET /v1/display`. Admins and operator keys change them |
 | Costs, in the planner | `costs/api.py` | Users see their own model costs. Admins see everything |
-| Scheduler | `scheduler/service.py` | Users may read the kill switch. Admins and operator keys may change it |
+| Scheduler | `scheduler/service.py` | Users may read the kill switch. Admins and operator keys may change it. The worker records sandbox slots |
 | Event service | `events/service.py` | Services may append. Users may only read |
 | Edge | `edge/app.py` | Users, held to the access table. Sign-in needs no session |
 
@@ -4938,7 +4956,7 @@ services use one database user, so the database doesn't enforce ownership.
 |---|---|
 | `planner` | Goals, issues, plans, reports, users, settings, key IDs and GitHub connections |
 | `tasks` | Tasks, messages and approvals |
-| `scheduler`, `supervisor` | Locks, the kill switch and holds; task responsibility and remedies |
+| `scheduler`, `supervisor` | Locks, the kill switch, holds, sandbox slots and each minute's demand; task responsibility and remedies |
 | `run_service` | Runs, routing, reserved budget and base checks |
 | `config`, `costs`, `events` | Configuration versions; daily costs; events and their schemas |
 
@@ -6407,6 +6425,7 @@ name used more than once in the code has its module beside it.
 | `Admission` | none | Decides which queued tasks to start, and starts them. |
 | `AdmissionResult` | none (dataclass) | Reports the tasks an admission pass changed or held. |
 | `Hold` | none (dataclass) | Explains why an admission pass didn't start a task. |
+| `SchedulerClient` | none | Asks the scheduler for a run's sandbox slot and gives it back. |
 
 #### `supervisor`
 

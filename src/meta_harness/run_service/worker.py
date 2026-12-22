@@ -22,7 +22,7 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
 
-from meta_harness import charter, clients, fallback, local_repos, prompts
+from meta_harness import charter, clients, environment, fallback, local_repos, prompts
 from meta_harness.config import advanced
 from meta_harness.config import skills as shipped_skills
 from meta_harness.outbound import rules as writing_rules
@@ -220,6 +220,9 @@ async def main() -> None:
     # still starts. Each is read again where it is used: a task it loads, a run's lease and its new files, a merge,
     # the run folder sweep, a model call and the writing pass.
     advanced.check_settings(WORKER_READS)
+    # The scheduler's address, which each run records its sandbox's slot with (scheduler/client.py). Read now, so a bad
+    # one is in the report below rather than found at the first run.
+    fallback.address(environment.MH_SCHEDULER_URL)
     # Which settings fell back to their default (fallback.py), for what needs the operator. A report that cannot
     # be recorded is printed; the worker still starts. It is sent again when a setting read while the worker runs
     # falls back or is fixed, so a sysadmin's save clears it with no restart.
