@@ -11,7 +11,7 @@ import asyncio
 from typing import Any
 
 from meta_harness import db
-from meta_harness.planner import issue_builder, store
+from meta_harness.planner import issue_builder, link_changes, store
 from meta_harness.planner.sweep import goal_tracker
 
 
@@ -48,11 +48,14 @@ async def file(
 
     async def keep(made: Any, part: issue_builder.Part | None) -> None:
         def taken() -> None:
+            changed: list[link_changes.Change] = []
             with db.session(autocommit=True) as conn:
-                store.add_refs(conn, goal["id"], [(made.ref, repo)])
+                store.add_refs(conn, goal["id"], [(made.ref, repo)], changed=changed)
                 # Taken in as it is: work the goal's records found is not held for its size or for naming no paths.
                 # A part waits for the earlier parts it names.
-                store.plan_keep(conn, goal["id"], made.ref, repo, list(part.after) if part else [])
+                after = list(part.after) if part else []
+                store.plan_keep(conn, goal["id"], made.ref, repo, after, changed=changed)
+            link_changes.record(events, changed, who)
 
         await asyncio.to_thread(taken)
 

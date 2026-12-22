@@ -31,7 +31,7 @@ from typing import Any, NamedTuple
 import psycopg
 
 from meta_harness import db, said
-from meta_harness.planner import copies, goal_types, plans, sound, split_rule, splits, store
+from meta_harness.planner import copies, goal_types, link_changes, plans, sound, split_rule, splits, store
 from meta_harness.planner.tracker import Issue
 
 log = logging.getLogger("meta_harness.planner")
@@ -99,11 +99,13 @@ def go_on(goal: dict[str, Any], plan: dict[str, Any], who: str, events: Any) -> 
     why = reach.why if reach else {}
     reasons = _reasons(plan, found, why)
     causes = _causes(plan, found, why, reach.waits if reach else {})
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
-        held = hold(conn, goal["id"], {ref: reasons[ref] for ref in refs if ref not in kept}, causes)
+        held = hold(conn, goal["id"], {ref: reasons[ref] for ref in refs if ref not in kept}, causes, changed)
         if part is not None:
             # The new tasks left out with them, for the goal's report (sound.keep). A held issue shows on its card.
             sound.keep(conn, goal["id"], [each for each in part.left_out if each["name"] not in refs])
+    link_changes.record(events, changed, who)
     log.info("goal %s: its intake held %s, which its plan's problems are about", goal["id"], ", ".join(held))
     if part is None:
         intake.close(goal["id"])
@@ -191,19 +193,25 @@ def problem(held_reason: str | None) -> str:
 
 
 def hold(
-    conn: psycopg.Connection, goal_id: str, reasons: dict[str, str], causes: dict[str, str] | None = None
+    conn: psycopg.Connection,
+    goal_id: str,
+    reasons: dict[str, str],
+    causes: dict[str, str] | None = None,
+    changed: list[link_changes.Change] | None = None,
 ) -> list[str]:
     """Holds each issue for its reason, and records its cause when it has one. Leaves an issue with a task, one removed from the goal and one split.
-    Returns the refs held."""
+    Returns the refs held. changed: gets what this changed of each link, for the caller to record once it is saved
+    (link_changes.record)."""
     done = []
     with conn.transaction():
         for ref, why in reasons.items():
-            made = conn.execute(
-                "UPDATE planner.issue_link SET held_kind = %s, held_reason = %s, held_system = NULL, "
-                "held_fix_at = NULL, held_text_hash = NULL, held_cause = %s WHERE ref = %s AND goal_id = %s "
-                "AND task_id IS NULL AND NOT dropped AND split_into IS NULL",
-                (HOLD, why, (causes or {}).get(ref) or None, ref, goal_id),
-            )
+            with link_changes.noting(conn, ref, changed):
+                made = conn.execute(
+                    "UPDATE planner.issue_link SET held_kind = %s, held_reason = %s, held_system = NULL, "
+                    "held_fix_at = NULL, held_text_hash = NULL, held_cause = %s WHERE ref = %s AND goal_id = %s "
+                    "AND task_id IS NULL AND NOT dropped AND split_into IS NULL",
+                    (HOLD, why, (causes or {}).get(ref) or None, ref, goal_id),
+                )
             if made.rowcount:
                 done.append(ref)
     return done
@@ -285,22 +293,30 @@ def record(events: Any, goal_id: str, lifted: Iterable[Lifted], who: str) -> Non
         )
 
 
-def restore(conn: psycopg.Connection, goal_id: str, lifted: Iterable[Lifted]) -> list[str]:
+def restore(
+    conn: psycopg.Connection,
+    goal_id: str,
+    lifted: Iterable[Lifted],
+    changed: list[link_changes.Change] | None = None,
+) -> list[str]:
     """Puts back the holds Plan again lifted (`lift`) when no planning run started for the issue, each with its reason
     and cause. Without them, the next sweep would show the issues as being planned, and their owner would lose the
     reason and the Plan again button. They go back together, so no sweep finds an issue held for a wait on one that is
     not held yet. Leaves an issue that got a task, left the goal, was split or took another hold meanwhile. The next
-    sweep takes the hash of its text again (`still_held`). Returns the refs whose hold is back."""
+    sweep takes the hash of its text again (`still_held`). Returns the refs whose hold is back. changed: as `hold`
+    takes it. A page or a pass may have read the issue while its hold was lifted, so each hold that is back has its
+    event."""
     back = []
     with conn.transaction():
         for hold in lifted:
-            done = conn.execute(
-                "UPDATE planner.issue_link SET held_kind = %s, held_reason = %s, held_cause = %s, "
-                "hold_auto_lifted = %s, held_system = NULL, held_fix_at = NULL, held_text_hash = NULL "
-                "WHERE ref = %s AND goal_id = %s AND task_id IS NULL AND NOT dropped "
-                "AND split_into IS NULL AND (held_kind IS NULL OR held_kind = %s)",
-                (HOLD, hold.reason, hold.cause, hold.auto_lifted, hold.ref, goal_id, UNPLANNED),
-            )
+            with link_changes.noting(conn, hold.ref, changed):
+                done = conn.execute(
+                    "UPDATE planner.issue_link SET held_kind = %s, held_reason = %s, held_cause = %s, "
+                    "hold_auto_lifted = %s, held_system = NULL, held_fix_at = NULL, held_text_hash = NULL "
+                    "WHERE ref = %s AND goal_id = %s AND task_id IS NULL AND NOT dropped "
+                    "AND split_into IS NULL AND (held_kind IS NULL OR held_kind = %s)",
+                    (HOLD, hold.reason, hold.cause, hold.auto_lifted, hold.ref, goal_id, UNPLANNED),
+                )
             if done.rowcount:
                 back.append(hold.ref)
     return back

@@ -49,7 +49,7 @@ from meta_harness import spend
 from meta_harness import charter, db, issue_text, outbound, retrying
 from meta_harness.events.client import Events, stable_event_id
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import copies, split_rule, store
+from meta_harness.planner import copies, link_changes, split_rule, store
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
@@ -194,24 +194,27 @@ async def save(events: Events, goal_id: str, ref: str, repo: str, issue: Issue, 
     The event is recorded whether or not the save happened or failed, since the goal paid for the sizing, and after
     the save, so a page the event sends to read again finds the new size."""
     try:
-        return await saved(goal_id, ref, repo, issue, sized.record(issue))
+        return await saved(events, goal_id, ref, repo, issue, sized.record(issue))
     finally:
         emit_sized(events, ref, goal_id, sized)
 
 
-async def saved(goal_id: str, ref: str, repo: str, issue: Issue, record: dict[str, Any]) -> dict[str, Any] | None:
+async def saved(
+    events: Events, goal_id: str, ref: str, repo: str, issue: Issue, record: dict[str, Any]
+) -> dict[str, Any] | None:
     """Saves a sizing RECORD (Sized.record) on the goal's link to the issue, as `save` does, and records no
     `issue_sized`: for a sizing recorded when it was paid for, such as the one the issue builder kept as it filed
     the issue (filings.sizing_of). Returns the record saved; None when nothing was saved."""
     record = {**record, "updated_at": issue.updated_at, "text_hash": copies.text_hash(issue.title, issue.body)}
     title, labels = issue.title[:300], list(dict.fromkeys(issue.labels))
     done = await asyncio.to_thread(
-        _save_sizing, ref, goal_id, repo, issue.depends_on, str(record["size"]), record, title, labels
+        _save_sizing, events, ref, goal_id, repo, issue.depends_on, str(record["size"]), record, title, labels
     )
     return record if done else None
 
 
 def _save_sizing(
+    events: Events,
     ref: str,
     goal_id: str,
     repo: str,
@@ -223,8 +226,11 @@ def _save_sizing(
 ) -> bool:
     """Saves the issue's sizing on the goal's link. False when nothing was saved: another goal holds the issue,
     or an operator removed it."""
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
-        return store.save_sizing(conn, ref, goal_id, repo, depends_on, size, record, title, labels)
+        done = store.save_sizing(conn, ref, goal_id, repo, depends_on, size, record, title, labels, changed)
+    link_changes.record(events, changed, "planner")
+    return done
 
 
 @cache

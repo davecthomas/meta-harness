@@ -66,6 +66,7 @@ from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from meta_harness import inbound
 from meta_harness import clients, kept, passes
+from meta_harness.events import announced
 from meta_harness import said, sorting
 from meta_harness import console_links, fallback, outbound
 from meta_harness import charter, prompts
@@ -88,6 +89,7 @@ from meta_harness import environment
 from meta_harness.planner import (
     label_watch,
     later_work,
+    link_changes,
     branch_checks,
     person_hold_api,
     person_steps,
@@ -873,7 +875,7 @@ def create_app(
                 if not picked:
                     return True
             issues, waiting = await issues_found(goal)
-            undecided = await asyncio.to_thread(ready.record, goal, waiting)
+            undecided = await asyncio.to_thread(ready.record, goal, waiting, events)
             if any(ready.unchosen(issue) for issue in waiting):
                 # Needs you asks a sysadmin to choose the project's pick-up status (ready.pickup), and the goal
                 # says why (actions.CHOOSE_PICKUP).
@@ -1544,6 +1546,15 @@ def create_app(
                     needs.WATCH_SECONDS,
                     lambda: asyncio.to_thread(needs.watch, tasks, events),
                     why="It finds what changes with time.",
+                )
+            )
+            # Each change to what pages and passes act on that no event said, found and told (events/announced.py).
+            started.append(
+                passes.every(
+                    "announced changes",
+                    announced.EVERY_SECONDS,
+                    lambda: asyncio.to_thread(announced.watch, events),
+                    why="It finds a change no event said.",
                 )
             )
             started.append(passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events)))
@@ -3825,7 +3836,7 @@ def create_app(
             )
             why = f"the goal's tasks could not be read ({err}), so no issue was closed. Close them from the goal's page"
             return {**goal_types.as_served(goal), "tasks": done, "issues": {"closed": [], "errors": [why]}}
-        closed = await cancel_issues.close_created(goal, goal_tracker(tracker, goal), who, kept)
+        closed = await cancel_issues.close_created(goal, goal_tracker(tracker, goal), who, kept, events)
         for error in closed["errors"]:
             # Most often the tracker failed; a tracker with no not-planned close also lands here.
             log.warning(
@@ -3964,8 +3975,11 @@ def create_app(
             return
 
         def place() -> tuple[list[tuple[str, str]], list[str]]:
+            changed: list[link_changes.Change] = []
             with app.state.pool.connection() as conn:
-                return issue_repo.place(conn, goal), issue_repo.lift_person_holds(conn, goal)
+                found = issue_repo.place(conn, goal, changed), issue_repo.lift_person_holds(conn, goal, changed)
+            link_changes.record(events, changed, who)
+            return found
 
         placed, lifted = await asyncio.to_thread(place)
         # A reviewing goal has no plan to take them in yet: its plan, once its review passes, reads them.
@@ -4037,7 +4051,7 @@ def create_app(
     specs.register(app, operator, load)
     goal_types.register(app, operator)
     document_flow.register(app, operator, flow)
-    cancel_issues.register(app, operator, load, tracker, tasks)
+    cancel_issues.register(app, operator, load, tracker, tasks, events)
     goal_edits.register(app, operator, goal_repos)
     goal_save.register(
         app,
@@ -4060,7 +4074,7 @@ def create_app(
             drop=drop,
         ),
     )
-    close_removed.register(app, operator, load, tracker)
+    close_removed.register(app, operator, load, tracker, events)
     person_hold_api.register(app, operator, load, events, plan_again, apply_change)
     goal_cleanup.register(app, operator)
     spec_files.register(app, operator, readable)

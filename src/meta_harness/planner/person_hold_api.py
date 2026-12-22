@@ -33,6 +33,7 @@ from meta_harness.planner import (
     goal_moves,
     goal_types,
     issue_repo,
+    link_changes,
     person_steps,
     plan_holds,
     plan_pass,
@@ -76,9 +77,12 @@ def register(
         )
         return link if held else None
 
-    def lift_person(goal_id: str, ref: str) -> bool:
+    def lift_person(goal_id: str, ref: str, who: str) -> bool:
+        changed: list[link_changes.Change] = []
         with db.session(autocommit=True) as conn:
-            return issue_repo.lift_person_hold(conn, goal_id, ref)
+            lifted = issue_repo.lift_person_hold(conn, goal_id, ref, changed)
+        link_changes.record(events, changed, who)
+        return lifted
 
     def lift_problem(goal_id: str, ref: str) -> list[plan_holds.Lifted]:
         with db.session(autocommit=True) as conn:
@@ -86,17 +90,19 @@ def register(
 
     def settle(goal_id: str, ref: str, lifted: list[plan_holds.Lifted], who: str, failed: bool) -> bool:
         """Puts back the plan problem holds Plan again lifted, unless the planning run now under way was given the
-        issue. A hold whose own issue that run was given stays lifted. Then says which stayed lifted, one event for
-        each. Returns whether the issue's own hold is back."""
+        issue. A hold whose own issue that run was given stays lifted. Then says which stayed lifted and which are
+        back, one event for each. Returns whether the issue's own hold is back."""
+        changed: list[link_changes.Change] = []
         with db.session(autocommit=True) as conn:
             if failed:
-                back = plan_holds.restore(conn, goal_id, lifted)
+                back = plan_holds.restore(conn, goal_id, lifted, changed)
             elif plan_holds.in_run(conn, goal_id, ref):
                 back = []
             else:
                 left = [hold for hold in lifted if not plan_holds.in_run(conn, goal_id, hold.ref)]
-                back = plan_holds.restore(conn, goal_id, left)
+                back = plan_holds.restore(conn, goal_id, left, changed)
         plan_holds.record(events, goal_id, [hold for hold in lifted if hold.ref not in back], who)
+        link_changes.record(events, changed, who)
         return ref in back
 
     async def plan_held(goal_id: str, ref: str, lifted: list[plan_holds.Lifted], who: str) -> tuple[list[str], bool]:
@@ -137,7 +143,7 @@ def register(
             lifted = await asyncio.to_thread(lift_problem, goal_id, ref)
             freed = bool(lifted)
         else:
-            freed = await asyncio.to_thread(lift_person, goal_id, ref)
+            freed = await asyncio.to_thread(lift_person, goal_id, ref, who)
         if not freed:
             raise errors.NotNow(
                 f"{ref} is not waiting for a person in this goal. Reload the page to see where it stands"

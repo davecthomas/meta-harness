@@ -21,7 +21,8 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI
 
 from meta_harness import access_levels, db, outbound
-from meta_harness.planner import closing, person_steps, store
+from meta_harness.events.client import Events
+from meta_harness.planner import closing, link_changes, person_steps, store
 from meta_harness.trackers.base import DONE, TrackerError, post_decision
 from meta_harness.run_service.provenance import COMMENT, Provenance
 
@@ -43,12 +44,14 @@ def _link(ref: str) -> dict | None:
         return store.link(conn, ref)
 
 
-def _closed(ref: str) -> None:
+def _closed(ref: str, events: Events, who: str) -> None:
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
-        store.set_link_state(conn, ref, "closed")
+        store.set_link_state(conn, ref, "closed", changed)
+    link_changes.record(events, changed, who)
 
 
-async def _step_done(found: Any, ref: str, goal_id: str, who: str) -> dict:
+async def _step_done(found: Any, ref: str, goal_id: str, who: str, events: Events) -> dict:
     """Close an issue left for a person as done, then say who took the step. Closed first, so a tracker that
     cannot close it leaves no comment saying it did."""
     try:
@@ -57,7 +60,7 @@ async def _step_done(found: Any, ref: str, goal_id: str, who: str) -> dict:
         raise errors.OutsideError(f"{ref} is still open: {err}. Close it in its tracker") from err
     if not closed:
         raise errors.OutsideError(f"{ref} could not be closed as done here. Close it in its tracker")
-    await asyncio.to_thread(_closed, ref)
+    await asyncio.to_thread(_closed, ref, events, who)
     try:
         text = await outbound.for_tracker(
             done(who), ref, outbound.COMMENT, outbound.FIXED, provenance=Provenance(COMMENT, goal=goal_id)
@@ -94,7 +97,7 @@ async def _wont_do(found: Any, link: dict, goal: dict, who: str) -> bool:
     return changed[0]
 
 
-def register(app: FastAPI, operator: Callable[..., str], load: store.Load, tracker: Any) -> None:
+def register(app: FastAPI, operator: Callable[..., str], load: store.Load, tracker: Any, events: Events) -> None:
     """Adds the route that closes an issue removed from a goal."""
     from meta_harness.planner.sweep import goal_tracker
 
@@ -116,7 +119,7 @@ def register(app: FastAPI, operator: Callable[..., str], load: store.Load, track
         if stepped and link["state"] != "open":
             return {"ref": ref, "closed": False}
         if stepped:
-            return await _step_done(found, ref, goal_id, who)
+            return await _step_done(found, ref, goal_id, who, events)
         changed = await _wont_do(found, link, goal, who)
-        await asyncio.to_thread(_closed, ref)
+        await asyncio.to_thread(_closed, ref, events, who)
         return {"ref": ref, "closed": changed}

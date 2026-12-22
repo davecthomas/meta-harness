@@ -537,7 +537,7 @@ async def _remove_unstarted(
     body = partial(outbound.for_tracker, said_text, ref, outbound.COMMENT, outbound.FIXED, provenance=signed)
     try:
         if await closing.close_with_reason(found, link, said_text, body, partial(found.close_unplanned, ref)):
-            await asyncio.to_thread(close_removed._closed, ref)
+            await asyncio.to_thread(close_removed._closed, ref, events, "planner")
     except (TrackerError, ValueError) as err:
         errors.append(f"{ref}: Muxxy took its fix issue out of the goal but could not close it: {err}")
 

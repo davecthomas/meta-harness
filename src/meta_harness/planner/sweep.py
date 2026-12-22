@@ -128,6 +128,7 @@ from meta_harness.planner import (
     intake,
     issue_repo,
     later_work,
+    link_changes,
     membership,
     muxxy_devs,
     plan_holds,
@@ -263,7 +264,7 @@ async def sweep_goal(
     await _cancel_for_closed_issues(goal, tasks, result)
     await _release_unblocked(goal, tracker, tasks, events, result)
     # Before the replies: an issue held for a person is told the step there.
-    await _hold_for_people(goal, tracker, tasks, result)
+    await _hold_for_people(goal, tracker, tasks, events, result)
     result.replied = await tracker_replies.write(goal, tracker, result.errors)
     # Before the goal is looked at for being met: for a tracker that is told, done is what closes an issue.
     # With the events, a started task's issue with no assignee is assigned too.
@@ -745,7 +746,7 @@ async def _take_in_one(
             "including its raw text, then press Run as written"
         )
         if reason != existing.get("held_reason"):
-            await asyncio.to_thread(_hold, issue.ref, reason, "reread")
+            await asyncio.to_thread(_hold, events, issue.ref, reason, "reread")
         result.held.append(issue.ref)
         return
     if existing and existing["task_id"]:
@@ -766,7 +767,7 @@ async def _take_in_one(
     # runs.
     if issue.repo and (existing or {}).get("held_kind") == store.NO_REPO:
         named = jira.repo_named(goal["repos"], issue.body, issue.labels)
-        if not named or not await asyncio.to_thread(_place, issue.ref, goal["id"], named):
+        if not named or not await asyncio.to_thread(_place, events, issue.ref, goal["id"], named):
             result.held.append(issue.ref)
             return
         existing, issue = await asyncio.to_thread(_link, issue.ref), replace(issue, repo=named)
@@ -784,6 +785,7 @@ async def _take_in_one(
         if not existing:
             await asyncio.to_thread(
                 _save,
+                events,
                 issue.ref,
                 goal["id"],
                 goal_repos.item_repo(goal["repos"]),
@@ -795,7 +797,7 @@ async def _take_in_one(
                 labels,
             )
         if not kept and reason != (existing or {}).get("held_reason"):
-            await asyncio.to_thread(_hold, issue.ref, reason, store.NO_REPO)
+            await asyncio.to_thread(_hold, events, issue.ref, reason, store.NO_REPO)
         result.held.append(issue.ref)
         return
     # An outsider's issue waits for an operator to read it: anyone may open an issue, and its text becomes an
@@ -811,10 +813,10 @@ async def _take_in_one(
         )
         if not existing:
             await asyncio.to_thread(
-                _save, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels
+                _save, events, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels
             )
         if reason != (existing or {}).get("held_reason"):
-            await asyncio.to_thread(_hold, issue.ref, reason, "outsider")
+            await asyncio.to_thread(_hold, events, issue.ref, reason, "outsider")
         result.held.append(issue.ref)
         return
     # An issue in another status than its project asks for stays where it is, until it is in that status: the goal's
@@ -828,14 +830,14 @@ async def _take_in_one(
             await ready.pickup(tracker)
         if not existing:
             await asyncio.to_thread(
-                _save, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels
+                _save, events, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels
             )
         seen = (issue.status, issue.awaits_status)
         if seen != ((existing or {}).get("tracker_status"), (existing or {}).get("awaits_status")):
             await asyncio.to_thread(_set_status, issue.ref, goal["id"], *seen)
         if (existing or {}).get("held_reason"):
             # What held it before is looked at again once its status is settled.
-            await asyncio.to_thread(_hold, issue.ref, None)
+            await asyncio.to_thread(_hold, events, issue.ref, None)
         result.waiting.append(issue.ref)
         return
     # A part may have been seen before its split was recorded, and kept as one that waits.
@@ -866,13 +868,13 @@ async def _take_in_one(
         )
         if not existing:
             await asyncio.to_thread(
-                _save, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels
+                _save, events, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels
             )
         if reason != (existing or {}).get("held_reason"):
             if unread is not None:
-                await asyncio.to_thread(_hold, issue.ref, reason, "outside", system=unread.id)
+                await asyncio.to_thread(_hold, events, issue.ref, reason, "outside", system=unread.id)
             else:
-                await asyncio.to_thread(_hold, issue.ref, reason, "access")
+                await asyncio.to_thread(_hold, events, issue.ref, reason, "access")
         result.held.append(issue.ref)
         return
     # An issue that is the same work as one the goal already took in is a copy: built too, it is the same change
@@ -883,14 +885,14 @@ async def _take_in_one(
     if original and not (existing or {}).get("run_anyway"):
         if not existing:
             await asyncio.to_thread(
-                _save, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels
+                _save, events, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels
             )
         reason = (
             f"it is the same work as {splits.short(original)}, which this goal already has: the same title, from "
             "the same plan or with the same text. Remove this copy from the goal, or press Run it too if both are meant"
         )
         if reason != (existing or {}).get("held_reason"):
-            await asyncio.to_thread(_hold, issue.ref, reason, "copy")
+            await asyncio.to_thread(_hold, events, issue.ref, reason, "copy")
         result.held.append(issue.ref)
         return
     # No plan, no start: a goal runs only what its approved plan decided on, or a part of such an issue
@@ -921,10 +923,10 @@ async def _take_in_one(
             reason = "it joined the goal after its plan was approved, so the plan does not cover it. Press Plan again"
         if not existing:
             await asyncio.to_thread(
-                _save, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels
+                _save, events, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels
             )
         if reason != (existing or {}).get("held_reason"):
-            await asyncio.to_thread(_hold, issue.ref, reason, "after_plan")
+            await asyncio.to_thread(_hold, events, issue.ref, reason, "after_plan")
         result.held.append(issue.ref)
         result.unplanned.append(issue.ref)
         return
@@ -944,7 +946,7 @@ async def _take_in_one(
             result.refused.append(issue.ref)
             return
         await asyncio.to_thread(
-            _save, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, reason, title, labels
+            _save, events, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, reason, title, labels
         )
         events.emit(
             "issue_refused",
@@ -964,7 +966,7 @@ async def _take_in_one(
     # goal taken it. Look again under the row's lock, so the original makes no task beside its smaller issues and
     # keeps the reason its split recorded, and a removed issue or another goal's makes none for this goal.
     # A sized issue has a link, as has one held before: if it is gone, the goal's repo was removed with it.
-    released = await asyncio.to_thread(_release, issue.ref, goal["id"], bool(size or existing))
+    released = await asyncio.to_thread(_release, events, issue.ref, goal["id"], bool(size or existing))
     if released == "split":
         result.held.append(issue.ref)
     if released != "released":
@@ -998,7 +1000,9 @@ async def _take_in_one(
         return
     # An operator may have removed the issue, or its repo from the goal, while the task was being made: the
     # link is saved only if the goal still covers the issue, and otherwise the task just made is canceled.
-    if not await asyncio.to_thread(_bind, issue.ref, goal["id"], issue.repo, open_deps, task["id"], title, labels):
+    if not await asyncio.to_thread(
+        _bind, events, issue.ref, goal["id"], issue.repo, open_deps, task["id"], title, labels
+    ):
         why = "its goal stopped covering its issue while the task was being made"
         try:
             await asyncio.to_thread(membership.end_task, tasks, task, why, "planner", "cancel")
@@ -1084,7 +1088,9 @@ async def new_task(
     return made
 
 
-async def _hold_for_people(goal: dict, tracker: Tracker, tasks: TaskClient, result: SweepResult) -> None:
+async def _hold_for_people(
+    goal: dict, tracker: Tracker, tasks: TaskClient, events: Events, result: SweepResult
+) -> None:
     """Hold for a person each open issue of the goal whose task closed because no change to the repository can do
     its work (run_service/shared.py NEEDS_PERSON), as a plan that left it for one holds it. Read from the goal's own
     links, whatever listed the issue: a System health goal has no label. A tracker told the task's progress moves
@@ -1107,7 +1113,7 @@ async def _hold_for_people(goal: dict, tracker: Tracker, tasks: TaskClient, resu
         if task is None or not person_steps.wanted(task.get("status_reason")):
             continue
         step, fix_at = person_steps.step(str(task["status_reason"]))
-        if not await asyncio.to_thread(_ran_for_person, goal["id"], link["ref"], task["id"], step, fix_at):
+        if not await asyncio.to_thread(_ran_for_person, events, goal["id"], link["ref"], task["id"], step, fix_at):
             continue
         result.held.append(link["ref"])
         if not getattr(told, "writes_progress", False):
@@ -1124,14 +1130,16 @@ async def _hold_for_people(goal: dict, tracker: Tracker, tasks: TaskClient, resu
             )
 
 
-def _ran_for_person(goal_id: str, ref: str, task_id: str, step: str, fix_at: str | None) -> bool:
+def _ran_for_person(events: Events, goal_id: str, ref: str, task_id: str, step: str, fix_at: str | None) -> bool:
     """Hold the issue for a person: its task's run found the work is a step no code change takes. The goal's System
     health problem is setup from then on. False when it was held so already, or its link has another task now."""
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
-        held = store.ran_for_person(conn, goal_id, ref, task_id, f"{person_steps.PREFIX} {step}", fix_at)
+        held = store.ran_for_person(conn, goal_id, ref, task_id, f"{person_steps.PREFIX} {step}", fix_at, changed)
         if held:
             health_store.left_for_person(conn, ref, goal_id, fix_at)
-        return held
+    link_changes.record(events, changed, "planner")
+    return held
 
 
 async def _retake(
@@ -1203,7 +1211,7 @@ async def _size(
         return size, recorded
     if not size and (filed := await asyncio.to_thread(filings.sizing_of, issue.ref, issue.title, issue.body)):
         # The issue builder sized it as it filed it, and recorded that as issue_sized: it is not paid for again.
-        record = await sizing.saved(goal["id"], issue.ref, issue.repo, issue, filed)
+        record = await sizing.saved(events, goal["id"], issue.ref, issue.repo, issue, filed)
         return None if record is None else (record["size"], record)
     try:
         return await taking_in.sized(goal, issue, tracker, events, sizer)
@@ -1572,10 +1580,13 @@ def _link(ref: str) -> dict | None:
         return store.link(conn, ref)
 
 
-def _place(ref: str, goal_id: str, repo: str) -> bool:
+def _place(events: Events, ref: str, goal_id: str, repo: str) -> bool:
     """Give an issue held for its repo the repo its text names, and lift the hold (store.place_link)."""
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
-        return store.place_link(conn, goal_id, ref, repo, None)
+        placed = store.place_link(conn, goal_id, ref, repo, None, changed)
+    link_changes.record(events, changed, "planner")
+    return placed
 
 
 def _links(goal_id: str) -> list[dict]:
@@ -1583,9 +1594,11 @@ def _links(goal_id: str) -> list[dict]:
         return store.links(conn, goal_id)
 
 
-def _save(ref, goal_id, repo, state, depends_on, task_id, refused_reason, title=None, labels=None) -> None:
+def _save(events: Events, ref, goal_id, repo, state, depends_on, task_id, refused_reason, title, labels) -> None:
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
-        store.save_link(conn, ref, goal_id, repo, state, depends_on, task_id, refused_reason, title, labels)
+        store.save_link(conn, ref, goal_id, repo, state, depends_on, task_id, refused_reason, title, labels, changed)
+    link_changes.record(events, changed, "planner")
 
 
 def _set_content(ref: str, goal_id: str, content: str) -> None:
@@ -1621,21 +1634,29 @@ def _set_status(ref: str, goal_id: str, status: str | None, awaits: str | None) 
         store.set_link_status(conn, ref, goal_id, status, awaits)
 
 
-def _hold(ref: str, reason: str | None, kind: str | None = None, system: str | None = None) -> None:
+def _hold(events: Events, ref: str, reason: str | None, kind: str | None = None, system: str | None = None) -> None:
     """Hold the issue, saying why and what holds it (failures.HOLDS), or with None let it go on. system: the
     outside system a hold of kind `outside` waits on."""
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
-        store.set_link_held(conn, ref, reason, kind, system)
+        store.set_link_held(conn, ref, reason, kind, system, changed=changed)
+    link_changes.record(events, changed, "planner")
 
 
-def _bind(ref, goal_id, repo, depends_on, task_id, title, labels) -> bool:
+def _bind(events: Events, ref, goal_id, repo, depends_on, task_id, title, labels) -> bool:
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
-        return store.bind_task(conn, ref, goal_id, repo, depends_on, task_id, title, labels)
+        bound = store.bind_task(conn, ref, goal_id, repo, depends_on, task_id, title, labels, changed)
+    link_changes.record(events, changed, "planner")
+    return bound
 
 
-def _release(ref: str, goal_id: str, linked: bool) -> str:
+def _release(events: Events, ref: str, goal_id: str, linked: bool) -> str:
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
-        return store.release_for_task(conn, ref, goal_id, linked)
+        released = store.release_for_task(conn, ref, goal_id, linked, changed)
+    link_changes.record(events, changed, "planner")
+    return released
 
 
 def _release_from_ended_goal(ref: str) -> bool:

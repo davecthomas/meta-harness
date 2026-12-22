@@ -14,7 +14,7 @@ import psycopg
 
 from meta_harness import db, work
 from meta_harness.events.client import Events
-from meta_harness.planner import ready, store
+from meta_harness.planner import link_changes, ready, store
 
 
 def hold(
@@ -27,11 +27,12 @@ def hold(
     picked: bool = True,
 ) -> list[str]:
     """Holds each (ref, repo) pair for the goal and records `issue_added` for each one held that it did not hold
-    before (`store.add_refs`). Returns those refs. `said` gets a sentence for each issue left out or moved. picked:
-    whether a person read the issues, so none is held for one to read."""
-    added = store.add_refs(conn, goal_id, pairs, said, picked=picked)
-    for ref in added:
-        events.emit("issue_added", {"ref": ref, "goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
+    before (`store.add_refs`). Returns those refs. conn saves each step as it ends, so an event finds what it says.
+    `said` gets a sentence for each issue left out or moved. picked: whether a person read the issues, so none is held
+    for one to read."""
+    changed: list[link_changes.Change] = []
+    added = store.add_refs(conn, goal_id, pairs, said, picked=picked, changed=changed)
+    link_changes.record(events, changed, who)
     return added
 
 
@@ -52,7 +53,7 @@ async def take_back(goal: dict, who: str, pairs: list[tuple[str, str]], events: 
     from meta_harness.planner.sweep import goal_tracker
 
     def held() -> list[str]:
-        with db.session(work.current()) as conn:
+        with db.session(work.current(), autocommit=True) as conn:
             return hold(conn, goal["id"], who, pairs, events, [])
 
     added = await asyncio.to_thread(held)

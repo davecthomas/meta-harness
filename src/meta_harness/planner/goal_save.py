@@ -25,6 +25,7 @@ from meta_harness.planner import (
     goal_changes_apply,
     goal_edits,
     issue_repo,
+    link_changes,
     membership,
     muxxy_devs,
     plan_review,
@@ -162,9 +163,11 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
                     unreachable = str(err)
         return fields, unreachable
 
-    def place(goal: dict) -> None:
+    def place(goal: dict, who: str) -> None:
+        changed: list[link_changes.Change] = []
         with db.session(autocommit=True) as conn:
-            issue_repo.place(conn, goal)
+            issue_repo.place(conn, goal, changed)
+        link_changes.record(hooks.events, changed, who)
 
     def outside(goal_id: str, what: str, err: Exception, done: dict) -> None:
         log.warning("goal %s: %s: %s", goal_id, what, err, extra={"problem": "outside"})
@@ -233,7 +236,7 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
             return
         try:
             closed = await cancel_issues.close_created(
-                goal, goal_tracker(hooks.tracker, goal), who, [], only=set(made), moved_off=made
+                goal, goal_tracker(hooks.tracker, goal), who, [], hooks.events, only=set(made), moved_off=made
             )
         except Exception as err:  # noqa: BLE001 - nothing is saved yet, and the issues stay open
             outside(goal["id"], "Muxxy could not close the issues", err, done)
@@ -285,7 +288,7 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
             if sent.adversarial_review is not None:
                 await asyncio.to_thread(plan_review.set_enabled, goal_id, sent.adversarial_review)
             if "repos" in changed:
-                await asyncio.to_thread(place, saved)
+                await asyncio.to_thread(place, saved, who)
             if BUDGET_FIELDS & set(changed):
                 try:
                     await budget_api.changed(saved, hooks.tasks, hooks.events, who)

@@ -24,7 +24,8 @@ import logging
 from typing import Any
 
 from meta_harness import db, goal_repos, issue_text
-from meta_harness.planner import filings, sizing, store, yolo
+from meta_harness.events.client import Events
+from meta_harness.planner import filings, link_changes, sizing, store, yolo
 from meta_harness.planner.tracker import acceptance_checks, issue_paths
 from meta_harness.trackers.base import (
     NO_STATUS,
@@ -96,7 +97,7 @@ def unchosen(found: Any) -> bool:
     return awaits == NOT_CHOSEN
 
 
-def record(goal: dict[str, Any], issues: list[Issue]) -> list[dict[str, Any]]:
+def record(goal: dict[str, Any], issues: list[Issue], events: Events) -> list[dict[str, Any]]:
     """Keep on the goal's list the issues planning leaves out for their status, so its owner can choose, and
     no longer ask about one that waits for nothing now. Returns the ones nobody has chosen for yet.
 
@@ -105,6 +106,7 @@ def record(goal: dict[str, Any], issues: list[Issue]) -> list[dict[str, Any]]:
     A goal in planning is not swept, so its planning run is what finds them. An issue another goal holds is
     left to that goal."""
     refs = {issue.ref for issue in issues}
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
         for link in store.links(conn, goal["id"]):
             if waiting(link) and link["ref"] not in refs:
@@ -116,9 +118,12 @@ def record(goal: dict[str, Any], issues: list[Issue]) -> list[dict[str, Any]]:
             if not link:
                 repo = goal_repos.item_repo(goal["repos"], issue.repo)
                 title, labels = issue.title[:300], list(dict.fromkeys(issue.labels))
-                store.save_link(conn, issue.ref, goal["id"], repo, "open", issue.depends_on, None, None, title, labels)
+                waits = issue.depends_on
+                store.save_link(conn, issue.ref, goal["id"], repo, "open", waits, None, None, title, labels, changed)
             store.set_link_status(conn, issue.ref, goal["id"], issue.status, issue.awaits_status)
-        return undecided(store.links(conn, goal["id"]))
+        links = store.links(conn, goal["id"])
+    link_changes.record(events, changed, "planner")
+    return undecided(links)
 
 
 def undecided(links: list[dict[str, Any]]) -> list[dict[str, Any]]:

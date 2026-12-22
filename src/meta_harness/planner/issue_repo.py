@@ -34,7 +34,7 @@ from typing import Any
 import psycopg
 
 from meta_harness import goal_repos
-from meta_harness.planner import person_steps, plans, splits, store
+from meta_harness.planner import link_changes, person_steps, plans, splits, store
 
 # What the recorded reason of an issue a plan found in another repo starts with (failures.hold_of reads it).
 FOUND = "a plan found its code is not in the goal's repos"
@@ -59,6 +59,7 @@ def hold(
     items: list[dict[str, Any]],
     issues: list[dict[str, Any]],
     read: list[str],
+    changed: list[link_changes.Change] | None = None,
 ) -> list[str]:
     """Hold for its repo each issue the plan's items leave out as work in another repo. issues: the issues the
     plan was made over, each with the repo its tracker gave it. read: the repos the planning run read
@@ -71,7 +72,8 @@ def hold(
             continue
         stand_in = goal_repos.item_repo(goal.get("repos") or [], repo_of.get(item["ref"]))
         try:
-            if store.hold_for_repo(conn, goal["id"], item["ref"], stand_in, reason(read, item["reason"]), read):
+            why = reason(read, item["reason"])
+            if store.hold_for_repo(conn, goal["id"], item["ref"], stand_in, why, read, changed):
                 held.append(item["ref"])
         except store.GoalError:
             continue
@@ -112,7 +114,9 @@ def given(link: dict[str, Any] | None, repos: list[str]) -> str:
     return link["repo"] if link["repo"].lower() in {name.lower() for name in repos} else ""
 
 
-def place(conn: psycopg.Connection, goal: dict[str, Any]) -> list[tuple[str, str]]:
+def place(
+    conn: psycopg.Connection, goal: dict[str, Any], changed: list[link_changes.Change] | None = None
+) -> list[tuple[str, str]]:
     """Give each issue the goal holds for its repo the one repo of the goal no plan ruled out for it. Returns
     each issue placed with its repo. An issue no plan ruled a repo out for is left held: nothing says which of
     the goal's repos its work is in, and only its own text settles that (sweep._take_in_one)."""
@@ -122,18 +126,20 @@ def place(conn: psycopg.Connection, goal: dict[str, Any]) -> list[tuple[str, str
             continue
         fits = left(link, goal.get("repos") or [])
         if len(fits) == 1 and store.place_link(
-            conn, goal["id"], link["ref"], fits[0], chosen(sorted(link["not_in_repos"]))
+            conn, goal["id"], link["ref"], fits[0], chosen(sorted(link["not_in_repos"])), changed
         ):
             placed.append((link["ref"], fits[0]))
     return placed
 
 
-def lift_person_hold(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
+def lift_person_hold(
+    conn: psycopg.Connection, goal_id: str, ref: str, changed: list[link_changes.Change] | None = None
+) -> bool:
     """Lift the hold of one issue the goal holds for a person, so the next plan or intake decides on it again.
     Clears the hold's kind, reason and place, and the plan's decision on it (planned_at), so no earlier plan
     covers it and runs it as a task before a new plan decides. Returns False, changing nothing, unless the goal holds the issue
     open, with no task, not dropped and not split, held for a person."""
-    with conn.transaction():
+    with conn.transaction(), link_changes.noting(conn, ref, changed):
         done = conn.execute(
             "UPDATE planner.issue_link SET held_kind = NULL, held_reason = NULL, held_fix_at = NULL, planned_at = NULL "
             "WHERE ref = %s AND goal_id = %s AND state = 'open' AND task_id IS NULL AND NOT dropped "
@@ -143,7 +149,9 @@ def lift_person_hold(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
         return done.rowcount > 0
 
 
-def lift_person_holds(conn: psycopg.Connection, goal: dict[str, Any]) -> list[str]:
+def lift_person_holds(
+    conn: psycopg.Connection, goal: dict[str, Any], changed: list[link_changes.Change] | None = None
+) -> list[str]:
     """Lift the hold of each issue the goal holds for a person whose repo the goal still has: a step a plan
     found under the old repos may not stand under the new ones. One in a removed repo, which the person chose
     to keep, stays held. Returns the refs lifted."""
@@ -153,7 +161,7 @@ def lift_person_holds(conn: psycopg.Connection, goal: dict[str, Any]) -> list[st
         for link in store.links(conn, goal["id"])
         if link.get("held_kind") == person_steps.HOLD
         and (link["repo"] or "").lower() in repos
-        and lift_person_hold(conn, goal["id"], link["ref"])
+        and lift_person_hold(conn, goal["id"], link["ref"], changed)
     ]
 
 
