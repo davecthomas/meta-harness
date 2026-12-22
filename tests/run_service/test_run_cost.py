@@ -777,7 +777,6 @@ async def test_a_424_missing_key_refusal_forgets_the_grant_mark_and_raises_no_mo
     assert gave_up == []
     assert await activities._revoke_grant("[test]", run_id) == "0"
 
-    # A 424 after an earlier live grant under the same run id preserves what that grant spent.
     live_id = _run_id()
     gateway.refuse = None
     await _issued(gateway, live_id, limit="4.00")
@@ -791,7 +790,6 @@ async def test_a_424_missing_key_refusal_forgets_the_grant_mark_and_raises_no_mo
     assert Decimal(await activities._revoke_grant("[test]", live_id)) == Decimal("1.20")
     assert gave_up == []
 
-    # A 503 still trips model_gateway and retries as GatewayUnavailable.
     outage_id = _run_id()
     gateway.refuse = 503
     outage_req = HarnessRequest(run_id=outage_id, prompt="p", candidate=CANDIDATE, spend_limit_usd="4.00")

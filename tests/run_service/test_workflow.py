@@ -547,8 +547,7 @@ async def test_a_planning_task_and_a_review_task_each_say_what_their_run_did(env
 
 @contextlib.contextmanager
 def memory_cost_store(rows: dict[str, Decimal | None]):
-    """In-memory stand-in for run_service.run_cost so unit and workflow tests exercise _kept_cost, _write_cost and
-    _forget_refused_grant without Postgres."""
+    """Track run costs in memory for tests without Postgres."""
 
     class Cursor:
         def __init__(self, row: tuple[Decimal | None] | None = None) -> None:

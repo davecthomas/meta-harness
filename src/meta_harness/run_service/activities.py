@@ -1341,8 +1341,7 @@ async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> s
             caller_id=user_keys.caller_id(owner),
         )
     except run_grants.RunGrantError as err:
-        # 424 means the user's profile lacks a key for this provider. Clear the mark and ask for a key
-        # without treating one user's missing key as a gateway outage.
+        # A missing provider key affects one user and should not count toward a gateway outage.
         if err.status == 424:
             await _forget_refused_grant(tag, request.run_id, fresh_in_store, fresh_here)
             raise ApplicationError(str(err), type="NoModelKey", non_retryable=True) from err
