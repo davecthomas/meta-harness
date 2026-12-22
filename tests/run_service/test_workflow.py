@@ -8,10 +8,14 @@ the task, and a used-up tier escalates once.
 
 import ast
 import asyncio
+import contextlib
+import json
 import uuid
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 
+import httpx
 import pytest
 from temporalio import activity
 from temporalio.activity import _Definition
@@ -21,8 +25,9 @@ from temporalio.client import WorkflowFailureError, WorkflowHandle
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
-from meta_harness import said
-from meta_harness.run_service import workflows
+from meta_harness import db, outside, remote, said, user_keys
+from meta_harness.planner import client as planner_client
+from meta_harness.run_service import activities, run_grants, workflows
 from meta_harness.run_service.shared import (
     AttemptRecord,
     Candidate,
@@ -538,3 +543,223 @@ async def test_a_planning_task_and_a_review_task_each_say_what_their_run_did(env
     result = await _run(env, script, task_type="plan", task_kind=kind)
 
     assert result.outcome_reason.startswith(words)
+
+
+@contextlib.contextmanager
+def memory_cost_store(rows: dict[str, Decimal | None]):
+    """Track run costs in memory for tests without Postgres."""
+
+    class Cursor:
+        def __init__(self, row: tuple[Decimal | None] | None = None) -> None:
+            self._row = row
+
+        def fetchone(self) -> tuple[Decimal | None] | None:
+            return self._row
+
+    class Connection:
+        def execute(self, sql: str, params: tuple = ()) -> Cursor:
+            if sql.startswith("SELECT"):
+                run_id = params[0]
+                return Cursor((rows[run_id],) if run_id in rows else None)
+            if sql.startswith("DELETE"):
+                run_id = params[0]
+                if run_id in rows and rows[run_id] is None:
+                    del rows[run_id]
+                return Cursor()
+            if sql.startswith("INSERT"):
+                run_id = params[0]
+                spent = params[1] if len(params) > 1 else None
+                if run_id not in rows:
+                    rows[run_id] = spent
+                elif spent is not None and (rows[run_id] is None or spent > rows[run_id]):
+                    rows[run_id] = spent
+                return Cursor()
+            raise AssertionError(f"unexpected SQL in memory_cost_store: {sql}")
+
+    yield Connection()
+
+
+async def test_pinned_planning_filters_to_owners_keys_and_424_fails_once_with_zero_spend(env, monkeypatch, tmp_path):
+    pin = "harness:pi-plan/claude:claude-opus-5-5,harness:pi-plan/openai-responses:gpt-6-sol"
+    monkeypatch.setenv(user_keys.SETTING, f"file:{tmp_path}")
+    monkeypatch.setenv("MH_SERVICE_KEY", "svc")
+    monkeypatch.setenv("GATEWAY_API_KEY", "gw")
+    monkeypatch.setenv("MH_CONFIG_SOURCE", "file")
+    monkeypatch.setattr(activities, "_COSTS_HERE", {})
+
+    rows: dict[str, Decimal | None] = {}
+    monkeypatch.setattr(db, "session", lambda *args, **kwargs: memory_cost_store(rows))
+
+    async def released(tag: str, run_id: str, ref: str) -> str:
+        return ""
+
+    monkeypatch.setattr(activities, "_release", released)
+
+    gave_up: list[tuple[str, str]] = []
+    monkeypatch.setattr(outside, "gave_up", lambda system, detail="": gave_up.append((system, detail)))
+
+    providers = ["openai"]
+
+    def fake_payer(self, task_id: str) -> dict:
+        return {"owner": "ana@example.com", "profile_id": "u-ana", "models": {}, "providers": list(providers)}
+
+    monkeypatch.setattr(planner_client.GoalsClient, "payer", fake_payer)
+
+    grant_posts: list[tuple[str, str]] = []
+    live_grants: dict[str, dict] = {}
+
+    def gateway_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/v1/run-grants":
+            body = json.loads(request.content)
+            grant_posts.append((body["engine"], body["model"]))
+            if body["engine"] == "claude":
+                return httpx.Response(
+                    424, json={"detail": "Model profile 'u-ana' names no credential_ref for anthropic"}
+                )
+            grant = {
+                "created": True,
+                "grant_key": "rg_ok",
+                "engine": body["engine"],
+                "model": body["model"],
+                "spend_limit_usd": body["spend_limit_usd"],
+                "spent_usd": "0.15",
+                "expires_at": "2026-12-22T00:00:00Z",
+            }
+            live_grants[body["run_id"]] = grant
+            return httpx.Response(200, json=grant)
+        run_id = request.url.path.rsplit("/", 1)[1]
+        if request.method == "GET":
+            grant = live_grants.get(run_id)
+            return httpx.Response(200, json=grant) if grant else httpx.Response(404, json={"detail": "not found"})
+        if request.method == "DELETE":
+            grant = live_grants.pop(run_id, None)
+            return httpx.Response(
+                200, json={"revoked": grant is not None, "spent_usd": grant["spent_usd"] if grant else "0"}
+            )
+        return httpx.Response(404)
+
+    monkeypatch.setattr(
+        run_grants,
+        "_client",
+        lambda: remote.connect("gateway", "http://gateway.test", transport=httpx.MockTransport(gateway_handler)),
+    )
+
+    recorded: list[AttemptRecord] = []
+    statuses: list[TaskStatusRequest] = []
+
+    @activity.defn(name="load_task")
+    async def load_task(task_id: str) -> TaskSpec:
+        return TaskSpec(
+            task_id=task_id,
+            status="queued",
+            repo="",
+            title="Plan: Test goal",
+            description="Plan this goal.",
+            checks=[],
+            pin=pin,
+            floor="",
+            ceiling="",
+            spend_limit_usd="4.00",
+            closes="",
+            task_type="plan",
+        )
+
+    @activity.defn(name="run_harness")
+    async def run_harness(request: HarnessRequest) -> HarnessResult:
+        tag = f"[{request.run_id}]"
+        try:
+            await activities._issue_grant(tag, request, activity.info().workflow_id)
+        except ApplicationError as err:
+            if err.non_retryable:
+                await activities._revoke_grant(tag, request.run_id)
+            raise
+        spent = await activities._revoke_grant(tag, request.run_id)
+        return HarnessResult(
+            attempt=1,
+            run_id=request.run_id,
+            status="FINISHED",
+            end_reason="completed",
+            reattached=False,
+            turns=1,
+            failed_calls=0,
+            tokens_in=10,
+            tokens_out=5,
+            usd=0.15,
+            files_changed=[],
+            answer="Plan drafted.",
+            answer_source="final_text",
+            spend_limit_usd=request.spend_limit_usd,
+            grant_spent_usd=spent,
+        )
+
+    @activity.defn(name="set_task_status")
+    async def set_task_status(request: TaskStatusRequest) -> str:
+        statuses.append(request)
+        return request.status
+
+    @activity.defn(name="record_attempt")
+    async def record_attempt(record: AttemptRecord) -> None:
+        recorded.append(record)
+
+    @activity.defn(name="record_prompt")
+    async def record_prompt(record: RunPromptRecord) -> None:
+        del record
+
+    wf_activities = [
+        load_task,
+        activities.prepare,
+        run_harness,
+        activities.cleanup_run,
+        set_task_status,
+        record_attempt,
+        record_prompt,
+    ]
+    queue = f"test-pinned-keys-{uuid.uuid4().hex[:8]}"
+    async with Worker(env.client, task_queue=queue, workflows=[RunTask], activities=wf_activities):
+        result = await env.client.execute_workflow(
+            RunTask.run,
+            RunTaskInput(task="", task_id="t-plan-openai"),
+            id=f"run-task-openai-{uuid.uuid4().hex[:8]}",
+            task_queue=queue,
+        )
+
+    assert result.outcome == "planned"
+    assert [a.candidate for a in result.attempts] == ["harness:pi-plan/openai-responses:gpt-6-sol"]
+    assert grant_posts == [("openai-responses", "gpt-6-sol")]
+    assert gave_up == []
+
+    # Mid-run key removal: prepare allows claude, then the gateway answers 424 at grant time.
+    providers[:] = ["anthropic"]
+    grant_posts.clear()
+    recorded.clear()
+    statuses.clear()
+    gave_up.clear()
+    rows.clear()
+    activities._COSTS_HERE.clear()
+
+    async with Worker(env.client, task_queue=queue, workflows=[RunTask], activities=wf_activities):
+        with pytest.raises(WorkflowFailureError):
+            await env.client.execute_workflow(
+                RunTask.run,
+                RunTaskInput(task="", task_id="t-plan-424"),
+                id=f"run-task-424-{uuid.uuid4().hex[:8]}",
+                task_queue=queue,
+            )
+
+    assert grant_posts == [("claude", "claude-opus-5-5")]
+    assert [(r.attempt.attempt, r.attempt.decision, Decimal(r.attempt.spent_usd)) for r in recorded] == [
+        (1, "final", Decimal("0"))
+    ]
+    assert gave_up == []
+    end = statuses[-1]
+    assert end.status == "failed" and end.reason_facts.get("cause") == "NoModelKey"
+    read = failures.of(
+        {
+            "id": "t-plan-424",
+            "status": end.status,
+            "status_reason": end.reason,
+            "reason_kind": end.reason_kind,
+            "reason_facts": end.reason_facts,
+        }
+    )
+    assert (read.permission, read.lift) == ("model_key", "add_model_key")
