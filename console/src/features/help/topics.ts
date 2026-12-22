@@ -656,7 +656,7 @@ export const TOPICS: Topic[] = [
     title: "Performance",
     blocks: [
       { kind: "text", text: "[Performance](/performance) shows what model calls cost for your goals. It opens on the last 7 days. You can change the dates, choose a breakdown and filter the costs." },
-      { kind: "text", text: "It shows the total, daily average and change from the days before. It also shows a month's cost at the current trend, a chart, a breakdown and the most expensive tasks." },
+      { kind: "text", text: "It shows the total, daily average and change from the days before. Cost per active user per day: the total divided by the days each user worked on a goal. It also shows a month's cost at the current trend, a chart, a breakdown and the most expensive tasks." },
       { kind: "text", text: "A sysadmin sees costs for every goal and what each goal's cost is made of. They also see these figures for tasks in their own goals and tasks with no goal:" },
       {
         kind: "terms",
@@ -939,7 +939,7 @@ export const TOPICS: Topic[] = [
           ["[Deploys](/sysadmin/deploys)", "The version and commit that are running, and a link to the deploy runs."],
           ["[Reviewer findings](/sysadmin/reviewers)", "The number of problems each review model found, and how many were fixed, not fixed, dismissed or not checked again. To choose other reviewers, open [AI models](/config?kind=ai_models)."],
           ["[Muxxy Health](/sysadmin/health)", "Each problem Muxxy's services logged in the last week. [Muxxy Health](#sysadmin-health) explains it."],
-          ["[Costs](/sysadmin/costs)", "What Muxxy costs: every user's AI cost and the Google Cloud bill. Choose All, AI or Cloud. All splits the total into AI and Cloud. AI has Performance's breakdowns and filters, a User filter among them. Cloud shows the bill by cloud service. If the bill can't be read, the page says why. Under the filters, it compares Muxxy with other coding harnesses, such as Claude Code, Codex and Gemini CLI. It says how much more the same work would have cost on each. A chart draws their running totals. Tick the harnesses to show. Each figure's i gives its formula. Press a section's title to fold it away."],
+          ["[Costs](/sysadmin/costs)", "What Muxxy costs: every user's AI cost and the Google Cloud bill. Choose All, AI or Cloud. All splits the total into AI and Cloud. AI has Performance's breakdowns and filters, a User filter among them. Cloud shows the bill by cloud service. Cost per active user per day: the total divided by the days each user worked on a goal. If the bill can't be read, the page says why. Under the filters, it compares Muxxy with other coding harnesses, such as Claude Code, Codex and Gemini CLI. It says how much more the same work would have cost on each. A chart draws their running totals. Tick the harnesses to show. Each figure's i gives its formula. Press a section's title to fold it away."],
           ["[Google Cloud](/sysadmin/cloud)", "Links to where Muxxy runs, in the Google Cloud console."],
           ["[Privacy and terms](/sysadmin/pages)", "The public privacy policy and terms of service. Edit the text, check Preview and press Save to publish it. To bring back the original, press Use Muxxy's own text."],
         ],

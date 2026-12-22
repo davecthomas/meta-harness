@@ -75,20 +75,32 @@ def test_the_trend_is_the_least_squares_line_through_the_buckets_totals():
 
 def test_each_figure_moves_at_its_own_rate_from_the_trend():
     """Daily totals 10, 12, 14, 16: the trend rises $2 a day. Two tasks merged on day 0 and one on day 2."""
-    found = series.rates([10.0, 12.0, 14.0, 16.0], [2, 0, 1, 0], 4, "day")
+    found = series.rates([10.0, 12.0, 14.0, 16.0], [2, 0, 1, 0], [0] * 4, 4, "day")
     # The 4-day total moves by 4 buckets of $2; the daily average by that over 4 days; the month by $2 times 30.
     assert found["total"] == 8.0 and found["daily_average"] == 2.0 and found["projected_month"] == 60.0
     # Cost per merged task: $5 on day 0 and $14 on day 2, the days with one: $4.50 a day.
     assert found["per_delivered"] == 4.5
-    weekly = series.rates([70.0, 56.0], [3, 3], 14, "week")
+    weekly = series.rates([70.0, 56.0], [3, 3], [0] * 2, 14, "week")
     assert weekly["total"] == -28.0 and weekly["daily_average"] == -2.0 and weekly["projected_month"] == -60.0
-    assert series.rates([5.0], [1], 1, "day") == {
+    assert series.rates([5.0], [1], [1], 1, "day") == {
         "total": None,
         "daily_average": None,
         "projected_month": None,
         "per_delivered": None,
+        "per_active_user": None,
     }, "one bucket has no trend"
-    assert series.rates([5.0, 6.0], [1, 0], 2, "day")["per_delivered"] is None, "one bucket with a merged task"
+    assert series.rates([5.0, 6.0], [1, 0], [0] * 2, 2, "day")["per_delivered"] is None, "one bucket with a merged task"
+
+
+def test_the_cost_per_active_user_moves_at_the_slope_through_each_buckets_cost_per_user_day():
+    """Costs 10, 24, 30 over 1, 2 and 0 user-days: $10 a day on day 0 and $12 on day 1, so $2 a day more."""
+    found = series.rates([10.0, 24.0, 30.0], [0] * 3, [1, 2, 0], 3, "day")
+    assert found["per_active_user"] == 2.0
+    assert series.rates([10.0, 24.0], [0, 0], [1, 0], 2, "day")["per_active_user"] is None, "one bucket with users"
+    assert series.rates([10.0, 24.0], [0, 0], [1, 2], 2, "hour")["per_active_user"] is None, "hours have no user-days"
+    days = [(date(2026, 12, 1), "a@x.com"), (date(2026, 12, 2), "a@x.com"), (date(2026, 12, 2), "b@x.com")]
+    assert series.active_by_bucket(days, date(2026, 12, 1), date(2026, 12, 3), "day") == [1, 2, 0]
+    assert series.active_by_bucket(days, date(2026, 12, 1), date(2026, 12, 3), "month") == [3]
 
 
 def test_each_bucket_counts_its_merged_tasks_once():
@@ -973,7 +985,7 @@ def test_cost_per_delivered_task_divides_everything_spent_among_the_tasks_whose_
     assert (cloud["delivered"], cloud["per_delivered"]) == (1, 4.2), "the cloud bill, shared by the task delivered"
     open_only = by_facts.get("/v1/costs", params={**SPAN, "outcome": "open"}).json()
     assert open_only["delivered"] == 0 and open_only["per_delivered"] is None
-    assert set(everything["rates"]) == {"total", "daily_average", "projected_month", "per_delivered"}
+    assert set(everything["rates"]) == {"total", "daily_average", "projected_month", "per_delivered", "per_active_user"}
 
 
 def test_a_breakdown_by_label_shares_a_tasks_cost_among_its_labels_so_the_series_add_up(by_facts):
@@ -1200,3 +1212,40 @@ def test_a_cost_no_person_named_is_the_sysadmins_for_a_system_health_goal_and_ot
         assert dave["total"] == 3.26, "a person's costs are their own work alone"
         picked = client.get("/v1/costs", params={**SPAN, "source": "model", "operator": "muxxy,sysadmin"}).json()
         assert picked["total"] == 0.9
+
+
+def test_cost_per_active_user_divides_the_total_by_the_days_each_user_spent_on_a_goal(clean, monkeypatch):
+    monkeypatch.delenv(cloud_source.SETTING, raising=False)
+
+    def spend(day: int, operator: str, usd: str, goal: str = "g-1", source: str = "model") -> store.Cost:
+        return store.Cost(
+            day=date(2026, 12, day), source=source, item="task", usd=Decimal(usd), goal_id=goal, operator=operator
+        )
+
+    with db.connect(autocommit=True) as conn:
+        store.record(
+            conn,
+            [
+                spend(1, "a@example.com", "5"),
+                spend(2, "a@example.com", "5"),
+                spend(2, "b@example.com", "5"),
+                spend(2, "sysadmin", "5"),
+                spend(2, "muxxy", "5"),
+                spend(3, "", "5", goal=""),
+            ],
+        )
+    app = FastAPI()
+    plain_words.install_scrubber(app)
+    costs_api.register(app, lambda: "dave@example.com", Events(), Tasks(TASKS), GOALS.get, lambda: {})
+    span = {"from": "2026-12-01", "to": "2026-12-03"}
+    with TestClient(app) as client:
+        everyone = client.get("/v1/costs", params=span).json()
+        assert everyone["total"] == 30.0
+        assert (everyone["active_users"], everyone["user_days"], everyone["per_active_user"]) == (2, 3, 10.0)
+        one = client.get("/v1/costs", params={**span, "operator": "b@example.com"}).json()
+        assert (one["active_users"], one["user_days"], one["per_active_user"]) == (1, 1, 5.0)
+        cloud = client.get("/v1/costs", params={**span, "source": "cloud"}).json()
+        assert (cloud["active_users"], cloud["user_days"]) == (2, 3), "the category leaves the count alone"
+        system = client.get("/v1/costs", params={**span, "operator": "sysadmin,muxxy"}).json()
+        assert (system["active_users"], system["user_days"], system["per_active_user"]) == (0, 0, None)
+        assert system["total"] == 15.0, "their cost, and the unnamed day's, stays in the total"

@@ -608,6 +608,7 @@ def register(
                 task_days = by_hour(conn, start, "task", task_filters)
             else:
                 task_days = store.by_day(conn, first, last, "task", task_filters)
+            pairs = store.active_users(conn, first, last, filters)
             described = sources(conn) if everyones else {"model": sources(conn)["model"]}
             marks = machine.marks(conn, first, last)
         # Within the source and operator in view, never narrowed by their own filter, as the others are.
@@ -620,6 +621,8 @@ def register(
             if bucket == "hour"
             else series.delivered_by_bucket(task_days, merged, first, last, bucket)
         )
+        active = [0] * len(built["totals"]) if bucket == "hour" else series.active_by_bucket(pairs, first, last, bucket)
+        user_days = len(set(pairs))
         labels: dict[str, str] = {
             key: name
             for key, name in PAYER_NAMES.items()
@@ -666,8 +669,13 @@ def register(
             # outcomes could not be read, or none merged.
             "delivered": delivered if known else None,
             "per_delivered": round(total / delivered, 2) if known and delivered else None,
+            # The users with AI spend on a goal, from the operator filter alone: how many, their days added up, and
+            # the total divided among those days. None when nobody was active.
+            "active_users": len({user for _, user in pairs}),
+            "user_days": user_days,
+            "per_active_user": round(total / user_days, 2) if user_days else None,
             # How fast each figure above moves per bucket at the trend, positive when it rises (series.rates).
-            "rates": series.rates(built["totals"], by_bucket, days, bucket),
+            "rates": series.rates(built["totals"], by_bucket, active, days, bucket),
             "top_tasks": top_tasks,
             "labels": labels,
             "choices": choices,
