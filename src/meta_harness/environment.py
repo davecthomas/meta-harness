@@ -84,6 +84,9 @@ MH_SANDBOX_POSTGRES_IMAGE = Setting(
     "postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d",
 )
 MH_SANDBOX_SERVICES = Setting("MH_SANDBOX_SERVICES")
+# Where the scheduler answers. The run service records each sandbox's slot with it (scheduler/client.py), and the
+# edge forwards the kill switch to it.
+MH_SCHEDULER_URL = Setting("MH_SCHEDULER_URL", "http://127.0.0.1:8304")
 MH_SERVICE_KEY = Setting("MH_SERVICE_KEY")
 MH_SESSION_KEY = Setting("MH_SESSION_KEY")
 MH_SKILLS_DIR = Setting("MH_SKILLS_DIR")

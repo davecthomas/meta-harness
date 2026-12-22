@@ -4,6 +4,11 @@
     POST /v1/kill-switch     turn it on or off: {"engaged": true, "reason": "..."}, or set a mode:
                              {"mode": "drain"} admits nothing new and lets running tasks finish,
                              "stop" is engaged, "off" ends both
+    POST /v1/slots           a run asks for its sandbox's slot: {"run_id", "task_id", "workflow_id",
+                             "sandbox_limit_bytes"}, all but the first optional. Answers {"given": true}
+    POST /v1/slots/{run_id}/release
+                             the run's sandbox is removed: {"sandbox_peak_bytes", "database_peak_bytes"}, both
+                             optional. Answers {"released": false} for a run that had no slot
     GET  /health
 
 Operators call it with an operator key (MH_OPERATOR_KEYS); control-plane
@@ -26,13 +31,14 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from meta_harness import inbound
 from meta_harness import passes
 from meta_harness import said
 from meta_harness import auth, fallback
 from meta_harness.scheduler import admission as admission_module
+from meta_harness.scheduler import slots
 from meta_harness.scheduler.admission import Admission
 from meta_harness import clients
 
@@ -44,6 +50,29 @@ class KillSwitchIn(BaseModel):
     reason: str | None = None
     # stop: the kill switch on. drain: no new task starts, running ones finish. off: neither.
     mode: Literal["stop", "drain", "off"] | None = None
+
+
+# The largest number of bytes the slot table holds.
+MOST_BYTES = 2**63 - 1
+
+
+class SlotIn(BaseModel):
+    """The run that asks for its sandbox's slot."""
+
+    run_id: str = Field(min_length=1)
+    # None for a sandbox of no task.
+    task_id: str | None = None
+    # The Temporal workflow the run is of.
+    workflow_id: str | None = None
+    # The memory limit the sandbox is started with.
+    sandbox_limit_bytes: int | None = Field(default=None, ge=0, le=MOST_BYTES)
+
+
+class SlotReleaseIn(BaseModel):
+    """The most memory the run's sandbox and its database used at once, each None when it could not be read."""
+
+    sandbox_peak_bytes: int | None = Field(default=None, ge=0, le=MOST_BYTES)
+    database_peak_bytes: int | None = Field(default=None, ge=0, le=MOST_BYTES)
 
 
 def create_app(
@@ -122,6 +151,15 @@ def create_app(
             actor=who,
         )
         return switch
+
+    @app.post("/v1/slots")
+    def ask_for_a_slot(body: SlotIn, who: str = Depends(operator)) -> dict:
+        slot = slots.ask(body.run_id, body.task_id, body.workflow_id, body.sandbox_limit_bytes)
+        return {"given": slot["given_at"] is not None}
+
+    @app.post("/v1/slots/{run_id}/release")
+    def give_a_slot_back(run_id: str, body: SlotReleaseIn, who: str = Depends(operator)) -> dict:
+        return {"released": slots.release(run_id, body.sandbox_peak_bytes, body.database_peak_bytes)}
 
     return app
 

@@ -10,6 +10,8 @@ whose default could cost money, widen access or hide a mistake still stops its s
 import logging
 import math
 from typing import Any, Callable
+from urllib.parse import urlsplit
+
 from meta_harness import environment
 
 log = logging.getLogger("meta_harness.settings")
@@ -117,6 +119,21 @@ def count(name: str, default: int, least: int = 1) -> int:
     if value < least:
         return defaulted(name, raw, default, f"a whole number, {least} or more")
     return value
+
+
+def address(setting: environment.Setting) -> str:
+    """The web address of another service from the environment: the setting's default when it is left out, and when
+    it is not a web address (with the fallback recorded)."""
+    raw = setting().strip()
+    if not raw:
+        return setting.default
+    try:
+        parts = urlsplit(raw)
+        # Reading the port checks it: one that is no number raises ValueError.
+        usable = parts.scheme in ("http", "https") and bool(parts.hostname) and parts.port != 0
+    except ValueError:
+        usable = False
+    return raw if usable else defaulted(setting.name, raw, setting.default, f"an address such as {setting.default}")
 
 
 def checked(service: str) -> dict[str, Any]:
