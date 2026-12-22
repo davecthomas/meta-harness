@@ -1,0 +1,248 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { MantineProvider } from "@mantine/core";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, expect, test, vi } from "vitest";
+import type { VmDemand, VmDemandDay, VmNow, VmPlan, VmResize } from "../../api";
+import { forget } from "../../data";
+import { time } from "../../display";
+import { fakeTime, pass } from "../../testClock";
+import { theme } from "../../theme";
+import { ScaleDemand } from "./ScaleDemand";
+import { ScaleMemory } from "./ScaleMemory";
+import { ScaleNow } from "./ScaleNow";
+import { planSaid } from "./ScalePlan";
+import { ScaleResizes } from "./ScaleResizes";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  forget();
+});
+
+const draw = (part: ReactNode) => render(<MantineProvider theme={theme}><MemoryRouter>{part}</MemoryRouter></MantineProvider>);
+
+// Now
+
+const NOW: VmNow = { sandboxes: 3, limit: 12, waiting: 2, longest_wait_since: "2026-12-04T21:36:00Z", tasks_in_flight: 9, drain: null };
+
+// Draws Now over what its read answers, and waits for it.
+async function drawNow(now: VmNow | { detail: string }, status = 200): Promise<string> {
+  cleanup();
+  forget();
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(now), { status, headers: { "Content-Type": "application/json" } })));
+  draw(<ScaleNow />);
+  return (await screen.findByTestId(status === 200 ? "scale-now" : "read-failed")).textContent ?? "";
+}
+
+test("Now shows the sandboxes in use, what waits with its longest wait, and the tasks in flight", async () => {
+  const shown = await drawNow(NOW);
+  expect(shown).toContain("Sandboxes in use3 of 12");
+  expect(shown).toContain("Waiting for a sandbox2The longest ");
+  expect(shown).toContain("Tasks in flight9");
+  expect(screen.queryByTestId("scale-drain")).toBeNull();
+  expect(await drawNow({ ...NOW, limit: null, waiting: 0, longest_wait_since: null })).toBe("Sandboxes in use3Waiting for a sandbox0Tasks in flight9");
+});
+
+test("the longest wait counts up on the page, with no second read", async () => {
+  fakeTime("2026-12-04T21:40:05Z");
+  const reads = vi.fn(() => Promise.resolve(new Response(JSON.stringify(NOW), { status: 200, headers: { "Content-Type": "application/json" } })));
+  vi.stubGlobal("fetch", reads);
+  draw(<ScaleNow />);
+  await pass(0);
+  expect(screen.getByTestId("scale-now").textContent).toContain("The longest 4 min 05 s");
+  await pass(3000);
+  expect(screen.getByTestId("scale-now").textContent).toContain("The longest 4 min 08 s");
+  expect(reads).toHaveBeenCalledTimes(1);
+});
+
+test("a drain says who set it and why, with its end when that is known, and leaves its button to the banner", async () => {
+  const until = "2026-12-04T21:40:00Z";
+  const drain = { by: "deploy", why: "a deploy is under way", since: "2026-12-04T21:30:00Z", until };
+  await drawNow({ ...NOW, drain });
+  expect(screen.getByTestId("scale-drain").textContent).toBe(`Muxxy starts no sandbox until ${time(until)}: a deploy is under way.`);
+  expect(screen.queryByRole("button")).toBeNull();
+  await drawNow({ ...NOW, drain: { ...drain, by: "ada@example.com", why: "Maintenance.", until: null } });
+  expect(screen.getByTestId("scale-drain").textContent).toBe("Muxxy starts no sandbox: ada@example.com set this, Maintenance.");
+  await drawNow({ ...NOW, drain: { ...drain, why: "", until: null } });
+  expect(screen.getByTestId("scale-drain").textContent).toBe("Muxxy starts no sandbox: a deploy is under way.");
+});
+
+test("a read of Now that fails says so in its place", async () => {
+  expect(await drawNow({ detail: "the scheduler did not answer" }, 409)).toMatch(/^Could not read the sandboxes in use: the scheduler did not answer\./);
+  expect(screen.queryByTestId("scale-now")).toBeNull();
+});
+
+// What Muxxy would do
+
+const PLAN: VmPlan = {
+  machine_type: "e2-highmem-16", later_machine_type: null, slots_needed: 9, days: [{ day: "2026-12-04", demand: 9 }, { day: "2026-12-10", demand: 9 }],
+  days_above: 0, counted_above: 0, days_read: 28, days_recorded: 28, minutes: 10, repeat_days: 2, worked_out_at: "2026-12-10T18:00:00+00:00",
+  runs: { machine_type: "e2-highmem-16", slots: 12 }, case: "keep",
+};
+const day = (demand: number, date = "2026-12-04") => ({ day: date, demand });
+
+test.each<[string, Partial<VmPlan>, string]>([
+  ["the VM's size fits", {}, "Work wanted at most 9 sandboxes on 2 days of the last 28. The VM holds 12. Muxxy would keep e2-highmem-16."],
+  [
+    "a larger size",
+    { case: "larger", machine_type: "n2-highmem-32", slots_needed: 14, days: [day(14), day(14, "2026-12-10")] },
+    "Work wanted 14 sandboxes for 10 minutes on Dec 4 and Dec 10. The VM holds 12. Muxxy would move it to n2-highmem-32.",
+  ],
+  [
+    "a smaller size",
+    { case: "smaller", machine_type: "e2-highmem-8", slots_needed: 3, days: [day(3), day(3, "2026-12-10")] },
+    "Work wanted at most 3 sandboxes on 2 days of the last 28. The VM holds 12. Muxxy would move it to e2-highmem-8.",
+  ],
+  [
+    "a smaller size that waits for a record of every day",
+    { case: "later", later_machine_type: "e2-highmem-8", slots_needed: 3, days: [day(3), day(3, "2026-12-10")], days_recorded: 19 },
+    "Work wanted at most 3 sandboxes. Muxxy would move the VM to e2-highmem-8 once it has 28 days of records. It has 19.",
+  ],
+  [
+    "one day above the level that counts",
+    { days: [day(33), day(9, "2026-12-10")], days_above: 1, counted_above: 1 },
+    "Work wanted more than 9 sandboxes on only 1 day of the last 28. The VM holds 12. Muxxy would keep e2-highmem-16.",
+  ],
+  [
+    "two days next to each other above it, which count once",
+    { days: [day(33), day(9, "2026-12-10")], days_above: 2, counted_above: 1 },
+    "Work wanted more than 9 sandboxes on only 2 days of the last 28. Those days count as 1 day, since they are next to each other. The VM holds 12. Muxxy would keep e2-highmem-16.",
+  ],
+  [
+    "three days in a row above it, which count as two",
+    { days: [day(33), day(33, "2026-12-06"), day(9, "2026-12-10")], repeat_days: 3, days_above: 3, counted_above: 2 },
+    "Work wanted more than 9 sandboxes on only 3 days of the last 28. Those days count as 2 days, since some are next to each other. The VM holds 12. Muxxy would keep e2-highmem-16.",
+  ],
+  [
+    "a smaller size that waits, with two days next to each other above the level",
+    { case: "later", later_machine_type: "e2-highmem-8", slots_needed: 3, days: [day(3), day(3, "2026-12-10")], days_above: 2, counted_above: 1, days_recorded: 19 },
+    "Work wanted more than 3 sandboxes on only 2 days. Those days count as 1 day, since they are next to each other. Muxxy would move the VM to e2-highmem-8 once it has 28 days of records. It has 19.",
+  ],
+  [
+    "one day above it, with some days not recorded",
+    { days: [day(33), day(9, "2026-12-10")], days_above: 1, counted_above: 1, days_recorded: 19 },
+    "Work wanted more than 9 sandboxes on only 1 day of the 19 recorded. The VM holds 12. Muxxy would keep e2-highmem-16.",
+  ],
+  [
+    "a level reached on too few days, two of them next to each other",
+    { slots_needed: 0, days: [], days_above: 2, counted_above: 1 },
+    "Work wanted a sandbox for 10 minutes in a row on only 2 days of the last 28. Those days count as 1 day, since they are next to each other. The VM holds 12. Muxxy would keep e2-highmem-16.",
+  ],
+  [
+    "no level held",
+    { slots_needed: 0, days: [] },
+    "Work wanted no sandbox for 10 minutes in a row in the last 28 days. The VM holds 12. Muxxy would keep e2-highmem-16.",
+  ],
+  [
+    "more than any size holds",
+    { slots_needed: 60, days: [day(60), day(61, "2026-12-10")] },
+    "Work wanted 60 sandboxes for 10 minutes on Dec 4 and Dec 10. The VM holds 12. No size in Machine prices holds more, so Muxxy would keep e2-highmem-16.",
+  ],
+  [
+    "a VM whose size is not known",
+    { case: null, runs: null, days: [day(9), day(9, "2026-12-08"), day(9, "2026-12-10")], repeat_days: 3 },
+    "Work wanted 9 sandboxes for 10 minutes on Dec 4, Dec 8 and Dec 10. Muxxy would pick e2-highmem-16.",
+  ],
+])("the plan's sentence: %s", (_, change, said) => {
+  expect(planSaid({ ...PLAN, ...change })).toBe(said);
+});
+
+// Demand
+
+const demandDay = (date: string, more: Partial<VmDemandDay> = {}): VmDemandDay => ({ day: date, recorded: true, demand: 0, alive: 0, waiting: 0, slots: 12, waited_minutes: 0, ...more });
+const DEMAND: VmDemand = {
+  days: [
+    demandDay("2026-12-03", { recorded: false }),
+    demandDay("2026-12-04", { demand: 14, alive: 12, waiting: 2, waited_minutes: 34 }),
+    demandDay("2026-12-05"),
+    demandDay("2026-12-06", { demand: 14, alive: 14, slots: 28 }),
+  ],
+  slots_needed: 14, came_from: ["2026-12-04", "2026-12-06"], minutes: 10, repeat_days: 2, days_read: 4, days_recorded: 3,
+  marks: [{ at: "2026-12-06T09:00:00+00:00", machine_type: "n2-highmem-32", slots: 28, label: "n2-highmem-32, 28 slots", change: "e2-highmem-16, 12 slots to n2-highmem-32, 28 slots" }],
+};
+
+test("the demand chart shades a day with no record, names the days that count and marks a resize", () => {
+  draw(<ScaleDemand demand={DEMAND} />);
+  const chart = screen.getByTestId("scale-demand-chart");
+  expect(chart.getAttribute("aria-label")).toBe("Sandboxes work wanted per day, Dec 3 to Dec 6, at most 14. 3 of 4 days recorded.");
+  expect([...chart.querySelectorAll("[data-missing]")].map((r) => r.getAttribute("data-missing"))).toEqual(["2026-12-03"]);
+  expect([...chart.querySelectorAll("[data-named]")].map((t) => t.textContent)).toEqual(["Dec 4: 14", "Dec 6: 14"]);
+  expect(chart.querySelectorAll('[data-guide="average"]')).toHaveLength(1);
+  expect(chart.querySelectorAll('[data-mark="n2-highmem-32"]')).toHaveLength(1);
+  expect(screen.getByTestId("scale-demand-legend").textContent).toBe("RunningWaitingNot recordedSlots on the VMSlots needed");
+
+  const tip = (name: RegExp) => {
+    fireEvent.focus(within(chart).getByRole("img", { name }));
+    return screen.getByTestId("scale-demand-tip").textContent;
+  };
+  expect(tip(/^Dec 4:/)).toBe("Dec 414 wanted for 10 minutes12Running2Waiting12 slots on the VMWork waited in 34 minutes");
+  expect(tip(/^Dec 3:/)).toBe("Dec 3Not recorded12 slots on the VM");
+  expect(tip(/^Dec 5:/)).toBe("Dec 5No sandbox wanted for 10 minutes in a row12 slots on the VMNo work waited");
+});
+
+test("the chart's info says the rule, and leaves out days next to each other where one day is enough", async () => {
+  const info = async (repeat_days: number) => {
+    cleanup();
+    draw(<ScaleDemand demand={{ ...DEMAND, repeat_days }} />);
+    fireEvent.mouseEnter(screen.getByRole("button", { name: "About Demand per day" }));
+    return (await screen.findByRole("tooltip")).textContent;
+  };
+  const day = "The most sandboxes work wanted for 10 minutes in a row that day, running and waiting. A day runs from midnight to midnight UTC.";
+  expect(await info(2)).toBe(`${day} Slots needed is the most wanted on 2 days. Two days next to each other count once.`);
+  expect(await info(1)).toBe(`${day} Slots needed is the most wanted on 1 day.`);
+});
+
+test("with every day recorded nothing is shaded, and with no slot needed no line says one is", () => {
+  draw(<ScaleDemand demand={{ ...DEMAND, days: DEMAND.days.slice(2, 3), slots_needed: 0, came_from: [], days_recorded: 1, marks: [] }} />);
+  const chart = screen.getByTestId("scale-demand-chart");
+  expect(chart.querySelector("[data-missing]")).toBeNull();
+  expect(chart.querySelector("[data-guide]")).toBeNull();
+  expect(screen.getByTestId("scale-demand-legend").textContent).toBe("RunningWaitingSlots on the VM");
+});
+
+// Sandbox memory
+
+test("the memory line says the most a run used of what is kept, and how many reached their limit", () => {
+  const GB = 1024 ** 3;
+  const said = (at_limit: number) => {
+    cleanup();
+    draw(<ScaleMemory memory={{ runs: 2400, most_bytes: 2.9 * GB, kept_bytes: 8 * GB, at_limit }} days={28} />);
+    return screen.getByTestId("scale-memory").textContent;
+  };
+  const used = "A run used at most 2.9 GB of the 8 GB kept for it, in 2,400 runs over 28 days.";
+  expect(said(0)).toBe(`${used} None reached its limit. Set the limit in Configuration, Harness profiles.`);
+  expect(said(1)).toContain("1 reached its limit.");
+  expect(said(3)).toContain("3 reached their limit.");
+  expect(screen.getByRole("link", { name: "Configuration, Harness profiles" }).getAttribute("href")).toBe("/config?kind=profiles");
+  cleanup();
+  draw(<ScaleMemory memory={{ runs: 0, most_bytes: null, kept_bytes: 8 * GB, at_limit: 0 }} days={28} />);
+  expect(screen.getByTestId("scale-memory").textContent).toBe("No run's memory is recorded yet.");
+});
+
+// Resizes
+
+const RESIZE: VmResize = { at: "2026-12-08T12:09:00+00:00", machine_type: "e2-highmem-16", from_machine_type: "e2-standard-32", asked_by: "ada", outcome: "done", tries: 1, stopped_seconds: 240 };
+
+test("the resizes say from which size to which, who asked, how it went and how long no sandbox could start", () => {
+  draw(
+    <ScaleResizes
+      resizes={[
+        { ...RESIZE, at: "2026-12-09T12:00:00+00:00", outcome: null, stopped_seconds: null },
+        RESIZE,
+        { ...RESIZE, at: "2026-12-07T12:00:00+00:00", outcome: "failed", tries: 3, stopped_seconds: null },
+        { ...RESIZE, at: "2026-12-06T12:00:00+00:00", outcome: "replaced", stopped_seconds: null },
+        { ...RESIZE, at: "2026-12-05T12:00:00+00:00", outcome: "canceled", stopped_seconds: null },
+        { ...RESIZE, at: "2026-12-04T12:00:00+00:00", asked_by: null, tries: null, stopped_seconds: null },
+      ]}
+    />,
+  );
+  const rows = within(screen.getByTestId("scale-resizes")).getAllByRole("listitem").map((row) => row.textContent ?? "");
+  expect(rows).toHaveLength(6);
+  expect(rows[0]).toContain("Waits for a deploy");
+  expect(rows[1]).toMatch(/^e2-standard-32 to e2-highmem-16Dec 8, 2026, .*Asked for by adaDoneNo sandbox could start for 4 min$/);
+  expect(rows[2]).toContain("Failed in 3 deploys");
+  expect(rows[3]).toContain("Replaced by a later size");
+  expect(rows[4]).toContain("Canceled");
+  expect(rows[5]).toMatch(/Not asked for on this pageDone$/);
+});

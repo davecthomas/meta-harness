@@ -368,6 +368,92 @@ export interface Scale {
   // The deploys of Muxxy's own repo on GitHub; "" when the repo is not known.
   deploys_url: string;
   sizes: ScaleSize[];
+  // The size the VM's demand calls for and its resizes. Absent from a planner that has yet to restart on the version
+  // that serves them.
+  demand?: VmDemand;
+  // Null until Muxxy has worked out a size.
+  plan?: VmPlan | null;
+  memory?: VmMemory;
+  resizes?: VmResize[];
+}
+
+// What fills the VM now (GET /v1/costs/scale/now, costs/vm_use.py): the sandboxes alive, the most that may be (null
+// when the setting cannot be read), what waits for one, and the drain while one is on. longest_wait_since: when the
+// longest of the waits began, null when nothing waits. until: when the drain ends by itself, null when no time is known.
+export interface VmNow {
+  sandboxes: number;
+  limit: number | null;
+  waiting: number;
+  longest_wait_since: string | null;
+  tasks_in_flight: number;
+  drain: { by: string; why: string; since: string; until: string | null } | null;
+}
+
+// One UTC day's demand (costs/sizing.py): the most sandboxes work wanted for `minutes` minutes in a row, in its two
+// parts, the slots the VM had, and the minutes any work waited for a sandbox.
+export interface VmDemandDay {
+  day: string;
+  recorded: boolean;
+  demand: number;
+  alive: number;
+  waiting: number;
+  slots: number | null;
+  waited_minutes: number;
+}
+
+// The days the size is worked out from, oldest first, the slots they need, the days those came from, and the rule: a
+// level counts once it holds for `minutes` minutes on `repeat_days` days, no two of them next to each other.
+export interface VmDemand {
+  days: VmDemandDay[];
+  slots_needed: number;
+  came_from: string[];
+  minutes: number;
+  repeat_days: number;
+  days_read: number;
+  days_recorded: number;
+  marks: SizeMark[];
+}
+
+// The size the demand calls for, beside the one the VM runs (null when not known). case: what it means for the VM,
+// "later" for a smaller size (later_machine_type) that waits until every day has a record; null when the VM's size is
+// not known or Machine prices no longer lists the size picked. days: the days the slots needed came from. days_above:
+// the days that wanted more than slots_needed. counted_above: how many of those count, fewer when some are next to
+// each other.
+export interface VmPlan {
+  machine_type: string;
+  later_machine_type: string | null;
+  slots_needed: number;
+  days: { day: string; demand: number }[];
+  days_above: number;
+  counted_above: number;
+  days_read: number;
+  days_recorded: number;
+  minutes: number;
+  repeat_days: number;
+  worked_out_at: string;
+  runs: { machine_type: string; slots: number | null } | null;
+  case: "keep" | "larger" | "smaller" | "later" | null;
+}
+
+// The memory runs used in the days the demand is read from: the most one used, what is kept for each, and how many
+// sandboxes reached their own limit.
+export interface VmMemory {
+  runs: number;
+  most_bytes: number | null;
+  kept_bytes: number;
+  at_limit: number;
+}
+
+// One resize of the VM (costs/resizes.py). asked_by and tries are null for one nobody asked for with the Restart
+// button. stopped_seconds: how long no sandbox could start, null when it has no record.
+export interface VmResize {
+  at: string;
+  machine_type: string;
+  from_machine_type: string | null;
+  asked_by: string | null;
+  outcome: SizeAsk["outcome"];
+  tries: number | null;
+  stopped_seconds: number | null;
 }
 
 // The invite's words as the planner keeps them: the sysadmin's, or the ones Muxxy ships with.
@@ -473,6 +559,9 @@ export const adminApi = {
   costsHarnesses: (span: { from: string; to: string; source?: "model" }) => read<HarnessCompare>("/v1/costs/harnesses" + query(span), { on: [] }),
   costsScale: () =>
     read<Scale>("/v1/costs/scale", { on: ["config"], every: { ms: 60_000, why: "so an ask's progress shows as the deploy brings the VM to it" } }),
+  // What fills the VM now, apart from the rest of the page: every task that starts, waits or ends changes it, and the
+  // rest is slow to work out. A drain's start and end are a change of config.
+  costsScaleNow: () => read<VmNow>("/v1/costs/scale/now", { on: ["task", "config"] }),
   costsRestart: (machine_type: string) =>
     // The ask shows on the Scale and cost page, which is read again at the answer.
     send<SizeRestart>("/v1/costs/scale/restart", { method: "POST", body: JSON.stringify({ machine_type }) }, { changes: [{ kinds: ["config"] }] }),
