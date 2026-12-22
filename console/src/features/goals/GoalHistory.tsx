@@ -121,7 +121,7 @@ function GoalTasks({ goal }: { goal: Goal }) {
   return (
     <>
       {error && <TreeNote error>{readFailed("its tasks", error)}</TreeNote>}
-      {!error && tasks.length === 0 && <TreeNote>{noTasksSaid(goal, goalStatus(goal), byLabel)}</TreeNote>}
+      {!error && tasks.length === 0 && <TreeNote>{noTasksSaid(goal, goalStatus(goal), byLabel, progress?.moved?.length ?? 0)}</TreeNote>}
       {done.length > 0 && <PastGroup label={`${done.length} of ${tasks.length} done`}>{done.map(leaf)}</PastGroup>}
       {live.map(leaf)}
     </>
