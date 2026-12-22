@@ -490,12 +490,13 @@ def _worked(
     this pass changed it, so the sweep records the change.
     A kind a sysadmin chose wins over the rules'. may_rise: whether a rise to high may end a timed dismissal. Only
     a sweep's new sightings may: a kind changed by hand never lifts a dismissal. windows: the deploys of the week.
-    A problem seen only inside them is the deploy's, unless it is filed or a fix is under way for it, which keep
+    A problem seen only inside them is the deploy's, unless its log call marked it setup, or it is filed or a fix is under way for it, which keep
     their kind. One seen outside them too is judged by those sightings: the ones inside count nothing, but a
     problem that goes on across a deploy still goes on (deploys.bridged)."""
     was = rules.Priority(problem["priority"], problem["high_by"], problem["quiet_since"])
     found = windows or []
-    kept = deploys.outside(seen, found)
+    # A setup problem is a person's to fix and no restart causes it, so a sighting in a window counts as one outside.
+    kept = seen if problem["mark"] == rules.SETUP else deploys.outside(seen, found)
     by_deploy = bool(seen) and not kept and problem["state"] not in (rules.FILED, rules.FIXING, *rules.KEPT)
     of_kind = problem.get("kind_chosen") or (
         rules.DEPLOY if by_deploy else rules.kind(problem["mark"], kept, behind, lines, now, was)
