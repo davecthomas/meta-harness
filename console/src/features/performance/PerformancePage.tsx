@@ -382,6 +382,22 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
               info="The total divided by the tasks that spent in these days and whose pull request merged. The total includes failed and stopped work. The arrow follows the line that best fits each day's cost per merged task."
             />
             <StatTile
+              label="Cost per active user per day"
+              value={costs.per_active_user === null ? "–" : money(costs.per_active_user)}
+              explains={costs.per_active_user === null}
+              note={
+                costs.user_days === 0
+                  ? "No one worked on a goal in these days"
+                  : (
+                    <>
+                      <Rate value={costs.rates?.per_active_user} per={per} />
+                      <span style={{ display: "block" }}>{`${costs.active_users} ${costs.active_users === 1 ? "user" : "users"} worked on goals`}</span>
+                    </>
+                  )
+              }
+              info="The total divided by the days each user worked on a goal. A user worked on a goal on a day when one of their goals spent on AI that day. The arrow follows the line that best fits each day's cost per active user."
+            />
+            <StatTile
               label="Daily average"
               value={money(costs.daily_average)}
               note={<Rate value={costs.rates?.daily_average} per={per} />}
