@@ -77,7 +77,7 @@ USER = {"X-MH-Role": "user", "X-MH-Actor": "pat@example.com"}
 def _app() -> FastAPI:
     app = FastAPI(dependencies=[Depends(auth.held_to_table)])
     said.install_scrubber(app)
-    restart.register(app, lambda: "ada")
+    restart.register(app, lambda: "ada", Events())
     return app
 
 

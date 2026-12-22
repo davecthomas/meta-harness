@@ -30,7 +30,7 @@ import functools
 import json
 import logging
 import threading
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -445,13 +445,18 @@ def invites_part() -> list[dict]:
 
 
 def resize_part() -> list[dict]:
-    """The need for another size of VM, from the size the planner last worked out (costs/autoscale.py)."""
-    from meta_harness.costs import sizing
+    """What the VM's size needs of a sysadmin, from the size the planner last worked out (costs/autoscale.py): another
+    size with auto-scaling off, a size limit to pick again, and a move Muxxy could not make."""
+    from meta_harness.costs import autoscale
 
     try:
         with db.session(autocommit=True) as conn:
-            due = sizing.due(conn)
-        return actions.for_resize(due)
+            found = autoscale.needs(conn, datetime.now(UTC))
+        return [
+            *actions.for_resize(found["due"]),
+            *actions.for_size_limits(found["sizes"]),
+            *actions.for_failed_resize(found["failed"]),
+        ]
     except Exception as err:  # noqa: BLE001 - the other needs are still the answer
         log.warning("could not read the size of VM the work needs: %s", err, extra={"problem": "defect"})
         return []

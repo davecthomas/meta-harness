@@ -74,6 +74,13 @@ def test_the_console_lists_the_same_settings_with_the_same_names_and_sections():
     assert found == declared
 
 
+def test_the_console_knows_which_size_each_auto_scaling_reason_is_about():
+    """Those reasons name no setting's key, so the console finds the field by how the reason starts (`refused`)."""
+    starts = dict(re.findall(r'key: "(autoscale_\w+)".*refused: "([^"]+)"', CONSOLE_LIST.read_text(encoding="utf-8")))
+    assert advanced.PICK_CEILING.startswith(starts["autoscale_ceiling"])
+    assert advanced.PICK_FLOOR.startswith(starts["autoscale_floor"])
+
+
 def test_a_reader_gets_the_documents_value_else_the_default(monkeypatch):
     _documents(monkeypatch, {"advanced": {}, "task_policy": {}})
     assert advanced.value("default_task_usd") == Decimal("10.00")
@@ -212,7 +219,11 @@ def _sizes(document: dict) -> dict:
 def test_the_seed_copies_each_size_holds_one_above_the_ceiling_and_leaves_out_and_logs_one_it_cannot_use(
     monkeypatch, caplog
 ):
-    settled = {"task_policy": {**POLICY, "max_usd_by_size": {"small": "4.00", "medium": "9.00"}}, "planning": {}}
+    settled = {
+        "task_policy": {**POLICY, "max_usd_by_size": {"small": "4.00", "medium": "9.00"}},
+        "planning": {},
+        "machine_prices": {},
+    }
     monkeypatch.setattr(store, "settled_document", lambda kind: settled[kind])
     assert _sizes(advanced.seed()) == {"max_usd_by_size": {"small": "4.00", "medium": "9.00"}}
 
@@ -252,7 +263,7 @@ def test_the_seed_copies_every_moved_value_from_where_it_lived_and_leaves_out_on
         "updates": {"min_seconds": 120},
     }
     policy = {**POLICY, "merge_wait_minutes": 0, "closed_run_days": 4, "max_turns_by_size": {"small": 50}}
-    settled = {"task_policy": policy, "planning": planning}
+    settled = {"task_policy": policy, "planning": planning, "machine_prices": {}}
     monkeypatch.setattr(store, "settled_document", lambda kind: settled[kind])
     with caplog.at_level("WARNING", logger="meta_harness.settings"):
         seeded = advanced.seed()
@@ -367,7 +378,7 @@ def test_every_type_the_list_may_hold_is_checked(monkeypatch):
             {"small": 100, "large": 400},
             {"small": 0},
         ),
-        advanced.CHOICE: (setting("k", advanced.CHOICE, choices=lambda: ["one", "two"]), "two", "three"),
+        advanced.CHOICE: (setting("k", advanced.CHOICE, choices=lambda o: ["one", "two"]), "two", "three"),
     }
     assert set(tried) | {advanced.AMOUNT} == set(advanced.TYPES)
     monkeypatch.setattr(advanced, "SETTINGS", {s.key: s for s, _, _ in tried.values()})
@@ -463,6 +474,10 @@ TAKEN = {
     "autoscale_minutes": (15, 15),
     "autoscale_repeat_days": (1, 1),
     "autoscale_days": (7, Decimal("7")),
+    # Turned on, it needs a largest size too (test_auto_scaling_on_needs_a_largest_size below).
+    "autoscale": (False, False),
+    "autoscale_ceiling": ("n2-highmem-32", "n2-highmem-32"),
+    "autoscale_floor": ("e2-highmem-8", "e2-highmem-8"),
     "merge_wait_minutes": (0, 0),
     "file_headers": (False, False),
     "file_header_text": ("Made in $run_id by $candidate.", "Made in $run_id by $candidate."),
@@ -496,6 +511,9 @@ REFUSED = {
     "autoscale_minutes": (0, 61, 2.5, "10"),
     "autoscale_repeat_days": (0, 8, 1.5),
     "autoscale_days": (6, 91, 28.5, None),
+    "autoscale": ("on", 1, None),
+    "autoscale_ceiling": (32, "the big one", "", None),
+    "autoscale_floor": (["e2-highmem-8"], "E2 highmem 8"),
     "merge_wait_minutes": (-1, 1.5),
     "file_headers": ("true", None),
     "file_header_text": ("", "Made in $where.", "Cost $5", 5),
@@ -640,3 +658,49 @@ def test_a_choice_setting_serves_every_value_a_save_takes():
     assert advanced.check({"time_zone": "Mars/Base"}) == [
         'time_zone must be a value from its list on the Advanced tab, such as "America/Chicago"'
     ]
+
+
+PRICES = {
+    "region": "us-central1",
+    "machines": [
+        {"machine_type": "e2-highmem-8", "vcpus": 8, "memory_gib": 64, "usd_per_hour": "0.36"},
+        {"machine_type": "e2-highmem-16", "vcpus": 16, "memory_gib": 128, "usd_per_hour": "0.72"},
+        {"machine_type": "n2-highmem-32", "vcpus": 32, "memory_gib": 256, "usd_per_hour": "2.10"},
+    ],
+}
+PRICED = {"machine_prices": PRICES, "profiles": {"profiles": {"lean": {"resources": {"memory_gb": 6}}}}}
+
+
+def test_auto_scaling_on_needs_a_largest_size_and_a_smallest_that_holds_no_more():
+    def refused(**document: object) -> list[str]:
+        return advanced.check(document, PRICED)
+
+    assert refused(autoscale=True) == ["Pick the largest size Muxxy may grow to."]
+    assert refused(autoscale=True, autoscale_floor="e2-highmem-8") == ["Pick the largest size Muxxy may grow to."]
+    assert refused(autoscale=True, autoscale_ceiling="n2-highmem-32") == []
+    sizes = {"autoscale_ceiling": "e2-highmem-16", "autoscale_floor": "n2-highmem-32"}
+    for on in (True, False):
+        assert refused(autoscale=on, **sizes) == ["Pick a smallest size that holds no more than the largest."]
+    # The same size as both keeps the VM at it.
+    assert refused(autoscale=True, autoscale_ceiling="n2-highmem-32", autoscale_floor="n2-highmem-32") == []
+
+
+def test_the_sizes_are_picked_from_machine_prices_and_one_it_no_longer_lists_never_stops_turning_it_off():
+    served = advanced.served({}, PRICED)
+    for key in ("autoscale_ceiling", "autoscale_floor"):
+        assert served[key]["choices"] == ["e2-highmem-8", "e2-highmem-16", "n2-highmem-32"]
+        assert served[key]["default"] is None
+    assert served["autoscale"]["default"] is False
+
+    gone = {"autoscale_ceiling": "n2-highmem-64", "autoscale_floor": "n2-highmem-48"}
+    assert advanced.check({"autoscale": False, **gone}, PRICED) == []
+    assert [reason.split(" ")[0] for reason in advanced.check({"autoscale": True, **gone}, PRICED)] == list(gone)
+
+
+def test_a_saved_size_machine_prices_no_longer_lists_is_read_as_it_was_saved(monkeypatch):
+    """The size rule must know which size it was, to stop at the VM's size and say which to pick again."""
+    _documents(monkeypatch, {"advanced": {"autoscale_ceiling": "n2-highmem-64"}, "machine_prices": PRICES})
+    assert advanced.value("autoscale_ceiling") == "n2-highmem-64" and fallback.DEFAULTED == {}
+    # A switch that is neither true nor false reads as off.
+    _documents(monkeypatch, {"advanced": {"autoscale": "yes"}, "machine_prices": PRICES})
+    assert advanced.value("autoscale") is False and "advanced.autoscale" in fallback.DEFAULTED

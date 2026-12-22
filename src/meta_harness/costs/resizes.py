@@ -93,6 +93,8 @@ def _entry(at: datetime, size: machine.Size, before: machine.Size | None, ask: r
         # None while the ask is open.
         "outcome": ask.outcome if ask else restart.DONE,
         "tries": ask.tries if ask else None,
+        # Whether an open ask waits for a moment with no sandbox alive.
+        "when_quiet": ask.when_quiet if ask else False,
     }
 
 
