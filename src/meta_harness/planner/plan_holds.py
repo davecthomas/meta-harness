@@ -36,6 +36,8 @@ OPENING = "Muxxy could not plan it: "
 # The hold the sweep gives an issue no plan has decided on yet (sweep.py). An issue whose hold Plan again lifted
 # may get it before `restore` puts the hold back.
 UNPLANNED = "after_plan"
+# The cause of an issue held only because it waits on an issue that is held: the cause, then that issue's ref.
+HELD_WAIT = "held_wait:"
 
 
 def problems_of(goal: dict[str, Any], plan: dict[str, Any]) -> list[plans.Problem]:
@@ -76,9 +78,11 @@ def go_on(goal: dict[str, Any], plan: dict[str, Any], who: str, events: Any) -> 
     part = sound.part(plan, goal["repos"], [(p.names, p.plain) for p in found], hold=True)
     refs = [str(i["ref"]) for i in plan.get("issues") or []]
     kept = {i["ref"] for i in part.issues} if part else set()
-    why = {each["name"]: each["why"] for each in part.left_out} if part else {}
+    # Why each name is left out, even when no part is sound: an issue held because it waits on a held one says so.
+    reach = sound.spread(plan, [(p.names, p.plain) for p in found], hold=True)
+    why = reach.why if reach else {}
     reasons = _reasons(plan, found, why)
-    causes = _causes(plan, found, why)
+    causes = _causes(plan, found, why, reach.waits if reach else {})
     with db.session(autocommit=True) as conn:
         held = hold(conn, goal["id"], {ref: reasons[ref] for ref in refs if ref not in kept}, causes)
         if part is not None:
@@ -125,20 +129,33 @@ def _reasons(plan: dict[str, Any], found: list[plans.Problem], why: dict[str, st
     """Why each issue of the plan is held: the problem about it, or about a task of its split; else why the
     sound part went on without it; else the plan's first problem."""
     direct = _direct(plan, found)
-    first = found[0].plain if found else ""
+    first = _plain(found[0]) if found else ""
     return {
-        str(i["ref"]): reason((direct[i["ref"]].plain if i["ref"] in direct else "") or why.get(i["ref"]) or first)
+        str(i["ref"]): reason((_plain(direct[i["ref"]]) if i["ref"] in direct else "") or why.get(i["ref"]) or first)
         for i in plan.get("issues") or []
     }
 
 
-def _causes(plan: dict[str, Any], found: list[plans.Problem], why: dict[str, str]) -> dict[str, str]:
+def _plain(problem: plans.Problem) -> str:
+    """What a held issue's reason says of its problem: a wait on an unknown name names it, and never the issue
+    that waits, whose card it is on (said.PLAN_WAIT_UNKNOWN). Any other problem is as the plan says it."""
+    if isinstance(problem, plans.UnknownWait) and problem.wait:
+        return said.PLAN_WAIT_UNKNOWN.format(name=problem.wait)
+    return problem.plain
+
+
+def _causes(
+    plan: dict[str, Any], found: list[plans.Problem], why: dict[str, str], waits: dict[str, str] | None = None
+) -> dict[str, str]:
     """The cause each held issue's problem has (`plans.cause_of`), chosen as `_reasons` chooses its words. An
-    issue held only for why the sound part went on without it has none."""
+    issue held only because it waits on a held issue has that wait (`HELD_WAIT`); one held for another reason the
+    sound part went on without it has none. waits: each such issue with the one it waits on (sound.Sound)."""
     direct = _direct(plan, found)
     first = plans.cause_of(found[0]) if found else ""
     return {
-        str(i["ref"]): plans.cause_of(direct[i["ref"]]) if i["ref"] in direct else ("" if why.get(i["ref"]) else first)
+        str(i["ref"]): plans.cause_of(direct[i["ref"]])
+        if i["ref"] in direct
+        else (HELD_WAIT + (waits or {})[i["ref"]] if i["ref"] in (waits or {}) else "" if why.get(i["ref"]) else first)
         for i in plan.get("issues") or []
     }
 
@@ -184,7 +201,23 @@ def lift(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
         "held_cause = NULL, hold_auto_lifted = false WHERE ref = %s AND goal_id = %s AND held_kind = %s AND state = 'open' AND task_id IS NULL AND NOT dropped",
         (ref, goal_id, HOLD),
     )
+    if done.rowcount:
+        free_waiters(conn, goal_id, ref)
     return done.rowcount > 0
+
+
+def free_waiters(conn: psycopg.Connection, goal_id: str, ref: str) -> list[str]:
+    """Lifts the hold of each issue held only because it waits on the issue (HELD_WAIT), and of each that waits on
+    those in turn, so the next intake plans them with it. Returns the refs lifted."""
+    waiting = [
+        row[0]
+        for row in conn.execute(
+            "SELECT ref FROM planner.issue_link WHERE goal_id = %s AND held_kind = %s AND held_cause = %s",
+            (goal_id, HOLD, HELD_WAIT + ref),
+        ).fetchall()
+    ]
+    # Each lift frees the issues that wait on it in turn.
+    return [each for each in waiting if lift(conn, goal_id, each)]
 
 
 def restore(conn: psycopg.Connection, goal_id: str, ref: str, held_reason: str | None) -> bool:
@@ -235,6 +268,7 @@ def still_held(goal_id: str, issue: Issue) -> bool:
                 "AND NOT dropped",
                 (issue.ref, goal_id),
             )
+            free_waiters(conn, goal_id, issue.ref)
             log.info("goal %s: %s was held for a wait no plan had, so its intake plans it again", goal_id, issue.ref)
             return False
         if row[0] is None:

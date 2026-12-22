@@ -2111,7 +2111,10 @@ each issue a problem names out of the plan, with all that waits on it and the wh
 rest is saved as the next version (`planning.edit` with its `issues`). YOLO approves it, and the other levels ask
 the owner to. Each issue taken out stays in the goal, held with the kind `plan_problem`. Its reason starts "Muxxy
 could not plan it:" and names the problem, and its card offers Plan again (`plan_again_issue`) and Open the issue
-(`actions.HOLD_BUTTONS`). When no part is sound, every issue in the plan is held the same way and the intake ends
+(`actions.HOLD_BUTTONS`). A wait on a name no plan or issue has is said with that name, and its need asks for Plan
+again. An issue held only because it waits on a held issue says that issue's key, offers no button and is no need
+(`said.plan_wait`, `held_cause` `held_wait:<ref>`); lifting the held issue lifts it too (`plan_holds.free_waiters`).
+When no part is sound, every issue in the plan is held the same way and the intake ends
 (`intake.close`), so the next sweep plans the issues that joined since. `intake.refs` leaves a held issue out, so
 no sweep plans it by itself. The first sweep after the hold keeps a hash of its text (`issue_link.held_text_hash`).
 When the text changes, the sweep lifts the hold (`plan_holds.still_held`) and the next intake plans it. A hold whose
