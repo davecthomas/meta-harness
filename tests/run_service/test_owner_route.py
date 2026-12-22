@@ -81,6 +81,29 @@ def test_a_users_task_is_routed_by_the_gateway_on_their_profile_and_never_on_the
     assert result.tiers == ["standard", "complex"]
 
 
+def test_a_routed_task_keeps_only_the_models_its_owner_has_a_key_for(monkeypatch):
+    async def who_pays(task_id):
+        return {"owner": "ana@example.com", "profile_id": "u-abc", "models": None, "providers": ["openai"]}
+
+    async def classify(router, prompt, profile_id, provider_options=None, transport=None):
+        return owner_route.Routed(
+            tier="standard", method="classifier", confidence=0.82, thinking="medium",
+            candidates=[
+                ("harness", "pi-lean/claude:claude-sonnet-5-5"),
+                ("harness", "pi-lean/openai-responses:gpt-6-sol"),
+            ],
+            classifier="jev:jev-latest", classifier_usd="0.000015", config_id="cfg-1",
+        )  # fmt: skip
+
+    monkeypatch.setattr(activities, "_who_pays", who_pays)
+    monkeypatch.setattr(routing, "router", lambda models=None: LocalRouter())
+    monkeypatch.setattr(owner_route, "classify", classify)
+
+    result = _run((activities.route, RouteRequest(task_id="t-1", prompt="Fix the typo")))
+
+    assert [c.label for c in result.candidates] == ["harness:pi-lean/openai-responses:gpt-6-sol"]
+
+
 def _gateway(monkeypatch, status: int, body: dict | str, seen: list) -> httpx.MockTransport:
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "gateway-key")

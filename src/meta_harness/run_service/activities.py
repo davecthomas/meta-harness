@@ -1341,7 +1341,9 @@ async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> s
             caller_id=user_keys.caller_id(owner),
         )
     except run_grants.RunGrantError as err:
-        # A missing provider key affects one user and should not count toward a gateway outage.
+        # The gateway answers a grant with 424 only when the owner's model profile cannot run the model: it names no key
+        # for the provider, the key cannot be read, or the key does not work for that model. Another try meets the same
+        # answer, and one user's key is no gateway outage.
         if err.status == 424:
             await _forget_refused_grant(tag, request.run_id, fresh_in_store, fresh_here)
             raise ApplicationError(str(err), type="NoModelKey", non_retryable=True) from err

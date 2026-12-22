@@ -8,7 +8,6 @@ the task, and a used-up tier escalates once.
 
 import ast
 import asyncio
-import contextlib
 import json
 import uuid
 from dataclasses import dataclass, field
@@ -25,7 +24,7 @@ from temporalio.client import WorkflowFailureError, WorkflowHandle
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
-from meta_harness import db, outside, remote, said, user_keys
+from meta_harness import outside, remote, said, user_keys
 from meta_harness.planner import client as planner_client
 from meta_harness.run_service import activities, run_grants, workflows
 from meta_harness.run_service.shared import (
@@ -545,50 +544,16 @@ async def test_a_planning_task_and_a_review_task_each_say_what_their_run_did(env
     assert result.outcome_reason.startswith(words)
 
 
-@contextlib.contextmanager
-def memory_cost_store(rows: dict[str, Decimal | None]):
-    """Track run costs in memory for tests without Postgres."""
-
-    class Cursor:
-        def __init__(self, row: tuple[Decimal | None] | None = None) -> None:
-            self._row = row
-
-        def fetchone(self) -> tuple[Decimal | None] | None:
-            return self._row
-
-    class Connection:
-        def execute(self, sql: str, params: tuple = ()) -> Cursor:
-            if sql.startswith("SELECT"):
-                run_id = params[0]
-                return Cursor((rows[run_id],) if run_id in rows else None)
-            if sql.startswith("DELETE"):
-                run_id = params[0]
-                if run_id in rows and rows[run_id] is None:
-                    del rows[run_id]
-                return Cursor()
-            if sql.startswith("INSERT"):
-                run_id = params[0]
-                spent = params[1] if len(params) > 1 else None
-                if run_id not in rows:
-                    rows[run_id] = spent
-                elif spent is not None and (rows[run_id] is None or spent > rows[run_id]):
-                    rows[run_id] = spent
-                return Cursor()
-            raise AssertionError(f"unexpected SQL in memory_cost_store: {sql}")
-
-    yield Connection()
-
-
-async def test_pinned_planning_filters_to_owners_keys_and_424_fails_once_with_zero_spend(env, monkeypatch, tmp_path):
+@pytest.mark.db
+async def test_pinned_planning_filters_to_owners_keys_and_424_fails_once_with_zero_spend(
+    env, store, monkeypatch, tmp_path
+):
     pin = "harness:pi-plan/claude:claude-opus-5-5,harness:pi-plan/openai-responses:gpt-6-sol"
     monkeypatch.setenv(user_keys.SETTING, f"file:{tmp_path}")
     monkeypatch.setenv("MH_SERVICE_KEY", "svc")
     monkeypatch.setenv("GATEWAY_API_KEY", "gw")
     monkeypatch.setenv("MH_CONFIG_SOURCE", "file")
     monkeypatch.setattr(activities, "_COSTS_HERE", {})
-
-    rows: dict[str, Decimal | None] = {}
-    monkeypatch.setattr(db, "session", lambda *args, **kwargs: memory_cost_store(rows))
 
     async def released(tag: str, run_id: str, ref: str) -> str:
         return ""
@@ -734,7 +699,6 @@ async def test_pinned_planning_filters_to_owners_keys_and_424_fails_once_with_ze
     recorded.clear()
     statuses.clear()
     gave_up.clear()
-    rows.clear()
     activities._COSTS_HERE.clear()
 
     async with Worker(env.client, task_queue=queue, workflows=[RunTask], activities=wf_activities):
