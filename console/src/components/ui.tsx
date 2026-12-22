@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useMediaQuery } from "@mantine/hooks";
 import { Tooltip, ActionIcon, Alert, Anchor, Badge, Button, Code, Collapse, Group, Stack, Table, Text, Title, UnstyledButton } from "@mantine/core";
-import { IconChevronDown, IconChevronRight, IconInfoCircle } from "@tabler/icons-react";
+import { IconArrowDown, IconArrowUp, IconChevronDown, IconChevronRight, IconInfoCircle } from "@tabler/icons-react";
 import { issueUrl, refLabel } from "../api";
 import { ApiError, SIGNED_OUT, sessionEnded } from "../client";
 import { statusWords } from "./status";
@@ -216,20 +216,24 @@ function isTip(head: Head): head is readonly [string, string] {
 
 // One header cell. A [name, info] pair draws the name with an "i" that says what the column holds, as Facts
 // does for a row; a pair with no info draws the name alone, and one with no name draws an empty header.
-function HeadCell({ head }: { head: Head }) {
-  if (!isTip(head)) return <>{head}</>;
+// press: the column sorts, so its name is a button that does it. The "i" stays a control of its own.
+function HeadCell({ head, press, mark }: { head: Head; press?: () => void; mark?: string }) {
+  const button = (label: string) => <UnstyledButton fw="inherit" fz="inherit" onClick={press}>{label}{mark === "ascending" && <IconArrowUp size={14} aria-hidden style={{ verticalAlign: "middle" }} />}{mark === "descending" && <IconArrowDown size={14} aria-hidden style={{ verticalAlign: "middle" }} />}</UnstyledButton>;
+  if (!isTip(head)) return <>{press && typeof head === "string" ? button(head) : head}</>;
   const [label, info] = head;
-  return info ? <LabelTip label={label} info={info} /> : <>{label}</>;
+  if (!press) return info ? <LabelTip label={label} info={info} /> : <>{label}</>;
+  return info ? <LabelTip label={button(label)} info={info} named={`What ${label} is`} /> : button(label);
 }
 
 // A table in a bordered, scrolling container, with the header row given as labels or [name, info] pairs.
-// sorted: each heading's aria-sort, for a table whose headings sort its rows.
-export function DataTable(props: { head: Head[]; children: ReactNode; minWidth?: number; sorted?: (("ascending" | "descending" | "none") | undefined)[] }) {
+// sorted: each heading's aria-sort, for a table whose headings sort its rows. presses: what pressing each heading
+// does, for a heading that sorts.
+export function DataTable(props: { head: Head[]; children: ReactNode; minWidth?: number; sorted?: (("ascending" | "descending" | "none") | undefined)[]; presses?: ((() => void) | undefined)[] }) {
   return (
     <Table.ScrollContainer minWidth={props.minWidth ?? 720} type="native">
       <Table withTableBorder>
         <Table.Thead>
-          <Table.Tr>{props.head.map((h, i) => <Table.Th key={i} aria-sort={props.sorted?.[i]}><HeadCell head={h} /></Table.Th>)}</Table.Tr>
+          <Table.Tr>{props.head.map((h, i) => <Table.Th key={i} aria-sort={props.sorted?.[i]}><HeadCell head={h} press={props.presses?.[i]} mark={props.sorted?.[i]} /></Table.Th>)}</Table.Tr>
         </Table.Thead>
         <Table.Tbody>{props.children}</Table.Tbody>
       </Table>

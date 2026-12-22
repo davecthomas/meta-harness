@@ -668,3 +668,38 @@ def test_a_problem_kept_under_a_signature_made_from_a_message_with_its_values_ke
         6,
     )
     assert store.current(conn, olds[0]) == new or store.current(conn, olds[1]) == new
+
+
+def _in_window(conn, mark: str, signature: str) -> dict:
+    """One problem seen only inside a deploy window, with the given mark, after a sweep."""
+    events = Events(
+        [problem(1, 2.95, signature, mark=mark, named=[], logger="l", path="p", line=1)],
+        [window(1, 3, deploys.STARTED), window(2, 2.9, deploys.ENDED, outcome="updated")],
+    )
+    deploys.ingest(conn, events)
+    store.ingest(conn, events, now=NOW)
+    return {p["signature"]: p for p in store.refresh(conn, now=NOW)}[signature]
+
+
+def test_a_setup_problem_seen_only_inside_a_deploy_window_is_still_setup_and_needs_attention(conn):
+    found = _in_window(conn, "setup", "sig-setup")
+
+    assert found["kind"] == rules.SETUP
+    assert store.attention({**found, "buttons": store.buttons(found)})
+
+
+def test_a_defect_seen_only_inside_a_deploy_window_is_still_the_deploys(conn):
+    found = _in_window(conn, "defect", "sig-defect")
+
+    assert found["kind"] == rules.DEPLOY
+
+
+def test_a_setup_problem_whose_cause_check_passes_no_longer_applies_and_needs_no_attention(conn):
+    _in_window(conn, "setup", "sig-setup")
+
+    (found,) = store.refresh(
+        conn, now=NOW + timedelta(hours=2), check=lambda p: rules.CauseCheck(False, "fixed"), changed=[]
+    )
+
+    assert found["kind"] == rules.SETUP and found["applies"] is False
+    assert not store.attention({**found, "buttons": store.buttons(found)})

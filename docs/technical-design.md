@@ -2114,7 +2114,13 @@ could not plan it:" and names the problem, and its card offers Plan again (`plan
 (`actions.HOLD_BUTTONS`). When no part is sound, every issue in the plan is held the same way and the intake ends
 (`intake.close`), so the next sweep plans the issues that joined since. `intake.refs` leaves a held issue out, so
 no sweep plans it by itself. The first sweep after the hold keeps a hash of its text (`issue_link.held_text_hash`).
-When the text changes, the sweep lifts the hold (`plan_holds.still_held`) and the next intake plans it. Plan again
+When the text changes, the sweep lifts the hold (`plan_holds.still_held`) and the next intake plans it. A hold whose
+cause is a wait on something that "isn't in the plan" (`plans.cause_of`, kept in `issue_link.held_cause` when
+the issue is held) also lifts on the sweep, once,
+with no change, since a wait on an earlier plan's task is met by the rules of `planning.named_before`.
+`issue_link.hold_auto_lifted` records the lift. If the next plan holds the issue for the same problem, it stays
+held until its text changes or Plan again is pressed, which clear the record. Other plan problems never lift
+unasked. Plan again
 on the card lifts the hold too (`plan_holds.lift`, through `POST /v1/goals/{id}/issues/{ref}/plan-again`) and
 starts the goal's planning run with the issue named in its change (`goal_changes_apply`). If saving the change
 fails, or the planning run under way afterwards was not given the issue (`plan_holds.in_run`), the hold goes back
@@ -5034,7 +5040,9 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   the start set to when the boot began. The start and the end carry one id, and an end closes only its own start.
   A window runs from the start to 5 minutes after the end, and lasts 30 minutes at most, or when no end came. A
   `deploy` problem is never a defect, never filed and needs no one, unless its filing or fix failed. A filed problem,
-  or one with a fix under way, keeps its kind. The sweep judges a problem also seen outside every window by those
+  or one with a fix under way, keeps its kind. A problem whose log call marked it `setup` is never `deploy`: a
+  restart cannot cause it and a person fixes it, so its sightings inside a window count as any other and it shows in
+  Needs attention while it applies (`own_repo` and `fallback.py` log only as a service starts). The sweep judges a problem also seen outside every window by those
   sightings: the ones inside count nothing, but keep their time, so a problem that goes on for hours still goes on
   across a deploy (`deploys.bridged`). A held record counts outside a window when the reporter sent it after the window ended.
   A fix's 24 quiet hours and a closed issue's follow-up leave the windows out too (`store.seen_after`). A sysadmin's
