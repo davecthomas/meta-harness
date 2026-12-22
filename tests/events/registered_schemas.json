@@ -1793,6 +1793,18 @@
     ],
     "type": "object"
   },
+  "sandbox_wait v1": {
+    "type": "object",
+    "properties": {
+      "waiting": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "waiting"
+    ],
+    "additionalProperties": true
+  },
   "review_proceeded v1": {
     "additionalProperties": true,
     "properties": {

@@ -450,6 +450,12 @@ async def destroy(run_id: str, ref: str) -> bool:
     return existed
 
 
+async def is_running(run_id: str) -> bool:
+    """Whether the run's container is running, as one that could not be removed is. False when there is none."""
+    code, out, _ = await _docker("inspect", "--format", "{{.State.Running}}", container_name(run_id))
+    return code == 0 and out.strip() == "true"
+
+
 async def writable_layer(run_id: str) -> int:
     """The bytes the run's container has written outside its mounts (Docker's SizeRw).
 

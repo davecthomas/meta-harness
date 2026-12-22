@@ -92,7 +92,6 @@ def patched(monkeypatch):
     monkeypatch.setattr(store, "update", update)
     # Read by the look for another goal that watches a new label (watch.refuse_change): this goal watches none.
     monkeypatch.setattr(store, "get", lambda conn, goal_id: dict(goal))
-    monkeypatch.setattr(planner_service, "system_max_parallel", lambda: 4)
     read_without_a_database(monkeypatch)
     events = Events()
     app = create_app(events, None, None, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=0)
@@ -196,7 +195,7 @@ async def test_a_sweep_reads_each_added_issue_as_its_tracker_gives_it(monkeypatc
         {"repos": [REPO, "o/unknown"]},
         {"label": ""},
         {"max_usd": "0"},
-        {"max_parallel": 5},
+        {"max_parallel": 0},
     ],
 )
 def test_a_patch_the_planner_refuses_reaches_no_store(patched, body):

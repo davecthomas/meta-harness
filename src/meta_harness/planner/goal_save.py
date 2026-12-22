@@ -49,7 +49,6 @@ class Hooks:
     patch_model: type[BaseModel]
     goal_repos: Callable[..., Awaitable[Any]]
     mode_allowed: Callable[[str | None], None]
-    parallel_reason: Callable[[int | None], str | None]
     load: store.Load
     change_with: Callable[..., tuple[dict, dict]]
     add: Callable[[dict, str, list[str], list[str]], list[str]]
@@ -140,8 +139,6 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
             "text": bool(body.text.strip()),
         }
         self_healing.refuse_change(goal, {*fields, *(name for name, on in parts.items() if on)}, fields.get("label"))
-        if "max_parallel" in fields and (why := hooks.parallel_reason(sent.max_parallel)):
-            raise errors.YoursToFix(why)
         hooks.mode_allowed(fields.get("autonomy") or ("full" if fields.get("auto_merge") else None))
         store.check_budget(fields.get("budget_mode"), fields.get("budget_overage_percent"), fields.get("max_usd"))
         unreachable = None

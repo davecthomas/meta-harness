@@ -1,5 +1,6 @@
-"""A run records its sandbox's slot with the scheduler (activities._lease and _release). A record only: whatever the
-scheduler or a peak read does, the run goes on the same."""
+"""A run asks for its sandbox's slot before it starts (slot_activities.py), and its Lease step tells the scheduler as
+the sandbox starts and ends (activities._lease and _release). Whatever the scheduler or a peak read does, a sandbox
+that starts or ends does so."""
 
 import asyncio
 import json
@@ -16,8 +17,8 @@ from temporalio.testing import ActivityEnvironment
 
 from meta_harness import clients, remote, retrying
 from meta_harness.config import advanced
-from meta_harness.run_service import activities, sandbox
-from meta_harness.run_service.shared import Candidate, HarnessRequest
+from meta_harness.run_service import activities, sandbox, slot_activities
+from meta_harness.run_service.shared import Candidate, HarnessRequest, SlotRequest
 from meta_harness.scheduler.client import SchedulerClient
 
 RUN = "t-1:run-1"
@@ -36,6 +37,7 @@ class Stack:
         )
         self.peaks: dict[str, int] = dict(PEAKS)
         self.destroy_fails = False
+        self.running = False
 
     def scheduler(self) -> SchedulerClient:
         client = SchedulerClient(base_url="http://scheduler.test", api_key="svc")
@@ -53,6 +55,9 @@ class Stack:
         return self.answer(request)
 
     async def docker(self, *args: str, env: dict[str, str] | None = None) -> tuple[int, str, str]:
+        if args[0] == "inspect":
+            self.calls.append(("inspect", args[-1]))
+            return (0, "true\n", "") if self.running else (1, "", "No such object")
         assert args[0] == "exec" and args[-1] == "/sys/fs/cgroup/memory.peak"
         self.calls.append(("peak", args[1]))
         found = self.peaks.get(args[1])
@@ -121,8 +126,42 @@ async def test_a_run_asks_for_its_slot_with_its_task_workflow_and_limit_before_i
         "task_id": "t-1",
         "workflow_id": env.info.workflow_id,
         "sandbox_limit_bytes": int(5.5 * GB),
+        "may_wait": False,
     }
     assert stack.calls == [("/v1/slots", asked), ("ensure", RUN)]
+
+
+async def test_a_run_asks_before_it_starts_as_one_that_may_wait_and_hears_whether_it_has_its_slot(stack):
+    env = ActivityEnvironment()
+    asked = {
+        "run_id": RUN,
+        "task_id": "t-1",
+        "workflow_id": env.info.workflow_id,
+        "sandbox_limit_bytes": None,
+        "may_wait": True,
+    }
+    for given in (True, False):
+        stack.answer = lambda request, given=given: httpx.Response(200, json={"given": given})
+        assert await env.run(slot_activities.ask_run_slot, SlotRequest(RUN, "t-1")) is given
+    assert stack.calls == [("/v1/slots", asked)] * 2
+
+    await env.run(slot_activities.give_up_run_slot, RUN)
+    assert stack.made()[-1] == "/v1/slots/t-1%3Arun-1/release"
+
+
+async def test_a_call_the_scheduler_does_not_answer_fails_its_try_so_temporal_calls_again(stack):
+    stack.answer = _unreachable
+    with pytest.raises(remote.Unreachable):
+        await ActivityEnvironment().run(slot_activities.ask_run_slot, SlotRequest(RUN, "t-1"))
+    with pytest.raises(remote.Unreachable):
+        await ActivityEnvironment().run(slot_activities.give_up_run_slot, RUN)
+
+
+async def test_a_run_waits_for_nothing_when_there_is_no_scheduler_to_ask(stack, monkeypatch):
+    monkeypatch.delenv("MH_SERVICE_KEY")
+    assert await ActivityEnvironment().run(slot_activities.ask_run_slot, SlotRequest(RUN, "t-1")) is True
+    await ActivityEnvironment().run(slot_activities.give_up_run_slot, RUN)
+    assert stack.calls == []
 
 
 async def test_a_sandbox_of_no_task_outside_an_activity_asks_with_neither(stack):
@@ -174,6 +213,10 @@ async def test_a_sandbox_left_running_keeps_its_slot(stack):
     stack.destroy_fails = True
     assert "Docker is stuck" in await activities._release("[t]", RUN, "ref")
     assert stack.made()[-1] == "destroy", "its slot is still in use, so the scheduler is told nothing"
+
+    stack.running = True
+    await ActivityEnvironment().run(slot_activities.give_up_run_slot, RUN)
+    assert stack.calls[-1] == ("inspect", sandbox.container_name(RUN)), "nor by its workflow, once the run is over"
 
 
 async def test_a_run_service_with_no_key_has_no_scheduler_to_tell(stack, monkeypatch, caplog):

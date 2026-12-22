@@ -63,6 +63,7 @@ from meta_harness.run_service.prompt_activities import REVIEW_SKILL, record_prom
 from meta_harness.run_service.resume_activities import resume_state
 from meta_harness.run_service.restart_activities import close_for_restart
 from meta_harness.run_service.shared import TASK_QUEUE, TEMPORAL_ADDRESS, TEMPORAL_NAMESPACE
+from meta_harness.run_service.slot_activities import ask_run_slot, give_up_run_slot
 from meta_harness.run_service.task_activities import (
     load_task,
     record_attempt,
@@ -160,6 +161,8 @@ ACTIVITIES = (
     goal_budget,
     goal_parallel_budget,
     budget_hold,
+    ask_run_slot,
+    give_up_run_slot,
     keep_paused_work,
     step_up_work,
     base_health,

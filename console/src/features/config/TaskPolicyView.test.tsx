@@ -14,7 +14,7 @@ test("the task policy shows its parallel limit beside the VM's ceiling", () => {
       <TaskPolicyView policy={POLICY} maxSandboxes={8} />
     </MantineProvider>,
   );
-  expect(screen.getByText("6 at a time, across all goals")).toBeTruthy();
+  expect(screen.getByText("6, across all goals")).toBeTruthy();
   expect(screen.getByText(/At most 8, the number of sandboxes this deployment's VM can run/)).toBeTruthy();
   // No slots are kept for System health: its goals' tasks run in these.
   expect(screen.queryByText("System health tasks")).toBeNull();
@@ -33,20 +33,20 @@ function Staged() {
   );
 }
 
-test("the parallel limit edits in place, refused above the VM's ceiling and staged within it", async () => {
+test("Sandboxes at once edits in place, refused above the VM's ceiling and staged within it", async () => {
   render(
     <MantineProvider theme={theme}>
       <Staged />
     </MantineProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Edit Parallel tasks" }));
-  fireEvent.change(screen.getByLabelText("Parallel tasks"), { target: { value: "9" } });
-  fireEvent.keyDown(screen.getByLabelText("Parallel tasks"), { key: "Enter" });
+  fireEvent.click(screen.getByRole("button", { name: "Edit Sandboxes at once" }));
+  fireEvent.change(screen.getByLabelText("Sandboxes at once"), { target: { value: "9" } });
+  fireEvent.keyDown(screen.getByLabelText("Sandboxes at once"), { key: "Enter" });
   expect(await screen.findByText("At most 8")).toBeTruthy();
 
-  fireEvent.change(screen.getByLabelText("Parallel tasks"), { target: { value: "8" } });
-  fireEvent.keyDown(screen.getByLabelText("Parallel tasks"), { key: "Enter" });
-  expect(await screen.findByText("8 at a time, across all goals")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Sandboxes at once"), { target: { value: "8" } });
+  fireEvent.keyDown(screen.getByLabelText("Sandboxes at once"), { key: "Enter" });
+  expect(await screen.findByText("8, across all goals")).toBeTruthy();
   await waitFor(() => expect(screen.getByText("staged")).toBeTruthy());
   expect(screen.getByText("not saved")).toBeTruthy();
 });
@@ -109,9 +109,9 @@ test("a stored policy that still keeps slots for System health shows none, and t
   );
   expect(screen.queryByText("System health tasks")).toBeNull();
   expect(screen.getByText(/At most 8, the number of sandboxes/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Edit Parallel tasks" }));
-  fireEvent.change(screen.getByLabelText("Parallel tasks"), { target: { value: "7" } });
-  fireEvent.keyDown(screen.getByLabelText("Parallel tasks"), { key: "Enter" });
+  fireEvent.click(screen.getByRole("button", { name: "Edit Sandboxes at once" }));
+  fireEvent.change(screen.getByLabelText("Sandboxes at once"), { target: { value: "7" } });
+  fireEvent.keyDown(screen.getByLabelText("Sandboxes at once"), { key: "Enter" });
   await waitFor(() => expect(staged.length).toBe(1));
   expect(staged[0]).toEqual([[], { ...POLICY, max_parallel: 7 }]);
   expect(TASK_POLICY_REMOVED).toEqual(["system_parallel"]);

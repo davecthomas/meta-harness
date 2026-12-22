@@ -69,7 +69,8 @@ def replaced(row: dict, task: dict | None = None) -> bool:
     for a row that does not carry the task's fields (counts)."""
     if not row.get("replaced"):
         return False
-    if row.get("task_waiting_on") or (task or {}).get("waiting_on") or row.get("refused_reason"):
+    held = shown.waits_on_person({"waiting_on": row.get("task_waiting_on")}) or shown.waits_on_person(task or {})
+    if held or row.get("refused_reason"):
         return True
     return row_stage(row, task) not in (shown.RUNNING, shown.REVIEW)
 

@@ -145,6 +145,12 @@ def test_every_combination_of_facts_has_an_owner_a_driver_and_for_a_person_a_but
         _asked_with_a_button(decision)
 
 
+def test_a_run_that_waits_for_a_free_sandbox_is_the_workflows_and_asks_nobody():
+    for goal in ("active", "paused", None):
+        held = decide(Facts("running", "running", goal=goal, waiting_on="sandbox"))
+        assert (held.owner, held.situation, held.action) == ("workflow", "waiting_for_sandbox", ""), goal
+
+
 def test_a_running_task_with_no_workflow_is_recovered_whatever_it_was_waiting_on():
     for workflow in ("ended", "none"):
         for waiting_on in WAITING_ON:

@@ -101,17 +101,32 @@ def test_a_goal_reviewing_its_document_or_stalled_counts_as_open():
     assert after["open_goals"] == before["open_goals"] + 1, "so is a sysadmin goal reviewing"
 
 
-def test_the_sysadmin_sees_sandboxes_in_use_and_tasks_waiting_only_for_one(monkeypatch):
+def test_the_sysadmin_sees_sandboxes_in_use_and_the_work_waiting_only_for_one(monkeypatch):
+    from meta_harness import local_repos
     from meta_harness.planner import sysadmin
 
     monkeypatch.setenv("MH_MAX_SANDBOXES", "8")
-    running, waiting, other = (f"t-{uuid.uuid4().hex[:12]}" for _ in range(3))
+    running, between, waiting, other, smoke = (f"t-{uuid.uuid4().hex[:12]}" for _ in range(5))
     with db.connect(autocommit=True) as conn:
         before = sysadmin.capacity(conn)
         conn.execute(
             "INSERT INTO scheduler.repo_area_lock (repo, area, task_id, expires_at) VALUES "
-            "(%s, 'a', %s, now() + interval '1 hour'), (%s, 'b', %s, now() + interval '1 hour')",
-            (f"test/cap-{running}", running, f"test/cap-{running}", running),
+            "(%s, 'a', %s, now() + interval '1 hour'), (%s, 'a', %s, now() + interval '1 hour'), "
+            "(%s, %s, %s, now() + interval '1 hour')",
+            (
+                *(f"test/cap-{running}", running, f"test/cap-{between}", between),
+                *(str(local_repos.smoke_repo()).lower(), smoke, smoke),
+            ),
+        )
+        # Its two attempts at once hold a slot each, its third waits, and its first gave its slot back.
+        conn.execute(
+            "INSERT INTO scheduler.sandbox_slot (run_id, task_id, asked_at, given_at, released_at) VALUES "
+            "(%s, %s, now(), now(), NULL), (%s, %s, now(), now(), NULL), (%s, %s, now(), NULL, NULL), "
+            "(%s, %s, now(), now(), now()), (%s, %s, now(), now(), NULL)",
+            (
+                *(f"{running}:b", running, f"{running}:c", running, f"{running}:d", running),
+                *(f"{running}:a", running, f"{smoke}:a", smoke),
+            ),
         )
         conn.execute(
             "INSERT INTO scheduler.task_hold (task_id, kind, reason) VALUES (%s, 'system_parallel', 'full'), "
@@ -119,13 +134,16 @@ def test_the_sysadmin_sees_sandboxes_in_use_and_tasks_waiting_only_for_one(monke
             (waiting, other),
         )
         after = sysadmin.capacity(conn)
-        conn.execute("DELETE FROM scheduler.repo_area_lock WHERE task_id = %s", (running,))
+        conn.execute("DELETE FROM scheduler.sandbox_slot WHERE task_id IN (%s, %s)", (running, smoke))
+        conn.execute("DELETE FROM scheduler.repo_area_lock WHERE task_id IN (%s, %s, %s)", (running, between, smoke))
         conn.execute("DELETE FROM scheduler.task_hold WHERE task_id IN (%s, %s)", (waiting, other))
 
     assert after["sandboxes"] == 8
-    assert after["sandboxes_in_use"] - before["sandboxes_in_use"] == 1, "one task, though it holds two areas"
-    assert after["waiting_for_sandbox"] - before["waiting_for_sandbox"] == 1, (
-        "a task waiting on max_parallel waits for a sandbox; a paused goal's task does not"
+    assert after["sandboxes_in_use"] - before["sandboxes_in_use"] == 2, (
+        "the slots held: none for a task between its runs, and a deploy's smoke task is left out"
+    )
+    assert after["waiting_for_sandbox"] - before["waiting_for_sandbox"] == 2, (
+        "the run that waits for a slot and the queued task held only for one; a paused goal's task is not"
     )
     monkeypatch.setenv("MH_MAX_SANDBOXES", "many")
     with db.connect(autocommit=True) as conn:

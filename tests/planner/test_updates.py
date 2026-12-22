@@ -481,6 +481,8 @@ def test_the_facts_say_where_each_task_stands_and_whether_it_waits_on_the_operat
         updates.stage(link, {"status": "running", "waiting_on": "an answer"}, False)
         == "waits on the operator: an answer"
     )
+    for_a_sandbox = updates.stage(link, {"status": "running", "waiting_on": "sandbox"}, False)
+    assert for_a_sandbox.endswith("when a sandbox is free. Nothing is needed from the operator")
     assert updates.stage({**link, "held_reason": "large"}, None, False).endswith("It waits on the operator")
     assert updates.stage(link, None, False).startswith("not started yet")
     assert updates.stage({**link, "state": "closed"}, {"status": "closed"}, False) == "done: its issue is closed"

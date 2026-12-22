@@ -455,7 +455,7 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
     passed = claim_passed(task)
     if passed:
         offered = [*CLAIMED[passed], *offered]
-    waits = str(task.get("waiting_on") or "")
+    waits = shown.waits_on_person(task)
     offered = [
         move
         for move in offered

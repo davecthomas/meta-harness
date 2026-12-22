@@ -93,7 +93,8 @@ This is the usual path for a goal with a plan and automatic merging:
 2. The operator approves the plan. At the YOLO level, the planner approves it. The planner then creates the plan's
    issues in the goal's tracker or in Muxxy.
 3. A planner sweep reads the goal's issues and sizes them. Each ready issue becomes a task.
-4. The scheduler checks limits and locks the paths a task will change. It then starts the task's Temporal workflow.
+4. The scheduler checks limits, locks the paths a task will change and keeps a sandbox slot for the task's first run.
+   It then starts the task's Temporal workflow. A later run waits for a slot of its own when every sandbox is in use.
 5. The worker asks the ai-api-unified router for a model tier, its candidates and a thinking level. A candidate names
    a model and a harness.
 6. The worker clones the repository and starts a sandbox. It gets the run a temporary model key from the HTTP
@@ -358,6 +359,8 @@ on every deploy. A task has to continue from where it was and not repeat paid wo
   GitHub for checks, and a retry keeps the time already waited.
 - **Messages and cancels.** One signal, `operator_message`, brings a person's message, choice or budget decision to
   the running workflow. A cancel stops pi, revokes its grant and removes its sandbox.
+- **Waits for a sandbox.** The scheduler's signal, `slot_given`, tells a waiting run that it has its
+  [sandbox slot](#sandbox-slots-and-demand).
 - **Questions between runs.** `POST /v1/tasks/{id}/questions` (`tasks/questions.py`) answers an operator's question
   about a task when no run is going. It reads the task's issue, status, pull request and newest events and run
   summaries, then makes one `ai.ask` call for the task's work, so its payer pays and the spend limits apply. The model
@@ -1086,7 +1089,7 @@ A task that waits on an outside system is never set aside: it goes on when the s
 
 A paused goal's task that Muxxy would move itself once the goal runs asks only for the goal's Resume
 (`paused_goal_waits`), and stays off Needs you. A running task held for its budget or a person still asks, since it
-keeps its slot and its repo-area lock while it waits. `rules.decide` asks what it would decide with the goal active, at the
+keeps its repo-area lock while it waits. `rules.decide` asks what it would decide with the goal active, at the
 goal's autonomy: a step Muxxy takes, or a YOLO set-aside, waits for the resume, while one a person makes, or an Ask
 goal's asked-first step, is still asked.
 
@@ -3547,6 +3550,8 @@ sequenceDiagram
     T->>W: the workflow's next steps
     W->>W: route the task
     loop each candidate, until one finishes
+        W->>S: ask for the run's sandbox slot
+        S->>T: the slot is given, once one is free
         W->>CH: clone the repo
         W->>SB: start the sandbox
         W->>GW: get a run grant
@@ -3554,6 +3559,7 @@ sequenceDiagram
         SB->>GW: model turns
         W->>GW: revoke the grant and read its cost
         W->>SB: remove the sandbox
+        W->>S: give the slot back
     end
     W->>CH: push and open the pull request
     loop until the review is clean, within limits
@@ -3734,7 +3740,8 @@ All runs in a workflow, including reviews and fixes, share the task's limit. Eac
   counts while its task runs, for up to a day. Together, these reservations never exceed what the goal has left. If
   nothing is left to reserve, no more of its tasks start.
 - **Budget holds:** a run needs what the last run of its kind cost, and at least $0.10. With less, or after reaching
-  `spend_limit`, the task waits with `waiting_on: budget`. It stays `running` and keeps its locks and parallel slot.
+  `spend_limit`, the task waits with `waiting_on: budget`. It stays `running` and keeps its locks. It holds no
+  sandbox slot.
   Smoke tasks never hold.
 - **Ending a hold:** `POST /v1/tasks/{id}/budget` can raise the limit or end the hold. A new `max_usd` includes any
   earlier spending that was subtracted. If it's too little, the task holds again. A hold for the goal's budget checks
@@ -4211,7 +4218,7 @@ never used: it names the version of Muxxy that did the work.
   either limit runs out or a fix doesn't finish. It also fails if no failure it owns has output or names a time
   limit, or checks run past 120 minutes.
 
-When a task ends `ready` or `review_unresolved`, it gives back its task slot and goal sweeps watch its pull request.
+When a task ends `ready` or `review_unresolved`, it is no longer in flight and goal sweeps watch its pull request.
 Its paths stay held until that pull request merges or closes (What stops a task from starting, below). Merging it
 closes the task. Closing it without a merge cancels the task.
 
@@ -4498,15 +4505,13 @@ who must act on each task, and acts when its rules allow. Stopped work always ha
 
 `scheduler/admission.py` checks every `MH_ADMISSION_SECONDS` (3) and saves why each task waits. It looks at the kill
 switch and the systems outside Muxxy first, then for each task at its goal, its goal's budget, its goal's own limit, its
-paths and, last, the global limit. The first that holds the task is its reason.
+paths and, last, whether a sandbox is free. The first that holds the task is its reason.
 
-- **Kill switch:** `stop` and `drain` block new tasks.
-- **Global limit:** `max_parallel` (10 as shipped) limits the tasks in flight, a sysadmin goal's as any other. Smoke
-  tasks are exempt. A task is in flight from its start until it ends or stops at its pull request, between its runs
-  too. A task waiting for the limit has the hold `system_parallel`. The limit is checked last, so nothing else held
-  that task at that pass. Users take turns for a free slot: the next task is the first waiting task of the user with
-  the fewest tasks running or already picked (`admission.fair_order`), so one user's queue of twenty does not delay
-  another's one.
+- **Kill switch:** `stop` and `drain` start no new sandbox.
+- **Sandboxes at once:** the task policy's `max_parallel` (10 as shipped) is the most sandboxes alive at once, across
+  all goals. A queued task starts only with a free [sandbox slot](#sandbox-slots-and-demand), which becomes its first
+  run's. A task that waits for one has the hold `system_parallel`. This is checked last, so nothing else held that
+  task at that pass. Smoke tasks are exempt.
 - **The VM's ceiling:** `MH_MAX_SANDBOXES`, which the VM works out at each boot from its own memory
   (`capacity.py`). It keeps 16 GB for the services. Each run takes its sandbox, at the largest profile's memory cap,
   and its own Postgres, and one run more is left for a deploy's smoke task. So the machine type is the one setting
@@ -4514,8 +4519,10 @@ paths and, last, the global limit. The first that holds the task is its reason.
   runs at the ceiling. The scheduler lists it in what needs the operator, and sends its settings report again when it
   fits, so the need goes without a restart.
 - **Goal:** it must be active, except for a planning goal's planning task, and a reviewing goal's document review
-  runs and its document's fix task, known by their kind (`tasks/kinds.py`). It can have its own `max_parallel`. A task
-  whose goal cannot be read waits (`goal_unread`).
+  runs and its document's fix task, known by their kind (`tasks/kinds.py`). Its own `max_parallel`, Parallel tasks on
+  the goal, limits its tasks in flight. It is empty for no limit, and may be above the sandboxes at once. A task is in
+  flight from its start until it ends or stops at its pull request, between its runs too. A task whose goal cannot be
+  read waits (`goal_unread`).
 - **Budget:** goal spending plus reserved budget must be below any blocking line.
 - **Dependencies:** a task stays `blocked` until they close.
 - **Paths:** a task waits while another task in any goal holds the same path, or one above or below it. A task
@@ -4529,7 +4536,7 @@ paths and, last, the global limit. The first that holds the task is its reason.
   `detail` lists the holders, their goals and their open pull requests. When only open pull requests hold the files,
   the task's sentence names and links each (`said.waits_served`). Tasks with no paths, or only resuming a
   merge, skip this check.
-- **Start failure:** the scheduler frees the task's locks and tries again.
+- **Start failure:** the scheduler frees the task's locks and its slot, and tries again.
 - **Outside system** (hold kind `outside`): while a system a run needs is down, no task starts. `outside.RUN_NEEDS`
   lists them: Temporal, the database, GitHub's API, pull requests and Git, the model gateway and provider, and the
   machine that runs tasks. The hold's reason is the system's sentence, and `detail.system` its id. A start that fails
@@ -4540,27 +4547,59 @@ Unrenewed path locks expire after 6 hours. A lock per repo stops two schedulers 
 
 ### Sandbox slots and demand
 
-The scheduler records which sandboxes are alive and how many the work wanted (`scheduler/slots.py`). It is a record
-only. The global limit above still counts tasks in flight.
+Each sandbox holds a slot from before it starts until it is removed (`scheduler/slots.py`). There are as many slots as
+the task policy's `max_parallel`. A task between its runs, as while its pull request's checks run, holds none.
 
-- **A slot:** one row of `scheduler.sandbox_slot` for each run's sandbox. The worker's Lease step asks for it before the
-  sandbox starts (`POST /v1/slots`), with the run, its task, its workflow and the sandbox's memory limit. Every ask is
-  given at once.
-- **Giving it back:** the worker reads the peak memory of the sandbox and of its database from each container's
-  `memory.peak`. It removes the sandbox, then sends the peaks (`POST /v1/slots/{run_id}/release`). A sandbox that could
-  not be removed keeps its slot. A peak that could not be read is null.
-- **When the scheduler cannot be told:** the worker stops trying after 10 seconds and logs a warning. The run goes on.
-- **Stale slots:** each admission pass frees the slot of a task no longer in flight. It frees a slot with no task, such
-  as a base check's, once the slot is older than the longest harness profile's `max_minutes` plus 10 minutes.
-- **Each minute's demand:** a row of `scheduler.demand_minute` holds the most slots held in that minute, the most tasks
-  that waited only for the global limit, the most tasks in flight, and the limit. Each pass saves it in the transaction
-  that saves its holds. It leaves smoke tasks out. When it cannot save the demand, it saves the holds without it.
+- **A slot:** one row of `scheduler.sandbox_slot` for each run's sandbox, with the run, its task, its workflow and the
+  sandbox's memory limit.
+- **Asking:** before each run the workflow asks for its slot (`POST /v1/slots` with `may_wait`, behind
+  `workflow.patched("sandbox-slot")`), and waits for the scheduler's `slot_given` signal. It asks again every 10
+  minutes, which makes up for a signal that was lost. A cancel ends the wait. A run whose goal is paused gives up its
+  slot or its place, and asks again once the goal resumes. When the scheduler cannot be asked, the run starts without a
+  slot, so an outage of the scheduler fails no task.
+- **Giving:** only an admission pass gives a free slot, one at a time (`admission.fair_order`). Each goes to the person
+  with the fewest slots held or just given: first to their run that has waited longest, else to their next queued
+  task by priority, then age. So one user's queue of twenty does not delay another's one, and a review of finished work
+  comes before new work. A sysadmin goal's work takes its turn as any other's.
+- **A task's first slot:** the pass that starts a task keeps a slot for it, under the task's id, until its first run
+  asks. It frees a kept slot that no run took in 5 minutes, and one whose task waits on something else.
+- **The Lease step** asks again as the sandbox starts, with its memory limit. That ask is always given at once. So a
+  sandbox of no waiting run, such as a base check's or the one of a workflow from before the patch, can take the count
+  above the limit. It counts, and no more slots are given until enough are free.
+- **What a person sees:** a run that waits more than 10 seconds marks its task `waiting_on: sandbox`, shown as Waiting
+  for a free sandbox. It needs nobody. The task's `sandbox_wait` events say when the wait began and ended.
+- **When the Lease step cannot reach the scheduler:** the worker stops trying after 10 seconds and logs a warning. The
+  sandbox starts.
+- **How a slot comes back:** in one of four ways, so a release that is lost costs a slot for a limited time. The first
+  to come frees the slot, and the later ones change nothing but the peaks.
+  1. **The Lease step's release.** The worker reads the peak memory of the sandbox and of its database from each
+     container's `memory.peak`. It removes the sandbox, then sends the peaks (`POST /v1/slots/{run_id}/release`), and
+     stops trying after 10 seconds. A peak that could not be read is null.
+  2. **The workflow's release.** Once the run is over, however it ended, the workflow sends the same release with no
+     peaks (`give_up_run_slot`). It comes after the last attempt of a run that Temporal tried again, and for a run
+     canceled before it started. Temporal tries it 10 times, over 11 minutes or more, and the task goes on meanwhile.
+  3. **The end of the task.** Each admission pass frees the slots of a task no longer in flight, and removes its waiting
+     asks.
+  4. **The most time a sandbox may be alive:** the longest harness profile's `max_minutes` and 10 minutes for the start
+     and the Collect step, or the 2 hours a check of the base branch may take, when that is longer. Each pass frees a
+     slot whose sandbox last started longer ago than that and 10 minutes more. The Lease step's ask sets `given_at`
+     anew on a slot held already, so a run tried again has the whole time again.
+
+  A sandbox that could not be removed and still runs keeps its slot in the first two.
+- **A drain or the kill switch** gives no slot. A waiting run waits on, also through a restart: its ask is a row in
+  Postgres, and its workflow is in Temporal.
+- **Each minute's demand:** a row of `scheduler.demand_minute` holds the most slots held in that minute, the most runs
+  and queued tasks that waited only for a slot, the most tasks in flight, and the limit. `by_sandbox` marks a minute
+  counted this way. Each pass saves the row in the transaction that saves its holds. It leaves smoke tasks out. When it
+  cannot save the demand, it saves the holds without it. User statistics shows the same counts as of now
+  (`sysadmin.capacity`).
 - **Kept for 90 days:** once a day a pass deletes older rows of both.
 
 ### Kill switch
 
 Among the console's users, only an admin can change it. Operator keys can too. `stop` blocks new tasks and cancels
-running ones. `drain` only blocks new ones. `off` ends both. `stop` marks each task it cancels (`stopped_by_switch`),
+running ones. `drain` stops nothing, but no queued task starts and no waiting run gets a slot, so only the sandboxes
+alive finish. `off` ends both. `stop` marks each task it cancels (`stopped_by_switch`),
 unless someone had already asked to cancel it. Saving these marks delays the stop by at most 5 seconds. Failed saves
 are retried.
 
@@ -4939,7 +4978,7 @@ plan review, and `plans.save` carries an open one into each new version, so no f
 **What a budget hold names.** A budget hold's reason names what the next run is for, such as "a fix for what the
 security review found (fix run 3)". A running task that holds shows what it waits for and who acts
 (`src/meta_harness/shown.py`, served as `shown`): Muxxy is raising its budget, Waits for more budget, You can dismiss findings, A
-person is reviewing, or Waits for a person's approval. Whether it is yours comes from Needs you.
+person is reviewing, Waits for a person's approval, or Waiting for a free sandbox. Whether it is yours comes from Needs you.
 
 **The budget hold while a raise is coming.** One rule, `raise_limit.will_raise`, says whether `raise_limit` will raise a
 held task's limit. The remedy and the Task Manager's rules use it, so they cannot disagree. It is true when the hold is
@@ -6610,6 +6649,7 @@ name used more than once in the code has its module beside it.
 | `SecurityResult` | none (dataclass) | Says whether a review passed, is needed or can't give a verdict. |
 | `SecurityVerdict` | none (dataclass) | Carries a security review's verdict on its exact subject. |
 | `StoppedCheck` | none (dataclass) | Names a check that stopped, why, its time limit, its usual time and the step that was running. |
+| `SlotRequest` | none (dataclass) | Asks for the sandbox slot of one run of a task. |
 | `TaskOrigin` | none (dataclass) | Identifies a task's goal, issue and parent task. |
 | `TaskSpec` | none (dataclass) | Gives `RunTask` a task from the task service. |
 | `TaskStatusRequest` | none (dataclass) | Asks to set a task's status, reason and pull request. |
@@ -6623,6 +6663,8 @@ name used more than once in the code has its module beside it.
 | `AdmissionResult` | none (dataclass) | Reports the tasks an admission pass changed or held. |
 | `Hold` | none (dataclass) | Explains why an admission pass didn't start a task. |
 | `SchedulerClient` | none | Asks the scheduler for a run's sandbox slot and gives it back. |
+| `Standing` | none (dataclass) | Holds the slots as one pass finds them: how many each task holds, and the runs that wait. |
+| `WaitingRun` | none (dataclass) | Names a run that waits for its sandbox's slot. |
 
 #### `supervisor`
 

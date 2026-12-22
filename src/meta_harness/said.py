@@ -357,6 +357,8 @@ KINDS: dict[str, Kind] = {
         "Approve and push the change if it is right, or cancel the task.",
     ),
     "working": Kind("The task is running.", "Muxxy says when it needs anything."),
+    # A task in flight whose next run waits for its sandbox's slot (RunTask._take_slot, supervisor/rules.py).
+    "waiting_for_sandbox": Kind("The task waits for a free sandbox.", "Its next run starts when one is free."),
     "starting": Kind("The task was started.", "Its run begins once Muxxy gives it a sandbox."),
     "goal_planning": Kind("The task's goal is still planning.", "Approve the goal's plan to let it start."),
     "goal_reviewing": Kind(
@@ -1841,6 +1843,7 @@ SAYS_WHAT = frozenset(
         "issue_left_pull_open",
         "failed_goal_ended",
         "working",
+        "waiting_for_sandbox",
         "blocked_on_outside",
         "run_started",
         "run_canceled",
@@ -2143,7 +2146,7 @@ WAITS: dict[str, Kind] = {
     "goal_parallel": Kind(
         "Its goal already has as many tasks running as it allows.", "This one starts when one finishes."
     ),
-    "system_parallel": Kind("Muxxy is running as many tasks as it allows.", "This one starts when one finishes."),
+    "system_parallel": Kind("{sandboxes} in use.", "This task starts when one is free."),
     "goal_unread": Kind("Muxxy could not read its goal, so it waits.", "Muxxy reads the goal again by itself."),
     "goal_budget": Kind("Its goal is out of budget.", "Raise the budget to carry on."),
     "goal_status": Kind("Its goal is {status}.", "Resume the goal to start it."),
@@ -2157,7 +2160,7 @@ WAITS_SHORT: dict[str, str] = {
     "repo_area": "waiting for a task that changes the same files",
     "repo_area_pulls": "waiting for a pull request on the same files",
     "goal_parallel": "waiting for a running task to finish",
-    "system_parallel": "waiting for a running task to finish",
+    "system_parallel": "waiting for a free sandbox",
     "goal_unread": "waiting to read its goal",
     "goal_budget": "goal is out of budget",
     "goal_status": "goal is {status}",
@@ -2179,6 +2182,13 @@ def waits_kind(kind: str, restarting: bool = False) -> str:
 def _and(names: list[str]) -> str:
     """Names as a sentence lists them: "a", "a and b", "a, b and c"."""
     return " and ".join(part for part in (", ".join(names[:-1]), *names[-1:]) if part)
+
+
+def _all_sandboxes(most: Any) -> str:
+    """Every sandbox Muxxy runs at once, by how many that is, before "in use": "All 12 sandboxes are"."""
+    if not most:
+        return "All sandboxes are"
+    return {1: "The only sandbox is", 2: "Both sandboxes are"}.get(most, f"All {display.number(most)} sandboxes are")
 
 
 def _pulls_waited(kind: str, detail: dict[str, Any]) -> dict[str, str]:
@@ -2212,6 +2222,7 @@ def waits_served(
         "status": status,
         "opened": f"Pull request{'' if one else 's'} {_and(list(pulls))} {'is' if one else 'are'} open",
         "ends": "it merges or closes" if one else "they merge or close",
+        "sandboxes": _all_sandboxes((detail or {}).get("sandboxes")),
     }
 
     def text(tone: str) -> str:
