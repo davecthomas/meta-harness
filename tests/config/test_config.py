@@ -630,7 +630,7 @@ def test_an_old_task_policy_that_keeps_slots_for_system_health_loads_and_every_s
 def test_a_policy_the_vm_outgrew_runs_on_the_room_left_and_says_so_until_it_fits(client, monkeypatch):
     """The VM shrank under a saved policy: the scheduler keeps running, on the room the VM has, and lists the
     setting in what needs the operator until it fits, sending its report on each change. Other readers, such as the
-    planner's goal limits, read the same number and record nothing."""
+    planner's `/v1/limits`, read the same number and record nothing."""
     from meta_harness import fallback
 
     sent = []
@@ -651,14 +651,14 @@ def test_a_policy_the_vm_outgrew_runs_on_the_room_left_and_says_so_until_it_fits
         "setting": "task_policy.max_parallel",
         "value": "12",
         "default": "10",
-        "fix": "Set Parallel tasks in the task policy (Configuration) to 10 or fewer",
+        "fix": "Set Sandboxes at once in the task policy (Configuration) to 10 or fewer",
     }
     assert len(sent) == 1
 
     monkeypatch.setenv("MH_MAX_SANDBOXES", "1")
     assert store.max_parallel(report=True) == 1
     assert fallback.DEFAULTED["task_policy.max_parallel"]["fix"] == (
-        "Set Parallel tasks in the task policy (Configuration) to 1 or fewer"
+        "Set Sandboxes at once in the task policy (Configuration) to 1 or fewer"
     )
 
     monkeypatch.setenv("MH_MAX_SANDBOXES", "12")
@@ -838,7 +838,9 @@ def test_restart_checks_is_on_or_off_and_a_policy_stored_with_more_still_reads_a
         store._insert(conn, "task_policy", stored, "op@example.com", "before the rule", "edit", None)
     store._cache.clear()
     assert store.max_parallel() == policy["max_parallel"], "the scheduler still reads the policy"
-    assert routing.review_policy_lines()[0] == f"tasks: up to {policy['max_parallel']} at once", "so does the worker"
+    assert routing.review_policy_lines()[0] == f"sandboxes: up to {policy['max_parallel']} at once", (
+        "so does the worker"
+    )
     assert RestartChecks().of({}) == 1
     assert RestartChecks().of({}) == 1
     assert fallback.DEFAULTED["task_policy.remedies.restart_checks"] == {

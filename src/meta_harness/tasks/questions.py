@@ -41,6 +41,7 @@ RECORD_EVENT_TYPES = (
     "merge_checks",
     "budget_hold",
     "review_hold",
+    "sandbox_wait",
     "operator_message",
     "task_question_answered",
 )

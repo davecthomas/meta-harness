@@ -557,7 +557,7 @@ def scheduler() -> None:
 def _admission():
 
     from meta_harness.scheduler.admission import Admission
-    from meta_harness.scheduler.service import cancel_run_task, signal_run_task, start_run_task
+    from meta_harness.scheduler.service import cancel_run_task, signal_run_task, signal_slot_given, start_run_task
 
     from meta_harness.config import store
     from meta_harness.config.kinds import ConfigError
@@ -575,6 +575,7 @@ def _admission():
         max_running=lambda: store.max_parallel(report=True),
         cancel=cancel_run_task,
         signal=signal_run_task,
+        tell_given=signal_slot_given,
     )
 
 

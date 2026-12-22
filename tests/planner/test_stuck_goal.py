@@ -198,6 +198,10 @@ def test_a_wait_for_a_change_moves_only_until_it_goes_stale():
     assert not actions.moving(_task("t-1", "failed", standing=STALE, **NEEDS_WORK))
     assert not actions.moving(_task("t-1", "failed", standing=SET_ASIDE, **NEEDS_WORK))
     assert actions.moving(_task("t-1", "failed", **NEEDS_WORK)), "not looked at yet: the next pass decides"
+    for_a_sandbox = {"waiting_on": "sandbox", "reason_kind": "waiting_for_sandbox"}
+    assert actions.moving(_task("t-1", "running", **for_a_sandbox)), "its next run starts by itself"
+    asks = {"owner": "operator", "situation": "budget_hold", "reason": "it needs more", "moves": ["raise_budget"]}
+    assert not actions.moving(_task("t-1", "running", waiting_on="budget", standing=asks))
     assert _stuck(LINKS[:1], [_task("t-1", "failed", standing=WAITS_FOR_WORK, **NEEDS_WORK)]) == []
 
 

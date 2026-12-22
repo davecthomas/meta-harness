@@ -278,7 +278,7 @@ class GoalIn(BaseModel):
     # None: Default overage for a new goal, on the Advanced settings.
     budget_mode: Literal["block", "warn"] = "block"
     budget_overage_percent: int | None = Field(default=None, ge=0, le=1000)
-    # The most of its tasks that run at once, no more than the system's. None: the system's.
+    # The most of its tasks in flight at once. None: no limit of its own.
     max_parallel: int | None = Field(default=None, ge=1)
     priority: int = 0
     # True: a plan whose new task lacks acceptance checks, paths or a testable outcome cannot be approved
@@ -398,20 +398,11 @@ class GoalPatch(BaseModel):
 
 
 def system_max_parallel() -> int | None:
-    """The task policy's max_parallel, the most tasks that run at once; None when the policy cannot be read,
-    so a goal's own limit is not checked against it."""
+    """The task policy's max_parallel, the most sandboxes at once; None when the policy cannot be read."""
     try:
         return config_store.max_parallel()
     except Exception:  # noqa: BLE001 - the scheduler refuses a bad policy at its own startup
         return None
-
-
-def parallel_reason(max_parallel: int | None) -> str | None:
-    """Why a goal cannot take this parallel limit: one above the system's."""
-    system = system_max_parallel()
-    if max_parallel is not None and system is not None and max_parallel > system:
-        return f"`max_parallel` {max_parallel} is more than the system's {system}; a goal may only lower it"
-    return None
 
 
 def add_shipped_configuration(pool, events: Events) -> None:
@@ -2948,8 +2939,6 @@ def create_app(
                 "a goal needs issues to work on: give it a label, or pick the issues yourself. Where its "
                 "tracker supports it, the goal can also take the issues assigned to Muxxy"
             )
-        if why := parallel_reason(body.max_parallel):
-            raise errors.YoursToFix(why)
         watched: dict | None = None
         if body.watch is not None:
             # The preset's repo is Muxxy's own as the registry spells it, which its goal works in as the GitHub App.
@@ -3696,8 +3685,6 @@ def create_app(
         sent = {*fields, *(["adversarial_review"] if review is not None else [])}
         now = await asyncio.to_thread(load, goal_id, access_levels.CHANGE)
         self_healing.refuse_change(now, sent, fields.get("label"))
-        if "max_parallel" in fields and (why := parallel_reason(body.max_parallel)):
-            raise errors.YoursToFix(why)
         # Turning merging on without naming a level moves the goal to full, so that is checked too.
         mode_allowed(fields.get("autonomy") or ("full" if fields.get("auto_merge") else None))
         # A bad budget is the request's fault (422), not a clash with the goal's state.
@@ -3761,7 +3748,8 @@ def create_app(
 
     @app.get("/v1/limits")
     def limits(who: str = Depends(operator)) -> dict:
-        """The system's parallel limit, which a goal's own inherits and may lower, and the VM's ceiling on it."""
+        """The most sandboxes at once, across all goals, and the VM's ceiling on it. A goal's own limit counts its
+        tasks, so neither bounds it."""
         try:
             ceiling = sandbox_ceiling()
         except ConfigError:
@@ -4132,7 +4120,6 @@ def create_app(
             patch_model=GoalPatch,
             goal_repos=goal_repos,
             mode_allowed=mode_allowed,
-            parallel_reason=parallel_reason,
             load=load,
             change_with=change_with,
             add=add,

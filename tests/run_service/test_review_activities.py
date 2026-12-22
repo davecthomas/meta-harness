@@ -106,7 +106,7 @@ def test_a_malformed_task_policy_stops_the_worker_and_a_missing_profile_only_war
         routing.review_policy_lines()
     _policy(tmp_path, monkeypatch, ["harness:pi-gone/claude:x"], max_rounds=2)
     lines = routing.review_policy_lines()
-    assert lines[:2] == ["tasks: up to 2 at once", "review: up to 2 fix rounds"]
+    assert lines[:2] == ["sandboxes: up to 2 at once", "review: up to 2 fix rounds"]
     assert "cannot run, so the review loop skips it" in lines[2]
 
 

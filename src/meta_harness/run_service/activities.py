@@ -1233,7 +1233,8 @@ async def _lease(
     task_id: str = "",
 ) -> sandbox.Sandbox:
     """The Lease step: the run's per-run sandbox, started now or found from an earlier attempt, with the
-    services its harness profile asks for beside it. The scheduler is told first that the sandbox takes a slot.
+    services its harness profile asks for beside it. The scheduler is told first that the sandbox takes a slot, which
+    it gives at once: a run that has to wait for one waited before this (workflows.py RunTask._take_slot).
     task_id: the run's task, "" for a sandbox of none."""
     await _ask_slot(run_id, task_id, resources)
     try:
@@ -1270,7 +1271,8 @@ SLOT_SECONDS = 10.0
 
 async def _tell_scheduler(call: Callable[[SchedulerClient], Any]) -> str:
     """Makes one call to the scheduler about a run's slot. Returns "" when it was made, else why not. It never
-    raises: a slot is a record only. A run service with no service key has no scheduler to tell."""
+    raises: a sandbox that starts or ends does so whatever the scheduler answers. A run service with no service key
+    has no scheduler to tell."""
     if not clients.has_key():
         return ""
     try:
@@ -1283,7 +1285,8 @@ async def _tell_scheduler(call: Callable[[SchedulerClient], Any]) -> str:
 
 
 async def _ask_slot(run_id: str, task_id: str, resources: sandbox.Resources) -> None:
-    """Records with the scheduler that the run's sandbox takes a slot. Whatever comes of it, the sandbox starts."""
+    """Tells the scheduler that the run's sandbox takes a slot, with its memory limit. A run that holds its slot
+    already keeps it, from now on for as long as a run may take. Whatever comes of it, the sandbox starts."""
     workflow_id = activity.info().workflow_id if activity.in_activity() else None
     why = await _tell_scheduler(
         lambda scheduler: scheduler.ask_slot(run_id, task_id or None, workflow_id, resources.memory_bytes)
@@ -1306,7 +1309,8 @@ async def _peaks(run_id: str) -> tuple[int | None, int | None]:
 
 async def _give_slot_back(run_id: str, peaks: tuple[int | None, int | None]) -> None:
     """Records with the scheduler that the run's sandbox is gone, with its peak memory. When it cannot be told, the
-    scheduler frees the slot itself once the task ends (scheduler/slots.py)."""
+    run's workflow gives the slot back once the run is over (slot_activities.give_up_run_slot), and the scheduler
+    frees any slot held too long to be in use (scheduler/slots.py)."""
     why = await _tell_scheduler(lambda scheduler: scheduler.release_slot(run_id, *peaks))
     if why:
         activity.logger.warning(

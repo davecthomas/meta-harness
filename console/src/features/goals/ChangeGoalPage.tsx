@@ -96,7 +96,6 @@ function ChangeForm({ goal }: { goal: Goal }) {
   const trackers = useMemo<Tracker[]>(() => (listed.data?.trackers ?? NO_TRACKERS).filter((t) => t.configured), [listed.data]);
   const registered = useData(api.goalRepos());
   const repos = useMemo(() => (registered.data ?? []).map((x) => x.name), [registered.data]);
-  const systemParallel = useData(api.limits()).data?.max_parallel ?? null;
   const form = useGoalForm(goal, { trackers });
   const { source, chosen, tracker, trackerSettings, label, refs, drop, statement, title, asked, viaLabel, text } = form;
   // The Self-healing system's card set everything but its budget per month and its level: its page shows what the
@@ -349,7 +348,6 @@ function ChangeForm({ goal }: { goal: Goal }) {
           onMore={() => setMore((now) => !now)}
           moreLine={moreLine}
           onReviewTouched={noop}
-          systemParallel={systemParallel}
           readable={readable}
           issueSource={issueSource}
         />

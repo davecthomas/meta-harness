@@ -49,6 +49,7 @@ const ICONS: Record<string, Icon> = {
   review_window: IconClockPause,
   person_reviewing: IconUser,
   needs_approval: IconHandStop,
+  waiting_for_sandbox: IconHourglass,
   sent_back: IconArrowBackUp,
   needs_you: IconHandStop,
   waits_outside: IconCloudOff,

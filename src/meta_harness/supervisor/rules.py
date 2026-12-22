@@ -178,7 +178,7 @@ STOPPED = ("canceled", "left")
 SWEPT = ("active", "budget_exhausted")
 # What the owner of a goal in its document's review does to let its tasks start: the goal_reviewing kind's step.
 REVIEWING_ASK = said.KINDS["goal_reviewing"].next
-WAITING_ON = ("", "budget", "review", "operator_review", "workflow_change")
+WAITING_ON = ("", "budget", "review", "operator_review", "workflow_change", shown.FOR_SANDBOX)
 # What the supervisor does itself. None: nothing, someone else has the task.
 ACTIONS = (
     "recover",
@@ -610,8 +610,8 @@ def decide(facts: Facts) -> Decision:
         # A stop a down system caused waits for that system, at every level of autonomy: no person is asked, the
         # task is not set aside, no move is offered and nothing is retried into the outage.
         return waiting_on(waits, saw=moves.account(facts))
-    # A running task held for its budget or a person keeps its sandbox, its slot and its repo-area lock while it
-    # waits, so it still asks: ending it frees them for other goals' tasks.
+    # A running task held for its budget or a person keeps its repo-area lock while it waits, so it still asks:
+    # ending it frees its paths for other goals' tasks.
     paused = facts.goal == "paused" and not facts.waiting_on
     if decision.owner == "operator" and paused and decision.situation != "goal_not_active":
         # A paused goal's task that Muxxy would move itself once the goal runs asks nothing but the goal's
@@ -1195,6 +1195,13 @@ def _running(facts: Facts) -> Decision:
             "it changed a workflow file, which GitHub runs with the repository's secrets as soon as it is pushed. "
             "Nothing is pushed until you approve the change",
             kind="workflow_change",
+        )
+    if facts.waiting_on == shown.FOR_SANDBOX:
+        return Decision(
+            "workflow",
+            "waiting_for_sandbox",
+            "every sandbox is in use, and its next run starts when one is free",
+            kind="waiting_for_sandbox",
         )
     return Decision("workflow", "working", "the task is running", kind="working")
 
@@ -2044,6 +2051,7 @@ RULES: dict[str, Rule] = {
     "operator_review": Rule(("operator_review",), _OP),
     "workflow_change": Rule(("workflow_change",), _OP),
     "working": Rule(("working",), _WF),
+    "waiting_for_sandbox": Rule(("waiting_for_sandbox",), _WF),
     "starting": Rule(("starting",), _WF),
     "goal_planning": Rule(("goal_not_active",), _OP),
     "goal_reviewing": Rule(("goal_not_active",), _OP),

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 // Created by the meta-harness in run t-4c0cc5dcd7dd:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
 import { MantineProvider } from "@mantine/core";
-import { act, render, renderHook, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { expect, test, vi } from "vitest";
 import { MadeOfStep } from "./MadeOfStep";
@@ -36,7 +36,7 @@ const made = (source: Source, locked: string[], over: Partial<GoalForm> = {}) =>
   <MadeOfStep form={{ ...form(source), ...over }} locked={new Set(locked)} open done onEdit={() => {}} onContinue={() => {}} ready readable issueSource={undefined} onPickIssues={() => {}} trackers={[]} onTracker={() => {}} onSettings={() => {}} parentAsked={false} parent="" asksEpic={false} specStarts="repo" describing={<input aria-label="description input" />} />
 );
 const runs = (source: Source, locked: string[]) => (
-  <RunsStep form={form(source)} locked={new Set(locked)} open done onEdit={() => {}} describing={null} asksEpic={false} more onMore={() => {}} moreLine="" onReviewTouched={() => {}} systemParallel={null} readable issueSource={undefined} />
+  <RunsStep form={form(source)} locked={new Set(locked)} open done onEdit={() => {}} describing={null} asksEpic={false} more onMore={() => {}} moreLine="" onReviewTouched={() => {}} readable issueSource={undefined} />
 );
 
 test("a made-of step with no lock shows its inputs", () => {
@@ -69,7 +69,7 @@ test("a locked stop shows the slider disabled with the lock sentence", () => {
 test("Self-healing's step shows the Stop after slider, and its step 3 does not", () => {
   const over = { stages: ["build"] as const, stopChoices: ["build"] as const, stopShown: "build" as const };
   const healing = form("self_healing");
-  wrap(<RunsStep form={{ ...healing, ...over }} locked={new Set()} open done onEdit={() => {}} describing={null} asksEpic={false} more={false} onMore={() => {}} moreLine="" onReviewTouched={() => {}} systemParallel={null} readable issueSource={undefined} />);
+  wrap(<RunsStep form={{ ...healing, ...over }} locked={new Set()} open done onEdit={() => {}} describing={null} asksEpic={false} more={false} onMore={() => {}} moreLine="" onReviewTouched={() => {}} readable issueSource={undefined} />);
   expect(screen.getByRole("slider").getAttribute("aria-disabled")).toBe("true");
   expect(screen.getByTestId("stop-after-fixed")).toBeTruthy();
 });
@@ -94,6 +94,17 @@ test("a locked priority shows its value among the More settings", () => {
   expect(screen.queryByLabelText("Priority")).toBeNull();
 });
 
+test("Parallel tasks reads No limit when it is empty, and takes a number of any size", () => {
+  const { result } = renderHook(() => useGoalForm(undefined, { source: "describe", trackers: [] }));
+  wrap(<RunsStep form={result.current} locked={new Set()} open done onEdit={() => {}} describing={null} asksEpic={false} more onMore={() => {}} moreLine="" onReviewTouched={() => {}} readable issueSource={undefined} />);
+  const field = screen.getByLabelText("Parallel tasks") as HTMLInputElement;
+  expect(field.placeholder).toBe("No limit");
+  expect(screen.getByText("The most of this goal's tasks that run at once. Leave empty for no limit.")).toBeTruthy();
+  fireEvent.change(field, { target: { value: "50" } });
+  fireEvent.blur(field);
+  expect(result.current.parallel).toBe(50);
+});
+
 test("a runs step with every field locked folds to a locked panel with no pencil", () => {
   wrap(runs("describe", ["autonomy", "budget", "reviews", "priority", "parallel", "startAfter"]));
   expect(screen.getByTestId("lock-4")).toBeTruthy();
@@ -112,7 +123,7 @@ test("a budget field shows the most one goal may spend and links a sysadmin to r
   serve(["admin"]);
   const { result } = renderHook(() => useGoalForm(undefined, { source: "describe", trackers: [] }));
   act(() => result.current.setBudget(100));
-  wrap(<RunsStep form={result.current} locked={new Set()} open done onEdit={() => {}} describing={null} asksEpic={false} more onMore={() => {}} moreLine="" onReviewTouched={() => {}} systemParallel={null} readable issueSource={undefined} />);
+  wrap(<RunsStep form={result.current} locked={new Set()} open done onEdit={() => {}} describing={null} asksEpic={false} more onMore={() => {}} moreLine="" onReviewTouched={() => {}} readable issueSource={undefined} />);
   const link = await screen.findAllByRole("link", { name: "Raise the most one goal may spend" });
   expect(link[0].getAttribute("href")).toBe("/config?kind=task_policy");
   expect(screen.getAllByText(/most one goal may spend/).length).toBeGreaterThan(0);
@@ -123,7 +134,7 @@ test("anyone else is told a sysadmin can raise it", async () => {
   serve(["user"]);
   const { result } = renderHook(() => useGoalForm(undefined, { source: "describe", trackers: [] }));
   act(() => result.current.setBudget(100));
-  wrap(<RunsStep form={result.current} locked={new Set()} open done onEdit={() => {}} describing={null} asksEpic={false} more onMore={() => {}} moreLine="" onReviewTouched={() => {}} systemParallel={null} readable issueSource={undefined} />);
+  wrap(<RunsStep form={result.current} locked={new Set()} open done onEdit={() => {}} describing={null} asksEpic={false} more onMore={() => {}} moreLine="" onReviewTouched={() => {}} readable issueSource={undefined} />);
   await screen.findAllByText("A sysadmin can raise it.");
   expect(screen.queryByRole("link", { name: "Raise the most one goal may spend" })).toBeNull();
   vi.unstubAllGlobals();
@@ -133,7 +144,7 @@ test("below the ceiling a field says only how much it takes", async () => {
   serve(["admin"]);
   const { result } = renderHook(() => useGoalForm(undefined, { source: "describe", trackers: [] }));
   act(() => result.current.setBudget(20));
-  wrap(<RunsStep form={result.current} locked={new Set()} open done onEdit={() => {}} describing={null} asksEpic={false} more onMore={() => {}} moreLine="" onReviewTouched={() => {}} systemParallel={null} readable issueSource={undefined} />);
+  wrap(<RunsStep form={result.current} locked={new Set()} open done onEdit={() => {}} describing={null} asksEpic={false} more onMore={() => {}} moreLine="" onReviewTouched={() => {}} readable issueSource={undefined} />);
   await screen.findAllByText(/Up to \$100/);
   expect(screen.queryByRole("link", { name: "Raise the most one goal may spend" })).toBeNull();
   vi.unstubAllGlobals();

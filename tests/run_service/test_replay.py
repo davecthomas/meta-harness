@@ -50,6 +50,7 @@ from meta_harness.run_service.shared import (
     PublishedRecord,
     RouteRecord,
     RunTaskInput,
+    SlotRequest,
     TaskSpec,
     TaskStatusRequest,
 )
@@ -462,6 +463,20 @@ def stored_attempt(record: AttemptRecord) -> None:
     )
 
 
+def free_slots() -> list:
+    """Stand-ins for the scheduler's sandbox slots, with one free for every run that asks."""
+
+    @activity.defn(name="ask_run_slot")
+    async def ask_run_slot(request: SlotRequest) -> bool:
+        return True
+
+    @activity.defn(name="give_up_run_slot")
+    async def give_up_run_slot(run_id: str) -> None:
+        return None
+
+    return [ask_run_slot, give_up_run_slot]
+
+
 def _task_activities(review: bool, goal_id: str, task_type: str = "") -> list:
     """Stand-ins for the task service and the record activities, which a Task API task runs."""
 
@@ -512,6 +527,7 @@ def _task_activities(review: bool, goal_id: str, task_type: str = "") -> list:
         return None
 
     return [
+        *free_slots(),
         load_task,
         set_task_status,
         record_route,
