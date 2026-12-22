@@ -2,15 +2,16 @@
 
 import { TIPS } from "../help/tips";
 import { useMemo, useState, type ReactNode } from "react";
-import { Anchor, Stack, Table, Text, UnstyledButton } from "@mantine/core";
+import { Anchor, Stack, Text } from "@mantine/core";
 import { useNavigate } from "react-router-dom";
 import type { Task, TaskStage } from "../../api";
 import { issueUrl } from "../../api";
 import { useNow } from "../../clock";
 import { useNearEnd } from "../../readPages";
-import { RowCards } from "../../components/RowCards";
+import { ColumnTable, type Column } from "../../components/ColumnTable";
+import { sortRows, useSort } from "../../components/sort";
 import { Said } from "../../components/Said";
-import { DataTable, IssueLink, LabelTip, NameCell, PrLink, StatusBadge, TitleLink } from "../../components/ui";
+import { IssueLink, PrLink, StatusBadge, TitleLink } from "../../components/ui";
 import { statusOf } from "./shownStatus";
 import { waitReason } from "./WaitingToStart";
 import { WaitLine, drawsWaitLine } from "./WaitLine";
@@ -41,11 +42,10 @@ export type TaskRow = {
   changedAt?: string | null;
 };
 
-// The sortable columns, each with the direction its first press gives: 1 is low to high, -1 high to low.
-type SortColumn = "name" | "issueState" | "status" | "pr" | "ran" | "waitsOn" | "updated";
-const FIRST: Record<SortColumn, 1 | -1> = { name: 1, issueState: 1, status: 1, pr: -1, ran: -1, waitsOn: -1, updated: -1 };
 const STAGES: TaskStage[] = ["queued", "running", "review", "done", "stopped"];
-type Sort = { column: SortColumn; direction: 1 | -1 };
+const FIRST: Record<SortColumn, 1 | -1> = { name: 1, issueState: 1, status: 1, pr: -1, ran: -1, waitsOn: -1, updated: -1 };
+const COLUMNS = ["name", "issueState", "status", "pr", "ran", "waitsOn", "updated"] as const;
+type SortColumn = (typeof COLUMNS)[number];
 
 // When the row last changed: the page's time for it, else its task's status_changed_at. Null when it has neither.
 export function changedOf(r: TaskRow): string | null {
@@ -68,8 +68,9 @@ function valueOf(r: TaskRow, column: SortColumn): number | string | null {
     case "issueState":
       return r.issueState || null;
     case "status": {
+      // The stage first, then the task's own status, so tasks in one stage group by status.
       const stage = t?.stage ? STAGES.indexOf(t.stage) : -1;
-      return stage < 0 ? null : stage;
+      return stage < 0 ? null : `${stage}${t?.status ?? ""}`;
     }
     case "pr": {
       const n = t?.pr_url?.match(/(\d+)\/?$/);
@@ -86,25 +87,8 @@ function valueOf(r: TaskRow, column: SortColumn): number | string | null {
   }
 }
 
-// The rows in the order the reader asked for. A row with nothing in the column goes last either way, and rows
-// that tie go newest change first.
-function sortRows(rows: TaskRow[], sort: Sort): TaskRow[] {
-  const keyed = rows.map((r) => ({ r, v: valueOf(r, sort.column), t: timeOf(r) ?? -Infinity, s: r.task?.status ?? "" }));
-  const order = (a: number | string, b: number | string) => (a < b ? -1 : a > b ? 1 : 0);
-  return keyed
-    .sort((a, b) => {
-      if (a.v === null || b.v === null) return a.v === b.v ? b.t - a.t || 0 : a.v === null ? 1 : -1;
-      const by = order(a.v, b.v) || (sort.column === "status" ? order(a.s, b.s) : 0);
-      return by * sort.direction || (b.t > a.t ? 1 : b.t < a.t ? -1 : 0);
-    })
-    .map((k) => k.r);
-}
-
 // The columns a page turns on. Task, Status, Pull request and Running time show in every list.
 export type TaskColumns = { repo?: boolean; issueState?: boolean; why?: boolean; waitsOn?: boolean; updated?: boolean };
-
-// A column's heading, and the column it sorts by when the page turns sorting on.
-type HeadSpec = { label: string; info?: string; column?: SortColumn };
 
 // The time a task has run: its finished runs plus the run going now. A dash when it never ran.
 export function runningTime(t: { run_seconds?: number; running_since?: string | null }, now: number): string {
@@ -139,8 +123,13 @@ export function TaskList(props: {
 }) {
   const navigate = useNavigate();
   const cols = props.columns ?? {};
-  const [sort, setSort] = useState<Sort>({ column: "updated", direction: -1 });
-  const sorted = useMemo(() => (props.sort ? sortRows(props.rows, sort) : props.rows), [props.rows, props.sort, sort]);
+  const sort = useSort(COLUMNS, { column: "updated", direction: -1 });
+  // Rows that tie keep the newest change first: the sort leaves ties in the order given.
+  const newestFirst = useMemo(() => [...props.rows].sort((a, b) => (timeOf(b) ?? -Infinity) - (timeOf(a) ?? -Infinity) || 0), [props.rows]);
+  const sorted = useMemo(
+    () => (props.sort ? sortRows(newestFirst, (r) => valueOf(r, sort.column as SortColumn), sort.direction) : props.rows),
+    [props.rows, props.sort, newestFirst, sort.column, sort.direction],
+  );
   const [limit, setLimit] = useState(props.pageSize ?? Infinity);
   const rows = sorted.slice(0, limit);
   const more = rows.length < sorted.length;
@@ -159,7 +148,9 @@ export function TaskList(props: {
   // A link, button or box in a row does its own work.
   const own = (target: EventTarget) => target instanceof Element && !!target.closest("a,button,input,label");
 
-  function cells(r: TaskRow) {
+  const memo = new Map<TaskRow, ReturnType<typeof cellsOf>>();
+  const cells = (r: TaskRow) => memo.get(r) ?? (memo.set(r, cellsOf(r)), memo.get(r)!);
+  function cellsOf(r: TaskRow) {
     const t = r.task;
     const title = t?.title || r.title;
     const noTask = !t && !r.wasSplit;
@@ -201,101 +192,59 @@ export function TaskList(props: {
     };
   }
 
-  const specs: HeadSpec[] = [
-    { label: "Task", column: "name" },
-    ...(cols.issueState ? [{ label: "Issue state", info: TIPS.issueState, column: "issueState" as const }] : []),
-    { label: "Status", column: "status" },
-    ...(cols.why ? [{ label: "Why it is waiting" }] : []),
-    ...(cols.repo ? [{ label: "Repo" }] : []),
-    { label: "Pull request", column: "pr" },
-    { label: "Running time", info: TIPS.runningTime, column: "ran" },
-    ...(cols.waitsOn ? [{ label: "Waits on", info: TIPS.waitsOn, column: "waitsOn" as const }] : []),
-    ...(cols.updated ? [{ label: "Last updated", column: "updated" as const }] : []),
+  const col = (key: SortColumn | undefined, label: string, cell: (r: TaskRow) => ReactNode, more: Partial<Column<TaskRow>> = {}): Column<TaskRow> => ({
+    key: key ?? label,
+    label,
+    cell,
+    ...(key && props.sort ? { value: (r: TaskRow) => valueOf(r, key), first: FIRST[key] } : {}),
+    ...more,
+  });
+  const columns: Column<TaskRow>[] = [
+    col("name", "Task", (r) => cells(r).name, { name: true }),
+    ...(cols.issueState ? [col("issueState", "Issue state", (r) => cells(r).issueState, { info: TIPS.issueState })] : []),
+    col("status", "Status", (r) => cells(r).status, { cellProps: { maw: 320 } }),
+    ...(cols.why ? [col(undefined, "Why it is waiting", (r) => cells(r).waits, { cellProps: { maw: 360 } })] : []),
+    ...(cols.repo ? [col(undefined, "Repo", (r) => cells(r).repo)] : []),
+    col("pr", "Pull request", (r) => cells(r).pr),
+    col("ran", "Running time", (r) => cells(r).ran, { info: TIPS.runningTime }),
+    ...(cols.waitsOn ? [col("waitsOn", "Waits on", (r) => cells(r).waitsOn, { info: TIPS.waitsOn, cellProps: { "data-testid": "waits-on" } })] : []),
+    ...(cols.updated ? [col("updated", "Last updated", (r) => cells(r).updated)] : []),
   ];
-  // Pressing the sorted heading reverses it; any other heading sorts by its column in its first direction.
-  const press = (column: SortColumn) =>
-    setSort((s) => (s.column === column ? { column, direction: s.direction === 1 ? -1 : 1 } : { column, direction: FIRST[column] }));
-  const heading = (h: HeadSpec): ReactNode => {
-    if (!props.sort || !h.column) return h.info ? ([h.label, h.info] as const) : h.label;
-    const column = h.column;
-    const button = <UnstyledButton fw="inherit" fz="inherit" onClick={() => press(column)}>{h.label}</UnstyledButton>;
-    return h.info ? <LabelTip label={button} info={h.info} named={`What ${h.label} is`} /> : button;
-  };
-  const head = [
-    ...(props.select ? [""] : []),
-    ...specs.map(heading),
-    ...(props.actions ? [""] : []),
-  ];
-  const marks: ("ascending" | "descending" | "none" | undefined)[] | undefined = props.sort
-    ? [
-        ...(props.select ? [undefined] : []),
-        ...specs.map((h) => (!h.column ? undefined : sort.column === h.column ? sort.direction === 1 ? "ascending" : "descending" : "none")),
-      ]
-    : undefined;
 
   return (
     <>
-    <RowCards
-      table={
-        <DataTable head={head} sorted={marks}>
-          {rows.map((r, i) => {
-            const c = cells(r);
-            const path = to(r);
-            const panel = !path ? r.opens : undefined;
-            return (
-              <Table.Tr
-                key={r.key}
-                data-testid={r.testId}
-                data-picked={props.picked === i || undefined}
-                role={path ? "link" : undefined}
-                tabIndex={path ? 0 : undefined}
-                aria-label={path ? `Open task ${r.task?.title ?? r.task?.id}` : undefined}
-                bg={props.picked === i ? "var(--mantine-color-default-hover)" : undefined}
-                onClick={path ? (e) => !own(e.target) && open(r, e.ctrlKey || e.metaKey) : panel ? (e) => !own(e.target) && panel.open() : undefined}
-                onKeyDown={path ? (e) => e.key === "Enter" && !own(e.target) && open(r, e.ctrlKey || e.metaKey) : undefined}
-                style={{
-                  cursor: path || panel ? "pointer" : "default",
-                  boxShadow: isRunning(r.task) ? "inset 3px 0 0 var(--mantine-color-teal-6)" : undefined,
-                }}
-              >
-                {props.select && <Table.Td w={36}>{held(r, props.select(r))}</Table.Td>}
-                <NameCell>{c.name}</NameCell>
-                {cols.issueState && <Table.Td>{c.issueState}</Table.Td>}
-                <Table.Td maw={320}>{c.status}</Table.Td>
-                {cols.why && <Table.Td maw={360}>{c.waits}</Table.Td>}
-                {cols.repo && <Table.Td>{c.repo}</Table.Td>}
-                <Table.Td>{c.pr}</Table.Td>
-                <Table.Td>{c.ran}</Table.Td>
-                {cols.waitsOn && <Table.Td data-testid="waits-on">{c.waitsOn}</Table.Td>}
-                {cols.updated && <Table.Td>{c.updated}</Table.Td>}
-                {props.actions && <Table.Td>{held(r, props.actions(r))}</Table.Td>}
-              </Table.Tr>
-            );
-          })}
-        </DataTable>
-      }
-      cards={rows.map((r, i) => {
-        const c = cells(r);
-        const actions = [props.select?.(r), props.actions?.(r)].filter(Boolean).map((node) => held(r, node));
-        return {
-          key: r.key,
-          name: c.name,
-          picked: props.picked === i,
-          fields: [
-            ...(cols.issueState ? ([["Issue state", c.issueState]] as [string, ReactNode][]) : []),
-            ["Status", c.status],
-            ...(cols.why ? ([["Why it is waiting", c.waits]] as [string, ReactNode][]) : []),
-            ...(cols.repo ? ([["Repo", c.repo]] as [string, ReactNode][]) : []),
-            ["Pull request", c.pr],
-            ["Running time", c.ran],
-            ...(cols.waitsOn ? ([["Waits on", c.waitsOn]] as [string, ReactNode][]) : []),
-            ...(cols.updated ? ([["Last updated", c.updated]] as [string, ReactNode][]) : []),
-          ],
-          actions: actions.length ? actions : undefined,
-        };
-      })}
-    />
-    {props.pageSize ? <div ref={sentinel} /> : null}
+      <ColumnTable
+        rows={rows}
+        columns={columns}
+        rowKey={(r) => r.key}
+        sort={props.sort ? sort : undefined}
+        lead={props.select ? (r) => held(r, props.select!(r)) : undefined}
+        trail={props.actions ? (r) => held(r, props.actions!(r)) : undefined}
+        cardActions={(r) => {
+          const actions = [props.select?.(r), props.actions?.(r)].filter(Boolean).map((node) => held(r, node));
+          return actions.length ? actions : undefined;
+        }}
+        picked={props.picked}
+        rowProps={(r, i) => {
+          const path = to(r);
+          const panel = !path ? r.opens : undefined;
+          return {
+            "data-testid": r.testId,
+            "data-picked": props.picked === i || undefined,
+            role: path ? "link" : undefined,
+            tabIndex: path ? 0 : undefined,
+            "aria-label": path ? `Open task ${r.task?.title ?? r.task?.id}` : undefined,
+            bg: props.picked === i ? "var(--mantine-color-default-hover)" : undefined,
+            onClick: path ? (e) => !own(e.target) && open(r, e.ctrlKey || e.metaKey) : panel ? (e) => !own(e.target) && panel.open() : undefined,
+            onKeyDown: path ? (e) => e.key === "Enter" && !own(e.target) && open(r, e.ctrlKey || e.metaKey) : undefined,
+            style: {
+              cursor: path || panel ? "pointer" : "default",
+              boxShadow: isRunning(r.task) ? "inset 3px 0 0 var(--mantine-color-teal-6)" : undefined,
+            },
+          };
+        }}
+      />
+      {props.pageSize ? <div ref={sentinel} /> : null}
     </>
   );
 }

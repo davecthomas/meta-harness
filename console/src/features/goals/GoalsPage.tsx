@@ -1,3 +1,4 @@
+import { withParam } from "../../components/withParam";
 import { useEffect, useState, type ReactNode } from "react";
 import { TIPS } from "../help/tips";
 import { DeleteCanceled } from "./DeleteCanceled";
@@ -84,14 +85,6 @@ function goalCells(g: Goal) {
     repos: <>{g.repos.map((r) => <Text ff="monospace" size="xs" key={r}>{r}</Text>)}</>,
     created: <Text size="sm" c="dimmed">{dateTimeWithZone(g.created_at)}</Text>,
   };
-}
-
-// The address with one part set, or dropped for null, and the rest kept: the filter and Only mine stay as they were.
-function withParam(was: URLSearchParams, name: string, value: string | null): URLSearchParams {
-  const next = new URLSearchParams(was);
-  if (value === null) next.delete(name);
-  else next.set(name, value);
-  return next;
 }
 
 // system: the goals System health started, which the sysadmin's own section of the left pane opens. The same

@@ -16,11 +16,12 @@ export type RowCard = {
 
 // A table's rows as cards on a phone: the table shows from the sm breakpoint up, the cards below it.
 // Both are views of the same rows.
-export function RowCards(props: { table: ReactNode; cards: RowCard[] }) {
+export function RowCards(props: { table: ReactNode; cards: RowCard[]; before?: ReactNode }) {
   return (
     <>
       <Box visibleFrom="sm" data-testid="rows-table">{props.table}</Box>
       <Stack hiddenFrom="sm" gap="sm" data-testid="rows-cards">
+        {props.before}
         {props.cards.map((c) => (
           <Card key={c.key} withBorder padding="sm" data-testid={`card-${c.key}`} data-picked={c.picked || undefined}>
             <Stack gap="xs">
