@@ -2008,6 +2008,31 @@ def _person_step(reason: str | None) -> str:
     return words[0].lower() + words[1:] if words[1:2].islower() else words
 
 
+# The two plan problems a held issue's card says by name (planner/plan_holds.py records them in its reason): a wait
+# on a name no plan or issue has, and a wait on an issue that is on hold. Both are written and read back here.
+PLAN_WAIT_UNKNOWN = 'it waits on "{name}", which isn\'t a task in this plan or an issue Muxxy can find'
+PLAN_WAIT_HELD = "it waits on {key}, which is on hold"
+PLAN_WAIT_UNKNOWN_NEXT = "Press Plan again."
+PLAN_WAIT_HELD_NEXT = "It moves once {key} does."
+_PLAN_WAIT_UNKNOWN_READ = re.compile("^" + re.escape(PLAN_WAIT_UNKNOWN).replace(r"\{name\}", "(?P<name>.+)") + "$")
+_PLAN_WAIT_HELD_READ = re.compile("^" + re.escape(PLAN_WAIT_HELD).replace(r"\{key\}", r"(?P<key>\S+)") + "$")
+
+
+def plan_wait(problem: str) -> tuple[str, str]:
+    """What a plan problem's clause (plan_holds.problem) says the issue waits on: ("unknown", the name), ("held", the
+    held issue's key), or ("", "") for any other problem."""
+    if found := _PLAN_WAIT_UNKNOWN_READ.match(problem):
+        return "unknown", found["name"]
+    if found := _PLAN_WAIT_HELD_READ.match(problem):
+        return "held", found["key"]
+    return "", ""
+
+
+def plan_wait_of(reason: str | None) -> str:
+    """The kind of wait a plan_problem hold's reason names (`plan_wait`): "unknown", "held" or ""."""
+    return plan_wait(_plan_problem(reason))[0]
+
+
 def _plan_problem(reason: str | None) -> str:
     """The problem a plan_problem hold's reason names, as a clause that follows a colon; empty when it names none."""
     from meta_harness.planner import plan_holds
@@ -2051,7 +2076,11 @@ def held_text(
     if hold == "plan_problem" and (problem := _plan_problem(reason)):
         # The problem is in the text: a page hides a reason Muxxy wrote.
         what = f"{what.rstrip('.')}: {problem}."
-    text = " ".join(_sentence(part) for part in (what, known.next) if part)
+    after = known.next
+    if hold == "plan_problem":
+        wait, who = plan_wait(_plan_problem(reason))
+        after = {"unknown": PLAN_WAIT_UNKNOWN_NEXT, "held": PLAN_WAIT_HELD_NEXT.format(key=who)}.get(wait, after)
+    text = " ".join(_sentence(part) for part in (what, after) if part)
     return _tone(text, voice_settings.of({"voice": voice or {}})["tone"])
 
 

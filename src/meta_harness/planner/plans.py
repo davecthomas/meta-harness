@@ -533,9 +533,14 @@ class Problem(NamedTuple):
 
 class UnknownWait(Problem):
     """A wait on a name no draft and no issue has. It equals a plain `Problem` of the same fields, and a caller
-    that must tell it from the others asks `cause_of`, never reads its words."""
+    that must tell it from the others asks `cause_of`, never reads its words. `wait` is the name it waits on."""
 
-    __slots__ = ()
+    wait: str = ""
+
+    def __new__(cls, names: list[str], model: str, plain: str, wait: str = "") -> "UnknownWait":
+        made = super().__new__(cls, names, model, plain)
+        made.wait = wait
+        return made
 
 
 UNKNOWN_WAIT = "unknown_wait"  # what `cause_of` says of an `UnknownWait`
@@ -619,6 +624,7 @@ def problems(
                     [who],
                     f"{name}: depends on {dep}, which is no draft and no issue (owner/repo#number)",
                     f"{said} waits on something that isn't in the plan.",
+                    dep,
                 )
             )
 
@@ -737,7 +743,12 @@ def problems(
                 f"{listed(loop)} wait on each other in a loop, so none of them can start.",
             )
         )
-    return [type(p)(p.names, p.model, p.plain[:1].upper() + p.plain[1:]) for p in found]
+    return [
+        UnknownWait(p.names, p.model, p.plain[:1].upper() + p.plain[1:], p.wait)
+        if isinstance(p, UnknownWait)
+        else type(p)(p.names, p.model, p.plain[:1].upper() + p.plain[1:])
+        for p in found
+    ]
 
 
 # The reasons a plan is saved with that do not come from `problems`, each saved with its kind and facts beside

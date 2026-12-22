@@ -199,6 +199,9 @@ def lifted_by(link: dict) -> str:
     if issue_repo.ruled_out(link):
         return "choose_repo"
     kind = failures.hold_of(link)
+    if kind == "plan_problem" and plain_words.plan_wait_of(link.get("held_reason")) == "held":
+        # It moves once the issue it waits on does: nothing is asked of a person here.
+        return ""
     return LIFTS[kind] if kind in LIFTS else UNKNOWN_LIFT
 
 
@@ -1076,7 +1079,7 @@ def for_goal(
             **need,
             # What the button beside it is for, said from the records: a button is never shown bare.
             "what": said(need, goal, by_ref.get(need["ref"]), by_id.get(need["task_id"]), plan),
-            "asks": asks(need, goal, by_id.get(need["task_id"])),
+            "asks": asks(need, goal, by_id.get(need["task_id"]), by_ref.get(need["ref"])),
             "title": _title(by_ref.get(need["ref"]), by_id.get(need["task_id"]))
             or ("GitHub permission" if need["action"] == "grant_github" else "")
             or (need["title"] if need["action"] == plan_questions.NEED else ""),
@@ -2048,8 +2051,15 @@ LIFT_ASKS = {
 }
 
 
-def asks(need: dict, goal: dict, task: dict | None) -> str:
-    """The need in a word or three, named for what is asked, since "needs you" alone says nothing."""
+# What an issue held for a wait on a name no plan or issue has asks: planning it again settles it.
+PLAN_AGAIN = "Plan again"
+
+
+def asks(need: dict, goal: dict, task: dict | None, link: dict | None = None) -> str:
+    """The need in a word or three, named for what is asked, since "needs you" alone says nothing. link: the
+    issue it is about, whose hold for a wait on an unknown name asks for Plan again, not an edit."""
+    if need["action"] == "edit_issue" and plain_words.plan_wait_of((link or {}).get("held_reason")) == "unknown":
+        return PLAN_AGAIN
     if need["action"] == "open_task" and _by_cause(task or {}):
         return LIFT_ASKS.get(failures.lift_of(task or {}), ASKS["open_task"])
     waiting = (task or {}).get("waiting_on")
