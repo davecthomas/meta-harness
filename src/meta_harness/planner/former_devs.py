@@ -6,7 +6,8 @@ GitHub App does it, since the change is no one's own any more. Making a Muxxy de
 still hold the repo (users.is_muxxy_dev).
 
 `turn` finds that work from the records alone, so nothing depends on the press that took the role away: the press runs
-one at once, and the planner runs one every EVERY_SECONDS, which finishes what GitHub or a restart left. Until then
+one at once, and the planner runs one when a role changes or an account ends, and one every EVERY_SECONDS, which
+finish what GitHub or a restart left. Until then
 nothing of theirs lands, since a push and a merge each ask who holds the repo (run_service/repo_holder.py), and their
 goal starts again only once they may hold it (store.update).
 """

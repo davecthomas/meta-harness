@@ -177,7 +177,7 @@ def test_one_look_a_day_files_the_follow_ups_of_goals_that_ended_longer_ago(part
         return sweep.SweepResult(goal["id"])
 
     monkeypatch.setattr(
-        service.passes, "every", lambda name, seconds, turn, everywhere=False: turns.update({name: turn})
+        service.passes, "every", lambda name, seconds, turn, everywhere=False, **_: turns.update({name: turn})
     )
     monkeypatch.setattr(tasks, "unnamed", lambda: [], raising=False)
     monkeypatch.setattr(tasks, "unnamed", lambda: [], raising=False)

@@ -73,6 +73,7 @@ from meta_harness import said as plain_words
 from meta_harness.outbound import rules as writing_rules
 from meta_harness import access_levels, acting, auth, db, github_user, outside, overrides, owners, retrying, user_keys
 from meta_harness.costs import api as costs_api
+from meta_harness.events import following
 from meta_harness.config import advanced
 from meta_harness.config import api as config_api
 from meta_harness.config import programs as config_programs
@@ -1449,14 +1450,17 @@ def create_app(
         if interval > 0:
             # Where each issue that did not reach its pick-up status is recorded: the retry list (filings.move).
             filings.install(events)
-            # This copy's own state, kept fresh in every copy: its kept answers, and the code host's reads Repo health
-            # shows from this copy.
-            stream = clients.events("planner")
+            # This copy's own state, kept fresh in every copy: what it hears of the event log, which drops its kept
+            # answers and wakes its passes, and the code host's reads Repo health shows from this copy.
+            started.extend(following.start("planner", events, clients.events("planner")))
             started.append(
-                passes.every("kept answers", kept.EVERY_SECONDS, lambda: kept.follow(stream), everywhere=True)
-            )
-            started.append(
-                passes.every("repo health", repo_health.RENEW_SECONDS, app.state.renew_repo_health, everywhere=True)
+                passes.every(
+                    "repo health",
+                    repo_health.RENEW_SECONDS,
+                    app.state.renew_repo_health,
+                    everywhere=True,
+                    why="It reads GitHub, which sends no events.",
+                )
             )
             # Whether each tracker's sign-in can do what Muxxy needs there, which this copy's configuration page shows:
             # checked as it starts, every hour, and soon after a save of the trackers (trackers/accounts.py).
@@ -1464,8 +1468,9 @@ def create_app(
                 passes.every(
                     "tracker sign-in check",
                     tracker_accounts.TICK_SECONDS,
-                    lambda: tracker_accounts.turn(tracker, events),
+                    lambda woken: tracker_accounts.turn(tracker, events),
                     everywhere=True,
+                    on=("config_changed",),
                 )
             )
         # System health's issue type and assignee, checked against the tracker's lists once the planner serves: a
@@ -1494,39 +1499,83 @@ def create_app(
             (tests)."""
             if interval <= 0:
                 return
-            started.append(passes.every("sweep", interval, sweep_turn))
+            started.append(passes.every("sweep", interval, sweep_turn, why="It reads every goal at each turn."))
             started.append(passes.once("titling of goals", title_untitled()))
             # What a former Muxxy dev left on Muxxy's own repo, should the press that took the role away not end it all.
-            started.append(passes.every(former_devs.NAME, former_devs.EVERY_SECONDS, app.state.end_former_devs))
-            # Always started: its pace is read before each wait, and at 0 a turn looks at no goal (label_watch.pace).
-            started.append(
-                passes.every("label watch", label_watch.pace, lambda: label_watch.turn(app.state.label_watch))
-            )
-            if costs_api.harvest_seconds() > 0:
-                started.append(passes.every("cost harvest", costs_api.harvest_seconds(), app.state.harvest_costs))
-            # Which outside systems are down, and what needs the operator, read on a pace: each change no other
-            # event says is told to every page (outside.watch, needs.watch).
-            started.append(passes.every("outside watch", outside.WATCH_SECONDS, outside.watch))
-            started.append(
-                passes.every("needs watch", needs.WATCH_SECONDS, lambda: asyncio.to_thread(needs.watch, tasks, events))
-            )
-            started.append(passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events)))
-            if supervise_seconds > 0:
-                started.append(passes.every("supervisor", supervise_seconds, supervise_turn))
             started.append(
                 passes.every(
-                    "shipped version", shipped.EVERY_SECONDS, lambda: shipped.record(events, tasks, code_hosts.of())
+                    former_devs.NAME,
+                    former_devs.EVERY_SECONDS,
+                    lambda woken: app.state.end_former_devs(),
+                    on=("user_role_changed", "user_deprovisioned"),
+                )
+            )
+            # Always started: its pace is read before each wait, and at 0 a turn looks at no goal (label_watch.pace).
+            started.append(
+                passes.every(
+                    "label watch",
+                    label_watch.pace,
+                    lambda woken: label_watch.turn(app.state.label_watch),
+                    on=("config_changed", "goal_watch_set"),
+                )
+            )
+            if costs_api.harvest_seconds() > 0:
+                started.append(
+                    passes.every(
+                        "cost harvest",
+                        costs_api.harvest_seconds(),
+                        app.state.harvest_costs,
+                        why="It reads Google Cloud's billing and the HTTP Gateway's cost file, which send no events.",
+                    )
+                )
+            # Which outside systems are down, and what needs the operator, read on a pace: each change no other
+            # event says is told to every page (outside.watch, needs.watch).
+            started.append(
+                passes.every(
+                    "outside watch",
+                    outside.WATCH_SECONDS,
+                    outside.watch,
+                    why="It reads GitHub's status page, which sends no events.",
                 )
             )
             started.append(
                 passes.every(
-                    "repo lessons", lessons.EVERY_SECONDS, lambda: lessons.turn(events, tasks, code_hosts.of())
+                    "needs watch",
+                    needs.WATCH_SECONDS,
+                    lambda: asyncio.to_thread(needs.watch, tasks, events),
+                    why="It finds what changes with time.",
+                )
+            )
+            started.append(passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events)))
+            if supervise_seconds > 0:
+                started.append(
+                    passes.every(
+                        "supervisor", supervise_seconds, supervise_turn, why="It reads every open task at each turn."
+                    )
+                )
+            started.append(
+                passes.every(
+                    "shipped version",
+                    shipped.EVERY_SECONDS,
+                    lambda: shipped.record(events, tasks, code_hosts.of()),
+                    why="It reads GitHub, which sends no events.",
+                )
+            )
+            started.append(
+                passes.every(
+                    "repo lessons",
+                    lessons.EVERY_SECONDS,
+                    lambda: lessons.turn(events, tasks, code_hosts.of()),
+                    why="It learns once a day from each repo's work.",
                 )
             )
             # Each person's first merged pull request and first goal met, from the events since the last turn.
             started.append(
                 passes.every(
-                    "milestones", milestones.EVERY_SECONDS, lambda: asyncio.to_thread(milestones.turn, events, tasks)
+                    "milestones",
+                    milestones.EVERY_SECONDS,
+                    lambda: asyncio.to_thread(milestones.turn, events, tasks),
+                    why="It reads the event log itself and keeps its place.",
                 )
             )
             started.append(passes.once("check of System health's lists", health_settings.check_lists(tracker)))

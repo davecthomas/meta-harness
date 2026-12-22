@@ -1,20 +1,28 @@
 """Background work runs under meta_harness/passes.py: named, its failure recorded and logged, never lost."""
 
+import ast
 import asyncio
+import functools
 import logging
 import re
+import threading
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 import psycopg
 import pytest
 
-from meta_harness import db, migrations, passes, work
+from meta_harness import db, errors, migrations, passes, problems, work
+from meta_harness.events.types import CHANGES
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
 # A workflow's tasks are Temporal's: it replays them, and a workflow may not log, keep time or hold state here.
 TEMPORALS = {"run_service/workflows.py"}
+# The passes that still read everything at each turn, and could be woken for what changed. This list only shrinks.
+NOT_MOVED = {"sweep", "supervisor"}
+WHY = "A test's pass, which no event wakes."
 
 
 @pytest.fixture(autouse=True)
@@ -38,7 +46,7 @@ async def test_a_turn_that_fails_is_recorded_and_logged_and_the_next_still_runs(
             raise RuntimeError("the tracker is down")
 
     with caplog.at_level(logging.ERROR):
-        task = passes.every("sweep", 0, turn)
+        task = passes.every("sweep", 0, turn, why=WHY)
         while len(turns) < 2:
             await asyncio.sleep(0)
         await asyncio.sleep(0)
@@ -67,7 +75,7 @@ async def test_a_pass_asks_its_function_for_the_pace_before_each_wait(caplog):
         if len(turns) == 2:
             setting["seconds"] = 0.001
 
-    task = passes.every("paced", pace, turn)
+    task = passes.every("paced", pace, turn, why=WHY)
     while len(turns) < 3:
         await asyncio.sleep(0.001)
     passes.stop(task)
@@ -210,6 +218,409 @@ async def test_run_raises_what_its_body_raised():
     assert passes.status("check").failures == 1
 
 
+# A pass that events wake
+
+
+class Clock:
+    """The passes' clock, which a test moves on: a pass's timer is due an hour after its last turn (`Turns`)."""
+
+    def __init__(self) -> None:
+        self.ahead = 0.0
+        self.time = time.time
+
+    def monotonic(self) -> float:
+        return time.monotonic() + self.ahead
+
+
+@pytest.fixture
+def clock(monkeypatch) -> Clock:
+    found = Clock()
+    monkeypatch.setattr(passes, "time", found)
+    return found
+
+
+class Turns:
+    """A pass that notes each turn's `Woken`, whose timer is due once, as it starts, unless `seconds` says sooner."""
+
+    def __init__(self, *on: str, seconds: float | Callable[[], float] = 3600, everywhere: bool = False) -> None:
+        self.woken: list[passes.Woken] = []
+        self.started: list[float] = []
+        self.first = asyncio.Event()
+        self.task = passes.every("woken", seconds, self.turn, everywhere, on=on)
+
+    async def turn(self, woken: passes.Woken) -> None:
+        self.started.append(time.monotonic())
+        self.woken.append(woken)
+        try:
+            await self.does(woken)
+        finally:
+            self.first.set()
+
+    async def does(self, woken: passes.Woken) -> None:
+        """What a test's own pass does in its turn."""
+
+    async def __aenter__(self) -> "Turns":
+        await self.first.wait()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await passes.ended(self.task)
+
+
+def _event(event_type: str = "issue_closed", goal: str | None = "g-1", **fields) -> dict:
+    """An event as the tail gives it: with its goal, or with none known."""
+    return {"event_id": uuid.uuid4().hex, "event_type": event_type, "goal_id": goal, "payload": {}, **fields}
+
+
+EVERYTHING = passes.Woken(everything=True)
+
+
+async def test_an_event_wakes_the_pass_that_named_its_type_for_what_the_event_names():
+    async with Turns("issue_closed", "base_check_ran") as pass_:
+        assert pass_.woken == [EVERYTHING], "the first turn is the timer's"
+        assert passes.woken_by() == {"issue_closed", "base_check_ran"}
+        passes.hear(_event("goal_titled"))
+        await passes.settled()
+        assert len(pass_.woken) == 1, "a type it did not name wakes nothing"
+
+        passes.hear(_event("issue_closed", task_id="t-1", payload={"ref": "o/r#1"}))
+        await passes.settled()
+        passes.hear(_event("base_check_ran", None, payload={"repo": "o/r"}))
+        await passes.settled()
+    assert pass_.woken[1:] == [
+        passes.Woken(
+            goals=frozenset({"g-1"}),
+            tasks=frozenset({"t-1"}),
+            issues=frozenset({"o/r#1"}),
+            types=frozenset({"issue_closed"}),
+        ),
+        passes.Woken(repos=frozenset({"o/r"}), types=frozenset({"base_check_ran"})),
+    ]
+    shown = passes.status("woken").shown()
+    assert (shown["by_timer"], shown["by_event"], shown["runs"]) == (1, 2, 3)
+    assert shown["on"] == ["issue_closed", "base_check_ran"] and shown["why"] == ""
+    assert passes.woken_by() == frozenset(), "a pass that ended is woken no more"
+
+
+async def test_an_event_that_names_nothing_or_a_task_whose_goal_is_not_known_means_everything():
+    unnamed = _event("config_changed", None, payload={"kind": "trackers"})
+    # From an event service of before this release, which gives no goal_id.
+    of_old = {key: value for key, value in _event(task_id="t-1").items() if key != "goal_id"}
+    of_no_goal = _event(goal=None, task_id="t-1")
+    assert passes.Woken.by(unnamed).everything
+    assert passes.Woken.by(of_old).everything
+    assert passes.Woken.by(of_no_goal) == passes.Woken(tasks=frozenset({"t-1"}), types=frozenset({"issue_closed"}))
+
+
+async def test_ten_events_during_a_turn_make_one_more_turn():
+    release, started = asyncio.Event(), asyncio.Event()
+
+    class Slow(Turns):
+        async def does(self, woken: passes.Woken) -> None:
+            if not woken.everything:
+                started.set()
+                await release.wait()
+
+    async with Slow("issue_closed") as pass_:
+        passes.hear(_event(goal="g-first"))
+        await started.wait()
+        for n in range(10):
+            passes.hear(_event(goal=f"g-{n}"))
+        assert len(pass_.woken) == 2, "turns of one pass never overlap"
+        release.set()
+        await passes.settled()
+    assert [len(woken.goals) for woken in pass_.woken] == [0, 1, 10]
+
+
+async def test_woken_turns_start_apart_and_the_timers_turn_answers_a_wake(monkeypatch, clock):
+    monkeypatch.setattr(passes, "WOKEN_APART_SECONDS", 0.1)
+    async with Turns("issue_closed") as pass_:
+        for _ in range(3):
+            passes.hear(_event())
+            await passes.settled()
+    _, first, second, third = pass_.started
+    assert second - first >= 0.1 and third - second >= 0.1
+
+    # A wake held back by the gap is answered by the timer when that is due first, and makes no turn of its own.
+    monkeypatch.setattr(passes, "WOKEN_APART_SECONDS", 1800.0)
+    async with Turns("issue_closed") as pass_:
+        passes.hear(_event())
+        await passes.settled()
+        passes.hear(_event())
+        clock.ahead = 3601
+        await passes.settled()
+    assert [woken.everything for woken in pass_.woken] == [True, False, True]
+
+
+async def test_steady_events_do_not_delay_the_timers_turn():
+    """Each woken turn is followed by the next event, so a pass whose events moved its timer would never see it."""
+    thrice = asyncio.Event()
+
+    class Busy(Turns):
+        async def does(self, woken: passes.Woken) -> None:
+            if sum(turn.everything for turn in self.woken) == 3:
+                thrice.set()
+            passes.hear(_event())
+            await asyncio.sleep(0.001)
+
+    async with Busy("issue_closed", seconds=0.05) as pass_:
+        await asyncio.wait_for(thrice.wait(), 5)
+    timed = [at for at, woken in zip(pass_.started, pass_.woken, strict=True) if woken.everything]
+    assert len(pass_.woken) > len(timed), "and events woke it between"
+    assert all(later - earlier >= 0.05 for earlier, later in zip(timed, timed[1:], strict=False))
+
+
+async def test_with_no_event_the_timers_turns_reach_the_same_state():
+    """An event says when to look. The records say what to do, so a pass that hears nothing does the same, later."""
+    closed, freed = {"o/r#1"}, set()
+
+    class Frees(Turns):
+        async def does(self, woken: passes.Woken) -> None:
+            freed.update(closed if woken.everything else closed & woken.issues)
+
+    async with Frees("issue_closed"):
+        closed.add("o/r#2")
+        passes.hear(_event(payload={"ref": "o/r#2"}))
+        await passes.settled()
+        assert freed == {"o/r#1", "o/r#2"}
+    freed.clear()
+    async with Frees("issue_closed"):
+        assert freed == {"o/r#1", "o/r#2"}
+
+
+async def test_a_turn_that_fails_on_an_event_is_recorded_and_the_next_event_still_wakes_the_pass(caplog):
+    class Fails(Turns):
+        async def does(self, woken: passes.Woken) -> None:
+            if len(self.woken) == 2:
+                raise RuntimeError("the tracker is down")
+
+    async with Fails("issue_closed") as pass_:
+        for _ in range(2):
+            passes.hear(_event())
+            await passes.settled()
+    assert len(pass_.woken) == 3 and passes.status("woken").failures == 1
+
+
+class Records:
+    """A service's event client, whose events the test hands back as the stream does."""
+
+    def __init__(self, monkeypatch) -> None:
+        from meta_harness.events.client import EventClient
+
+        self.sent: list[dict] = []
+        self.client = EventClient("http://events.test", source="test")
+        monkeypatch.setattr(self.client, "_start_sender", lambda: None)
+        monkeypatch.setattr(self.client._outbox, "put_nowait", self.sent.append)
+
+    async def record(self, goal: str = "g-1", ref: str = "o/r#1") -> None:
+        # Off the loop, as a pass's own blocking work is.
+        await asyncio.to_thread(self.client.emit, "issue_closed", {"ref": ref}, tags={"goal_id": goal})
+
+    async def comes_back(self) -> None:
+        """The last event recorded, as the tail gives it: with its goal."""
+        sent = self.sent[-1]
+        passes.hear({**sent, "goal_id": sent["tags"]["goal_id"]})
+        await passes.settled()
+
+
+def _stops(caplog) -> list[logging.LogRecord]:
+    return [record for record in caplog.records if "woke itself" in record.getMessage()]
+
+
+async def test_a_pass_that_keeps_waking_itself_is_stopped_however_many_timer_turns_come_between(
+    caplog, monkeypatch, clock
+):
+    """A turn that changes nothing records nothing, so only a defect gets this far. Without the stop, such a pass
+    would run every ten seconds for ever. One whose turns are slow has a timer turn after each few of them."""
+    events = Records(monkeypatch)
+
+    class Loops(Turns):
+        async def does(self, woken: passes.Woken) -> None:
+            await events.record()
+
+    known = passes.status("woken")
+    with caplog.at_level(logging.ERROR):
+        async with Loops("issue_closed") as pass_:
+            for n in range(12):
+                if n in (2, 4):
+                    clock.ahead += 3601
+                await events.comes_back()
+            assert (known.by_timer, known.by_event) == (3, passes.SELF_WAKES), "the sixth wake of its own is not taken"
+            [stopped] = _stops(caplog)
+            assert all(
+                name in stopped.getMessage() for name in ("woken pass", "goal g-1", "issue o/r#1", "issue_closed")
+            )
+            assert problems.mark(stopped) == "defect"
+            passes.hear(_event(goal="g-2"))
+            await passes.settled()
+            assert pass_.woken[-1].goals == {"g-2"}, "another goal still wakes it"
+
+            clock.ahead += 3601
+            passes.hear(_event(goal="g-2"))
+            await passes.settled()
+            assert pass_.woken[-1] == EVERYTHING
+            turns = len(pass_.woken)
+            await events.comes_back()
+            assert len(pass_.woken) == turns and len(_stops(caplog)) == 2, "it still does it, so it stops at once"
+
+
+async def test_a_pass_whose_woken_turn_records_nothing_is_never_stopped(caplog, monkeypatch, clock):
+    """Each timer turn records what it changed, and the turn that wakes finds nothing more to do."""
+    events = Records(monkeypatch)
+
+    class Settles(Turns):
+        async def does(self, woken: passes.Woken) -> None:
+            if woken.everything:
+                await events.record()
+
+    known = passes.status("woken")
+    async with Settles("issue_closed"):
+        await events.comes_back()
+        for turn in range(2, 11):
+            clock.ahead += 3601
+            passes.hear(_event(goal="g-2"))
+            await passes.settled()
+            await events.comes_back()
+            assert (known.by_timer, known.by_event) == (turn, turn)
+    assert _stops(caplog) == []
+
+
+async def test_a_pace_that_got_shorter_holds_from_the_next_woken_turn(clock):
+    """A label watch set from an hour to a minute looks again within the minute."""
+    pace, read = [3600.0], threading.Event()
+
+    def seconds() -> float:
+        found = pace[0]
+        read.set()
+        return found
+
+    known = passes.status("woken")
+    async with Turns("config_changed", "issue_closed", seconds=seconds):
+        # The timer is due in an hour, as the setting said when its last turn ended.
+        await asyncio.to_thread(read.wait, 10)
+        pace[0] = 60.0
+        # The second starts only once the pace was read after the first.
+        for _ in range(2):
+            passes.hear(_event("config_changed"))
+            await passes.settled()
+        assert (known.by_timer, known.by_event) == (1, 2)
+        clock.ahead = 61
+        passes.hear(_event())
+        await passes.settled()
+        assert known.by_timer == 2, "due a minute after the setting changed"
+
+
+async def test_a_turn_that_records_only_about_another_item_ends_the_row_of_the_one_it_was_woken_for(
+    caplog, monkeypatch, clock
+):
+    """Each timer turn changes one goal, and the turn that wakes for it changes only another: a sweep that frees a
+    goal which waited does that. Neither goal's row grows, however long it goes on."""
+    events = Records(monkeypatch)
+
+    class Moves(Turns):
+        async def does(self, woken: passes.Woken) -> None:
+            if woken.everything:
+                await events.record()
+            elif "g-1" in woken.goals:
+                await events.record(goal="g-2", ref="o/r#2")
+
+    known = passes.status("woken")
+    async with Moves("issue_closed"):
+        for turn in range(1, 2 * passes.SELF_WAKES + 1):
+            # The timer turn's event wakes a turn for g-1, whose event wakes one for g-2, which records nothing.
+            await events.comes_back()
+            await events.comes_back()
+            assert known.by_event == 2 * turn
+            clock.ahead += 3601
+            passes.hear(_event(goal="g-3"))
+            await passes.settled()
+    assert _stops(caplog) == []
+
+
+async def test_a_wake_by_someone_else_ends_the_row_of_a_passs_own_wakes(caplog, monkeypatch):
+    events = Records(monkeypatch)
+
+    class Loops(Turns):
+        async def does(self, woken: passes.Woken) -> None:
+            await events.record()
+
+    async with Loops("issue_closed") as pass_:
+        for n in range(3 * passes.SELF_WAKES):
+            if n % passes.SELF_WAKES:
+                await events.comes_back()
+            else:
+                # Someone else's event about the same goal and issue, before its own fifth in a row.
+                passes.hear(_event(payload={"ref": "o/r#1"}))
+                await passes.settled()
+    assert len(pass_.woken) == 1 + 3 * passes.SELF_WAKES
+    assert _stops(caplog) == []
+
+
+async def test_a_copy_that_does_not_lead_is_not_woken_and_its_first_turn_once_it_leads_is_the_timers(monkeypatch):
+    lead = passes._Lead("a test", None)
+    monkeypatch.setattr(passes, "_lead", lead)
+    pass_ = Turns("issue_closed")
+    async with Turns("issue_closed", everywhere=True) as own:
+        passes.hear(_event())
+        await passes.settled()
+        assert pass_.woken == [] and len(own.woken) == 2, "work on this copy's own state is woken in every copy"
+
+        lead.taken, _ = 1, lead.now.set()
+        async with pass_:
+            assert pass_.woken == [EVERYTHING]
+            # The lead is lost, and taken again: what came between was the other copy's.
+            lead.now.clear()
+            passes.hear(_event())
+            await passes.settled()
+            assert len(pass_.woken) == 1
+            lead.taken, _ = 2, lead.now.set()
+            passes.hear(_event())
+            await passes.settled()
+            assert pass_.woken == [EVERYTHING, EVERYTHING], "the first turn of each lead looks at everything"
+
+
+async def test_a_pass_that_says_neither_what_wakes_it_nor_why_no_event_can_or_both_is_refused_by_name():
+    async def turn() -> None:
+        return None
+
+    for given in ({}, {"on": ("issue_closed",), "why": WHY}, {"on": (), "why": ""}):
+        with pytest.raises(passes.WakesNotSaid, match="The harvest pass says") as raised:
+            passes.every("harvest", 60, turn, **given)  # type: ignore[call-overload]
+        assert isinstance(raised.value, errors.Fault)
+
+
+@functools.cache
+def _started() -> dict[str, dict[str, ast.expr]]:
+    """Each `passes.every(` call in src/, by its place and the pass's name, with its keywords."""
+    found = {}
+    for path in sorted(SRC.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and ast.unparse(node.func) == "passes.every":
+                name = node.args[0].value if isinstance(node.args[0], ast.Constant) else ast.unparse(node.args[0])
+                found[f"{path.relative_to(SRC)}: {name}"] = {k.arg: k.value for k in node.keywords if k.arg}
+    return found
+
+
+def test_every_pass_says_what_wakes_it_or_why_no_event_can():
+    started = _started()
+    assert len(started) > 10, "the scan finds the passes"
+    unsaid = [place for place, given in started.items() if len({"on", "why"} & given.keys()) != 1]
+    assert not unsaid, f"give each passes.every the events that wake it (on), or why no event can (why): {unsaid}"
+    for place, given in started.items():
+        if "on" in given:
+            unknown = set(ast.literal_eval(given["on"])) - CHANGES.keys()
+            assert not unknown, f"{place} is woken by event types that do not exist: {sorted(unknown)}"
+
+
+def test_the_passes_that_read_everything_at_each_turn_are_the_listed_ones():
+    reads_everything = {
+        place.rsplit(": ", 1)[1]
+        for place, given in _started().items()
+        if "why" in given and ast.literal_eval(given["why"]).startswith("It reads every ")
+    }
+    assert reads_everything == NOT_MOVED, "wake a new pass for what changed (on); drop one that moved from NOT_MOVED"
+
+
 def test_only_passes_starts_a_task():
     starts = re.compile(r"\basyncio\.(create_task|ensure_future)\(")
     found = {
@@ -287,8 +698,8 @@ async def test_a_copy_started_beside_the_one_that_leads_does_its_own_work_only_o
 
     passes.lead(service)
     try:
-        every = passes.every("a shared pass", 0.01, shared)
-        cache = passes.every("this copy's cache", 0.01, own, everywhere=True)
+        every = passes.every("a shared pass", 0.01, shared, why=WHY)
+        cache = passes.every("this copy's cache", 0.01, own, everywhere=True, why=WHY)
         behind = passes.once("shared work behind a request", shared())
         await asyncio.sleep(0.2)
         assert not passes.leads()

@@ -57,7 +57,7 @@ class Events:
             position = len(self.stored) + 1
             event = {"position": position, "event_type": event_type, "payload": payload or {}, **fields}
             self.stored[event_id] = event
-            # What the planner's pass that follows the stream does once it reads the event (kept.follow).
+            # What the planner's follower does with each event it hears (events/following.py).
             kept.drop(*CHANGES.get(event_type, ()))
         return event_id
 

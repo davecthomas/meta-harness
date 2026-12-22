@@ -254,7 +254,12 @@ async def main() -> None:
         loop.add_signal_handler(signum, stop.set)
     async with worker:
         print(f"[worker] polling task queue {TASK_QUEUE} on {TEMPORAL_ADDRESS}", flush=True)
-        sweeping = passes.every("run-folders", max(run_folders.SWEEP_SECONDS, 60.0), run_folders.sweep_async)
+        sweeping = passes.every(
+            "run-folders",
+            max(run_folders.SWEEP_SECONDS, 60.0),
+            run_folders.sweep_async,
+            why="It reads the disk, which sends no events.",
+        )
         await stop.wait()
         sweeping.cancel()
         print("[worker] shutting down", flush=True)

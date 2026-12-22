@@ -431,9 +431,9 @@ def test_system_healths_needs_are_kept_until_a_health_or_a_configuration_change(
 
 
 def test_the_planner_watches_the_list_and_the_outside_systems():
-    service = (ROOT / "src" / "meta_harness" / "planner" / "service.py").read_text()
-    assert 'passes.every("needs watch", needs.WATCH_SECONDS' in service
-    assert 'passes.every("outside watch", outside.WATCH_SECONDS, outside.watch)' in service
+    service = " ".join((ROOT / "src" / "meta_harness" / "planner" / "service.py").read_text().split())
+    assert 'passes.every( "needs watch", needs.WATCH_SECONDS' in service
+    assert 'passes.every( "outside watch", outside.WATCH_SECONDS, outside.watch' in service
     assert needs.CHANGED == "needs_changed" and CHANGES[needs.CHANGED] == ("needs",)
 
 

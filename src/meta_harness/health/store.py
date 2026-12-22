@@ -21,7 +21,8 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, problems
-from meta_harness.health import deploys, rules, trend
+from meta_harness.health import deploys, reading, rules, trend
+from meta_harness.health.reading import SETTLED
 from meta_harness import errors
 
 log = logging.getLogger("meta_harness.health")
@@ -31,9 +32,6 @@ PAGE = 500
 PAGES = 20
 # How long a problem is kept once it stops: a week, the window its kind and priority are read over.
 WEEK = timedelta(days=7)
-# How old an event must be before it is read: positions come from a sequence, so an event can commit a moment
-# after a later position was read. Reading only what has settled keeps such an event from being skipped.
-SETTLED = timedelta(minutes=1)
 # The health code's own logger.
 OWN_LOGGER = "meta_harness.health"
 # Where the health code's lines are, and the words a message about it holds.
@@ -53,15 +51,6 @@ ID = re.compile(
 )
 # The first entry of a System health goal's source; the second is its problem's signature (health/goals.py).
 SOURCE = "system_health"
-
-
-def _at(event: dict[str, Any]) -> datetime | None:
-    """When the event happened, or None when its time cannot be read."""
-    text = str(event.get("time_utc") or event.get("created_at") or "")
-    try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(UTC)
-    except ValueError:
-        return None
 
 
 def signed(payload: dict[str, Any]) -> tuple[str, str]:
@@ -151,7 +140,7 @@ def _sighted(conn: psycopg.Connection, event: dict[str, Any], at: datetime) -> N
         kept = [str(frame)[: problems.FRAME_CHARS] for frame in raised[-problems.FRAMES :]]
         conn.execute("UPDATE planner.health_problem SET frames = %s WHERE signature = %s", (kept, name))
     count = max(1, int(payload.get("count") or 1))
-    held = _at({"time_utc": payload.get("held_since")}) if payload.get("held_since") else None
+    held = reading.at({"time_utc": payload.get("held_since")}) if payload.get("held_since") else None
     # The reporter sends its newest message alone, so the records it held take that message's shape.
     shaped = shape(message)
     if held is not None and count > 1 and held < at:
@@ -384,20 +373,14 @@ def ingest(conn: psycopg.Connection, events: Any, now: datetime | None = None) -
     for _ in range(PAGES):
         row = conn.execute("SELECT position FROM planner.health_cursor WHERE id = 1").fetchone()
         after = int(row[0]) if row else 0
-        page = sorted(events.read(after, PAGE, event_type=problems.EVENT).get("events") or [], key=_position)
-        settled = []
-        for event in page:
-            at = _at(event)
-            if at is not None and now - at < SETTLED:
-                break
-            settled.append((event, at))
+        settled = reading.settled(events.read(after, PAGE, event_type=problems.EVENT).get("events") or [], now)
         with conn.transaction():
             for event, at in settled:
                 # An event older than the week a problem is read over, or with no time, counts for nothing.
                 if at is not None and now - at <= WEEK:
                     _sighted(conn, event, at)
             if settled:
-                last = _position(settled[-1][0])
+                last = reading.position(settled[-1][0])
                 conn.execute("UPDATE planner.health_cursor SET position = %s WHERE id = 1", (last,))
         read += len(settled)
         if len(settled) < PAGE:
@@ -418,10 +401,6 @@ def read_through(conn: psycopg.Connection) -> datetime | None:
     """The time up to which service_problem events have been read into sightings; None before the first read."""
     row = conn.execute("SELECT read_through FROM planner.health_cursor WHERE id = 1").fetchone()
     return row[0] if row else None
-
-
-def _position(event: dict[str, Any]) -> int:
-    return int(event["position"])
 
 
 def _sightings(conn: psycopg.Connection, since: datetime, only: str | None = None) -> dict[str, list[rules.Sighting]]:
@@ -618,11 +597,13 @@ def sweep(
     whose answer to "does it still apply" changed, so every open page follows. Never raises: system
     health is worth no sweep of the planner's, and a failure here is logged and tried again at the next."""
     changed: list[dict[str, Any]] = []
+    # One time for both reads: a sighting settles with the deploy it was logged in, never before it.
+    read_at = now or datetime.now(UTC)
     try:
         with db.session(autocommit=True) as conn:
             try:
-                deploys.ingest(conn, events)
-                ingest(conn, events, now)
+                deploys.ingest(conn, events, read_at)
+                ingest(conn, events, read_at)
             except Exception as err:  # noqa: BLE001 - what is already kept is still worked out below
                 # The event service's own reads retry and log their failure; this says what it held up.
                 log.warning(

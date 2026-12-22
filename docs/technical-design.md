@@ -490,16 +490,32 @@ stores events in Postgres. Current state is in separate tables and is not rebuil
   start if a registered version's schema has changed.
 - **History and a live view, in one place.** Every event has a position, and a stream can resume from one.
 - **The spending record.** Admission and budget checks add up `attempt_finished` events.
+- **When to look.** An event tells a service that something changed, so it looks at once. What it does comes from the
+  current records, never from the event. A lost, late or repeated event does no harm, and each repeating pass also
+  runs on a timer ([Background work](#background-work)).
 - **Access rules.** A console user sees events about their own goals and the goals their role reads
   ([Users](#users)). Admins also see some that belong to nobody, and a sysadmin's read of one goal or task sees its
   events, whoever's it is.
 
 **Connections.** The planner, task service, scheduler and worker send and read events. The worker also forwards
-selected harness events. The console reads history and the live stream through the edge.
+selected harness events. The console reads history and the live stream through the edge. In the planner and the task
+service one follower reads the live stream for the whole service (`Follower`, `events/following.py`).
 
 **When it fails.** Most events wait in the sender's memory, and the sender keeps trying. New events are dropped when
 10,000 are waiting, and waiting events can be lost if the process ends. A drop is logged as an error. `run_prompt` and
 `attempt_finished` events do not use that queue. They must be stored before their activity can succeed.
+
+Muxxy reports its own trouble with events on System health:
+
+- **Lost events:** once a sender that lost events sends again, it logs one error that says how many it lost, of which
+  types, and from when to when.
+- **A stream that cannot be read:** the follower connects again after a second and says nothing on System health,
+  since the event service restarts at every deploy. Once it has not heard the stream for 30 seconds, its pass fails and
+  is logged, and it connects every 15 seconds until it hears the stream again. From the loss until then, passes run on
+  their timers, and answers kept until an event are built again for each request.
+- **The events check:** every minute the planner and the task service each record a `debug_ping` event and wait up to
+  30 seconds for their follower to hear it. One that does not come back is an error that names the service.
+  `following.last_check()` holds the last result.
 
 ## GitHub
 
@@ -2041,7 +2057,8 @@ with `passes.every("label watch", ...)`, which asks its pace before each wait: H
 new issues, on Configuration's Advanced tab (`label_watch_seconds`: 0, or 60 to 3600 seconds). Its default is
 `MH_LABEL_WATCH_SECONDS`, else 300; a bad value there falls back to 300 and is logged as an error that names it
 (`fallback.py`). The pass always runs: at 0 a turn looks at no goal and the next wait is a minute, so a value saved
-later starts the looks with no restart. Each turn takes `store.watching_goals`, oldest
+later starts the looks with no restart. A saved configuration and a changed watch each start a turn at once
+(`config_changed`, `goal_watch_set`), and a shorter pace holds from that turn. Each turn takes `store.watching_goals`, oldest
 watch first, and looks at each goal (`label_watch.look`) as `Work.for_goal` in its own `passes.part`, so one goal's
 failure never stops the next. The planner service also looks at one goal at once, behind the request
 (`passes.once("label watch of one goal", ...)`): when a watching goal is created, when its watch is turned on
@@ -5043,13 +5060,46 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
 - **Other events:** `emit` queues them in memory, so they can be lost.
 - **Reading:** `tail` can miss an event if it has read more than 1,000 positions past it when the event commits. It
   can repeat events after a reconnect. Use `event_id` to remove duplicates, and `events/pages.py` for totals.
+- **Following:** `following.start` gives a service its one follower, in every copy of the service. The follower asks
+  only for the types that something in the service wants, and hands each event out once, to the kept answers and to
+  the passes. After a lost connection it starts 1,000 positions back, so it hears an event that committed late. A
+  connection that sends nothing for 15 seconds is lost: the stream sends a line at least every 5 seconds.
+- **An event's goal:** `GET /v1/events/tail?goals=true` adds `goal_id` to each event, from its tags, its payload or its
+  task, and null when it names none. The stream also starts by saying the position it starts from.
+- **Reading each event once:** a reader that keeps a record of each event keeps its own place in the log and reads
+  only events at least a minute old. An event can commit after a later position was read, and a place kept by
+  position would skip it. System health's two readers share this (`health/reading.py`).
 - **Audit:** the service that receives an action records who took it. For an operator's decision, that's the operator.
+
+### Background work
+
+`passes.py` runs all work that no caller waits for. `passes.every` starts a service's repeating pass, and
+`passes.once` starts work behind a request.
+
+Each `passes.every` says which event types wake the pass (`on`), or why no event can (`why`). A call with neither or
+both raises an error.
+
+- **The timer:** a pass runs when its service starts, and again a set time after its last timer turn ended. A turn that
+  an event started never makes that later. The pass reads its pace again after such a turn, so a pace that got shorter
+  holds from then.
+- **A wake:** an event of a type in `on` starts a turn at once, or once the running turn ends. Such turns start at
+  least 10 seconds apart, so ten events make one turn. The turn gets a `Woken`, which holds the goals, tasks, issues
+  and repos the events named. `everything` is true for a timer's turn and for an event that names none of these.
+- **One copy:** a pass wakes only in the copy that leads its service, unless it runs in every copy (`everywhere`). A
+  copy that takes the lead starts with a timer turn, which covers what it did not hear.
+- **A pass that wakes itself:** a turn can record an event that wakes its own pass. After five such turns in a row for
+  one goal, task, issue or repo, events stop waking the pass for it until the next timer turn. One error names the
+  pass, the item and the event types. The row ends when an event from elsewhere names the item, or when a turn woken
+  for it records no event that names the item and wakes the pass. A timer turn does not end it, so a pass that still wakes itself after one
+  stops again at its next event.
+- **What each pass did:** `passes.statuses()` counts the turns an event started and those the timer started, and gives
+  each pass's `on` or `why`.
 
 ### Errors and costs
 
 - **Errors:** every error says what to do. `problems.py` reports the same error, or the same warning that isn't a
-  retry, at most once an hour. Admins see any settings using fallbacks in `GET /v1/needs`, and the problems on the
-  Health page.
+  retry, at most once an hour. It leaves out the event client's own lines, since a client that cannot send cannot
+  report that. Admins see any settings using fallbacks in `GET /v1/needs`, and the problems on the Health page.
 - **Error kinds** (`errors.py`): every error class derives from a kind, by who can fix it. `YoursToFix` (the person
   changes the request) answers 422, or 404 for `NotThere` and 409 for `NotNow`, and is never retried. `YoursToFix` marks
   a `person` problem, which is never sent. `SettingError` (an admin or the user fixes a setting) answers 409, is never
@@ -5340,9 +5390,9 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
 - **Kept answers (`kept.py`):** one module keeps what a route is slow to build. An answer is kept by what was asked
   and who may see it, so an answer kept for an admin is never served to a user, nor one user's to another. When
   several ask at once it is built once, and an error is never kept. An answer names the kinds of change that drop
-  it (`CHANGES` in `events/types.py`). The planner's `kept answers` pass (`passes.every`) follows the event stream
-  with `clients.events` every 2 seconds and drops what each event's kinds name. While the stream cannot be read it
-  drops everything, and an answer that names an event's kind is not served until the stream is read again. The
+  it (`CHANGES` in `events/types.py`). The service's [follower](#events) hands over each event as it hears it, and
+  the answers its kinds name are dropped. While the follower cannot read the stream, everything kept is dropped, and an
+  answer that names an event's kind is not served from what is kept until the stream is read again. The
   goal list's costs (`planner/goal_costs.py`) are kept until a run ends (`spend`), and a repo's checks on its
   default branch (`head_checks` in `planner/service.py`) until a check runs on the repo (`repo`) or for 10 minutes
   (30 seconds while one still runs). The cost routes name no event kind: a harvest drops them.
@@ -5781,8 +5831,9 @@ gets only what its run needs. Local development doesn't have the VM's separate L
 - **Removed role:** setting a Muxxy dev or a sysadmin to user, or removing them, ends their work on Muxxy's own repo
   (`planner/former_devs.py`). Their goals there pause, Muxxy cancels their tasks there, and the GitHub App closes
   their open pull requests there, each with a comment that says why. The comment names no one. A task whose run is
-  live is canceled before GitHub is asked anything, so it stops whatever GitHub answers. The planner finds this work
-  from its records every five minutes too, so a GitHub failure delays it and loses nothing. A merged pull request
+  live is canceled before GitHub is asked anything, so it stops whatever GitHub answers. The planner also finds this
+  work from its records, when a role changes or an account ends and every five minutes, so a GitHub failure delays it
+  and loses nothing. A merged pull request
   stays. Their trust record starts over in the same write as the role, once, and what Muxxy then closes adds nothing
   to it. Making a Muxxy dev a sysadmin ends nothing, and their record stays. A former dev's goal there starts again
   only once they are a Muxxy dev again (`store.update`), and until then Muxxy pushes and merges nothing of it.
@@ -6239,6 +6290,7 @@ name used more than once in the code has its module beside it.
 | `Settings` | none (dataclass) | Holds the GitHub user connection's client credentials and token key. |
 | `Socket` (`inbound.py`) | none | Reads and writes a WebSocket a caller opened on a service. A caller who has gone is a value it returns. |
 | `Socket` (`remote.py`) | none | Holds an open WebSocket to another system, with the two errors every call to one has. |
+| `Woken` | none (dataclass) | Tells a pass's turn what to look at: the goals, tasks, issues and repos the waking events named, or everything. |
 
 #### `code_hosts`
 
@@ -6280,6 +6332,7 @@ name used more than once in the code has its module beside it.
 | `CommitSignal` | none | Wakes tail handlers when an event append commits. |
 | `EventClient` | none; meets `Events`, `EventReader` | Sends and reads events through the event service. |
 | `EventType` | none (dataclass) | Defines an event version's schema and retention class. |
+| `Follower` | none | Reads the live stream for one service and hands each event once to its kept answers and passes. |
 | `NewEvent` | none (dataclass) | Carries an event to append. |
 
 #### `outbound`

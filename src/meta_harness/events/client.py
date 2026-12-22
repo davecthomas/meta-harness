@@ -6,11 +6,15 @@ while the event service is down, so an event service outage never blocks a run.
 A rejected event (422) is a producer bug: the outbox logs it and drops it,
 never retrying. The outbox lives in memory, so events still queued when a
 process dies are lost; `close` flushes it first and waits for the sender to stop.
+A client that dropped or was refused events says so in one error once it sends
+again, under a logger System health hears (`LOST`).
 
 Consumers call `read` for history and `tail` for a live stream that reconnects
-from its last position after any disconnect.
+from its last position after any disconnect. A service hears what happens as it
+happens through its follower (events/following.py), which reads `live`.
 """
 
+import contextlib
 import json
 import logging
 import math
@@ -18,14 +22,18 @@ import queue
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import AsyncGenerator, Collection, Iterator
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from meta_harness import kept, owners, remote, retrying
+from meta_harness import display, kept, owners, passes, remote, retrying
 from meta_harness import environment
 
 log = logging.getLogger("meta_harness.events.client")
+# Says what a client lost, once it sends again. System health leaves out the client's own lines, since a client that
+# cannot send cannot report that it cannot (problems.SKIPPED), and hears this one.
+lost_log = logging.getLogger("meta_harness.events.lost")
 
 DEFAULT_URL = "http://127.0.0.1:8301"
 BATCH_SIZE = 100
@@ -99,6 +107,19 @@ class Events(Protocol):
     ) -> dict[str, Any]: ...
 
 
+@dataclass
+class _Lost:
+    """The events a client lost since it last said so: how many, of which types, and when it lost the first and the
+    last of them."""
+
+    count: int = 0
+    types: set[str] = field(default_factory=set)
+    first: datetime = datetime.max.replace(tzinfo=UTC)
+    last: datetime = datetime.min.replace(tzinfo=UTC)
+    # Whether the client has sent an event since the last of them.
+    sends_again: bool = False
+
+
 class EventClient:
     def __init__(self, base_url: str | None = None, source: str = "unknown", timeout: float = 10.0) -> None:
         self.base_url = (base_url or events_url()).rstrip("/")
@@ -114,6 +135,9 @@ class EventClient:
         self._idle.set()
         self.dropped = 0
         self.rejected = 0
+        self._lost = _Lost()
+        # The thread that records an event may lose it, and so may the sender's.
+        self._lost_lock = threading.Lock()
 
     # Producers
 
@@ -123,15 +147,18 @@ class EventClient:
 
     def emit(self, event_type: str, payload: dict[str, Any] | None = None, **fields: Any) -> str:
         """Queue one event for sending and return its event_id. Never blocks and never raises. What this process
-        keeps for the kinds of change the event names is dropped at once (kept.recorded)."""
+        keeps for the kinds of change the event names is dropped at once (kept.recorded), and a pass whose turn
+        records it knows it when it comes back (passes.recorded)."""
         event = new_event(event_type, fields.pop("source", self.source), payload, **fields)
         kept.recorded(event_type)
+        passes.recorded(event)
         self._start_sender()
         try:
             self._idle.clear()
             self._outbox.put_nowait(event)
         except queue.Full:
             self.dropped += 1
+            self._lose([event])
             log.error(
                 "event outbox full (%d events); dropped %s", OUTBOX_LIMIT, event_type, extra={"problem": "outside"}
             )
@@ -171,6 +198,7 @@ class EventClient:
             while not self._stop.is_set():
                 try:
                     self._send(batch)
+                    self._tell_lost()
                     backoff = 0.5
                     break
                 except (remote.Unreachable, remote.Refused) as err:
@@ -204,12 +232,15 @@ class EventClient:
         own, a timeout or too many requests. A refusal that sending again cannot change is logged and dropped."""
         try:
             self.http.post("/v1/events", json={"events": batch})
+            with self._lost_lock:
+                self._lost.sends_again = True
         except remote.Refused as refused:
             if refused.status >= 500 or refused.status in RETRIED_STATUSES:
                 raise
             if refused.status == 422:
                 if len(batch) == 1:
                     self.rejected += 1
+                    self._lose(batch)
                     log.error(
                         "event service rejected %s: %s",
                         batch[0]["event_type"],
@@ -217,13 +248,16 @@ class EventClient:
                         extra={"problem": "defect"},
                     )
                     return
-                # The service refuses the whole batch for one bad event; send each, so only that one drops.
-                for event in batch:
-                    self._send([event])
+                # The service refuses the whole batch for one bad event; send each, so only that one drops. Each is
+                # done once it is sent or dropped: a batch tried again goes on from there.
+                while batch:
+                    self._send(batch[:1])
+                    del batch[0]
                 return
             # A refusal that sending again cannot change. Retried, this batch would hold every later event back
             # until the outbox filled and dropped them, with a log that says the service is unreachable.
             self.rejected += len(batch)
+            self._lose(batch)
             unsigned = refused.status in (401, 403)
             remedy = (
                 f"set {SERVICE_KEY_SETTING} in this service's environment to a key the event service accepts, then restart it"
@@ -244,6 +278,33 @@ class EventClient:
                     "To fix: %s",
                     len(batch), refused.status, kinds, refused.detail[:300], remedy, extra={"problem": "defect"},
                 )  # fmt: skip
+
+    def _lose(self, events: list[dict[str, Any]]) -> None:
+        """Counts events that will never be sent, for `_tell_lost`."""
+        now = datetime.now(UTC)
+        with self._lost_lock:
+            lost = self._lost
+            lost.count += len(events)
+            lost.types |= {event["event_type"] for event in events}
+            lost.first, lost.last = min(lost.first, now), max(lost.last, now)
+            lost.sends_again = False
+
+    def _tell_lost(self) -> None:
+        """Says once what this client lost, now that it sends again, and starts counting again."""
+        with self._lost_lock:
+            lost = self._lost
+            if not (lost.count and lost.sends_again):
+                return
+            self._lost = _Lost()
+        lost_log.error(
+            "events this service recorded were lost: %d, from %s to %s (%s). A page or a total may lack them. To fix: "
+            "read this service's log, where the event client says why it lost each",
+            lost.count,
+            display.date_time(lost.first, zone_name=True),
+            display.date_time(lost.last, zone_name=True),
+            ", ".join(sorted(lost.types)),
+            extra={"problem": "outside"},
+        )
 
     # Consumers
 
@@ -285,3 +346,22 @@ class EventClient:
                 return
             time.sleep(backoff)
             backoff = min(backoff * 2, MAX_BACKOFF_SECONDS)
+
+    async def live(self, from_position: int, types: Collection[str], quiet: float) -> AsyncGenerator[str, None]:
+        """One connection to the live stream, line by line: the events of these types after from_position (from the
+        newest, below 0), each with the goal it is about, then new ones as they commit. It is made on the caller's
+        event loop and closed with this. quiet: how many seconds may pass with nothing sent, the service's own
+        keepalive included, before the connection counts as lost.
+
+        Raises:
+            remote.Refused: The event service answered with a failure.
+            remote.Unreachable: No answer came, or the stream was lost or ended.
+        """
+        path = "/v1/events/tail"
+        params = {"event_type": ",".join(sorted(types)), "from_position": from_position, "goals": "true"}
+        async with remote.connect("events", self.base_url, self.auth) as events:
+            async with contextlib.aclosing(events.lines(path, quiet=quiet, params=params)) as lines:
+                async for line in lines:
+                    yield line
+        # The stream has no end of its own: the event service stopped.
+        raise remote.Unreachable("events", f"GET {path}")

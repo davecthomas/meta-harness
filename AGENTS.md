@@ -117,7 +117,8 @@ is. Its Classes section lists the main classes.
   request) or `passes.awaited` (work whose answer the caller waits for), and a part of a turn that must not stop
   the rest runs in `passes.part` (`src/meta_harness/passes.py`). Each is named, runs as the deployment's own work
   or the request's, and a failure is recorded under its name. No service writes its own loop or calls
-  `asyncio.create_task`: `tests/test_passes.py` fails one that does.
+  `asyncio.create_task`: `tests/test_passes.py` fails one that does. Each `passes.every` says which event types wake
+  the pass (`on`) or why no event can (`why`). An event says only when to look: the turn decides from the records.
 - A route returns data or raises an error of the family; `inbound.found(row, what)` raises the one for a row that
   is not there (`src/meta_harness/inbound.py`), which also holds the refusals a route may need: `NotAllowed`,
   `Refused` (a list of reasons), `TooLarge`, `TooMany` and `NotReady`. No code builds an `HTTPException`:
