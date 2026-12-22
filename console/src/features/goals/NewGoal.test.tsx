@@ -418,9 +418,9 @@ test.each([
   fireEvent.click(await screen.findByTestId("pull-pick"));
   fireEvent.click(await screen.findByText("#12 Fix the login (dana)"));
   const stops = within(screen.getByTestId("stop-after"));
-  expect(stops.getAllByRole("radio").map((radio) => radio.getAttribute("value"))).toEqual(["comment", "build", "merge"]);
-  expect((stops.getByRole("radio", { name: "Review, comment, and fix" }) as HTMLInputElement).checked).toBe(true);
-  fireEvent.click(stops.getByRole("radio", { name: stage }));
+  expect(Array.from(screen.getByTestId("stop-after").querySelectorAll("[data-stage]")).map((mark) => mark.getAttribute("data-stage"))).toEqual(["comment", "build", "merge"]);
+  expect(stops.getByRole("slider").getAttribute("aria-valuetext")).toBe("Review, comment, and fix");
+  await stopAt(stage);
   await next(3);
   const button = await screen.findByRole("button", { name: label });
   expect(screen.getByTestId("plan-note").textContent).toContain(note);
