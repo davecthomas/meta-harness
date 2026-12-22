@@ -68,7 +68,7 @@ def split(monkeypatch, filed_without_a_database):
     conn = SimpleNamespace(transaction=contextlib.nullcontext)
     monkeypatch.setattr(split_issue, "db", SimpleNamespace(session=lambda *_, **kw: contextlib.nullcontext(conn)))
     monkeypatch.setattr(split_issue.store, "claim_split", lambda conn, goal_id, ref, failed_task=None: True)
-    monkeypatch.setattr(split_issue.store, "record_split", lambda conn, ref, created, reason: recorded.append(created))
+    monkeypatch.setattr(split_issue.store, "record_split", lambda conn, ref, created, *_: recorded.append(created))
 
     async def run(original: str, tracker) -> tuple[list[str], Events]:
         events = Events()

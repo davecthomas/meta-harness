@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import access_levels, auth, db, display, goal_repos, owners, sorting, work
 from meta_harness.config import store as config_store
-from meta_harness.planner import budget
+from meta_harness.planner import budget, link_changes
 from meta_harness import errors
 
 MODALITIES = {"fix", "feature", "new-system"}
@@ -904,8 +904,11 @@ def save_link(
     refused_reason: str | None = None,
     title: str | None = None,
     labels: list[str] | None = None,
+    changed: list[link_changes.Change] | None = None,
 ) -> None:
-    with conn.transaction():
+    """Links the issue to the goal, or saves what the tracker says of one linked already. changed: as `add_refs` takes
+    it."""
+    with conn.transaction(), link_changes.noting(conn, ref, changed):
         conn.execute(
             "INSERT INTO planner.issue_link "
             "(ref, goal_id, repo, task_id, state, depends_on, refused_reason, title, labels) "
@@ -987,12 +990,15 @@ def add_refs(
     refs: list[tuple[str, str]],
     said: list[str] | None = None,
     picked: bool = True,
+    changed: list[link_changes.Change] | None = None,
 ) -> list[str]:
     """Hold these (ref, repo) pairs for the goal, for its sweep to take in. Returns the refs it now holds that
     it did not. A goal that has ended holds nothing, so its issue moves to this goal, as a plan's does
     (_plan_row). A ref an open goal holds is refused, naming that goal; with `said` given, it is left out
     instead, and `said` gets a sentence for each issue left out or moved, for the person who added them.
-    `picked` is False for issues a label watch takes in, so no operator is taken to have read them."""
+    `picked` is False for issues a label watch takes in, so no operator is taken to have read them. `changed` gets what
+    this changed of each issue's link, for the caller to record once it is saved (link_changes.record). Every function
+    here that takes it adds to it the same way."""
     if picked:
         from meta_harness.planner import muxxy_devs
 
@@ -1001,8 +1007,9 @@ def add_refs(
     # In the caller's transaction: a save that fails leaves an ended goal its record of the issue.
     with db.step_as(conn, HOLDS):
         for ref, repo in refs:
-            if _add_ref(conn, goal_id, ref, repo, said, picked):
-                added.append(ref)
+            with link_changes.noting(conn, ref, changed):
+                if _add_ref(conn, goal_id, ref, repo, said, picked):
+                    added.append(ref)
     return added
 
 
@@ -1054,7 +1061,9 @@ def _add_ref(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, said: 
     raise GoalError(f"{ref} is being taken by another goal just now. Try again")
 
 
-def reopen_link(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
+def reopen_link(
+    conn: psycopg.Connection, goal_id: str, ref: str, changed: list[link_changes.Change] | None = None
+) -> bool:
     """The goal's closed issue was opened again: its link goes back to open and loses the plan's decision and
     its task, so a plan decides on it again and the task service makes its closed task over once the plan keeps
     it (sweep.new_task). Returns False, changing nothing, unless the goal holds the issue as closed.
@@ -1065,7 +1074,7 @@ def reopen_link(conn: psycopg.Connection, goal_id: str, ref: str) -> bool:
     Its follow-ups are looked at again when it next closes, for the pull requests merged from now on: those of the
     pull request that closed it were looked at already (follow_ups.py). A link whose follow-ups were not looked at
     yet keeps its time, so they still are."""
-    with conn.transaction():
+    with conn.transaction(), link_changes.noting(conn, ref, changed):
         done = conn.execute(
             "UPDATE planner.issue_link SET state = 'open', task_id = NULL, planned_at = NULL, plan_depends_on = '{}', "
             "starts_without = '{}', refused_reason = NULL, held_reason = CASE WHEN held_kind = %s THEN held_reason END, "
@@ -1166,6 +1175,7 @@ def save_sizing(
     sizing: dict[str, Any],
     title: str | None = None,
     labels: list[str] | None = None,
+    changed: list[link_changes.Change] | None = None,
 ) -> bool:
     """Record the size the planner gave an open issue, holding the link for the goal if it held none yet. A
     refusal from before it was sized is cleared: a sized issue is held or run, never refused. Returns False,
@@ -1178,15 +1188,16 @@ def save_sizing(
         goal = conn.execute("SELECT repos FROM planner.goal WHERE id = %s FOR SHARE", (goal_id,)).fetchone()
         if goal is None or repo.lower() not in {name.lower() for name in goal[0]}:
             return False
-        saved = conn.execute(
-            "INSERT INTO planner.issue_link (ref, goal_id, repo, state, depends_on, title, labels, size, sizing) "
-            "VALUES (%s, %s, %s, 'open', %s, %s, %s, %s, %s) ON CONFLICT (ref) DO UPDATE SET "
-            "size = EXCLUDED.size, sizing = EXCLUDED.sizing, depends_on = EXCLUDED.depends_on, refused_reason = NULL, "
-            "title = COALESCE(EXCLUDED.title, planner.issue_link.title), "
-            "labels = COALESCE(EXCLUDED.labels, planner.issue_link.labels), last_seen_at = now() "
-            "WHERE planner.issue_link.goal_id = EXCLUDED.goal_id AND NOT planner.issue_link.dropped",
-            (ref, goal_id, repo, depends_on, title, labels, size, Jsonb(sizing)),
-        )
+        with link_changes.noting(conn, ref, changed):
+            saved = conn.execute(
+                "INSERT INTO planner.issue_link (ref, goal_id, repo, state, depends_on, title, labels, size, sizing) "
+                "VALUES (%s, %s, %s, 'open', %s, %s, %s, %s, %s) ON CONFLICT (ref) DO UPDATE SET size = EXCLUDED.size, "
+                "sizing = EXCLUDED.sizing, depends_on = EXCLUDED.depends_on, refused_reason = NULL, "
+                "title = COALESCE(EXCLUDED.title, planner.issue_link.title), "
+                "labels = COALESCE(EXCLUDED.labels, planner.issue_link.labels), last_seen_at = now() "
+                "WHERE planner.issue_link.goal_id = EXCLUDED.goal_id AND NOT planner.issue_link.dropped",
+                (ref, goal_id, repo, depends_on, title, labels, size, Jsonb(sizing)),
+            )
         return saved.rowcount == 1
 
 
@@ -1200,12 +1211,19 @@ def set_link_repo_reason(conn: psycopg.Connection, ref: str, reason: str | None)
     conn.execute("UPDATE planner.issue_link SET repo_reason = %s WHERE ref = %s", (reason, ref))
 
 
-def place_link(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, reason: str | None) -> bool:
+def place_link(
+    conn: psycopg.Connection,
+    goal_id: str,
+    ref: str,
+    repo: str,
+    reason: str | None,
+    changed: list[link_changes.Change] | None = None,
+) -> bool:
     """Give an issue the goal holds for its repo (NO_REPO) the repo its work is done in, with why the planner
     chose it when it did, and let it go on. The one way that hold lifts: the label watch calls it with a repo the
     owner can push to, and the sweep with the goal's repo the issue's text names. Returns False, changing nothing,
     unless the goal holds the issue open, with no task, for its repo."""
-    with conn.transaction():
+    with conn.transaction(), link_changes.noting(conn, ref, changed):
         done = conn.execute(
             "UPDATE planner.issue_link SET repo = %s, repo_reason = %s, held_reason = NULL, held_kind = NULL, "
             "held_system = NULL, held_repo = NULL WHERE ref = %s AND goal_id = %s AND state = 'open' "
@@ -1215,7 +1233,15 @@ def place_link(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, reas
         return done.rowcount > 0
 
 
-def hold_for_repo(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, reason: str, not_in: list[str]) -> bool:
+def hold_for_repo(
+    conn: psycopg.Connection,
+    goal_id: str,
+    ref: str,
+    repo: str,
+    reason: str,
+    not_in: list[str],
+    changed: list[link_changes.Change] | None = None,
+) -> bool:
     """Hold an issue for its repo (NO_REPO) because a plan found its code is in none of the goal's repos
     (issue_repo.py). It is the goal's from now on, as an issue a plan leaves for a person is (plan_for_person):
     one a label has not swept in yet gets its link here, with `repo` as a stand-in. not_in: the repos the plan
@@ -1227,7 +1253,7 @@ def hold_for_repo(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, r
     Raises:
         GoalError: Another open goal holds the issue.
     """
-    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+    with conn.transaction(), link_changes.noting(conn, ref, changed), conn.cursor(row_factory=dict_row) as cur:
         if _plan_row(cur, goal_id, ref, repo) is None:
             return False
         cur.execute(
@@ -1303,12 +1329,13 @@ def set_link_held(
     kind: str | None = None,
     system: str | None = None,
     repo: str | None = None,
+    changed: list[link_changes.Change] | None = None,
 ) -> None:
     """Hold the issue for an operator, saying why and what holds it (failures.HOLDS), or with None let it go on
     to be a task. system: the outside system a hold of kind `outside` waits on. repo: the repo its work is in, for an
     issue whose goal cannot add that repo (muxxy_devs.apart). An issue split, or being split,
     keeps the reason its split recorded. A hold clears a refusal from before: the card says one."""
-    with conn.transaction():
+    with conn.transaction(), link_changes.noting(conn, ref, changed):
         conn.execute(
             "UPDATE planner.issue_link SET held_reason = %s, held_kind = CASE WHEN %s::text IS NULL THEN NULL "
             "ELSE %s END, held_system = CASE WHEN %s::text IS NULL THEN NULL ELSE %s END, held_repo = %s, "
@@ -1347,7 +1374,13 @@ def choose_statuses(conn: psycopg.Connection, goal_id: str, choices: dict[str, s
                 raise GoalError(f"{ref} no longer waits for a status in this goal. Reload the page and choose again")
 
 
-def release_for_task(conn: psycopg.Connection, ref: str, goal_id: str, linked: bool = False) -> str:
+def release_for_task(
+    conn: psycopg.Connection,
+    ref: str,
+    goal_id: str,
+    linked: bool = False,
+    changed: list[link_changes.Change] | None = None,
+) -> str:
     """Let the issue go on to be a task for the goal. Returns "released"; "split" when an operator split it, or
     is splitting it, and did not run it anyway, so it stays held; "gone" when an operator removed it from the
     goal or another goal holds it, so this goal makes no task for it. The sweep calls this just before it
@@ -1355,7 +1388,7 @@ def release_for_task(conn: psycopg.Connection, ref: str, goal_id: str, linked: b
     under the row's lock closes claim_split and Run anyway to the issue until its task is recorded. With
     linked, the caller saw a link for the issue (it was sized, or held before): an absent one is "gone", since
     the goal's repo was removed and its taskless links with it."""
-    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+    with conn.transaction(), link_changes.noting(conn, ref, changed), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "SELECT goal_id, dropped, split_into, run_anyway FROM planner.issue_link WHERE ref = %s FOR UPDATE",
             (ref,),
@@ -1383,6 +1416,7 @@ def bind_task(
     task_id: str,
     title: str | None = None,
     labels: list[str] | None = None,
+    changed: list[link_changes.Change] | None = None,
 ) -> bool:
     """Record the task the sweep just made for the issue, when the goal still covers it. Returns False, saving
     nothing, when it no longer does: an operator removed the issue's repo from the goal, or the issue itself,
@@ -1401,15 +1435,16 @@ def bind_task(
         link = cur.fetchone()
         if link is not None and (link["goal_id"] != goal_id or link["dropped"]):
             return False
-        cur.execute(
-            "INSERT INTO planner.issue_link "
-            "(ref, goal_id, repo, task_id, state, depends_on, refused_reason, title, labels) "
-            "VALUES (%s, %s, %s, %s, 'open', %s, NULL, %s, %s) ON CONFLICT (ref) DO UPDATE SET "
-            "task_id = EXCLUDED.task_id, state = 'open', depends_on = EXCLUDED.depends_on, refused_reason = NULL, "
-            "title = COALESCE(EXCLUDED.title, planner.issue_link.title), "
-            "labels = COALESCE(EXCLUDED.labels, planner.issue_link.labels), last_seen_at = now()",
-            (ref, goal_id, repo, task_id, depends_on, title, labels),
-        )
+        with link_changes.noting(conn, ref, changed):
+            cur.execute(
+                "INSERT INTO planner.issue_link "
+                "(ref, goal_id, repo, task_id, state, depends_on, refused_reason, title, labels) "
+                "VALUES (%s, %s, %s, %s, 'open', %s, NULL, %s, %s) ON CONFLICT (ref) DO UPDATE SET "
+                "task_id = EXCLUDED.task_id, state = 'open', depends_on = EXCLUDED.depends_on, refused_reason = NULL, "
+                "title = COALESCE(EXCLUDED.title, planner.issue_link.title), "
+                "labels = COALESCE(EXCLUDED.labels, planner.issue_link.labels), last_seen_at = now()",
+                (ref, goal_id, repo, task_id, depends_on, title, labels),
+            )
         return True
 
 
@@ -1433,10 +1468,16 @@ def claim_split(
         return claimed.rowcount == 1
 
 
-def record_split(conn: psycopg.Connection, ref: str, created: list[str], reason: str | None) -> None:
+def record_split(
+    conn: psycopg.Connection,
+    ref: str,
+    created: list[str],
+    reason: str | None,
+    changed: list[link_changes.Change] | None = None,
+) -> None:
     """Record the issues a held issue was split into, and why it stays held. With none created, the claim is
     let go, so the issue may be split again."""
-    with conn.transaction():
+    with conn.transaction(), link_changes.noting(conn, ref, changed):
         if created:
             conn.execute(
                 "UPDATE planner.issue_link SET split_into = %s, held_reason = %s, held_kind = 'split', held_system = NULL WHERE ref = %s",
@@ -1562,13 +1603,19 @@ def waits_of(named: list[str], link: dict[str, Any] | None) -> list[str]:
 
 
 def plan_keep(
-    conn: psycopg.Connection, goal_id: str, ref: str, repo: str, depends_on: list[str], without: list[str] | None = None
+    conn: psycopg.Connection,
+    goal_id: str,
+    ref: str,
+    repo: str,
+    depends_on: list[str],
+    without: list[str] | None = None,
+    changed: list[link_changes.Change] | None = None,
 ) -> None:
     """An approved plan takes the issue into the goal as it is, waiting on depends_on beside what its own text
     names. It is the goal's whether or not its label swept it in yet, and is not held again for its size. without: the
     issues a person chose to start the plan's tasks without, kept with any chosen before: its own text may still
     name them."""
-    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+    with conn.transaction(), link_changes.noting(conn, ref, changed), conn.cursor(row_factory=dict_row) as cur:
         _plan_row(cur, goal_id, ref, repo)
         cur.execute(
             "UPDATE planner.issue_link SET planned_at = now(), plan_depends_on = %s, dropped = false, "
@@ -1581,7 +1628,8 @@ def plan_keep(
 
 def plan_leave_out(conn: psycopg.Connection, goal_id: str, ref: str, repo: str) -> bool:
     """An approved plan leaves the issue out of the goal: marked removed, so the goal's label does not sweep
-    it in. Returns False, changing nothing, for an issue whose task is already under way."""
+    it in. Returns False, changing nothing, for an issue whose task is already under way. Its caller records each
+    issue this newly took out of the goal (membership.left)."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         if _plan_row(cur, goal_id, ref, repo) is None:
             return False
@@ -1593,13 +1641,19 @@ def plan_leave_out(conn: psycopg.Connection, goal_id: str, ref: str, repo: str) 
 
 
 def plan_for_person(
-    conn: psycopg.Connection, goal_id: str, ref: str, repo: str, reason: str, fix_at: str | None
+    conn: psycopg.Connection,
+    goal_id: str,
+    ref: str,
+    repo: str,
+    reason: str,
+    fix_at: str | None,
+    changed: list[link_changes.Change] | None = None,
 ) -> bool:
     """An approved plan leaves the issue for a person: no change to the repository does its work. It stays the
     goal's, held with the step (reason, which starts person_steps.PREFIX) and where it is done, and never runs
     (person_steps.py). Returns whether it is newly held so, for its readers to be told once: False for one held so
     already, and, changing nothing, for one whose task is already under way."""
-    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+    with conn.transaction(), link_changes.noting(conn, ref, changed), conn.cursor(row_factory=dict_row) as cur:
         if _plan_row(cur, goal_id, ref, repo) is None:
             return False
         cur.execute("SELECT held_kind, dropped FROM planner.issue_link WHERE ref = %s", (ref,))
@@ -1615,24 +1669,39 @@ def plan_for_person(
 
 
 def ran_for_person(
-    conn: psycopg.Connection, goal_id: str, ref: str, task_id: str, reason: str, fix_at: str | None
+    conn: psycopg.Connection,
+    goal_id: str,
+    ref: str,
+    task_id: str,
+    reason: str,
+    fix_at: str | None,
+    changed: list[link_changes.Change] | None = None,
 ) -> bool:
     """The issue's task closed because no change to the repository can do its work: it is held for a person, as a
     plan's leaving it for one holds it (plan_for_person), and its task is let go so the hold reads as one. False,
     changing nothing, when its link holds another task, or none."""
-    found = conn.execute(
-        "UPDATE planner.issue_link SET held_reason = %s, held_kind = 'person', held_fix_at = %s, "
-        "held_system = NULL, run_anyway = false, task_id = NULL, last_seen_at = now() "
-        "WHERE ref = %s AND goal_id = %s AND task_id = %s AND NOT dropped RETURNING ref",
-        (reason, fix_at, ref, goal_id, task_id),
-    ).fetchall()
+    with conn.transaction(), link_changes.noting(conn, ref, changed):
+        found = conn.execute(
+            "UPDATE planner.issue_link SET held_reason = %s, held_kind = 'person', held_fix_at = %s, "
+            "held_system = NULL, run_anyway = false, task_id = NULL, last_seen_at = now() "
+            "WHERE ref = %s AND goal_id = %s AND task_id = %s AND NOT dropped RETURNING ref",
+            (reason, fix_at, ref, goal_id, task_id),
+        ).fetchall()
     return bool(found)
 
 
-def plan_split(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, into: list[str], reason: str) -> bool:
+def plan_split(
+    conn: psycopg.Connection,
+    goal_id: str,
+    ref: str,
+    repo: str,
+    into: list[str],
+    reason: str,
+    changed: list[link_changes.Change] | None = None,
+) -> bool:
     """An approved plan replaces the issue with the tasks it was split into: it stays the goal's, held, with no
     task of its own. Returns False, changing nothing, for an issue whose task is already under way."""
-    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+    with conn.transaction(), link_changes.noting(conn, ref, changed), conn.cursor(row_factory=dict_row) as cur:
         if _plan_row(cur, goal_id, ref, repo) is None:
             return False
         cur.execute(
@@ -1644,8 +1713,10 @@ def plan_split(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, into
         return True
 
 
-def set_link_state(conn: psycopg.Connection, ref: str, state: str) -> None:
-    with conn.transaction():
+def set_link_state(
+    conn: psycopg.Connection, ref: str, state: str, changed: list[link_changes.Change] | None = None
+) -> None:
+    with conn.transaction(), link_changes.noting(conn, ref, changed):
         conn.execute("UPDATE planner.issue_link SET state = %s, last_seen_at = now() WHERE ref = %s", (state, ref))
 
 

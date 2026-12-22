@@ -40,7 +40,7 @@ from typing import Any
 
 from meta_harness import db, github_user, goal_repos, owners, passes, said, work
 from meta_harness.events.client import Events
-from meta_harness.planner import epics, muxxy_devs, planning, reach, repo_pick, store, watch
+from meta_harness.planner import epics, link_changes, muxxy_devs, planning, reach, repo_pick, store, watch
 from meta_harness.planner import repos as registered
 from meta_harness.planner.sweep import SweepResult, goal_tracker
 from meta_harness.planner.tracker import Issue, Tracker
@@ -224,7 +224,7 @@ async def _route(hooks: Hooks, goal: dict, issue: Issue, limit: list[str], writa
     if how == LEAVE:
         return False
     if how == REOPEN:
-        return await asyncio.to_thread(_reopen, goal["id"], issue.ref)
+        return await asyncio.to_thread(_reopen, hooks.events, goal["id"], issue.ref)
     placed = await _place(goal, issue, limit, writable, again=how == PLACE)
     if placed is None:
         return False
@@ -241,14 +241,8 @@ async def _route(hooks: Hooks, goal: dict, issue: Issue, limit: list[str], writa
             placed = Placed(goal_repos.item_repo(goal["repos"]), held=str(err))
     repo = placed.repo if placed.held is None else goal_repos.item_repo(goal["repos"])
     if how == PLACE:
-        return await asyncio.to_thread(_place_again, goal["id"], issue.ref, repo, placed)
-    added = await asyncio.to_thread(_add, goal["id"], issue.ref, repo, placed)
-    if not added:
-        return False
-    hooks.events.emit(
-        "issue_added", {"ref": issue.ref, "goal_id": goal["id"]}, actor="planner", tags={"goal_id": goal["id"]}
-    )
-    return True
+        return await asyncio.to_thread(_place_again, hooks.events, goal["id"], issue.ref, repo, placed)
+    return await asyncio.to_thread(_add, hooks.events, goal["id"], issue.ref, repo, placed)
 
 
 def _how(goal: dict, issue: Issue) -> str:
@@ -279,33 +273,41 @@ def _placed_again(link: dict[str, Any], issue: Issue, goal: dict) -> bool:
     return waits and bool(link.get("repo_reason") or named_repo(issue) or len(goal.get("repos") or []) == 1)
 
 
-def _reopen(goal_id: str, ref: str) -> bool:
+def _reopen(events: Any, goal_id: str, ref: str) -> bool:
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
-        return store.reopen_link(conn, goal_id, ref)
+        reopened = store.reopen_link(conn, goal_id, ref, changed)
+    link_changes.record(events, changed, "planner")
+    return reopened
 
 
-def _add(goal_id: str, ref: str, repo: str, placed: Placed) -> bool:
+def _add(events: Any, goal_id: str, ref: str, repo: str, placed: Placed) -> bool:
+    """Take the issue in, held when it has no repo. Returns whether the goal holds it now and did not before."""
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
-        added = store.add_refs(conn, goal_id, [(ref, repo)], picked=False)
-        if not added:
-            return False
-        if placed.reason:
+        added = store.add_refs(conn, goal_id, [(ref, repo)], picked=False, changed=changed)
+        if added and placed.reason:
             store.set_link_repo_reason(conn, ref, placed.reason)
-        if placed.held:
-            store.set_link_held(conn, ref, placed.held, store.NO_REPO, repo=placed.apart)
-        return True
+        if added and placed.held:
+            store.set_link_held(conn, ref, placed.held, store.NO_REPO, repo=placed.apart, changed=changed)
+    link_changes.record(events, changed, "planner")
+    return bool(added)
 
 
-def _place_again(goal_id: str, ref: str, repo: str, placed: Placed) -> bool:
+def _place_again(events: Any, goal_id: str, ref: str, repo: str, placed: Placed) -> bool:
     """Give an issue the goal holds for its repo the repo it was placed in now, and let it go on. One that
     still has none keeps its hold, with why, and loses the pick that was not used. Returns whether it has a
     repo now."""
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
         if placed.held:
             store.set_link_repo_reason(conn, ref, None)
-            store.set_link_held(conn, ref, placed.held, store.NO_REPO, repo=placed.apart)
-            return False
-        return store.place_link(conn, goal_id, ref, repo, placed.reason)
+            store.set_link_held(conn, ref, placed.held, store.NO_REPO, repo=placed.apart, changed=changed)
+            has_one = False
+        else:
+            has_one = store.place_link(conn, goal_id, ref, repo, placed.reason, changed)
+    link_changes.record(events, changed, "planner")
+    return has_one
 
 
 def _has(repos: list[str], repo: str) -> bool:

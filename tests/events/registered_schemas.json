@@ -100,6 +100,42 @@
     ],
     "type": "object"
   },
+  "change_found v1": {
+    "additionalProperties": true,
+    "properties": {
+      "field": {
+        "type": "string"
+      },
+      "goal_id": {
+        "type": "string"
+      },
+      "missing": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "ref": {
+        "type": "string"
+      },
+      "row": {
+        "type": "string"
+      },
+      "table": {
+        "type": "string"
+      },
+      "task_id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "table",
+      "field",
+      "row",
+      "missing"
+    ],
+    "type": "object"
+  },
   "compacted v1": {
     "additionalProperties": true,
     "properties": {},
@@ -500,6 +536,29 @@
     ],
     "type": "object"
   },
+  "issue_held v1": {
+    "additionalProperties": true,
+    "properties": {
+      "goal_id": {
+        "type": "string"
+      },
+      "held_cause": {
+        "type": "string"
+      },
+      "held_kind": {
+        "type": "string"
+      },
+      "ref": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "ref",
+      "goal_id",
+      "held_kind"
+    ],
+    "type": "object"
+  },
   "issue_joined v1": {
     "additionalProperties": true,
     "properties": {
@@ -628,6 +687,22 @@
           "string",
           "null"
         ]
+      },
+      "ref": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "ref",
+      "goal_id"
+    ],
+    "type": "object"
+  },
+  "issue_reopened v1": {
+    "additionalProperties": true,
+    "properties": {
+      "goal_id": {
+        "type": "string"
       },
       "ref": {
         "type": "string"

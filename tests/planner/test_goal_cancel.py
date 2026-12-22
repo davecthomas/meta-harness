@@ -360,14 +360,14 @@ def _close(monkeypatch, github, router=None):
         return body
 
     async def run(fn, *args):
-        saved.append(args) if fn is cancel_issues._closed else None
+        saved.append(args[:1]) if fn is cancel_issues._closed else None
         return [] if fn is cancel_issues._links else None
 
     monkeypatch.setattr(cancel_issues, "open_created", found)
     monkeypatch.setattr(cancel_issues.outbound, "for_tracker", for_tracker)
     monkeypatch.setattr(cancel_issues.asyncio, "to_thread", run)
     router = router or WithOwn(github, _Side("own", True))
-    done = asyncio.run(cancel_issues.close_created({"id": "g-1"}, router, "dave", []))
+    done = asyncio.run(cancel_issues.close_created({"id": "g-1"}, router, "dave", [], Events()))
     return ref, saved, done
 
 

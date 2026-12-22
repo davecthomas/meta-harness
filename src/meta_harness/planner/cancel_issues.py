@@ -34,7 +34,8 @@ from typing import Any, Callable
 from fastapi import Depends, FastAPI
 
 from meta_harness import access_levels, db, outbound
-from meta_harness.planner import board, closing, goal_moves, plans, store
+from meta_harness.events.client import Events
+from meta_harness.planner import board, closing, goal_moves, link_changes, plans, store
 from meta_harness.run_service.provenance import COMMENT, ISSUE, Provenance
 from meta_harness.run_service.provenance import parse as parse_provenance
 from meta_harness.trackers.base import Issue, Tracker, TrackerError, read_each
@@ -197,9 +198,11 @@ async def left_issues(goal: dict, tracker: Tracker, left: list[str] | None) -> l
     return found
 
 
-def _closed(ref: str) -> None:
+def _closed(ref: str, events: Events, who: str) -> None:
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
-        store.set_link_state(conn, ref, "closed")
+        store.set_link_state(conn, ref, "closed", changed)
+    link_changes.record(events, changed, who)
 
 
 async def close_created(
@@ -207,6 +210,7 @@ async def close_created(
     tracker: Tracker,
     who: str,
     left: list[str],
+    events: Events,
     only: set[str] | None = None,
     moved_off: dict[str, str] | None = None,
 ) -> dict[str, list[str]]:
@@ -235,7 +239,7 @@ async def close_created(
         except (TrackerError, ValueError) as err:
             done["errors"].append(f"{ref}: {err}")
             continue
-        await asyncio.to_thread(_closed, ref)
+        await asyncio.to_thread(_closed, ref, events, who)
         done["closed"].append(ref)
     return done
 
@@ -244,7 +248,9 @@ async def close_created(
 LISTED = ("ref", "title", "why", "suggested")
 
 
-def register(app: FastAPI, operator: Callable[..., str], load: store.Load, tracker: Any, tasks: Any) -> None:
+def register(
+    app: FastAPI, operator: Callable[..., str], load: store.Load, tracker: Any, tasks: Any, events: Events
+) -> None:
     """Adds the routes that list and close what an ended goal left open."""
     from meta_harness.planner.sweep import goal_tracker
     from meta_harness.tasks.client import TaskApiError
@@ -282,4 +288,4 @@ def register(app: FastAPI, operator: Callable[..., str], load: store.Load, track
             raise errors.OutsideError(
                 f"the goal's tasks could not be read ({err}), so nothing was closed.", "Try again"
             ) from err
-        return await close_created(goal, goal_tracker(tracker, goal), who, left)
+        return await close_created(goal, goal_tracker(tracker, goal), who, left, events)

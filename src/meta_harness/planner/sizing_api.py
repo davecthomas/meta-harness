@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness import passes
 from meta_harness import access_levels, db
-from meta_harness.planner import actions, auto_split, fix_issue, ready, sizing, splits, store, undo_split
+from meta_harness.planner import actions, auto_split, fix_issue, link_changes, ready, sizing, splits, store, undo_split
 from meta_harness.supervisor import failures
 from meta_harness.planner.split_issue import close_replaced, split_issue
 from meta_harness.planner.sweep import goal_tracker
@@ -119,8 +119,10 @@ def register(
         if issue.state != "open":
 
             def closed() -> None:
+                changed: list[link_changes.Change] = []
                 with db.session(autocommit=True) as conn:
-                    store.set_link_state(conn, ref, "closed")
+                    store.set_link_state(conn, ref, "closed", changed)
+                link_changes.record(events, changed, "planner")
 
             await asyncio.to_thread(closed)
             raise errors.NotNow(

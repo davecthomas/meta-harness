@@ -24,7 +24,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from meta_harness import access_levels, db, errors, inbound, outbound, passes, work
-from meta_harness.planner import closing, membership, splits, store
+from meta_harness.planner import closing, link_changes, membership, splits, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.trackers.base import TrackerError, post_decision
@@ -43,12 +43,13 @@ def _link(ref: str) -> dict | None:
         return store.link(conn, ref)
 
 
-def _record(goal_id: str, ref: str, parts: list[str], done: list[dict], back: list[str]) -> None:
+def _record(goal_id: str, ref: str, parts: list[str], done: list[dict], back: list[str], events: Any, who: str) -> None:
     """Undo the split in one transaction: the original runs as one (run_anyway), with the parts done already
     recorded for its brief, and the parts taken back leave the goal. A task of its own that failed or was
     canceled is let go, so the sweep submits the issue again and the Task API remakes that task with the brief.
     Refuses (409) a split that changed since it
     was read, so two presses never undo it twice."""
+    changed: list[link_changes.Change] = []
     with db.session(work.current(), autocommit=True) as conn, conn.transaction():
         row = conn.execute(
             "SELECT split_into, run_anyway, state, dropped FROM planner.issue_link "
@@ -57,17 +58,21 @@ def _record(goal_id: str, ref: str, parts: list[str], done: list[dict], back: li
         ).fetchone()
         if row is None or row[0] != parts or row[1] or row[2] != "open" or row[3]:
             raise store.GoalError(f"{ref} changed since the page read it. Reload the page and look again")
-        conn.execute(
-            "UPDATE planner.issue_link SET split_into = NULL, held_reason = NULL, held_kind = NULL, "
-            "held_system = NULL, run_anyway = true, task_id = NULL, split_undone = %s WHERE ref = %s",
-            (Jsonb(done), ref),
-        )
+        with link_changes.noting(conn, ref, changed):
+            conn.execute(
+                "UPDATE planner.issue_link SET split_into = NULL, held_reason = NULL, held_kind = NULL, "
+                "held_system = NULL, run_anyway = true, task_id = NULL, split_undone = %s WHERE ref = %s",
+                (Jsonb(done), ref),
+            )
         store.mark_removed(conn, goal_id, back)
+    link_changes.record(events, changed, who)
 
 
-def _closed(ref: str) -> None:
+def _closed(ref: str, events: Any, who: str) -> None:
+    changed: list[link_changes.Change] = []
     with db.session(work.current(), autocommit=True) as conn:
-        store.set_link_state(conn, ref, "closed")
+        store.set_link_state(conn, ref, "closed", changed)
+    link_changes.record(events, changed, who)
 
 
 async def _part_rows(goal_id: str, parts: list[str], tasks: Any) -> list[dict]:
@@ -132,7 +137,7 @@ async def undo(goal: dict, link: dict, tracker: Any, tasks: Any, events: Any, wh
             why = f"its issue was taken back into {splits.short(ref)}"
             await asyncio.to_thread(membership.end_task, tasks, task, why, who, "cancel")
     taken = [row["ref"] for row in back]
-    await asyncio.to_thread(_record, goal_id, ref, parts, done, taken)
+    await asyncio.to_thread(_record, goal_id, ref, parts, done, taken, events, who)
     membership.left(events, goal_id, taken, who)
     events.emit(
         "issue_split_undone",
@@ -154,7 +159,7 @@ async def undo(goal: dict, link: dict, tracker: Any, tasks: Any, events: Any, wh
         except (TrackerError, ValueError) as err:
             refused.append(f"{splits.short(part)} is still open: {err}. Close it by hand")
             continue
-        await asyncio.to_thread(_closed, part)
+        await asyncio.to_thread(_closed, part, events, who)
     try:
         summary = splits.undone(taken, [d["ref"] for d in done])
         await post_decision(writer, ref, await _body(ref, summary, goal_id, who))

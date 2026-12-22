@@ -503,7 +503,8 @@ service one follower reads the live stream for the whole service (`Follower`, `e
 
 **When it fails.** Most events wait in the sender's memory, and the sender keeps trying. New events are dropped when
 10,000 are waiting, and waiting events can be lost if the process ends. A drop is logged as an error. `run_prompt` and
-`attempt_finished` events do not use that queue. They must be stored before their activity can succeed.
+`attempt_finished` events do not use that queue. They must be stored before their activity can succeed. Once per
+minute the planner looks for a change whose event is missing ([Announced changes](#announced-changes)).
 
 Muxxy reports its own trouble with events on System health:
 
@@ -2161,7 +2162,8 @@ fails, or the planning run under way afterwards was not given the issue (`plan_h
 lifted goes back on, the issue's own and its waiters', each with its reason and cause (`plan_holds.restore`). The answer
 then says the issue stays on hold. A run another intake started before the press is one such run. Each `plan_problem`
 hold that the sweep or Plan again lifts has an `issue_released` event (`plan_holds.record`). It is sent once the write
-is saved, and never for a hold that was put back. Approving applies the plan,
+is saved, and never for a hold that was put back. A hold put back has an `issue_held` event, since a page may have read
+the issue while its hold was off. Approving applies the plan,
 clears `intake_at` and sweeps the goal, with no status move (`service.activate`). Plan again on a watching goal
 reruns the intake with the note and moves no status (`intake.again`). A Plan again whose run does not start
 closes an intake that has no plan of its own yet (`intake.back`). Every intake run counts against the budget, and
@@ -5070,6 +5072,41 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   only events at least a minute old. An event can commit after a later position was read, and a place kept by
   position would skip it. System health's two readers share this (`health/reading.py`).
 - **Audit:** the service that receives an action records who took it. For an operator's decision, that's the operator.
+
+#### Announced changes
+
+Pages and background passes act on a few stored fields, and they read one again when an event says it changed. So each
+write of one of these fields records one of the field's events. `events/announced.py` (`FIELDS`) declares each field,
+its events and the functions that may write it:
+
+| Field | Its events |
+|---|---|
+| `planner.issue_link`: `state`, `dropped`, `goal_id` | `issue_closed`, `issue_dropped`, `issue_added`, `issue_joined`, `issue_reopened` |
+| `planner.issue_link`: `held_kind`, `held_cause` | `issue_held`, `issue_released` |
+| `planner.goal`: `status` | `goal_changed`, `goal_met` |
+| `tasks.task`: `status` | `task_status_changed` |
+
+- **Holds and reopens:** `issue_held` names the kind of hold, and its cause when a plan's problem holds the issue. It is
+  sent when an issue is held and when another kind or cause takes over. `issue_released` says a hold ended, with the
+  reason the issue was held. `issue_reopened` says a closed issue is open again in its goal.
+- **How a write sends its event:** a function that writes an issue's link takes `changed`, a list. It adds what the
+  link was and what it is now (`planner/link_changes.py`, `noting`), and adds nothing when the link stays the same.
+  Its caller hands the list to `link_changes.record` once the write is saved. `record` alone decides which event says
+  which change.
+- **Writes with no event:** `tests/events/test_announced.py` reads the source. It fails a function that writes one of
+  these fields and is not declared, and a caller that drops `changed`. A writer or caller whose change another event
+  says is listed there with that event. The lists only get shorter.
+- **The watch:** the planner's `announced changes` pass (`announced.watch`) reads these fields once per minute: every
+  goal, each issue of a goal that has not ended, and each task that has not ended. It reads a row that ended once more.
+  It compares two readings. A field that changed must have one of its events, naming the row, recorded since the
+  reading before.
+- **What the watch does:** a change with no event waits one turn, since its event may be on its way. If there is still
+  none, the watch logs a warning marked as a defect of Muxxy's, so System health lists it. Then it records
+  `change_found`, which names the table, the field, the row, its goal, its task or issue, and the events that were
+  missing. Each page that shows the row reads it again. The watch never records the missing event, because a late one
+  would count twice in a reader that keeps a record of each.
+- **What the watch cannot see:** it keeps its reading in memory, so it does not check a change made while the planner
+  restarts. It does not see a field that changed and changed back between two readings.
 
 ### Background work
 

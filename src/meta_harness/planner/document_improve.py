@@ -63,6 +63,7 @@ from meta_harness.planner import (
     document_review,
     goal_types,
     issue_builder,
+    link_changes,
     membership,
     review_run,
     sizing,
@@ -327,8 +328,7 @@ async def _file(filing: Filing, tracker: Any, tasks: Any, events: Any) -> docume
 
     async def keep(made: Any, part: issue_builder.Part | None) -> None:
         def taken() -> None:
-            with db.session(autocommit=True) as conn:
-                store.add_refs(conn, goal["id"], [(made.ref, lands.repo)], picked=False)
+            _take_in(goal["id"], made.ref, lands.repo, events, filing.who)
             document_fix.move(fix, document_fix.FILING, ref=made.ref)
 
         await asyncio.to_thread(taken)
@@ -348,16 +348,12 @@ async def _file(filing: Filing, tracker: Any, tasks: Any, events: Any) -> docume
     written = await issue_builder.write(draft, tracker, events, keep)
     ref = written.issues[-1].ref
 
-    def held() -> None:
-        # The issue an earlier fix of this review left, which its tracker would not close, is taken back: the
-        # builder finds it open for the key and files none.
-        with db.session(autocommit=True) as conn:
-            store.add_refs(conn, goal["id"], [(ref, lands.repo)], picked=False)
-
-    await asyncio.to_thread(held)
+    # The issue an earlier fix of this review left, which its tracker would not close, is taken back: the builder
+    # finds it open for the key and files none.
+    await asyncio.to_thread(_take_in, goal["id"], ref, lands.repo, events, filing.who)
     given = await asyncio.to_thread(_given, goal["id"], fix)
     task = await _task(filing, ref, given, tasks)
-    await asyncio.to_thread(_bind, goal, lands, ref, task, filing.title)
+    await asyncio.to_thread(_bind, goal, lands, ref, task, filing.title, events, filing.who)
     filed = await asyncio.to_thread(document_fix.of_round, goal["id"], fix.round)
     if filed is not None:
         filed = await asyncio.to_thread(
@@ -405,10 +401,22 @@ def _load(goal_id: str) -> dict[str, Any]:
         return store.get(conn, goal_id)
 
 
-def _bind(goal: dict[str, Any], lands: document_lives.Lands, ref: str, task: dict, title: str) -> None:
-    """Records the fix issue's task on its link, so the goal's board shows its card as any issue's."""
+def _take_in(goal_id: str, ref: str, repo: str, events: Any, who: str) -> None:
+    """Holds the fix issue for the goal, unless the goal holds it already. No person picked it."""
+    changed: list[link_changes.Change] = []
     with db.session(autocommit=True) as conn:
-        store.bind_task(conn, ref, goal["id"], lands.repo, [], task["id"], title[:300], [])
+        store.add_refs(conn, goal_id, [(ref, repo)], picked=False, changed=changed)
+    link_changes.record(events, changed, who)
+
+
+def _bind(
+    goal: dict[str, Any], lands: document_lives.Lands, ref: str, task: dict, title: str, events: Any, who: str
+) -> None:
+    """Records the fix issue's task on its link, so the goal's board shows its card as any issue's."""
+    changed: list[link_changes.Change] = []
+    with db.session(autocommit=True) as conn:
+        store.bind_task(conn, ref, goal["id"], lands.repo, [], task["id"], title[:300], [], changed)
+    link_changes.record(events, changed, who)
 
 
 def _ended(events: Any, fix: document_fix.Fix, state: str, why: str, who: str) -> None:

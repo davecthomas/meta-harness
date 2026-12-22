@@ -438,9 +438,11 @@ def test_every_hold_the_sweep_writes_names_its_kind():
     ]
     assert len(calls) >= 8
     for call in calls:
-        if isinstance(call.args[2], ast.Constant) and call.args[2].value is None:
+        # _hold, the event client, the issue, the reason and the kind. A reason of None lets the issue go on.
+        reason = call.args[3]
+        if isinstance(reason, ast.Constant) and reason.value is None:
             continue
-        assert len(call.args) == 4, f"sweep.py:{call.lineno}: a hold with no kind"
+        assert len(call.args) == 5, f"sweep.py:{call.lineno}: a hold with no kind"
 
 
 @pytest.mark.parametrize(

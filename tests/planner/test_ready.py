@@ -156,9 +156,9 @@ def test_include_that_the_tracker_will_not_move_leaves_the_issue_waiting_and_say
 
 
 def test_an_issue_that_becomes_ready_is_no_longer_asked_about(planned, make):  # noqa: F811
-    client, _, github, _, _ = planned
+    client, events, github, _, _ = planned
     goal, (_, waiting) = make(["One", "Draft two"])
-    ready.record(goal, [])
+    ready.record(goal, [], events)
     assert _asked(client, goal) == [] and waiting in github.issues
 
 

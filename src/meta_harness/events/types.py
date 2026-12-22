@@ -1473,6 +1473,46 @@ REGISTRY: list[EventType] = [
             ["ref", "goal_id"],
         ),
     ),
+    # An issue of a goal is held, or another thing holds it now: the kind of hold (supervisor/failures.py HOLDS), and
+    # its cause when the hold records one (planner/plan_holds.py). `issue_released` says the hold is over.
+    EventType(
+        "issue_held",
+        1,
+        _object(
+            {
+                "ref": {"type": "string"},
+                "goal_id": {"type": "string"},
+                "held_kind": {"type": "string"},
+                "held_cause": {"type": "string"},
+            },
+            ["ref", "goal_id", "held_kind"],
+        ),
+    ),
+    # A goal's closed issue was opened again, so the goal works on it again (planner/store.py reopen_link).
+    EventType(
+        "issue_reopened",
+        1,
+        _object({"ref": {"type": "string"}, "goal_id": {"type": "string"}}, ["ref", "goal_id"]),
+    ),
+    # A field that other parts of Muxxy act on changed, and none of the events that announce it was recorded
+    # (events/announced.py watch): the table and field, the row (an issue's ref, a goal's id or a task's id), the goal
+    # or the task it is about, and the event types that should have said it.
+    EventType(
+        "change_found",
+        1,
+        _object(
+            {
+                "table": {"type": "string"},
+                "field": {"type": "string"},
+                "row": {"type": "string"},
+                "goal_id": {"type": "string"},
+                "task_id": {"type": "string"},
+                "ref": {"type": "string"},
+                "missing": {"type": "array", "items": {"type": "string"}},
+            },
+            ["table", "field", "row", "missing"],
+        ),
+    ),
     # What the goal's owner chose for issues in another status than their project asks for (planner/ready.py).
     EventType(
         "issue_statuses_chosen",
@@ -2302,6 +2342,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "base_fix_started": ("repo", "needs"),
     "budget_decision": ("task", "needs"),
     "budget_hold": ("task", "needs"),
+    # Whichever of the three the row found is: a goal, one of its issues, or a task.
+    "change_found": ("goal", "task", "issue", "needs"),
     "check_limit_raise_started": ("repo", "needs"),
     "compacted": (),
     "config_changed": ("config",),
@@ -2346,6 +2388,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "issue_drafted": (),
     "issue_dropped": ("issue", "needs"),
     "issue_fix_drafted": (),
+    "issue_held": ("issue", "needs"),
     "issue_joined": ("issue", "needs"),
     "issue_not_assigned": ("issue",),
     "issue_not_ready": ("issue", "needs"),
@@ -2353,6 +2396,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "issue_planned": (),
     "issue_refused": ("issue", "needs"),
     "issue_released": ("issue", "needs"),
+    "issue_reopened": ("issue", "needs"),
     "issue_set_aside": ("issue", "needs"),
     "issue_sized": ("issue", "needs"),
     "issue_split": ("issue", "needs"),
