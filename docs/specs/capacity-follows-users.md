@@ -135,15 +135,16 @@ deployment's own work.
 A resize stops new tasks until the VM is back. Muxxy picks a moment when that stops nothing.
 
 - **Growing.** Muxxy grows at the first pass where no task is running. In that pass it turns the drain on
-  (`POST /v1/kill-switch` with `{"mode": "drain"}`, as `operator` `auto-scaling`), writes the ask, and starts the
-  deploy. The drain is on before any task can start, so nothing is caught. The new VM's boot turns it off. When the
-  deploy cannot be started, Muxxy cancels its ask and turns the drain off in the same pass. A merge's deploy that
-  runs first applies the ask, which is fine, since the drain is already on.
+  (`POST /v1/kill-switch` with `{"mode": "drain"}`, as `operator` `auto-scaling`), then counts the running tasks
+  again, since admission may have started one in between. If one started, it turns the drain off and waits for the
+  next quiet pass. Otherwise it writes the ask and starts the deploy, and nothing is caught. The new VM's boot turns
+  the drain off. When the deploy cannot be started, Muxxy cancels its ask and turns the drain off in the same pass. A
+  merge's deploy that runs first applies the ask, which is fine, since the drain is already on.
 - **No quiet moment.** When a grow has waited 24 hours, Muxxy grows at the first pass with 2 or fewer tasks running.
   The deploy's drain waits for those. This never comes sooner than 24 hours, so it never stops a new person's first
   tasks. Until the grow, a new person still gets the next free slot (`fair_order`).
 - **Shrinking.** Muxxy shrinks only when the smaller size has been the pick at every pass for 7 days, and only at a
-  pass where no task is running. It never shrinks without a quiet moment.
+  pass where no task is running, in the same steps as a grow. It never shrinks without a quiet moment.
 - **Not too often.** Muxxy makes no ask in the 24 hours after the VM's size last changed.
 - **A failed ask.** When an ask of Muxxy's fails (`restart._fail`, or a deploy that brings the VM back at its old
   size), Muxxy makes no ask for 3 days. Every sysadmin gets the need `vm_resize_failed`. Muxxy logs a new error for
@@ -231,8 +232,8 @@ Production data was not read for this spec. Before building, read from productio
 
 - With auto-scaling on, a 12-slot VM, a busy-hour demand of 11 and a largest size of n2-highmem-32, a new person's
   first goal makes Muxxy pick n2-highmem-32 (11 + 3 = 14 slots needed).
-- Muxxy asks at the first pass with no task running, and in that pass Muxxy turns the drain on before it writes the ask. A
-  task queued during that pass does not start.
+- Muxxy asks at the first pass with no task running, and in that pass Muxxy turns the drain on before it writes the ask.
+  When a task starts between the first count and the drain, Muxxy writes no ask and turns the drain off.
 - When `start_workflow` fails, Muxxy cancels the ask and turns the drain off in the same pass.
 - With no quiet moment, Muxxy asks after 24 hours at the first pass with 2 or fewer tasks running, and not before.
 - After a grow, the scheduler runs as many sandboxes as the new VM's slots, and `GET /v1/limits` says the same
