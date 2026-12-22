@@ -707,18 +707,25 @@ export interface NextStepsRead {
   unread: string;
 }
 
+// The columns `GET /v1/goals` sorts by (`sort`, with `descending`).
+export type GoalSort = "title" | "user" | "status" | "cost" | "budget" | "source" | "label" | "repos" | "created";
+export interface GoalOrder { sort: GoalSort; descending: boolean }
+
 export const goalsApi = {
   // A goal's row changes with its own record, where its tasks and its plan stand, and what it has spent. mine: only the
   // goals the person may change, as every list of their own goals reads them. Only the Goals page reads every goal
   // a sysadmin may see, with mine off (Only mine). For anyone else the two are the same list.
-  goals: (statuses: string[], offset: number, limit: number, mine = true): Read<Page<Goal>> =>
+  // order: the column the server sorts every matching goal by before it cuts the page, and the direction.
+  goals: (statuses: string[], offset: number, limit: number, mine = true, order?: GoalOrder): Read<Page<Goal>> =>
     read<Page<Goal>>(
-      "/v1/goals" + query({ status: statuses.join(","), offset, limit, mine: mine ? "true" : undefined }),
+      "/v1/goals" + query({ status: statuses.join(","), offset, limit, mine: mine ? "true" : undefined, sort: order?.sort, descending: order ? String(order.descending) : undefined }),
       {
         on: GOAL_ROW,
         rows: {
           kind: "goal",
-          holds: (goal: Goal) => (!statuses.length || statuses.includes(goal.status)) && (!mine || goal.mine !== false),
+          // A list the server sorts by a column other than the newest is read again when a goal changes, so the goal
+          // moves to its new place.
+          holds: order && !(order.sort === "created" && order.descending) ? undefined : (goal: Goal) => (!statuses.length || statuses.includes(goal.status)) && (!mine || goal.mine !== false),
           of: (page) => page.items,
           put: pageWith,
         },
