@@ -192,6 +192,8 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   // else the type's last stage. Null while Stop after does not show, so the goal stops after its type's last stage.
   const lastStage = stages[stages.length - 1];
   const stopsAfter: Stage | null = stopChoices.length < 2 ? null : stopAfter && stopChoices.includes(stopAfter) ? stopAfter : lastStage;
+  // The stage the Stop after slider shows: the one sent, else the only stop a type offers.
+  const stopShown: Stage | null = stopsAfter ?? stopChoices[0] ?? null;
   const plansOnly = stopsAfter === "plan";
   // Whether the goal stops before it is planned: after its document's review, or once its fix lands. Only a goal
   // whose document is reviewed first has a stage before its plan, even while the list is not read and Stop after
@@ -211,7 +213,9 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
         : source === "pull_request"
           ? pull ? `#${pull.number} ${pull.title}`.trim() : ""
           : statement.trim().slice(0, 90);
-  const runsAnswer = `${stopsAfter && stopsAfter !== lastStage ? `Stop after ${stageLabel(stopsAfter, stageLabels)} · ` : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget ${moneyShort(budget)}${watching ? " per month" : ""}`}`;
+  const stopNamed = stopsAfter && stopsAfter !== lastStage ? `Stop after ${stageLabel(stopsAfter, stageLabels)}` : "";
+  const madeLine = stopNamed && source !== "self_healing" ? [madeAnswer, stopNamed].filter(Boolean).join(" · ") : madeAnswer;
+  const runsAnswer = `${stopNamed && source === "self_healing" ? `${stopNamed} · ` : ""}${AUTONOMY[autonomy].label}${reviewing ? " · adversarial plan review" : ""} · ${budget === "" ? "no budget" : `budget ${moneyShort(budget)}${watching ? " per month" : ""}`}`;
 
   // Fills every value from a goal row.
   function fromGoal(goal: Goal): void {
@@ -265,8 +269,8 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
     spec, setSpec, pull, setPull, createEpic, setCreateEpic, stopAfter, setStopAfter, autonomy, setAutonomy, budget, setBudget,
     overage, setOverage, overageDefault, priority, setPriority, parallel, setParallel, reviews, setReviews, startAfter, setStartAfter,
     startNames, setStartNames, labeled, setLabeled,
-    watching, asked, untracked, trackerTitle, typesFailed, stages, stopChoices, stageLabels, mergesByStop, stopsAfter, plansOnly, stopsBeforePlan, reviewsFirst, reviewing, viaLabel, takesAssigned,
-    whereAnswer, madeAnswer, runsAnswer, fromGoal, followOn,
+    watching, asked, untracked, trackerTitle, typesFailed, stages, stopChoices, stageLabels, mergesByStop, stopsAfter, stopShown, plansOnly, stopsBeforePlan, reviewsFirst, reviewing, viaLabel, takesAssigned,
+    whereAnswer, madeAnswer: madeLine, runsAnswer, fromGoal, followOn,
   };
 }
 

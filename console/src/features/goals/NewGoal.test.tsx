@@ -29,7 +29,7 @@ const TRACKERS = { default: "github", trackers: [{ ...BASE, scheme: "github", ti
 // The goal types as the planner serves them (GET /v1/goals/types): step 1 draws its cards from them.
 // A type that may stop after its review reviews and improves its document before it plans.
 const DOCUMENT_STAGES = ["review", "improve", "plan", "build"];
-const kind = (name: string, label: string, says: string, may_stop_after = ["plan", "build"], sysadmin = false) => ({ name, label, says, stages: may_stop_after.includes("review") ? DOCUMENT_STAGES : ["plan", "build"], may_stop_after, sysadmin });
+const kind = (name: string, label: string, says: string, may_stop_after = ["plan", "build"], sysadmin = false) => ({ name, label, says, stages: may_stop_after.includes("review") || name === "spec" ? DOCUMENT_STAGES : ["plan", "build"], may_stop_after, sysadmin });
 const TYPES = {
   types: [
     kind("issues", "Issues that already exist", "Muxxy works on open issues as they are."),
@@ -404,8 +404,8 @@ test.each([
   fireEvent.change(screen.getByTestId("spec-field").querySelector("input[type=file]")!, { target: { files: [file] } });
   await screen.findByTestId("spec-loaded");
   const stops = within(screen.getByTestId("stop-after"));
-  expect((stops.getByRole("radio", { name: "Build" }) as HTMLInputElement).checked).toBe(true);
-  fireEvent.click(stops.getByRole("radio", { name: stage }));
+  expect(stops.getByRole("slider").getAttribute("aria-valuetext")).toBe("Build");
+  await stopAt(stage as string);
   await next(3);
   const button = await screen.findByRole("button", { name: label });
   // A goal that runs Improve says the document is fixed in a pull request.
@@ -444,9 +444,9 @@ test("Stop after offers only the stages the planner says a goal from a document 
   await screen.findByRole("checkbox", { name: "o/a", checked: true });
   await next(2);
   const stops = within(await screen.findByTestId("stop-after"));
-  await waitFor(() => expect(stops.queryByRole("radio", { name: "Review" })).toBeNull());
-  expect(stops.getByRole("radio", { name: "Plan" })).toBeTruthy();
-  expect((stops.getByRole("radio", { name: "Build" }) as HTMLInputElement).checked).toBe(true);
+  await waitFor(() => expect(stops.getByText("Plan").getAttribute("data-pickable")).toBe("true"));
+  expect(stops.getByText("Review").getAttribute("data-pickable")).toBe("false");
+  expect(stops.getByRole("slider").getAttribute("aria-valuetext")).toBe("Build");
 });
 
 // The form under a data router, so leaving it can be blocked and asked about.
@@ -636,7 +636,7 @@ test.each([
   await screen.findByRole("checkbox", { name: "o/a", checked: true });
   await next(2);
   fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
-  if (stopsAtPlan) fireEvent.click(within(await screen.findByTestId("stop-after")).getByRole("radio", { name: "Plan" }));
+  if (stopsAtPlan) await stopAt("Plan");
   await next(3);
 
   expect(await screen.findByRole("button", { name: label })).toBeTruthy();
@@ -697,7 +697,7 @@ test.each([["Review", true], ["Improve", true], ["Plan", false]])("a goal from a
   await next(2);
   expect(await screen.findByRole("button", { name: "Review, improve, plan, and build from a document" })).toBeTruthy();
   expect((screen.getByRole("checkbox", { name: EPIC }) as HTMLInputElement).checked).toBe(true);
-  fireEvent.click(within(await screen.findByTestId("stop-after")).getByRole("radio", { name: stage }));
+  await stopAt(stage as string);
   const box = screen.getByRole("checkbox", { name: EPIC }) as HTMLInputElement;
   expect(box.checked).toBe(!unticked);
   const title = { Review: "Review a document", Improve: "Review and improve a document", Plan: "Review, improve, and plan from a document" }[stage as string]!;
@@ -705,15 +705,26 @@ test.each([["Review", true], ["Improve", true], ["Plan", false]])("a goal from a
 });
 
 // Stop after, as every type that may stop after more than one stage offers it: the planner's stops, Build picked.
+// The stages on the Stop after track, in order.
+const markStages = (): (string | null)[] => Array.from(document.querySelectorAll('[data-testid="stop-after"] [data-stage]')).map((m) => m.getAttribute("data-stage"));
+
 const stopAfter = async () => within(await screen.findByTestId("stop-after"));
+
+// Moves the Stop after slider to a stage by its label: Home, then ArrowRight until it reads the name.
+const stopAt = async (name: string) => {
+  const thumb = within(await screen.findByTestId("stop-after")).getByRole("slider");
+  fireEvent.keyDown(thumb, { key: "Home" });
+  for (let i = 0; i < 6 && thumb.getAttribute("aria-valuetext") !== name; i++) fireEvent.keyDown(thumb, { key: "ArrowRight" });
+  expect(thumb.getAttribute("aria-valuetext")).toBe(name);
+};
 
 test.each([["Plan"], ["Build"]])("a described goal offers Stop after, on Build at first, and Plan says nothing will be built: %s", async (stage) => {
   const created: Record<string, unknown>[] = [];
   await describeOn(PARENTS, created);
   const stops = await stopAfter();
-  expect(stops.getAllByRole("radio").map((r) => r.getAttribute("value"))).toEqual(["plan", "build"]);
-  expect((stops.getByRole("radio", { name: "Build" }) as HTMLInputElement).checked).toBe(true);
-  fireEvent.click(stops.getByRole("radio", { name: stage }));
+  expect(markStages()).toEqual(["plan", "build"]);
+  expect(stops.getByRole("slider").getAttribute("aria-valuetext")).toBe("Build");
+  await stopAt(stage);
   await next(3);
 
   await screen.findByRole("heading", { name: "Add a CSV export" });
@@ -738,9 +749,9 @@ test("when the list of goal types cannot be read, Stop after says why, offers ev
 
   expect(within(screen.getByTestId("step-3")).getByTestId("read-failed").textContent).toContain("Could not read where the goal may stop");
   const stops = await stopAfter();
-  expect(stops.getAllByRole("radio").map((r) => r.getAttribute("value"))).toEqual(["review", "improve", "plan", "build"]);
-  expect((stops.getByRole("radio", { name: "Build" }) as HTMLInputElement).checked).toBe(true);
-  fireEvent.click(stops.getByRole("radio", { name: "Plan" }));
+  expect(markStages()).toEqual(["review", "improve", "plan", "build"]);
+  expect(stops.getByRole("slider").getAttribute("aria-valuetext")).toBe("Build");
+  await stopAt("Plan");
   await next(3);
   fireEvent.click(await screen.findByRole("button", { name: "Save and plan" }));
   await waitFor(() => expect(created.length).toBe(1));
@@ -774,9 +785,9 @@ test("a goal on issues that exist offers Stop after and sends the stage picked",
   await next(2);
   fireEvent.change(screen.getByRole("combobox", { name: /^Label/ }), { target: { value: "bug" } });
   const stops = await stopAfter();
-  expect((stops.getByRole("radio", { name: "Build" }) as HTMLInputElement).checked).toBe(true);
-  expect(stops.queryByRole("radio", { name: "Review" })).toBeNull();
-  fireEvent.click(stops.getByRole("radio", { name: "Plan" }));
+  expect(stops.getByRole("slider").getAttribute("aria-valuetext")).toBe("Build");
+  expect(stops.queryByText("Review")).toBeNull();
+  await stopAt("Plan");
   await next(3);
   fireEvent.click(await screen.findByRole("button", { name: "Save and plan" }));
 
@@ -784,13 +795,15 @@ test("a goal on issues that exist offers Stop after and sends the stage picked",
   expect(created[0]).toMatchObject({ label: "bug", stops_after: "plan" });
 });
 
-test("a type that may stop after one stage only shows no Stop after", async () => {
+test("a type that may stop after one stage shows the slider fixed at it", async () => {
   stub([]);
   show();
   await pick("watch");
   await next(2);
   await within(await screen.findByTestId("watch-label")).findByPlaceholderText("muxxy:bootstrap");
-  expect(screen.queryByTestId("stop-after")).toBeNull();
+  const stops = await stopAfter();
+  expect(stops.getByRole("slider").getAttribute("aria-disabled")).toBe("true");
+  expect(stops.getByTestId("stop-after-fixed").textContent).toBe("This kind of goal always stops after Build.");
 });
 
 test("a tracker with no parents asks for no epic and sends no choice", async () => {
@@ -1397,7 +1410,7 @@ async function choicesThenWatch() {
   await screen.findByRole("checkbox", { name: "o/a", checked: true });
   await next(2);
   fireEvent.change(screen.getByTestId("description"), { target: { value: "Add CSV export" } });
-  fireEvent.click((await stopAfter()).getByRole("radio", { name: "Plan" }));
+  await stopAt("Plan");
   await next(3);
   await choose("Late goal");
   fireEvent.click(screen.getByTestId("more-settings"));
@@ -1415,7 +1428,7 @@ test("a watching goal sends none of the choices Watch a label hides, and its ans
   expect(screen.getByTestId("answer-4").textContent).not.toContain("Stop after");
   await next(2);
   fireEvent.change(await within(await screen.findByTestId("watch-label")).findByPlaceholderText("muxxy:bootstrap"), { target: { value: "bug" } });
-  expect(screen.queryByTestId("stop-after")).toBeNull();
+  expect((await stopAfter()).getByTestId("stop-after-fixed")).toBeTruthy();
   await next(3);
   fireEvent.change(await screen.findByLabelText(/Budget per month/), { target: { value: "50" } });
   expect(screen.queryByTestId("starts-when")).toBeNull();
@@ -1436,9 +1449,10 @@ test("going back to a start that shows a choice shows it as the person left it",
 
   fireEvent.click(screen.getByRole("button", { name: "Change: What does the goal start from?" }));
   await pick("describe");
-  expect(screen.getByTestId("answer-4").textContent).toContain("Stop after Plan");
+  expect(screen.getByTestId("answer-4").textContent).not.toContain("Stop after");
+  expect(screen.getByTestId("answer-3").textContent).toContain("Stop after Plan");
   await next(2);
-  expect(((await stopAfter()).getByRole("radio", { name: "Plan" }) as HTMLInputElement).checked).toBe(true);
+  expect((await stopAfter()).getByRole("slider").getAttribute("aria-valuetext")).toBe("Plan");
 });
 
 // The Self-healing system card (planner/self_healing.py). The label is the planner's to name: no file here spells
