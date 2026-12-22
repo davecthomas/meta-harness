@@ -1,4 +1,5 @@
-"""The slot each sandbox holds and each minute's demand (scheduler/slots.py): a record that starts and stops nothing."""
+"""The slot each sandbox holds, which only an admission pass gives a waiting run, and each minute's demand
+(scheduler/slots.py)."""
 
 import uuid
 from typing import Any
@@ -8,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 
-from meta_harness import db, local_repos, remote
+from meta_harness import db, local_repos, outside, remote
 from meta_harness.run_service import routing
 from meta_harness.scheduler import slots
 from meta_harness.scheduler.admission import set_draining
@@ -83,7 +84,7 @@ def scheduler():
 def test_a_runs_slot_is_recorded_from_its_ask_to_its_release_and_a_second_of_either_changes_nothing(scheduler):
     run_id = f"t-{uuid.uuid4().hex[:8]}:run-1"
 
-    assert scheduler.ask_slot(run_id, "t-1", "wf-1", 6 * GB) is True, "every ask is given at once"
+    assert scheduler.ask_slot(run_id, "t-1", "wf-1", 6 * GB) is True, "a Lease step's ask is given at once"
     asked = _slot(run_id)
     assert (asked["task_id"], asked["workflow_id"], asked["sandbox_limit_bytes"]) == ("t-1", "wf-1", 6 * GB)
     assert asked["given_at"] == asked["asked_at"] and asked["released_at"] is None
@@ -169,14 +170,16 @@ async def test_a_minutes_demand_is_the_most_of_each_figure_and_leaves_smoke_out(
     admission, started = _admission(tasks, goals, max_running=1)
     await admission.pass_once()
     assert sorted(started) == sorted([first, smoke])
-    slots.ask(f"{first}:run-1", first)
-    slots.ask(f"{first}:run-2", first)
-    slots.ask(f"{smoke}:run-1", smoke)
+    slots.ask(f"{first}:run-1", first, may_wait=True)
+    slots.ask(f"{first}:run-2", first, may_wait=True)
+    slots.ask(f"{first}-base", first)
+    slots.ask(f"{smoke}:run-1", smoke, may_wait=True)
     await admission.pass_once()
 
     found = _demand()
-    assert found == {"alive": 2, "waiting": 1, "in_flight": 1, "slots": 1, "by_sandbox": False}, (
-        "the paused goal's task waits for its goal, and the smoke task and its sandbox are not counted"
+    assert found == {"alive": 2, "waiting": 2, "in_flight": 1, "slots": 1, "by_sandbox": True}, (
+        "one run and one queued task wait for a slot. The paused goal's task waits for its goal, and the smoke task "
+        "and its sandbox are not counted"
     )
 
     # The rest of the minute is quieter.
@@ -188,9 +191,9 @@ async def test_a_minutes_demand_is_the_most_of_each_figure_and_leaves_smoke_out(
 
 def test_one_minutes_row_keeps_the_larger_of_each_figure():
     with db.connect() as conn:
-        assert slots.record_demand(conn, waiting=3, in_flight=1, limit=None) is True
-        assert slots.record_demand(conn, waiting=1, in_flight=4, limit=12) is False, "one transaction is one minute"
-        slots.record_demand(conn, waiting=0, in_flight=0, limit=None)
+        assert slots.record_demand(conn, queued=3, in_flight=1, limit=None) is True
+        assert slots.record_demand(conn, queued=1, in_flight=4, limit=12) is False, "one transaction is one minute"
+        slots.record_demand(conn, queued=0, in_flight=0, limit=None)
         rows = conn.execute("SELECT alive, waiting, in_flight, slots FROM scheduler.demand_minute").fetchall()
     assert rows == [(0, 3, 4, 12)]
 
@@ -209,7 +212,7 @@ async def test_a_drain_records_the_limit_and_the_sandboxes_still_alive(repo):  #
         await admission.pass_once()
     finally:
         set_draining(False, "deploy", "the VM booted")
-    assert _demand() == {"alive": 1, "waiting": 0, "in_flight": 1, "slots": 1, "by_sandbox": False}
+    assert _demand() == {"alive": 1, "waiting": 0, "in_flight": 1, "slots": 1, "by_sandbox": True}
 
 
 async def test_a_record_that_cannot_be_kept_stops_no_task_and_loses_no_hold(repo, monkeypatch, caplog):  # noqa: F811
@@ -264,3 +267,293 @@ async def test_rows_older_than_90_days_are_deleted_once_a_day(repo):  # noqa: F8
     keep_old_rows()
     await admission.pass_once()
     assert old_rows() == ["demand", "old", "recent"], "the next delete is a day later"
+
+
+# --- a slot is a sandbox: a run waits for one, and only a pass gives it -------------------------------------------
+
+
+@pytest.fixture
+def goals():
+    """Two people's goals, each running."""
+    found = Goals()
+    for name in ("ana", "bo"):
+        found.goals[f"g-{name}"] = {"status": "active", "max_usd": None, "owner": f"{name}@example.com"}
+    return found
+
+
+class Told:
+    """The workflows an admission told of a slot, in order."""
+
+    def __init__(self) -> None:
+        self.given: list[tuple[str, str]] = []
+        self.fails = False
+
+    async def __call__(self, workflow_id: str, run_id: str) -> None:
+        if self.fails:
+            raise RuntimeError("Temporal did not answer")
+        self.given.append((workflow_id, run_id))
+
+
+async def _in_flight(tasks: Tasks, admission: Any, started: list[str], repo_name: str, goal_id: str = "") -> str:
+    """A task the admission started, whose first run held its slot and ended: it is between its runs."""
+    task_id = tasks.add(repo_name, goal_id=goal_id or None)
+    await admission.pass_once()
+    assert task_id in started
+    _run(task_id, 1)
+    slots.release(f"{task_id}:run-1")
+    return task_id
+
+
+def _run(task_id: str, number: int) -> bool:
+    """A task's run asks as its workflow does. Whether it has its slot."""
+    return slots.ask(f"{task_id}:run-{number}", task_id, task_id, may_wait=True)["given_at"] is not None
+
+
+def _given(task_id: str, number: int) -> bool:
+    return _slot(f"{task_id}:run-{number}")["given_at"] is not None
+
+
+async def test_a_run_of_a_task_in_flight_waits_while_every_slot_is_in_use_and_is_told_once_one_frees(repo, goals):  # noqa: F811
+    tasks, told = Tasks(), Told()
+    admission, started = _admission(tasks, goals, max_running=1, tell_given=told)
+    fixing = await _in_flight(tasks, admission, started, repo, "g-ana")
+    busy = tasks.add(repo, goal_id="g-ana")
+    await admission.pass_once()
+    assert _run(busy, 1) is True, "a started task's first run takes over the slot it started with"
+
+    assert _run(fixing, 2) is False
+    await admission.pass_once()
+    assert not _given(fixing, 2) and told.given == []
+
+    slots.release(f"{busy}:run-1")
+    await admission.pass_once()
+    assert _given(fixing, 2) and told.given == [(fixing, f"{fixing}:run-2")]
+    assert _run(fixing, 2) is True, "an ask after a lost word finds the slot given"
+    await admission.pass_once()
+    assert len(told.given) == 1
+
+
+async def test_three_parallel_attempts_take_three_slots(repo, goals):  # noqa: F811
+    tasks = Tasks()
+    admission, started = _admission(tasks, goals, max_running=3)
+    task_id = tasks.add(repo, goal_id="g-ana")
+    waiting = tasks.add(repo, goal_id="g-ana")
+    await admission.pass_once()
+    slots.release(f"{waiting}:run-1")
+    slots.drop_kept(waiting)
+
+    assert [_run(task_id, n) for n in (1, 2, 3)] == [True, False, False], "the first takes the slot kept for the task"
+    await admission.pass_once()
+    assert all(_given(task_id, n) for n in (1, 2, 3))
+    with db.connect(autocommit=True) as conn:
+        assert slots.held(conn) == 3
+    later = tasks.add(repo, goal_id="g-ana")
+    assert later in (await admission.pass_once()).held
+
+
+async def test_a_new_persons_first_task_comes_before_another_persons_waiting_runs(repo, goals):  # noqa: F811
+    tasks = Tasks()
+    admission, started = _admission(tasks, goals, max_running=2)
+    first = await _in_flight(tasks, admission, started, repo, "g-ana")
+    assert _run(first, 2) is False
+    second = tasks.add(repo, goal_id="g-ana")
+    await admission.pass_once()
+    assert _given(first, 2) and second in started and _run(second, 1), "alone, Ana has both slots"
+
+    assert _run(first, 3) is False
+    new = tasks.add(repo, goal_id="g-bo")
+    slots.release(f"{first}:run-2")
+    result = await admission.pass_once()
+
+    assert result.started == [new] and not _given(first, 3), "Bo holds no slot, and Ana holds one"
+
+
+async def test_a_persons_waiting_run_comes_before_their_queued_task(repo, goals):  # noqa: F811
+    tasks = Tasks()
+    admission, started = _admission(tasks, goals, max_running=1)
+    fixing = await _in_flight(tasks, admission, started, repo, "g-ana")
+    assert _run(fixing, 2) is False
+    queued = tasks.add(repo, priority=9, goal_id="g-ana")
+
+    result = await admission.pass_once()
+
+    assert _given(fixing, 2) and result.started == []
+    assert result.held[queued] == "The only sandbox is in use. This task starts when one is free."
+
+
+async def test_tasks_in_flight_with_no_sandbox_alive_leave_every_slot_to_the_queue(repo, goals):  # noqa: F811
+    tasks = Tasks()
+    admission, started = _admission(tasks, goals, max_running=12)
+    for _ in range(12):
+        await _in_flight(tasks, admission, started, repo, "g-ana")
+
+    queued = tasks.add(repo, goal_id="g-ana")
+    result = await admission.pass_once()
+
+    assert result.started == [queued]
+    assert _demand()["in_flight"] == 13
+
+
+async def test_a_lease_steps_ask_is_given_when_every_slot_is_in_use_and_never_takes_the_kept_slot(repo, goals):  # noqa: F811
+    tasks = Tasks()
+    admission, _ = _admission(tasks, goals, max_running=1)
+    task_id = tasks.add(repo, goal_id="g-ana")
+    await admission.pass_once()
+
+    base = slots.ask(f"{task_id}-base", task_id, task_id, 6 * GB)
+
+    assert base["given_at"] is not None
+    with db.connect(autocommit=True) as conn:
+        assert slots.held(conn) == 2, "the check of the base branch, and the slot kept for the first run"
+    assert _run(task_id, 1) is True, "the first run still finds its slot"
+    # Its Lease step asks again, with the limit the workflow did not know.
+    given = _slot(f"{task_id}:run-1")
+    slots.ask(f"{task_id}:run-1", task_id, task_id, 6 * GB)
+    assert _slot(f"{task_id}:run-1") == {**given, "sandbox_limit_bytes": 6 * GB}
+
+
+async def test_a_run_of_a_task_the_scheduler_did_not_start_never_waits():
+    assert _run("t-by-hand", 1) is True
+
+
+async def test_a_slot_whose_worker_died_comes_back_once_its_task_ends(repo, goals):  # noqa: F811
+    tasks = Tasks()
+    admission, started = _admission(tasks, goals, max_running=1)
+    died = tasks.add(repo, goal_id="g-ana")
+    await admission.pass_once()
+    assert _run(died, 1) and _run(died, 2) is False
+    queued = tasks.add(repo, goal_id="g-ana")
+    assert queued in (await admission.pass_once()).held
+
+    tasks.tasks[died]["status"] = "failed"
+    assert (await admission.pass_once()).started == [queued]
+    assert _slot(f"{died}:run-1")["released_at"] is not None
+    with db.connect(autocommit=True) as conn:
+        left = conn.execute("SELECT run_id FROM scheduler.sandbox_slot WHERE given_at IS NULL").fetchall()
+    assert left == [], "its other run no longer waits"
+
+
+async def test_a_drain_gives_no_slot_and_the_waiting_run_has_one_after_it(repo, goals):  # noqa: F811
+    tasks, told = Tasks(), Told()
+    admission, started = _admission(tasks, goals, tell_given=told)
+    fixing = await _in_flight(tasks, admission, started, repo, "g-ana")
+    about_to_run = tasks.add(repo, goal_id="g-ana")
+    await admission.pass_once()
+    queued = tasks.add(repo, goal_id="g-bo")
+    assert _run(fixing, 2) is False
+    set_draining(True, "deploy", "a deploy replaces the VM")
+    try:
+        result = await admission.pass_once()
+        assert result.started == [] and queued in result.held
+        assert not _given(fixing, 2) and told.given == []
+        assert _run(about_to_run, 1) is False, "a task that has not started a sandbox starts none in a drain"
+    finally:
+        set_draining(False, "deploy", "the VM booted")
+
+    # A scheduler started since, as on the new VM, finds the runs still waiting.
+    after, started = _admission(tasks, goals, tell_given=told)
+    await after.pass_once()
+    assert started == [queued]
+    assert {run_id for _, run_id in told.given} == {f"{fixing}:run-2", f"{about_to_run}:run-1"}
+
+
+@pytest.mark.parametrize(
+    "waits",
+    [{"waiting_on": "budget"}, {"reason_kind": "waiting_for_checks"}, {"reason_kind": "paused_with_goal"}],
+)
+async def test_a_task_that_waits_on_something_else_before_its_first_run_keeps_no_slot(repo, goals, waits):  # noqa: F811
+    tasks = Tasks()
+    admission, started = _admission(tasks, goals, max_running=1)
+    first, second = tasks.add(repo, priority=1, goal_id="g-ana"), tasks.add(repo, goal_id="g-ana")
+    await admission.pass_once()
+    assert second in (await admission.pass_once()).held, "the first task is about to run"
+
+    tasks.tasks[first].update(waits)
+    assert (await admission.pass_once()).started == [second]
+    assert _run(first, 1) is False, "its run waits its turn once it asks"
+
+
+async def test_a_slot_kept_for_a_run_that_never_asks_is_freed(repo, goals):  # noqa: F811
+    tasks = Tasks()
+    admission, _ = _admission(tasks, goals, max_running=1)
+    first, second = tasks.add(repo, priority=1, goal_id="g-ana"), tasks.add(repo, goal_id="g-ana")
+    await admission.pass_once()
+    _age(first, slots.KEEP_MINUTES + 0.1)
+    assert (await admission.pass_once()).started == [second]
+
+
+async def test_a_task_that_does_not_start_keeps_no_slot(repo, goals):  # noqa: F811
+    tasks = Tasks()
+    admission, _ = _admission(tasks, goals, max_running=1)
+    first, second = tasks.add(repo, priority=1, goal_id="g-ana"), tasks.add(repo, goal_id="g-ana")
+    start = admission.start
+
+    async def fails_once(task_id: str) -> None:
+        if task_id == first:
+            raise ValueError("the task names no harness profile")
+        await start(task_id)
+
+    admission.start = fails_once
+    result = await admission.pass_once()
+    assert result.started == [second] and "did not start" in result.held[first]
+
+
+async def test_a_smoke_tasks_run_waits_for_no_slot_and_takes_none(repo, goals):  # noqa: F811
+    tasks, told = Tasks(), Told()
+    admission, started = _admission(tasks, goals, max_running=1, tell_given=told)
+    smoke = tasks.add(str(local_repos.smoke_repo()))
+    tasks.tasks[smoke]["task_type"] = "smoke"
+    busy = tasks.add(repo, goal_id="g-ana")
+    await admission.pass_once()
+    assert sorted(started) == sorted([smoke, busy])
+    assert _run(busy, 1) and _run(smoke, 1) and _run(smoke, 2) is False
+
+    await admission.pass_once()
+
+    assert told.given == [(smoke, f"{smoke}:run-2")]
+    with db.connect(autocommit=True) as conn:
+        assert slots.held(conn) == 1
+
+
+async def test_a_run_whose_workflow_cannot_be_told_keeps_its_slot_and_the_pass_goes_on(repo, goals, caplog):  # noqa: F811
+    tasks, told = Tasks(), Told()
+    told.fails = True
+    admission, started = _admission(tasks, goals, max_running=2, tell_given=told)
+    fixing = await _in_flight(tasks, admission, started, repo, "g-ana")
+    assert _run(fixing, 2) is False
+    queued = tasks.add(repo, goal_id="g-ana")
+
+    result = await admission.pass_once()
+
+    assert result.started == [queued] and _run(fixing, 2) is True
+    assert f"could not tell run {fixing}:run-2 that its sandbox slot is given" in caplog.text
+
+
+async def test_a_waiting_run_gets_its_slot_while_a_system_is_down(repo, goals):  # noqa: F811
+    """A run of a task in flight has always started then: the run takes itself up again after the outage."""
+    tasks = Tasks()
+    admission, started = _admission(tasks, goals, max_running=2)
+    fixing = await _in_flight(tasks, admission, started, repo, "g-ana")
+    assert _run(fixing, 2) is False
+    queued = tasks.add(repo, goal_id="g-ana")
+
+    async def health() -> outside.Health:
+        return outside.Health({"model_provider": outside.State("model_provider", down=True, since=0.0)})
+
+    admission.health = health
+    result = await admission.pass_once()
+
+    assert _given(fixing, 2)
+    assert result.started == [] and result.held == {queued: outside.says("model_provider")}
+
+
+def test_a_run_that_gives_up_its_wait_leaves_no_row(scheduler):
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO scheduler.repo_area_lock (task_id, repo, area, expires_at) "
+            "VALUES ('t-1', 'test/wait', '', now() + interval '5 minutes')"
+        )
+    assert scheduler.ask_slot("t-1:run-2", "t-1", "t-1", may_wait=True) is False
+    scheduler.release_slot("t-1:run-2")
+    with db.connect(autocommit=True) as conn:
+        assert conn.execute("SELECT count(*) FROM scheduler.sandbox_slot").fetchone() == (0,)

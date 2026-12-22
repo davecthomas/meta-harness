@@ -230,19 +230,19 @@
   "raw": "",
   "raw_by": "muxxy",
   "refs": [],
-  "short": "waiting for a running task to finish",
-  "text": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
+  "short": "waiting for a free sandbox",
+  "text": "All 12 sandboxes are in use. This task starts when one is free.",
   "until": null,
   "wordings": {
-   "balanced.high": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
-   "balanced.low": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
-   "balanced.medium": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
-   "casual.high": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
-   "casual.low": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
-   "casual.medium": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
-   "formal.high": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
-   "formal.low": "Muxxy is running as many tasks as it allows. This one starts when one finishes.",
-   "formal.medium": "Muxxy is running as many tasks as it allows. This one starts when one finishes."
+   "balanced.high": "All 12 sandboxes are in use. This task starts when one is free.",
+   "balanced.low": "All 12 sandboxes are in use. This task starts when one is free.",
+   "balanced.medium": "All 12 sandboxes are in use. This task starts when one is free.",
+   "casual.high": "All 12 sandboxes are in use. This task starts when one is free.",
+   "casual.low": "All 12 sandboxes are in use. This task starts when one is free.",
+   "casual.medium": "All 12 sandboxes are in use. This task starts when one is free.",
+   "formal.high": "All 12 sandboxes are in use. This task starts when one is free.",
+   "formal.low": "All 12 sandboxes are in use. This task starts when one is free.",
+   "formal.medium": "All 12 sandboxes are in use. This task starts when one is free."
   }
  }
 }

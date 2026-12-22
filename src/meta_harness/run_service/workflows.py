@@ -62,6 +62,10 @@ pair returns a verdict. A merged pull request ends the task closed. A clean
 one that does not merge (auto_merge off, no goal, or GitHub refusing) ends it
 ready, with the reason.
 
+Each run of a Task API task holds a sandbox slot, one of the task policy's max_parallel. The run asks the scheduler for
+it before it starts, and waits until the scheduler gives it one, saying so on the task (_take_slot, behind the
+sandbox-slot patch). A task between its runs, as while its pull request's checks run, holds none.
+
 Before each run of a Task API task, record_prompt records the run's filled-in
 prompt as run_prompt (behind the run-prompt patch), so an operator can tell a
 bad prompt from a bad model.
@@ -93,8 +97,8 @@ import asyncio
 import itertools
 import json
 import re
-from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any, cast
@@ -157,7 +161,7 @@ with workflow.unsafe.imports_passed_through():
     from meta_harness.run_service.security_review import TEMPLATE as SECURITY_TEMPLATE
     from meta_harness.run_service.resume_activities import ResumeState, resume_state
     from meta_harness.run_service.restart_activities import RestartRequest, close_for_restart
-    from meta_harness import display
+    from meta_harness import display, shown
     from meta_harness import budget_request
     from meta_harness.run_service.shared import (
         ApprovalRequest,
@@ -206,9 +210,11 @@ with workflow.unsafe.imports_passed_through():
         RouteResult,
         RunTaskInput,
         RunTaskResult,
+        SlotRequest,
         StepUpRequest,
         run_id_for,
     )
+    from meta_harness.run_service.slot_activities import ask_run_slot, give_up_run_slot
     from meta_harness.run_service.task_activities import (
         load_task,
         record_attempt,
@@ -260,6 +266,15 @@ MESSAGE_AGAIN = timedelta(seconds=5)
 # How many times a message is offered to a run that has started and not taken it: about ten minutes, as long as the
 # clone and the sandbox's start may take (HARNESS_GRACE). A server that has not taken it by then never will.
 MESSAGE_OFFERS = 120
+# How long a run waits for its sandbox's slot before its task says so: an admission pass gives a free slot within a few
+# seconds, and a wait that short is not worth a word.
+SLOT_SOON = timedelta(seconds=10)
+# How long it then waits for the scheduler's word before it asks again. The word comes as soon as the slot is given,
+# so this only makes up for one that was lost, or for a scheduler that lost its table. Each ask adds about ten events
+# to the workflow's history, so a day's wait adds under 1,500 of the 50,000 Temporal keeps.
+SLOT_AGAIN = timedelta(minutes=10)
+# Saying the wait on the task is only for a person to read, so a task service that is down holds no run for long.
+SLOT_SAID_RETRY = RetryPolicy(initial_interval=timedelta(seconds=2), maximum_attempts=3)
 # The kinds of run a paused goal stops: one that writes code. A review, a check run or a merge goes on (VL-15196).
 # The same kinds a message steers (shared.WORK_RUNS).
 PAUSES = WORK_RUNS
@@ -283,6 +298,8 @@ STEP_UP_PATCH = "run-step-up"
 # A task on a pull request Muxxy did not open (task_kinds.ADOPTED): every start goes to the review loop on that
 # pull request, with no coding run (RunTask._resume). Asked for only by such a task, so no other history meets it.
 ADOPT_PATCH = "adopted-pull-request"
+# What a running task says while a run of it waits for its sandbox's slot (said.py KINDS).
+SLOT_WAITS = "waiting_for_sandbox"
 # The outcome of such a task whose pull request was closed without merging: it ends canceled, with no run.
 CLOSED_UNMERGED = "closed_unmerged"
 # The outcome of such a task that only reviews (task_kinds.PULL_REQUEST_REVIEW), once its one review is posted: it ends
@@ -301,6 +318,17 @@ class _GoOn:
     by: Candidate | None = None
 
 
+@dataclass
+class _Said:
+    """What the task's status says: the reason for the log, its pull request, and the kind and facts a person reads
+    (said.py KINDS). Data only."""
+
+    reason: str
+    pr_url: str = ""
+    kind: str = ""
+    facts: dict = field(default_factory=dict)
+
+
 # The review loop's steps. A repo's checks may take a while; wait_checks heartbeats while it polls.
 CHECKS_TIMEOUT = timedelta(minutes=75)
 CHECKS_HEARTBEAT_TIMEOUT = timedelta(minutes=2)
@@ -308,10 +336,11 @@ CHECKS_HEARTBEAT_TIMEOUT = timedelta(minutes=2)
 MERGE_CHECKS_TIMEOUT = timedelta(minutes=125)
 # How often a merge waiting for the base's own checks looks again.
 BASE_HEALTH_POLL_MINUTES = 1
-# How long a task held for budget waits for an operator before it ends as it would have. It holds its repo-area
-# lock and its place in the parallel limit while it waits.
+# How long a task held for budget waits for an operator before it ends as it would have. It keeps its repo-area lock
+# while it waits, and no sandbox slot.
 BUDGET_HOLD = timedelta(hours=24)
-# How long a push waits for a person to approve its change to a workflow file. The task keeps its place meanwhile.
+# How long a push waits for a person to approve its change to a workflow file. The task keeps its repo-area lock
+# while it waits, and no sandbox slot.
 APPROVAL_HOLD = timedelta(hours=24)
 # How often a task held for its goal's budget looks again, so raising the goal's budget lets its tasks go on.
 BUDGET_RECHECK = timedelta(minutes=5)
@@ -427,6 +456,13 @@ class RunTask:
         self._pause_stops: dict[str, OperatorMessage] = {}
         # Whether a run waits out its paused goal and says so on the task, so parallel attempts hold once.
         self._holding = False
+        # The runs the scheduler gave a slot since each last asked (slot_given), and those that wait for one past
+        # SLOT_SOON. Whether the task says so now, whether that is being written, and what the task said before.
+        self._slots_given: set[str] = set()
+        self._slot_waits: set[str] = set()
+        self._slot_said = False
+        self._slot_saying = False
+        self._status_said = _Said("")
         # Each run from when it is named until _try returns: "" until its run_harness starts, then its kind (only a
         # coding or fix run pauses). A message for one of them waits for its harness server to take it; a message
         # for any other run is for one that ended. Data only: set where the run starts and ends.
@@ -480,6 +516,11 @@ class RunTask:
                 self._review_words.append(message.text)
             return
         self._messages.append((message, ""))
+
+    @workflow.signal
+    def slot_given(self, run_id: str) -> None:
+        """The scheduler gave the run the sandbox slot it waits for (_take_slot)."""
+        self._slots_given.add(run_id)
 
     def _stop_for_pause(self, message_id: int, run_id: str, to: str) -> None:
         """Asks a run to stop after its turn because its goal was paused, so its stop holds instead of publishing.
@@ -549,7 +590,8 @@ class RunTask:
                 )
                 told = True
             if not self._live[run_id]:
-                # The run is named and has not started: its prompt is being recorded, or it holds for its paused goal.
+                # The run is named and has not started: its prompt is being recorded, or it holds for its paused goal
+                # or for a free sandbox.
                 await workflow.wait_condition(lambda: self._live.get(run_id) != "")
                 continue
             offers += 1
@@ -860,6 +902,7 @@ class RunTask:
             start_to_close_timeout=TASK_API_TIMEOUT,
             retry_policy=TASK_API_RETRY,
         )
+        self._status_said = _Said(reason)
 
     async def _hold_paused(self, pr_url: str = "") -> None:
         """Waits while the task's goal is paused, saying so on the task, and that it goes on once it resumes.
@@ -877,6 +920,118 @@ class RunTask:
             await self._task_status("running", "its goal resumed, so it goes on", pr_url, kind="resumed_with_goal")
         finally:
             self._holding = False
+
+    async def _take_slot(self, run_id: str, kind: str, again: bool = False) -> None:
+        """Waits until the run has the slot its sandbox needs, saying so on the task while every slot is in use. The
+        run starts right after: nothing is awaited in between, so a later pause finds it in progress.
+
+        The scheduler gives the slots, in turn (scheduler/admission.py), and signals this workflow. A message for the
+        run waits meanwhile, as for any run not started yet, and a cancel ends the task with nothing to stop or
+        count. A run whose goal is paused gives up its slot, or its place in the wait, and asks again once the goal
+        runs. again: the run is taken up again. One whose sandbox may still be there has its slot, and a pause then
+        reaches it as it reaches any run in progress.
+
+        Behind a patch: a workflow that started before it asks for no slot here, and replays as it ran. Its runs are
+        given theirs as their sandboxes start."""
+        if not self._task_id or not workflow.patched("sandbox-slot"):
+            return
+        if again and await self._ask_slot(run_id):
+            return
+        self._live[run_id] = ""
+
+        def paused() -> bool:
+            return kind in PAUSES and self._goal_paused
+
+        while True:
+            given = await self._ask_slot(run_id) or await self._slot_comes(run_id, paused)
+            if given or paused():
+                await self._say_slot_wait(run_id, False)
+            if paused():
+                await self._give_up_slot(run_id)
+                await self._hold_paused()
+            elif given:
+                return
+
+    async def _ask_slot(self, run_id: str) -> bool:
+        """Asks the scheduler for the run's slot, and returns whether it has it. A run whose ask cannot be made goes
+        on without: its Lease step tells the scheduler of the sandbox, and an outage of the scheduler fails no
+        task."""
+        self._slots_given.discard(run_id)
+        try:
+            return await self._activity(
+                ask_run_slot,
+                SlotRequest(run_id, self._task_id),
+                start_to_close_timeout=TASK_API_TIMEOUT,
+                retry_policy=TASK_API_RETRY,
+            )
+        except ActivityError as err:
+            if isinstance(err.cause, CancelledError):
+                raise
+            workflow.logger.warning(
+                "%s: could not ask for the run's sandbox slot, so the run starts without one: %s",
+                self._where(run_id),
+                err.cause or err,
+                extra={"problem": "outside"},
+            )
+            return True
+
+    async def _slot_comes(self, run_id: str, paused: Callable[[], bool]) -> bool:
+        """Waits for the scheduler's word that the run has its slot, and returns whether it came. It did not when the
+        goal was paused, or when the wait took SLOT_AGAIN: the run then asks again."""
+
+        def over() -> bool:
+            return run_id in self._slots_given or paused()
+
+        for wait in (SLOT_SOON, SLOT_AGAIN):
+            try:
+                await workflow.wait_condition(over, timeout=wait)
+                break
+            except asyncio.TimeoutError:
+                await self._say_slot_wait(run_id, True)
+        return run_id in self._slots_given
+
+    async def _give_up_slot(self, run_id: str) -> None:
+        """Gives up the slot of a run that holds for its paused goal, or its place in the wait. One that cannot be
+        given up stays the run's until the task ends or the run is over."""
+        try:
+            await self._activity(
+                give_up_run_slot, run_id, start_to_close_timeout=TASK_API_TIMEOUT, retry_policy=TASK_API_RETRY
+            )
+        except ActivityError as err:
+            if isinstance(err.cause, CancelledError):
+                raise
+            workflow.logger.warning(
+                "%s: could not give up the run's sandbox slot while its goal is paused: %s",
+                self._where(run_id),
+                err.cause or err,
+                extra={"problem": "outside"},
+            )
+
+    async def _say_slot_wait(self, run_id: str, waits: bool) -> None:
+        """Marks the running task as waiting for a free sandbox while any of its runs does, and puts back what the
+        task said before once none does. Parallel attempts share the mark: one of them writes at a time, until what
+        the task says is so. A mark that cannot be written holds no run up."""
+        (self._slot_waits.add if waits else self._slot_waits.discard)(run_id)
+        if self._slot_saying:
+            return
+        self._slot_saying = True
+        try:
+            while self._slot_said != bool(self._slot_waits):
+                now = bool(self._slot_waits)
+                said = _Said("every sandbox is in use", kind=SLOT_WAITS) if now else self._status_said
+                await self._set_status("running", said, SLOT_SAID_RETRY, shown.FOR_SANDBOX if now else "")
+                self._slot_said = now
+        except ActivityError as err:
+            if isinstance(err.cause, CancelledError):
+                raise
+            workflow.logger.warning(
+                "%s: could not say on the task whether it waits for a free sandbox: %s",
+                self._where(run_id),
+                err.cause or err,
+                extra={"problem": "outside"},
+            )
+        finally:
+            self._slot_saying = False
 
     async def _keep(self, run_id: str) -> str:
         """Keeps a run's work as a commit that is never pushed, and returns the run the next one goes on from:
@@ -916,19 +1071,24 @@ class RunTask:
         self, status: str, reason: str, pr_url: str = "", *, kind: str, facts: dict | None = None
     ) -> None:
         """Moves the task, with the kind of change and its facts (said.py KINDS) beside the reason for the log."""
-        facts = {**_pr_facts(pr_url), **(facts or {})}
+        self._status_said = _Said(reason, pr_url, kind, {**_pr_facts(pr_url), **(facts or {})})
+        await self._set_status(status, self._status_said, TASK_API_RETRY)
+
+    async def _set_status(self, status: str, said: "_Said", retry: RetryPolicy, waiting_on: str | None = None) -> None:
+        """Writes the task's status. waiting_on: what it waits on from now, "" for nothing, None to leave that."""
         await self._activity(
             set_task_status,
             TaskStatusRequest(
                 task_id=self._task_id,
                 status=status,
-                reason=reason,
-                pr_url=pr_url,
-                reason_kind=kind,
-                reason_facts=facts,
+                reason=said.reason,
+                pr_url=said.pr_url,
+                reason_kind=said.kind,
+                reason_facts=said.facts,
+                waiting_on=waiting_on,
             ),
             start_to_close_timeout=TASK_API_TIMEOUT,
-            retry_policy=TASK_API_RETRY,
+            retry_policy=retry,
         )
 
     async def _record(self, activity_fn, record) -> None:
@@ -2788,9 +2948,9 @@ class RunTask:
         """Reads the base before every merge, a resumed one too, while Muxxy repairs a failing one
         (base_repair.py). Returns "" once its checks have passed, or why the merge waits without this task.
 
-        The task waits here only while checks run, and only for the policy's minutes: it holds a place among
-        the tasks that run at once, and the task that fixes the base needs one. After that it ends ready, and
-        the Task Manager asks for its merge once the base passes."""
+        The task waits here only while checks run, and only for the policy's minutes: it holds its repo-area lock
+        and a place among its goal's parallel tasks, and the task that fixes the base may need either. After that
+        it ends ready, and the Task Manager asks for its merge once the base passes."""
         if loop.merge_fix:
             return ""
         base = loop.published.base
@@ -3342,11 +3502,14 @@ class RunTask:
         failed: ActivityError | None = None
         kind = ""
         # A pause after the check above found no run in progress to stop: it came while the prompt was recorded, or
-        # as the hold above ended. So the run holds here until its goal runs again. Nothing is awaited from here to
-        # the run's start, so a later pause finds the run in progress and stops it after its turn. Asked for only
-        # when the goal is paused here, so a workflow that never meets that replays as it ran.
+        # as the hold above ended. So the run holds here until its goal runs again. Asked for only when the goal is
+        # paused here, so a workflow that never meets that replays as it ran.
         while run_kind in PAUSES and self._goal_paused and workflow.patched("goal-pause-before-run"):
             await self._hold_paused()
+        # Outside the try below, so a cancel while the run waits for its slot counts no run: there is none yet.
+        await self._take_slot(run_id, run_kind)
+        # Nothing is awaited from here to the run's start, so a later pause finds the run in progress and stops it
+        # after its turn.
         self._live[run_id] = run_kind
         self._outside = ""
         # The run's result when it stopped after its turn on an operator's word, kept where the result is in hand.
@@ -3524,13 +3687,18 @@ class RunTask:
     async def _wait_to_take_up(
         self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None
     ) -> None:
-        """Waits before the run is taken up again. A cancel in the wait stops the run and counts what it spent,
-        as a cancel during the run does, so a run still going in its sandbox is never left running."""
+        """Waits before the run is taken up again, and then for a slot when the run gave its own back with its
+        sandbox. A cancel in the wait stops the run and counts what it spent, as a cancel during the run does, so a
+        run still going in its sandbox is never left running."""
+        kind = self._live[run_id]
         try:
             await workflow.sleep(WORKER_RESTART_WAIT)
-        except asyncio.CancelledError:
+            await self._take_slot(run_id, kind, again=True)
+        except (asyncio.CancelledError, ActivityError):
+            # The only failure of an activity that _take_slot lets out is the workflow's cancel.
             await self._record_canceled(run_id, candidate, limit, attempt, tier)
             raise
+        self._live[run_id] = kind
 
     def _cancel_came(self) -> bool:
         """Whether the workflow's cancel has come, for a run that ended on its own as it came. Behind a patch,

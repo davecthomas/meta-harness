@@ -53,7 +53,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness.config import ai_models
 from meta_harness import access_levels, db, display, outbound, owners, spend
-from meta_harness.shown import task_name
+from meta_harness.shown import task_name, waits_on_person
 from meta_harness import said as plain_words
 from meta_harness.events import pages
 from meta_harness.outbound import rules as writing_rules
@@ -376,7 +376,7 @@ def goal_facts(
             else None
         ),
         "tasks": sorted(
-            ([t["id"], t["status"], bool(t.get("pr_url")), bool(t.get("waiting_on"))] for t in tasks),
+            ([t["id"], t["status"], bool(t.get("pr_url")), bool(waits_on_person(t))] for t in tasks),
             key=lambda row: row[0],
         ),
         "needs_operator": needs(goal, links, tasks),

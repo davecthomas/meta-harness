@@ -47,8 +47,16 @@ LIVE = ("running", "taken_over")
 # Statuses of a task whose workflow has ended: it is over, or it stopped at its pull request (ready, or its review
 # left unresolved), so nothing runs for it until someone acts.
 RUN_ENDED = (*OVER, "ready", "review_unresolved")
+# What a running task's `waiting_on` says while its next run waits for a free sandbox. Muxxy gives it one by itself:
+# every other value names something a person decides (waits_on_person).
+FOR_SANDBOX = "sandbox"
 # What a running task that holds waits for, by its `waiting_on`. A budget hold has two: Muxxy raising it, or a person.
-WAITS = {"review": "review_window", "operator_review": "person_reviewing", "workflow_change": "needs_approval"}
+WAITS = {
+    "review": "review_window",
+    "operator_review": "person_reviewing",
+    "workflow_change": "needs_approval",
+    FOR_SANDBOX: "waiting_for_sandbox",
+}
 
 # A ready task whose pull request GitHub merges only once a reviewer approves it (failures.REVIEW_KINDS): it waits for
 # that review, or a reviewer asked for changes.
@@ -115,6 +123,7 @@ WAITING_KINDS = (
     "back_to_checks",
     "conflict_resolved",
     "attempts_to_pick",
+    "waiting_for_sandbox",
 )
 
 
@@ -187,6 +196,13 @@ def waiting(task: dict[str, Any]) -> str | None:
         raising = ((task.get("budget_request") or {}).get("manager") or {}).get("raising")
         return "raising_budget" if raising else "needs_budget"
     return WAITS.get(str(waits or ""))
+
+
+def waits_on_person(task: dict[str, Any]) -> str:
+    """What a task waits on a person for, as its `waiting_on` names it, or "" when it waits on nobody. A run that
+    waits for a free sandbox starts by itself."""
+    waits = str(task.get("waiting_on") or "")
+    return "" if waits == FOR_SANDBOX else waits
 
 
 def of_task(task: dict[str, Any], goal_status: str | None = None) -> str:

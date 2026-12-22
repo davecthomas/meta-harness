@@ -173,7 +173,7 @@ class NewGoal:
     start: bool = True
     # The goal's short name. None: the planner's model writes one.
     title: str | None = None
-    # The most of its tasks that run at once. None: the system's, the task policy's max_parallel.
+    # The most of its tasks in flight at once. None: no limit of its own.
     max_parallel: int | None = None
     # What the budget does when it is reached, and how far past it a block goal may go (budget.py).
     budget_mode: str = budget.DEFAULT_MODE

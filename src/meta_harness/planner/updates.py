@@ -243,8 +243,10 @@ def stage(link: dict, task: dict | None, auto_merge: bool) -> str:
             return "not started: held. It waits on the operator"
         return "not started yet. Nothing is needed from the operator"
     status = task.get("status")
-    if task.get("waiting_on"):
-        return f"waits on the operator: {task['waiting_on']}"
+    if waits := shown.waits_on_person(task):
+        return f"waits on the operator: {waits}"
+    if task.get("waiting_on") == shown.FOR_SANDBOX:
+        return "its next run starts by itself when a sandbox is free. Nothing is needed from the operator"
     if status == "queued":
         return "queued: it starts when its turn comes. Nothing is needed from the operator"
     if status == "taken_over":
@@ -314,7 +316,7 @@ def facts(
                 "task": (task or {}).get("status"),
                 "where_it_stands": stage(link, task, bool(goal.get("auto_merge"))),
                 "task_reason": capped((task or {}).get("status_reason") or "") or None,
-                "waiting_on_operator_for": (task or {}).get("waiting_on"),
+                "waiting_on_operator_for": shown.waits_on_person(task or {}) or None,
                 "pull_request": (task or {}).get("pr_url"),
                 "held": None if splits.is_replaced(link) or link.get("set_aside") else link.get("held_reason"),
                 # Why the goal goes on without it, for its report.

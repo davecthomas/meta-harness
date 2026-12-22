@@ -1169,8 +1169,8 @@ def moving(task: dict) -> bool:
         return False
     if waits_for_another(task):
         return True
-    if status in ("queued", *shown.LIVE) and not task.get("waiting_on"):
-        # A task that waits on something (a budget, a review, a workflow change) moves only as its record says.
+    if status in ("queued", *shown.LIVE) and not shown.waits_on_person(task):
+        # A task that waits on a person (a budget, a review, a workflow change) moves only as its record says.
         return True
     standing = task.get("standing")
     current = bool(standing) and not moves.behind(standing, task)
@@ -1514,7 +1514,7 @@ def waits_on_operator(task: dict, auto_merge: bool = False) -> bool:
     # or at a time limit that is too low (failures.Read.lift). A review that left findings always is.
     stopped = _by_cause(task) and failures.of(task).lift != failures.WAIT
     unresolved = failures.left_findings(task)
-    return bool(task.get("waiting_on")) or stopped or unresolved or ready
+    return bool(shown.waits_on_person(task)) or stopped or unresolved or ready
 
 
 def held_by_muxxy(task: dict) -> bool:
@@ -2301,7 +2301,7 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
             if why[:1].isupper()
             else f"{name} has not started{': ' + why if why else ''}."
         )
-    waiting = (task or {}).get("waiting_on")
+    waiting = shown.waits_on_person(task or {})
     if action == "open_task" and waiting == "budget":
         # The one budget the hold names, from the same request its button reads (asks).
         if ((task or {}).get("budget_request") or {}).get("for") == "goal":

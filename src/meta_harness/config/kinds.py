@@ -4,9 +4,9 @@
   tier candidates are harness pairs, `harness:<profile>/<engine>:<model>`.
 - `profiles`: the harness profiles, as in config/harness_profiles.json.
 - `repos`: the repo registry, as in config/repos.example.json.
-- `task_policy`: the task policy, as in config/task_policy.json: how many tasks
-  run at once (`max_parallel`), the review loop's reviewers and rounds, and the
-  most one task or one goal may spend.
+- `task_policy`: the task policy, as in config/task_policy.json: the most
+  sandboxes at once (`max_parallel`), the review loop's reviewers and rounds,
+  and the most one task or one goal may spend.
 - `advanced`: the Advanced settings (advanced.py), such as the spend limit a task
   gets for its issue's size (`max_usd_by_size`), seeded from the task policy.
 - `skills`: the skills a harness profile may name, each with its files
@@ -452,7 +452,7 @@ def check_task_policy(
     reasons = []
     parallel = document.get("max_parallel")
     if isinstance(parallel, bool) or not isinstance(parallel, int) or parallel < 1:
-        reasons.append("max_parallel must be a positive whole number: the most tasks that run at once")
+        reasons.append("max_parallel must be a positive whole number: the most sandboxes at once")
     else:
         try:
             ceiling = sandbox_ceiling() if fits_vm else None

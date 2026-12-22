@@ -236,6 +236,8 @@ async def set_task_status(request: TaskStatusRequest) -> str:
     fields: dict = {"pr_url": request.pr_url} if request.pr_url else {}
     if request.reason_kind:
         fields.update(reason_kind=request.reason_kind, reason_facts=request.reason_facts or {})
+    if request.waiting_on is not None:
+        fields["waiting_on"] = request.waiting_on
     try:
         task = await asyncio.to_thread(
             lambda: _tasks().set_status(request.task_id, request.status, request.reason or None, **fields)
