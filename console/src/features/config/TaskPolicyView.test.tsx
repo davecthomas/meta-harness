@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
+import { MemoryRouter } from "react-router-dom";
 import { expect, test } from "vitest";
 import { TASK_POLICY_REMOVED, TaskPolicyView, viewOnly, type Staging } from "./ConfigViews";
 import { isChanged, setIn } from "./staging";
@@ -49,6 +50,21 @@ test("Sandboxes at once edits in place, refused above the VM's ceiling and stage
   expect(await screen.findByText("8, across all goals")).toBeTruthy();
   await waitFor(() => expect(screen.getByText("staged")).toBeTruthy());
   expect(screen.getByText("not saved")).toBeTruthy();
+});
+
+test("with auto-scaling on, Sandboxes at once shows the VM's slots and is read only", () => {
+  const staging: Staging = { ...viewOnly(POLICY), readOnly: false };
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter><TaskPolicyView policy={POLICY} maxSandboxes={28} autoscale staging={staging} /></MemoryRouter>
+    </MantineProvider>,
+  );
+  expect(screen.getByText("28, across all goals")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Edit Sandboxes at once" })).toBeNull();
+  expect(screen.getByText(/^Auto-scaling sets this/).textContent).toBe("Auto-scaling sets this to what the VM holds. Turn it off on Scale and cost to set it here.");
+  expect(screen.getByRole("link", { name: "Scale and cost" }).getAttribute("href")).toBe("/sysadmin/scale");
+  // Every other setting of the policy still edits.
+  expect(screen.getAllByRole("button", { name: /^Edit / }).length).toBeGreaterThan(0);
 });
 
 test("the budget policy is a switch: stop at budgets, or track spend only", async () => {

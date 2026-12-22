@@ -109,6 +109,9 @@ test("a refused save's reasons go to the tier, profile, repo or field they name"
   expect(reasonTarget("advanced", {}, "max_usd_by_size must be an object from issue size (small, medium, large) to an amount")).toBe("max_usd_by_size");
   expect(reasonTarget("advanced", {}, 'default_task_usd must be an amount above $0.00 and at most $1,000.00, such as "10.00"')).toBe("default_task_usd");
   expect(reasonTarget("advanced", {}, "max_parallel is not an Advanced setting. Remove it")).toBeNull();
+  // Two reasons about how the auto-scaling settings fit each other name a size in words.
+  expect(reasonTarget("advanced", {}, "Pick the largest size Muxxy may grow to.")).toBe("autoscale_ceiling");
+  expect(reasonTarget("advanced", {}, "Pick a smallest size that holds no more than the largest.")).toBe("autoscale_floor");
 });
 
 // The service's words for a remedy it refuses (`check_task_policy` in config/kinds.py). remedies.retry is the start
