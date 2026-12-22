@@ -468,17 +468,23 @@ async def writable_layer(run_id: str) -> int:
 
 # How long reading a container's peak memory may take: it is read as a run ends, before its sandbox is removed.
 PEAK_SECONDS = 3.0
+# The most bytes the slot table's column holds. A larger answer is no peak.
+PEAK_MOST_BYTES = 2**63 - 1
 
 
 async def peak_memory(container: str) -> int | None:
     """The most memory a container has used at once, in bytes, as its cgroup keeps it (memory.peak, cgroup v2 on a
     kernel from 5.19). None when it cannot be read: the container is gone, the kernel keeps no such file, or Docker
-    did not answer in PEAK_SECONDS. It never raises."""
+    did not answer in PEAK_SECONDS. A command inside the container reads it, so an answer that is no number of bytes
+    the slot table holds is None too. It never raises."""
     try:
         code, out, _ = await asyncio.wait_for(
             _docker("exec", container, "/bin/cat", "/sys/fs/cgroup/memory.peak"), timeout=PEAK_SECONDS
         )
-        return int(out) if code == 0 else None
+        if code != 0:
+            return None
+        peak = int(out)
+        return peak if 0 <= peak <= PEAK_MOST_BYTES else None
     except Exception as err:  # noqa: BLE001 - a record only: the run ends the same without it
         log.info("the peak memory of %s could not be read: %r", container, err)
         return None

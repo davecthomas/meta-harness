@@ -47,6 +47,10 @@ async def _none() -> tuple[list[str], str]:
     return [], ""
 
 
+# The task each sandbox of the test in progress was leased for.
+LEASED: list[str] = []
+
+
 @pytest.fixture
 def base(conn, monkeypatch):
     """A repo with two standing checks, whose second fails in the sandbox, and a record of what was run."""
@@ -57,6 +61,7 @@ def base(conn, monkeypatch):
     ran: list[str] = []
     emitted: list[tuple[str, dict, dict]] = []
     released: list[str] = []
+    LEASED.clear()
 
     async def base_head(name):
         return "b0b0b0"
@@ -64,7 +69,8 @@ def base(conn, monkeypatch):
     async def clone_at(tag, name, commit, ref, run_id):
         return None
 
-    async def lease(tag, run_id, ref, image, resources, services=()):
+    async def lease(tag, run_id, ref, image, resources, services=(), task_id=""):
+        LEASED.append(task_id)
         return None
 
     async def release(tag, run_id, ref):
@@ -103,6 +109,7 @@ async def test_two_tasks_on_one_base_commit_run_each_check_once_and_the_second_i
     found = await ActivityEnvironment().run(base_checks.run_base_checks, _asked(repo, "t-1", first.commit))
 
     assert ran == CHECKS, "each check, in the registry's order, in one sandbox"
+    assert LEASED == ["t-1"], "the sandbox's slot is its task's, so it goes when the task does"
     assert [c.command for c in found.failing] == ["uv run pytest -q"] and found.missing is False
     assert released == ["test-base"], "the sandbox goes when the checks end"
     kinds = [(kind, payload["command"], payload["passed"]) for kind, payload, _ in emitted]

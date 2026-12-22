@@ -243,7 +243,15 @@ async def test_a_finished_runs_release_heartbeats_so_the_run_is_not_started_agai
 
 
 @pytest.mark.parametrize(
-    "answer", [(1, "", "cat: /sys/fs/cgroup/memory.peak: No such file or directory"), (0, "max\n", ""), (0, "", "")]
+    "answer",
+    [
+        (1, "", "cat: /sys/fs/cgroup/memory.peak: No such file or directory"),
+        (0, "max\n", ""),
+        (0, "", ""),
+        # What a command inside the sandbox answers is not trusted: neither is a number of bytes the table holds.
+        (0, "-5\n", ""),
+        (0, f"{2**63}\n", ""),
+    ],
 )
 async def test_a_peak_that_cannot_be_read_is_none(monkeypatch, answer):
     async def docker(*args: str, env: dict[str, str] | None = None) -> tuple[int, str, str]:
