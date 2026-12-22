@@ -807,6 +807,15 @@ placed by the same rules as an issue (`board.own_link`, then `place`), with `ref
 Improve or Plan (`board.own_stage`). The Work tab draws each on the Board, the Graph and the Table, opening its task. It
 lists the same tasks as the Spend tab, less those whose issue left, and says "No issues yet" only when the goal has no task of any kind.
 
+**Issues another goal took.** An issue has one `planner.issue_link` row, so a new goal that takes an ended goal's issue
+deletes the old row. `store.move_link` is the one place that does it, for another goal's link: it deletes the link and
+writes `planner.issue_moved` (`goal_id` that lost it, `ref`, `title`, `repo`, `moved_at`) in one transaction. A second
+move updates `moved_at`. The table does not store the new goal. `GET /v1/goals/{id}/issues` answers `moved`: each such
+issue's `ref`, `title`, `moved_at` and `holder`, newest first. `holder` is read from `issue_link` each time through
+`store.holding(..., ended=True)`: the goal's `id` and `title`, with `system_health` and `another` set for a System
+health goal or another person's goal the reader may not see, or null when no goal has the issue. An issue the goal
+holds again is left out. Migration 0136 fills the table from `issue_joined` events whose issue another goal has now.
+
 **The Repos page** (`console/src/features/repos`) lists each repo with a running goal or a registry entry, a failing
 base first. Its Health tab reads `GET /v1/repos/health` (`planner/repo_health.py`): whether the base's newest
 checked commit passes on the code host and in the sandbox, the fix task for a failing base, how long the checks
