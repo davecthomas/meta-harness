@@ -22,7 +22,8 @@ This adds a goal type that hands an existing pull request to that loop.
      the field takes a pasted address.
    - "What to check or fix", optional. Left empty, the goal's statement is "Review and fix pull request #N.", and
      the pull request's own description says what it is for.
-   - **Stop after:** "Review and fix" or "Merge". Merge is the default, as every type defaults to its last stop.
+   - **Stop after:** "Review and fix" or "Merge". It starts on Review and fix (`GoalType.default_stop`), so a person
+     merges a pull request someone else wrote unless the goal's owner picks Merge.
 4. **Step 4:** autonomy, budget and Start after. A note says Stop after decides the merge, whatever the level.
 
 The goal's title is "Review #N: <the pull request's title>", cut to 80 characters, so no model call writes one.
