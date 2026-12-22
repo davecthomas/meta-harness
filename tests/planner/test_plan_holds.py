@@ -7,8 +7,8 @@ import dataclasses
 
 import pytest
 
-from meta_harness import db, errors, said
-from meta_harness.planner import actions, goal_changes, intake, needs, plan_holds, planning, plans, splits
+from meta_harness import db, errors, migrations, said
+from meta_harness.planner import actions, goal_changes, intake, needs, plan_holds, planning, plans, splits, store
 
 from . import test_intake
 from .test_intake import (
@@ -59,6 +59,11 @@ def _latest(goal):
 
 def _asked(goal):
     return [n["action"] for n in needs.of_goal(_goal(goal["id"]), [])]
+
+
+def _released(events):
+    """The refs of the `issue_released` events, in the order sent."""
+    return [payload["ref"] for name, payload in events.events if name == "issue_released"]
 
 
 def _held_for_its_problem(ref, why=WHY):
@@ -268,18 +273,20 @@ def test_plan_again_while_another_intake_drafts_keeps_the_hold(client, parts):
 
 def test_restore_leaves_an_issue_that_changed_since_plan_again_lifted_its_hold(client, parts):
     goal, ref = _held_alone(client, parts)
+    why = _link(ref)["held_reason"]
 
     def restored(change: str) -> tuple[bool, tuple]:
         with db.session(autocommit=True) as conn:
-            assert plan_holds.lift(conn, goal["id"], ref)
+            lifted = plan_holds.lift(conn, goal["id"], ref)
+            assert [(hold.ref, hold.reason) for hold in lifted] == [(ref, why)]
             conn.execute(f"UPDATE planner.issue_link SET {change} WHERE ref = %s", (ref,))
-            back = plan_holds.restore(conn, goal["id"], ref, plan_holds.reason(WHY))
+            back = plan_holds.restore(conn, goal["id"], lifted) == [ref]
             row = conn.execute(
                 "SELECT held_kind, held_reason FROM planner.issue_link WHERE ref = %s", (ref,)
             ).fetchone()
             conn.execute(
                 "UPDATE planner.issue_link SET held_kind = %s, held_reason = %s, dropped = false WHERE ref = %s",
-                (plan_holds.HOLD, plan_holds.reason(WHY), ref),
+                (plan_holds.HOLD, why, ref),
             )
         return back, row
 
@@ -290,7 +297,7 @@ def test_restore_leaves_an_issue_that_changed_since_plan_again_lifted_its_hold(c
     assert restored("dropped = true") == (False, (None, None)), "an issue removed from the goal stays out"
     assert restored(f"held_kind = '{plan_holds.UNPLANNED}', held_reason = 'Muxxy is planning it.'") == (
         True,
-        (plan_holds.HOLD, plan_holds.reason(WHY)),
+        (plan_holds.HOLD, why),
     ), "the sweep's own hold gives way"
 
 
@@ -321,14 +328,16 @@ def test_the_words_said_when_the_hold_stays_read_simply():
 
 
 def test_a_held_issue_whose_text_is_the_same_stays_held_and_one_that_changed_lifts(client, parts):
-    _, tracker, _ = parts
+    events, tracker, _ = parts
     goal, ref = _held_alone(client, parts)
     issue = tracker.issues[ref]
 
-    assert plan_holds.still_held(goal["id"], issue), "the first sweep keeps its text's hash"
-    assert plan_holds.still_held(goal["id"], issue), "the same text stays held"
+    assert plan_holds.still_held(goal["id"], issue, events), "the first sweep keeps its text's hash"
+    assert plan_holds.still_held(goal["id"], issue, events), "the same text stays held"
     changed = dataclasses.replace(issue, title="Fix the login page, again")
-    assert not plan_holds.still_held(goal["id"], changed)
+    assert _released(events) == []
+    assert not plan_holds.still_held(goal["id"], changed, events)
+    assert _released(events) == [ref]
     with db.session(autocommit=True) as conn:
         row = conn.execute("SELECT held_kind, held_text_hash FROM planner.issue_link WHERE ref = %s", (ref,)).fetchone()
         assert row == (None, None)
@@ -434,7 +443,7 @@ def test_an_issue_held_for_a_wait_on_an_unknown_name_names_it_and_asks_to_plan_a
     goal, first, _ = _two_held_by_a_wait(client, parts)
     link = _link(first)
 
-    text = said.held_text(plan_holds.HOLD, reason=link["held_reason"])
+    text = actions.held_view(link)["held_said"]["text"]
 
     assert text == (
         'Muxxy could not plan this issue: it waits on "nowhere", which isn\'t a task in this plan or an issue '
@@ -476,8 +485,237 @@ def test_a_plan_problem_of_another_kind_still_asks_to_edit_the_issue(client, par
     goal, ref = _held_alone(client, parts)
     link = _link(ref)
 
-    text = said.held_text(plan_holds.HOLD, reason=link["held_reason"])
+    text = actions.held_view(link)["held_said"]["text"]
 
     assert text.endswith("Edit the issue, or press Plan again.")
     need = _need_of(goal, ref)
     assert need["asks"] == "Edit the issue" and need["action"] == "edit_issue", need
+
+
+def _in_a_chain(client, parts, count=2):
+    """A watching goal's issues, each held: the first for a problem of its own, and each other one because it waits on
+    the one before it. No intake is open."""
+    events, tracker, tasks = parts
+    label = _label()
+    goal = _made(client, label)
+    refs = [
+        tracker.add(REPO, _number(), body=CHECKS, labels=[label], title=f"Fix page {n}") for n in range(1, count + 1)
+    ]
+    _turn(client.app)
+    [run] = _planning(tasks, goal)
+    waits = [
+        ("issue_planned", {"ref": ref, "decision": "keep", "depends_on": [before]})
+        for before, ref in zip(refs, refs[1:])
+    ]
+    _ends(events, run, [_broken(refs[0]), *waits])
+    _turn_of_plan(client, goal)
+    assert [_cause(ref) for ref in refs] == [None, *(plan_holds.HELD_WAIT + ref for ref in refs[:-1])]
+    return goal, refs
+
+
+def _holds(refs):
+    """What each issue's link records of its hold, for a test that it is put back whole."""
+    with db.session(autocommit=True) as conn:
+        return conn.execute(
+            "SELECT ref, held_kind, held_reason, held_cause, hold_auto_lifted FROM planner.issue_link "
+            "WHERE ref = ANY(%s) ORDER BY ref",
+            (refs,),
+        ).fetchall()
+
+
+def _closes(client, parts, goal, ref):
+    parts[1].issues[ref].state = "closed"
+    # Its close is recorded in this sweep, which took in the goal's issues before it.
+    _sweep(client, goal)
+
+
+def _is_removed(client, parts, goal, ref):
+    dropped = client.delete(f"/v1/goals/{goal['id']}/issues/{ref.replace('#', '%23')}", headers=OPERATOR)
+    assert dropped.status_code == 200, dropped.text
+
+
+def _moves_to_another_goal(client, parts, goal, ref):
+    _is_removed(client, parts, goal, ref)
+    other = _made(client, _label())
+    with db.session(autocommit=True) as conn:
+        assert store.add_refs(conn, other["id"], [(ref, REPO)], picked=False) == [ref]
+        # Held there for a problem of its own, which is no reason to hold an issue of this goal.
+        assert plan_holds.hold(conn, other["id"], {ref: plan_holds.reason(WHY)}) == [ref]
+
+
+def _has_its_hold_lifted(client, parts, goal, ref):
+    # By a path that knows nothing of the issues that wait on it.
+    with db.session(autocommit=True) as conn:
+        store.set_link_held(conn, ref, None)
+
+
+@pytest.mark.parametrize("ends", [_closes, _is_removed, _moves_to_another_goal, _has_its_hold_lifted])
+def test_an_issue_held_for_a_wait_is_freed_and_planned_once_the_issue_it_waits_on(client, parts, ends):
+    events, _, tasks = parts
+    goal, (first, second) = _in_a_chain(client, parts)
+    for _ in range(3):
+        _sweep(client, goal)
+    assert len(_planning(tasks, goal)) == 1 and _released(events) == [], "the wait is not over"
+    why = _link(second)["held_reason"]
+
+    ends(client, parts, goal, first)
+    _sweep(client, goal)
+
+    assert _link(second)["held_kind"] == plan_holds.UNPLANNED and _cause(second) is None
+    assert len(_planning(tasks, goal)) == 2 and second in _plan_issues(goal), "the same sweep starts its planning run"
+    sent = [payload for name, payload in events.events if name == "issue_released"]
+    assert sent == [{"ref": second, "goal_id": goal["id"], "held_reason": why}]
+
+
+def test_a_chain_of_three_is_freed_in_one_sweep(client, parts):
+    events, _, _ = parts
+    goal, (first, second, third) = _in_a_chain(client, parts, 3)
+    _closes(client, parts, goal, first)
+    assert [_link(ref)["held_kind"] for ref in (second, third)] == [plan_holds.HOLD] * 2
+
+    _sweep(client, goal)
+
+    assert [_link(ref)["held_kind"] for ref in (second, third)] == [plan_holds.UNPLANNED] * 2
+    assert set(_plan_issues(goal)) == {second, third}
+    assert _released(events) == [second, third]
+
+
+def test_an_issue_whose_own_text_changed_frees_the_ones_that_wait_on_it(client, parts):
+    events, tracker, _ = parts
+    goal, (first, second) = _in_a_chain(client, parts)
+    _sweep(client, goal)
+
+    tracker.issues[first].body = CHECKS + "\n\nKeep the old page."
+    _sweep(client, goal)
+
+    assert set(_plan_issues(goal)) == {first, second}
+    assert _released(events) == [first, second]
+
+
+def test_plan_again_that_plans_the_issue_says_each_hold_that_lifted_once(client, parts):
+    events, _, _ = parts
+    goal, refs = _in_a_chain(client, parts, 3)
+
+    pressed = _plan_again(client, goal, refs[0])
+
+    assert pressed.status_code == 200 and pressed.json()["lifted"] is True, pressed.text
+    assert set(_plan_issues(goal)) == set(refs)
+    assert _released(events) == refs
+
+
+@pytest.mark.parametrize("fails", ["starts no run", "says why", "raises"])
+def test_plan_again_that_starts_no_run_puts_back_every_hold_it_lifted(client, parts, monkeypatch, fails):
+    events, _, tasks = parts
+    goal, refs = _in_a_chain(client, parts, 3)
+    before = _holds(refs)
+
+    async def start(*args, **kwargs):
+        if fails == "says why":
+            raise errors.NotNow("this goal has spent its budget")
+
+    def unsaved(*args, **kwargs):
+        raise errors.OutsideError("the database did not answer")
+
+    monkeypatch.setattr(planning, "start", start)
+    if fails == "raises":
+        monkeypatch.setattr(goal_changes, "add", unsaved)
+    pressed = _plan_again(client, goal, refs[0])
+
+    assert pressed.status_code >= 500 or pressed.json()["lifted"] is False, pressed.text
+    assert _holds(refs) == before, "the same reasons and causes"
+    assert _released(events) == [], "no event names an issue that is still held"
+    _sweep(client, goal)
+    assert _holds(refs) == before and len(_planning(tasks, goal)) == 1
+
+
+def test_a_hold_put_back_keeps_that_the_sweep_had_lifted_it_once(client, parts, monkeypatch):
+    events, _, tasks = parts
+    goal, ref = _held_alone(client, parts, _unknown, UNKNOWN)
+    _sweep(client, goal)
+    [_, run] = _planning(tasks, goal)
+    _ends(events, run, [_unknown(ref)])
+    _turn_of_plan(client, goal)
+    before = _holds([ref])
+    assert before[0][3:] == (plans.UNKNOWN_WAIT, True)
+
+    async def started_none(*args, **kwargs):
+        return None
+
+    with monkeypatch.context() as patched:
+        patched.setattr(planning, "start", started_none)
+        assert _plan_again(client, goal, ref).json()["lifted"] is False
+
+    assert _holds([ref]) == before
+    _sweep(client, goal)
+    assert len(_planning(tasks, goal)) == 2, "no sweep plans it unasked a second time"
+
+
+def test_the_holds_of_the_issues_a_run_was_given_stay_lifted_when_plan_again_puts_the_rest_back(
+    client, parts, monkeypatch
+):
+    events, _, _ = parts
+    goal, (first, second) = _in_a_chain(client, parts)
+    monkeypatch.setattr(plan_holds, "in_run", lambda conn, goal_id, ref: ref == second)
+
+    async def started_none(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(planning, "start", started_none)
+    assert _plan_again(client, goal, first).json()["lifted"] is False
+
+    _held_for_its_problem(first)
+    assert _link(second)["held_kind"] != plan_holds.HOLD, "a run plans it now"
+    assert _released(events) == [second]
+
+
+def test_the_card_of_a_wait_on_a_held_issue_reads_the_issue_from_the_cause():
+    link = {
+        "ref": "jira:VL-2",
+        "state": "open",
+        "held_kind": plan_holds.HOLD,
+        "held_reason": plan_holds.reason("it waits on Fix the login page, which is on hold"),
+        "held_cause": plan_holds.HELD_WAIT + "jira:VL-1",
+    }
+
+    view = actions.held_view(link)
+
+    assert view["held_said"]["text"].endswith("It moves once VL-1 does.")
+    assert "Plan again" not in view["held_said"]["text"]
+    assert view["held_buttons"] == [] and view["lifted_by"] is None
+
+
+def test_the_cause_an_earlier_hold_left_says_nothing_of_a_hold_of_another_kind():
+    for cause in (plan_holds.HELD_WAIT + "jira:VL-1", plans.UNKNOWN_WAIT):
+        link = {"ref": "jira:VL-2", "state": "open", "held_kind": "size", "held_reason": "it is too large for one run"}
+        assert actions.held_view({**link, "held_cause": cause}) == actions.held_view(link)
+        need = {"action": "edit_issue", "ref": "jira:VL-2", "task_id": ""}
+        assert actions.asks(need, {}, None, {**link, "held_cause": cause}) == actions.ASKS["edit_issue"]
+
+
+OLDER = migrations.PACKAGE_DIR / "planner" / "migrations" / "0137_lift_waits_with_no_cause.sql"
+
+
+def test_the_migration_lifts_an_older_wait_that_has_no_cause_and_the_next_intake_plans_it(client, parts):
+    _, _, tasks = parts
+    goal, (first, second, third) = _in_a_chain(client, parts, 3)
+    # As a hold was recorded before a wait had a cause: the issue it waits on named by its title alone.
+    with db.session(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.issue_link SET held_cause = NULL, held_text_hash = 'x', held_reason = %s WHERE ref = %s",
+            (plan_holds.reason("it waits on Fix page 1, which is on hold"), second),
+        )
+    kept = _holds([first, third])
+
+    with db.session(autocommit=True) as conn:
+        conn.execute(OLDER.read_text().encode())
+
+    assert _holds([second]) == [(second, None, None, None, False)]
+    assert _holds([first, third]) == kept, "a wait with a cause and a problem of another kind stay held"
+    with db.session(autocommit=True) as conn:
+        text_hash = conn.execute("SELECT held_text_hash FROM planner.issue_link WHERE ref = %s", (second,)).fetchone()
+    assert text_hash == (None,)
+
+    _sweep(client, goal)
+
+    assert len(_planning(tasks, goal)) == 2 and second in _plan_issues(goal), "the next intake plans it again"
+    _held_for_its_problem(first)

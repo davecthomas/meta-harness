@@ -2121,9 +2121,14 @@ rest is saved as the next version (`planning.edit` with its `issues`). YOLO appr
 the owner to. Each issue taken out stays in the goal, held with the kind `plan_problem`. Its reason starts "Muxxy
 could not plan it:" and names the problem, and its card offers Plan again (`plan_again_issue`) and Open the issue
 (`actions.HOLD_BUTTONS`). A wait on a name no plan or issue has is said with that name, and its need asks for Plan
-again. An issue held only because it waits on a held issue says that issue's key, offers no button and is no need
-(`said.plan_wait`, `held_cause` `held_wait:<ref>`); lifting the held issue lifts it too (`plan_holds.free_waiters`).
-When no part is sound, every issue in the plan is held the same way and the intake ends
+again. An issue held only because it waits on a held issue records that issue as its cause (`issue_link.held_cause`,
+`held_wait:<ref>`). Its card reads the cause (`plan_holds.awaited`), says that issue's key and offers no button. It is
+no need, because the wait ends by itself. It stays held only while the issue it waits on is open in the same goal, not
+removed, and itself held as `plan_problem` (`plan_holds.release_over`). The rule repeats until it frees nothing, so a
+chain of waits ends in one call. The sweep runs it before it takes in the goal's issues (`plan_holds.release_ended`),
+so the same sweep starts the intake that plans what it freed. A close that a sweep records frees its waiters at the
+next sweep. Each lift of a hold runs the rule too, in the same transaction. When no part is sound, every issue in the
+plan is held the same way and the intake ends
 (`intake.close`), so the next sweep plans the issues that joined since. `intake.refs` leaves a held issue out, so
 no sweep plans it by itself. The first sweep after the hold keeps a hash of its text (`issue_link.held_text_hash`).
 When the text changes, the sweep lifts the hold (`plan_holds.still_held`) and the next intake plans it. A hold whose
@@ -2135,9 +2140,11 @@ held until its text changes or Plan again is pressed, which clear the record. Ot
 unasked. Plan again
 on the card lifts the hold too (`plan_holds.lift`, through `POST /v1/goals/{id}/issues/{ref}/plan-again`) and
 starts the goal's planning run with the issue named in its change (`goal_changes_apply`). If saving the change
-fails, or the planning run under way afterwards was not given the issue (`plan_holds.in_run`), the hold goes back
-on with its reason (`plan_holds.restore`), and the answer says the issue stays on hold. A run another intake
-started before the press is one such run. Approving applies the plan,
+fails, or the planning run under way afterwards was not given the issue (`plan_holds.in_run`), every hold the press
+lifted goes back on, the issue's own and its waiters', each with its reason and cause (`plan_holds.restore`). The answer
+then says the issue stays on hold. A run another intake started before the press is one such run. Each `plan_problem`
+hold that the sweep or Plan again lifts has an `issue_released` event (`plan_holds.record`). It is sent once the write
+is saved, and never for a hold that was put back. Approving applies the plan,
 clears `intake_at` and sweeps the goal, with no status move (`service.activate`). Plan again on a watching goal
 reruns the intake with the note and moves no status (`intake.again`). A Plan again whose run does not start
 closes an intake that has no plan of its own yet (`intake.back`). Every intake run counts against the budget, and

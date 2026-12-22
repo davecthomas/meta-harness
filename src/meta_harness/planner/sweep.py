@@ -234,6 +234,10 @@ async def sweep_goal(
             await _complete_pull_request_goal(goal, tasks, events, result, host)
         await _check_budget(goal, tasks, events, result)
         return result
+    # First, so an issue whose wait on a held one is over is taken in below and planned with the others. A close
+    # this sweep records later frees its waiters at the next one: a hold lifted after the issues were taken in
+    # would leave an issue that nothing holds and nothing plans until then.
+    await asyncio.to_thread(plan_holds.release_ended, goal["id"], events)
     seen: set[str] = set()
     for repo in goal["repos"]:
         try:
@@ -718,7 +722,7 @@ async def _take_in_one(
         return
     if existing and existing.get("held_kind") == plan_holds.HOLD and not existing["task_id"]:
         # An intake could not plan it: it stays held until its text changes (plan_holds.still_held).
-        if await asyncio.to_thread(plan_holds.still_held, goal["id"], issue):
+        if await asyncio.to_thread(plan_holds.still_held, goal["id"], issue, events):
             result.held.append(issue.ref)
             return
         existing = await asyncio.to_thread(_link, issue.ref)
