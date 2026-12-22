@@ -361,8 +361,7 @@ It changes what Muxxy records and nothing it starts, so a mistake in it costs no
 - **Holds:** `scheduler.sandbox_slot`, the slot routes and `clients.scheduler()`. The Lease step asks and the
   release gives back with the peak memory, and the scheduler gives every slot at once. A worker that finds a
   scheduler without the route starts its sandbox and logs a warning, since old and new code run side by side
-  during the deploy. The slot check moves last. `scheduler.demand_minute` is written each pass. The Users page's
-  line reads the slot table.
+  during the deploy. The slot check moves last. `scheduler.demand_minute` is written each pass.
 - **Tests:** a run's slot is recorded from its ask to its removal, with its peak memory. A run that ended frees its
   slot at the next pass. A task in a paused goal gets the goal's hold. The minute's row keeps the larger values.
 - **After it deploys:** for a day, the slots given match the sandbox containers on the VM at every check, and no
@@ -375,7 +374,7 @@ records.
 
 - **Holds:** the scheduler gives slots in `fair_order`. A run waits when none is free, with its sentence on the
   task. Admission counts slots, and a drain gives none. The hold's sentence, the field's label and the goal forms
-  change.
+  change. The Users page's line reads the slot table, now that its count and its limit are the same thing.
 - **Tests:** a fix run of a task in flight waits when every slot is in use and starts when one frees. A task with
   3 attempts takes 3 slots. A new person's first task gets the next free slot ahead of another person's waiting
   runs. A slot whose worker died comes back. During a drain no waiting run gets a slot. A recorded history replays
