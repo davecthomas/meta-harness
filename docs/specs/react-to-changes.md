@@ -2,34 +2,100 @@
 
 ## Why
 
-VL-16721 waited on VL-16717, which merged and closed on Dec 21, 2026. A day later VL-16721's card still said VL-16717
-was on hold and asked a person to act. Muxxy had recorded the close as an event. Nothing in the planner was listening.
+VL-16721 waited on VL-16717. VL-16717 merged and closed on Dec 21, 2026. A day later VL-16721 was still on hold, and
+its card still said VL-16717 was on hold.
 
-That is one case of a wider fault. Muxxy keeps an ordered log of events, and the console follows it. The services
-mostly do not. They learn of each other's changes in other ways, and each has a gap:
+No event was lost. Two other things went wrong:
 
-| How a service learns of a change today | Where | The gap |
+- **The wait was kept as a sentence.** The hold recorded "it waits on …, which is on hold", and nothing that code
+  could read about what it waited on. So no code could find the waiter when VL-16717 moved on.
+- **Nothing was asked what ends the wait.** Code frees a waiter when the hold it waits on is lifted
+  (`plan_holds.free_waiters`). When the awaited issue closes, is removed or moves to another goal, nothing frees it.
+
+This is one case of a wider fault. A change is written in one place, and what depends on it is in another. Nothing
+makes the author of either say how the two meet. So each kind of dependent misses changes:
+
+| Who depends on a change | How it learns today | The gap |
 |---|---|---|
-| A timer looks at everything | 16 passes, from 2 seconds to 1 hour apart | Late by up to a full turn, at every step of a chain |
-| Code written for one case frees one waiter | `plan_holds.free_waiters` | A case with no code waits forever, as VL-16721 did |
-| A stored sentence is read back | `said.plan_wait` | It says what was true when it was written |
-| Everything is compared with a minute ago | `needs.watch` | Some writes record no event, so no service can react to them |
+| A page | The console's one stream of events | A write that records no event reaches no page. The needs watch finds some, up to 60 seconds late |
+| A system action | A timer reads everything: 16 passes, from 2 seconds to 1 hour apart | Late by up to a turn at every step of a chain. A case with no rule waits forever, as VL-16721 did |
+| A person | Needs, for their own work. A sysadmin's Inbox, for two kinds of event | A sysadmin is not told when a task in another user's goal stops stuck |
 
-The delay adds up. VL-16717's pull request merged at 6:20 PM CST, its task closed at 6:27, and its issue was recorded
-as closed at 6:29.
+The delay is real and smaller than it looks. VL-16717's pull request merged at 6:20 PM CST. Its task closed at 6:27,
+once the merge commit's checks had passed, and that wait is by design. Its issue was recorded closed at 6:29. Those
+two minutes are the timer, and every later step in a chain waits for it again.
+
+## The approach
+
+**Records decide. Events say when to look.**
+
+The console already works this way: it draws what the services serve, and reads again when an event names a change.
+The services get the same split.
+
+- A rule that reads the current records decides what Muxxy does next. It gives the same answer however it was
+  asked: by an event, by the timer, or twice.
+- An event only wakes the part that holds the rule. A service keeps the events it records in memory until they are
+  sent, so a process that dies loses them. A lost event then costs one turn of the timer, never a wrong state.
+- The timer stays, as the net under the events.
+
+The other design, where the event carries the action, leaves a wrong state behind every lost, late or repeated
+event. To be safe it needs each event written in the same transaction as its change, a kept place for every
+subscriber, and every handler safe to run twice. Muxxy would still need the rules that read the records, to repair
+what that missed. So the rules come first, and events make them quick.
+
+Two kinds of reader follow:
+
+| Reader | May it miss an event? | How it reads |
+|---|---|---|
+| A page, a kept answer, a pass that is woken | Yes: it reads the records again | The follower, below |
+| A reader that makes one record from each event: milestones, System health, a sysadmin's Inbox | No | The log itself, as today. Milestones and System health keep their place beside their work, and the Inbox reads the last week |
+
+## Where a change starts and who depends on it
+
+Each row is a change that something else depends on. An event also tells every page that shows what it changed,
+so a change with no event tells no page. "No event" is a gap this spec closes.
+
+| Change | Its event today | The system action that must follow | The people told |
+|---|---|---|---|
+| A task changes status | `task_status_changed`, at every write | The goal turn tells and closes a closed task's issue, queues the tasks that waited on it and meets a goal with nothing left. It reads an ended planning or review run. The Task Manager gives a failed task its remedy. Admission starts a queued task | The goal's owner, in Needs |
+| The Task Manager decides who has a task | `task_standing`. A stop is only logged | None | The goal's owner, in Needs. No sysadmin |
+| A pull request merges or closes | `pull_request_merged`, `pull_request_closed` | The task of one a person merged or closed is ended. The goal turn files a merge's follow-ups | The owner, once, for their first merge |
+| A base branch's checks ran | `base_check_ran` | The goal turn files or removes the fix issue. The Task Manager moves the tasks that waited on the base | Nobody |
+| An issue joins, leaves or closes | `issue_added`, `issue_joined`, `issue_dropped`, `issue_closed` | The goal turn frees the issues and queues the tasks that waited on it, plans a new one, meets a goal with nothing left, starts a goal that waited | The owner, in Needs |
+| An issue reopens | No event | The goal turn plans or runs it again | Nobody |
+| An issue is held | No event | None | The owner, in Needs, once the needs watch finds it |
+| An issue's hold lifts | `issue_released` for Run anyway alone. Plan again, an edit of the issue, a repo chosen and a person's step done send none | The goal turn frees the issues that waited on it, and its intake plans it | The owner, in Needs |
+| A goal changes or is met | `goal_changed` for every change, `goal_met` | The goal turn starts a goal that waited on it. The Task Manager and admission hold or move its tasks | The owner. A user whose goal a sysadmin stopped gets a notice |
+| A plan is saved, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | The approval sweeps its goal in the same request, which makes the tasks. The goal turn takes a YOLO goal's next step | The owner, in Needs |
+| A Muxxy dev's change waits, is approved or is sent back | `approval_waits`, `approval_given`, `approval_sent_back` | The run goes on in the same request | Every sysadmin, in Needs. The dev, when it is sent back |
+| The configuration is saved | `config_changed` | The tracker sign-in check and the label watch look again | Nobody: every console's pages change |
+| A user's role, access or keys change | `user_role_changed`, `user_deprovisioned`, and the key and connection events | A former Muxxy dev's work ends | The user's own pages. Sysadmins, of a first sign-in |
+| An outside system goes down or comes back | `outside_observed` | The Task Manager retries the tasks that waited on it | Nobody: every console's pages change |
+| Muxxy logs an error or a warning | `service_problem` | System health keeps the problem and files its issue | Sysadmins, on the Health page and in the Inbox |
+| Something changes in GitHub or Jira | None: Muxxy asks | Each turn reads it | As the change it leads to |
+| Time passes: a wait's limit, a goal standing still | None | The timer's turn | As the change it leads to |
+
+A dependent is declared in one place for its kind:
+
+| Dependent | Declared in | What it gets |
+|---|---|---|
+| A page | `CHANGES` in `events/types.py`, as today | The kinds of data an event changes |
+| A system action | `on`, where its pass starts | A wake, with what the events name |
+| A person | `needs.py` for what they owe, `informs.BUILDERS` for a sysadmin's Inbox, `notices.KINDS` for one person once | A need, an Inbox item or a notice |
+
+`signals.table()` builds the first table from these declarations and from `events/announced.py`. The design doc
+holds what it builds, and a test fails when the two differ. So the map is read in one place and cannot go stale.
 
 ## The rule
 
-The console already has the right rule: a read names the changes that make it out of date, and a timer is only for
-what no event says, with the reason beside it. **The services get the same rule.**
-
-1. **Everything that repeats says what wakes it**, or why no event can.
-2. **An event says when to look, never what to do.** The pass reads current records and decides from them, so a lost,
-   late or repeated event does no harm.
-3. **The timer stays as the safety net**, on its own clock. Wakes never postpone it.
-4. **A change that others wait on is announced** by the code that makes it.
-5. **A wait is stored as data:** what it waits on, never only a sentence about it.
-6. **A wake never makes a paid call, or the retry of a failed call, come sooner.** Each keeps its own stored wait.
+1. **A change that others depend on is announced** by the code that makes it, once the change is saved.
+2. **Whatever depends on it says so** in the one place for its kind.
+3. **An event says when to look, never what to do.** The pass reads current records and decides from them, so a
+   lost, late or repeated event does no harm.
+4. **Everything that repeats says what wakes it**, or why no event can.
+5. **The timer stays as the safety net**, on its own clock. Wakes never postpone it.
+6. **A wait is stored as data:** what it waits on and what ends it, never only a sentence.
+7. **A wake never makes a paid call or a retry happen more often.**
 
 A test enforces each rule that code can break.
 
@@ -37,129 +103,169 @@ A test enforces each rule that code can break.
 
 ### One follower: `events/following.py`
 
-`Follower` reads the event service's live stream (`GET /v1/events/tail`) and hands each event to the subscribers that
-named its type. The stream already sends late commits, drops repeats and wakes when an event commits. `kept` moves to
-the follower and its own loop is deleted.
+`Follower` reads the event service's live stream (`GET /v1/events/tail`) through `Remote.lines` and hands each event
+to the subscribers that named its type. The stream already sends late commits, drops repeats and wakes when an
+event commits.
 
-- Each line it reads, including the keepalive sent every 5 seconds, counts as hearing the log. After 30 silent seconds
-  the connection is lost. It also checks at each line whether its process is stopping, so it never holds up a deploy.
-- It reads the newest position before it connects. After a lost connection it resumes 1,000 positions back, never
-  before its first position, and skips the ids it has already handed out.
+- Each line it reads, including the keepalive sent every 5 seconds, counts as hearing the log. After 30 silent
+  seconds the connection is lost (`quiet=30`).
+- It starts at the newest position. After a lost connection it resumes 1,000 positions back, never before its first
+  position, and skips the ids it has already handed out.
+- It runs in every copy of a service, as kept answers do. A pass is woken only in the copy that leads, and that
+  copy's first turn is the timer's.
 - While the log cannot be read it tells its subscribers. Kept answers are dropped, as today, and passes go on by
   timer.
-- The event service returns each event's `goal_id`, worked out from its task when the event does not name it. It does
-  this today only for the console's stream.
+- The tail returns each event's `goal_id` when asked (`goals=true`), worked out from its task when the event does
+  not name it. It does this today only for the console's stream. An event service from before this answers without
+  it for the seconds of a deploy, and an event that names a task then wakes its passes for everything.
+- `passes.every` runs it, one connection to a turn, so a lost connection is logged and tried again like any pass.
+- `Follower.hear(event)` is the one way in, and a test calls it. `tests/settling.py` waits for the turns a wake
+  started, so a test reads what an event promised.
 
-Milestones and System health turn events into records, so each must move its saved position together with its own
-work. They keep their readers and positions. `health/deploys.py` gets the one-minute wait that `health/store.py` has,
-because today it can miss a late commit.
+`kept` hears from the follower, and its own read of the log every 2 seconds is deleted. That read can miss an event
+that commits late.
+
+Milestones, System health and a sysadmin's Inbox make a record from each event, so each keeps its own reader and
+its place. `health/deploys.py` gets the one-minute wait that `health/store.py` has, because today it can miss a late
+commit.
 
 ### Passes that wake: `passes.every`
 
 `passes.every` requires one of two new arguments: `on`, the event types that wake the pass, or `why`, the reason no
-event can. The turn is given a `Woken`: `everything` on the timer, or the goals, tasks and issues the events name.
+event can. A pass with `on` has a turn that takes a `Woken`: `everything` on the timer, or the goals, tasks, issues
+and repos the events name. The pass works out its own items from those names.
 
-- An event that names no goal, task or issue, such as `config_changed`, means `everything`.
-- `base_check_ran` means every open task in its repo, since all of them wait on that base branch.
-- An issue leads to the goal that holds it and to each goal with an issue that waits on it (`held_cause`,
-  `depends_on`, `plan_depends_on`).
-- Turns of one pass never overlap. Events that arrive during a turn wait for the next, so ten closes in one goal make
-  one turn.
-- Woken turns start at least 10 seconds apart. This limits the calls to Jira and GitHub.
-- A pass that wakes itself for the same item five times in a row stops waking for that item until the timer's turn,
-  and Muxxy logs an error that names the event.
+- An event that names none of them, such as `config_changed`, means `everything`.
+- Turns of one pass never overlap. Events that arrive during a turn wait for the next, so ten closes in one goal
+  make one turn.
+- Woken turns start at least 10 seconds apart. A goal's turn reads its tracker and its pull requests, and this
+  keeps a busy goal to six such reads per minute.
+- A pass that wakes itself for the same item five times in a row stops waking for that item until the timer's
+  turn, and Muxxy logs an error that names the event. A turn that changes nothing records nothing, so only a defect
+  gets that far.
+- A woken turn leaves an item to the timer when its last turn ended with an error, or when it waits on something
+  asked again at each look. That keeps rule 7 for every retry.
 - Work on a goal still runs as that goal's own work (`Work.for_goal`), so the right person pays.
-
-### Counting what events missed
-
-When a timer turn finds work that a recorded change should have brought, it calls `Woken.caught(item)`. A minute later
-Muxxy looks in the log for an event about that item that the pass listens for, sent since the last timer turn and by
-something other than this turn. Finding one means the timer was only quicker. Finding none counts as a miss, shown on
-the Health page by pass.
-
-Changes found by asking Jira or GitHub, and changes that come with time, are not counted. A miss is a count and files
-no issue, because a false report would start paid work.
 
 ### Announced changes: `events/announced.py`
 
-One table maps each field that others wait on to the event that announces it:
+One table maps each field that others depend on to the event that announces it:
 
 | Field | Announced by |
 |---|---|
-| `issue_link`: `state`, `dropped`, `goal_id`, `task_id` | `issue_closed`, `issue_dropped`, `issue_added`, `issue_joined`, and a new `issue_reopened`, since a reopen sends nothing today |
+| `issue_link`: `state`, `dropped`, `goal_id`, `task_id` | `issue_closed`, `issue_dropped`, `issue_added`, `issue_joined`, and a new `issue_reopened` |
 | `issue_link`: `held_kind`, `held_cause` | `issue_released` for every lift, and a new `issue_held` |
 | `goal`: `status` | `goal_changed`, `goal_met` |
 | `task`: `status` | `task_status_changed` |
-| `repo_rule` | A new `repo_rule_changed` |
 
-The table in the code also names the functions that may write each field, and each sends its event after its
-transaction commits. A test finds every other write. Those that exist today go on a list that only gets shorter. Other
-fields, such as a title or a label, are not covered.
+The table also names the functions that may write each field. Each returns what it changed, and its caller sends
+the event once the write is saved, as `issue_added` is sent today. A test finds every other write. 29 functions
+write the `issue_link` fields today, most of them in `planner/store.py`. Those that send no event go on a list that
+only gets shorter.
+
+Each new event names the kinds of page data it changes in `CHANGES`, so a page that shows a hold or a reopened
+issue changes at once. Other fields, such as a title or a label, are not covered. Nothing waits on a repo's learned
+rules: a coding run reads them as it starts.
 
 ### Waits as data: `waits.py`
 
 One registry has an entry for each kind of wait: issue holds (`failures.HOLDS`), queued tasks' holds
-(`scheduler/holds.py`), and the Task Manager's waits (`rules.GOES_STALE`, `ENDS_ITSELF`). Each entry says what ends
-the wait: an event, a time, a person, or a question asked again on each look. A test fails a kind with no entry, and
-an entry whose event no pass subscribes to.
+(`scheduler/holds.py`), and the Task Manager's waits (`rules.GOES_STALE`, `ENDS_ITSELF`). The lists stay where they
+are. Each entry says what ends the wait: an event, a time, a person, or a question asked again at each look. A test
+fails a kind with no entry, and an entry whose event no pass names in `on`.
+
+### People are told
+
+A person is a dependent like any other. Three lists exist, and each new case goes in one of them:
+
+| List | Who reads it | Decided from |
+|---|---|---|
+| Needs (`needs.py`) | The owner of the work. Every sysadmin, for what only a sysadmin can give in any user's goal | The records |
+| A sysadmin's Inbox (`informs.BUILDERS`) | Every sysadmin. It asks nothing | One entry for each event type |
+| Notices (`notices.KINDS`) | One person, once | Added by the code that makes the change |
+
+The first new case: **a task in another user's goal stops stuck.** Today its owner reads it in Needs and no sysadmin
+is told, though it may be the first sign that Muxxy is at fault.
+
+- The Task Manager records a new `task_stopped` event where it logs a stop today (`stops.logged`): the task, its
+  goal, the goal's owner, the cause and the reason.
+- `informs.BUILDERS` gets an entry for it. The item names the owner and the task, says the reason, and links to
+  the task. It shows as a notification on every sysadmin's open console.
+- A sysadmin is not served an item about their own goal. Their Needs list already has it.
 
 ## What each pass does
 
 | Pass | Timer today | Woken by |
 |---|---|---|
-| Goal turn: release, sweep, reviews, plans | 60 s | `task_status_changed`, `issue_closed`, `issue_dropped`, `issue_added`, `issue_reopened`, `issue_released`, `plan_approved`, `goal_met`, `goal_changed` when the status changed |
-| Task Manager | `MH_SUPERVISOR_SECONDS` | `task_status_changed`, `pull_request_merged`, `issue_closed`, `base_check_ran`, `outside_observed`, `config_changed` |
+| Goal turn: release, sweep, reviews, plans | 60 s | `task_status_changed`, `issue_closed`, `issue_dropped`, `issue_added`, `issue_reopened`, `issue_released`, `base_check_ran`, `goal_met`, `goal_changed` when the status changed |
+| Task Manager | `MH_SUPERVISOR_SECONDS`, 60 s when not set | `task_status_changed`, `pull_request_merged`, `issue_closed`, `base_check_ran`, `outside_observed`, `config_changed`, `goal_changed` when the status changed |
 | Former Muxxy devs | 300 s | `user_role_changed`, `user_deprovisioned` |
 | Label watch | set by the sysadmin | `config_changed`, `goal_watch_set` |
 | Tracker sign-in check | 15 s | `config_changed` |
-| Goal updates, Overview report | in the sweep's turn | Timer only: each turn may pay for a model call |
-| System health, its assignee match and its filing | in the sweep's turn | Timer only: it reads events a minute old |
-| Follow-ups, security alerts, pick-up recheck, task naming | in the sweep's turn | Timer only: hourly or daily work, or work no other part waits on |
-| Admission | 3 s | Timer only: it ranks the whole queue each time, and 3 seconds is quick enough |
-| Milestones | 15 s | Timer only: it reads the log itself |
+| Following events | one connection to a turn | Timer only: it is what hears the events |
+| Admission | `MH_ADMISSION_SECONDS`, 3 s when not set | Timer only: it ranks the whole queue each time, and 3 seconds is quick enough |
+| Milestones | 15 s | Timer only: it reads the log itself and keeps its place |
 | Needs watch | 60 s | Timer only: it finds what changes with time |
 | Repo lessons | 1 hour | Timer only: it learns once a day from each repo's work |
-| Outside watch, shipped version, repo health, cost harvest, run folders | 30 s to 1 hour | Timer only: they read GitHub, Google Cloud or the disk |
+| Outside watch, shipped version, repo health, cost harvest, run folders | 30 s to 1 hour | Timer only: they read GitHub, Google Cloud, status pages or the disk |
 
-**The goal turn stays one pass, in today's order.** Its parts rely on that order: a goal whose review passed is
-planned in the same turn. They also share a lock that cannot be taken twice. A woken turn runs the same steps for the
-named goals only, except release. Release checks every waiting goal, because `goal_met` names the goal that ended and
-not the ones waiting on it, and the check reads only the database. The timer-only rows of the sweep's turn become
-passes of their own, so a wake does not run them.
+**The goal turn stays one pass, and the timer's turn is today's turn, unchanged.** Its parts rely on their order: a
+goal whose review passed is planned in the same turn. They also share a lock that cannot be taken twice. A woken
+turn runs only the steps of the named goals, in the same order: the sweep of one that is active or out of budget,
+the review turn, the plan turn, and the collecting of a paused goal's plan. Release is the exception. It checks
+every waiting goal, because `goal_met` names the goal that ended and not the ones waiting on it, and the check reads
+only the database.
+
+The planner names the goals of a wake: the goal an event names, the goal that holds an issue it names, each goal
+with an issue that waits on that issue (`held_cause`, `depends_on`, `plan_depends_on`), and each goal that works in
+a repo it names. `plan_approved` wakes nothing: the approval sweeps its goal itself.
+
+The rest of the sweep's turn runs on the timer's turn only:
+
+| Part | Why no wake |
+|---|---|
+| Goal updates, the Overview report | Each turn may pay for a model call |
+| System health, its assignee match and its filing | It reads events a minute old |
+| Follow-ups of goals no sweep covers, security alerts, the pick-up recheck, task naming | Hourly or daily work, or work no other part waits on |
 
 **A woken Task Manager turn still lists every open task**, because a task's standing depends on the tasks it waits
-for. It decides only the named tasks and those blocked by them. Only a timer turn clears old standings and replaces
-the counts the Task Manager's page shows. A woken turn that cleared standings would delete every other task's retry
-count.
+for. It decides only the named tasks and those blocked by them. `base_check_ran` names every open task in its repo,
+and `goal_changed` every open task of its goal. Only a timer turn clears old standings and replaces the counts the
+Task Manager's page shows. A woken turn that cleared standings would delete every other task's retry count.
 
 ## The reported fault
 
 - **The release rule.** `plan_holds.release_over(conn, goal_id)` replaces `free_waiters`. An issue held with
   `held_wait:<ref>` stays held only while `<ref>` is open, in the same goal, not removed, and itself held as
   `plan_problem`. The rule repeats until it frees nothing, so a chain ends in one call. The sweep runs it before
-  taking in issues, and `lift` runs it in its own transaction.
-- **Plan again that starts no run.** `lift` returns every hold it lifted, with reason and cause. `restore` puts all of
-  them back, so no waiter is freed by mistake and each keeps its cause. `issue_released` is sent once the outcome is
-  known.
+  taking in issues, and `lift` runs it in its own transaction. `issue_released` is sent for each issue it frees.
+- **Plan again that starts no run.** `lift` returns every hold it lifted, with reason and cause. `restore` puts all
+  of them back, so no waiter is freed by mistake and each keeps its cause. Today `restore` puts back one hold and
+  drops its cause. `issue_released` is sent once the outcome is known.
 - **The card.** `actions.lifted_by`, `actions.asks` and `said.held_text` read `held_cause` for a `plan_problem` hold.
-  `said.plan_wait` and its patterns are deleted. A wait on a held issue offers no Plan again, because it ends by
-  itself.
-- **Older holds.** A migration fills `held_cause` where the reason names exactly one issue of the same goal, by key or
-  by the start of its title. Any other keeps its Plan again button.
+  `said.plan_wait`, `said.plan_wait_of` and their patterns are deleted. A wait on a held issue offers no Plan again,
+  because it ends by itself.
+- **Older holds.** For 19 hours on Dec 21, 2026, a hold for a wait recorded no cause, and named the issue it
+  waited on by its title. VL-16721's is one. A migration lifts each of them once: a `plan_problem` hold with no
+  cause whose reason says it waits on an issue that is on hold. Its goal's next intake plans it again, and a plan
+  that still has the problem holds it again, with its cause. That is one planning run for each goal with such a
+  hold. Matching a title to an issue could free the wrong one.
 
 ## Order of work
 
-Each step ships alone.
+Four pull requests. Each ships alone.
 
-1. **The reported fault**, with `issue_released` sent for every lift.
-2. **The foundation:** `Follower`, `goal_id` on events, `on` and `why`, and the late-commit fix in
-   `health/deploys.py`. Every pass declares its `why` or `on`; the goal turn and the Task Manager keep their timers
-   for now, on a list of passes still to move.
-3. **The goal turn wakes.** First list its paid calls and its retries of failed calls, and give a stored wait to each
-   that has none.
-4. **The Task Manager wakes**, after the same check. A failure its model could not read is one such call: today only
-   the timer spaces its tries.
-5. **Announced changes, the registry of waits, and the count of misses.**
+1. **The reported fault**, as above.
+2. **The follower and waking passes:** `Follower`, `goal_id` on the tail, `on` and `why`, `kept` on the follower,
+   and the late-commit fix in `health/deploys.py`. Every pass declares its `on` or its `why`. Former Muxxy devs, the
+   label watch and the tracker sign-in check wake. The goal turn and the Task Manager keep their timers, on a list
+   of passes still to move.
+3. **The goal turn and the Task Manager wake.** First check that each model call their turns can make is asked once
+   for each fact: sizing, the issue builder, repo picking, splitting, plan suggestions, the completing summary, the
+   writing pass of a follow-up or a tracker comment, the runs a turn starts, and the Task Manager's reading of a
+   failure. One that is asked again at each turn runs on the timer's turn only.
+4. **Every dependent is declared:** announced changes with the three new events, the registry of waits,
+   `signals.table()` in the design doc, and the sysadmin's Inbox item for a task that stops in another user's goal.
 
 ## Done when
 
@@ -175,9 +281,13 @@ Each step ships alone.
 - A late event still wakes its pass, and one read twice wakes it once.
 - Steady events do not delay the timer's turn.
 - A woken turn leaves the standing of every task it was not asked about unchanged.
-- Twenty wakes for one goal make no more paid calls than one timer turn.
-- Tests fail a pass with neither `on` nor `why`, a kind of wait with no entry, and a write to an announced field
-  outside the named functions.
+- Twenty wakes for one goal make no more paid calls than one timer turn, and a goal whose last turn failed is not
+  woken.
+- A page that shows an issue changes when the issue is held, released or reopened, with no wait for the needs
+  watch.
+- A sysadmin's Inbox shows a task that stopped stuck in another user's goal, and none of their own.
+- Tests fail a pass with neither `on` nor `why`, a kind of wait with no entry, a write to an announced field
+  outside the named functions, and a design doc whose table of changes differs from the declarations.
 
 ## Out of scope
 
@@ -186,6 +296,8 @@ Each step ships alone.
   listen.
 - **The short-lived caches** of roles, trust, keys and settings. They last 5 to 30 seconds, and they decide access and
   who pays. Moving them to `kept.Answers` is its own spec.
-- **A message broker, or events written in the same transaction as the change.** The timers cover a lost event, and
-  the count of misses will show whether that is enough.
+- **A message broker, or events written in the same transaction as the change.** The rules read the records and the
+  timers cover a lost event, so no action depends on one arriving.
+- **A count of what the events missed.** Every pass would need code to tell what its timer found from what an event
+  should have brought. The tests above and the table of changes prevent what it would count.
 - **Rebuilding state from events.** The tables stay the record.
