@@ -86,7 +86,7 @@ One table maps each field that others wait on to the event that announces it:
 
 | Field | Announced by |
 |---|---|
-| `issue_link`: `state`, `dropped`, `goal_id`, `task_id` | `issue_closed`, `issue_dropped`, `issue_added`, `issue_joined` |
+| `issue_link`: `state`, `dropped`, `goal_id`, `task_id` | `issue_closed`, `issue_dropped`, `issue_added`, `issue_joined`, and a new `issue_reopened`, since a reopen sends nothing today |
 | `issue_link`: `held_kind`, `held_cause` | `issue_released` for every lift, and a new `issue_held` |
 | `goal`: `status` | `goal_changed`, `goal_met` |
 | `task`: `status` | `task_status_changed` |
@@ -107,7 +107,7 @@ an entry whose event no pass subscribes to.
 
 | Pass | Timer today | Woken by |
 |---|---|---|
-| Goal turn: release, sweep, reviews, plans | 60 s | `task_status_changed`, `issue_closed`, `issue_dropped`, `issue_added`, `issue_released`, `plan_approved`, `goal_met`, `goal_changed` when the status changed |
+| Goal turn: release, sweep, reviews, plans | 60 s | `task_status_changed`, `issue_closed`, `issue_dropped`, `issue_added`, `issue_reopened`, `issue_released`, `plan_approved`, `goal_met`, `goal_changed` when the status changed |
 | Task Manager | `MH_SUPERVISOR_SECONDS` | `task_status_changed`, `pull_request_merged`, `issue_closed`, `base_check_ran`, `outside_observed`, `config_changed` |
 | Former Muxxy devs | 300 s | `user_role_changed`, `user_deprovisioned` |
 | Label watch | set by the sysadmin | `config_changed`, `goal_watch_set` |
