@@ -14,6 +14,7 @@ import { SIGNED_ISSUES } from "./provenance";
 import { IssueDecisions, LeftOut, OrderOfWork, planSentence, tasksOf } from "./PlanReview";
 import { APPROVE_PLAN, FixFacts, REPLAN } from "./PlannerUpdates";
 import { offeredByNeed } from "./needOwners";
+import { ALL_DONE } from "./noTasks";
 import { useGoalNeeds } from "../overview/needsYou";
 import { may } from "./moves";
 import { useUnsavedChanges } from "../../components/UnsavedChanges";
@@ -594,7 +595,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
             </Alert>
           )}
           {/* While the planner writes a new version, the last one's problems are being fixed: nothing to read here. */}
-          {!dirty && !drafting && reasons.length > 0 && (
+          {!dirty && !drafting && !plan.already_done && reasons.length > 0 && (
             <Alert color={muxxyReplans ? "blue" : "red"} title={muxxyReplans ? "This version had problems. Muxxy is planning again." : "This plan can't be approved yet"} role="alert" data-testid="plan-invalid">
               <List size="sm" spacing={2}>{reasons.map((reason) => <List.Item key={reason}>{reason}</List.Item>)}</List>
             </Alert>
@@ -611,7 +612,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
               <IssueDecisions issues={issues} items={items} drafts={base} progress={approvedHere(shown, plan.version) ? nowRead : undefined} onChange={locked ? undefined : setEditedItems} onRemoveDrafts={locked ? undefined : removeDrafts} />
             </div>
           )}
-          {(drafts.length > 0 || issues.length > 0) && (
+          {(drafts.length > 0 || issues.length > 0) && !plan.already_done && (
             <div>
               <SubTitle>New tasks</SubTitle>
               {drafts.length === 0 && <Text size="sm" c="dimmed">None. The goal's existing issues cover the work.</Text>}
@@ -661,7 +662,9 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
               />
             ))
           )}
-          {drafts.length === 0 && issues.length === 0 && <Text size="sm" c="dimmed">The plan has no tasks. Add one, or ask for a new plan.</Text>}
+          {/* A plan that finds every part done has nothing to add or plan again: the goal's need is to finish it. */}
+          {plan.already_done && <Text size="sm" data-testid="plan-already-done">{ALL_DONE}</Text>}
+          {!plan.already_done && drafts.length === 0 && issues.length === 0 && <Text size="sm" c="dimmed">The plan has no tasks. Add one, or ask for a new plan.</Text>}
         </Stack>
       )}
       {editing && (

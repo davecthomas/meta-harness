@@ -46,6 +46,10 @@ function ofGap(gap: string, choices: string[], again: string): PlanQuestion {
   };
 }
 
+// A gap that says the work is already in the repository (planner/plans.py ALREADY_DONE) is a finding, not a question:
+// nothing in the plan changes it, so it offers no button.
+const FOUND_DONE = /^already done:/i;
+
 // The questions, a few at most in view, inside the decision's own box and over its buttons (DecisionBar), so they are
 // read before the plan is approved. Not every one is a question, so the list is not called that.
 // answers: what each button runs. None for a reader who may not change the goal, who sees no button.
@@ -53,7 +57,7 @@ export function Questions({ questions, settleAll = "", action, answers }: { ques
   const [all, setAll] = useState(false);
   if (!questions.length) return null;
   const shown = all ? questions : questions.slice(0, SHOWN_BEFORE_COUNTING);
-  const gaps = questions.flatMap((question) => (question.gap ? [question.gap] : []));
+  const gaps = questions.flatMap((question) => (question.gap && !FOUND_DONE.test(question.gap) ? [question.gap] : []));
   return (
     <Alert color="yellow" variant="light" p="sm" title="Read these before you decide" data-testid="plan-questions">
       <List size="sm" spacing={4}>
@@ -61,7 +65,7 @@ export function Questions({ questions, settleAll = "", action, answers }: { ques
         {shown.map((question) => (
           <List.Item key={question.key}>
             <WaitSays says={question.says} links={question.links} />
-            {answers && (question.kind === "wait" ? (
+            {answers && !(question.gap && FOUND_DONE.test(question.gap)) && (question.kind === "wait" ? (
               <Stack mt={4}><WaitButtons goalId={answers.goalId} question={question} action={action} /></Stack>
             ) : (
               <GapButtons question={question} gap={question.gap ?? question.says} action={action} answers={answers} />

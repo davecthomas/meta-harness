@@ -293,3 +293,38 @@ async def test_another_refusal_with_the_same_words_is_the_owners():
     press.refuse = False
     assert await yolo.step(goal, plan, _decision("approve_plan"), press, events) == "", "the step was used up"
     assert press.calls == 1
+
+
+def _all_done_plan(**fields) -> dict:
+    item = {"ref": "gh:o/r#1", "decision": "leave_out", "kind": "already_done", "reason": "It is in main."}
+    return {"version": 2, "drafts": [], "items": [item], "gaps": ["Already done: it is in main"], **fields}
+
+
+@db_test
+async def test_a_yolo_goal_whose_plan_finds_every_part_done_is_not_planned_again_and_gets_no_replan_stop():
+    goal, press, events = _goal(plan_task_id=None), Pressed(), Events()
+    plan = _all_done_plan(invalid=["the plan runs nothing: it has no new task and keeps no issue"])
+    # Planned twice already: a plan that failed for another reason would stop here.
+    for version in range(1, yolo.MAX_TRIES + 1):
+        yolo.claim(goal["id"], "replan", version)
+    decision = actions.plan_decision(goal, plan)
+
+    assert decision["state"] == "already_done" and decision["buttons"] == []
+    assert await yolo.step(goal, plan, decision, press, events) == ""
+    assert press.calls == []
+    assert yolo.stopped(goal, decision, plan) == ""
+    shown = yolo.for_page(goal, plan, decision)
+    assert shown["state"] == "already_done" and not shown.get("quiet")
+    assert "YOLO stopped" not in shown["says"]
+
+
+@db_test
+async def test_a_plan_with_no_tasks_for_another_reason_still_stops_after_its_planning_runs():
+    goal = _goal(plan_task_id=None)
+    plan = _all_done_plan(gaps=["Which format?"], invalid=["the plan has no drafts"])
+    for version in range(1, yolo.MAX_TRIES + 1):
+        assert yolo.claim(goal["id"], "replan", version)
+    decision = actions.plan_decision(goal, plan)
+
+    assert decision["buttons"][0]["action"] == "replan"
+    assert yolo.stopped(goal, decision, plan) == yolo.STOPS["replan"]

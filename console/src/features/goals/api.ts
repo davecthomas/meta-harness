@@ -91,7 +91,7 @@ export interface PlanItem {
 // What a plan asks of the operator now: its state, a sentence or two, and its buttons. waiting: the planner task
 // has not started, and Muxxy is at work on it. stopped: YOLO stopped on the plan, which waits for its owner.
 export interface PlanAsk {
-  state: "none" | "waiting" | "stopped" | "choosing" | "drafting" | "improving" | "fix_waiting" | "incomplete" | "cannot_approve" | "asks" | "ready" | "approved" | "not_approved";
+  state: "none" | "waiting" | "stopped" | "choosing" | "drafting" | "improving" | "fix_waiting" | "incomplete" | "cannot_approve" | "asks" | "ready" | "approved" | "not_approved" | "already_done";
   says: string;
   buttons: { action: "approve_plan" | "replan" | "accept_fix" | "dismiss_fix" | "raise_budget" | "fix_findings" | "review_plan"; label: string }[];
   // A second way to act beside a running review: approve the plan as it is now.
@@ -344,6 +344,8 @@ export interface GoalPlan {
     invalid: string[];
     // The same reasons in plain words for a person (planner/plans.py said): what every page shows.
     invalid_said?: string[];
+    // The plan finds every part of the goal already done: no task to build, and nothing to plan again (planner/plans.py all_done).
+    already_done?: boolean;
     source: "planned" | "edited" | "suggested";
     task_id: string | null;
     note: string | null;

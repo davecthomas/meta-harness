@@ -510,6 +510,18 @@ test("a plan leaving one issue out lists it with its reason in the approval view
   expect(inDialog.textContent).toContain("Same work as VL-1, which the plan keeps.");
 });
 
+test("a plan that finds every part already done reads as done, with no Plan again and no question to change it", async () => {
+  const done = [item("jira:VL-1", "leave_out", { kind: "already_done", reason: "src/export.py has it." }), item("jira:VL-3", "leave_out", { kind: "same_work", reason: "VL-1." })];
+  const plan = planned({ drafts: [], items: done, issues: ISSUES.slice(0, 2), gaps: ["Already done: the CSV writer is in src/csv.py."], invalid: ["the plan runs nothing"], invalid_said: ["The plan leaves out every issue and adds no new task, so it would do nothing."], already_done: true });
+  show({ ...plan, decision: { state: "already_done", says: "Every part of this goal is already done. Finish the goal to close it as met.", buttons: [], planning: true, review_first: false, review_button: null, review_again: null, note: "" } }, JIRA_GOAL);
+
+  expect((await screen.findByTestId("plan-already-done")).textContent).toBe("Every part of this goal is already done.");
+  expect(screen.queryByRole("button", { name: /plan again/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: /finish/i })).toBeNull();
+  expect(screen.queryByTestId("plan-invalid")).toBeNull();
+  expect(screen.queryByText(/the plan has no tasks/i)).toBeNull();
+});
+
 test("a plan leaving nothing out shows no left-out list", async () => {
   show(planned({ drafts: [], items: [item("jira:VL-1", "keep"), item("jira:VL-2", "keep")], issues: ISSUES.slice(0, 2), gaps: [] }), JIRA_GOAL);
   await screen.findByRole("button", { name: "Approve the plan" });

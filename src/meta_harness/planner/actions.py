@@ -50,6 +50,8 @@ log = logging.getLogger("meta_harness.planner")
 ACTIONS = ("approve_plan", "accept_fix", "merge", "review", "open_task", "raise_budget", "open_issue")
 # The need of a task whose pull request waits for its owner's merge: its button merges it.
 MERGE = "merge"
+# The need of a goal whose plan finds every part already done (plans.all_done): its owner finishes it as met.
+FINISH = "finish_goal"
 # The needs a person answers by deciding on the change a task's pull request holds: merge it, or decide on its
 # review, which merges it as it is or sends it back to its fix run (tasks/service.py, store.get_to_approve). With a
 # task that waits on a person's review, or on a workflow change's approval, an Open the task need is one too. Whoever
@@ -403,7 +405,7 @@ def actionable(
         if link and splits.is_replaced(link) and not need.get("action") == "accept_fix":
             continue
         task = by_id.get((link or {}).get("task_id") or "")
-        wanted = need.get("action") if need.get("action") in ACTIONS else ""
+        wanted = need.get("action") if need.get("action") in (*ACTIONS, FINISH) else ""
         pr = (task or {}).get("pr_url") or ""
         status = (task or {}).get("status")
         if wanted == "accept_fix" and suggestion:
@@ -447,6 +449,8 @@ def actionable(
             action = own_lift(link, shared)
             if not action:
                 continue
+        elif wanted == FINISH and planning:
+            action = FINISH
         elif wanted == "approve_plan" and planning:
             action = of_plan
         elif wanted == "merge" and task and pr and task.get("status") in ("ready", "review_unresolved"):
@@ -785,6 +789,10 @@ def _decision(
             "says": says or f"The planner is revising the plan. It has {_count(tasks, 'task')} so far.",
             "buttons": [],
         }
+    if plan_pass.planning(goal) and plans.all_done(plan):
+        # Nothing is left to build or to plan again. The goal's one need is to finish it (FINISH), so the decision
+        # offers no button.
+        return {"state": "already_done", "says": plain_words.PLAN_ALL_DONE, "buttons": []}
     if plan_pass.planning(goal) and not plan.get("invalid") and not plan.get("stopped_at") and plans.guard_gaps(plan):
         # Asked at every autonomy, YOLO too: Muxxy takes no step on the plan until a person answers.
         return {
@@ -975,7 +983,9 @@ def for_goal(
         # `actionable` turns this into the plan's fix when it cannot be approved, and drops it while the
         # planner writes a new version. A plan Muxxy approves itself once its owner answers for an issue its tasks
         # wait on asks for that answer alone, below.
-        if plans.guard_gaps(plan) or not plan_questions.held(goal, plan):
+        if plans.all_done(plan):
+            wanted.append({"what": "", "ref": "", "action": FINISH})
+        elif plans.guard_gaps(plan) or not plan_questions.held(goal, plan):
             wanted.append({"what": "", "ref": "", "action": "approve_plan"})
     by_id = {task["id"]: task for task in tasks}
     held = []
@@ -1969,6 +1979,8 @@ def _fix_facts(suggestion: dict) -> dict:
 # What each action asks of the operator, in a word or three: the label a list of needs leads each with.
 ASKS = {
     "approve_plan": "Approve the plan",
+    # A plan that finds every part of its goal already done (plans.all_done): its owner finishes the goal as met.
+    FINISH: "Finish the goal",
     "fix_plan": "Fix the plan",
     "answer_plan": "Answer the plan's question",
     # An issue in no goal that the plan's tasks wait on (plan_questions.NEED): add it to the goal, or start without it.
@@ -2216,6 +2228,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
             f"its {_count(count, 'task')} {'is' if count == 1 else 'are'} written" if count else "its plan is approved"
         )
         return f"You asked for a plan only, and {written}. {plain_words.PLANNED_NEXT}"
+    if action == FINISH:
+        return plain_words.PLAN_ALL_DONE
     if action == "approve_plan":
         count = len((plan or {}).get("drafts") or [])
         tasks_said = f", with {count} new task{'s' if count != 1 else ''}" if count else ""

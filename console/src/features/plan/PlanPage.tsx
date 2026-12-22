@@ -46,8 +46,9 @@ const STATE_NAMES: Record<PlanAsk["state"], string> = {
   ready: "Ready to approve",
   approved: "Approved",
   not_approved: "Not approved",
+  already_done: "Already done",
 };
-const STATE_COLORS: Partial<Record<PlanAsk["state"], string>> = { ready: "teal", approved: "teal", cannot_approve: "red", asks: "orange", incomplete: "yellow", fix_waiting: "yellow", choosing: "yellow", stopped: "yellow" };
+const STATE_COLORS: Partial<Record<PlanAsk["state"], string>> = { ready: "teal", approved: "teal", already_done: "teal", cannot_approve: "red", asks: "orange", incomplete: "yellow", fix_waiting: "yellow", choosing: "yellow", stopped: "yellow" };
 
 // What a review's state is called beside its title.
 const REVIEW_STATES: Record<string, { label: string; color: string }> = {

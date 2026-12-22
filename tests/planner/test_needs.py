@@ -656,3 +656,33 @@ def test_an_unsent_invite_is_one_need_for_the_person():
     assert need["since"] == "2025-01-01T00:00:00+00:00"
     assert (need["ref"], need["task_id"], need["pr_url"], need["goal_id"]) == ("", "", "", "")
     assert needs.key_of(need) == "send_invite:pat@example.com"
+
+
+def _all_done_plan(**fields) -> dict:
+    """A plan that found every part of its goal already built: no task, each issue left out as done."""
+    item = {"ref": "gh:o/r#1", "decision": "leave_out", "kind": "already_done", "reason": "It is in main."}
+    return {
+        "version": 2,
+        "drafts": [],
+        "items": [item, {**item, "ref": "gh:o/r#2", "kind": "same_work"}],
+        "gaps": ["Already done: the export is in src/export.py"],
+        "invalid": ["the plan runs nothing: it has no new task and keeps no issue"],
+        **fields,
+    }
+
+
+def test_a_plan_that_finds_every_part_done_needs_the_goal_finished_and_never_planned_again():
+    goal = {"id": "g-1", "status": "planning", "label": "mh:g-1", "autonomy": "yolo"}
+
+    [need] = actions.for_goal(goal, [], [], _all_done_plan())
+
+    assert need["action"] == actions.FINISH
+    assert need["asks"] == "Finish the goal"
+    assert need["what"] == "Every part of this goal is already done. Finish the goal to close it as met."
+    # A plan with no tasks for any other reason is still planned again.
+    for other in (
+        _all_done_plan(gaps=["Already done: the export exists", "Which format?"]),
+        _all_done_plan(drafts=[{"draft_id": "a"}], invalid=[]),
+        _all_done_plan(items=[], gaps=[]),
+    ):
+        assert actions.FINISH not in [n["action"] for n in actions.for_goal(goal, [], [], other)]

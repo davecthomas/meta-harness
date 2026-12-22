@@ -3,7 +3,9 @@
 import type { ReactNode } from "react";
 import { Badge } from "@mantine/core";
 import type { Goal } from "../../api";
+import { api } from "../../api";
 import { Said } from "../../components/Said";
+import { useData } from "../../data";
 import { labelRead, planningOf, watching } from "./watch";
 
 // Whether the goal can take issues by their label now. A goal from a document has no sweep before its plan, so its
@@ -12,6 +14,16 @@ export function useTakesByLabel(goal: Goal): boolean {
   const stages = goal.stages ?? [];
   const at = goal.stage ? stages.indexOf(goal.stage) : -1;
   return !(at >= 0 && at < stages.indexOf("plan"));
+}
+
+// What the goal's page says of a goal whose plan finds every part already done (planner/plans.py all_done).
+export const ALL_DONE = "Every part of this goal is already done.";
+
+// A planning goal with no tasks: that its work is already done when its plan says so, else that Muxxy is planning.
+function PlanningSaid({ goal }: { goal: Goal }) {
+  const done = useData(api.goalPlan(goal.id)).data?.plan?.already_done;
+  if (done) return <>{ALL_DONE}</>;
+  return goal.awaited ? <Said served={goal.awaited.tasks} /> : <>Muxxy is planning this goal.</>;
 }
 
 // What to tell the operator about a goal that has no tasks, so its Work tab and its row in the left pane say the
@@ -25,7 +37,7 @@ export function noTasksSaid(goal: Goal, status: string, byLabel = true): ReactNo
     return labelRead(goal) ? `Watching ${label}. No open issues.` : `Watching ${label}. Reading its issues.`;
   }
   // What comes once the plan is approved, as the planner says it (said.awaited).
-  if (planningOf(goal)) return goal.awaited ? <Said served={goal.awaited.tasks} /> : "Muxxy is planning this goal.";
+  if (planningOf(goal)) return <PlanningSaid goal={goal} />;
   if (goal.ended) return "The goal ended before it had any tasks.";
   if (goal.tracker === "mh") return goal.awaited ? <Said served={goal.awaited.tasks} /> : "No tasks yet.";
   if (!byLabel) return "No tasks yet.";
