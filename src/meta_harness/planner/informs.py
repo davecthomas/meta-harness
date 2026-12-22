@@ -1,5 +1,5 @@
 """The Inbox's items that inform: what happened that a sysadmin should know, asking nothing, such as an issue
-System health filed on its own or a user's first sign-in.
+System health filed on its own, a user's first sign-in or a task that stopped in another user's goal.
 
     POST /v1/sysadmin/informs/read    marks items read for the sysadmin asking, so they leave their Inbox
 
@@ -16,14 +16,15 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from meta_harness import db, kept
+from meta_harness import db, kept, owners
 from meta_harness.events.types import CHANGES
 
 log = logging.getLogger("meta_harness.planner")
 
 # How far back an item is listed: a week, as long as System health keeps a problem.
 KEPT = timedelta(days=7)
-# The newest events read for them: more than a week of automatic filings, which their limits cap.
+# The newest events of each kind read for them, and the most items served. Each kind is read by itself, so a week of
+# many stopped tasks does not hide an issue filed.
 NEWEST = 200
 # Who acted, in the events, when System health filed with no person (health/filing.py).
 FILED_ON_ITS_OWN = "automatic"
@@ -32,6 +33,9 @@ HEALTH_PAGE = "/sysadmin/health"
 # The Users page, where a user's first sign-in goes.
 USERS_PAGE = "/sysadmin/users"
 TITLE_CHARS = 120
+# Whose work an item is about. That person has it in what needs them, so `gather` leaves it out of their own Inbox.
+# No console is served this field.
+OWNER = "owner"
 # How long the items worked out from the events serve every sysadmin's poll at most. An event of a kind they are
 # made from drops them before that (KINDS).
 CACHED_SECONDS = 30.0
@@ -69,10 +73,29 @@ def _first_sign_in(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str
     }
 
 
+def _task_stopped(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str, Any] | None:
+    """A task stopped stuck in a user's goal (supervisor/stops.py): who owns the goal, which task and why. It links
+    to the task, and shows as a notification on every open console. A task of no goal, or of a goal Muxxy runs on
+    itself, is no other user's: the sysadmins have it in what needs them. `gather` leaves out the reader's own."""
+    owner = str(payload.get("goal_owner") or "").strip().lower()
+    if not owner or owners.is_system(owner):
+        return None
+    named = str(payload.get("title") or payload.get("task"))[:TITLE_CHARS]
+    return {
+        "kind": "task_stopped",
+        "title": f"{owner}'s task stopped: {named}",
+        "what": str(payload.get("reason") or ""),
+        "to": f"/tasks/{payload.get('task')}",
+        "notify": True,
+        OWNER: owner,
+    }
+
+
 # Each kind of item, by the event that records what happened.
 BUILDERS: dict[str, Callable[[dict[str, Any], dict[str, Any]], dict[str, Any] | None]] = {
     "health_issue_filed": _issue_filed,
     "user_first_sign_in": _first_sign_in,
+    "task_stopped": _task_stopped,
 }
 # The kinds of change that drop the items worked out: those of the events they are made from (events/types.py).
 KINDS = tuple(sorted({kind for event_type in BUILDERS for kind in CHANGES[event_type]}))
@@ -149,7 +172,11 @@ def forget() -> None:
 def _items(events: Any, now: datetime) -> list[dict[str, Any]]:
     """Every item of the last week, newest first, for any sysadmin: from the events that record what happened."""
     since = (now - KEPT).isoformat()
-    page = events.read(0, NEWEST, before_position=2**62, event_type=",".join(BUILDERS), since=since)["events"]
+    page = [
+        event
+        for event_type in BUILDERS
+        for event in events.read(0, NEWEST, before_position=2**62, event_type=event_type, since=since)["events"]
+    ]
     # An event with no readable time cannot be placed in the week, so it is left out.
     timed = [(event, at) for event in page if (at := _at(event)) is not None and now - at <= KEPT]
     problems = _problems({str((e.get("payload") or {}).get("signature") or "") for e, _ in timed} - {""})
@@ -165,11 +192,12 @@ def _items(events: Any, now: datetime) -> list[dict[str, Any]]:
         title = (problem.get("message") or f"Problem {signature[:12]}")[:TITLE_CHARS]
         key = f"{event['event_type']}:{event['position']}"
         found.append({"key": key, "title": title, "href": "", "to": "", "notify": False, **built, "at": at.isoformat()})
-    return found
+    return found[:NEWEST]
 
 
 def gather(events: Any, who: str, now: datetime | None = None) -> list[dict[str, Any]]:
-    """The items that inform this user, newest first, less those they read. events: the event client.
+    """The items that inform this user, newest first, less those they read and those about their own work. events:
+    the event client.
 
     Each item: key, kind, title (what it is about), what (one sentence on what happened, or none), to (a console
     path) or href (a page outside the console), notify (shown as a notification the moment it arrives), and at (when
@@ -182,8 +210,11 @@ def gather(events: Any, who: str, now: datetime | None = None) -> list[dict[str,
         kinds=KINDS,
         seconds=CACHED_SECONDS,
     )
-    seen = _read(who, [item["key"] for item in found])
-    return [item for item in found if item["key"] not in seen]
+    others = [item for item in found if item.get(OWNER) != who]
+    seen = _read(who, [item["key"] for item in others])
+    return [
+        {field: value for field, value in item.items() if field != OWNER} for item in others if item["key"] not in seen
+    ]
 
 
 def mark_read(who: str, keys: list[str], now: datetime | None = None) -> int:

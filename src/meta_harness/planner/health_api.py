@@ -2,6 +2,8 @@
 
     GET  /v1/sysadmin/health                          every problem of the last week, in the page's order, and
                                                       apart those kept quiet for a sysadmin's choice
+    GET  /v1/sysadmin/health/events                   how Muxxy's own events are doing, and each pass of the
+                                                      planner (health/event_checks.py)
     POST /v1/sysadmin/health/{signature}/dismiss      dismiss it for a day, a week or for good, with a reason
     POST /v1/sysadmin/health/{signature}/undismiss    undo its dismissal
     POST /v1/sysadmin/health/{signature}/file         file it as an issue, or link it to the open issue that
@@ -27,7 +29,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness.work import Work
 from meta_harness import db, outbound, outside
-from meta_harness.health import causes, destination, filing, moves, rules, store, verifying
+from meta_harness.health import causes, destination, event_checks, filing, moves, rules, store, verifying
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import actions, aside_api, self_healing
 from meta_harness.tasks.client import TaskApiError
@@ -195,6 +197,13 @@ def register(
             # Why summaries wait, and the configuration kind that lifts it; empty when none waits (health/summary.py).
             "summaries_wait": _summaries_wait(),
         }
+
+    @app.get("/v1/sysadmin/health/events")
+    def events_part(who: str = Depends(operator)) -> dict:
+        """Whether events arrive, whether any was lost and whether each change had one, with the newest problem of
+        each that is not so, and what each pass of the planner did."""
+        with db.session(Work.for_deployment("the checks of Muxxy's own events"), autocommit=True) as conn:
+            return event_checks.read(conn)
 
     @app.post("/v1/sysadmin/health/{signature}/file")
     async def file_issue(signature: str, who: str = Depends(operator)) -> dict:

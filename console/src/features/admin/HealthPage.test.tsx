@@ -7,7 +7,7 @@ import { theme } from "../../theme";
 import { NeedButton } from "../goals/needActions";
 import { HealthPage } from "./HealthPage";
 import { AccessProvider, accessOf } from "../../access";
-import type { HealthList, HealthProblem } from "./api";
+import type { HealthEvents, HealthList, HealthProblem } from "./api";
 import { counts, DEFAULTS, matches, servicesOf, shown } from "./healthQuery";
 import { timeOrDay } from "../../display";
 
@@ -38,6 +38,10 @@ const LIST: HealthList = {
   ],
 };
 
+// The Events part has tests of its own (HealthEvents.test.tsx).
+const FINE = { good: true, at: NOW, says: "", signature: "" };
+const EVENTS: HealthEvents = { arrival: { ...FINE, seconds: 0.3 }, loss: FINE, changes: FINE, passes: [] };
+
 function serve(sent: { url: string; method: string; body: unknown }[], list: () => HealthList, refuse = false, watching = "g-1") {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
@@ -45,6 +49,7 @@ function serve(sent: { url: string; method: string; body: unknown }[], list: () 
     const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
     if (refuse && method !== "GET") return json({ detail: "a dismissal needs a reason. Say why the problem is not worth fixing" }, 409);
     if (url === "/v1/sysadmin/health") return json(list());
+    if (url === "/v1/sysadmin/health/events") return json(EVENTS);
     if (url === "/v1/version") return json({ version: "1.0.0", commit: "abc1234" });
     if (url === "/v1/needs") return json({ needs: [], count: 0, waiting: [] });
     if (url.startsWith("/v1/tasks/")) return json({ id: "t-61885281a206", title: "Retry the export", name: "Export retry" });

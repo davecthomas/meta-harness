@@ -1,0 +1,148 @@
+"""What ends each kind of wait: one entry for each, so no wait is kept with nothing that ends it.
+
+Work waits in three places, and each lists its own kinds: an issue on hold in its goal (`failures.HOLDS`), a queued
+task (`scheduler/holds.py` KINDS), and a task the Task Manager waits on (`rules.GOES_STALE`, `rules.ENDS_ITSELF`).
+Each place has one pass that looks at its waits again. An entry says what ends its wait, by one or more of:
+
+    events    event types that say it may have ended. Each wakes the pass, so the wait ends when it happens
+    after     a time: the longest it lasts before the next step
+    person    what a person does
+    asked     what the pass asks again at each look, for what no event says
+
+An issue waited a day for one that had closed because nobody had asked what ends that wait (VL-16721). So
+tests/test_waits.py fails a kind with no entry, and an entry with an event that does not wake its pass.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+from meta_harness.scheduler import holds
+from meta_harness.supervisor import failures, rules
+
+
+@dataclass(frozen=True)
+class Ends:
+    """What ends one kind of wait. At least one of these is said."""
+
+    events: tuple[str, ...] = ()
+    after: str = ""
+    person: str = ""
+    asked: str = ""
+
+
+@dataclass(frozen=True)
+class Place:
+    """One place work waits: its name, the pass that looks at its waits again (passes.py), the kinds its own module
+    lists, and each kind's entry."""
+
+    name: str
+    looked_at_by: str
+    kinds: tuple[str, ...]
+    ends: Mapping[str, Ends]
+
+
+# Run as written, Run it too and Run as one task lift the hold and record it.
+_RUN = ("issue_released",)
+
+ISSUE_HOLDS = {
+    "reread": Ends(events=_RUN, person="reads the issue again and presses Run as written"),
+    "outsider": Ends(events=_RUN, person="reads the issue and presses Run as written"),
+    "no_repo": Ends(
+        events=_RUN, person="names the repo in the issue, or changes the goal's repos", asked="the repo the issue names"
+    ),
+    "access": Ends(
+        person="lets the GitHub App change workflow files", asked="whether the GitHub App may change workflow files"
+    ),
+    "outside": Ends(asked="the system that did not answer"),
+    "copy": Ends(events=("issue_dropped", *_RUN), person="removes the copy, or presses Run it too"),
+    "after_plan": Ends(person="has the goal planned again", asked="whether the goal's approved plan covers the issue"),
+    "size": Ends(events=_RUN, person="presses Split, or Run as one task"),
+    "gaps": Ends(
+        after="the issue builder's next try",
+        person="edits the issue to add what it lacks",
+        asked="whether the issue's text changed",
+    ),
+    # Muxxy closes the issue once each of its parts is closed.
+    "split": Ends(events=("issue_closed",), asked="whether each part is closed"),
+    "by_plan": Ends(events=("issue_closed",), asked="whether each part is closed"),
+    "person": Ends(
+        events=("issue_closed", *_RUN),
+        person="takes the step and presses Done, or presses Plan again",
+        asked="whether the issue is closed in its tracker",
+    ),
+    # One held only for its wait on another held issue ends with that wait: the other closes, leaves the goal, joins
+    # another one, or has its own hold lifted (plan_holds.release_over).
+    "plan_problem": Ends(
+        events=("issue_closed", "issue_dropped", "issue_added", "issue_released"),
+        person="edits the issue, or presses Plan again",
+        asked="whether the issue's text changed",
+    ),
+}
+
+QUEUED_HOLDS = {
+    "goal_budget": Ends(person="raises the goal's budget", asked="what the goal has spent and set aside"),
+    "goal_status": Ends(person="approves or resumes the goal", asked="whether the goal runs"),
+    "goal_parallel": Ends(asked="how many of the goal's tasks run"),
+    "system_parallel": Ends(asked="how many tasks run"),
+    "goal_unread": Ends(asked="the goal, until it can be read"),
+    "repo_area": Ends(asked="whether another task still holds the same files"),
+    "kill_switch": Ends(person="turns the kill switch off", asked="whether the kill switch is on"),
+    "draining": Ends(asked="whether the deploy has ended"),
+    "start_failed": Ends(asked="the start of the task's run, again"),
+    "outside": Ends(asked="whether the system answers"),
+}
+
+# After it, rules.GOES_STALE turns the wait into a stop that asks a person (loop.WAIT_LONGEST).
+_A_DAY = "24 hours, and then a person is asked"
+
+TASK_MANAGERS = {
+    "merge_waiting": Ends(after=_A_DAY, asked="whether GitHub can merge the pull request"),
+    "merge_waits_for_base": Ends(events=("base_check_ran",), after=_A_DAY, asked="the base branch's checks"),
+    "waits_for_work": Ends(
+        events=("pull_request_merged",), after=_A_DAY, asked="whether the default branch has moved since the run"
+    ),
+    failures.REVIEW_WAIT: Ends(
+        after=_A_DAY, person="approves the pull request on GitHub", asked="the pull request's reviews"
+    ),
+    "retry_waiting": Ends(after="the wait before the next try, 2 hours at most"),
+    "checks_missing_waiting": Ends(
+        after="the time checks have to start, and then they are started again once",
+        asked="whether the checks have started",
+    ),
+    "failure_unread": Ends(asked="the model that reads failures"),
+    failures.REVIEW_UNREAD: Ends(asked="whether the pull request needs an approving review"),
+}
+
+PLACES = (
+    Place("an issue on hold", "sweep", tuple(failures.HOLDS), ISSUE_HOLDS),
+    Place("a queued task", "admission", tuple(holds.KINDS), QUEUED_HOLDS),
+    Place(
+        "a task the Task Manager waits on",
+        "supervisor",
+        (*rules.GOES_STALE, *rules.ENDS_ITSELF),
+        TASK_MANAGERS,
+    ),
+)
+
+
+def unsaid(places: tuple[Place, ...] = PLACES) -> list[str]:
+    """Each kind of wait with no entry that says what ends it, and each entry of a kind its place no longer has."""
+    found = []
+    for place in places:
+        found += [
+            f"{place.name}: {kind} has no entry" for kind in place.kinds if place.ends.get(kind, Ends()) == Ends()
+        ]
+        found += [f"{place.name}: {kind} is no kind of wait" for kind in place.ends if kind not in place.kinds]
+    return found
+
+
+def unheard(on: Mapping[str, tuple[str, ...]], places: tuple[Place, ...] = PLACES) -> list[str]:
+    """Each event an entry says ends its wait that does not wake the pass that looks at the wait. on: the event types
+    each pass names (signals.passes_declared)."""
+    return [
+        f"{place.name}: {kind} ends with {event}, which does not wake the {place.looked_at_by} pass"
+        for place in places
+        for kind, ends in place.ends.items()
+        for event in ends.events
+        if event not in on.get(place.looked_at_by, ())
+    ]

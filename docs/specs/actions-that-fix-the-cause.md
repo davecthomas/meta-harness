@@ -248,10 +248,9 @@ These are read from the runs, never from which button was pressed.
 
 ## Conditions
 
-Each condition answers `holds`, `over` or `unreadable`. "Ends with" is its entry in the registry of waits that
-`docs/specs/react-to-changes.md` adds, so the Task Manager wakes when it may be over. Its Task Manager row gains
-`user_role_changed`. The timer finds what no event says, such as a merge made outside Muxxy. Until that registry exists,
-`conditions.py` holds the same fields and the timer finds every change.
+Each condition answers `holds`, `over` or `unreadable`. "Ends with" is its entry in the registry of waits
+(`src/meta_harness/waits.py`), so the Task Manager wakes when it may be over. Its Task Manager row gains
+`user_role_changed`. The timer finds what no event says, such as a merge made outside Muxxy.
 
 A condition is judged against the stop that stands: its base commit, its limits, its time. So a task that starts and
 stops the same way is waiting again.

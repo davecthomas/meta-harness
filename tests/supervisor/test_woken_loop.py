@@ -57,7 +57,10 @@ async def test_a_woken_turn_saves_only_the_named_tasks_standing_and_forgets_none
     assert found.looked_at == 1 and found.errors == []
     assert after.pop(named["id"])["owner"] == "operator" and before.pop(named["id"])["owner"] == "workflow"
     assert after == before
-    assert {fields["task_id"] for _, _, fields in events.emitted[said:]} == {named["id"]}
+    # Each event the turn recorded is about the named task. A stop names its task in its payload (stops.recorded).
+    about = {fields.get("task_id") or payload["task"] for _, payload, fields in events.emitted[said:]}
+    assert about == {named["id"]}
+    assert "task_stopped" in {event_type for event_type, _, _ in events.emitted[said:]}
     assert supervisor._reviews[gone["id"]] is kept, "only the timer's turn knows what no task needs any more"
     await supervisor.pass_once()
     assert gone["id"] not in _rows() and gone["id"] not in supervisor._reviews

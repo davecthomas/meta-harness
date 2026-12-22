@@ -8,6 +8,7 @@ import { Said } from "../../components/Said";
 import { Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import type { HealthProblem } from "./api";
 import { HealthCard, KINDS, Named } from "./HealthCard";
+import { HealthEvents } from "./HealthEvents";
 import { HealthFilters } from "./HealthFilters";
 import { counts, DEFAULTS, isDefault, quietShown, readFilters, servicesOf, shown, writeFilters, type Filters } from "./healthQuery";
 import { useData } from "../../data";
@@ -84,6 +85,7 @@ export function HealthPage() {
           )}
         </Group>
       )}
+      <HealthEvents />
       {list && list.problems.length === 0 && list.quiet.length === 0 && <Empty>No problems in the last week.</Empty>}
       {list && problems.length + quiet.length > 0 && (
         <HealthFilters key={cleared} filters={filters} counts={counted} kinds={kinds} services={services} onChange={choose} onClear={clear} />

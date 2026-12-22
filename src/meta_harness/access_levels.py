@@ -122,9 +122,9 @@ TABLE: dict[str, dict[str, str]] = {
     # Spend caps, planning limits, run limits and timing that shape a person's tasks, such as the disk limit a task
     # stopped at (config/advanced.py). None holds a credential.
     "advanced": _row(CHANGE, READ, READ),
-    # Muxxy Health's problems (/v1/sysadmin/health, its assignee and preview). People: a problem is a logged warning
-    # or error and may name other users' goals, repos and accounts; a Muxxy dev reads one before steering the goal
-    # that fixes it. Filing, sending, dismissing and setting a problem's kind are changes.
+    # Muxxy Health's problems (/v1/sysadmin/health, its Events part, assignee and preview). People: a problem is a
+    # logged warning or error and may name other users' goals, repos and accounts; a Muxxy dev reads one before
+    # steering the goal that fixes it. Filing, sending, dismissing and setting a problem's kind are changes.
     HEALTH: _row(CHANGE, READ),
     # People and Probe: every user's requests and model calls, and any credential that slipped past redaction. A Muxxy
     # dev reads a problem's lines on Muxxy Health.
@@ -208,6 +208,7 @@ STOPPERS = frozenset({ADMIN})
 PATHS: dict[str, str] = {
     "/v1/config/ai-models": "ai_models",
     "/v1/sysadmin/health": HEALTH,
+    "/v1/sysadmin/health/events": HEALTH,
     "/v1/sysadmin/health-assignee": HEALTH,
     "/v1/sysadmin/health-preview": HEALTH,
     "/v1/admin/logs": LOGS,

@@ -934,6 +934,25 @@ REGISTRY: list[EventType] = [
             ["owner", "situation", "reason", "autonomy"],
         ),
     ),
+    # A task stopped stuck: set aside, or handed to a person with every step used (supervisor/stops.py). Every
+    # sysadmin's Inbox tells of one in another user's goal (planner/informs.py). It names no goal, task or owner where
+    # the event service looks for one, so only sysadmins receive it (owners.event_clause). goal_owner: whose goal it
+    # is, empty for a task of no goal; cause: the situation it stopped in; reason: what happened, in one sentence.
+    EventType(
+        "task_stopped",
+        1,
+        _object(
+            {
+                "task": {"type": "string"},
+                "title": {"type": "string"},
+                "goal": {"type": "string"},
+                "goal_owner": {"type": "string"},
+                "cause": {"type": "string"},
+                "reason": {"type": "string"},
+            },
+            ["task", "title", "goal", "goal_owner", "cause", "reason"],
+        ),
+    ),
     EventType(
         "task_recovered",
         1,
@@ -2488,6 +2507,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "task_routed": (),
     "task_standing": ("task", "needs"),
     "task_status_changed": ("task", "issue", "needs"),
+    # Every sysadmin's Inbox tells of one in another user's goal. Its owner's pages read the standing.
+    "task_stopped": ("needs",),
     "task_unblocked": ("task",),
     "tests_run": (),
     "post_withheld": (),

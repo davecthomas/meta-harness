@@ -45,10 +45,12 @@ ADDS = Work.for_deployment("notices: add one for a person")
 @dataclass(frozen=True)
 class Kind:
     """One kind of notice: the line that names it, before the label it links, and whether it is celebrated. says: the
-    line, or what makes it from the notice's facts, for a line that names them."""
+    line, or what makes it from the notice's facts, for a line that names them. event: the event type that records
+    what it tells of (signals.py)."""
 
     says: str | Callable[[dict[str, Any]], str]
     celebrate: bool
+    event: str
 
     def line(self, facts: dict[str, Any]) -> str:
         """The line of one notice of this kind, from its facts."""
@@ -56,10 +58,14 @@ class Kind:
 
 
 KINDS: dict[str, Kind] = {
-    FIRST_MERGE: Kind("Your first pull request on Muxxy merged:", True),
-    FIRST_GOAL_MET: Kind("You met your first goal on Muxxy:", True),
-    TRUSTED: Kind("You are a trusted Muxxy dev. Your changes to Muxxy now merge on their own at YOLO.", True),
-    GOAL_STOPPED: Kind(lambda facts: said.sysadmin_stopped(str(facts.get("reason") or "")), False),
+    FIRST_MERGE: Kind("Your first pull request on Muxxy merged:", True, "pull_request_merged"),
+    FIRST_GOAL_MET: Kind("You met your first goal on Muxxy:", True, "goal_met"),
+    TRUSTED: Kind(
+        "You are a trusted Muxxy dev. Your changes to Muxxy now merge on their own at YOLO.",
+        True,
+        "trust_level_changed",
+    ),
+    GOAL_STOPPED: Kind(lambda facts: said.sysadmin_stopped(str(facts.get("reason") or "")), False, "goal_changed"),
 }
 
 
