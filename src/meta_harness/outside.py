@@ -735,6 +735,13 @@ def _tell(state: State) -> None:
         log.debug("could not tell the pages that %s changed: %s", state.system, err)
 
 
+def changed(event: dict[str, Any]) -> bool:
+    """Whether an `outside_observed` event says a system went down or came back, as the planner's `watch` reads them.
+    Every other one is a single try some service made, which most often changes no system's state. A pass whose own
+    calls make such tries would wake itself with each."""
+    return (event.get("payload") or {}).get("source") == READING
+
+
 def health_now() -> Health:
     """`health` for code that runs in a thread with no event loop of its own (a sweep, a page's read)."""
 

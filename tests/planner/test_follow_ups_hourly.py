@@ -192,7 +192,8 @@ def test_one_look_a_day_files_the_follow_ups_of_goals_that_ended_longer_ago(part
         for _ in range(2):
             with db.connect(autocommit=True) as conn:
                 conn.execute("DELETE FROM planner.pass_due WHERE name = 'follow-up'")
-            client.portal.call(turns["sweep"])
+            # The timer's turn, which looks at everything.
+            client.portal.call(turns["sweep"], service.passes.Woken(everything=True))
 
     assert looks == [("g-ended", True), ("g-ended", False)]
 

@@ -1,0 +1,62 @@
+"""What an event's turn of the planner's sweep pass works on: the goals the event is about, and which of them wait for
+the timer's turn.
+
+The timer's turn goes over every goal. An event's turn takes only the goals its events reach (`goals_of`), through the
+same steps (service.sweep_turn). An event says where to look, and each step decides from the records, as on the timer.
+
+A step that could not finish is done again at the goal's next turn, and what it does again may be paid for, such as a
+model's pick of a goal's repos. So a goal with one is left to the timer, however many events name it (`tries_again`,
+`waits_for_timer`): a goal that keeps failing costs what it costs on the timer alone.
+"""
+
+from typing import Any
+
+import psycopg
+
+from meta_harness.passes import Woken
+from meta_harness.planner.plan_holds import HELD_WAIT
+
+# The goals with a step to do again, since the timer's last turn began. Kept in memory: a planner that restarts starts
+# with the timer's turn.
+_unfinished: set[str] = set()
+
+
+def status_changed(event: dict[str, Any]) -> bool:
+    """Whether a goal_changed event says the goal's status changed. One is recorded for every edit of a goal, and only
+    its status moves other work: a goal that starts, pauses or ends."""
+    return "status" in ((event.get("payload") or {}).get("changes") or {})
+
+
+def goals_of(conn: psycopg.Connection, woken: Woken) -> set[str]:
+    """The goals the events of a turn reach: each goal they name, each that works in a repo they name, the goal that
+    holds an issue they name, and each goal with an issue that waits on that one, by its text, its plan or its hold."""
+    rows = conn.execute(
+        "SELECT goal.id FROM planner.goal AS goal WHERE goal.id = ANY(%(goals)s) "
+        "OR EXISTS (SELECT 1 FROM unnest(goal.repos) AS repo WHERE lower(repo) = ANY(%(repos)s)) "
+        "UNION SELECT link.goal_id FROM planner.issue_link AS link WHERE link.goal_id IS NOT NULL "
+        "AND NOT link.dropped AND (link.ref = ANY(%(issues)s) OR link.depends_on && %(issues)s "
+        "OR link.plan_depends_on && %(issues)s OR link.held_cause = ANY(%(waits)s))",
+        {
+            "goals": list(woken.goals),
+            "repos": [repo.lower() for repo in woken.repos],
+            "issues": list(woken.issues),
+            "waits": [f"{HELD_WAIT}{ref}" for ref in woken.issues],
+        },
+    ).fetchall()
+    return {goal_id for (goal_id,) in rows}
+
+
+def tries_again(goal_id: str) -> None:
+    """Notes that a step of the goal's turn could not finish, so its next turn does it again. That turn is the timer's.
+    A step whose failure is only logged, and that may pay for a model call each time, says so here."""
+    _unfinished.add(goal_id)
+
+
+def waits_for_timer(goal_id: str) -> bool:
+    """Whether events leave the goal to the timer's next turn (`tries_again`)."""
+    return goal_id in _unfinished
+
+
+def timer_turn() -> None:
+    """The timer's turn begins: it goes over every goal, and each one that fails again notes it again."""
+    _unfinished.clear()

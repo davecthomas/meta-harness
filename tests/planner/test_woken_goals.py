@@ -1,0 +1,477 @@
+"""A goal's turn and the Task Manager's, started by the events of what changed (planner/wakes.py, supervisor/loop.py
+`reached`), with no wait for their timers.
+
+Each pass's timer is an hour long here, and its first turn is over before a test begins. So whatever moves in a test
+moved because an event said where to look. Every event the planner records comes back to it as the event service's tail
+gives it, so a turn's own events start the next turn, as they do in production.
+"""
+
+import functools
+import time
+import uuid
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from meta_harness import ai, db, passes
+from meta_harness.events import client as events_client
+from meta_harness.events import following
+from meta_harness.events.following import Follower
+from meta_harness.planner import plan_holds, reach, repo_pick, sizing, store, wakes
+from meta_harness.planner.service import create_app
+from meta_harness.supervisor import diagnose, standing
+from meta_harness.trackers.base import TrackerError
+
+from . import test_intake
+from .test_plan_holds import _in_a_chain
+from .test_label_watch import Tasks, Tracker
+from .test_planner import OPERATOR, REPO, Events, FakeTasks, _label, _no_title, _number, migrated, registry  # noqa: F401
+from .test_planning import _feature
+
+pytestmark = pytest.mark.db
+budgets_stop, yolo_offered = test_intake.budgets_stop, test_intake.yolo_offered
+
+SWEEP, TASK_MANAGER = "sweep", "supervisor"
+HOUR = 3600
+# An event both passes are woken by, about a repo no goal and no task is in.
+ELSEWHERE = {"repo": "nobody/nothing"}
+# A failure no rule knows, which a model reads: the call the tests know by this name.
+READS = "read a failure"
+UNREAD = {
+    "status": "failed",
+    "status_reason": "run 1 ended blocked: every call returns nothing; it needs a sandbox that answers",
+    "reason_kind": "sandbox_blocked",
+    "reason_facts": {"run": 1, "what": "every call returns nothing", "needs": "a sandbox that answers"},
+}
+
+
+class Log(Events):
+    """The event service: the planner's follower hears each event as it is recorded, with its goal as the tail works it
+    out. `hears` is off while a test sets its goals up."""
+
+    def __init__(self, tasks: FakeTasks) -> None:
+        super().__init__()
+        self.tasks, self.hears = tasks, True
+        self.follower = Follower("planner", None)  # type: ignore[arg-type]
+
+    def emit(self, event_type: str, payload: dict[str, Any] | None = None, **fields: Any) -> str:
+        event = events_client.new_event(event_type, fields.pop("source", "planner"), payload, **fields)
+        passes.recorded(event)
+        super().emit(event_type, payload, **{**fields, "event_id": event["event_id"]})
+        task = self.tasks.tasks.get(str(event.get("task_id"))) or {}
+        goal = (event.get("tags") or {}).get("goal_id") or (payload or {}).get("goal_id") or task.get("goal_id")
+        if self.hears:
+            self.follower.hear({**event, "goal_id": goal})
+        return event["event_id"]
+
+
+class ToldTracker(Tracker):
+    """A tracker that is told each task's progress, as Jira is: told that the work is done, it closes the issue."""
+
+    writes_progress = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.listed: list[str | None] = []
+        self.down = False
+
+    async def list_open(self, repo: str, label: str | None) -> list[Any]:
+        self.listed.append(label)
+        if self.down:
+            raise TrackerError("the tracker did not answer", retryable=False)
+        return await super().list_open(repo, label)
+
+    async def set_status(self, ref: str, status: str) -> bool:
+        if status == "done":
+            self.issues[ref].state = "closed"
+        return True
+
+
+class Workflows:
+    """Temporal, where each task that runs has its workflow."""
+
+    async def state(self, task_id: str) -> str:
+        return "running"
+
+    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str) -> bool:
+        return False
+
+
+class Clock:
+    """The passes' clock, which a test moves on past the timer."""
+
+    def __init__(self) -> None:
+        self.ahead, self.time = 0.0, time.time
+
+    def monotonic(self) -> float:
+        return time.monotonic() + self.ahead
+
+
+@dataclass
+class World:
+    client: TestClient
+    log: Log
+    tracker: ToldTracker
+    tasks: Tasks
+    clock: Clock
+
+    def says(self, event_type: str, payload: dict[str, Any] | None = None, **fields: Any) -> None:
+        """Another service records an event. Returns once every turn that follows from it has ended."""
+        assert self.client.portal is not None
+        self.client.portal.call(functools.partial(self.log.emit, event_type, payload, **fields))
+        self.client.portal.call(passes.settled)
+
+    def ends(self, task: dict[str, Any], status: str = "closed") -> None:
+        """The Task API records that a task's status changed."""
+        before, task["status"] = task["status"], status
+        self.says("task_status_changed", {"from": before, "to": status}, task_id=task["id"])
+
+    def timer(self) -> None:
+        """The timer's turn of both passes."""
+        self.clock.ahead += HOUR + 1
+        self.says("base_check_ran", ELSEWHERE)
+
+    def goal(self, label: str, **fields: Any) -> dict[str, Any]:
+        body = {"statement": "Fix bugs", "repos": [REPO], "label": label, **fields}
+        made = self.client.post("/v1/goals", json=body, headers=OPERATOR)
+        assert made.status_code == 201, made.text
+        return made.json()
+
+    def read(self, goal: dict[str, Any]) -> dict[str, Any]:
+        return self.client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+
+    def task_of(self, ref: str) -> dict[str, Any] | None:
+        return next((task for task in self.tasks.tasks.values() if task["external_ref"] == ref), None)
+
+
+def _turns(name: str) -> tuple[int, int]:
+    """How many turns of the pass its timer started, and how many an event did."""
+    known = passes.status(name)
+    return known.by_timer, known.by_event
+
+
+@pytest.fixture
+def world(migrated, registry, monkeypatch, caplog) -> Iterator[World]:  # noqa: F811
+    monkeypatch.setattr(passes, "_statuses", {})
+    monkeypatch.setattr(following, "start", lambda *args: [])
+    monkeypatch.setattr(wakes, "_unfinished", set())
+    monkeypatch.setenv("MH_SUPERVISOR_SECONDS", str(HOUR))
+    clock = Clock()
+    monkeypatch.setattr(passes, "time", clock)
+    every = passes.every
+
+    def only_these(name: str, *args: Any, **kwargs: Any) -> Any:
+        return every(name, *args, **kwargs) if name in (SWEEP, TASK_MANAGER) else None
+
+    monkeypatch.setattr(passes, "every", only_these)
+    with db.connect(autocommit=True) as conn:
+        # The goals other tests left, which a timer's turn would go over too.
+        conn.execute("TRUNCATE planner.goal CASCADE")
+        conn.execute("TRUNCATE supervisor.standing")
+    tasks, tracker = Tasks(), ToldTracker()
+    log = Log(tasks)
+    app = create_app(
+        log,  # type: ignore[arg-type]
+        tracker,  # type: ignore[arg-type]
+        tasks,  # type: ignore[arg-type]
+        operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=HOUR, titler=_no_title,
+        workflows=Workflows(), sizer=lambda issue: sizing.size_issue(issue),
+    )  # fmt: skip
+    with TestClient(app) as client:
+        made = World(client, log, tracker, tasks, clock)
+        # Each pass's first turn is the timer's, and answers whatever came before it.
+        made.says("base_check_ran", ELSEWHERE)
+        assert _turns(SWEEP)[0] == _turns(TASK_MANAGER)[0] == 1
+        yield made
+    stopped = [r.getMessage() for r in caplog.get_records("call") if "woke itself" in r.getMessage()]
+    assert not stopped, "no turn wakes its pass for long: each turn that changes nothing records nothing"
+
+
+@pytest.fixture
+def quiet(world) -> None:
+    """The events of a test's set-up reach nobody. The test turns them on."""
+    world.log.hears = False
+
+
+def test_a_tasks_recorded_close_closes_its_issue_and_queues_the_task_that_waited_on_it(world, quiet):
+    label, number = _label(), _number()
+    goal = world.goal(label)
+    first = world.tracker.add(REPO, number, labels=[label])
+    second = world.tracker.add(REPO, number + 1, body=f"Depends on: #{number}", labels=[label])
+    world.client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+    done, waiter = world.task_of(first), world.task_of(second)
+    assert done is not None and waiter is not None and waiter["status"] == "blocked"
+    timers = _turns(SWEEP)[0]
+    world.log.hears = True
+
+    world.ends(done)
+
+    assert world.tracker.issues[first].state == "closed", "the tracker is told, which closes the issue"
+    assert waiter["status"] == "queued"
+    assert [e["payload"]["ref"] for e in world.log.stored.values() if e["event_type"] == "issue_closed"] == [first]
+    assert _turns(SWEEP)[0] == timers, "events alone"
+
+
+def test_a_held_issues_recorded_close_frees_its_waiter_and_starts_that_ones_planning_run(world, real_plans, quiet):
+    parts = (world.log, world.tracker, world.tasks)
+    goal, (first, second) = _in_a_chain(world.client, parts)
+    planned = len(test_intake._planning(world.tasks, goal))
+    timers = _turns(SWEEP)[0]
+    world.log.hears = True
+
+    # A sweep a person asks for records the close, after it looked at which holds are over.
+    world.tracker.issues[first].state = "closed"
+    world.client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+
+    freed = test_intake._link(second)
+    assert freed is not None and freed["held_kind"] == plan_holds.UNPLANNED
+    assert len(test_intake._planning(world.tasks, goal)) == planned + 1
+    assert test_intake._plan_issues(goal) == [second]
+    assert _turns(SWEEP)[0] == timers, "events alone"
+
+
+def test_a_goal_that_waits_on_another_starts_and_works_when_that_one_is_met(world, quiet):
+    label, later = _label(), _label()
+    awaited = world.goal(label)
+    ref = world.tracker.add(REPO, _number(), labels=[label])
+    world.client.post(f"/v1/goals/{awaited['id']}/sweep", headers=OPERATOR)
+    waiting = world.goal(later, start_after=[awaited["id"]])
+    behind = world.tracker.add(REPO, _number(), labels=[later])
+    assert world.read(waiting)["status"] == "paused"
+    task, timers = world.task_of(ref), _turns(SWEEP)[0]
+    assert task is not None
+    world.log.hears = True
+
+    world.ends(task)
+
+    assert world.read(awaited)["status"] == "met"
+    started = world.read(waiting)
+    assert started["status"] == "active" and started["start_after"] == []
+    assert (world.task_of(behind) or {}).get("status") == "queued", "its first sweep follows its start"
+    assert _turns(SWEEP)[0] == timers, "events alone"
+
+
+def test_an_event_sweeps_only_the_goals_it_reaches(world, quiet):
+    label, other = _label(), _label()
+    goal, _ = world.goal(label), world.goal(other)
+    world.log.hears = True
+    world.tracker.listed.clear()
+
+    world.says("issue_added", {"ref": f"github:{REPO}#1"}, tags={"goal_id": goal["id"]})
+    assert world.tracker.listed == [label]
+    world.says("base_check_ran", {"repo": REPO.upper()})
+    assert sorted(world.tracker.listed[1:], key=str) == sorted([label, other]), "each goal that works in the repo"
+    world.says("goal_met", tags={"goal_id": f"g-{uuid.uuid4().hex[:8]}"})
+    assert len(world.tracker.listed) == 3
+
+
+def test_a_reopened_issue_and_a_change_the_watch_found_wake_the_turns_that_depend_on_them(world, quiet):
+    """The watch's event stands in for the one a write did not send (events/announced.py), so it names its goal and
+    its issue as an issue's own event does, and reaches the same goals and tasks."""
+    label = _label()
+    goal, _ = world.goal(label), world.goal(_label())
+    ref = f"github:{REPO}#{_number()}"
+    world.log.hears = True
+    world.tracker.listed.clear()
+    sweeps, looks = _turns(SWEEP)[1], _turns(TASK_MANAGER)[1]
+
+    world.says("issue_reopened", {"ref": ref, "goal_id": goal["id"]}, tags={"goal_id": goal["id"]})
+    assert world.tracker.listed == [label], "its goal alone"
+    assert (_turns(SWEEP)[1], _turns(TASK_MANAGER)[1]) == (sweeps + 1, looks), "the Task Manager acts on tasks"
+
+    found = {"table": "planner.issue_link", "field": "state", "row": ref, "missing": ["issue_closed"], "ref": ref}
+    world.says("change_found", {**found, "goal_id": goal["id"]}, tags={"goal_id": goal["id"]})
+    assert world.tracker.listed == [label, label]
+    assert (_turns(SWEEP)[1], _turns(TASK_MANAGER)[1]) == (sweeps + 2, looks + 1)
+    heard = {"event_type": "change_found", "payload": found, "goal_id": goal["id"]}
+    assert passes.Woken.by(heard).issues == {ref}, "so the goals and tasks that wait on the issue are reached too"
+
+
+def test_a_goals_change_wakes_the_passes_only_when_its_status_changed(world, quiet):
+    goal = world.goal(_label())
+    world.log.hears = True
+    before = _turns(SWEEP), _turns(TASK_MANAGER)
+
+    named = world.client.patch(f"/v1/goals/{goal['id']}", json={"title": "Fix the login page"}, headers=OPERATOR)
+    assert named.status_code == 200, named.text
+    assert "goal_changed" in world.log.types()
+    assert (_turns(SWEEP), _turns(TASK_MANAGER)) == before
+
+    assert world.client.post(f"/v1/goals/{goal['id']}/pause", headers=OPERATOR).status_code == 200
+    assert (_turns(SWEEP)[1], _turns(TASK_MANAGER)[1]) == (before[0][1] + 1, before[1][1] + 1)
+
+
+def test_a_goal_whose_last_turn_failed_waits_for_the_timer(world, quiet):
+    label, other = _label(), _label()
+    goal, sound = world.goal(label), world.goal(other)
+    world.log.hears = True
+    world.tracker.down = True
+    world.timer()
+    world.tracker.down = False
+    world.tracker.listed.clear()
+
+    for each in (goal, sound):
+        world.says("issue_added", {"ref": f"github:{REPO}#1"}, tags={"goal_id": each["id"]})
+    assert world.tracker.listed == [], "each failed, and is tried again by the timer"
+
+    world.timer()
+    assert sorted(world.tracker.listed) == sorted([label, other])
+    world.says("issue_added", {"ref": f"github:{REPO}#1"}, tags={"goal_id": goal["id"]})
+    assert world.tracker.listed[2:] == [label], "once a turn of it worked, events wake it again"
+
+
+def test_a_woken_goal_that_fails_is_not_tried_again_by_the_next_event(world, quiet):
+    label = _label()
+    goal = world.goal(label)
+    world.log.hears = True
+    world.tracker.down = True
+    world.tracker.listed.clear()
+
+    for _ in range(5):
+        world.says("issue_added", {"ref": f"github:{REPO}#1"}, tags={"goal_id": goal["id"]})
+
+    assert world.tracker.listed == [label]
+
+
+def _standing(task: dict[str, Any]) -> dict[str, Any] | None:
+    with db.connect(autocommit=True) as conn:
+        return standing.get(conn, task["id"])
+
+
+def test_an_events_turn_of_the_task_manager_leaves_what_the_timers_turn_found(world, quiet):
+    label = _label()
+    goal = world.goal(label)
+    refs = [world.tracker.add(REPO, _number(), labels=[label]) for _ in range(2)]
+    world.client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+    first, second = (world.task_of(ref) for ref in refs)
+    assert first is not None and second is not None
+    world.log.hears = True
+    world.timer()
+    supervised, stood = world.client.app.state.supervised, _standing(second)  # type: ignore[attr-defined]
+    timers = _turns(TASK_MANAGER)[0]
+    assert (_standing(first) or {})["owner"] == "scheduler" and stood is not None
+
+    first.update(status_reason="pi changed nothing")
+    world.ends(first, "failed")
+
+    assert (_standing(first) or {})["owner"] == "operator", "the task that failed is somebody's at once"
+    assert _standing(second) == stood
+    assert world.client.app.state.supervised is supervised  # type: ignore[attr-defined]
+    assert _turns(TASK_MANAGER)[0] == timers
+
+
+@pytest.fixture
+def asked(monkeypatch) -> list[str]:
+    """The job of each model call, or `READS` for the one that reads a failure. `asked.answers` says whether a call
+    gives an answer that serves each step an event's turn may reach, or fails."""
+
+    class Asked(list[str]):
+        answers = False
+
+    found = Asked()
+
+    async def ask(who: Any, job: str, model: str, system: Any, prompt: Any, schema: Any, **more: Any) -> Any:
+        found.append(READS if schema is diagnose.SCHEMA else job)
+        if not found.answers:
+            raise ai.AiError("the gateway did not answer")
+        data = {
+            **{"size": "small", "reasons": [], "missing": [], "split": []},
+            **{"repos": [{"name": REPO, "reason": "It holds the page."}]},
+            **{"kind": "permanent", "why": "the sandbox gave no output"},
+        }
+        raw = {"usd_cost": "0", "finish_reason": "complete", "data": data}
+        return SimpleNamespace(data=data, model=model, usd="0", raw=raw)
+
+    monkeypatch.setattr(ai, "ask", ask)
+    monkeypatch.setattr(repo_pick.ai, "ask", ask)
+    size_issue = sizing.size_issue
+    # The sizing itself, which hands its transport to the call above (tests/conftest.py no_model_for_issues).
+    monkeypatch.setattr(sizing, "size_issue", lambda issue, transport=None: size_issue(issue, object()))
+
+    async def offered(identity: Any, transport: Any = None) -> dict[str, Any]:
+        return {"repos": [{"name": REPO, "description": "d", "language": "Python", "pushed_at": "", "access": "write"}]}
+
+    monkeypatch.setattr(reach, "offered", offered)
+    return found
+
+
+@pytest.mark.parametrize("answers", [False, True], ids=["each call fails", "each call answers"])
+def test_twenty_wakes_for_a_goal_pay_for_no_more_than_one_turn_of_the_timer(world, quiet, unplanned, asked, answers):
+    """Three goals whose turn asks a model: one with an issue to size, one whose repos a model picks, and one with a
+    failed task whose reason a model reads."""
+    asked.answers = answers
+
+    def made() -> list[tuple[dict[str, Any], dict[str, Any] | None]]:
+        world.log.hears = False
+        sized, stuck = _label(), _label()
+        goals = [world.goal(sized), world.goal(stuck), _feature(world.client)]
+        unplanned.add(world.tracker.add(REPO, _number(), labels=[sized]))
+        ref = world.tracker.add(REPO, _number(), labels=[stuck])
+        world.client.post(f"/v1/goals/{goals[1]['id']}/sweep", headers=OPERATOR)
+        failed = world.task_of(ref)
+        assert failed is not None
+        failed.update(UNREAD)
+        for task in [t for t in world.tasks.tasks.values() if t["goal_id"] == goals[2]["id"]]:
+            del world.tasks.tasks[task["id"]]
+        with db.connect(autocommit=True) as conn:
+            conn.execute(
+                "UPDATE planner.goal SET repos = '{}', repo_reasons = NULL, plan_task_id = NULL WHERE id = %s",
+                (goals[2]["id"],),
+            )
+        world.log.hears = True
+        asked.clear()
+        return [(goals[0], None), (goals[1], failed), (goals[2], None)]
+
+    made()
+    world.timer()
+    # The timer's turn also writes each goal's update (the job report), which an event's turn leaves to it.
+    one_turn = sorted(job for job in asked if job != "report")
+    # Each answer's reason goes through the writing pass (clean_up).
+    assert [job for job in one_turn if job != "clean_up"] == [READS, "size", "write"]
+    assert ("clean_up" in one_turn) is answers
+
+    woken = made()
+    for _ in range(20):
+        for goal, task in woken:
+            world.says("issue_added", {"ref": f"github:{REPO}#1"}, tags={"goal_id": goal["id"]})
+            if task is not None:
+                world.says("task_status_changed", {"from": "running", "to": "failed"}, task_id=task["id"])
+    assert sorted(asked) == one_turn
+
+
+def test_what_an_event_names_says_which_goals_its_turn_works_on(world, quiet):
+    number = _number()
+    refs = {name: f"github:{REPO}#{number + n}" for n, name in enumerate(("own", "text", "plan", "hold", "dropped"))}
+    goals = {name: world.goal(_label())["id"] for name in refs}
+    awaited = f"github:{REPO}#{number + 90}"
+    with db.connect(autocommit=True) as conn:
+        for name, ref in refs.items():
+            waits = [awaited] if name in ("text", "dropped") else []
+            store.save_link(conn, ref, goals[name], REPO, "open", waits, None)
+        conn.execute("UPDATE planner.issue_link SET plan_depends_on = %s WHERE ref = %s", ([awaited], refs["plan"]))
+        conn.execute(
+            "UPDATE planner.issue_link SET held_cause = %s WHERE ref = %s",
+            (plan_holds.HELD_WAIT + awaited, refs["hold"]),
+        )
+        conn.execute("UPDATE planner.issue_link SET dropped = true WHERE ref = %s", (refs["dropped"],))
+        conn.execute("UPDATE planner.goal SET repos = %s WHERE id = %s", (["Octo/Other"], goals["own"]))
+
+        def reached(**names: str) -> set[str]:
+            named = {kind: frozenset({name}) for kind, name in names.items()}
+            return wakes.goals_of(conn, replace(passes.Woken(), **named))
+
+        assert reached(goals=goals["own"]) == {goals["own"]}
+        assert reached(issues=refs["own"]) == {goals["own"]}
+        assert reached(issues=awaited) == {goals[name] for name in ("text", "plan", "hold")}
+        assert reached(repos="octo/other") == {goals["own"]}
+        assert reached(issues=refs["dropped"]) == set() == reached(tasks="t-1")
+
+
+def test_only_a_changed_status_of_a_goal_is_a_change_that_wakes():
+    assert wakes.status_changed({"payload": {"changes": {"status": {"from": "active", "to": "met"}, "title": {}}}})
+    assert not wakes.status_changed({"payload": {"changes": {"title": {"from": "a", "to": "b"}}}})
+    assert not wakes.status_changed({"payload": None})
