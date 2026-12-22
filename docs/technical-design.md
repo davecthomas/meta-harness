@@ -5040,7 +5040,9 @@ Use `events/client.py`. Only the event service imports `events/store.py`.
   the start set to when the boot began. The start and the end carry one id, and an end closes only its own start.
   A window runs from the start to 5 minutes after the end, and lasts 30 minutes at most, or when no end came. A
   `deploy` problem is never a defect, never filed and needs no one, unless its filing or fix failed. A filed problem,
-  or one with a fix under way, keeps its kind. The sweep judges a problem also seen outside every window by those
+  or one with a fix under way, keeps its kind. A problem whose log call marked it `setup` is never `deploy`: a
+  restart cannot cause it and a person fixes it, so its sightings inside a window count as any other and it shows in
+  Needs attention while it applies (`own_repo` and `fallback.py` log only as a service starts). The sweep judges a problem also seen outside every window by those
   sightings: the ones inside count nothing, but keep their time, so a problem that goes on for hours still goes on
   across a deploy (`deploys.bridged`). A held record counts outside a window when the reporter sent it after the window ended.
   A fix's 24 quiet hours and a closed issue's follow-up leave the windows out too (`store.seen_after`). A sysadmin's
