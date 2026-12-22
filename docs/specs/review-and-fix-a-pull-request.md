@@ -8,7 +8,8 @@ model review the change, and runs a fix for each failed check, conflict and bloc
 clean. That loop ran only on pull requests Muxxy opened. A description goal that says "review PR #12 and fix it" is
 planned into tasks that start from the default branch and open new pull requests, so nobody works on PR #12.
 
-This adds a goal type that hands an existing pull request to that loop.
+This adds a goal type that hands an existing pull request to that loop. A goal of this type may also stop after one
+review: Muxxy posts the review on the pull request and pushes nothing to it.
 
 ## What a person does
 
@@ -20,26 +21,34 @@ This adds a goal type that hands an existing pull request to that loop.
      Muxxy (its label, or an `mh/` branch), merging into another branch than the default, with the default branch
      as its own branch, or with another open pull request merging into its branch. While the list cannot be read,
      the field takes a pasted address.
-   - "What to check or fix", optional. Left empty, the goal's statement is "Review and fix pull request #N.", and
-     the pull request's own description says what it is for.
-   - **Stop after:** "Review and fix" or "Merge". It starts on Review and fix (`GoalType.default_stop`), so a person
-     merges a pull request someone else wrote unless the goal's owner picks Merge.
-4. **Step 4:** autonomy, budget and Start after. A note says Stop after decides the merge, whatever the level.
+   - "What to check or fix", optional. Left empty, the goal's statement is "Review and fix pull request #N.", or
+     "Review pull request #N." for a goal that stops after Review and comment. The pull request's own description
+     says what it is for.
+   - **Stop after**, left to right: "Review and comment", "Review, comment, and fix" or "Merge". It starts on Review,
+     comment, and fix (`GoalType.default_stop`), so a person merges a pull request someone else wrote unless the
+     goal's owner picks Merge.
+4. **Step 4:** autonomy, budget and Start after. A note says Stop after decides the merge, whatever the level. The main
+   button is "Save and review", "Save, review, and fix" or "Save, review, fix, and merge", as Stop after says, and the
+   note under it says what that stop does.
 
 The goal's title is "Review #N: <the pull request's title>", cut to 80 characters, so no model call writes one.
 
 ## Merge is a stop
 
-The pull request type has two stages, `build` (named "Review and fix" on its pages) and `merge`. Its stop decides
-whether Muxxy merges, whatever its autonomy:
+The pull request type has three stages: `comment` (named "Review and comment" on its pages), `build` ("Review,
+comment, and fix") and `merge`. The stage `comment` sits between `plan` and `build` in `goal_types.STAGE_ORDER`, and
+only this type has it. A goal that stops after it is in it (`goal_types.stage_from`); any other pull request goal is in
+`build`. Its stop decides whether Muxxy merges, whatever its autonomy:
 
 - `goal_types.merges_by_stop(kind)`: the type has a `merge` stage. Only this type has one today.
 - The goal's `auto_merge` holds the answer, so every reader (the run service's merge, the Task Manager, needs)
-  follows the stop. `store.update` sets it from a new stop and leaves it alone when the autonomy changes.
+  follows the stop. `store.update` sets it from a new stop and leaves it alone when the autonomy changes. Only Merge
+  merges (`goal_types.merging`). An older caller's `auto_merge` never moves a goal off Review and comment.
 - Each type serves its stages' names (`labels` on `GET /v1/goals/types`, `stage_labels` on a goal row), from
   `said.STAGE_LABELS` and `said.TYPE_STAGE_LABELS`. Stop after and the stage line read them.
 - On Muxxy's own repo the goal may not stop after Merge: a change there waits for the people who may approve it
-  (`change_gate.py`), and a pull request someone else wrote names none of them.
+  (`change_gate.py`), and a pull request someone else wrote names none of them. It may stop after Review and comment,
+  or Review, comment, and fix.
 
 ## What the planner does
 
@@ -59,11 +68,14 @@ whether Muxxy merges, whatever its autonomy:
   starts a planning run. The planner refuses Add issues for it.
 - **The task (`sweep.py`).** The sweep of such a goal skips every step that reads issues and labels. It makes the
   goal's one task through `sweep.new_task` when the goal has none in any status, so a canceled task is never run
-  again by a sweep. Kind `pull_request`, type `feature`, no acceptance checks or paths, external ref
-  `pull-request:<goal id>`, title "Review and fix #N: <title>", its text the goal's statement, and `pr_url` set from
-  the start (`TaskIn.pr_url`, allowed only for this kind and required by it).
+  again by a sweep. Its kind is `pull_request_review` for a goal that stops after Review and comment, else
+  `pull_request` (`pull_request_goal.task_kind`). Type `feature`, no acceptance checks or paths, external ref
+  `pull-request:<goal id>`, title "Review #N: <title>" or "Review and fix #N: <title>", its text the goal's
+  statement, and `pr_url` set from the start (`TaskIn.pr_url`, allowed only for these two kinds and required by
+  them, `kinds.ADOPTED`). The sweep sets the task's kind once, and Change goal locks Stop after.
 - **Met.** Once its task closed, or once a pull request that canceled its task reads as merged (a person reopened
-  and merged it). The `goal_met` reason is "its pull request merged". One still closed waits for its owner.
+  and merged it). The `goal_met` reason is "its pull request merged", or "Muxxy posted its review" for a task that
+  only reviewed. One still closed waits for its owner.
 
 ## What the task does
 
@@ -80,6 +92,20 @@ this kind, with a recorded history.
 - **An ended pull request.** Merged: the task closes. Closed without merging: the task ends canceled with the kind
   `pull_closed_before` ("Reopen the pull request, then retry the task."), and no run starts.
 
+## A task that only reviews
+
+A task of kind `pull_request_review` runs the same loop behind a second patch, `workflow.patched("adopted-review-only")`,
+asked only for that kind, with its own recorded history (`patched-adopted-review-only`). A task of kind
+`pull_request` never asks it, so its recorded history replays as it ran.
+
+- It waits for the pull request's checks, runs one review round and posts it on the pull request, as a review round
+  always does. Then it ends with the outcome `reviewed`: the task closes with the kind `pull_reviewed` ("Muxxy
+  reviewed PR #N and posted its review. It changed nothing on the pull request.").
+- It pushes nothing: it never brings the base into the branch, runs no fix (for failed or stopped checks, a conflict
+  or a finding) and never merges. Failed or stopped checks go on to the review, and the task's page says they failed.
+- A Merge asked of it reviews instead, and the Task API refuses Merge for it, from a person and from the Task Manager.
+  No clean review from before stands in for a new one.
+
 ## Never closing a person's pull request
 
 - One rule, `pulls.closes(task)`: Muxxy closes a pull request and deletes its branch only when it opened it. A former
@@ -92,7 +118,8 @@ this kind, with a recorded history.
 ## The console
 
 The card, the steps above, the create body, and the goal page's "Pull request" row in place of "Issues from". Change
-goal locks the pull request, the repo and the text. The task page shows no "Issue" row for such a task. A goal with
+goal locks the pull request, the repo, the text and Stop after. The task page shows no "Issue" row for a task of
+either kind. Help and Stop after's tip name the three stops. A goal with
 no task yet says "Muxxy is making the task that reviews the pull request." Help names the card.
 
 ## Not in this change
