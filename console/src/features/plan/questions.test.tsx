@@ -12,13 +12,15 @@ const gap = (says: string): PlanQuestion => ({
   key: `gap:${says}`, kind: "gap", says, gap: says,
   buttons: [{ action: "settle_gap", label: "Fine as planned" }, { action: "write_answer", label: "Change it" }],
 });
+// The service gives a finding no button (planner/plan_questions.py).
+const found = (says: string): PlanQuestion => ({ ...gap(says), buttons: [] });
 const answers: Answers = { goalId: "g-1", onSend: async () => undefined, onSettle: async () => undefined, onSettleAll: async () => undefined };
 
-test("a gap that says the work is already done offers no button, and another gap keeps its buttons", () => {
+test("a finding the service sent without buttons draws none, and another gap keeps its buttons", () => {
   render(
     <MantineProvider theme={theme}>
       <MemoryRouter>
-        <Questions questions={[gap("Already done: the CSV writer is in src/csv.py."), gap("Which format?")]} answers={answers} />
+        <Questions questions={[found("Already done: the CSV writer is in src/csv.py."), gap("Which format?")]} answers={answers} />
       </MemoryRouter>
     </MantineProvider>,
   );

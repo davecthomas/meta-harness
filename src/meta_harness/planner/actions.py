@@ -789,8 +789,9 @@ def _decision(
             "says": says or f"The planner is revising the plan. It has {_count(tasks, 'task')} so far.",
             "buttons": [],
         }
-    if plan_pass.planning(goal) and plans.all_done(plan):
-        # Nothing is left to build or to plan again. The goal's one need is to finish it (FINISH), so the decision
+    if goal.get("status") == plan_pass.PLANNING_STATUS and plans.all_done(plan):
+        # Nothing is left to build or to plan again. Only a goal in planning: finishing a watching goal with an open
+        # intake would end its watch and leave the intake open. The goal's one need is to finish it (FINISH), so the decision
         # offers no button.
         return {"state": "already_done", "says": plain_words.PLAN_ALL_DONE, "buttons": []}
     if plan_pass.planning(goal) and not plan.get("invalid") and not plan.get("stopped_at") and plans.guard_gaps(plan):
@@ -983,7 +984,7 @@ def for_goal(
         # `actionable` turns this into the plan's fix when it cannot be approved, and drops it while the
         # planner writes a new version. A plan Muxxy approves itself once its owner answers for an issue its tasks
         # wait on asks for that answer alone, below.
-        if plans.all_done(plan):
+        if goal.get("status") == plan_pass.PLANNING_STATUS and plans.all_done(plan):
             wanted.append({"what": "", "ref": "", "action": FINISH})
         elif plans.guard_gaps(plan) or not plan_questions.held(goal, plan):
             wanted.append({"what": "", "ref": "", "action": "approve_plan"})

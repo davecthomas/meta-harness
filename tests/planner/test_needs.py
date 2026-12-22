@@ -686,3 +686,11 @@ def test_a_plan_that_finds_every_part_done_needs_the_goal_finished_and_never_pla
         _all_done_plan(items=[], gaps=[]),
     ):
         assert actions.FINISH not in [n["action"] for n in actions.for_goal(goal, [], [], other)]
+
+
+def test_a_watching_goal_with_an_open_intake_is_not_offered_finish_for_an_all_done_plan():
+    goal = {"id": "g-1", "status": "active", "intake_at": "2025-01-01T00:00:00+00:00", "label": "mh:g-1"}
+
+    wanted = [n["action"] for n in actions.for_goal(goal, [], [], _all_done_plan())]
+
+    assert actions.FINISH not in wanted
