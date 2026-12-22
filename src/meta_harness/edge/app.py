@@ -50,9 +50,9 @@ an admin changes on the console's Users page (meta_harness.edge.directory).
 MH_CONSOLE_OPERATORS and MH_CONSOLE_ADMINS are the first access list: they
 decide until the planner has users, and seed them. Each request is held to the access table (access_levels.py): a
 person reads an area their role reads and changes one it changes, and gets 403 with who can for any other
-(auth.table_refusal). So a regular user reads most configuration and changes none of it, and reads no user's
-statistics. Every service's routes hold the same rule. The edge serves two areas itself:
-GET /v1/admin/deploys says what is deployed, and GET /v1/admin/logs reads the
+(auth.table_refusal). So a regular user reads most configuration and changes none of it, and reads no other
+person's statistics. Every service's routes hold the same rule. The edge serves three areas itself:
+GET /v1/admin/deploys says what is deployed, GET /v1/admin/cloud where it runs, and GET /v1/admin/logs reads the
 VM's services' and the edge's logs from Cloud Logging (meta_harness.edge.logs).
 """
 

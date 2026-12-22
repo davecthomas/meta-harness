@@ -17,8 +17,8 @@
                                                       give it back to the rules with none
 
 The problems are the deployment's: a sysadmin reads and changes them, and a Muxxy dev reads them to steer the goals
-that fix them (access_levels.HEALTH). Everyone reads the brief (access_levels.HEALTH_BRIEF). The edge holds each route to the access table, and so does the planner's app
-(auth.held_to_table).
+that fix them (access_levels.HEALTH). Everyone reads the brief (access_levels.HEALTH_BRIEF). The edge holds each route
+to the access table, and so does the planner's app (auth.held_to_table).
 """
 
 import asyncio
