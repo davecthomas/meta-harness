@@ -202,9 +202,10 @@ first versions.
   lists it until a sysadmin saves one the check takes, with no restart. It never stops a service, since a stop would
   lock the sysadmin out of the page that fixes it. A setting's field opens from `/config?kind=advanced&field=<key>`.
   A choice setting takes one value from the list its declaration gives (`choices`), which `GET /v1/config` serves
-  for its field to offer, and a save refuses any other. Number and date format (`locale`) is a BCP 47 tag from the
-  locales Babel knows, en-US by default, and Time zone (`time_zone`) an IANA name from `zoneinfo`, America/Chicago
-  by default ([Console rules](#console-rules), Numbers, money and dates).
+  for its field to offer, and a save refuses any other. A saved size of VM that has left Machine prices still reads
+  as saved, so Muxxy stops at the VM's size and says which to pick again. Number and date format (`locale`) is
+  a BCP 47 tag from the locales Babel knows, en-US by default, and Time zone (`time_zone`) an IANA name from
+  `zoneinfo`, America/Chicago by default ([Console rules](#console-rules), Numbers, money and dates).
   A message about a setting says "A sysadmin can raise <field>" or "A sysadmin can turn on <field>" with its label,
   and serves the key as `fix_field`. A reached cap's error carries it from its `spend.Limit` through `errors.body`.
   The narratives' and What's left's `why`, the Overview's note and a disk stop's need (`planner/actions.py`
@@ -4536,7 +4537,10 @@ paths and, last, whether a sandbox is free. The first that holds the task is its
   a resize changes (VM replacement, below). A save refuses a `max_parallel` above the ceiling. A policy the VM outgrew
   runs at the ceiling, and the worker starts on it as the scheduler does (`routing.review_policy_lines`). The scheduler
   lists it in what needs the operator, and sends its settings report again when it fits, so the need goes without a
-  restart.
+  restart. With auto-scaling on (Auto-scaling, under [Errors and costs](#errors-and-costs)), the ceiling is the limit
+  and `max_parallel` is not used (`store.max_parallel`). So Muxxy uses all of a VM that grew, and `GET /v1/limits`
+  says the same number. A save then takes any `max_parallel`, and the task policy's field shows the VM's slots, read
+  only.
 - **Goal:** it must be active, except for a planning goal's planning task, and a reviewing goal's document review
   runs and its document's fix task, known by their kind (`tasks/kinds.py`). Its own `max_parallel`, Parallel tasks on
   the goal, limits its tasks in flight. It is empty for no limit, and may be above the sandboxes at once. A task is in
@@ -4567,8 +4571,9 @@ Unrenewed path locks expire after 6 hours. A lock per repo stops two schedulers 
 ### Sandbox slots and demand
 
 Each sandbox holds a slot from before it starts until it is removed (`scheduler/slots.py`). There are as many slots as
-the task policy's `max_parallel`. A task between its runs, as while its pull request's checks run, holds none. A deploy
-reads the slots to know which sandboxes to wait for before it stops the VM (`mh scheduler sandboxes`).
+the task policy's `max_parallel`, or as the VM holds with auto-scaling on. A task between its runs, as while its pull
+request's checks run, holds none. A deploy reads the slots to know which sandboxes to wait for before it stops the VM
+(`mh scheduler sandboxes`).
 
 - **A slot:** one row of `scheduler.sandbox_slot` for each run's sandbox, with the run, its task, its workflow and the
   sandbox's memory limit.
@@ -5673,8 +5678,8 @@ both raises an error.
   flight. It is a read of its own: every task's change makes it out of date, and the sizes, the demand and the resizes
   of `GET /v1/costs/scale` are slow to work out. The page counts the wait up itself. While the scheduler drains, it says
   who set the drain, why and until when. One line says the most memory a run used of what is kept for it and how many
-  sandboxes reached their own limit (`memory`, from `scheduler.sandbox_slot`). Resizes lists each size asked for with
-  the Restart button and each change of size in the last 90 days, with who asked, how it went and how long no sandbox
+  sandboxes reached their own limit (`memory`, from `scheduler.sandbox_slot`). Resizes lists each size a person
+  or Muxxy asked for and each change of size in the last 90 days, with who asked, how it went and how long no sandbox
   could start (`resizes`, `costs/resizes.py`). That time is the drain around the change, from the scheduler's
   `kill_switch_changed` events. Who asked is a person, so only a reader of the users is told the name
   (`resizes.unnamed`), and the page then says a sysadmin asked.
@@ -5689,14 +5694,38 @@ both raises an error.
     Tasks and runs: `autoscale_minutes`, `autoscale_repeat_days` and `autoscale_days`.
   - The size picked is the cheapest machine type in Machine prices with that many run slots, and at least one, or the
     one with the most when none has. It has fewer slots than the VM only once every day read has a record.
+  - It holds at least as many as the smallest size a sysadmin set (`autoscale_floor`) and at most as many as the largest
+    (`autoscale_ceiling`), whether auto-scaling is on or off. When the work needs more than the largest holds, the pick
+    is the cheapest that holds as many. A saved size that has left Machine prices stands for the VM's own size: without
+    the largest Muxxy does not grow, and without the smallest it does not shrink (`sizing.bounds`).
 
   The planner's `VM size plan` pass (`costs/autoscale.py`) works this out every 5 minutes and keeps it in the one row
-  of `costs.size_plan`. It sends `vm_size_planned` when the size picked or the slots needed change. It moves nothing:
-  a sysadmin does, with the Restart button. While the VM runs another size than the one picked, every sysadmin has a
-  `vm_resize_due` need, with the sandboxes work wanted and what the size costs more or less per month. Its button opens
-  the page at that size. The page says the plan in a sentence, names the size in its row, and draws each day's demand
-  against the slots the VM had (`ScaleDemand.tsx`), with a day that has no record shaded. A tile says how that demand
-  would go at the size picked.
+  of `costs.size_plan`. A saved setting wakes it too. It sends `vm_size_planned` when the size picked, the slots needed
+  or what the move waits for (`waits`) changes. The page names the size in its row, and draws each day's demand against
+  the slots the VM had (`ScaleDemand.tsx`), with a day that has no record shaded. A tile says how that demand would go
+  at the size picked.
+- **Auto-scaling:** with the Advanced setting Resize the VM by itself (`autoscale`, off as shipped), the same pass moves
+  the VM to the size picked. It asks as the Restart button does, and a deploy applies the ask. A save
+  refuses to turn it on without a largest size, and refuses a smallest size that holds more than the largest.
+  - **When:** the pass asks at a turn that finds no sandbox alive. Its ask waits for a quiet moment, and it starts a
+    deploy with no size, so the deploy reads the ask and looks again. A larger size that has waited 24 hours
+    (`size_plan.grow_since`) no longer waits for one: its deploy waits for the sandboxes alive. A smaller size always
+    waits for one.
+  - **How often:** by itself Muxxy starts at most one deploy in 24 hours. The time is in the database
+    (`size_ask.self_started_at`), since every deploy restarts the planner. A deploy a person starts does not count,
+    except for the ask it was for. A merge's deploy may apply the open ask.
+  - **Ends:** Muxxy cancels its own ask once the pick is another size or auto-scaling goes off. Three deploys that
+    could not apply it fail it, and Muxxy does not ask for that size again until a sysadmin presses Try again.
+  - **The page:** the Auto-scaling box (`ScaleAutoscale.tsx`) has the switch and the two sizes, saved as Advanced
+    settings, and one sentence on where the next move stands (`autoscale.standing`, served as `autoscale`). A move that
+    waits has Move now (`POST /v1/costs/scale/move-now`), which starts a deploy whatever runs, and Stay, which cancels
+    the ask and turns auto-scaling off. A failed one has Try again (`POST /v1/costs/scale/try-again`).
+  - **Needs**, for every sysadmin: `vm_resize_due` with auto-scaling off, while the VM runs another size than the one
+    picked, with the sandboxes work wanted and what the size costs more or less per month. `vm_ceiling_low` when the
+    work needs more than the largest size holds, or a saved size has left Machine prices. `vm_resize_failed` when no
+    deploy could make Muxxy's move.
+
+  One lock (`restart.deciding`) covers the pass and each button, so two never decide on the VM's size at once.
 - **Restart with new settings:** the Scale and cost page's button asks the VM to run at the size picked
   (`POST /v1/costs/scale/restart`, `costs/restart.py`, admin only). The ask is kept in `costs.size_ask`, replacing
   any open one, and the planner starts a deploy of main with the size as its `machine_type` input, as the GitHub App
@@ -5705,7 +5734,7 @@ both raises an error.
   size, failed when three deploys tried it and the VM runs another. Asking for the size the VM runs cancels the open
   ask. A deploy GitHub would not start leaves the ask for the next deploy, and the page says why. An ask can also wait
   for a quiet moment (`size_ask.when_quiet`): only a deploy that finds no sandbox alive applies it. The button's asks
-  do not wait.
+  do not wait. The button also turns auto-scaling off, or Muxxy would move the VM from the size chosen.
 - **User activity:** the sysadmin's Users page has a User activity tab beside Users
   (`console/src/features/admin/UserActivity.tsx`). It reads `GET /v1/sysadmin/users/activity?tz=` (`planner/sysadmin.py`
   and `planner/user_activity.py`, admin only) as `Work.for_deployment`. The answer gives the buckets from the first
@@ -6399,15 +6428,19 @@ If neither can, the drain ends by itself at its end time. `deploy.yml` works tha
 the steps from the drain to the VM's boot.
 
 **The VM's size:** each deploy plans the VM at a size it works out first. It takes the `machine_type` input of a
-manual Run workflow, else the size an admin asked for with the Scale and cost page's Restart button, else the size
-the VM runs, so a merge never changes it. The release stack's `machine_type` default sizes only the first VM. The
-deploy asks the VM for an admin's ask over IAP SSH (`deploy/vm/size.sh`, `mh deploy size`), which counts one of the
+manual Run workflow, else the size of the open ask, which an admin made with the Scale and cost page's Restart button
+or Muxxy made with auto-scaling on, else the size the VM runs. A size given by hand is not an ask: with auto-scaling
+on, Muxxy's next pick moves the VM again. The release stack's `machine_type` default sizes only the first VM. The
+deploy asks the VM for the open ask over IAP SSH (`deploy/vm/size.sh`, `mh deploy size`), which counts one of the
 ask's three tries; a VM it cannot ask keeps its size. When Google Cloud cannot say what size the VM runs, the deploy
 stops before it changes anything.
 
 **An ask that waits for a quiet moment:** the same command turns the drain on and looks for a sandbox alive. With none,
 it answers the size, and the drain stays on until the VM has moved. With one, it leaves no drain of its own on and
 answers nothing, and the ask stays open with no try counted. A deploy given its size does not read the ask.
+
+**What goes wrong with a resize** is an error in System health: a drain that passed its end time, since its deploy did
+not end it, and an ask no deploy could apply in its three tries, a person's or Muxxy's.
 
 ### Migrations and running workflows
 
