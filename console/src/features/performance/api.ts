@@ -22,8 +22,12 @@ export interface Costs {
   // outcomes cannot be read, and per_delivered null when none merged.
   delivered: number | null;
   per_delivered: number | null;
+  // The users with AI spend on a goal in the range, their user-days, and the total divided by those days.
+  active_users: number;
+  user_days: number;
+  per_active_user: number | null;
   // How fast each figure moves per bucket at the trend, positive when it rises; null with too little to fit a line.
-  rates?: { total: number | null; daily_average: number | null; projected_month: number | null; per_delivered: number | null };
+  rates?: { total: number | null; daily_average: number | null; projected_month: number | null; per_delivered: number | null; per_active_user: number | null };
   top_tasks: { task_id: string; title: string | null; usd: number }[];
   // Names for keys that are ids, such as a goal's title.
   labels: Record<string, string>;
