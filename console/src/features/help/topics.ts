@@ -690,6 +690,25 @@ export const TOPICS: Topic[] = [
     ],
   },
   {
+    slug: "github-admins",
+    title: "For GitHub administrators: give Muxxy access to your repos",
+    blocks: [
+      { kind: "text", text: "Muxxy works on GitHub through its own GitHub App, an identity set up with this deployment. Installing the App on an organization lets it work in that organization's repos. Only an owner or admin of the organization can install it." },
+      {
+        kind: "steps",
+        items: [
+          "Open the Settings tab of [Repos](/repos?tab=settings).",
+          "Find the line that starts A repository that is not offered needs the GitHub App installed on it, and click install the App. GitHub opens the App's page.",
+          "Pick the organization, choose All repositories, and press Install. If the App is there already, GitHub shows Configure instead: open it, choose All repositories and press Save.",
+          "Reload the Repos page. Press Add repository, and the organization's repos are offered.",
+        ],
+      },
+      { kind: "text", text: "With All repositories, a repo made later is covered too, so nobody installs anything for it. A repo in another organization, or in someone's own account, needs its owner to install the App there." },
+      { kind: "text", text: "Add repository offers only the repos the App can reach, so an organization's repos show there once the App is installed on it." },
+      { kind: "text", text: "If GitHub does not offer your organization, the App allows installs only on the account that owns it. Its owner opens the App's settings on GitHub, and under Advanced presses Make public. Then install it again from the link above." },
+    ],
+  },
+  {
     slug: "muxxy-devs",
     title: "For Muxxy devs: work on Muxxy itself",
     area: "team_goal",
