@@ -138,14 +138,15 @@ test.each([
 });
 
 // The levels GET /v1/me serves a user and a Muxxy dev (access_levels.TABLE): each reads most configuration kinds,
-// invites, the public pages and the audit of changes; a Muxxy dev also reads Muxxy Health and the system goals.
-const READS = { ai_models: "read", tiers: "read", profiles: "read", skills: "read", repos: "read", trackers: "read", planning: "read", task_policy: "read", advanced: "read", reviewers: "read", kill_switch: "read", version: "read", invites: "read", public_pages: "read", audit_changes: "read" };
+// invites, the public pages, the audit of changes, the totals and Muxxy Health in brief; a Muxxy dev also reads
+// Muxxy Health's problems and the system goals.
+const READS = { ai_models: "read", tiers: "read", profiles: "read", skills: "read", repos: "read", trackers: "read", planning: "read", task_policy: "read", advanced: "read", reviewers: "read", kill_switch: "read", version: "read", invites: "read", public_pages: "read", audit_changes: "read", machine_prices: "read", deploys: "read", user_statistics: "read", scale: "read", health_brief: "read" };
 const USER_AREAS = { own_goal: "change", ...READS };
 const DEV_AREAS = { ...USER_AREAS, system_goal: "read", team_goal: "read", system_health: "read", health: "read" };
 
 test.each([
-  ["user", USER_AREAS, ["Configuration", "Users", "Privacy and terms", "Audit", "Reviewer findings"]],
-  ["muxxy_dev", DEV_AREAS, ["Configuration", "Users", "Privacy and terms", "Muxxy Health", "Audit", "Reviewer findings"]],
+  ["user", USER_AREAS, ["Configuration", "User statistics", "Users", "Privacy and terms", "Deploys", "Muxxy Health", "Audit", "Reviewer findings", "Scale and cost"]],
+  ["muxxy_dev", DEV_AREAS, ["Configuration", "User statistics", "Users", "Privacy and terms", "Deploys", "Muxxy Health", "Audit", "Reviewer findings", "Scale and cost"]],
 ])("a %s's System settings menu lists the areas they read, and no other", async (role, areas, listed) => {
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/me") return respond({ identity: "operator@example.com", roles: ["operator"], role, areas });

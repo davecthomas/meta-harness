@@ -879,11 +879,11 @@ def _as(role: str) -> dict[str, str]:
 
 
 def test_each_role_reads_the_kinds_the_access_table_gives_it_and_only_a_sysadmin_changes_one(as_planner, client):
-    """A user and a Muxxy dev read most kinds, their versions and notes, and change none. The machine prices and
-    the other harnesses' prices are the sysadmin's alone, and the Self-healing settings are for a Muxxy dev too.
+    """A user and a Muxxy dev read most kinds, their versions and notes, and change none. The other harnesses'
+    prices are the sysadmin's alone, and the Self-healing settings are for a Muxxy dev too.
     Nobody but a sysadmin is told there are trust numbers. The list of kinds holds the kinds the asker reads."""
     every = set(kinds.KINDS)
-    user_reads = every - {"other_harnesses", "machine_prices", "system_health", "trust"}
+    user_reads = every - {"other_harnesses", "system_health", "trust"}
     for role, reads in (("user", user_reads), ("muxxy_dev", user_reads | {"system_health"}), ("admin", every)):
         listed = as_planner.get("/v1/config", headers=_as(role))
         assert listed.status_code == 200, (role, listed.text)
@@ -900,10 +900,10 @@ def test_each_role_reads_the_kinds_the_access_table_gives_it_and_only_a_sysadmin
             assert changed.status_code == 403 and changed.json()["detail"] == (
                 "pat@example.com can read this, but not change it. Only a sysadmin can change it. Ask a sysadmin."
             )
-    refused = as_planner.get("/v1/config/machine_prices", headers=_as("user"))
+    refused = as_planner.get("/v1/config/other_harnesses", headers=_as("user"))
     assert refused.json()["detail"] == "pat@example.com cannot see this. Only a sysadmin can see it. Ask a sysadmin."
     # A service or an operator key acting for itself names no role, and reads and changes as before.
-    for path in ("/v1/config", "/v1/config/repos", "/v1/config/task_policy/versions", "/v1/config/machine_prices"):
+    for path in ("/v1/config", "/v1/config/repos", "/v1/config/task_policy/versions", "/v1/config/other_harnesses"):
         assert client.get(path).status_code == 200, path
 
 

@@ -1,7 +1,7 @@
 """The Scale and cost page's model: what Muxxy would cost per month and per task on each machine type it may
 run on, and how many runs each holds (docs/technical-design.md, Scale and cost).
 
-    GET /v1/costs/scale   each machine type's run slots and cost, from the last 7 days' costs (admins)
+    GET /v1/costs/scale   each machine type's run slots and cost, from the last 7 days' costs
 
 The machine types and their hourly prices are a Configuration kind (config/machine_prices.json), so an admin
 keeps the prices true and adds a type. Everything but the VM is taken as it was in the last 7 full days the bill
@@ -26,7 +26,7 @@ from typing import Any, Callable
 import psycopg
 from fastapi import Depends, FastAPI
 
-from meta_harness import capacity, db
+from meta_harness import access_levels, capacity, db, owners
 from meta_harness.costs import compare, machine
 from meta_harness.work import Work
 
@@ -218,7 +218,11 @@ def register(app: FastAPI, operator: Callable[..., str], delivered: Callable[[da
     @app.get("/v1/costs/scale")
     def scale(who: str = Depends(operator)) -> dict:
         """Each machine type Muxxy may run on: its run slots, and what Muxxy would cost
-        per day, per month and per task on it, from the last 7 days' costs. Only a sysadmin sees it, since it counts
-        every user's work and the cloud bill."""
-        with Work.for_deployment("an admin's model of each machine size").run(), db.session(autocommit=True) as conn:
-            return model(conn, datetime.now(UTC).date(), delivered)
+        per day, per month and per task on it, from the last 7 days' costs. It counts every user's work and the cloud
+        bill, in totals alone. Who asked for a restart is a person, so only a reader of the users is told."""
+        names_people = owners.reads_area(access_levels.USERS)
+        with Work.for_deployment("the model of each machine size").run(), db.session(autocommit=True) as conn:
+            answer = model(conn, datetime.now(UTC).date(), delivered)
+        if answer["ask"] and not names_people:
+            answer["ask"] = {name: value for name, value in answer["ask"].items() if name != "asked_by"}
+        return answer

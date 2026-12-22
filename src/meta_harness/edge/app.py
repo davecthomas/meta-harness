@@ -794,7 +794,8 @@ def create_app(
 
     @app.get("/v1/admin/deploys")
     def deploys(request: Request) -> Response:
-        """What is deployed: the commit the release stack deployed to the VM and the edge, and the edge's revision."""
+        """What is deployed: the commit the release stack deployed to the VM and the edge, and the edge's revision.
+        Where it runs is /v1/admin/cloud's, which fewer people read."""
         who, denied = signed_in(request)
         if denied:
             return denied
@@ -806,6 +807,21 @@ def create_app(
                     "version": __version__,
                     "commit": deployed_commit(),
                     "revision": environment.K_REVISION() or None,
+                }
+            )
+        )
+
+    @app.get("/v1/admin/cloud")
+    def cloud(request: Request) -> Response:
+        """Where the deployment runs: its Google Cloud project, region and zone, for the Google Cloud page's links."""
+        who, denied = signed_in(request)
+        if denied:
+            return denied
+        if refused := refused_by_table(request, who):
+            return refused
+        return private(
+            JSONResponse(
+                {
                     "project": environment.MH_PROJECT() or None,
                     "region": environment.MH_REGION() or None,
                     "zone": environment.MH_ZONE() or None,

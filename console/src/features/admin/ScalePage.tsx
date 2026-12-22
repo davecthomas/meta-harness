@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Anchor, Center, Group, Loader, Paper, Slider, Stack, Text, UnstyledButton } from "@mantine/core";
 import { api, type Scale, type ScaleSize, type SizeRestart } from "../../api";
 import { useData } from "../../data";
+import { useMayChange } from "../../access";
 import { ActionButton } from "../../components/ActionButton";
 import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { Refreshing } from "../../components/Refreshing";
@@ -36,6 +37,8 @@ export function ScalePage() {
   // Read again each minute, so an ask's progress shows as the deploy brings the VM to it.
   const { data: found, error, refreshing } = useData(api.costsScale());
   const [picked, setPicked] = useState<number | null>(null);
+  // Everyone may model a size. Only one who may change it is told what a restart there does.
+  const mayRestart = useMayChange();
   if (!found)
     return (
       <>
@@ -165,7 +168,7 @@ export function ScalePage() {
             </Stack>
           </Paper>
 
-          <RestartBox found={found} size={size} now={now} />
+          {mayRestart && <RestartBox found={found} size={size} now={now} />}
 
           <Text size="sm" c="dimmed" data-testid="scale-basis">
             From {span}: {found.delivered === null ? "" : `${found.delivered} ${found.delivered === 1 ? "task" : "tasks"} merged, `}

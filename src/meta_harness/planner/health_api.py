@@ -4,6 +4,8 @@
                                                       apart those kept quiet for a sysadmin's choice
     GET  /v1/sysadmin/health/events                   how Muxxy's own events are doing, and each pass of the
                                                       planner (health/event_checks.py)
+    GET  /v1/sysadmin/health-brief                    what is wrong with Muxxy and how far its fix is, for someone
+                                                      who reads no problem (health/brief.py)
     POST /v1/sysadmin/health/{signature}/dismiss      dismiss it for a day, a week or for good, with a reason
     POST /v1/sysadmin/health/{signature}/undismiss    undo its dismissal
     POST /v1/sysadmin/health/{signature}/file         file it as an issue, or link it to the open issue that
@@ -15,7 +17,7 @@
                                                       give it back to the rules with none
 
 The problems are the deployment's: a sysadmin reads and changes them, and a Muxxy dev reads them to steer the goals
-that fix them (access_levels.HEALTH). The edge holds each route to the access table, and so does the planner's app
+that fix them (access_levels.HEALTH). Everyone reads the brief (access_levels.HEALTH_BRIEF). The edge holds each route to the access table, and so does the planner's app
 (auth.held_to_table).
 """
 
@@ -29,7 +31,7 @@ from pydantic import BaseModel, Field
 
 from meta_harness.work import Work
 from meta_harness import db, outbound, outside
-from meta_harness.health import causes, destination, event_checks, filing, moves, rules, store, verifying
+from meta_harness.health import brief, causes, destination, event_checks, filing, moves, rules, store, verifying
 from meta_harness.health import settings as health_settings
 from meta_harness.planner import actions, aside_api, self_healing
 from meta_harness.tasks.client import TaskApiError
@@ -197,6 +199,14 @@ def register(
             # Why summaries wait, and the configuration kind that lifts it; empty when none waits (health/summary.py).
             "summaries_wait": _summaries_wait(),
         }
+
+    @app.get("/v1/sysadmin/health-brief")
+    def in_brief(who: str = Depends(operator)) -> dict:
+        """What is wrong with Muxxy and how far its fix is: how many problems of each kind, in which service and in
+        which state. It holds no line that was logged and names no goal, task, repo or person."""
+        # Read as the deployment, past each user's row rules: only what brief.lines keeps of a problem is served.
+        with Work.for_deployment("the brief of Muxxy's problems").run(), app.state.pool.connection() as conn:
+            return {"lines": brief.lines(store.listed(conn))}
 
     @app.get("/v1/sysadmin/health/events")
     def events_part(who: str = Depends(operator)) -> dict:

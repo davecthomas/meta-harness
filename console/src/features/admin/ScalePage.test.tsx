@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { Scale, ScaleSize } from "../../api";
 import { forget } from "../../data";
 import { theme } from "../../theme";
+import { Holds } from "../../access";
 import { reasonTarget } from "../config/staging";
 import { ScalePage } from "./ScalePage";
 
@@ -54,6 +55,21 @@ test("the page opens on the size Muxxy runs on, and picking a row models another
   expect(figures()).toContain("2 run, 6 wait");
   expect(figures()).toContain("Now: all run");
   expect(screen.getByRole("button", { pressed: true }).getAttribute("data-size")).toBe("e2-highmem-8");
+});
+
+test("one who may only read the page models a size and is offered no restart", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    asked.push(`${init?.method ?? "GET"} ${url}`);
+    return json(SCALE);
+  });
+  render(<MantineProvider theme={theme}><MemoryRouter><Holds level="read"><ScalePage /></Holds></MemoryRouter></MantineProvider>);
+
+  fireEvent.click(await screen.findByRole("button", { pressed: false, name: /4 slots/ }));
+  expect(screen.getByTestId("scale-pick").textContent).toBe("4 on e2-highmem-8");
+  expect(screen.queryByTestId("scale-restart")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Restart/ })).toBeNull();
+  expect(new Set(asked)).toEqual(new Set(["GET /v1/costs/scale"]));
 });
 
 test("the basis line says what the model is made of, and where the prices are changed", async () => {

@@ -99,6 +99,25 @@ def test_only_a_sysadmin_reads_or_changes_the_problems(client: TestClient) -> No
         )
 
 
+def test_everyone_reads_the_brief_which_holds_nothing_that_was_logged(client: TestClient) -> None:
+    """A problem's line may name another person's goal, repo or account, so the brief says only how many problems
+    there are, in which service, and how far the fix is."""
+    logged = "could not push ana@example.com's branch of o/private for g-123456789abc"
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.health_problem SET message = %s, summary = %s", (logged, logged))
+    for role in ("user", "muxxy_dev", "admin"):
+        answer = client.get("/v1/sysadmin/health-brief", headers=_as("pat@example.com", role))
+        assert answer.status_code == 200, answer.text
+        lines = answer.json()["lines"]
+        assert [(line["kind"], line["service"], line["state"], line["count"]) for line in lines] == [
+            (rules.DEFECT, "planner", rules.SEEN, 1),
+            (rules.SETUP, "", rules.SEEN, 1),
+        ]
+        assert all(set(line) == {"kind", "service", "state", "count", "last_seen"} for line in lines)
+        for hidden in ("ana@", "o/private", "g-123456789abc", "could not", "sig-err", "src/x.py"):
+            assert hidden not in answer.text, hidden
+
+
 def test_the_sysadmin_reads_each_problem_with_its_buttons_and_what_its_choices_are_picked_from(
     client: TestClient,
 ) -> None:

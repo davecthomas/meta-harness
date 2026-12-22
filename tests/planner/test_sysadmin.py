@@ -17,7 +17,7 @@ def _as(user: str, role: str = "user") -> dict:
     return {"Authorization": "Bearer svc", "X-MH-Actor": user, "X-MH-Role": role}
 
 
-def test_the_sysadmin_sees_each_users_counts_and_a_regular_user_is_refused():
+def test_the_sysadmin_sees_each_users_counts_and_anyone_else_the_totals_and_their_own_row():
     ana, admin = f"ana-{uuid.uuid4().hex[:6]}@example.com", f"admin-{uuid.uuid4().hex[:6]}@example.com"
     word = f"walrus{uuid.uuid4().hex[:8]}"
     with db.connect(autocommit=True) as conn:
@@ -50,16 +50,25 @@ def test_the_sysadmin_sees_each_users_counts_and_a_regular_user_is_refused():
                 (uuid.uuid4().hex, goal["id"], ana),
             )
 
-        refused = client.get("/v1/sysadmin/users", headers=_as(ana))
-        assert refused.status_code == 403
-
         seen = client.get("/v1/sysadmin/users", headers=_as(admin, "admin"))
         assert seen.status_code == 200, seen.text
+        assert seen.json()["scope"] == "all" and seen.json()["system"]
         hers = next(u for u in seen.json()["users"] if u["email"] == ana)
         assert (hers["goals"], hers["open_goals"], hers["tasks"], hers["running_tasks"]) == (1, 1, 1, 1)
         assert hers["spent_usd"] == "2.50" and hers["key_providers"] == ["openai"] and hers["last_sign_in_at"]
         assert seen.json()["totals"]["running_tasks"] >= 1
         assert word not in seen.text and goal["id"] not in seen.text, "counts only: nothing of her work"
+
+        # A regular user and a Muxxy dev get the same totals and their own row, and learn of no other person.
+        for role in ("user", "muxxy_dev"):
+            own = client.get("/v1/sysadmin/users", headers=_as(ana.upper(), role))
+            assert own.status_code == 200, own.text
+            assert own.json()["scope"] == "own" and own.json()["users"] == [hers] and "system" not in own.json()
+            assert own.json()["totals"] == seen.json()["totals"]
+            assert own.json()["capacity"] == seen.json()["capacity"]
+            assert admin not in own.text
+        nobody = client.get("/v1/sysadmin/users", headers=_as("not-a-user@example.com"))
+        assert nobody.json()["users"] == [] and ana not in nobody.text
 
 
 def test_a_goal_reviewing_its_document_or_stalled_counts_as_open():

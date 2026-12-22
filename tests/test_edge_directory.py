@@ -307,6 +307,7 @@ AREA_REQUESTS = [
     ("GET", "/v1/sysadmin/health"),
     ("GET", "/v1/sysadmin/health-assignee"),
     ("GET", "/v1/sysadmin/health-preview"),
+    ("GET", "/v1/sysadmin/health-brief"),
     ("POST", "/v1/sysadmin/health/abc/file"),
     ("POST", "/v1/sysadmin/health/abc/send"),
     ("POST", "/v1/sysadmin/health/abc/dismiss"),
@@ -330,6 +331,7 @@ AREA_REQUESTS = [
     ("POST", "/v1/admin/pages/privacy/preview"),
     ("GET", "/v1/admin/logs"),
     ("GET", "/v1/admin/deploys"),
+    ("GET", "/v1/admin/cloud"),
     ("GET", "/v1/version"),
     ("GET", "/v1/kill-switch"),
     ("POST", "/v1/kill-switch"),
@@ -342,17 +344,14 @@ AREA_REQUESTS = [
     ("GET", "/v1/repos/available"),
 ]
 # What every user reads, as the spec's tables give it: most configuration, the invite domains and email, privacy
-# and terms, the version, the kill switch and their Reviewer findings.
+# and terms, the version and what is deployed, the kill switch, their Reviewer findings, the user totals with their own
+# row, Scale and cost, and Muxxy Health in brief.
 USER_READS = {
-    *[
-        ("GET", f"/v1/config/{kind}")
-        for kind in KINDS
-        if kind not in ("system_health", "other_harnesses", "machine_prices", "trust")
-    ],
+    *[("GET", f"/v1/config/{kind}") for kind in KINDS if kind not in ("system_health", "other_harnesses", "trust")],
     *[
         ("GET", f"/v1/config/{kind}/versions")
         for kind in KINDS
-        if kind not in ("system_health", "other_harnesses", "machine_prices", "trust")
+        if kind not in ("system_health", "other_harnesses", "trust")
     ],
     ("GET", "/v1/config/ai-models"),
     ("GET", "/v1/admin/invite-domains"),
@@ -361,6 +360,10 @@ USER_READS = {
     ("GET", "/v1/version"),
     ("GET", "/v1/kill-switch"),
     ("GET", "/v1/reviewers"),
+    ("GET", "/v1/admin/deploys"),
+    ("GET", "/v1/sysadmin/users"),
+    ("GET", "/v1/sysadmin/health-brief"),
+    ("GET", "/v1/costs/scale"),
 }
 # A Muxxy dev reads those, and what steers the goals that fix Muxxy: System health's settings, Muxxy Health's
 # problems and the Self-healing system goal.
