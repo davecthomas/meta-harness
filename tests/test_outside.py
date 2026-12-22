@@ -429,6 +429,14 @@ async def test_a_system_that_comes_up_when_its_window_ends_is_told_once_by_the_w
     assert record.sent == [], "told once"
 
 
+def test_only_the_watchs_reading_says_that_a_system_went_down_or_came_back():
+    """The Task Manager wakes for a reading alone: a try its own calls make would wake it with each."""
+    reading = {"system": "github", "ok": False, "source": outside.READING, "why": "it did not answer"}
+    assert outside.changed({"payload": reading})
+    assert not outside.changed({"payload": {**reading, "source": "planner"}})
+    assert not outside.changed({"payload": None})
+
+
 def test_a_reading_event_observes_nothing():
     """It tells the pages to read again. Folded, it leaves every system as it was: a quiet system is still tried by
     one piece of work, and no recovery is made up."""

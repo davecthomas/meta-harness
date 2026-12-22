@@ -452,6 +452,17 @@ def awaited(name: str, work: Coroutine[Any, Any, Any], everywhere: bool = False)
     return task
 
 
+@dataclass(frozen=True)
+class On:
+    """An event type that wakes a pass only for the events of it that say something the pass acts on, such as a goal's
+    change that changed its status. A pass names one in its `on` in place of the type alone. when: whether an event of
+    the type wakes the pass. It gets the event as its recorder sends it or as the tail gives it, so it reads the
+    payload."""
+
+    event_type: str
+    when: Callable[[dict[str, Any]], bool]
+
+
 Item = tuple[str, str]
 
 
@@ -505,6 +516,11 @@ class Woken:
         return found if found.items else replace(found, everything=True)
 
     @property
+    def by_timer(self) -> bool:
+        """Whether the timer started the turn. An event that names nothing means everything too, and is an event."""
+        return self.everything and not self.types
+
+    @property
     def items(self) -> frozenset[Item]:
         """Each thing it names, with its kind; for `everything`, that alone."""
         if self.everything:
@@ -543,8 +559,10 @@ class _Wakes:
     """What wakes one pass, from the event that names it to the turn that answers it. An event may come from any
     thread, and the turns run on the pass's own event loop."""
 
-    def __init__(self, name: str, on: tuple[str, ...], everywhere: bool) -> None:
-        self.name, self.on, self.everywhere = name, frozenset(on), everywhere
+    def __init__(self, name: str, on: tuple[str | On, ...], everywhere: bool) -> None:
+        self.name, self.on, self.everywhere = name, frozenset(_types(on)), everywhere
+        # The types that wake it only for some of their events, with the test of each.
+        self._when = {entry.event_type: entry.when for entry in on if isinstance(entry, On)}
         self.loop = asyncio.get_running_loop()
         self._stir = asyncio.Event()
         self._lock = threading.Lock()
@@ -569,9 +587,15 @@ class _Wakes:
         """Which lead of its service this copy holds, by number: the first turn of each is the timer's."""
         return 0 if self.everywhere or _lead is None else _lead.taken
 
+    def _names(self, event: dict[str, Any]) -> bool:
+        """Whether the pass named this event: its type, and for a type with a test (`On`), an event that passes it."""
+        event_type = event.get("event_type")
+        when = self._when.get(str(event_type))
+        return event_type in self.on and (when is None or when(event))
+
     def recorded(self, event: dict[str, Any]) -> None:
         """An event one of this pass's own turns recorded, as it was sent: a wake by it is the pass's own."""
-        if event.get("event_type") not in self.on:
+        if not self._names(event):
             return
         with self._lock:
             self._named |= Woken.sent(event).items
@@ -580,9 +604,9 @@ class _Wakes:
                 del self._own[next(iter(self._own))]
 
     def hear(self, event: dict[str, Any]) -> None:
-        """Wakes the pass for what this event names, when it named the event's type and this copy runs its turns. An
+        """Wakes the pass for what this event names, when the pass named the event and this copy runs its turns. An
         event that names an item the pass keeps waking itself for wakes nothing until the timer's next turn."""
-        if event.get("event_type") not in self.on or self.loop.is_closed() or not (self.everywhere or leads()):
+        if not self._names(event) or self.loop.is_closed() or not (self.everywhere or leads()):
             return
         named = Woken.by(event)
         with self._lock:
@@ -670,6 +694,11 @@ class _Wakes:
         _answer(wake)
 
 
+def _types(on: tuple[str | On, ...]) -> tuple[str, ...]:
+    """The event types a pass's `on` names, in its order."""
+    return tuple(entry.event_type if isinstance(entry, On) else entry for entry in on)
+
+
 def _answer(wake: _Wake | None) -> None:
     if wake is not None and not wake.answered.done():
         wake.answered.set_result(None)
@@ -708,7 +737,7 @@ def every(
     turn: Callable[[Woken], Awaitable[Any]],
     everywhere: bool = False,
     *,
-    on: tuple[str, ...],
+    on: tuple[str | On, ...],
 ) -> asyncio.Task[Any]: ...
 
 
@@ -729,7 +758,7 @@ def every(
     turn: Callable[..., Awaitable[Any]],
     everywhere: bool = False,
     *,
-    on: tuple[str, ...] = (),
+    on: tuple[str | On, ...] = (),
     why: str = "",
 ) -> asyncio.Task[Any]:
     """Starts a service's own repeating work and returns its task, which the service cancels as it stops. `turn`
@@ -740,11 +769,12 @@ def every(
     waits until this process leads its service (`lead`), unless the pass keeps this copy's own state (everywhere),
     such as a cache.
 
-    on: the event types that wake the pass between the timer's turns. Its turn takes a `Woken`, which says what the
-    events named, or everything on the timer. The timer keeps its own clock: its next turn is due `seconds` after its
-    last one ended, however many events came between, or sooner when `seconds` got shorter. Turns never overlap, so
-    the events that arrive during one make one more between them, and woken turns start at least WOKEN_APART_SECONDS
-    apart. Only the copy that leads is woken, and its first turn is the timer's.
+    on: the event types that wake the pass between the timer's turns, with an `On` for a type of which only some events
+    do. Its turn takes a `Woken`, which says what the events named, or everything on the timer. The timer keeps its own
+    clock: its next turn is due `seconds` after its last one ended, however many events came between, or sooner when
+    `seconds` got shorter. Turns never overlap, so the events that arrive during one make one more between them, and
+    woken turns start at least WOKEN_APART_SECONDS apart. Only the copy that leads is woken, and its first turn is the
+    timer's.
     why: for a pass no event can wake, the reason, as a person reads it. Its turn takes nothing.
 
     Raises:
@@ -754,7 +784,7 @@ def every(
         said_both = "both which events wake it and why" if on else "neither which events wake it nor why"
         raise WakesNotSaid(f"The {name} pass says {said_both} no event can.", "Give passes.every one: `on` or `why`.")
     known = status(name)
-    known.on, known.why = tuple(on), why
+    known.on, known.why = _types(on), why
 
     async def kept() -> None:
         while True:

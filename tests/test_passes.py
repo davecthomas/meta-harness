@@ -21,7 +21,7 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
 # A workflow's tasks are Temporal's: it replays them, and a workflow may not log, keep time or hold state here.
 TEMPORALS = {"run_service/workflows.py"}
 # The passes that still read everything at each turn, and could be woken for what changed. This list only shrinks.
-NOT_MOVED = {"sweep", "supervisor"}
+NOT_MOVED: set[str] = set()
 WHY = "A test's pass, which no event wakes."
 
 
@@ -242,7 +242,9 @@ def clock(monkeypatch) -> Clock:
 class Turns:
     """A pass that notes each turn's `Woken`, whose timer is due once, as it starts, unless `seconds` says sooner."""
 
-    def __init__(self, *on: str, seconds: float | Callable[[], float] = 3600, everywhere: bool = False) -> None:
+    def __init__(
+        self, *on: str | passes.On, seconds: float | Callable[[], float] = 3600, everywhere: bool = False
+    ) -> None:
         self.woken: list[passes.Woken] = []
         self.started: list[float] = []
         self.first = asyncio.Event()
@@ -300,6 +302,28 @@ async def test_an_event_wakes_the_pass_that_named_its_type_for_what_the_event_na
     assert (shown["by_timer"], shown["by_event"], shown["runs"]) == (1, 2, 3)
     assert shown["on"] == ["issue_closed", "base_check_ran"] and shown["why"] == ""
     assert passes.woken_by() == frozenset(), "a pass that ended is woken no more"
+
+
+async def test_an_entry_with_a_condition_wakes_the_pass_only_for_the_events_that_meet_it():
+    paid = passes.On("issue_closed", lambda event: event["payload"].get("paid") is True)
+    async with Turns("base_check_ran", paid) as pass_:
+        assert passes.woken_by() == {"base_check_ran", "issue_closed"}
+        passes.hear(_event("issue_closed", payload={"ref": "o/r#1"}))
+        await passes.settled()
+        assert len(pass_.woken) == 1, "the event says nothing the pass acts on"
+        passes.hear(_event("issue_closed", payload={"ref": "o/r#1", "paid": True}))
+        await passes.settled()
+        passes.hear(_event("base_check_ran"))
+        await passes.settled()
+    assert [woken.types for woken in pass_.woken[1:]] == [{"issue_closed"}, {"base_check_ran"}]
+    assert passes.status("woken").shown()["on"] == ["base_check_ran", "issue_closed"], "the page names the types alone"
+
+
+async def test_a_turn_says_whether_it_is_the_timers_also_when_an_event_names_nothing():
+    async with Turns("config_changed") as pass_:
+        passes.hear(_event("config_changed", None))
+        await passes.settled()
+    assert [(woken.everything, woken.by_timer) for woken in pass_.woken] == [(True, True), (True, False)]
 
 
 async def test_an_event_that_names_nothing_or_a_task_whose_goal_is_not_known_means_everything():
@@ -485,6 +509,27 @@ async def test_a_pass_whose_woken_turn_records_nothing_is_never_stopped(caplog, 
     assert _stops(caplog) == []
 
 
+async def test_a_pass_that_records_only_events_that_do_not_wake_it_is_never_stopped(caplog, monkeypatch, clock):
+    """An event of a type the pass names, which its own condition leaves out, wakes no turn, so it is no part of a
+    row of the pass's own wakes."""
+    events = Records(monkeypatch)
+
+    class Quiet(Turns):
+        async def does(self, woken: passes.Woken) -> None:
+            await events.record(ref="o/r#2")
+
+    with caplog.at_level(logging.ERROR):
+        async with Quiet(passes.On("issue_closed", lambda event: event["payload"]["ref"] == "o/r#1")) as pass_:
+            for _ in range(passes.SELF_WAKES * 2):
+                await events.comes_back()
+                assert len(pass_.woken) == 1
+            for n in range(1, passes.SELF_WAKES * 2):
+                passes.hear(_event(payload={"ref": "o/r#1"}))
+                await passes.settled()
+                assert len(pass_.woken) == n + 1
+    assert _stops(caplog) == []
+
+
 async def test_a_pace_that_got_shorter_holds_from_the_next_woken_turn(clock):
     """A label watch set from an hour to a minute looks again within the minute."""
     pace, read = [3600.0], threading.Event()
@@ -601,6 +646,13 @@ def _started() -> dict[str, dict[str, ast.expr]]:
     return found
 
 
+def _types(on: ast.expr) -> set[str]:
+    """The event types a pass's `on` names, whether alone or with a condition (`passes.On`)."""
+    assert isinstance(on, ast.Tuple), ast.unparse(on)
+    named = [entry.args[0] if isinstance(entry, ast.Call) else entry for entry in on.elts]
+    return {ast.literal_eval(entry) for entry in named}
+
+
 def test_every_pass_says_what_wakes_it_or_why_no_event_can():
     started = _started()
     assert len(started) > 10, "the scan finds the passes"
@@ -608,7 +660,7 @@ def test_every_pass_says_what_wakes_it_or_why_no_event_can():
     assert not unsaid, f"give each passes.every the events that wake it (on), or why no event can (why): {unsaid}"
     for place, given in started.items():
         if "on" in given:
-            unknown = set(ast.literal_eval(given["on"])) - CHANGES.keys()
+            unknown = _types(given["on"]) - CHANGES.keys()
             assert not unknown, f"{place} is woken by event types that do not exist: {sorted(unknown)}"
 
 

@@ -71,6 +71,7 @@ from meta_harness.planner import (
     store,
     sweep,
     tracker_progress,
+    wakes,
 )
 from meta_harness.planner.tracker import task_text
 from meta_harness.planner.yolo import YOLO
@@ -595,6 +596,7 @@ def _not_posted(goal: dict[str, Any], task: dict[str, Any], err: Exception) -> b
         err,
         extra={"problem": "outside"},
     )
+    wakes.tries_again(goal["id"])
     return False
 
 

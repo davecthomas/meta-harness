@@ -36,7 +36,7 @@ from datetime import datetime
 from typing import Any
 
 from meta_harness import code_hosts, db, issue_text, outbound
-from meta_harness.planner import filings, issue_builder, splits, themes
+from meta_harness.planner import filings, issue_builder, splits, themes, wakes
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import provenance
 from meta_harness.tasks import reviews
@@ -425,6 +425,7 @@ async def file(goal: dict, tracker: Any, events: Any, errors: list[str]) -> list
                 err,
                 extra={"problem": "outside"},
             )
+            wakes.tries_again(goal["id"])
             continue
         await asyncio.to_thread(_remember, link["ref"], first)
         filed += made

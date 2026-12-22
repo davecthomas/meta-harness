@@ -183,6 +183,7 @@ from meta_harness.planner import (
     unstick_api,
     self_healing,
     sysadmin,
+    wakes,
     watch,
     invite_email,
     issue_finder,
@@ -226,7 +227,7 @@ from meta_harness.trackers import jira as jira_tracker
 from meta_harness.trackers import registry as tracker_registry
 from meta_harness.trackers.base import ASSIGNEE, Source, read_each
 from meta_harness.supervisor import explain, failures, ledger, pulls
-from meta_harness.supervisor.loop import Supervisor, TemporalWorkflows, Workflows
+from meta_harness.supervisor.loop import PassResult, Supervisor, TemporalWorkflows, Workflows
 from meta_harness.supervisor.rules import OPEN_STATUSES
 from meta_harness.health import assess as health_assess
 from meta_harness.health import checks as health_checks
@@ -905,6 +906,7 @@ def create_app(
                     extra={"problem": "outside"},
                 )
                 start_failures[goal["id"]] = str(err)
+            wakes.tries_again(goal["id"])
         return True
 
     async def suggest(goal: dict) -> None:
@@ -1178,17 +1180,20 @@ def create_app(
         back. Its failure is recorded under its name, and the planner's next pass tries again."""
         await passes.part("review of a goal's document", lambda: review_turn(goal))
 
-    async def reviews_turn() -> None:
+    async def reviews_turn(only: set[str] | None = None) -> None:
         """Every reviewing goal's turn (review_turn), one goal's failure never stopping the next goal's. It runs
-        before the plans' turn, so a goal whose review passed is planned in the same pass."""
-        await each(await listed(reviewing_goals, "reviews"), review_turn, "turn of its document's review")
+        before the plans' turn, so a goal whose review passed is planned in the same pass. only: these goals alone."""
+        await each(await listed(reviewing_goals, "reviews", only), review_turn, "turn of its document's review")
 
-    async def plans_turn() -> None:
+    async def plans_turn(only: set[str] | None = None) -> None:
         """Every planning goal's turn (plan_turn), one goal's failure never stopping the next goal's. Then the watch's
-        errors of goals it no longer watches go (watched_only)."""
-        await each(await listed(planning_goals, "plans"), plan_turn, "turn of its plan")
-        await each(await listed(paused_drafting, "paused plans"), collect_paused, "collecting of its revised plan")
-        await passes.part("dropping the watch's errors of goals it no longer watches", watched_only)
+        errors of goals it no longer watches go (watched_only). only: the turn of these goals alone."""
+        await each(await listed(planning_goals, "plans", only), plan_turn, "turn of its plan")
+        await each(
+            await listed(paused_drafting, "paused plans", only), collect_paused, "collecting of its revised plan"
+        )
+        if only is None:
+            await passes.part("dropping the watch's errors of goals it no longer watches", watched_only)
 
     async def follow_up_one(goal: dict, late: bool = False) -> SweepResult:
         async with goal_lock(goal["id"]):
@@ -1209,6 +1214,8 @@ def create_app(
             "errors": list(dict.fromkeys(error for one_source in by_source.values() for error in one_source)),
             "by_source": by_source,
         }
+        if errors:
+            wakes.tries_again(goal_id)
         if errors and errors != (before.get("by_source") or {}).get(source):
             # A sweep's errors are most often a tracker's, the task service's or the code host's failures.
             log.warning(
@@ -1253,9 +1260,10 @@ def create_app(
                 continue
             swept(goal["id"], list(getattr(result, "errors", None) or []))
 
-    async def listed(lister, what: str) -> list[dict]:
+    async def listed(lister, what: str, only: set[str] | None = None) -> list[dict]:
+        """The goals the lister gives, for a step of the turn. only: those of them with one of these ids."""
         try:
-            return await asyncio.to_thread(lister)
+            return [goal for goal in await asyncio.to_thread(lister) if only is None or goal["id"] in only]
         except Exception as err:  # noqa: BLE001 - logged; the next pass lists again
             log.error(
                 "planner: could not list the goals for the %s: %s: %s",
@@ -1334,8 +1342,33 @@ def create_app(
         # Tasks of no goal: the deployment's own work, which its keys pay for.
         await passes.part("follow-up of tasks of no goal", lambda: follow_up_goalless(tasks, events, host))
 
-    async def sweep_turn() -> None:
-        """One turn of the planner's sweep, which `passes.every` repeats."""
+    async def woken_sweep(woken: passes.Woken) -> None:
+        """An event's turn of the planner's sweep: the steps of the timer's turn that move a goal, in its order, for
+        the goals the event reaches (wakes.goals_of) and those whose wait is over. goal_met names the goal that ended
+        and none that waits for it, so every waiting goal is looked at, which reads only the database. A goal with a
+        step to do again waits for the timer (wakes.waits_for_timer)."""
+
+        def due() -> list[dict]:
+            return [goal for goal in waiting_goals_due() if not wakes.waits_for_timer(goal["id"])]
+
+        def reached() -> set[str]:
+            with app.state.pool.connection() as conn:
+                return {goal_id for goal_id in wakes.goals_of(conn, woken) if not wakes.waits_for_timer(goal_id)}
+
+        await passes.part("release of waiting goals", lambda: release_waiting(due))
+        if not (goals := await asyncio.to_thread(reached)):
+            return
+        await each(await listed(swept_goals, "sweep", goals), sweep_one, "sweep")
+        await reviews_turn(goals)
+        await plans_turn(goals)
+
+    async def sweep_turn(woken: passes.Woken) -> None:
+        """One turn of the planner's sweep, which `passes.every` repeats: every goal and the planner's other work on
+        the timer, and the goals an event reaches between them (woken_sweep)."""
+        if not woken.everything:
+            await woken_sweep(woken)
+            return
+        wakes.timer_turn()
         # A waiting goal whose wait is over starts first, so its first sweep and plan are this turn's.
         await passes.part("release of waiting goals", release_waiting)
         await each(await listed(swept_goals, "sweep"), sweep_one, "sweep")
@@ -1422,17 +1455,22 @@ def create_app(
         with app.state.pool.connection() as conn:
             return start_after.due(conn)
 
-    async def release_waiting() -> None:
-        """Every waiting goal whose wait is over starts, one goal's failure never stopping the next goal's."""
-        await each(await listed(waiting_goals_due, "release of waiting goals"), release_one, "start of waiting goals")
+    async def release_waiting(due: Callable[[], list[dict]] = waiting_goals_due) -> None:
+        """Every waiting goal whose wait is over starts, one goal's failure never stopping the next goal's. due: what
+        lists them."""
+        await each(await listed(due, "release of waiting goals"), release_one, "start of waiting goals")
 
     supervisor = Supervisor(tasks, events, workflows or TemporalWorkflows(), host)
     supervise_seconds = supervisor_seconds()
 
-    async def supervise_turn() -> None:
+    async def supervise_turn(woken: passes.Woken) -> None:
         """Every MH_SUPERVISOR_SECONDS: look at every open task, and move the ones no one has. What a turn found
         is kept for GET /v1/supervisor, and a turn that fails is said there and recorded by `passes`, never
-        dropped: the supervisor is what notices the rest, so its own trouble has to show."""
+        dropped: the supervisor is what notices the rest, so its own trouble has to show. An event's turn decides
+        only the tasks the event reaches (supervisor/loop.py `reached`), so what the timer's found stays as it is."""
+        if not woken.by_timer:
+            supervisor_errors(await supervisor.pass_once(woken=woken))
+            return
         started = datetime.now(UTC)
         try:
             found = await supervisor.pass_once()
@@ -1441,6 +1479,9 @@ def create_app(
             app.state.supervised = {**last, "failed_at": started.isoformat(), "error": f"the pass failed: {err}"}
             raise
         app.state.supervised = {"at": started.isoformat(), "error": None, **asdict(found)}
+        supervisor_errors(found)
+
+    def supervisor_errors(found: PassResult) -> None:
         for error in found.errors:
             # Most often a remedy's call to the task service or the code host failed.
             log.warning("supervisor: %s", error, extra={"problem": "outside"})
@@ -1501,7 +1542,26 @@ def create_app(
             (tests)."""
             if interval <= 0:
                 return
-            started.append(passes.every("sweep", interval, sweep_turn, why="It reads every goal at each turn."))
+            started.append(
+                passes.every(
+                    "sweep",
+                    interval,
+                    sweep_turn,
+                    on=(
+                        "task_status_changed",
+                        "issue_closed",
+                        "issue_dropped",
+                        "issue_added",
+                        "issue_released",
+                        "issue_reopened",
+                        "base_check_ran",
+                        "goal_met",
+                        # A change the watch found with no event of its own (events/announced.py).
+                        "change_found",
+                        passes.On("goal_changed", wakes.status_changed),
+                    ),
+                )
+            )
             started.append(passes.once("titling of goals", title_untitled()))
             # What a former Muxxy dev left on Muxxy's own repo, should the press that took the role away not end it all.
             started.append(
@@ -1561,7 +1621,19 @@ def create_app(
             if supervise_seconds > 0:
                 started.append(
                     passes.every(
-                        "supervisor", supervise_seconds, supervise_turn, why="It reads every open task at each turn."
+                        "supervisor",
+                        supervise_seconds,
+                        supervise_turn,
+                        on=(
+                            "task_status_changed",
+                            "pull_request_merged",
+                            "issue_closed",
+                            "base_check_ran",
+                            "config_changed",
+                            "change_found",
+                            passes.On("outside_observed", outside.changed),
+                            passes.On("goal_changed", wakes.status_changed),
+                        ),
                     )
                 )
             started.append(

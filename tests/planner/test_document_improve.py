@@ -24,6 +24,7 @@ from meta_harness.planner import (
     store,
     sweep,
     tracker_progress,
+    wakes,
 )
 from meta_harness.run_service.shared import ALREADY_DONE_REASON, NEEDS_PERSON_REASON
 from meta_harness.tasks import kinds
@@ -1157,6 +1158,7 @@ def test_a_tracker_comment_that_fails_is_tried_again_alone_and_the_questions_are
     document_reviews.turn(client)
 
     assert len(host["comments"]) == 1, "the pull request's comment is posted once, whatever the tracker's does"
+    assert wakes.waits_for_timer(goal["id"]), "the timer's turn posts the other one again"
     row = document_fix.newest(goal["id"])
     assert row.told_at and not row.linked_at
     monkeypatch.setattr(type(tracker), "comment", comment)

@@ -1114,6 +1114,10 @@ Each rule prevents a known way for work to stop or be wasted:
   (`supervisor/remedies/start_over.py`). One whose checks still fail after a fix that changed nothing never does: its
   work may be right. Checks that fail on the base get fixed, and runs and reviews are told which
   fail. A reviewer checks any claim that a check already failed on the base.
+- **Act on a change as it happens.** An event starts a sweep of the goals it reaches
+  ([Following the work](#following-the-work)) and a Task Manager's turn for the tasks it reaches
+  ([Who acts on a task](#who-acts-on-a-task)). The timer covers an event that was lost. On 2026-12-21 Muxxy recorded an
+  issue's close two minutes after its task had closed, and each later step of the chain waited for the timer again.
 - **End waits that can never succeed,** such as a hold for a budget that cannot be raised, or for a run whose pull
   request a person already merged on the code host. A canceled goal asks for nothing.
 - **Stop sending back a task that is not converging.** A task has a turn limit for all its runs by its issue's size
@@ -1247,8 +1251,9 @@ and reads the others (`run_repos`): each is cloned read-only at `/repos/<owner>/
 index.
 
 An **operator** is a signed-in user, or a caller with an operator key. A goal's **owner** is the user who created it.
-A **sweep** is the planner's regular pass over a goal (`planner/sweep.py`). A **held** issue gets no task. Its issue
-link, the record of which goal has it, says why.
+A **sweep** is the planner's regular pass over a goal (`planner/sweep.py`). It also runs as soon as something the goal
+waits on changes ([Following the work](#following-the-work)). A **held** issue gets no task. Its issue link, the record
+of which goal has it, says why.
 
 ### Creating a goal
 
@@ -1322,9 +1327,10 @@ the goals in its area end. The create route refuses a goal the person cannot rea
 `start_after` sent with `start: false`: Save never starts a goal, so it holds no wait. `planner/start_after.py` holds
 the rule. Once every goal it names is `met` or `canceled`, the sweep turn's pass (`release_waiting`) starts the
 goal as Muxxy's own work, with the same move as its Start: `planning` for a goal with no approved plan, then its
-planning run. It starts no planning run before then. A picked issue an awaited goal holds goes into
-`start_after_refs`, and the create answer's `said` tells the person ("<ref> is held by goal <id>; this goal takes
-it when that goal ends."). An issue any other open goal holds is left out, as for any goal (`goals.make` sorts them).
+planning run. It starts no planning run before then. The end of an awaited goal starts that turn. A picked issue an
+awaited goal holds goes into `start_after_refs`, and the create answer's `said` tells the person ("<ref> is held by
+goal <id>; this goal takes it when that goal ends."). An issue any other open goal holds is left out, as for any goal
+(`goals.make` sorts them).
 At release the pass claims `start_after_refs` with `store.add_refs`, which moves an ended goal's issue to this goal,
 records `issue_added` for each and clears both columns in the move that starts the goal. An issue another open goal
 took meanwhile is left out and logged. Start on a waiting goal (the resume route) does the same at once and
@@ -2145,10 +2151,9 @@ no need, because the wait ends by itself. It stays held only while the issue it 
 removed, and itself held as `plan_problem` (`plan_holds.release_over`). The rule repeats until it frees nothing, so a
 chain of waits ends in one call. The sweep runs it before it takes in the goal's issues (`plan_holds.release_ended`),
 so the same sweep starts the intake that plans what it freed. A close that a sweep records frees its waiters at the
-next sweep. Each lift of a hold runs the rule too, in the same transaction. When no part is sound, every issue in the
-plan is held the same way and the intake ends
-(`intake.close`), so the next sweep plans the issues that joined since. `intake.refs` leaves a held issue out, so
-no sweep plans it by itself. The first sweep after the hold keeps a hash of its text (`issue_link.held_text_hash`).
+next sweep, which the recorded close starts. Each lift of a hold runs the rule too, in the same transaction. When no
+part is sound, every issue in the plan is held the same way and the intake ends (`intake.close`), so the next sweep
+plans the issues that joined since. `intake.refs` leaves a held issue out, so no sweep plans it by itself. The first sweep after the hold keeps a hash of its text (`issue_link.held_text_hash`).
 When the text changes, the sweep lifts the hold (`plan_holds.still_held`) and the next intake plans it. A hold whose
 cause is a wait on something that "isn't in the plan" (`plans.cause_of`, kept in `issue_link.held_cause` when
 the issue is held) also lifts on the sweep, once,
@@ -2708,6 +2713,19 @@ Sweeps cover `active` and `budget_exhausted` goals every `MH_PLANNER_SWEEP_SECON
   sweep, or when a canceled task's pull request merged after it ended. A goal that ended before Dec 9, 2026 files none
   (`sweep.FOLLOW_UPS_FROM`): Muxxy began filing an ended goal's follow-ups a week later. A paused or stalled goal's
   sweep files them once it resumes, and an active watching goal's sweep files its own.
+
+Between the timer's sweeps, an event starts a turn for the goals it reaches (`service.woken_sweep`):
+
+- **The events:** a task's or a goal's status changed, or a goal was met. An issue closed, reopened, or was dropped,
+  added or released. A check of a base branch ended. The watch found a change no event said (`change_found`,
+  [Announced changes](#announced-changes)).
+- **The goals** (`wakes.goals_of`): the goal an event names, and each goal that works in a repo it names. For an issue
+  it names, the goal that holds the issue and each goal with an issue that waits on it.
+- **The work:** the turn starts each waiting goal whose wait is over. Then it sweeps, reviews and plans the reached
+  goals, with the steps of the timer's turn in the same order. Everything else the pass does, such as writing the
+  goals' updates, runs on the timer's turn alone.
+- **A goal whose last turn could not finish a step waits for the timer** (`wakes.tries_again`), since doing a step
+  again may pay for another model call. So a goal that keeps failing costs the same however many events name it.
 
 ### Ending a goal
 
@@ -4543,8 +4561,8 @@ stopped, use Plan again.
 
 ### Who acts on a task
 
-The supervisor runs every `MH_SUPERVISOR_SECONDS` (60; 0 turns it off). `rules.decide` gives each task not `closed`
-one owner:
+The supervisor runs every `MH_SUPERVISOR_SECONDS` (60; 0 turns it off). Between those turns, an event starts one for
+the tasks it reaches (`loop.reached`). `rules.decide` gives each task not `closed` one owner:
 
 - `workflow`: it's running.
 - `scheduler`: it's waiting to start.
@@ -4553,6 +4571,21 @@ one owner:
 - `operator`: a person must act, and the saved reason says how.
 - `outside`: it waits on a system outside Muxxy that is down. The situation is `waits_on_outside`, the standing's
   `system` and `outside` name the system, and the reason is its one sentence (`outside.says`).
+
+**Turns that events start.** An event starts a turn when a task's or a goal's status changed, a pull request merged or
+an issue closed. So does one that says a check of a base branch ended, the configuration was saved, an outside
+system went down or came back, or the watch found a change no event said (`change_found`).
+
+- **The tasks:** each task an event names, the task of an issue it names, and the blocked tasks that wait on either. An
+  event that names a repo reaches every task in it, and a goal's changed status reaches every task of the goal. An
+  event that names nothing reaches every task.
+- **What the turn leaves alone:** it reads every open task, and decides, saves and acts for the reached ones only.
+  Every other task keeps its standing, with its tries and the time it entered it. `GET /v1/supervisor` keeps what the
+  timer's turn found.
+- **What waits for the timer** (`loop.left_to_timer`): a task whose wait ends by itself (`rules.ENDS_ITSELF`), and one
+  whose last action failed, which has a wait of its own before the next try.
+- **What it reads again:** the pull request of a task the event names. After a check of a base branch, also each pull
+  request whose merge waits for that base. It keeps every other read of a pull request for up to 5 minutes.
 
 **Causes.** A workflow records why a task failed as a fact beside the reason, where the failure happens. The fact is the
 type of the error an activity raised, or the reason the run ended, as `cause` in the task's `reason_facts`. Where the
@@ -5122,6 +5155,10 @@ both raises an error.
 - **A wake:** an event of a type in `on` starts a turn at once, or once the running turn ends. Such turns start at
   least 10 seconds apart, so ten events make one turn. The turn gets a `Woken`, which holds the goals, tasks, issues
   and repos the events named. `everything` is true for a timer's turn and for an event that names none of these.
+  `by_timer` tells the two apart.
+- **A wake for some events of a type:** an entry of `on` can be a `passes.On`, which holds the type and a test of the
+  event. `goal_changed` wakes the sweep and the Task Manager only when it says the goal's status changed. The Task
+  Manager wakes for an `outside_observed` event only when it says a system went down or came back (`outside.changed`).
 - **One copy:** a pass wakes only in the copy that leads its service, unless it runs in every copy (`everywhere`). A
   copy that takes the lead starts with a timer turn, which covers what it did not hear.
 - **A pass that wakes itself:** a turn can record an event that wakes its own pass. After five such turns in a row for

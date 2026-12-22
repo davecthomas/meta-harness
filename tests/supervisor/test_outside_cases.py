@@ -14,7 +14,7 @@ import psycopg
 import pytest
 
 from meta_harness import db, outside, said
-from meta_harness.planner import actions, aside, goal_standing, yolo
+from meta_harness.planner import actions, aside, goal_standing, wakes, yolo
 from meta_harness.code_hosts import CodeHostError
 from meta_harness.supervisor import failures, goals, moves, rules, standing
 from meta_harness.supervisor.loop import MERGE_ASKS_PER_HEAD, RETRY_WINDOW, Supervisor
@@ -374,6 +374,7 @@ def test_case_16_a_problem_that_is_an_outside_systems_outage_is_known_as_one():
 async def test_case_17_a_yolo_plan_step_that_fails_on_infrastructure_waits_and_is_taken_again(monkeypatch, caplog):
     taken: list[str] = []
     given_back: list[tuple] = []
+    monkeypatch.setattr(wakes, "_unfinished", set())
     monkeypatch.setattr(yolo, "claim", lambda goal_id, action, version: True)
     monkeypatch.setattr(yolo, "unclaim", lambda goal_id, action, version: given_back.append((goal_id, action, version)))
     monkeypatch.setattr(yolo, "next_step", lambda goal, plan, decision, sound: "approve_plan")
@@ -390,6 +391,7 @@ async def test_case_17_a_yolo_plan_step_that_fails_on_infrastructure_waits_and_i
     with caplog.at_level(logging.WARNING):
         assert await yolo.step(goal, plan, decision, tracker_down, Recorder()) == ""
     assert given_back == [("g-1", "approve_plan", 3)], "the step is not used up: the next pass takes it again"
+    assert wakes.waits_for_timer("g-1"), "the timer's, since what the step wrote before it failed is paid for again"
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR], (
         "and nothing tells the owner the plan is theirs"
     )
