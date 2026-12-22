@@ -2,7 +2,7 @@
 
     GET  /v1/kill-switch     whether the kill switch is on, who changed it and why
     POST /v1/kill-switch     turn it on or off: {"engaged": true, "reason": "..."}, or set a mode:
-                             {"mode": "drain"} admits nothing new and lets running tasks finish,
+                             {"mode": "drain"} starts no task, gives no slot and lets the sandboxes alive finish,
                              "stop" is engaged, "off" ends both
     POST /v1/slots           a run asks for its sandbox's slot: {"run_id", "task_id", "workflow_id",
                              "sandbox_limit_bytes", "may_wait"}, all but the first optional. Answers {"given": true},

@@ -17,6 +17,8 @@ Every MH_ADMISSION_SECONDS the meta-harness scheduler runs one admission pass:
    its first run's slot. The limit is read each pass, so a saved change
    applies at the next one. It is the last check of a task, after those of
    step 3, so a task held for it (`system_parallel`) waits for nothing else.
+   A queued task whose turn fails is held as `start_failed`, and the turns
+   after it go on: a task in flight needs each pass for its next run.
 3. It holds a task whose goal is not active, whose `block` goal has spent
    to its blocking line (its `max_usd` plus its allowed overage; a `warn`
    goal is never held for budget), whose goal already runs its
@@ -325,7 +327,16 @@ class Admission:
                     {"goal_id": task["goal_id"]},
                 )
                 continue
-            if await admit(task, full=free <= 0 and not smoke) and not smoke:
+            # A task that cannot be looked at must not keep the runs after it from their slots: a task in flight
+            # needs this pass for its next run. The failure is recorded under the part's name, and the pass goes on.
+            full = free <= 0 and not smoke
+            started = await passes.part("a queued task's turn", lambda task=task, full=full: admit(task, full))
+            if started is None:
+                found.setdefault(
+                    task["id"],
+                    Hold("start_failed", "the scheduler could not look at this task. It tries again by itself"),
+                )
+            elif started and not smoke:
                 took(task["id"])
         await self._save_holds(found, result, limit)
         return result

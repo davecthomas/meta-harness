@@ -400,6 +400,34 @@ async def test_a_new_persons_first_task_comes_before_another_persons_waiting_run
     assert result.started == [new] and not _given(first, 3), "Bo holds no slot, and Ana holds one"
 
 
+async def test_a_queued_task_that_cannot_be_looked_at_keeps_no_run_after_it_from_its_slot(repo, goals, monkeypatch):  # noqa: F811
+    """Every run of a task in flight needs a pass for its slot, so one task's failure must not end the pass."""
+    tasks = Tasks()
+    admission, started = _admission(tasks, goals, max_running=3)
+    holds = await _in_flight(tasks, admission, started, repo, "g-ana")
+    assert _run(holds, 2) is False
+    await admission.pass_once()
+    assert _given(holds, 2), "Ana holds one slot"
+    waits = await _in_flight(tasks, admission, started, repo, "g-ana")
+    assert _run(waits, 2) is False
+    broken = tasks.add(repo, goal_id="g-bo")
+    whole = admission._goal_hold
+
+    async def breaks(task: dict, *rest: Any) -> Any:
+        if task["id"] == broken:
+            raise RuntimeError("its goal's row could not be read")
+        return await whole(task, *rest)
+
+    monkeypatch.setattr(admission, "_goal_hold", breaks)
+    result = await admission.pass_once()
+
+    assert _given(waits, 2), "Bo holds no slot, so his task's turn came first, and the run after it has its slot"
+    assert result.started == [] and "could not look at this task" in result.held[broken]
+    with db.connect(autocommit=True) as conn:
+        kind = conn.execute("SELECT kind FROM scheduler.task_hold WHERE task_id = %s", (broken,)).fetchone()
+    assert kind == ("start_failed",)
+
+
 async def test_a_persons_waiting_run_comes_before_their_queued_task(repo, goals):  # noqa: F811
     tasks = Tasks()
     admission, started = _admission(tasks, goals, max_running=1)
