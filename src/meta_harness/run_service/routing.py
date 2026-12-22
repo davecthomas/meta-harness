@@ -374,17 +374,19 @@ def review_policy_lines() -> list[str]:
     Raises:
         CandidateError: The review rules are malformed.
     """
+    from meta_harness.config import store
     from meta_harness.config.kinds import ConfigError, check_task_policy
 
     try:
         policy = task_policy()
     except (OSError, ValueError, KeyError, TypeError, ConfigError) as err:
         raise CandidateError(f"task_policy: no review rules ({err})") from err
-    problems = check_task_policy(policy, stored=True)
+    # A policy the VM outgrew by shrinking runs at the room the VM has (store.max_parallel), so it stops no worker.
+    problems = check_task_policy(policy, fits_vm=False, stored=True)
     if problems:
         raise CandidateError(f"task_policy: {'; '.join(problems)}")
     reviewers, max_rounds = policy["review"]["reviewers"], policy["review"]["max_rounds"]
-    lines = [f"sandboxes: up to {policy['max_parallel']} at once", f"review: up to {max_rounds} fix rounds"]
+    lines = [f"sandboxes: up to {store.max_parallel()} at once", f"review: up to {max_rounds} fix rounds"]
     for pair in reviewers:
         try:
             lines.append(f"reviewer {pinned(pair).label}")

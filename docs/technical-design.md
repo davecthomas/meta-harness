@@ -4521,8 +4521,9 @@ paths and, last, whether a sandbox is free. The first that holds the task is its
   (`capacity.py`). It keeps 16 GB for the services. Each run takes its sandbox, at the largest profile's memory cap,
   and its own Postgres, and one run more is left for a deploy's smoke task. So the machine type is the one setting
   a resize changes (VM replacement, below). A save refuses a `max_parallel` above the ceiling. A policy the VM outgrew
-  runs at the ceiling. The scheduler lists it in what needs the operator, and sends its settings report again when it
-  fits, so the need goes without a restart.
+  runs at the ceiling, and the worker starts on it as the scheduler does (`routing.review_policy_lines`). The scheduler
+  lists it in what needs the operator, and sends its settings report again when it fits, so the need goes without a
+  restart.
 - **Goal:** it must be active, except for a planning goal's planning task, and a reviewing goal's document review
   runs and its document's fix task, known by their kind (`tasks/kinds.py`). Its own `max_parallel`, Parallel tasks on
   the goal, limits its tasks in flight. It is empty for no limit, and may be above the sandboxes at once. A task is in
