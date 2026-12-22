@@ -9,14 +9,16 @@ import { theme } from "../../theme";
 
 afterEach(() => vi.unstubAllGlobals());
 
-function show(repos: Record<string, unknown>, original = repos) {
+const ONE = ["https://github.com/apps/x/installations/new"];
+
+function show(repos: Record<string, unknown>, original = repos, urls: string[] = ONE) {
   const staged: [string[], unknown][] = [];
   vi.stubGlobal("fetch", (url: string) =>
     Promise.resolve(
       new Response(
         JSON.stringify(
           url === "/v1/repos/available"
-            ? { repos: [{ name: "o/a", private: false }, { name: "o/b", private: true }], install_urls: ["https://github.com/apps/x/installations/new"] }
+            ? { repos: [{ name: "o/a", private: false }, { name: "o/b", private: true }], install_urls: urls }
             : {},
         ),
         { status: 200, headers: { "Content-Type": "application/json" } },
@@ -35,7 +37,10 @@ test("with no repository it says nothing can run yet, and one is added here from
   const staged = show({});
 
   expect(within(screen.getByTestId("no-repos")).getByText(/nothing can run until there is one/)).toBeTruthy();
-  expect(await screen.findByRole("link", { name: "install the App" })).toBeTruthy();
+  const button = await screen.findByRole("link", { name: "Add an organization" });
+  expect(button.getAttribute("href")).toBe(ONE[0]);
+  expect(button.getAttribute("target")).toBe("_blank");
+  expect(screen.queryByText(/A repository that is not offered/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Add repository" }));
   const dialog = within(await screen.findByRole("dialog"));
   const [select] = dialog.getAllByLabelText(/Repository/, { selector: "input" });
@@ -217,4 +222,43 @@ test("the theme label fields read the labels of the repo's own tracker, else the
   const query = new URLSearchParams(asked.find((url) => url.startsWith("/v1/labels"))!.split("?")[1]);
   expect(query.get("tracker")).toBe("jira");
   expect(JSON.parse(query.get("settings") ?? "{}")).toEqual({ project: "VL" });
+});
+
+test("with two App links the button opens a menu with one item per App page", async () => {
+  show({}, {}, [ONE[0], "https://github.com/apps/y/installations/new"]);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Add an organization" }));
+  const items = await screen.findAllByRole("menuitem");
+  expect(items.map((i) => i.textContent)).toEqual(["github.com/apps/x", "github.com/apps/y"]);
+  expect(items[1].getAttribute("href")).toBe("https://github.com/apps/y/installations/new");
+});
+
+test("the dialog says how to add a repository the App cannot reach, and the field says so when nothing matches", async () => {
+  show({});
+
+  fireEvent.click(await screen.findByRole("button", { name: "Add repository" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(dialog.getByText(/Missing a repository\?/)).toBeTruthy();
+  expect(dialog.getByRole("link", { name: "Install the App" }).getAttribute("href")).toBe(ONE[0]);
+  await screen.findByRole("option", { name: "o/a", hidden: true });
+  const [select] = dialog.getAllByLabelText(/Repository/, { selector: "input" });
+  act(() => select.focus());
+  fireEvent.change(select, { target: { value: "zzz" } });
+  await waitFor(() => expect((select as HTMLInputElement).value).toBe("zzz"));
+  expect(await screen.findByText(/The GitHub App can't reach a repository with that name/, undefined, { timeout: 3000 })).toBeTruthy();
+});
+
+test("with no install link none of the three shows", async () => {
+  show({}, {}, []);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Add repository" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(screen.queryByText("Add an organization")).toBeNull();
+  expect(dialog.queryByText(/Missing a repository\?/)).toBeNull();
+  await screen.findByRole("option", { name: "o/a", hidden: true });
+  const [select] = dialog.getAllByLabelText(/Repository/, { selector: "input" });
+  act(() => select.focus());
+  fireEvent.change(select, { target: { value: "zzz" } });
+  await waitFor(() => expect((select as HTMLInputElement).value).toBe("zzz"));
+  expect(await screen.findByText("No repo has that name.", undefined, { timeout: 3000 })).toBeTruthy();
 });
