@@ -415,6 +415,8 @@ def test_a_plans_figures_take_the_spend_limit_of_each_size_from_the_advanced_set
         {"advanced": {"max_usd_by_size": {"small": "4.00", "large": "30.00"}}, "task_policy": {"max_parallel": 3}},
     )
     assert plan_api._limits({"id": "g-1"}) == ({"small": "2.00", "large": "30.00"}, 3)
+    # What can start at once is the goal's own limit, unless the sandboxes at once are fewer.
+    assert [plan_api._limits({"id": "g-1", "max_parallel": own})[1] for own in (2, 9)] == [2, 3]
 
 
 def test_a_service_checks_only_the_settings_it_names(monkeypatch):

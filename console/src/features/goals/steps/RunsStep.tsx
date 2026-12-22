@@ -10,7 +10,7 @@ import type { IssueSource } from "../../../api";
 import { dollarInput, moneyShort, percent, percentInput } from "../../../display";
 import { AUTONOMY, AutonomyPicker, approvesItself } from "../autonomy";
 import { LabelField } from "../LabelField";
-import { PARALLEL_HELP } from "../parallel";
+import { NO_LIMIT, PARALLEL_HELP } from "../parallel";
 import { StartAfter } from "../StartAfter";
 import { startsWhen } from "../goalsToWaitFor";
 import { StopSlider } from "./StopSlider";
@@ -59,7 +59,6 @@ export function RunsStep(props: {
   moreLine: string;
   // Called when the person changes plan review, so a later default no longer overwrites it.
   onReviewTouched: () => void;
-  systemParallel: number | null;
   readable: boolean;
   issueSource: IssueSource | undefined;
   // The number the step shows: 4, or 2 for a card that sets what steps 2 and 3 ask (the Self-healing system).
@@ -200,14 +199,13 @@ export function RunsStep(props: {
                     <NumberInput label="Priority" description="A goal with a higher number runs first." value={priority} onChange={form.setPriority} data-field="priority" />
                   )}
                   {locked.has("parallel") ? (
-                    <LockedValue lead="Parallel tasks.">{parallel === "" ? "System setting" : String(parallel)}</LockedValue>
+                    <LockedValue lead="Parallel tasks.">{parallel === "" ? NO_LIMIT : String(parallel)}</LockedValue>
                   ) : (
                     <NumberInput
                       label="Parallel tasks"
                       description={PARALLEL_HELP}
-                      placeholder={props.systemParallel ? `System setting: ${props.systemParallel}` : "System setting"}
+                      placeholder={NO_LIMIT}
                       min={1}
-                      max={props.systemParallel ?? undefined}
                       allowDecimal={false}
                       value={parallel}
                       onChange={form.setParallel}

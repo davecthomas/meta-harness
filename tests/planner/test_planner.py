@@ -2339,19 +2339,23 @@ def test_attempts_compare_each_finished_attempts_changes_and_say_when_a_pick_is_
     assert [(a["attempt"], a["pickable"]) for a in again["attempts"]] == [(1, False), (2, False), (3, True), (4, True)]
 
 
-def test_a_goal_may_lower_the_systems_parallel_limit_but_not_raise_it(api, monkeypatch):
+def test_a_goals_parallel_tasks_may_be_above_the_systems_sandboxes_at_once(api, monkeypatch):
+    """A goal's own limit counts its tasks in flight and the system's counts sandboxes, so neither bounds the
+    other."""
     monkeypatch.setattr(planner_service, "system_max_parallel", lambda: 4)
     assert api.get("/v1/limits", headers=OPERATOR).json()["max_parallel"] == 4
     body = {"statement": "Some.", "repos": [REPO], "label": _label(), "start": False}
 
-    refused = api.post("/v1/goals", json={**body, "max_parallel": 5}, headers=OPERATOR)
-    assert refused.status_code == 422 and "more than the system's 4" in refused.json()["detail"]
+    above = api.post("/v1/goals", json={**body, "max_parallel": 5}, headers=OPERATOR)
+    assert above.status_code < 300 and above.json()["max_parallel"] == 5
+    assert api.post("/v1/goals", json={**body, "max_parallel": 0}, headers=OPERATOR).status_code == 422
 
-    goal = api.post("/v1/goals", json={**body, "max_parallel": 2}, headers=OPERATOR).json()
+    goal = api.post("/v1/goals", json={**body, "label": _label(), "max_parallel": 2}, headers=OPERATOR).json()
     assert goal["max_parallel"] == 2
-    assert api.patch(f"/v1/goals/{goal['id']}", json={"max_parallel": 9}, headers=OPERATOR).status_code == 422
-    inherited = api.patch(f"/v1/goals/{goal['id']}", json={"max_parallel": None}, headers=OPERATOR).json()
-    assert inherited["max_parallel"] is None
+    raised = api.patch(f"/v1/goals/{goal['id']}", json={"max_parallel": 9}, headers=OPERATOR)
+    assert raised.status_code == 200 and raised.json()["max_parallel"] == 9
+    none = api.patch(f"/v1/goals/{goal['id']}", json={"max_parallel": None}, headers=OPERATOR).json()
+    assert none["max_parallel"] is None
     assert api.patch(f"/v1/goals/{goal['id']}", json={"priority": 3}, headers=OPERATOR).json()["max_parallel"] is None
 
 

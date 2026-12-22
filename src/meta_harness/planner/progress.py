@@ -145,7 +145,7 @@ def issues_progress(
                 "task_status_reason": task.get("status_reason") if task else None,
                 # The kind of the task's last status change (said.py): paused_with_goal while it holds for a pause.
                 "task_reason_kind": task.get("reason_kind") if task else None,
-                # "budget" while the running task is held for budget, waiting on an operator.
+                # What its running task waits on: "budget" while it is held for budget (tasks/store.py WAITING_ON).
                 "task_waiting_on": task.get("waiting_on") if task else None,
                 # What went wrong with it, said for a person (supervisor/explain.py); None when nothing did.
                 "diagnosis": explain.for_issue(link, task),

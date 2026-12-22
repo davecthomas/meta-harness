@@ -138,6 +138,15 @@ def _key(facts: Facts, decision: rules.Decision) -> tuple:
     )
 
 
+def _with(facts: Facts, name: str, value: object) -> Facts:
+    """The facts with one of them changed. The walk makes millions, and dataclasses.replace, which sets every field
+    one by one, took most of its time."""
+    changed = object.__new__(Facts)
+    changed.__dict__.update(facts.__dict__)
+    changed.__dict__[name] = value
+    return changed
+
+
 @functools.cache
 def _walk() -> tuple[tuple[Facts, rules.Decision], ...]:
     """Every distinct decision, with facts that reach it."""
@@ -157,7 +166,7 @@ def _walk() -> tuple[tuple[Facts, rules.Decision], ...]:
             for value in values:
                 if getattr(facts, name) == value:
                     continue
-                changed = dataclasses.replace(facts, **{name: value})
+                changed = _with(facts, name, value)
                 decision = decide(changed)
                 key = _key(changed, decision)
                 if key not in seen:

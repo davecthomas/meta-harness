@@ -95,14 +95,14 @@ def repo():
     return f"test/repo-{uuid.uuid4().hex[:8]}"
 
 
-def _admission(tasks, goals=None, events=None, max_running=5):
+def _admission(tasks, goals=None, events=None, max_running=5, **more):
     started = []
 
     async def start(task_id):
         started.append(task_id)
         tasks.tasks[task_id]["status"] = "running"
 
-    return Admission(tasks, goals, events or Events(), start, max_running), started
+    return Admission(tasks, goals, events or Events(), start, max_running, **more), started
 
 
 def test_areas_and_conflicts():
@@ -422,7 +422,7 @@ async def test_tasks_on_separate_areas_run_together(repo):
     assert sorted((await admission.pass_once()).started) == sorted([a, b])
 
 
-async def test_tasks_with_no_paths_run_side_by_side_and_still_count_toward_the_limit(repo):
+async def test_tasks_with_no_paths_run_side_by_side_and_each_take_a_slot(repo):
     tasks = Tasks()
     ids = [tasks.add(repo) for _ in range(3)]
     admission, started = _admission(tasks, max_running=2)
@@ -886,21 +886,32 @@ def test_a_deploys_smoke_task_is_not_something_running_to_stop(repo):
 
 def test_users_take_turns_so_one_with_many_tasks_does_not_delay_one_with_few():
     from meta_harness.scheduler.admission import fair_order
+    from meta_harness.scheduler.slots import WaitingRun
 
     queued = [{"id": f"a{n}"} for n in range(4)] + [{"id": "b0"}, {"id": "smoke"}, {"id": "c0"}]
     owner_of = {**{f"a{n}": "ana" for n in range(4)}, "b0": "bo", "c0": "cy"}
 
-    order = [t["id"] for t in fair_order(queued, owner_of, {})]
+    def order(held: dict[str, int], waiting: tuple[WaitingRun, ...] = (), given: bool = True) -> list[str]:
+        """Who is offered a slot in turn, when each offer is taken (given) or none is."""
+        found = []
+        for turn in fair_order(list(waiting), queued, owner_of, held):
+            task_id = turn.task_id if isinstance(turn, WaitingRun) else turn["id"]
+            found.append(turn.run_id if isinstance(turn, WaitingRun) else task_id)
+            if given and (who := owner_of.get(task_id)):
+                held[who] = held.get(who, 0) + 1
+        return found
 
-    assert order == ["smoke", "a0", "b0", "c0", "a1", "a2", "a3"], (
+    assert order({}) == ["smoke", "a0", "b0", "c0", "a1", "a2", "a3"], (
         "the deployment's own task first, then one for each user in turn, a user's own tasks in queue order"
     )
-    # A user with tasks already running waits for the others to catch up.
-    busy = [t["id"] for t in fair_order(queued, owner_of, {"ana": 2})]
-    assert busy[:4] == ["smoke", "b0", "c0", "a0"]
-    # One user: the queue's own order.
-    alone = [{"id": "x"}, {"id": "y"}]
-    assert fair_order(alone, {"x": "ana", "y": "ana"}, {}) == alone
+    # A user who holds slots already waits for the others to catch up.
+    assert order({"ana": 2})[:4] == ["smoke", "b0", "c0", "a0"]
+    # A task held for something else takes no slot, so its user's next task is offered the same one.
+    assert order({}, given=False)[:4] == ["smoke", "a0", "a1", "a2"]
+    # A user's waiting runs come before their queued tasks, and after the users who hold fewer slots.
+    ana_waits = (WaitingRun("a9:run-2", "a9"), WaitingRun("a8:run-1", "a8"))
+    owner_of |= {"a8": "ana", "a9": "ana"}
+    assert order({"ana": 1}, ana_waits)[:6] == ["smoke", "b0", "c0", "a9:run-2", "a8:run-1", "a0"]
 
 
 async def test_with_one_slot_left_it_goes_to_the_user_with_nothing_running(repo):
@@ -914,7 +925,7 @@ async def test_with_one_slot_left_it_goes_to_the_user_with_nothing_running(repo)
     first = await admission.pass_once()
 
     assert first.started == [anas[0], bos], "one each, though Ana queued three first"
-    assert first.held[anas[1]].startswith("2 tasks are running, the most Muxxy runs at once")
+    assert first.held[anas[1]] == "Both sandboxes are in use. This task starts when one is free."
 
 
 # --- a system outside Muxxy that a run needs is down (meta_harness/outside.py) ---
@@ -1006,8 +1017,8 @@ async def test_a_sysadmin_goals_task_takes_a_free_slot_and_waits_on_max_parallel
 
     assert result.started == []
     held = await asyncio.to_thread(_hold, system)
-    assert held["kind"] == "system_parallel" and held["detail"] == {"holders": sorted(users)}
-    assert result.held[system] == "2 tasks are running, the most Muxxy runs at once. This one starts when one ends"
+    assert held["kind"] == "system_parallel" and held["detail"] == {"sandboxes": 2}
+    assert result.held[system] == held["said"]["text"], "the pass writes the sentence a person reads"
 
     tasks.tasks[users[0]]["status"] = "ready"
     assert (await admission.pass_once()).started == [system]

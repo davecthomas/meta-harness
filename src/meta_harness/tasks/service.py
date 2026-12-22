@@ -1339,6 +1339,9 @@ def create_app(
         if task["waiting_on"] == "workflow_change" and before.get("waiting_on") != "workflow_change":
             reason = {"reason": task["status_reason"] or ""}
             events.emit("workflow_change_held", reason, task_id=task_id, actor=who.actor)
+        waits_now = task["waiting_on"] == shown.FOR_SANDBOX
+        if waits_now != (before.get("waiting_on") == shown.FOR_SANDBOX):
+            events.emit("sandbox_wait", {"waiting": waits_now}, task_id=task_id, actor=who.actor)
         return task
 
     return app

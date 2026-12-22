@@ -123,8 +123,8 @@ class WaitIn(BaseModel):
 
 def _limits(goal: dict) -> tuple[dict[str, str], int | None]:
     """What the plan's figures are worked out from: the spend limit for each task size (Task spend limit by size,
-    on the Advanced settings), and the most of the goal's tasks that run at once. A policy that cannot be read
-    gives none: the figures then count nothing, and the page says the tasks are not sized."""
+    on the Advanced settings), and the most of the goal's tasks that can start at once: its own limit, or the
+    most sandboxes at once when that is less. A policy that cannot be read gives none: the figures then count nothing, and the page says the tasks are not sized."""
     try:
         policy = config_store.current_document("task_policy")
     except Exception:  # noqa: BLE001 - the plan is still shown, without what it may spend
@@ -135,7 +135,8 @@ def _limits(goal: dict) -> tuple[dict[str, str], int | None]:
         size: str(overrides.size_limit(size, limit, ceiling, mine))
         for size, limit in advanced.value("max_usd_by_size").items()
     }
-    return limits, goal.get("max_parallel") or policy.get("max_parallel")
+    most = [limit for limit in (goal.get("max_parallel"), policy.get("max_parallel")) if limit]
+    return limits, min(most, default=None)
 
 
 def _planning_usd() -> str | None:

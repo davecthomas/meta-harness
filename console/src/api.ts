@@ -147,7 +147,7 @@ export interface Goal {
   // What people asked to change on the goal, oldest first (planner/goal_changes.py). plan_version is null until a
   // plan takes the change in.
   changes?: GoalChange[];
-  // The most of its tasks that run at once; null: the system's, the task policy's max_parallel.
+  // The most of its tasks in flight at once; null: no limit of its own.
   max_parallel?: number | null;
   priority: number;
   created_by: string;
@@ -347,7 +347,7 @@ export interface Task {
   attempts?: number;
   // The task's spend limit for all its runs, when it has its own.
   max_usd?: string | null;
-  // What the running task waits on an operator for: "budget" while it is held for budget.
+  // What the running task waits on: "budget" while it is held for budget, "sandbox" while its next run waits for one.
   waiting_on?: string | null;
   // The one status every page shows for it (src/meta_harness/shown.py): its review, hold and goal's pause included.
   shown?: string;
@@ -404,8 +404,7 @@ export interface TaskApproval {
 // detail names what the reason is about: goal_id, the tasks holding the places (holders), shared paths.
 export interface TaskHold {
   reason: string;
-  // system_parallel: running tasks fill the task policy's max_parallel (the name is older than the slots once kept
-  // for System health's goals).
+  // system_parallel: every sandbox the task policy's max_parallel allows is in use (the name is older than the slots).
   kind: "goal_budget" | "goal_status" | "goal_parallel" | "system_parallel" | "goal_unread" | "repo_area" | "kill_switch" | "draining" | "start_failed";
   since: string;
   last_checked: string;

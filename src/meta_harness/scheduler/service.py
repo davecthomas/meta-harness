@@ -2,21 +2,24 @@
 
     GET  /v1/kill-switch     whether the kill switch is on, who changed it and why
     POST /v1/kill-switch     turn it on or off: {"engaged": true, "reason": "..."}, or set a mode:
-                             {"mode": "drain"} admits nothing new and lets running tasks finish,
+                             {"mode": "drain"} starts no task, gives no slot and lets the sandboxes alive finish,
                              "stop" is engaged, "off" ends both
     POST /v1/slots           a run asks for its sandbox's slot: {"run_id", "task_id", "workflow_id",
-                             "sandbox_limit_bytes"}, all but the first optional. Answers {"given": true}
+                             "sandbox_limit_bytes", "may_wait"}, all but the first optional. Answers {"given": true},
+                             or false to one that may wait: an admission pass then gives it its slot in turn, and
+                             tells its workflow
     POST /v1/slots/{run_id}/release
-                             the run's sandbox is removed: {"sandbox_peak_bytes", "database_peak_bytes"}, both
-                             optional. Answers {"released": false} for a run that had no slot
+                             the run's sandbox is removed, or the run no longer waits for one:
+                             {"sandbox_peak_bytes", "database_peak_bytes"}, both optional. Answers
+                             {"released": false} for a run that had no slot
     GET  /health
 
 Operators call it with an operator key (MH_OPERATOR_KEYS); control-plane
 services with a service key, naming the operator in X-MH-Actor.
 
-How many tasks run at once is the task policy's max_parallel (config/task_policy.json,
-or its active configuration version), and no more than MH_MAX_SANDBOXES. A sysadmin goal's
-tasks run in the same slots as every other task.
+How many sandboxes are alive at once is the task policy's max_parallel (config/task_policy.json,
+or its active configuration version), and no more than MH_MAX_SANDBOXES. Each run holds one slot
+while its sandbox is alive (slots.py). A sysadmin goal's runs take the same slots as every other.
 
 Environment: MH_MAX_SANDBOXES, MH_ADMISSION_SECONDS (default 3),
 MH_TASKS_URL with MH_SERVICE_KEY, MH_PLANNER_URL, MH_EVENTS_URL, and the
@@ -66,6 +69,8 @@ class SlotIn(BaseModel):
     workflow_id: str | None = None
     # The memory limit the sandbox is started with.
     sandbox_limit_bytes: int | None = Field(default=None, ge=0, le=MOST_BYTES)
+    # Whether the run waits when it is not given a slot. A Lease step does not: its sandbox starts now.
+    may_wait: bool = False
 
 
 class SlotReleaseIn(BaseModel):
@@ -161,7 +166,7 @@ def create_app(
 
     @app.post("/v1/slots")
     def ask_for_a_slot(body: SlotIn, who: str = Depends(operator)) -> dict:
-        slot = slots.ask(body.run_id, body.task_id, body.workflow_id, body.sandbox_limit_bytes)
+        slot = slots.ask(body.run_id, body.task_id, body.workflow_id, body.sandbox_limit_bytes, body.may_wait)
         return {"given": slot["given_at"] is not None}
 
     @app.post("/v1/slots/{run_id}/release")
@@ -202,3 +207,10 @@ async def signal_run_task(task_id: str, message: dict) -> None:
 
     handle = (await start.client()).get_workflow_handle(task_id)
     await handle.signal("operator_message", OperatorMessage(**message))
+
+
+async def signal_slot_given(workflow_id: str, run_id: str) -> None:
+    """Tells the workflow whose run waits for its sandbox's slot that the slot is given."""
+    from meta_harness.run_service import start
+
+    await (await start.client()).get_workflow_handle(workflow_id).signal("slot_given", run_id)

@@ -6,9 +6,9 @@ reading the reason's words:
 - `goal_budget`: its goal has spent to its blocking line, or is stopped by its budget
 - `goal_status`: its goal is paused, planning or closed
 - `goal_parallel`: its goal already runs its own parallel limit
-- `system_parallel`: running tasks already fill the task policy's max_parallel, and nothing else holds the task: a
-  pass looks at it last. The name is older than the slots once kept for System health's goals, and means the
-  deployment's limit
+- `system_parallel`: as many sandboxes are alive as the task policy's max_parallel allows, and nothing else holds the
+  task: a pass looks at it last. detail.sandboxes is that limit. The name is older than the slots once kept for
+  System health's goals, and means the deployment's limit
 - `goal_unread`: its goal could not be read, so whether it may start is not known
 - `repo_area`: another task holds its repo area, in any goal: it is writing its change there, or its pull request
   there is open (admission.has_open_pull_request). detail.goals names each holder's goal, and
@@ -37,7 +37,7 @@ KINDS = (
     "goal_budget",
     "goal_status",
     "goal_parallel",
-    # Running tasks fill max_parallel. Named before System health had slots of its own, and kept, since saved holds,
+    # Every sandbox slot is in use (max_parallel). The name is older than the slots, and kept, since saved holds,
     # task_held events and the console read it.
     "system_parallel",
     "goal_unread",

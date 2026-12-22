@@ -67,11 +67,11 @@ export function Reasons({ reasons }: { reasons: string[] }) {
   );
 }
 
-// The line under the parallel limit: the VM's ceiling, which a save above it is refused by.
+// The line under Sandboxes at once: the VM's ceiling, which a save above it is refused by.
 function ceilingLine(maxSandboxes: number | null): string {
   return maxSandboxes
-    ? `At most ${maxSandboxes}, the number of sandboxes this deployment's VM can run. A goal can set a lower number for itself.`
-    : "This deployment sets no maximum (MH_MAX_SANDBOXES). A goal can set a lower number for itself.";
+    ? `At most ${maxSandboxes}, the number of sandboxes this deployment's VM can run.`
+    : "This deployment sets no maximum (MH_MAX_SANDBOXES).";
 }
 
 // Settings the task policy no longer has (config/kinds.py check_task_policy ignores them). system_parallel kept
@@ -159,16 +159,16 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, ceilings, overag
     <Facts
       items={[
         [
-          "Parallel tasks",
+          "Sandboxes at once",
           <Stack gap={2}>
             <InlineField
               kind="number"
-              label="Parallel tasks"
+              label="Sandboxes at once"
               value={doc.max_parallel ?? null}
               min={1}
               max={maxSandboxes || undefined}
               decimalScale={0}
-              display={<Text size="sm" fw={600}>{doc.max_parallel} at a time, across all goals</Text>}
+              display={<Text size="sm" fw={600}>{doc.max_parallel}, across all goals</Text>}
               changed={changed(s, ["max_parallel"])}
               reasons={s.reasons("max_parallel")}
               readOnly={s.readOnly}
@@ -176,7 +176,7 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, ceilings, overag
             />
             <Text size="sm" c="dimmed">{ceilingLine(maxSandboxes)}</Text>
           </Stack>,
-          "How many tasks run at the same time across all goals.",
+          "The most sandboxes in use at the same time. Each run uses one. A task between its runs uses none.",
         ],
         [
           "Modes users may pick",

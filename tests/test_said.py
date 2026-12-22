@@ -396,7 +396,12 @@ def test_a_goal_with_no_sweep_time_promises_no_time() -> None:
 def _waits_cases() -> dict:
     """Every wait as the Task API serves it, with no reason: the console's tests draw these (holdFixture.ts)."""
     pull = {"holders": ["t-1"], "pull_requests": {"t-1": "https://github.com/o/r/pull/7"}}
-    details = {"goal_status": {"status": "paused"}, "goal_restarting": {"status": "active"}, "repo_area_pulls": pull}
+    details = {
+        "goal_status": {"status": "paused"},
+        "goal_restarting": {"status": "active"},
+        "repo_area_pulls": pull,
+        "system_parallel": {"sandboxes": 12},
+    }
     kinds = {"goal_restarting": "goal_status", "repo_area_pulls": "repo_area"}
     return {
         name: said.waits_served("", kinds.get(name, name), details.get(name, {}), name == "goal_restarting")

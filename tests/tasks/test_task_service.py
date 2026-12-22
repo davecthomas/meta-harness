@@ -721,6 +721,39 @@ def _holding_review(api) -> dict:
     return held.json()
 
 
+def test_a_wait_for_a_free_sandbox_is_recorded_as_it_begins_and_ends_and_is_no_wait_on_a_person(api, events):
+    held = _holding_review(api)["id"]
+    tid = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()["id"]
+    says = {"status": "running", "reason": "every sandbox is in use", "reason_kind": "waiting_for_sandbox"}
+
+    def move(**fields):
+        moved = api.post(f"/v1/tasks/{tid}/status", json={**says, **fields}, headers=_as(SERVICE_KEY))
+        assert moved.status_code == 200, moved.text
+        return moved.json()
+
+    def waits(on: bool) -> set[str]:
+        asked = {"waiting": on, "status": "running", "limit": 200}
+        return {t["id"] for t in api.get("/v1/tasks", params=asked, headers=_as(SERVICE_KEY)).json()["tasks"]}
+
+    move(reason="started", reason_kind="run_started")
+    waiting = move(waiting_on="sandbox")
+    move(waiting_on="sandbox")
+    assert waiting["waiting_on"] == "sandbox"
+    read = api.get(f"/v1/tasks/{tid}", headers=_as(CALLER_KEY)).json()
+    assert read["shown"] == "waiting_for_sandbox"
+    assert tid in waits(False) and tid not in waits(True), "nobody has anything to answer"
+    assert held in waits(True) and held not in waits(False)
+    assert move(reason="started", reason_kind="run_started", waiting_on="")["waiting_on"] is None
+    # A task that ends while its run waits waits no more.
+    move(waiting_on="sandbox")
+    move(status="canceled", reason="canceled", reason_kind="run_canceled")
+
+    recorded = [
+        payload for kind, payload, fields in events.events if kind == "sandbox_wait" and fields["task_id"] == tid
+    ]
+    assert recorded == [{"waiting": True}, {"waiting": False}, {"waiting": True}, {"waiting": False}]
+
+
 def test_dismissing_a_finding_of_a_held_review_records_it_and_tells_the_workflow(api, events):
     task = _holding_review(api)
     tid = task["id"]

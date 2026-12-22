@@ -576,7 +576,9 @@ def _filtered(
     if not smoke:
         clauses.append("task_type <> 'smoke'")
     if waiting is not None:
-        clauses.append("waiting_on IS NOT NULL" if waiting else "waiting_on IS NULL")
+        # A wait for a free sandbox is nobody's to answer, so it is no wait here (shown.waits_on_person).
+        on_a_person = f"coalesce(waiting_on, '{shown.FOR_SANDBOX}') <> '{shown.FOR_SANDBOX}'"
+        clauses.append(on_a_person if waiting else f"NOT ({on_a_person})")
     if caller is not None:
         clauses.append("caller = %s")
         params.append(caller)
@@ -630,7 +632,7 @@ def list_tasks(
 
     pr True: only tasks with a pull request; False: only tasks without one; None: either.
     q: text in the title, the name, the id or the issue ref, any case.
-    waiting True: only tasks waiting on an operator (waiting_on set); False: only those that are not.
+    waiting True: only tasks waiting on an operator (shown.waits_on_person); False: only those that are not.
     smoke: also list deploys' smoke tasks, which a list for a person leaves out.
     has_it: only tasks the supervisor found this owner to have (operator, supervisor, workflow, scheduler or
     planner), longest in their situation first. A closed task is nobody's.
@@ -840,8 +842,8 @@ def _jsonable(row: dict) -> dict:
 # review is an operator's word on a review that waits for them: a finding dismissed, or go on to the fix now.
 # pause and resume say the task's goal was paused or resumed: a coding or fix run stops after its turn and holds.
 MESSAGE_KINDS = ("next_turn", "after_stop", "stop", "choose", "budget", "review", "workflow", "pause", "resume")
-# What a running task may be waiting on an operator for.
-WAITING_ON = ("budget", "review", "operator_review", "workflow_change")
+# What a running task may wait on: a person's decision, or a free sandbox for its next run, which comes by itself.
+WAITING_ON = ("budget", "review", "operator_review", "workflow_change", shown.FOR_SANDBOX)
 # The most attempts a task makes at once.
 MAX_ATTEMPTS = 4
 

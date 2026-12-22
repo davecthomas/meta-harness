@@ -1034,6 +1034,8 @@ REGISTRY: list[EventType] = [
     ),
     # A running task held for budget, and the operator's answer
     EventType("budget_hold", 1, _object({"reason": {"type": "string"}}, ["reason"])),
+    # A task in flight whose next run waits for a free sandbox, or waits no longer (RunTask._say_slot_wait).
+    EventType("sandbox_wait", 1, _object({"waiting": {"type": "boolean"}}, ["waiting"])),
     EventType(
         "budget_decision",
         1,
@@ -2482,6 +2484,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "run_prompt": ("task",),
     "run_provenance": (),
     "run_service_lost": ("task", "needs"),
+    "sandbox_wait": ("task",),
     "security_alert_filed": (),
     "security_reviewed": ("task",),
     "deploy_window": ("health",),

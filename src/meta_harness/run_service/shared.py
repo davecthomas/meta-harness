@@ -431,6 +431,16 @@ class TaskStatusRequest:
     # histories from before them decoding.
     reason_kind: str = ""
     reason_facts: dict[str, Any] = field(default_factory=dict)
+    # What the task waits on from now, as its waiting_on names it: "" ends the wait, None leaves it as it is.
+    waiting_on: str | None = None
+
+
+@dataclass
+class SlotRequest:
+    """A run's ask for its sandbox's slot, made by its workflow before the run starts (slot_activities.py)."""
+
+    run_id: str
+    task_id: str
 
 
 @dataclass

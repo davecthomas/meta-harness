@@ -26,6 +26,7 @@ from meta_harness import access_levels, inbound, kept, owners, shown
 from meta_harness.config import kinds
 from meta_harness.planner import activity, goal_types, store, trust_over_time, user_activity
 from meta_harness.planner.progress import EventReader
+from meta_harness.scheduler import slots
 
 # A task in the Running stage, as the Board and the Tasks page count it (shown.py).
 RUNNING = shown.stage_sql([shown.RUNNING], "task")
@@ -140,20 +141,24 @@ def system(conn: Any) -> dict[str, Any]:
 
 
 def capacity(conn: Any) -> dict[str, Any]:
-    """How full the deployment is: the sandboxes in use, the most it runs at once, and the tasks waiting only
-    for a free one. A sysadmin reads from these whether the limit is too low (docs/technical-design.md, "Users").
+    """How full the deployment is: the sandboxes in use, the most the VM runs at once, and what waits only for a
+    free one, the runs of started tasks and the queued tasks. A sysadmin reads from these whether the limit is too
+    low (docs/technical-design.md, "Users").
 
     sandboxes is None when the deployment sets no ceiling, as on a laptop, or sets one that cannot be read: the
     scheduler reports that setting itself.
     """
-    in_use = conn.execute("SELECT count(DISTINCT task_id) FROM scheduler.repo_area_lock").fetchone()[0]
-    # Tasks waiting for max_parallel (system_parallel, the hold's older name): they wait only for a free sandbox.
-    waiting = conn.execute("SELECT count(*) FROM scheduler.task_hold WHERE kind = 'system_parallel'").fetchone()[0]
+    # A queued task held for nothing else has the hold `system_parallel` (scheduler/holds.py).
+    queued = conn.execute("SELECT count(*) FROM scheduler.task_hold WHERE kind = 'system_parallel'").fetchone()[0]
     try:
         ceiling = kinds.sandbox_ceiling()
     except Exception:  # noqa: BLE001 - the scheduler stops on a bad value and names it
         ceiling = None
-    return {"sandboxes_in_use": int(in_use), "sandboxes": ceiling, "waiting_for_sandbox": int(waiting)}
+    return {
+        "sandboxes_in_use": slots.held(conn),
+        "sandboxes": ceiling,
+        "waiting_for_sandbox": slots.waiting(conn) + int(queued),
+    }
 
 
 # Every goal with whose it is, when it first started and the columns its type is read from (goal_types.columns).

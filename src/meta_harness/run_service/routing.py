@@ -384,7 +384,7 @@ def review_policy_lines() -> list[str]:
     if problems:
         raise CandidateError(f"task_policy: {'; '.join(problems)}")
     reviewers, max_rounds = policy["review"]["reviewers"], policy["review"]["max_rounds"]
-    lines = [f"tasks: up to {policy['max_parallel']} at once", f"review: up to {max_rounds} fix rounds"]
+    lines = [f"sandboxes: up to {policy['max_parallel']} at once", f"review: up to {max_rounds} fix rounds"]
     for pair in reviewers:
         try:
             lines.append(f"reviewer {pinned(pair).label}")

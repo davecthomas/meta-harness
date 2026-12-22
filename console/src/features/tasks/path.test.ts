@@ -68,6 +68,18 @@ test("a hold for budget is a wait with its reason, how long it lasted, and what 
   expect(rows(path).map((r) => r.steps[0].title)).toEqual(["Queued", "Fix run", "Waiting for more budget"]);
 });
 
+test("a wait for a free sandbox is a step that ends when the run has one", () => {
+  const path = steps([
+    ...START(), ...run(1, "task", "complex", 600, "3.50"), ...OPENED(),
+    ev("sandbox_wait", { waiting: true }, 1),
+    ev("sandbox_wait", { waiting: false }, 900),
+    ...run(2, "review", "review", 50, "0.19"),
+  ]);
+  const wait = path.find((s) => s.title === "Waiting for a free sandbox")!;
+  expect(wait).toMatchObject({ kind: "wait", detail: "", tone: "plain" });
+  expect(Date.parse(wait.end!) - Date.parse(wait.start)).toBe(900_000);
+});
+
 test("a task the supervisor sends back for its merge shows where it was parked, for how long, and the return", () => {
   const path = steps([
     ...START(), ...run(1, "task", "complex", 600, "3.50"), ...OPENED(), ...run(2, "review", "review", 50, "0.19"), REVIEWED(1, "clean", 0),

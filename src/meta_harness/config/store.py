@@ -623,11 +623,11 @@ def _checked_policy() -> dict[str, Any]:
 
 
 def max_parallel(*, report: bool = False) -> int:
-    """The most tasks that run at once: the task policy's max_parallel, or the sandboxes the VM holds when that is
-    less, as after the VM shrank. So a smaller VM never stops the scheduler.
+    """The most sandboxes at once: the task policy's max_parallel, or the sandboxes the VM holds when that is less,
+    as after the VM shrank. So a smaller VM never stops the scheduler.
 
     report True, for the scheduler: a policy over the room is logged and listed in what needs the operator until it
-    fits (fallback.note). Other readers, such as the planner's goal limits, leave report False.
+    fits (fallback.note). Other readers, such as the planner's `/v1/limits`, leave report False.
 
     Raises:
         ConfigError: The task policy is one the save check would refuse for another reason, or MH_MAX_SANDBOXES
@@ -649,12 +649,12 @@ MORE_THAN_THE_VM = "task_policy.max_parallel"
 
 
 def _more_than_the_vm(asked: int, room: int) -> None:
-    """Records that the task policy asks for more tasks at once than the VM has room for, as after the VM shrank:
+    """Records that the task policy asks for more sandboxes at once than the VM has room for, as after the VM shrank:
     the scheduler runs on the room, and logs the error and lists it in what needs the operator once for each pair
     of numbers (fallback.note)."""
     from meta_harness import fallback
 
-    fix = f"Set Parallel tasks in the task policy (Configuration) to {room} or fewer"
+    fix = f"Set Sandboxes at once in the task policy (Configuration) to {room} or fewer"
     entry = {"setting": MORE_THAN_THE_VM, "value": str(asked), "default": str(room), "fix": fix}
     if not fallback.note(MORE_THAN_THE_VM, entry):
         return

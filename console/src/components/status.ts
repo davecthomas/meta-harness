@@ -24,6 +24,7 @@ export const STATUSES: Record<string, StatusWords> = {
   review_window: { label: "You can dismiss findings", color: "yellow", meaning: "A review asked for changes. You can dismiss a wrong finding on its page. Then Muxxy fixes the rest by itself." },
   person_reviewing: { label: "A person is reviewing", color: "yellow", meaning: "A person took over its review. It goes on when they give their verdict on its page." },
   needs_approval: { label: "Waits for a person's approval", color: "orange", meaning: "Its change goes on once a person approves it. Needs you lists it when that person is you." },
+  waiting_for_sandbox: { label: "Waiting for a free sandbox", color: "yellow", meaning: "Every sandbox is in use. Its next run starts by itself when one is free." },
   // A ready task whose pull request GitHub merges only once its repo's required approving review is given (shown.py).
   waits_for_review: { label: "Waits for a review on GitHub", color: "yellow", meaning: "GitHub needs an approving review of its pull request before it merges. Muxxy goes on by itself once someone approves it." },
   changes_requested: { label: "Changes requested on GitHub", color: "orange", meaning: "A reviewer asked for changes to its pull request on GitHub. Its page says what to do next." },

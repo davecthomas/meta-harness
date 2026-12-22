@@ -47,6 +47,7 @@ from meta_harness.run_service.workflows import HARNESS_GRACE, WORKER_RESTARTS, R
 from meta_harness.supervisor import failures
 
 from . import waits
+from .test_replay import free_slots
 
 QUEUE = "test-run-task"
 
@@ -185,7 +186,7 @@ class Script:
         async def record_prompt(record: RunPromptRecord) -> None:
             return None
 
-        return [load_task, set_task_status, record_route, record_attempt, record_prompt]
+        return [*free_slots(), load_task, set_task_status, record_route, record_attempt, record_prompt]
 
 
 @pytest.fixture

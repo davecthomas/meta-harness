@@ -161,7 +161,6 @@ export function NewGoal() {
   const issueSource = useMemo<IssueSource | undefined>(() => (tracker ? { tracker, settings: trackerSettings } : undefined), [tracker, trackerSettings]);
   const readable = trackersRead && missing.length === 0;
 
-  const systemParallel = useData(api.limits()).data?.max_parallel ?? null;
   // Whether a second model reviews the goal's plan before it is approved. Starts from the last choice saved.
   const reviewTouched = useRef(false);
   // The operator's settings as read, to keep the autonomy chosen here as the next goal's start.
@@ -834,7 +833,6 @@ export function NewGoal() {
               onMore={() => setMore((now) => !now)}
               moreLine={moreLine}
               onReviewTouched={() => { reviewTouched.current = true; }}
-              systemParallel={systemParallel}
               readable={readable}
               issueSource={issueSource}
             />

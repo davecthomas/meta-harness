@@ -23,13 +23,16 @@ class SchedulerClient:
         task_id: str | None = None,
         workflow_id: str | None = None,
         sandbox_limit_bytes: int | None = None,
+        may_wait: bool = False,
     ) -> bool:
-        """Asks for the slot of the run's sandbox. Returns whether it is given."""
+        """Asks for the slot of the run's sandbox. Returns whether it is given. may_wait: the run's workflow asks, and
+        waits for a slot not given yet. Any other ask is given at once."""
         body = {
             "run_id": run_id,
             "task_id": task_id,
             "workflow_id": workflow_id,
             "sandbox_limit_bytes": sandbox_limit_bytes,
+            "may_wait": may_wait,
         }
         return bool(self.http.post("/v1/slots", json=body)["given"])
 
