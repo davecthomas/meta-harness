@@ -23,13 +23,7 @@ GIB = 1024**3
 def now(conn: psycopg.Connection) -> dict[str, Any]:
     """The sandboxes in use, the most that may be, the work waiting for one with when the longest wait began, the tasks
     in flight, and the drain while one is on. The page counts the wait up from there itself."""
-    # What waits for a sandbox and nothing else: a run that asked for its slot and has none, and a queued task held
-    # for the limit alone (scheduler/holds.py, system_parallel).
-    waiting, longest_since = conn.execute(
-        "SELECT count(*), min(since) FROM ("
-        "SELECT asked_at AS since FROM scheduler.sandbox_slot WHERE given_at IS NULL AND released_at IS NULL "
-        "UNION ALL SELECT since FROM scheduler.task_hold WHERE kind = 'system_parallel') AS waits"
-    ).fetchone() or (0, None)
+    waiting, longest_since = slots.waits(conn)
     switch = admission.kill_switch()
     return {
         "sandboxes": slots.held(conn),
