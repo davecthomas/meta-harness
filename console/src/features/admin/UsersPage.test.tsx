@@ -10,14 +10,14 @@ import { UsersPage } from "./UsersPage";
 afterEach(() => vi.unstubAllGlobals());
 
 const USERS = [
-  { email: "dave@example.com", role: "admin", status: "active", invited_by: "edge", invited_at: "2026-11-01T10:00:00Z", last_sign_in_at: "2026-11-11T09:00:00Z" },
-  { email: "pat@example.com", role: "user", status: "invited", invited_by: "dave@example.com", invited_at: "2026-11-11T10:00:00Z", last_sign_in_at: null },
+  { email: "dave@example.com", role: "admin", status: "active", invited_by: "edge", invited_at: "2026-11-01T10:00:00Z", last_sign_in_at: "2026-11-11T09:00:00Z", invite_sent_at: "2026-11-01T10:05:00Z" },
+  { email: "pat@example.com", role: "user", status: "invited", invited_by: "dave@example.com", invited_at: "2026-11-11T10:00:00Z", last_sign_in_at: null, invite_sent_at: null },
 ];
 
 // Dave and a second admin, so either one's role can change.
-const TWO_ADMINS = [...USERS, { email: "sam@example.com", role: "admin", status: "active", invited_by: "dave@example.com", invited_at: "2026-11-02T10:00:00Z", last_sign_in_at: null }];
+const TWO_ADMINS = [...USERS, { email: "sam@example.com", role: "admin", status: "active", invited_by: "dave@example.com", invited_at: "2026-11-02T10:00:00Z", last_sign_in_at: null, invite_sent_at: null }];
 
-function show(users = USERS) {
+function show(users: Record<string, unknown>[] = USERS, at = "/") {
   const asked: { method: string; url: string; body: unknown }[] = [];
   // The domains as the service keeps them: a read after a save answers the saved ones.
   let kept = ["example.com"];
@@ -25,11 +25,11 @@ function show(users = USERS) {
     const method = init?.method ?? "GET";
     if (method !== "GET") asked.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : null });
     if (url === "/v1/admin/invite-domains" && method === "PUT") kept = (JSON.parse(String(init?.body)) as { domains: string[] }).domains;
-    const domains = url === "/v1/admin/invite-domains" ? { domains: kept } : null;
+    const domains = url === "/v1/admin/invite-domains" ? { domains: kept } : url === "/v1/admin/invite-email" ? { subject: "Hello", body: "Welcome.", shipped: true, saved_by: null, saved_at: null } : null;
     const answer = domains ?? (url === "/v1/me" ? { identity: "dave@example.com", roles: ["operator", "admin"] } : method === "GET" ? { users } : USERS[1]);
     return Promise.resolve(new Response(JSON.stringify(answer), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
-  render(<MantineProvider theme={theme}><MemoryRouter><UsersPage /></MemoryRouter></MantineProvider>);
+  render(<MantineProvider theme={theme}><MemoryRouter initialEntries={[at]}><UsersPage /></MemoryRouter></MantineProvider>);
   return asked;
 }
 
@@ -53,6 +53,9 @@ test("an admin invites a user, sets a role, and ends access with a second click"
   fireEvent.change(screen.getByLabelText("Role"), { target: { value: "admin" } });
   fireEvent.click(screen.getByRole("button", { name: "Invite" }));
   await waitFor(() => expect(asked).toHaveLength(1));
+  expect(await screen.findByText(/can sign in now. Send them this email so they know./)).toBeTruthy();
+  fireEvent.click(within(await screen.findByTestId("invite-dialog")).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByTestId("invite-dialog")).toBeNull());
 
   fireEvent.change(screen.getByLabelText("Role of pat@example.com"), { target: { value: "admin" } });
   expect(asked).toHaveLength(1);
@@ -70,6 +73,27 @@ test("an admin invites a user, sets a role, and ends access with a second click"
     { method: "PATCH", url: "/v1/admin/users/pat%40example.com", body: { role: "admin" } },
     { method: "DELETE", url: "/v1/admin/users/pat%40example.com", body: null },
   ]);
+});
+
+test("an invited row says Not sent yet until a send is recorded, then when", async () => {
+  show([USERS[0], USERS[1], { ...USERS[1], email: "sue@example.com", invite_sent_at: "2026-11-12T10:00:00Z" }]);
+  const pat = await screen.findByTestId("user-pat@example.com");
+  expect(pat.textContent).toContain("Not sent yet");
+  const sue = screen.getByTestId("user-sue@example.com");
+  expect(sue.textContent).not.toContain("Not sent yet");
+  expect(sue.textContent).toContain("Sent ");
+});
+
+test("?invite= opens the invite dialog for an invited person, and for no one else", async () => {
+  show(USERS, "/?invite=pat%40example.com");
+  expect(await screen.findByTestId("invite-dialog")).toBeTruthy();
+  expect(screen.queryByText(/can sign in now/)).toBeNull();
+});
+
+test("?invite= for someone who has signed in opens nothing", async () => {
+  show(USERS, "/?invite=dave%40example.com");
+  await screen.findByTestId("user-pat@example.com");
+  expect(screen.queryByTestId("invite-dialog")).toBeNull();
 });
 
 test("cancelling the Admin confirmation sends nothing and keeps the old role", async () => {

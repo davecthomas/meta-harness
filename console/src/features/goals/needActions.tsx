@@ -268,6 +268,9 @@ export type NeedAction =
   // An issue Muxxy filed on its own that its tracker would not move to its project's pick-up status
   // (planner/actions.py MOVE_ISSUE).
   | "move_filed_issue"
+  // An invite no one recorded sending a day after it was made (planner/actions.py SEND_INVITE): its button opens the
+  // invite email on the Users page.
+  | "send_invite"
   // A project with no pick-up status, so Muxxy picks up none of its issues (planner/actions.py CHOOSE_PICKUP).
   | "choose_pickup"
   // What lifts each other kind of hold on an issue (planner/actions.py LIFTS).
@@ -294,7 +297,7 @@ export function raisesGoalBudget(action: string | null | undefined): boolean {
 // question: for settle_wait, the plan's question with its buttons, as the Plan page draws it.
 // fix_field: the Advanced setting a task's stop names (planner/actions.py STOP_FIELDS), such as Disk per run: a
 // sysadmin sees a link to its field beside the task's button.
-export type Need = { key?: string; what: string; ref: string; action?: NeedAction | ""; improve?: boolean; fix_field?: string; buttons?: { improve?: string; review?: string; accept?: string }; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; fixable?: boolean; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string; question?: PlanQuestion };
+export type Need = { key?: string; email?: string; what: string; ref: string; action?: NeedAction | ""; improve?: boolean; fix_field?: string; buttons?: { improve?: string; review?: string; accept?: string }; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; fixable?: boolean; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string; question?: PlanQuestion };
 
 // Events the goal page listens for, so a need is resolved where it is shown: the plan's approval, and the
 // goal's settings (its budget).
@@ -528,6 +531,9 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
         </Group>
       );
     }
+    // An invite with no recorded send: the Users page opens its email.
+    case "send_invite":
+      return <Button size="xs" variant="default" component={Link} to={`/sysadmin/users?invite=${encodeURIComponent(need.email ?? "")}`}>Email invite</Button>;
     // The event service could not be read, so what the services reported is not known: the logs, at the planner's
     // warning. fix_problem is no longer served (a logged problem is on the Health page) and goes once no planner
     // that serves it is running.

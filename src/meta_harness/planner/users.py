@@ -2,6 +2,7 @@
 
     GET    /v1/admin/users                 every user, with role, status, who invited them and their last sign-in
     POST   /v1/admin/users                 invite an email, with a role
+    POST   /v1/admin/users/{email}/invite-sent   record that the console copied the invite email for this person
     PATCH  /v1/admin/users/{email}         set a user's role
     DELETE /v1/admin/users/{email}         deprovision a user: they can no longer sign in
     POST   /v1/admin/users/seed            the edge's first access list, taken only while there are no users
@@ -22,6 +23,7 @@ the role the console shows and sets is one of the three (ROLES).
 import asyncio
 import logging
 import re
+from datetime import timedelta
 from typing import Any, Callable, Literal
 
 import psycopg
@@ -42,7 +44,7 @@ log = logging.getLogger("meta_harness.planner")
 # The role a user is shown with: admin or user as kept, and muxxy_dev for a user so marked.
 COLUMNS = (
     "email, CASE WHEN role = 'user' AND muxxy_dev THEN 'muxxy_dev' ELSE role END AS role, status, invited_by, "
-    "invited_at, last_sign_in_at, updated_at, first_name"
+    "invited_at, last_sign_in_at, updated_at, first_name, invite_sent_at"
 )
 EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 
@@ -102,7 +104,7 @@ class SeedIn(BaseModel):
 
 
 def _user(row: dict) -> dict:
-    for key in ("invited_at", "last_sign_in_at", "updated_at"):
+    for key in ("invited_at", "last_sign_in_at", "updated_at", "invite_sent_at"):
         row[key] = row[key].isoformat() if row[key] else None
     return row
 
@@ -178,10 +180,44 @@ def invite(conn: psycopg.Connection, email: str, role: str, by: str) -> dict:
             "VALUES (%s, %s, %s, 'invited', %s) "
             "ON CONFLICT (email) DO UPDATE SET role = EXCLUDED.role, muxxy_dev = EXCLUDED.muxxy_dev, "
             "status = 'invited', invited_by = EXCLUDED.invited_by, invited_at = now(), last_sign_in_at = NULL, "
-            f"updated_at = now() RETURNING {COLUMNS}",
+            f"invite_sent_at = NULL, updated_at = now() RETURNING {COLUMNS}",
             (email, kept, dev, by),
         )
         return _user(cur.fetchone())
+
+
+def invite_sent(conn: psycopg.Connection, email: str) -> dict:
+    """Record that the invite email was copied and a draft opened for this person, from now. Muxxy cannot see the
+    sysadmin's mailbox, so this is the press, not the delivery. A second call sets the time again."""
+    email = email.strip().lower()
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT status FROM planner.console_user WHERE email = %s FOR UPDATE", (email,))
+        row = cur.fetchone()
+        if row is None or row["status"] == "deprovisioned":
+            raise NotFound(email)
+        if row["status"] != "invited":
+            raise UserError(f"{email} has signed in already, so there is no invite to send")
+        cur.execute(
+            "UPDATE planner.console_user SET invite_sent_at = now(), updated_at = now() WHERE email = %s "
+            f"RETURNING {COLUMNS}",
+            (email,),
+        )
+        updated = cur.fetchone()
+        assert updated is not None
+        return _user(updated)
+
+
+def unsent(conn: psycopg.Connection, older_than: timedelta) -> list[dict]:
+    """The invited people whose invite email has no recorded send and who were invited at least this long ago,
+    oldest first."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT email, invited_by, invited_at FROM planner.console_user "
+            "WHERE status = 'invited' AND invite_sent_at IS NULL AND invited_at <= now() - %s "
+            "ORDER BY invited_at, email",
+            (older_than,),
+        )
+        return [{**row, "invited_at": row["invited_at"].isoformat()} for row in cur.fetchall()]
 
 
 def set_role(conn: psycopg.Connection, email: str, role: str) -> tuple[dict, str]:
@@ -274,8 +310,8 @@ def seed(conn: psycopg.Connection, users: list[tuple[str, str]], by: str) -> int
             # whole first list active made 49 people who had never signed in read as users.
             kept, dev = _kept(role)
             cur.execute(
-                "INSERT INTO planner.console_user (email, role, muxxy_dev, status, invited_by) "
-                "VALUES (%s, %s, %s, 'invited', %s) ON CONFLICT (email) DO NOTHING",
+                "INSERT INTO planner.console_user (email, role, muxxy_dev, status, invited_by, invite_sent_at) "
+                "VALUES (%s, %s, %s, 'invited', %s, now()) ON CONFLICT (email) DO NOTHING",
                 (email.strip().lower(), kept, dev, by),
             )
         return len(users)
@@ -334,6 +370,17 @@ def register(
             raise refused(err) from err
         # Version 2 names a Muxxy dev among the roles (events/types.py).
         events.emit("user_invited", {"email": user["email"], "role": user["role"]}, actor=who, schema_version=2)
+        return user
+
+    @app.post("/v1/admin/users/{email}/invite-sent")
+    def invite_was_sent(email: str, who: str = Depends(operator)) -> dict:
+        """The console copied the invite email and opened a draft: record when."""
+        try:
+            with app.state.pool.connection() as conn:
+                user = invite_sent(conn, email)
+        except (UserError, NotFound) as err:
+            raise refused(err) from err
+        events.emit("user_invite_sent", {"email": user["email"]}, actor=who)
         return user
 
     @app.get("/v1/admin/invite-domains")

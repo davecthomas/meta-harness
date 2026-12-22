@@ -1320,6 +1320,8 @@ REGISTRY: list[EventType] = [
             ["email", "role"],
         ),
     ),
+    # A sysadmin copied the invite email and opened a draft (planner/users.py invite_sent)
+    EventType("user_invite_sent", 1, _object({"email": {"type": "string"}}, ["email"])),
     EventType(
         "user_role_changed",
         1,
@@ -2455,9 +2457,10 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "trust_started_over": ("users",),
     "turn_finished": (),
     "turn_started": (),
-    "user_deprovisioned": ("users",),
+    "user_deprovisioned": ("users", "needs"),
     # A first sign-in shows on the Users page and in every sysadmin's Inbox (planner/informs.py).
     "user_first_sign_in": ("users", "needs"),
+    "user_invite_sent": ("users", "needs"),
     "user_invited": ("users",),
     "user_key_removed": ("account", "needs"),
     "user_key_set": ("account", "needs"),

@@ -86,6 +86,9 @@ CHOOSE_PICKUP = "choose_pickup"
 # A filed System health problem that waits for a sysadmin, whose button sends it to the Self-healing system goal: its
 # issue gets System health's label, which that goal watches (for_health).
 SEND_TO_SELF_HEALING = "send_to_self_healing"
+# An invited person whose invite email has no recorded send after a day (for_unsent_invites): its button opens the
+# invite email on the Users page.
+SEND_INVITE = "send_invite"
 # A goal whose document's review found something that blocks, or did not finish (document_review.asks): its owner
 # presses Review again, once the document is changed where it lives, or Accept as it is.
 REVIEW_DOCUMENT = "review_document"
@@ -1647,6 +1650,27 @@ def for_unmoved(items: list[dict]) -> list[dict]:
     return found
 
 
+def for_unsent_invites(rows: list[dict]) -> list[dict]:
+    """One need for each person invited more than a day ago with no recorded send (users.unsent). It is gone once
+    the invite is sent, the person signs in or they are removed."""
+    return [
+        {
+            "what": f"{row['email']} was invited more than a day ago. Muxxy has no record that the invite email went out.",
+            "ref": "",
+            "action": SEND_INVITE,
+            "task_id": "",
+            "pr_url": "",
+            "asks": ASKS[SEND_INVITE],
+            "title": row["email"],
+            "email": row["email"],
+            "goal_id": "",
+            "since": row["invited_at"],
+            "signature": row["email"],
+        }
+        for row in rows
+    ]
+
+
 def said_of(need: dict) -> dict:
     """A need's sentence in `served`'s shape (said.stated), so a page draws it once and keeps under Details only
     what it leaves out: an outside system's error that the sentence names (a tracker that refused a filing), shown
@@ -1980,6 +2004,8 @@ ASKS = {
     "fix_setting": "Fix a setting",
     # An issue Muxxy filed on its own that waits before its project's pick-up status (for_unmoved).
     MOVE_ISSUE: "Move the issue",
+    # An invite no one recorded sending a day after it was made, for every sysadmin (for_unsent_invites).
+    SEND_INVITE: "Email the invite",
     # System health's high problems, and problems with Muxxy's own systems, on the Health page (for_health).
     "check_health": "Decide on system problems",
     # A high defect System health suggests, filed by its button when file_issues is ask (for_health).
@@ -2122,6 +2148,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     action = need["action"]
     if action == "grant_github":
         return need.get("what") or scope_said(need.get("scope") or github_user.WORKFLOW_SCOPE)
+    if action == SEND_INVITE:
+        return need.get("what") or "An invite email has not gone out yet."
     if action == "resume":
         return need.get("what") or "This goal waits for a goal that has stopped. Start now ends the wait."
     if action == AWAITED:
