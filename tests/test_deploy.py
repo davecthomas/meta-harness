@@ -429,26 +429,184 @@ def test_a_failed_smoke_task_puts_the_vm_back_before_the_edge_and_the_console_mo
     assert "steps.smoke.outcome" in issue and "rollback.txt" in issue and "steps.platform.outputs.applied" in issue
     assert "Task runs were not checked again after the VM went back." in issue
     # Each step that can run long has a limit, so a job that runs out never skips going back or the issue.
-    for name in ("drain running tasks before the VM is replaced", "run a smoke task through the deployed system"):
+    for name in ("drain the sandboxes before the VM is replaced", "run a smoke task through the deployed system"):
         assert "timeout-minutes:" in job.split(f"- name: {name}")[1].split("- name:")[0], name
     assert "timeout-minutes:" in rollback
     assert "BACK_WHY: ${{ steps.before.outputs.why }}" in issue and "The commit to go back to:" in issue
 
 
-def test_the_drain_waits_as_long_as_the_longest_task_may_run_and_the_job_leaves_room_for_it():
+def _deploy_steps() -> list[dict]:
+    """The deploy job's steps, as the workflow file lists them."""
+    import yaml
+
+    return yaml.safe_load((WORKFLOWS / "deploy.yml").read_text())["jobs"]["deploy"]["steps"]
+
+
+def _drain_times(tmp_path: Path) -> dict[str, int]:
+    """What the step that works out the drain's times answers, in minutes: `wait` and `minutes`."""
+    outputs = tmp_path / "drain-outputs"
+    env = {**os.environ, "GITHUB_OUTPUT": str(outputs)}
+    script = _step_run("work out how long a drain may last")
+    subprocess.run(["bash", "-e", "-c", script], cwd=ROOT, env=env, check=True)
+    return {name: int(value) for name, value in (line.split("=") for line in outputs.read_text().splitlines())}
+
+
+def test_the_drain_waits_as_long_as_the_longest_task_may_run_and_the_job_leaves_room_for_it(tmp_path: Path):
     """A drain cut short interrupts long tasks. The step's limit is longer than its own wait, so only the wait running
     out goes on to the apply, and the job's limit holds the wait and the rest of a deploy that goes back."""
     import yaml
 
     job = yaml.safe_load((WORKFLOWS / "deploy.yml").read_text())["jobs"]["deploy"]
-    drain = next(step for step in job["steps"] if step.get("name") == "drain running tasks before the VM is replaced")
+    drain = next(step for step in job["steps"] if step.get("name") == "drain the sandboxes before the VM is replaced")
     profiles = json.loads((ROOT / "config" / "harness_profiles.json").read_text())["profiles"]
     longest = max(profile["max_minutes"] for profile in profiles.values())
-    assert "+ 10 ))" in drain["run"] and "ceiling=30" not in drain["run"]
+    assert _drain_times(tmp_path)["wait"] == longest + 10
+    assert drain["env"]["WAIT"] == "${{ steps.drain.outputs.wait }}" and "WAIT * 60" in drain["run"]
     assert drain["timeout-minutes"] > longest + 10 and "continue-on-error" not in drain
     assert drain["timeout-minutes"] + 150 <= job["timeout-minutes"] <= 360, (
         "the drain, a deploy that goes back, GitHub's most"
     )
+
+
+def test_the_drains_end_time_covers_its_wait_and_every_step_until_the_new_vms_boot_ends_it(tmp_path: Path):
+    """An end time before the VM restarted would start tasks on a VM about to stop. One long after it would keep Muxxy
+    from starting anything when the deploy could not end its drain."""
+    steps = _deploy_steps()
+    names = [step.get("name") for step in steps]
+    drain, booted = (
+        names.index("drain the sandboxes before the VM is replaced"),
+        names.index("wait for the VM to boot the commit"),
+    )
+    times = _drain_times(tmp_path)
+    # An in-place update restarts no VM, so its step never runs under a drain.
+    after = [step for step in steps[drain + 1 : booted + 1] if step["name"] != "update the running VM in place"]
+    assert len(after) == 3, "a new step before the boot has ended the drain takes time too"
+    left_after_the_wait = steps[drain]["timeout-minutes"] - times["wait"]
+    assert times["minutes"] == times["wait"] + left_after_the_wait + sum(step["timeout-minutes"] for step in after), (
+        "a step's limit changed: change the minutes in the step that works out how long a drain may last"
+    )
+    # An ask that waits for a quiet moment starts the drain earlier, in the size step. The drain step gives it its
+    # time again, and until then it lasts well past the steps between.
+    size = names.index("work out the VM's size")
+    assert names.index("work out how long a drain may last") < size < drain
+    assert sum(step["timeout-minutes"] for step in steps[size:drain]) < times["minutes"] / 2
+    assert 'drain.sh on $DRAIN_MINUTES"' in steps[drain]["run"] and 'size.sh $DRAIN_MINUTES"' in steps[size]["run"]
+    for step in (steps[size], steps[drain]):
+        assert step["env"]["DRAIN_MINUTES"] == "${{ steps.drain.outputs.minutes }}"
+
+
+END_DRAIN = "end the drain of a deploy that stopped before the VM restarted"
+
+
+def test_a_deploy_that_fails_or_is_canceled_ends_its_drain():
+    """Only the new VM's boot ended a deploy's drain, so a deploy that stopped before it left Muxxy starting nothing."""
+    steps = _deploy_steps()
+    names = [step.get("name") for step in steps]
+    end = steps[names.index(END_DRAIN)]
+    assert end["if"] == "(failure() || cancelled()) && steps.size.outcome != 'skipped'"
+    assert "drain.sh off" in end["run"]
+    # It never fails the job further, and GitHub stops a canceled job's last steps after five minutes.
+    assert end["continue-on-error"] is True and end["timeout-minutes"] < 5
+    # Only the issue comes after it, and that runs only once a step before this one failed.
+    assert names[names.index(END_DRAIN) + 1 :] == ["open an issue for the failed deploy"]
+    assert steps[-1]["if"] == "failure()"
+
+
+def test_ending_the_drain_tries_three_times_and_never_fails(tmp_path: Path):
+    run, calls = _run_step(tmp_path, END_DRAIN, {}, [f"ok {B}"])
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert sum("drain.sh off" in call for call in calls) == 3
+    assert "it ends by itself at its end time" in run.stdout
+
+
+@pytest.mark.parametrize(
+    ("answer", "status", "size", "ends_the_drain"),
+    [
+        # No ask is open, or its quiet moment is not now: the command left no drain on.
+        ("", 0, "e2-highmem-16", False),
+        # The VM moves: the drain stays on until the new size has booted.
+        ("n2-highmem-32", 0, "n2-highmem-32", False),
+        ("a warning\nn2-highmem-32", 255, "n2-highmem-32", False),
+        # The VM does not move, and the command may have left its drain on, which no boot would end.
+        ("", 255, "e2-highmem-16", True),
+        ("e2-highmem-16", 0, "e2-highmem-16", True),
+        ("Traceback!", 1, "e2-highmem-16", True),
+    ],
+)
+def test_the_deploy_keeps_the_drain_of_a_quiet_ask_only_when_the_vm_moves(
+    tmp_path: Path, answer: str, status: int, size: str, ends_the_drain: bool
+):
+    run, calls = _run_size_step(tmp_path, answer, status)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert (tmp_path / "outputs").read_text() == f"machine_type={size}\n"
+    assert sum("size.sh 210" in call for call in calls) == 1, "read once, so it counts one try"
+    assert any("drain.sh off" in call for call in calls) == ends_the_drain
+
+
+def test_a_deploy_given_a_size_never_reads_the_ask(tmp_path: Path):
+    run, calls = _run_size_step(tmp_path, "n2-highmem-32", 0, given="e2-highmem-8")
+    assert run.returncode == 0 and not [call for call in calls if "compute ssh" in call]
+    assert (tmp_path / "outputs").read_text() == "machine_type=e2-highmem-8\n"
+
+
+def _run_size_step(tmp_path: Path, answer: str, status: int, given: str = ""):
+    """Runs the step that works out the VM's size on a VM at e2-highmem-16, whose size.sh prints ANSWER and ends with
+    STATUS. Returns the run and gcloud's calls."""
+    bin_dir, calls = tmp_path / "bin", tmp_path / "gcloud-calls"
+    bin_dir.mkdir()
+    (bin_dir / "gcloud").write_text(
+        f"""#!/bin/bash
+echo "$*" >>{calls}
+case "$*" in
+  *"instances list"*) echo e2-highmem-16 ;;
+  *size.sh*) printf '%b\\n' {answer!r}; exit {status} ;;
+esac
+"""
+    )
+    (bin_dir / "timeout").write_text('#!/bin/sh\nshift\nexec "$@"\n')
+    for stub in bin_dir.iterdir():
+        stub.chmod(0o755)
+    (tmp_path / "deploy").mkdir()
+    (tmp_path / "deploy" / "vm_ssh.sh").write_text(VM_SSH.read_text())
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "ZONE": "z",
+        "PROJECT": "p",
+        "GIVEN": given,
+        "DRAIN_MINUTES": "210",
+        "GITHUB_OUTPUT": str(tmp_path / "outputs"),
+    }
+    script = _step_run("work out the VM's size")
+    run = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True)
+    return run, calls.read_text().splitlines()
+
+
+@pytest.mark.parametrize(
+    ("script", "args", "runs"),
+    [
+        ("drain.sh", ["on", "210"], "scheduler|drain|on|--minutes|210"),
+        ("drain.sh", ["on"], "scheduler|drain|on"),
+        ("drain.sh", ["off"], "scheduler|drain|off"),
+        ("drain.sh", ["off", "the deploy stopped"], "scheduler|drain|off|--reason|the deploy stopped"),
+        # The slots held, never the tasks that run: a task between its runs has no sandbox to wait for.
+        ("drain.sh", ["running"], "scheduler|sandboxes"),
+        ("size.sh", ["210"], "deploy|size|--minutes|210"),
+        ("size.sh", [], "deploy|size"),
+    ],
+)
+def test_the_scripts_a_deploy_runs_on_the_vm_run_these_commands(
+    tmp_path: Path, script: str, args: list[str], runs: str
+):
+    (tmp_path / "env").write_text("MH_SERVICE_KEY=k\n")
+    (tmp_path / "sudo").write_text('#!/bin/bash\nshift 4\nIFS="|"\necho "$*"\n')
+    (tmp_path / "sudo").chmod(0o755)
+    text = (ROOT / "deploy" / "vm" / script).read_text()
+    assert ".venv/bin/mh" in text
+    text = text.replace("/etc/meta-harness/env", str(tmp_path / "env")).replace("/opt/meta-harness", str(tmp_path))
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    run = subprocess.run(["bash", "-c", text, script, *args], env=env, capture_output=True, text=True)
+    assert (run.returncode, run.stdout.strip()) == (0, runs), run.stderr
 
 
 def test_an_update_keeps_the_databases_running_and_swaps_services_one_at_a_time():
@@ -534,9 +692,9 @@ def test_terraform_init_is_tried_again_after_a_passing_storage_error():
 def test_each_plan_is_tried_again_when_reading_the_state_fails():
     """A deploy failed once on 'error loading state: Failed to open state file at gs://...'."""
     deploy = (WORKFLOWS / "deploy.yml").read_text()
-    assert deploy.count("for try in 1 2 3; do") == 8, (
-        "init and plan in both stacks, the edge's plan, the VM's size, the edge's commit to go back to, and the VM's "
-        "metadata after it went back"
+    assert deploy.count("for try in 1 2 3; do") == 9, (
+        "init and plan in both stacks, the edge's plan, the VM's size, the edge's commit to go back to, the VM's "
+        "metadata after it went back, and the end of a stopped deploy's drain"
     )
     assert "for try in 1 2 3; do" in VM_SSH.read_text().split("vm_read() {")[1], "each read of the VM's report"
 
@@ -554,17 +712,18 @@ def test_the_e2e_judges_a_starter_crash_after_a_completed_workflow_by_its_result
     assert '[ "$status" -eq 139 ] && grep -q' in stack
 
 
-def test_a_deploy_that_replaces_the_vm_drains_running_tasks_first():
-    """#99: so no new task starts on a VM about to go, and running ones finish, up to a ceiling."""
+def test_a_deploy_that_replaces_the_vm_drains_its_sandboxes_first():
+    """#99: so no new task starts on a VM about to go, and the sandboxes alive finish, up to a ceiling."""
     deploy = (WORKFLOWS / "deploy.yml").read_text()
     drain, apply = (
-        deploy.index("name: drain running tasks before the VM is replaced"),
+        deploy.index("name: drain the sandboxes before the VM is replaced"),
         deploy.index("name: move the VM to the commit"),
     )
     assert deploy.index("name: plan the VM's move to the commit") < drain < apply
     assert "if: steps.release_plan.outputs.replaced == 'true'" in deploy[drain:apply]
-    assert "drain.sh on" in deploy[drain:apply] and "max_minutes" in deploy[drain:apply]
-    assert "$GITHUB_STEP_SUMMARY" in deploy[drain:apply], "tasks interrupted past the ceiling are named"
+    assert "drain.sh on" in deploy[drain:apply]
+    assert "### Sandboxes the VM replacement interrupted" in deploy[drain:apply], "those past the ceiling are named"
+    assert "$GITHUB_STEP_SUMMARY" in deploy[drain:apply]
     boot = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
     assert 'drain.sh" off' in boot, "the new VM's boot ends the drain"
 
@@ -2168,12 +2327,13 @@ SMOKE = "run a smoke task through the deployed system"
         ("[smoke] no smoke task: the kill switch is on\n[smoke] exit 10\n", "true", 0, "skipped"),
         ("[smoke] no smoke task: the scheduler is draining\n[smoke] exit 11\n", "false", 0, "skipped"),
         ("[smoke] no smoke task: the scheduler is draining\n[smoke] exit 11\n", "true", 1, "skipped"),
+        ("[smoke] no smoke task: a person set the scheduler to drain\n[smoke] exit 12\n", "true", 0, "skipped"),
         ("[smoke] smoke task t-1 on m\n", "false", 1, "unknown"),
     ],
 )
 def test_the_smoke_step_says_whether_task_runs_were_checked(tmp_path, says, booted, code, result):
-    """Only a smoke task that ran and failed puts the VM back. A skip is reported, and after a VM boot a scheduler that
-    still drains keeps the edge and the console where they were."""
+    """Only a smoke task that ran and failed puts the VM back. A skip is reported, and after a VM boot a deploy's drain
+    that is still on keeps the edge and the console where they were. A person's drain is theirs to keep on."""
     run, _calls = _run_step(tmp_path, SMOKE, {"BOOTED": booted}, [f"ok {B}"], says=says)
     assert run.returncode == code, run.stdout + run.stderr
     assert f"result={result}" in (tmp_path / "outputs").read_text().splitlines()

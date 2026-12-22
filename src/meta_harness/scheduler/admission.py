@@ -41,7 +41,8 @@ Every MH_ADMISSION_SECONDS the meta-harness scheduler runs one admission pass:
 
 While the kill switch is draining, as a deploy that replaces the VM sets it,
 a pass admits nothing and gives no slot, but stops nothing: the sandboxes
-alive finish, and a run that waits for a slot waits on.
+alive finish, and a run that waits for a slot waits on. A pass first ends a
+drain past its end time (drain.py).
 
 Every task a pass does not start has a reason, saved as its hold (holds.py)
 with a kind a page can act on, and recorded as `task_held` when the reason
@@ -57,7 +58,7 @@ import asyncio
 import logging
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Awaitable, Callable
 
@@ -68,7 +69,7 @@ from meta_harness.tasks import kinds
 from meta_harness.tasks import spend as spend_sum
 from meta_harness.events.client import stable_event_id
 from meta_harness import display
-from meta_harness.scheduler import holds, slots
+from meta_harness.scheduler import drain, holds, slots
 from meta_harness.supervisor import pulls
 from meta_harness.scheduler.holds import Hold
 
@@ -209,6 +210,7 @@ class Admission:
 
     async def pass_once(self) -> AdmissionResult:
         result = AdmissionResult()
+        await passes.part("late drain", lambda: drain.end_late(self.events))
         engaged, draining = await asyncio.to_thread(kill_switch_state)
         await self._stop_running(engaged, result)
         await self._hand_over_messages()
@@ -731,29 +733,29 @@ def kill_switch() -> dict:
     console offers Stop everything only while there is something to stop. A deploy's smoke task is not counted."""
     with db.session(autocommit=True) as conn:
         row = conn.execute(
-            "SELECT engaged, changed_by, reason, changed_at, draining FROM scheduler.kill_switch WHERE id = 1"
+            "SELECT engaged, changed_by, reason, changed_at, draining, drain_until FROM scheduler.kill_switch "
+            "WHERE id = 1"
         ).fetchone()
         # With only a deploy's smoke task running, nothing is running, and the console's Stop everything stays away.
         # It showed after every deploy.
         running = _running(conn)
+    assert row is not None, "its migration wrote the switch's one row"
     return {
         "engaged": row[0],
         "changed_by": row[1],
         "reason": row[2],
         "changed_at": row[3].isoformat(),
         "draining": row[4],
+        # When the drain ends by itself. None while nothing drains, and for a drain only a person ends.
+        "drain_until": row[5].isoformat() if row[5] else None,
         "running": running,
     }
 
 
-def set_draining(draining: bool, changed_by: str, reason: str | None) -> dict:
-    """Starts or ends a drain: no new task is admitted, and running ones finish. engaged is left as it is."""
-    with db.session(autocommit=True) as conn:
-        conn.execute(
-            "UPDATE scheduler.kill_switch SET draining = %s, changed_by = %s, reason = %s, changed_at = now() "
-            "WHERE id = 1",
-            (draining, changed_by, reason),
-        )
+def set_draining(draining: bool, changed_by: str, reason: str | None, until: datetime | None = None) -> dict:
+    """Starts or ends a drain, whoever set it: no new task is admitted, and running ones finish. engaged is left as it
+    is. until: when a drain that starts ends by itself. None: a person ends it."""
+    drain.change(draining, changed_by, reason, until)
     return kill_switch()
 
 

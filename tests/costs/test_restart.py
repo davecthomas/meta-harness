@@ -109,6 +109,17 @@ def test_the_button_records_the_ask_and_starts_a_deploy_given_its_size(conn, mon
         )
 
 
+async def test_a_deploy_started_with_no_size_leaves_it_to_the_open_ask(monkeypatch):
+    started = []
+
+    async def start_workflow(self, repo, workflow, branch, inputs):
+        started.append((repo, workflow, branch, inputs))
+
+    monkeypatch.setattr(code_hosts.GitHub, "start_workflow", start_workflow)
+    await restart.start_deploy("octo/muxxy")
+    assert started == [("octo/muxxy", "deploy.yml", "main", {})]
+
+
 def test_a_deploy_github_would_not_start_leaves_the_ask_for_the_next_one(conn, monkeypatch):
     monkeypatch.setattr(restart, "own_repo", lambda: ("octo/muxxy", ""))
 

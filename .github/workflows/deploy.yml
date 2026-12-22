@@ -161,7 +161,7 @@ jobs:
     # Every step that can run long has a limit of its own. This one leaves room for the drain's wait (the longest
     # harness profile's max_minutes plus ten) and the rest of a deploy whose smoke task fails, so on the usual paths the
     # smoke task, putting the VM back and the issue still run: a job that runs out is canceled, and a canceled job runs
-    # no step after. GitHub allows 360.
+    # no step after but the one that ends its drain. GitHub allows 360.
     timeout-minutes: 320
     env:
       # From the version job. Read from the environment, never written into a script, and checked before use.
@@ -258,15 +258,28 @@ jobs:
           gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
           docker build -f deploy/edge.Dockerfile --build-arg "MH_VERSION=$MH_VERSION" -t "$EDGE_IMAGE" .
           docker push "$EDGE_IMAGE"
+      - name: work out how long a drain may last
+        # wait: how long the drain step waits for the sandboxes alive, the longest harness profile's max_minutes plus
+        # ten. minutes: when this deploy's drain ends by itself if nothing ended it, so a deploy that stops halfway
+        # never leaves Muxxy starting nothing. It is the wait and 80 minutes more, for what comes before the new VM's
+        # boot ends the drain: what the drain step's limit leaves after its wait, and the limits of the steps that move
+        # the VM, start it after a failed apply and wait for its boot (tests/test_deploy.py adds them up).
+        id: drain
+        run: |
+          longest=$(jq -e '[.profiles[].max_minutes] | max' config/harness_profiles.json)
+          echo "wait=$((longest + 10))" >>"$GITHUB_OUTPUT"
+          echo "minutes=$((longest + 10 + 80))" >>"$GITHUB_OUTPUT"
       - name: work out the VM's size
         # The size an admin asked for on the Scale and cost page, else the one the VM runs, so a merge never
         # changes it. A deploy started for an ask is given its machine type. Any other asks the VM for the open
         # ask, which counts one of its tries (deploy/vm/size.sh); a VM that cannot be asked keeps its size. With no
-        # VM yet, the release stack's default is the first VM's size.
+        # VM yet, the release stack's default is the first VM's size. An ask that waits for a quiet moment is answered
+        # only when no sandbox is alive, and its answer leaves the drain on until the VM has moved.
         id: size
         timeout-minutes: 20
         env:
           GIVEN: ${{ inputs.machine_type }}
+          DRAIN_MINUTES: ${{ steps.drain.outputs.minutes }}
         run: |
           type='^[a-z][a-z0-9]*(-[a-z0-9]+)+$'
           if [ -n "$GIVEN" ] && ! [[ "$GIVEN" =~ $type ]]; then
@@ -285,13 +298,20 @@ jobs:
             source deploy/vm_ssh.sh
             # The ask is read once, after the login, so a retry never counts two tries.
             if vm_login; then
-              asked=$(vm_ssh "sudo bash /opt/meta-harness/deploy/vm/size.sh" 120 2>/dev/null | tail -n 1 || true)
+              lost=""
+              answer=$(vm_ssh "sudo bash /opt/meta-harness/deploy/vm/size.sh $DRAIN_MINUTES" 120 2>/dev/null) || lost=true
+              asked=$(tail -n 1 <<<"$answer")
+              if [ -n "$asked" ] && ! [[ "$asked" =~ $type ]]; then
+                echo "the VM answered '$asked' for the size an admin asked for, which is not a machine type, so it keeps $runs"
+                asked=""
+              fi
+              # An answer that was lost, or that moves no VM, may have left the drain on, and no boot will end it.
+              if [ "${asked:-$runs}" = "$runs" ] && [ -n "$lost$answer" ]; then
+                vm_ssh "sudo bash /opt/meta-harness/deploy/vm/drain.sh off 'the deploy keeps the size the VM runs'" 120 ||
+                  echo "could not end the drain, if one is on: it ends by itself in $DRAIN_MINUTES minutes at most"
+              fi
             else
               echo "so the VM keeps $runs"
-            fi
-            if [ -n "$asked" ] && ! [[ "$asked" =~ $type ]]; then
-              echo "the VM answered '$asked' for the size an admin asked for, which is not a machine type, so it keeps $runs"
-              asked=""
             fi
           fi
           size=${GIVEN:-${asked:-$runs}}
@@ -355,31 +375,34 @@ jobs:
           echo "replaced=$replaced" >> "$GITHUB_OUTPUT"
           echo "boots=$boots" >> "$GITHUB_OUTPUT"
           echo "the VM is $([ "$deleted" = true ] && echo replaced || ([ "$resized" = true ] && echo "stopped, resized and started" || ([ "$created" = true ] && echo created || echo updated in place)))"
-      - name: drain running tasks before the VM is replaced
-        # Replacing or restarting the VM stops every sandbox on it. So no new task starts, and the deploy waits
-        # for running ones to finish, up to the longest harness profile's max_minutes plus ten. Past that it
-        # applies anyway and names the tasks it interrupts. The new VM's boot ends the drain. The step's own limit is
-        # longer than that wait (tests/test_deploy.py), so only the wait running out goes on to the apply.
+      - name: drain the sandboxes before the VM is replaced
+        # Replacing or restarting the VM stops every sandbox on it. So no new task starts, and the deploy waits for
+        # the sandboxes alive to finish, up to the longest harness profile's max_minutes plus ten. A task between its
+        # runs has none, and goes on once the VM is back. Past the wait it applies anyway and names the sandboxes it
+        # interrupts. The new VM's boot ends the drain. The step's own limit is longer than that wait
+        # (tests/test_deploy.py), so only the wait running out goes on to the apply.
         if: steps.release_plan.outputs.replaced == 'true'
         timeout-minutes: 140
+        env:
+          WAIT: ${{ steps.drain.outputs.wait }}
+          DRAIN_MINUTES: ${{ steps.drain.outputs.minutes }}
         run: |
           source deploy/vm_ssh.sh
           ssh() { vm_ssh "$1" 120; }
-          ceiling=$(( $(jq '[.profiles[].max_minutes] | max' config/harness_profiles.json) + 10 ))
-          if ! ssh "sudo bash /opt/meta-harness/deploy/vm/drain.sh on"; then
+          if ! ssh "sudo bash /opt/meta-harness/deploy/vm/drain.sh on $DRAIN_MINUTES"; then
             echo "could not reach the VM to drain it; it may already be down, so the apply goes ahead"
             exit 0
           fi
-          deadline=$(( $(date +%s) + ceiling * 60 ))
+          deadline=$(( $(date +%s) + WAIT * 60 ))
           while :; do
-            running=$(ssh "sudo bash /opt/meta-harness/deploy/vm/drain.sh running" || echo "(could not read the running tasks)")
-            [ -z "$running" ] && { echo "no task is running"; break; }
+            running=$(ssh "sudo bash /opt/meta-harness/deploy/vm/drain.sh running" || echo "(could not read the sandboxes alive)")
+            [ -z "$running" ] && { echo "no sandbox is alive"; break; }
             if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "running tasks did not finish in $ceiling minutes; the apply interrupts them"
-              { echo "### Tasks the VM replacement interrupted"; echo; echo '```'; echo "$running"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+              echo "the sandboxes alive did not finish in $WAIT minutes; the apply interrupts them"
+              { echo "### Sandboxes the VM replacement interrupted"; echo; echo '```'; echo "$running"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
               break
             fi
-            echo "waiting for $(echo "$running" | wc -l | tr -d ' ') running tasks"
+            echo "waiting for the sandboxes alive: $(echo "$running" | wc -l | tr -d ' ')"
             sleep 60
           done
       - name: move the VM to the commit
@@ -476,6 +499,11 @@ jobs:
               echo "result=skipped" >>"$GITHUB_OUTPUT"
               say warning "No smoke task ran: the kill switch is on, so task runs on ${GITHUB_SHA::7} were not checked."
               echo "No smoke task ran: the kill switch is on, so task runs on ${GITHUB_SHA::7} were not checked." >>"$GITHUB_STEP_SUMMARY"
+              ;;
+            12)
+              echo "result=skipped" >>"$GITHUB_OUTPUT"
+              say warning "No smoke task ran: a person set the scheduler to drain, so task runs on ${GITHUB_SHA::7} were not checked."
+              echo "No smoke task ran: a person set the scheduler to drain, so task runs on ${GITHUB_SHA::7} were not checked." >>"$GITHUB_STEP_SUMMARY"
               ;;
             *)
               echo "result=unknown" >>"$GITHUB_OUTPUT"
@@ -589,6 +617,21 @@ jobs:
           done
           echo "::error::the release $version could not be published after 5 tries. The deploy itself succeeded: run this workflow again to publish it"
           exit 1
+      - name: end the drain of a deploy that stopped before the VM restarted
+        # The boot of a VM that restarted ends this deploy's drain, and then this changes nothing. A deploy that failed
+        # or was canceled before that would leave Muxxy starting no task until the drain's end time. It ends only a
+        # deploy's drain: one a person set stays on. A deploy that never asked the VM for a size set no drain. GitHub
+        # gives a canceled job five minutes for all it has left, so this takes less.
+        if: (failure() || cancelled()) && steps.size.outcome != 'skipped'
+        continue-on-error: true
+        timeout-minutes: 4
+        run: |
+          source deploy/vm_ssh.sh
+          for try in 1 2 3; do
+            vm_ssh "sudo bash /opt/meta-harness/deploy/vm/drain.sh off 'the deploy stopped before it was done'" 60 && exit 0
+            [ "$try" = 3 ] || sleep 10
+          done
+          echo "::warning::Could not reach the VM to end this deploy's drain. If one is on, it ends by itself at its end time."
       - name: open an issue for the failed deploy
         # A failed deploy is work: the issue's label lets a goal pick it up and fix it.
         if: failure()
