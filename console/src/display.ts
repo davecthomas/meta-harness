@@ -351,6 +351,12 @@ export function callDuration(ms: number): string {
   return ms < 1000 ? `<${number(1)} s` : duration(ms);
 }
 
+// How long a quick thing took, to the tenth of a second while under ten seconds: "0.3 s", "4.2 s"; de-DE "0,3 s". The
+// least it says is a tenth, and past ten seconds it reads as `duration` writes it.
+export function quickDuration(ms: number): string {
+  return ms < 9_950 ? `${number(Math.max(ms, 100) / 1000, 1)} ${SHORT_UNITS[0]}` : duration(ms);
+}
+
 // A length of time that counts up on the page, down to the second, each unit after the first in two digits so the
 // line keeps its width as it ticks: "1 h 42 min 08 s", "1 min 05 s", "0 min 07 s".
 export function stopwatch(ms: number): string {

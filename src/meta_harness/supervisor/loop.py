@@ -290,11 +290,12 @@ class Supervisor:
                 continue
             result.owners[decision.owner] = result.owners.get(decision.owner, 0) + 1
             changed = await asyncio.to_thread(_save, task["id"], decision)
-            # A stop is logged once: when the task reaches it, or when a situation the Task Manager was acting on
-            # is handed to a person (standing.save sees no change then: the situation is the same).
-            handed = earlier is not None and earlier.owner != "operator" and earlier.situation == decision.situation
+            # A stop is recorded once: when the task reaches it, or when a situation the Task Manager was acting on
+            # is handed to a person (standing.save sees no change then: the situation is the same). A task set aside
+            # stays the planner's, so later passes record nothing.
+            handed = earlier is not None and earlier.owner != decision.owner and earlier.situation == decision.situation
             if (changed or handed) and stops.stopped(decision.owner, decision.situation, decision.kind):
-                stops.logged(task["id"], str(decision.facts.get("cause") or decision.situation), decision.reason)
+                stops.recorded(self.events, task, goal, decision)
             if changed:
                 self.events.emit(
                     "task_standing",

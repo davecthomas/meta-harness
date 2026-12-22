@@ -516,7 +516,7 @@ Muxxy reports its own trouble with events on System health:
   their timers, and answers kept until an event are built again for each request.
 - **The events check:** every minute the planner and the task service each record a `debug_ping` event and wait up to
   30 seconds for their follower to hear it. One that does not come back is an error that names the service.
-  `following.last_check()` holds the last result.
+  `following.last_check()` holds the last result, and the Health page shows the planner's.
 
 ## GitHub
 
@@ -3134,11 +3134,12 @@ id. It asks nothing and is not counted. `GET /v1/tasks?has_it=outside` lists the
 repo `held_by` and each of its goals `outside`, and its `failing` count leaves out a held base.
 
 `GET /v1/needs` also serves `informs` to a sysadmin: what happened that they should know, such as an issue System
-health filed or a goal it started on its own, or a user's first sign-in. `planner/informs.py` decides each item from
-the event that records it. An item has a link and no action, is not counted, and leaves that sysadmin's Inbox once
-they open it or mark all read (`POST /v1/sysadmin/informs/read`, kept in `planner.inbox_read` for a week). The
-planner reads the last week's events by time (`GET /v1/events?since=`) once for every sysadmin and keeps the items
-in `kept.py` until an event of a kind they come from drops them, or 30 seconds at most.
+health filed, a goal it started on its own, a user's first sign-in or a task that stopped in another user's goal.
+`planner/informs.py` decides each item from the event that records it. An item has a link and no action, is not
+counted, and leaves that sysadmin's Inbox once they open it or mark all read (`POST /v1/sysadmin/informs/read`, kept
+in `planner.inbox_read` for a week). The planner reads the last week's events by time (`GET /v1/events?since=`) once for every sysadmin and keeps the items
+in `kept.py` until an event of a kind they come from drops them, or 30 seconds at most. It reads the newest 200
+events of each type by themselves, so many of one type hide none of another.
 
 A user's first sign-in is one such item. When the edge reports a sign-in, `planner/users.py` `signed_in` sees that
 the user's last sign-in was empty before it and records `user_first_sign_in`, with their email and first name. The
@@ -3146,6 +3147,13 @@ event names no goal and no owner, so its store tells it to sysadmins alone (`own
 "<name> (<email>) signed in to Muxxy for the first time." and links to the Users page. The planner marks it `notify`,
 so every sysadmin's open console shows it as a notification the moment it arrives, whatever their browser
 notification setting (`components/Inbox.tsx`). Opening it marks it read, as any item.
+
+A task that stops in another user's goal is one too. The Task Manager records `task_stopped` where it logs the stop
+(`supervisor/stops.py` `recorded`), once for each stop, with the task, its goal, the goal's owner, the cause and the
+reason. The event has no `owner` field, so its store tells it to sysadmins alone.
+The item reads "<owner>'s task stopped: <task>", gives the reason, links to the task and is marked `notify`. A
+sysadmin gets no item for a goal of their own, since their Needs list has the task. A stopped task is never a problem
+on System health.
 
 ### Milestones and notices
 
@@ -4871,6 +4879,11 @@ A wait of the Task Manager's (`action` `wait`) that nothing ends would be a stop
 `tests/test_principles.py` fails a wait of the Task Manager's that is in neither list, and a wait in `GOES_STALE`
 that is still a wait once stale.
 
+`src/meta_harness/waits.py` is the one registry of waits: the Task Manager's, an issue's holds (`failures.HOLDS`) and
+a queued task's holds (`scheduler/holds.py`). Each entry says what ends the wait: an event, a time, a person, or a
+question Muxxy asks again at each look. `tests/test_waits.py` fails a kind of wait with no entry, and an entry whose
+event does not wake the pass that looks at the wait.
+
 **A change a run needs.** A run that ends `needs_work` names the change, and the task fails with it in its facts
 (`change`). The change may come from any task, another goal or a person, and since tasks wait on other paths the
 paths it touches say nothing. So the test is whether the default branch moved:
@@ -5141,6 +5154,45 @@ its events and the functions that may write it:
 - **What the watch cannot see:** it keeps its reading in memory, so it does not check a change made while the planner
   restarts. It does not see a field that changed and changed back between two readings.
 
+#### What each change tells
+
+A part of Muxxy that depends on a change says so in one place for its kind: a page in `CHANGES` (`events/types.py`), a
+pass in the `on` of its `passes.every`, and a person in `planner/needs.py`, `informs.BUILDERS` or `notices.KINDS`.
+`signals.table()` (`src/meta_harness/signals.py`) reads those declarations and builds this table. An event wakes each
+pass named here, unless the row says the pass finds the change at its next timer turn. A row that says "On" before a
+pass names the events of the row that wake it. A pass may name only some events of a type (`passes.On`): the goal turn
+and the Task Manager wake for a goal change that changes its status. An event that only changes what a page shows is in
+`CHANGES` alone. `tests/test_signals.py` fails when the table is out of date, and
+`uv run python -m meta_harness.signals` writes it again.
+
+<!-- signals.table() begins: write it again with `uv run python -m meta_harness.signals` -->
+
+| The change | Its events | What Muxxy does next | Who is told |
+|---|---|---|---|
+| A task changes status | `task_status_changed` | The goal turn closes a closed task's issue, queues the tasks that waited on it and meets a goal with nothing left. The Task Manager gives a failed task its next step. The scheduler starts a queued task at its next turn. | The goal's owner, in Needs you. |
+| The Task Manager decides who has a task | `task_standing` | Nothing. | The goal's owner, in Needs you. |
+| A task stops, with no step left that Muxxy takes by itself | `task_stopped` | Nothing. | Every sysadmin but the goal's owner, in the Inbox. |
+| A pull request merges or closes | `pull_request_merged`, `pull_request_closed` | On `pull_request_merged`, the Task Manager looks at the tasks that waited on the merge. At its next timer turn, the goal turn files the follow-ups of a merge. | The goal's owner, in Needs you. The goal's owner, once, for their first merged pull request. |
+| The checks of a base branch ran | `base_check_ran` | The goal turn files the fix for a branch that fails, or removes one no longer needed. The Task Manager moves the tasks that waited on the branch. | Nobody. |
+| An issue joins or leaves a goal, closes or reopens | `issue_closed`, `issue_dropped`, `issue_added`, `issue_joined`, `issue_reopened` | On `issue_closed`, `issue_dropped`, `issue_added`, `issue_reopened`, the goal turn takes in a new issue, frees the issues and tasks that waited on it and meets a goal with nothing left. On `issue_closed`, the Task Manager looks at the tasks that waited on the issue. | The goal's owner, in Needs you. |
+| An issue is held, or its hold ends | `issue_released`, `issue_held` | On `issue_released`, the goal turn goes on with the issue and frees the issues that waited on it. | The goal's owner, in Needs you. |
+| A goal changes or is met | `goal_changed`, `goal_met` | The goal turn starts a goal that waited on it. On `goal_changed`, the Task Manager holds or moves its tasks. | The goal's owner, in Needs you. The goal's owner, once, for their first goal met. The goal's owner, when a sysadmin stopped it. |
+| A goal starts or stops watching a label | `goal_watch_set` | The label watch looks for the label's new issues. | The goal's owner, in Needs you. |
+| A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
+| A change to Muxxy waits for approval, is approved or is sent back | `approval_waits`, `approval_given`, `approval_sent_back` | An answer moves the change in the same request. | Whoever may approve it, or its author once it is sent back, in Needs you. |
+| A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. | Nobody. |
+| A user's role changes, or their access ends | `user_role_changed`, `user_deprovisioned` | Muxxy ends what a former Muxxy dev has open on Muxxy's own repo. | Nobody. |
+| A user adds or removes a key or a GitHub connection | `user_key_set`, `user_key_removed`, `github_connected`, `github_disconnected` | Nothing. | The user, in Needs you. |
+| A user signs in for the first time | `user_first_sign_in` | Nothing. | Every sysadmin, in the Inbox. |
+| A Muxxy dev's trust level changes | `trust_level_changed` | Nothing. | The dev, in Needs you. The dev, once, when they are first trusted. |
+| A system outside Muxxy goes down or comes back | `outside_observed` | The Task Manager goes on with the tasks that waited on the system. The scheduler holds queued tasks while it is down. | Nobody. |
+| Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin, in Needs you. |
+| System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
+| A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
+| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, shipped version. | Whoever hears of the change it leads to. |
+
+<!-- signals.table() ends -->
+
 ### Background work
 
 `passes.py` runs all work that no caller waits for. `passes.every` starts a service's repeating pass, and
@@ -5167,7 +5219,7 @@ both raises an error.
   for it records no event that names the item and wakes the pass. A timer turn does not end it, so a pass that still wakes itself after one
   stops again at its next event.
 - **What each pass did:** `passes.statuses()` counts the turns an event started and those the timer started, and gives
-  each pass's `on` or `why`.
+  each pass's `on` or `why`. The Health page's Events part lists the planner's.
 
 ### Errors and costs
 
@@ -5295,6 +5347,13 @@ both raises an error.
   `planner/health_api.py`) lists each problem of the week by kind, opening on those the planner marks as needing
   attention (`store.attention`), with a search and filters over the week, and with Dismiss and a kind of their choosing, both
   undoable, which each sweep keeps (`kind_chosen`, `dismissed_*` on the row, locked while a sweep works it out).
+  The page's Events part (`GET /v1/sysadmin/health/events`, `health/event_checks.py`) says how Muxxy's own events are
+  doing, a line for each check: how fast the planner's last test event came back
+  ([the events check](#event-service)), whether an event was lost in the last day, and whether each change had its
+  event ([Announced changes](#announced-changes)). A line that is not good gives the words of its newest problem and
+  links to that problem's card. Muxxy finds the problem by the file that logged it, and a dismissed one counts. While
+  the watch for changes fails, its line says why. Opened, the part lists the planner's passes: what wakes each or why no
+  event can, its turns by event and by timer, when it last ran and its last error.
   Filing (`health/filing.py`): File issue on a suggested defect's card (`POST /v1/sysadmin/health/{signature}/file`),
   or, with `file_issues` automatic, the pass after each sweep, files it in the settings' tracker, project and issue
   type (GitHub has none), with their label, through the issue builder ([Filing an issue](#filing-an-issue)):
@@ -5859,7 +5918,7 @@ gets only what its run needs. Local development doesn't have the VM's separate L
   | Configuration kinds: `ai_models` (and `/v1/config/ai-models`), `tiers`, `profiles`, `skills`, `repos`, `trackers`, `planning`, `task_policy`, `advanced`, each with its versions and notes | read | read |
   | `system_health` | read | none |
   | `trust`, `other_harnesses`, `machine_prices` | none | none |
-  | Muxxy Health's problems (`/v1/sysadmin/health`, its assignee and preview) and `/v1/sysadmin/self-healing` | read | none |
+  | Muxxy Health's problems (`/v1/sysadmin/health`, its Events part, assignee and preview) and `/v1/sysadmin/self-healing` | read | none |
   | Reviewer findings (`/v1/reviewers`), the kill switch, the version and commit (`/v1/version`) | read | read |
   | Invite domains and invite email, privacy and terms (`/v1/admin/pages`) | read | read |
   | Audit's configuration and kill switch changes | read | read |
@@ -6351,11 +6410,15 @@ name used more than once in the code has its module beside it.
 | `AppConfig` | none (dataclass) | Identifies one owner's GitHub App and its key file. |
 | `AsyncRetryTransport` | `httpx.AsyncBaseTransport` | Retries transient failures of async HTTP clients. |
 | `Conversation` | none | Holds one spoken conversation with a model open: passes sound and frames, records its cost as it grows and ends it at a spend limit. |
+| `Ends` | none (dataclass) | Says what ends one kind of wait: an event, a time, a person or a question asked again. |
 | `GitHubApps` | none | Gets installation tokens and makes GitHub REST calls. |
 | `Migration` | none (dataclass) | Identifies a component's database migration file. |
 | `Down` | none (dataclass) | Names an outside system that is down, since when, and how that is known. |
 | `Health` | `dict` | Holds every outside system's state at one reading. |
+| `Pass` (`signals.py`) | none (dataclass) | Holds what a pass's code says wakes it, or why no event can. |
+| `Place` | none (dataclass) | Names one place that makes work wait, the pass that looks at it, its kinds of wait and what ends each. |
 | `Policy` | none (dataclass) | Sets HTTP retry attempts, delays and the overall deadline. |
+| `Row` (`signals.py`) | none (dataclass) | Describes one change, its events, what Muxxy does next and who is told. |
 | `Seen` | none (dataclass) | Records one give-up or success of an outside system. |
 | `State` | none (dataclass) | Says whether one outside system is down, since when, and when it recovered. |
 | `System` | none (dataclass) | Names one outside system, what it holds up and its status page. |

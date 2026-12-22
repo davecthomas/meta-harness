@@ -4042,6 +4042,38 @@
     ],
     "additionalProperties": true
   },
+  "task_stopped v1": {
+    "additionalProperties": true,
+    "properties": {
+      "cause": {
+        "type": "string"
+      },
+      "goal": {
+        "type": "string"
+      },
+      "goal_owner": {
+        "type": "string"
+      },
+      "reason": {
+        "type": "string"
+      },
+      "task": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "task",
+      "title",
+      "goal",
+      "goal_owner",
+      "cause",
+      "reason"
+    ],
+    "type": "object"
+  },
   "service_problem v2": {
     "type": "object",
     "properties": {

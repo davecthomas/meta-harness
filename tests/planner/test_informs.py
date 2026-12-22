@@ -145,6 +145,46 @@ def test_a_first_sign_in_informs_each_sysadmin_at_once_with_the_users_page_and_n
     assert key in {i["key"] for i in _served(http, _as("ops@example.com", "admin"))["informs"]}
 
 
+def _stopped(events: Events, owner: str, title: str, reason: str = "The task failed.") -> None:
+    """A stop as the Task Manager records it (supervisor/stops.py)."""
+    task = {"task": f"t-{title.lower().replace(' ', '-')}", "title": title, "goal": "g-1", "goal_owner": owner}
+    _event(events, "task_stopped", {**task, "cause": "failed", "reason": reason})
+
+
+def test_a_task_that_stops_in_another_users_goal_informs_each_sysadmin_but_the_goals_owner(world: World) -> None:
+    http, events, _ = world
+    before = _served(http, ROOT)
+    assert before["informs"] == []
+    _stopped(events, "ana@example.com", "Fix the login page", "The review of its pull request didn't pass.")
+    _stopped(events, "Root@example.com", "Mine")
+    # A task of no goal, and one of a goal Muxxy runs on itself, are no other user's.
+    _stopped(events, "", "Loose")
+    _stopped(events, "system", "Muxxys own")
+    served = _served(http, ROOT)
+    [item] = served["informs"]
+    assert (item["kind"], item["title"], item["what"], item["to"], item["href"], item["notify"]) == (
+        "task_stopped",
+        "ana@example.com's task stopped: Fix the login page",
+        "The review of its pull request didn't pass.",
+        "/tasks/t-fix-the-login-page",
+        "",
+        True,
+    )
+    assert "owner" not in item, "what decides who is served it is not served"
+    assert served["needs"] == before["needs"], "it asks nothing of the sysadmin"
+    assert _served(http, ANA)["informs"] == [], "the goal's owner is no sysadmin, and has it in what needs them"
+    other = {i["title"] for i in _served(http, _as("ops@example.com", "admin"))["informs"]}
+    assert other == {"ana@example.com's task stopped: Fix the login page", "root@example.com's task stopped: Mine"}
+
+
+def test_many_stopped_tasks_do_not_hide_an_issue_filed(world: World) -> None:
+    http, events, signature = world
+    _filed(events, signature)
+    for n in range(informs.NEWEST):
+        _stopped(events, "system", f"Muxxys own {n}")
+    assert [i["kind"] for i in _served(http, ROOT)["informs"]] == ["issue_filed"]
+
+
 def test_an_issue_filed_is_no_notification(world: World) -> None:
     http, events, signature = world
     _filed(events, signature)

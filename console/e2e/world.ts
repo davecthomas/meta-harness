@@ -288,6 +288,16 @@ const HEALTH = {
     }),
   ],
 };
+// The Health page's Events part (health/event_checks.py): one line is not good and names its problem's card.
+const HEALTH_EVENTS = {
+  arrival: { good: true, at: NOW, says: "", signature: "", seconds: 0.3 },
+  loss: { good: false, at: NOW, says: "events this service recorded were lost: 3 (task_created)", signature: "sig-permission" },
+  changes: { good: true, at: NOW, says: "", signature: "" },
+  passes: [
+    { name: "goal turn", on: [], why: "It reads every goal at each turn.", by_event: 0, by_timer: 1240, last_ran: NOW, last_error: "" },
+    { name: "label watch", on: ["config_changed", "goal_created"], why: "", by_event: 3, by_timer: 12, last_ran: NOW, last_error: "the tracker did not answer" },
+  ],
+};
 // The Self-healing system (planner/self_healing.py): what New goal's card sets, with no open goal watching the label, so
 // the card draws as a choice a sysadmin can pick.
 const SELF_HEALING = { label: "mh:health", title: "Self-healing system", tracker: "github", project: "", repo: "o/r", goal: null };
@@ -486,6 +496,7 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/admin/deploys") return DEPLOYED;
   if (path === "/v1/admin/logs") return LOGS;
   if (path === "/v1/sysadmin/health") return HEALTH;
+  if (path === "/v1/sysadmin/health/events") return HEALTH_EVENTS;
   if (path === "/v1/sysadmin/self-healing") return SELF_HEALING;
   if (path === "/v1/trackers/stuck-follow-ups") return { issues: [], unread: 0 };
   if (path === "/v1/reviewers") return { since: "2026-11-02", until: NOW.slice(0, 10), reviewers: REVIEWERS };

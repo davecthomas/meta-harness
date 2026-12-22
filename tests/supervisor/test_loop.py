@@ -728,7 +728,7 @@ async def test_a_start_over_keeps_what_the_task_spent_and_needs_room_for_one_mor
 
 
 async def test_checks_that_never_report_are_set_aside_after_a_day(world):
-    supervisor, tasks, _, _, host = world
+    supervisor, tasks, events, _, host = world
     task = tasks.add("ready", pr_url=f"https://github.com/{REPO}/pull/31", goal_id=_auto_merge_goal())
     host.pulls, host.raw = {31: "open"}, {31: {"mergeable": True, "mergeable_state": "blocked"}}
     start = datetime.now(UTC)
@@ -741,6 +741,8 @@ async def test_checks_that_never_report_are_set_aside_after_a_day(world):
     assert (found["owner"], found["situation"]) == ("planner", "set_aside")
     await supervisor.pass_once(start + timedelta(hours=26))
     assert _standing(task["id"])["situation"] == "set_aside", "it stays set aside while it still waits"
+    [stop] = [payload for event_type, payload, _ in events.emitted if event_type == "task_stopped"]
+    assert (stop["task"], stop["goal"], stop["goal_owner"]) == (task["id"], task["goal_id"], "dave"), "recorded once"
 
 
 async def test_a_task_that_failed_in_an_outage_is_retried_after_a_wait_and_one_that_failed_itself_is_not(world):

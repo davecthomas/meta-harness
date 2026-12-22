@@ -214,6 +214,36 @@ export interface HealthProblem {
   left_out?: { reason: string; goal_id: string; at: string | null } | null;
 }
 
+// One check of Muxxy's own events (health/event_checks.py). good: null while the check cannot tell. at: when it
+// looked, or when its problem was last logged. says: the problem's own words, or why the check cannot tell.
+// signature: the problem's card, empty when there is none.
+export interface EventCheck {
+  good: boolean | null;
+  at: string | null;
+  says: string;
+  signature: string;
+}
+
+// A repeating pass of the planner: the event types that wake it, or why no event can, how many turns an event and
+// the timer started, when the last one started, and why it failed when it did.
+export interface PassStatus {
+  name: string;
+  on: string[];
+  why: string;
+  by_event: number;
+  by_timer: number;
+  last_ran: string | null;
+  last_error: string;
+}
+
+// The Health page's Events part. seconds: how long the last event the planner sent took to come back.
+export interface HealthEvents {
+  arrival: EventCheck & { seconds: number | null };
+  loss: EventCheck;
+  changes: EventCheck;
+  passes: PassStatus[];
+}
+
 export interface HealthList {
   problems: HealthProblem[];
   // Problems quiet for over a week, kept for a sysadmin's choice (a kind, or a dismissal for good), or for an open
@@ -514,6 +544,13 @@ export const adminApi = {
     send<{ html: string }>(`/v1/admin/pages/${name}/preview`, { method: "POST", body: JSON.stringify({ body }), headers: SAVES_NOTHING }, {}),
   // The page says how issues are filed and why System health is off, which a save of its settings changes.
   health: () => read<HealthList>("/v1/sysadmin/health", { on: ["health", "config"] }),
+  // How Muxxy's own events are doing, for the page's Events part. A check that finds something wrong logs a problem,
+  // which is a change of health.
+  healthEvents: () =>
+    read<HealthEvents>("/v1/sysadmin/health/events", {
+      on: ["health"],
+      every: { ms: 60_000, why: "a check that finds nothing wrong, and a pass that ran, record no event a page reads" },
+    }),
   // Which of the week's defects these lines for a high defect would make high, saving nothing.
   healthPreview: (lines: { per_day: number; spread: number; hours: number }) =>
     read<{ high: { signature: string; service: string; says: string; high_now: boolean }[]; defects: number; earlier?: number }>(
