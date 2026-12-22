@@ -8,7 +8,7 @@ import type { Task, TaskStage } from "../../api";
 import { issueUrl } from "../../api";
 import { useNow } from "../../clock";
 import { useNearEnd } from "../../readPages";
-import { ColumnTable, type Column } from "../../components/ColumnTable";
+import { ColumnTable, type Column, type ColumnSort } from "../../components/ColumnTable";
 import { sortRows, useSort } from "../../components/sort";
 import { Said } from "../../components/Said";
 import { IssueLink, PrLink, StatusBadge, TitleLink } from "../../components/ui";
@@ -43,8 +43,8 @@ export type TaskRow = {
 };
 
 const STAGES: TaskStage[] = ["queued", "running", "review", "done", "stopped"];
-const FIRST: Record<SortColumn, 1 | -1> = { name: 1, issueState: 1, status: 1, pr: -1, ran: -1, waitsOn: -1, updated: -1 };
-const COLUMNS = ["name", "issueState", "status", "pr", "ran", "waitsOn", "updated"] as const;
+const FIRST: Record<SortColumn, 1 | -1> = { name: 1, issueState: 1, status: 1, repo: 1, why: 1, pr: -1, ran: -1, waitsOn: -1, updated: -1 };
+const COLUMNS = ["name", "issueState", "status", "why", "repo", "pr", "ran", "waitsOn", "updated"] as const;
 type SortColumn = (typeof COLUMNS)[number];
 
 // When the row last changed: the page's time for it, else its task's status_changed_at. Null when it has neither.
@@ -72,6 +72,10 @@ function valueOf(r: TaskRow, column: SortColumn): number | string | null {
       const stage = t?.stage ? STAGES.indexOf(t.stage) : -1;
       return stage < 0 ? null : `${stage}${t?.status ?? ""}`;
     }
+    case "repo":
+      return t?.repo || null;
+    case "why":
+      return t ? waitReason(t) : null;
     case "pr": {
       const n = t?.pr_url?.match(/(\d+)\/?$/);
       return n ? Number(n[1]) : null;
@@ -116,19 +120,23 @@ export function TaskList(props: {
   statusExtra?: (row: TaskRow) => ReactNode;
   // The row the keyboard has picked.
   picked?: number;
-  // Sorting by the headings, from the newest change first. The Tasks page leaves it off and keeps its server order.
-  sort?: boolean;
+  // Sorting by the headings, from the newest change first. True sorts the rows given, in the list. A sort state
+  // (from useSort) only draws the headings and the marks: the page's server orders the rows, and the list keeps
+  // the order it is given.
+  sort?: boolean | ColumnSort;
   // With sort: how many rows show at first, and how many more each time the reader nears the end.
   pageSize?: number;
 }) {
   const navigate = useNavigate();
   const cols = props.columns ?? {};
-  const sort = useSort(COLUMNS, { column: "updated", direction: -1 });
+  const mine = useSort(COLUMNS, { column: "updated", direction: -1 });
+  const sort = typeof props.sort === "object" ? props.sort : mine;
+  const clientSort = props.sort === true;
   // Rows that tie keep the newest change first: the sort leaves ties in the order given.
   const newestFirst = useMemo(() => [...props.rows].sort((a, b) => (timeOf(b) ?? -Infinity) - (timeOf(a) ?? -Infinity) || 0), [props.rows]);
   const sorted = useMemo(
-    () => (props.sort ? sortRows(newestFirst, (r) => valueOf(r, sort.column as SortColumn), sort.direction) : props.rows),
-    [props.rows, props.sort, newestFirst, sort.column, sort.direction],
+    () => (clientSort ? sortRows(newestFirst, (r) => valueOf(r, sort.column as SortColumn), sort.direction) : props.rows),
+    [props.rows, clientSort, newestFirst, sort.column, sort.direction],
   );
   const [limit, setLimit] = useState(props.pageSize ?? Infinity);
   const rows = sorted.slice(0, limit);
@@ -203,8 +211,8 @@ export function TaskList(props: {
     col("name", "Task", (r) => cells(r).name, { name: true }),
     ...(cols.issueState ? [col("issueState", "Issue state", (r) => cells(r).issueState, { info: TIPS.issueState })] : []),
     col("status", "Status", (r) => cells(r).status, { cellProps: { maw: 320 } }),
-    ...(cols.why ? [col(undefined, "Why it is waiting", (r) => cells(r).waits, { cellProps: { maw: 360 } })] : []),
-    ...(cols.repo ? [col(undefined, "Repo", (r) => cells(r).repo)] : []),
+    ...(cols.why ? [col("why", "Why it is waiting", (r) => cells(r).waits, { cellProps: { maw: 360 } })] : []),
+    ...(cols.repo ? [col("repo", "Repo", (r) => cells(r).repo)] : []),
     col("pr", "Pull request", (r) => cells(r).pr),
     col("ran", "Running time", (r) => cells(r).ran, { info: TIPS.runningTime }),
     ...(cols.waitsOn ? [col("waitsOn", "Waits on", (r) => cells(r).waitsOn, { info: TIPS.waitsOn, cellProps: { "data-testid": "waits-on" } })] : []),

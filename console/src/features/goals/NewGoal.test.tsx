@@ -76,7 +76,7 @@ function show() {
   );
 }
 
-async function pick(source: "issues" | "spec" | "describe" | "watch") {
+async function pick(source: "issues" | "spec" | "describe" | "watch" | "pull_request") {
   const card = await screen.findByTestId(`source-${source}`);
   await waitFor(() => expect(card.hasAttribute("disabled")).toBe(false));
   fireEvent.click(card);
@@ -382,6 +382,52 @@ test("a goal planned from an uploaded spec sends the file, with the title and de
   expect(created[0].spec).toEqual({ name: "exports-prd.md", text: "# Exports\n\n- An export button.\n", source: "upload" });
   expect(created[0].stops_after).toBe("build");
   expect(created[0]).toMatchObject({ title: "Data export", statement: "Users can export their data as CSV.", modality: "feature" });
+});
+
+// A pull request goal stops after Review and comment, Review, comment, and fix (picked at first), or Merge, left to
+// right, and its button and note say what each does.
+const PULL_TYPE = {
+  name: "pull_request",
+  label: "A pull request",
+  says: "Muxxy reviews an open pull request and posts the review on it.",
+  stages: ["comment", "build", "merge"],
+  may_stop_after: ["comment", "build", "merge"],
+  labels: { comment: "Review and comment", build: "Review, comment, and fix", merge: "Merge" },
+  default_stop: "build",
+  sysadmin: false,
+};
+const PULL = { number: 12, url: "https://github.com/o/a/pull/12", title: "Fix the login", author: "dana", branch: "dana/login", draft: false, updated_at: "", offered: true, why_not: "" };
+
+test.each([
+  ["Review and comment", "comment", "Save and review", "Review pull request #12.", "pushes nothing"],
+  ["Review, comment, and fix", "build", "Save, review, and fix", "Review and fix pull request #12.", "Then you merge it."],
+  ["Merge", "merge", "Save, review, fix, and merge", "Review and fix pull request #12.", "Then Muxxy merges it."],
+])("a pull request goal stops after the stage picked: %s", async (stage, sent, label, statement, note) => {
+  const created: Record<string, unknown>[] = [];
+  stub(created, [], (url) =>
+    url === "/v1/goals/types" ? respond({ types: [...TYPES.types, PULL_TYPE] }) : url === "/v1/repos/o/a/pulls" ? respond({ repo: "o/a", pulls: [PULL] }) : null,
+  );
+  show();
+  await pick("pull_request");
+  const repo = await within(await screen.findByTestId("step-2")).findByLabelText("Repository");
+  if ((repo as HTMLInputElement).value !== "o/a") {
+    fireEvent.click(repo);
+    fireEvent.click(await screen.findByRole("option", { name: "o/a" }));
+  }
+  await next(2);
+  fireEvent.click(await screen.findByTestId("pull-pick"));
+  fireEvent.click(await screen.findByText("#12 Fix the login (dana)"));
+  const stops = within(screen.getByTestId("stop-after"));
+  expect(stops.getAllByRole("radio").map((radio) => radio.getAttribute("value"))).toEqual(["comment", "build", "merge"]);
+  expect((stops.getByRole("radio", { name: "Review, comment, and fix" }) as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(stops.getByRole("radio", { name: stage }));
+  await next(3);
+  const button = await screen.findByRole("button", { name: label });
+  expect(screen.getByTestId("plan-note").textContent).toContain(note);
+  fireEvent.click(button);
+
+  expect(await screen.findByText("Goal page")).toBeTruthy();
+  expect(created[0]).toMatchObject({ stops_after: sent, statement, pull_request: PULL.url, repos: ["o/a"] });
 });
 
 // Which document? asks where a goal from a document stops, with Build picked.

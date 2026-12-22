@@ -299,10 +299,81 @@ test("Clear is busy in its dialog from the press, and a task it could not clear 
   expect((screen.getAllByRole("checkbox", { name: "Clear Ship the fix" })[0] as HTMLInputElement).checked).toBe(true);
 });
 
-test("the Tasks page heads its time column Last updated and keeps its server order", async () => {
+test("the Tasks page heads its time column Last updated, and it sorts", async () => {
   renderAt("/tasks?show=review&view=list", []);
   await screen.findByTestId("rows-table");
   const heads = within(screen.getByTestId("rows-table")).getAllByRole("columnheader");
   expect(heads.map((h) => h.textContent)).toContain("Last updated");
-  expect(within(screen.getByTestId("rows-table")).queryByRole("button", { name: "Last updated" })).toBeNull();
+  expect(within(screen.getByTestId("rows-table")).getByRole("button", { name: "Last updated" })).toBeTruthy();
+});
+
+// Sorting by the headings: the server sorts, so each press is a new read with sort and descending.
+function sortedAt(path: string, asked: string[]) {
+  vi.stubGlobal("fetch", (url: string) => {
+    asked.push(url);
+    if (url.endsWith("/reviews")) return respond({ rounds: [] });
+    return respond({ tasks: [IN_REVIEW, READY], total: 2 });
+  });
+  return render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter initialEntries={[path]}>
+        <TasksPage />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+}
+const lastAsked = (asked: string[]) => new URL(asked.filter((u) => u.startsWith("/v1/tasks?")).at(-1)!, "http://x").searchParams;
+
+test.each(["yours", "running", "review", "waiting", "ended", "all"])("the %s tab opens sorted by Last updated, newest first", async (tab) => {
+  const asked: string[] = [];
+  sortedAt(`/tasks?show=${tab}&view=list`, asked);
+  await waitFor(() => expect(asked.some((u) => u.startsWith("/v1/tasks?"))).toBe(true));
+  const p = lastAsked(asked);
+  expect(p.get("sort")).toBe("last_updated");
+  expect(p.get("descending")).toBe("true");
+  expect(p.get("offset")).toBe("0");
+});
+
+test.each([
+  ["Task", "title", "false"],
+  ["Status", "status", "false"],
+  ["Why it is waiting", "why_waiting", "false"],
+  ["Repo", "repo", "false"],
+  ["Pull request", "pull_request", "true"],
+  ["Running time", "running_time", "true"],
+])("pressing %s asks for that sort from the first row, and again for the reverse", async (name, sort, descending) => {
+  const asked: string[] = [];
+  sortedAt("/tasks?show=waiting&view=list", asked);
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${name}`) }));
+  await waitFor(() => expect(lastAsked(asked).get("sort")).toBe(sort));
+  expect(lastAsked(asked).get("descending")).toBe(descending);
+  expect(lastAsked(asked).get("offset")).toBe("0");
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${name}`) }));
+  await waitFor(() => expect(lastAsked(asked).get("descending")).toBe(descending === "true" ? "false" : "true"));
+  expect(lastAsked(asked).get("sort")).toBe(sort);
+});
+
+test("the sort stays across tabs and a reload, and a tab without the column goes back to Last updated", async () => {
+  const asked: string[] = [];
+  sortedAt("/tasks?show=waiting&view=list&sort=why&dir=asc", asked);
+  await waitFor(() => expect(lastAsked(asked).get("sort")).toBe("why_waiting"));
+  fireEvent.click(screen.getByRole("radio", { name: "Running" }));
+  await waitFor(() => expect(lastAsked(asked).get("sort")).toBe("last_updated"));
+  expect(lastAsked(asked).get("descending")).toBe("true");
+  fireEvent.click(screen.getByRole("radio", { name: "Queued or blocked" }));
+  await waitFor(() => expect(lastAsked(asked).get("sort")).toBe("why_waiting"));
+  // A column both tabs have stays.
+  fireEvent.click(await screen.findByRole("button", { name: /Repo/ }));
+  await waitFor(() => expect(lastAsked(asked).get("sort")).toBe("repo"));
+  fireEvent.click(screen.getByRole("radio", { name: "In review" }));
+  await waitFor(() => expect(lastAsked(asked).get("stage")).toBe("review"));
+  expect(lastAsked(asked).get("sort")).toBe("repo");
+});
+
+test("the tile views send no sort", async () => {
+  const asked: string[] = [];
+  sortedAt("/tasks?show=review&view=tiles&size=4&sort=repo&dir=asc", asked);
+  await waitFor(() => expect(asked.some((u) => u.startsWith("/v1/tasks?"))).toBe(true));
+  expect(lastAsked(asked).has("sort")).toBe(false);
+  expect(lastAsked(asked).has("descending")).toBe(false);
 });

@@ -300,7 +300,7 @@ export function NewGoal() {
   const startLabel = watching
     ? "Start watching"
     : pulled
-      ? stopsAfter === "merge" ? "Save, review, fix, and merge" : "Save, review, and fix"
+      ? stopsAfter === "comment" ? "Save and review" : stopsAfter === "merge" ? "Save, review, fix, and merge" : "Save, review, and fix"
     : stopsBeforePlan
       ? improves ? "Save, review, and improve" : "Save and review"
       : reviewsFirst
@@ -533,10 +533,11 @@ export function NewGoal() {
     // The Self-healing system card sends its preset, the budget per month and the level: the server sets the rest
     // (planner/self_healing.py). Its source is the preset's name.
     // A pull request goal sends its pull request, its one repo and what to check, and no tracker or issues: the server
-    // refuses those beside it (planner/pull_request_goal.py). Left empty, what to check says to review and fix it.
+    // refuses those beside it (planner/pull_request_goal.py). Left empty, what to check says to review it, and to fix
+    // it unless the goal stops after Review and comment.
     const pick = form.pull;
     const goal = await run(api.createGoal(selfHealing ? { watch: { preset: source }, max_usd: String(budget), autonomy } : pulled && pick ? {
-      statement: statement.trim() || `Review and fix pull request #${pick.number}.`,
+      statement: statement.trim() || (stopsAfter === "comment" ? `Review pull request #${pick.number}.` : `Review and fix pull request #${pick.number}.`),
       repos: [pick.repo],
       pull_request: pick.url,
       max_usd: budget === "" ? null : String(budget),
@@ -847,7 +848,9 @@ export function NewGoal() {
                 {watching
                   ? "Start watching makes the goal active at once. Muxxy plans each issue as it comes in. Stop watching on the goal's page lets the goal finish what it holds and end."
                   : pulled
-                  ? `${startLabel} starts at once, with no plan. Muxxy waits for the pull request's checks and has another model review it. A fix runs for each failed check, conflict and finding until the review passes. ${stopsAfter === "merge" ? "Then Muxxy merges it." : "Then you merge it."} Muxxy never deletes its branch or starts it over.`
+                  ? stopsAfter === "comment"
+                    ? `${startLabel} starts at once, with no plan. Muxxy waits for the pull request's checks, has another model review it, and posts the review on it. Muxxy pushes nothing to the pull request and does not merge it.`
+                    : `${startLabel} starts at once, with no plan. Muxxy waits for the pull request's checks and has another model review it. A fix runs for each failed check, conflict and finding until the review passes. ${stopsAfter === "merge" ? "Then Muxxy merges it." : "Then you merge it."} Muxxy never deletes its branch or starts it over.`
                   : stopsBeforePlan
                   ? `${startLabel} starts Muxxy's review of the document. ${improves ? "When a finding blocks, Muxxy fixes the document in a pull request and reviews it again. " : ""}The findings show on the goal's page. Muxxy plans nothing until you press Plan or Plan and build there.`
                   : approvesItself(autonomy)

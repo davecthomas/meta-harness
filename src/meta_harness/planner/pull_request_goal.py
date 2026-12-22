@@ -1,5 +1,5 @@
-"""A pull request goal: one pull request Muxxy did not open, which its one task reviews and fixes
-(goal_types.PULL_REQUEST, docs/specs/review-and-fix-a-pull-request.md).
+"""A pull request goal: one pull request Muxxy did not open, which its one task reviews, and fixes unless the goal stops
+after comment (goal_types.PULL_REQUEST, docs/specs/review-and-fix-a-pull-request.md).
 
     GET /v1/repos/{owner}/{name}/pulls   the repo's open pull requests, each with whether it can be picked and why not
 
@@ -37,6 +37,8 @@ STACKED = "Another open pull request merges into its branch, so a fix here would
 PROTECTED = "Its branch is protected, so Muxxy cannot push fixes to it."
 # What the goal's statement is when the person wrote nothing: the console sends it, so the request always has one.
 REVIEW_AND_FIX = "Review and fix pull request #{number}."
+# The same, for a goal that stops after comment.
+REVIEW_ONLY = "Review pull request #{number}."
 # The longest goal title (service.GoalIn) and task title (tasks.service.TaskIn).
 GOAL_TITLE_CHARS = 80
 TASK_TITLE_CHARS = 300
@@ -145,12 +147,12 @@ async def checked(pull_request: str) -> tuple[str, int, str]:
 
 def refuse_merge_on_own(repos: list[str], stop: str) -> None:
     """Refuses a pull request goal on Muxxy's own repo that would merge: a change there waits for the people who may
-    approve it (change_gate.py), and a pull request someone else wrote names none of them. It may review and fix, and a
-    person merges it."""
+    approve it (change_gate.py), and a pull request someone else wrote names none of them. It may review, and review
+    and fix, and a person merges it."""
     if stop == goal_types.MERGE and muxxy_devs.on_muxxy(repos):
         raise errors.YoursToFix(
-            f"Muxxy does not merge a pull request it did not open on its own repo, {muxxy_devs.own_repo()}: stop after "
-            "Review and fix, and merge it yourself"
+            f"Muxxy does not merge a pull request it did not open on its own repo, {muxxy_devs.own_repo()}. Stop after "
+            "Review, comment, and fix, and merge it yourself"
         )
 
 
@@ -198,24 +200,31 @@ def task_ref(goal_id: str) -> str:
     return f"pull-request:{goal_id}"
 
 
+def task_kind(goal: dict[str, Any]) -> str:
+    """The kind of the goal's one task: PULL_REQUEST_REVIEW for a goal that stops after comment, which only reviews
+    (goal_types.reviews_only), else PULL_REQUEST, which reviews and fixes."""
+    return kinds.PULL_REQUEST_REVIEW if goal_types.reviews_only(goal) else kinds.PULL_REQUEST
+
+
 def task_fields(goal: dict[str, Any]) -> dict[str, Any]:
-    """The goal's one task, as the Task API takes it, besides the goal and its priority (sweep.new_task): a task of
-    kind PULL_REQUEST on the goal's pull request, its text the goal's statement, with no acceptance checks or paths.
-    Its type is feature, which says nothing of the merge's kind (run_service workflows.version_kind)."""
+    """The goal's one task, as the Task API takes it, besides the goal, its priority and its kind (sweep.new_task,
+    `task_kind`): a task on the goal's pull request, its text the goal's statement, with no acceptance checks or
+    paths. Its type is feature, which says nothing of the merge's kind (run_service workflows.version_kind)."""
     repo, number = code_hosts.pr_number(str(goal["pull_request"]))
     title = str(goal.get("title") or "").removeprefix(f"Review #{number}: ")
+    reviews = task_kind(goal) == kinds.PULL_REQUEST_REVIEW
     return {
         "repo": repo,
         "task_type": "feature",
-        "title": _cut(f"Review and fix #{number}: {title}", TASK_TITLE_CHARS),
-        "description": str(goal.get("statement") or REVIEW_AND_FIX.format(number=number)),
+        "title": _cut(f"{'Review' if reviews else 'Review and fix'} #{number}: {title}", TASK_TITLE_CHARS),
+        "description": str(goal.get("statement") or (REVIEW_ONLY if reviews else REVIEW_AND_FIX).format(number=number)),
         "acceptance_checks": [],
         "pr_url": goal["pull_request"],
     }
 
 
 def its_task(goal: dict[str, Any], tasks: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The goal's one task among its tasks, in any status: the one of kind PULL_REQUEST on its pull request."""
+    """The goal's one task among its tasks, in any status: the one of either adopted kind on its pull request."""
     return next(
         (task for task in tasks if kinds.adopted(task) and task.get("external_ref") == task_ref(str(goal["id"]))),
         None,
@@ -223,8 +232,9 @@ def its_task(goal: dict[str, Any], tasks: list[dict[str, Any]]) -> dict[str, Any
 
 
 def met(goal: dict[str, Any], tasks: list[dict[str, Any]]) -> bool:
-    """Whether the goal is done: its task closed, so its pull request merged, by Muxxy or by hand. A task canceled
-    because its pull request closed without merging is not, and the goal waits for its owner."""
+    """Whether the goal is done: its task closed, so its pull request merged, by Muxxy or by hand, or for a goal that
+    stops after comment its review was posted. A task canceled because its pull request closed without merging is
+    not, and the goal waits for its owner."""
     task = its_task(goal, tasks)
     return task is not None and task.get("status") == "closed"
 

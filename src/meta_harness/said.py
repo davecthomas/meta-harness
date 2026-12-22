@@ -712,6 +712,9 @@ KINDS: dict[str, Kind] = {
         "Muxxy canceled the task and ran nothing on it.",
         "Reopen the pull request, then retry the task.",
     ),
+    # A pull request goal that stops after comment: its task posted one review and pushed nothing
+    # (run_service/workflows.py REVIEWED).
+    "pull_reviewed": Kind("Muxxy reviewed {pr} and posted its review.", "It changed nothing on the pull request."),
     "run_error": Kind(
         "The task's run stopped on an error Muxxy did not expect.", "The Task Manager reads it and takes the next step."
     ),
@@ -1326,6 +1329,8 @@ _FOUND = {
     "inherited": "passed, apart from checks that were already failing on the default branch",
     # A merge commit's checks that stopped, where no failure was the work's: the default branch's repair has them.
     "stopped": "passed, apart from checks that stopped before they finished",
+    # A task that only reviews runs its review on failed checks too (run_service/workflows.py REVIEWED).
+    "failed": "failed",
 }
 
 
@@ -1841,6 +1846,7 @@ SAYS_WHAT = frozenset(
         "run_canceled",
         "pull_merged_outside",
         "pull_closed_outside",
+        "pull_reviewed",
         "merge_needs_approval",
         "held_for_approval",
         "checks_missing_waiting",
@@ -2459,8 +2465,8 @@ GOAL_TYPE_CARDS = {
     ),
     "pull_request": (
         "A pull request",
-        "Muxxy reviews an open pull request and fixes what its checks and review find. You pick whether Muxxy merges "
-        "it.",
+        "Muxxy reviews an open pull request and posts the review on it. You pick whether Muxxy stops there, also fixes "
+        "what its checks and review find, or fixes and merges it.",
     ),
     "self_healing": (
         "Self-healing system",
@@ -2470,9 +2476,16 @@ GOAL_TYPE_CARDS = {
 
 # Each stage's name where a goal's stages show: Stop after in New goal, and the stage line on its page
 # (goal_types.served, goal_types.give). A type may name a stage its own way, where the usual name would mislead: a pull
-# request goal's build is its review and its fixes.
-STAGE_LABELS = {"review": "Review", "improve": "Improve", "plan": "Plan", "build": "Build", "merge": "Merge"}
-TYPE_STAGE_LABELS = {"pull_request": {"build": "Review and fix"}}
+# request goal's comment is its review alone, and its build is its review and its fixes.
+STAGE_LABELS = {
+    "review": "Review",
+    "improve": "Improve",
+    "plan": "Plan",
+    "comment": "Comment",
+    "build": "Build",
+    "merge": "Merge",
+}
+TYPE_STAGE_LABELS = {"pull_request": {"comment": "Review and comment", "build": "Review, comment, and fix"}}
 
 
 def stage_labels(type_name: str, stages: Iterable[str]) -> dict[str, str]:

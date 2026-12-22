@@ -16,6 +16,9 @@ import { plainKey, useRowKeys } from "../../components/rowKeys";
 import { Empty, ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { useNeededTasks } from "./shownStatus";
 import { TaskList, type TaskRow } from "./TaskList";
+import { useSort } from "../../components/sort";
+import { withParam } from "../../components/withParam";
+import type { TaskSort } from "./api";
 import { ConfirmButton } from "../../components/ConfirmButton";
 import { described } from "../../commands";
 import { TASK } from "./taskCommands";
@@ -39,6 +42,10 @@ const VIEWS = [
   { value: "16", label: "16 up" },
   { value: "32", label: "32 up" },
 ];
+// The sort keys the server takes for each heading, and the columns each tab draws. Why it is waiting shows on
+// Queued or blocked only: a sort by it on another tab goes back to Last updated.
+const SERVER_SORT: Record<string, TaskSort> = { name: "title", status: "status", why: "why_waiting", repo: "repo", pr: "pull_request", ran: "running_time", updated: "last_updated" };
+const LATEST: { column: string; direction: 1 | -1 } = { column: "updated", direction: -1 };
 const STREAM_COLORS: Record<string, string> = { live: "teal", connecting: "yellow", reconnecting: "orange", idle: "gray" };
 
 // Tasks as a list or as terminal tiles, 4, 16 or 32 up. Both read ahead as you scroll.
@@ -56,6 +63,7 @@ export function TasksPage() {
   usePageTitle("Tasks");
   const needed = useNeededTasks();
   const [params, setParams] = useSearchParams();
+  const waiting = params.get("show") === "waiting";
   // Tiles need room: below the sm breakpoint the page shows the list, and the address stays as it is.
   const wide = useMediaQuery("(min-width: 48em)", true, { getInitialValueInEffect: false });
   const asked_tiles = params.get("view") === "tiles";
@@ -70,10 +78,13 @@ export function TasksPage() {
 
   // The store reads the list again when a task changes: a pause, a run ending, a review.
   const asked = useMemo(() => [...needed].sort(), [needed]);
+  // The tabs' tile views keep the server's order: they send no sort.
+  const sort = useSort(waiting ? ["name", "status", "why", "repo", "pr", "ran", "updated"] : ["name", "status", "repo", "pr", "ran", "updated"], LATEST);
+  const sent = tiles ? undefined : { sort: SERVER_SORT[sort.column], descending: sort.direction === -1 };
   const tasks = useTaskPages(
-    { stages: filter[2], ids: filter[3] ? asked : undefined },
+    { stages: filter[2], ids: filter[3] ? asked : undefined, ...sent },
     tiles ? (picked_size ?? 32) : 50,
-    `${filter[0]}:${tiles}:${picked_size ?? "auto"}:${filter[3] ? asked.join(",") : ""}`,
+    `${filter[0]}:${tiles}:${picked_size ?? "auto"}:${filter[3] ? asked.join(",") : ""}:${sent ? `${sent.sort}:${sent.descending}` : ""}`,
   );
   // Clear shows on each task whose run ended at its pull request (the server's `clearable`), on any tab.
   const clearable = !tiles && tasks.items.some((t) => t.clearable);
@@ -123,17 +134,17 @@ export function TasksPage() {
 
   function set(next: { show?: string; view?: string }) {
     const view = next.view ?? (asked_tiles ? (auto ? "auto" : String(size)) : "list");
-    setParams({
-      show: next.show ?? filter[0],
-      ...(view === "list" ? { view: "list" } : view === "auto" ? { view: "tiles" } : { view: "tiles", size: view }),
-    });
+    // Each part is set on its own, so the sort stays with the tab and the view.
+    let to = withParam(params, "show", next.show ?? filter[0]);
+    to = withParam(to, "view", view === "list" ? "list" : "tiles");
+    to = withParam(to, "size", view === "list" || view === "auto" ? null : view);
+    setParams(to);
   }
 
   // j and k move through the list, Enter opens the task picked.
   const navigate = useNavigate();
   const row = useRowKeys(tiles ? 0 : tasks.items.length, (i) => navigate(`/tasks/${tasks.items[i].id}`));
 
-  const waiting = filter[0] === "waiting";
   const rows: TaskRow[] = tasks.items.map((t) => ({
     key: t.id,
     task: t,
@@ -212,6 +223,7 @@ export function TasksPage() {
             rows={rows}
             needed={needed}
             columns={{ repo: true, why: waiting, updated: true }}
+            sort={sort}
             picked={row ?? undefined}
             select={clearable ? (r) => (r.task!.clearable ? clearBox(r.task!) : null) : undefined}
             statusExtra={(r) => (

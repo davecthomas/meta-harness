@@ -528,6 +528,8 @@ NOT_STOPS = (
     "merged",
     "run_finished",
     "pull_merged_outside",
+    # A pull request goal that stops after comment: its task posted its review and pushed nothing.
+    "pull_reviewed",
     # Canceled: a person canceled the task, or closed its pull request without merging, before or during its run.
     "run_canceled",
     "pull_closed_outside",

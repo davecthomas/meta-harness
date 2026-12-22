@@ -59,9 +59,11 @@ from meta_harness.run_service.paths import REPO_ROOT
 # The stages, in the order a goal's work goes through them. merge: Muxxy merges each pull request that passes its checks
 # and review. A type with a merge stage decides merging by its stop (merges_by_stop): a goal that stops after build
 # leaves its pull requests for a person to merge, whatever its autonomy. A type without one merges as its autonomy says.
-REVIEW, IMPROVE, PLAN, BUILD, MERGE = "review", "improve", "plan", "build", "merge"
+# comment: a pull request goal's review alone, posted on the pull request, with nothing pushed to it (tasks/kinds.py
+# PULL_REQUEST_REVIEW).
+REVIEW, IMPROVE, PLAN, COMMENT, BUILD, MERGE = "review", "improve", "plan", "comment", "build", "merge"
 # Every stage, in that order: each type's stages are some of them, in this order.
-STAGE_ORDER = (REVIEW, IMPROVE, PLAN, BUILD, MERGE)
+STAGE_ORDER = (REVIEW, IMPROVE, PLAN, COMMENT, BUILD, MERGE)
 # How a goal that stopped after a stage ended, while it waits there. reviewed: its document's review found nothing
 # that blocks. improved: its document was fixed in a pull request as its review asked, and nothing blocks now.
 # accepted: its owner accepted the document as it is, with findings that block still open. unreviewed: its owner
@@ -75,7 +77,7 @@ REVIEWING = "reviewing"
 # The stages the stage column says, since no status tells them: plan and build follow the status and the plan.
 KEPT_STAGES = (REVIEW, IMPROVE)
 # A stop as a request names it (stops_after): one of the stages, which the goal's type must offer (for_new).
-Stop = Literal["review", "improve", "plan", "build", "merge"]
+Stop = Literal["review", "improve", "plan", "comment", "build", "merge"]
 # Where `advance` takes a goal that ends at the stage it stops after, in place of a next stage: it pauses there,
 # keeping how the stage ended.
 STOP = "stop"
@@ -119,10 +121,11 @@ SPEC = GoalType("spec", (REVIEW, IMPROVE, PLAN, BUILD), (REVIEW, IMPROVE, PLAN, 
 DESCRIBE = GoalType("describe", (PLAN, BUILD), (PLAN, BUILD))
 # Each open issue with a label, now and later (watch.py). It never stops after its plan.
 WATCH = GoalType("watch", (PLAN, BUILD), (BUILD,))
-# A pull request Muxxy did not open, which its one task reviews and fixes (sweep.py, tasks/kinds.py PULL_REQUEST). It
-# starts with an empty plan its creator approved, as a watch does, so no planning run spends on it.
-# It starts on Review and fix: a person merges the pull request someone else wrote unless the goal's owner picks Merge.
-PULL_REQUEST = GoalType("pull_request", (BUILD, MERGE), (BUILD, MERGE), default_stop=BUILD)
+# A pull request Muxxy did not open, which its one task reviews, and fixes unless it stops after comment (sweep.py,
+# tasks/kinds.py PULL_REQUEST and PULL_REQUEST_REVIEW). It starts with an empty plan its creator approved, as a watch
+# does, so no planning run spends on it. It starts on build, "Review, comment, and fix": a person merges the pull
+# request someone else wrote unless the goal's owner picks Merge.
+PULL_REQUEST = GoalType("pull_request", (COMMENT, BUILD, MERGE), (COMMENT, BUILD, MERGE), default_stop=BUILD)
 # The issues System health files, watched by the Self-healing system goal (self_healing.py).
 SELF_HEALING = GoalType("self_healing", (PLAN, BUILD), (BUILD,), sysadmin=True)
 TYPES = (ISSUES, SPEC, DESCRIBE, WATCH, PULL_REQUEST, SELF_HEALING)
@@ -260,9 +263,11 @@ def stage_from(goal: Mapping[str, Any], kept: Stored) -> str:
     """The stage the goal is in: one the stage column says when its type has it (KEPT_STAGES), else the one its
     status and its plan say. A goal is in plan while it plans, the first time or again, and while it has no approved
     plan, unless its status says it got past its plan (PAST_THE_PLAN). A goal past its plan builds, unless it stops
-    after plan, when it stays in plan."""
+    after plan, when it stays in plan. A pull request goal that stops after comment is in comment: it only reviews."""
     if kept.stage in KEPT_STAGES and kept.stage in type_from(goal, kept).stages:
         return str(kept.stage)
+    if stop_from(goal, kept) == COMMENT:
+        return COMMENT
     status = goal.get("status")
     if status == "planning" or (status not in PAST_THE_PLAN and not goal.get("plan_approved_at")):
         return PLAN
@@ -293,6 +298,12 @@ def adopts(goal: Mapping[str, Any]) -> bool:
     """Whether the goal reviews and fixes a pull request Muxxy did not open (PULL_REQUEST): it holds no issue, takes
     nothing in by a label and runs no planning, and its one task is made from the goal itself (sweep.py)."""
     return type_from(goal, kept_in(goal)) is PULL_REQUEST
+
+
+def reviews_only(goal: Mapping[str, Any]) -> bool:
+    """Whether the goal is a pull request goal that stops after comment: its one task reviews the pull request once,
+    posts the review on it and pushes nothing (tasks/kinds.py PULL_REQUEST_REVIEW)."""
+    return adopts(goal) and stop_of(goal) == COMMENT
 
 
 def plans_from_text(modality: str | None, has_spec: bool) -> bool:
