@@ -11,7 +11,7 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
 # Where the service key may be read: this class's module, the event client that signs with it, and the edge,
 # which signs what it forwards.
 KEY_READERS = {"clients.py", "environment.py", "events/client.py", "edge/app.py"}
-BUILDS = re.compile(r"\b(TaskClient|GoalsClient|EventClient)\(")
+BUILDS = re.compile(r"\b(TaskClient|GoalsClient|EventClient|SchedulerClient)\(")
 
 
 def test_a_service_with_no_key_is_refused_by_name_where_the_call_is_needed(monkeypatch):
@@ -29,6 +29,7 @@ def test_a_client_signs_with_the_service_key(monkeypatch):
     monkeypatch.setenv("MH_SERVICE_KEY", "svc")
     assert clients.planner(strict=True).http.http.headers["Authorization"] == "Bearer svc"
     assert clients.tasks(strict=True).http.http.headers["Authorization"] == "Bearer svc"
+    assert clients.scheduler().http.http.headers["Authorization"] == "Bearer svc"
     assert clients.events("planner").auth == {"Authorization": "Bearer svc"}
 
 
@@ -51,11 +52,18 @@ def test_only_this_class_builds_a_client():
 
 
 def test_only_the_clients_and_the_edge_reach_a_sibling_service():
-    reaches = re.compile(r"""connect(_sync)?\(\s*["'](tasks|planner|events)["']""")
+    reaches = re.compile(r"""connect(_sync)?\(\s*["'](tasks|planner|events|scheduler)["']""")
     found = sorted(
         str(path.relative_to(SRC)) for path in SRC.rglob("*.py") if reaches.search(path.read_text(encoding="utf-8"))
     )
-    assert found == ["edge/app.py", "edge/directory.py", "events/client.py", "planner/client.py", "tasks/client.py"]
+    assert found == [
+        "edge/app.py",
+        "edge/directory.py",
+        "events/client.py",
+        "planner/client.py",
+        "scheduler/client.py",
+        "tasks/client.py",
+    ]
 
 
 def test_the_command_line_calls_as_the_person_with_their_own_keys(monkeypatch):

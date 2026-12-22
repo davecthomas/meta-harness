@@ -45,7 +45,7 @@ import hashlib
 from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
 from pathlib import Path
-from collections.abc import Awaitable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from typing import Any
 
 import httpx
@@ -85,6 +85,7 @@ from meta_harness.run_service import (
 )
 from meta_harness import code_hosts
 from meta_harness.config import skills as shipped_skills
+from meta_harness.scheduler.client import SchedulerClient
 from meta_harness.supervisor import failures
 from meta_harness.run_service.prompt_activities import REVIEW_SKILL, loop_template
 from meta_harness.planner.tracker import task_text
@@ -530,7 +531,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
     services = sandbox.services_for(profile, bool(progress["sandbox_services"]))
     box = await _beating(
         progress,
-        _lease(tag, run_id, ref, image, sandbox.Resources.from_profile(profile), services),
+        _lease(tag, run_id, ref, image, sandbox.Resources.from_profile(profile), services, task_id=request.task_id),
     )
     # Only a run an earlier attempt started on the server has its guidance. A box that attempt leased and then
     # failed to start a run on still needs it.
@@ -573,7 +574,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             except asyncio.CancelledError:
                 if await _on_cancel(client, tag):
                     await _revoke_grant(tag, run_id)
-                    await _release(tag, run_id, ref)
+                    await _beating(progress, _release(tag, run_id, ref))
                 raise
             except (remote.Unreachable, remote.Refused) as err:
                 raise ApplicationError(
@@ -586,7 +587,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             if over:
                 # The run is over its disk limit: its container and folders go now, so the disk is free again.
                 await _revoke_grant(tag, run_id)
-                await _release(tag, run_id, ref)
+                await _beating(progress, _release(tag, run_id, ref))
                 freed = disk_watch.free(ref, run_id)
                 print(f"{tag} {over}. Removed its container and {freed} bytes of its folders", flush=True)
                 raise ApplicationError(
@@ -613,12 +614,13 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
         # No later attempt will re-attach, so nothing needs the per-run sandbox or the grant.
         if err.non_retryable:
             await _revoke_grant(tag, run_id)
-            await _release(tag, run_id, ref)
+            await _beating(progress, _release(tag, run_id, ref))
         raise
 
     # The run has ended, so its grant key and its per-run sandbox have nothing left to do.
     grant_spent = await _revoke_grant(tag, run_id)
-    await _release(tag, run_id, ref)
+    # It heartbeats: past the timeout, Temporal would start this finished run again.
+    await _beating(progress, _release(tag, run_id, ref))
     data = finished["data"]
     answer, source = summaries.choose(progress["answer"], record, progress["files_changed"])
     if source == "recorded":
@@ -1222,10 +1224,18 @@ async def _clone(
 
 
 async def _lease(
-    tag: str, run_id: str, ref: str, image: str, resources: sandbox.Resources, services: tuple[str, ...] = ()
+    tag: str,
+    run_id: str,
+    ref: str,
+    image: str,
+    resources: sandbox.Resources,
+    services: tuple[str, ...] = (),
+    task_id: str = "",
 ) -> sandbox.Sandbox:
     """The Lease step: the run's per-run sandbox, started now or found from an earlier attempt, with the
-    services its harness profile asks for beside it."""
+    services its harness profile asks for beside it. The scheduler is told first that the sandbox takes a slot.
+    task_id: the run's task, "" for a sandbox of none."""
+    await _ask_slot(run_id, task_id, resources)
     try:
         box = await sandbox.ensure(run_id, ref, image, resources, services)
     except sandbox.ImageMissing as err:
@@ -1254,13 +1264,67 @@ RELEASE_SECONDS = 30.0
 RELEASE_FAILED = "removing it failed, and the error gave no reason"
 
 
+# How long a run waits for the scheduler to record its slot, tries included. Past it the run goes on without.
+SLOT_SECONDS = 10.0
+
+
+async def _tell_scheduler(call: Callable[[SchedulerClient], Any]) -> str:
+    """Makes one call to the scheduler about a run's slot. Returns "" when it was made, else why not. It never
+    raises: a slot is a record only. A run service with no service key has no scheduler to tell."""
+    if not clients.has_key():
+        return ""
+    try:
+        await asyncio.wait_for(asyncio.to_thread(lambda: call(clients.scheduler())), timeout=SLOT_SECONDS)
+    except TimeoutError:
+        return f"the scheduler did not answer within {display.number(SLOT_SECONDS)} seconds"
+    except Exception as err:  # noqa: BLE001 - the caller logs it, and the run goes on
+        return str(err) or "the call failed, and the error gave no reason"
+    return ""
+
+
+async def _ask_slot(run_id: str, task_id: str, resources: sandbox.Resources) -> None:
+    """Records with the scheduler that the run's sandbox takes a slot. Whatever comes of it, the sandbox starts."""
+    workflow_id = activity.info().workflow_id if activity.in_activity() else None
+    why = await _tell_scheduler(
+        lambda scheduler: scheduler.ask_slot(run_id, task_id or None, workflow_id, resources.memory_bytes)
+    )
+    if why:
+        activity.logger.warning(
+            "could not record the sandbox slot of run %s: %s", run_id, why, extra={"problem": "outside"}
+        )
+
+
+async def _peaks(run_id: str) -> tuple[int | None, int | None]:
+    """The most memory the run's sandbox and its database have used, each None when it cannot be read, as for a run
+    with no database. Read only when there is a scheduler to tell."""
+    if not clients.has_key():
+        return None, None
+    return await passes.together(
+        sandbox.peak_memory(sandbox.container_name(run_id)), sandbox.peak_memory(sandbox.database_name(run_id))
+    )
+
+
+async def _give_slot_back(run_id: str, peaks: tuple[int | None, int | None]) -> None:
+    """Records with the scheduler that the run's sandbox is gone, with its peak memory. When it cannot be told, the
+    scheduler frees the slot itself once the task ends (scheduler/slots.py)."""
+    why = await _tell_scheduler(lambda scheduler: scheduler.release_slot(run_id, *peaks))
+    if why:
+        activity.logger.warning(
+            "could not record that run %s gave its sandbox slot back: %s", run_id, why, extra={"problem": "outside"}
+        )
+
+
 async def _release(tag: str, run_id: str, ref: str) -> str:
     """Saves the harness server's log and removes the run's per-run sandbox. Returns "" once it is gone, else why
     it was left.
 
     A sandbox that cannot be removed is logged for an operator and never raised. Every caller has revoked the run's
     grant first, or gave it none, so the sandbox spends nothing more on models. Raising would throw away what the
-    caller already holds: a finished run's result, the error a run ended on, or what the run spent."""
+    caller already holds: a finished run's result, the error a run ended on, or what the run spent.
+
+    Its slot goes back to the scheduler once it is gone, with its peak memory, which is read while it is there. One
+    left running keeps its slot. Neither step changes what this returns."""
+    peaks = await _peaks(run_id)
     try:
         existed = await asyncio.wait_for(sandbox.destroy(run_id, ref), timeout=RELEASE_SECONDS)
     except Exception as err:  # noqa: BLE001 - logged, and the caller goes on with what it holds
@@ -1284,6 +1348,7 @@ async def _release(tag: str, run_id: str, ref: str) -> str:
             f"harness server log: {sandbox.log_path_for(ref, run_id)}",
             flush=True,
         )
+    await _give_slot_back(run_id, peaks)
     return ""
 
 

@@ -2,7 +2,7 @@
 
 import pytest
 
-from meta_harness import fallback
+from meta_harness import environment, fallback
 from meta_harness.planner import actions, needs
 
 
@@ -29,6 +29,22 @@ def test_a_good_or_missing_setting_is_used_and_a_bad_one_falls_back_named_with_i
         "fix": "Set MH_TEST_SECONDS to a number of seconds, 0 or more, or remove it to keep 60.0, then restart the service",
     }
     assert "MH_TEST_SECONDS is 'inf'" in caplog.text
+
+
+def test_an_address_that_is_no_web_address_falls_back_named_with_its_fix(monkeypatch):
+    setting = environment.MH_SCHEDULER_URL
+    monkeypatch.delenv(setting.name, raising=False)
+    assert fallback.address(setting) == setting.default
+    monkeypatch.setenv(setting.name, "http://10.0.0.4:9000")
+    assert fallback.address(setting) == "http://10.0.0.4:9000"
+    assert fallback.DEFAULTED == {}
+
+    for bad in ("127.0.0.1:8304", "http://", "ftp://host", "http://host:port"):
+        monkeypatch.setenv(setting.name, bad)
+        assert fallback.address(setting) == setting.default, bad
+    [found] = fallback.checked("worker")["defaulted"]
+    assert (found["setting"], found["value"], found["default"]) == (setting.name, "http://host:port", setting.default)
+    assert found["fix"].startswith("Set MH_SCHEDULER_URL to an address such as http://127.0.0.1:8304")
 
 
 def test_each_services_newest_report_decides_what_needs_the_operator():
