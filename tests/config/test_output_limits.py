@@ -44,3 +44,11 @@ def test_a_claude_limit_past_the_unstreamed_most_runs_on_a_gateway_that_streams(
     for model in claude:
         if routing.output_limit(model) > CLAUDE_UNSTREAMED_MOST:
             assert pinned != NO_STREAMING, model
+
+
+def test_the_gateway_can_price_the_5_6_models_the_console_offers():
+    """The console offers the models this repo's ai-api-unified prices, and the gateway refuses a run on one its own
+    copy cannot price. The 5.6 models came with the gateway's 3.2.0."""
+    pinned = (REPO_ROOT / "deploy" / "vm" / "gateway.ref").read_text().strip()
+    version = pinned.partition(":")[2].partition("@")[0]
+    assert tuple(int(part) for part in version.split(".")) >= (3, 2, 0), pinned

@@ -201,3 +201,10 @@ def test_a_model_that_takes_and_gives_speech_is_offered_to_talking_and_to_no_run
         assert not {m["model"] for m in listed} & {name.partition(":")[2] for name in speech}
     assert speech <= ai_models.known() and ai_models.known_for(ai_models.BY_KEY["talk"]) == speech
     assert not speech & ai_models.known_for_tiers()
+
+
+def test_opus_and_sonnet_are_offered_at_5_5_and_5_6_and_a_video_model_is_not():
+    known = ai_models.known_for_tiers()
+    assert {f"claude:claude-{name}" for name in ("opus-5-5", "opus-5-6", "sonnet-5-5", "sonnet-5-6")} <= known
+    # The registry prices a video model by the token too, but it answers no completions call.
+    assert "google-gemini:gemini-omni-1.2-flash" not in known
