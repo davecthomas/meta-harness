@@ -81,8 +81,8 @@ class TaskIn(BaseModel):
     kind: str = ""
     # For the fix of a document that becomes a new file: the text its pull request's first commit adds at its path.
     seed: str | None = None
-    # For the review and fix of a pull request Muxxy did not open (kinds.PULL_REQUEST): that pull request's URL, the
-    # task's from the moment it is made. Only a control-plane service sends one, with that kind.
+    # For the review and fix, or the review alone, of a pull request Muxxy did not open (kinds.ADOPTED): that pull
+    # request's URL, the task's from the moment it is made. Only a control-plane service sends one, with such a kind.
     pr_url: str | None = Field(default=None, min_length=1, max_length=300)
 
 

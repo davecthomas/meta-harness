@@ -98,7 +98,7 @@ def test_the_spec_type_reviews_first_and_only_the_watching_ones_never_stop_after
         "spec": ("review", "improve", "plan", "build"),
         "describe": ("plan", "build"),
         "watch": ("plan", "build"),
-        "pull_request": ("build", "merge"),
+        "pull_request": ("comment", "build", "merge"),
         "self_healing": ("plan", "build"),
     }
     assert {kind.name: kind.may_stop_after for kind in goal_types.TYPES} == {
@@ -106,10 +106,13 @@ def test_the_spec_type_reviews_first_and_only_the_watching_ones_never_stop_after
         "spec": ("review", "improve", "plan", "build"),
         "describe": ("plan", "build"),
         "watch": ("build",),
-        "pull_request": ("build", "merge"),
+        "pull_request": ("comment", "build", "merge"),
         "self_healing": ("build",),
     }
-    assert {kind.last for kind in goal_types.TYPES} == {"build"}, "a pull request goal starts on Review and fix too"
+    assert goal_types.STAGE_ORDER == ("review", "improve", "plan", "comment", "build", "merge")
+    assert {kind.last for kind in goal_types.TYPES} == {"build"}, (
+        "a pull request goal starts on Review, comment, and fix too"
+    )
     assert [kind.name for kind in goal_types.TYPES if kind.sysadmin] == ["self_healing"]
     # Only a type with a merge stage merges by its stop; every other type merges as its autonomy says.
     assert [kind.name for kind in goal_types.TYPES if goal_types.merges_by_stop(kind)] == ["pull_request"]
@@ -222,6 +225,22 @@ def test_a_stored_stage_is_the_goals_stage_only_where_its_status_cannot_say_it()
     assert goal_types.stage_from(approved, goal_types.Stored("issues", stage="review")) == "build"
 
 
+def test_a_pull_request_goal_that_stops_after_comment_is_in_comment_and_only_reviews():
+    approved = {"status": "active", "plan_approved_at": "2026-12-01", "pull_request": "https://x/pull/1"}
+    comment = {**approved, "goal_type": "pull_request", "stops_after": "comment"}
+    build = {**approved, "goal_type": "pull_request", "stops_after": "build"}
+
+    assert goal_types.stage_from(comment, goal_types.kept_in(comment)) == "comment"
+    assert goal_types.stage_from(build, goal_types.kept_in(build)) == "build"
+    assert goal_types.reviews_only(comment) and not goal_types.reviews_only(build)
+    assert not goal_types.merging(goal_types.PULL_REQUEST, "comment"), "only Merge merges"
+    assert said.stage_labels("pull_request", goal_types.PULL_REQUEST.stages) == {
+        "comment": "Review and comment",
+        "build": "Review, comment, and fix",
+        "merge": "Merge",
+    }
+
+
 @pytest.mark.db
 def test_a_goals_type_is_the_one_it_stores_and_a_row_with_none_works_as_its_fields_make_it():
     by = f"ana-{uuid.uuid4().hex[:6]}@example.com"
@@ -279,8 +298,14 @@ def test_the_planner_serves_every_goal_type_in_the_order_new_goal_offers_them(wo
         "default_stop": "build",
         "sysadmin": False,
     }
-    # A pull request goal's build is its review and its fixes, and its merge is a stop of its own.
-    assert types[4]["labels"] == {"build": "Review and fix", "merge": "Merge"}
+    # A pull request goal's comment is its review alone, its build is its review and its fixes, and its merge is a
+    # stop of its own.
+    assert types[4]["labels"] == {
+        "comment": "Review and comment",
+        "build": "Review, comment, and fix",
+        "merge": "Merge",
+    }
+    assert (types[4]["may_stop_after"], types[4]["default_stop"]) == (["comment", "build", "merge"], "build")
     assert [t["name"] for t in types if t["sysadmin"]] == ["self_healing"]
     assert client.get("/v1/goals/types").status_code in (401, 403)
 

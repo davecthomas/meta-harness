@@ -290,9 +290,10 @@ export function pageWith<T>(page: Page<T>, items: unknown[]): Page<T> {
 
 // That a list of tasks is a list of rows, and which tasks belong in it, from the same parameters as its query.
 // A filter only the service can work out gives no `holds`: that list is read again whenever a task changes.
-function taskRows(params: { statuses?: string[]; stages?: TaskStage[]; goalId?: string; pr?: boolean; waiting?: boolean; hasIt?: string; q?: string }): Rows<Page<Task>> {
+function taskRows(params: { sort?: TaskSort; statuses?: string[]; stages?: TaskStage[]; goalId?: string; pr?: boolean; waiting?: boolean; hasIt?: string; q?: string }): Rows<Page<Task>> {
   const of = (page: Page<Task>) => page.items;
-  if (params.waiting !== undefined || params.hasIt !== undefined || params.q) return { kind: "task", of, put: pageWith };
+  // A sorted list is read again when a task changes, so the task moves to its new place.
+  if (params.sort || params.waiting !== undefined || params.hasIt !== undefined || params.q) return { kind: "task", of, put: pageWith };
   return {
     kind: "task",
     holds: (task: Task) =>
@@ -312,6 +313,9 @@ const press = (id: string, name: "yolo" | "review" | "send-back", body: { head: 
   { row: { kind: "task", id }, changes: [{ kinds: ["task"], task: id }, { kinds: ["needs"] }] },
 ];
 
+// The columns `GET /v1/tasks` sorts by (`sort`, with `descending`).
+export type TaskSort = "title" | "status" | "why_waiting" | "repo" | "pull_request" | "running_time" | "last_updated";
+
 export const tasksApi = {
   tasks: (
     // pr: true for tasks with a pull request, false for tasks without one.
@@ -319,13 +323,13 @@ export const tasksApi = {
     // hasIt: only the tasks the supervisor found this owner to have, longest in their situation first.
     // stages: only tasks in these stages (shown.py), as the Board's columns and the Tasks page's tabs read them.
     // ids: only these tasks, such as the ones the list of needs asks about (the Tasks page's Waits on you).
-    params: { statuses?: string[]; stages?: TaskStage[]; goalId?: string; pr?: boolean; waiting?: boolean; hasIt?: "operator" | "supervisor" | "workflow" | "scheduler" | "planner" | "outside"; ids?: string[] },
+    params: { statuses?: string[]; stages?: TaskStage[]; goalId?: string; pr?: boolean; waiting?: boolean; hasIt?: "operator" | "supervisor" | "workflow" | "scheduler" | "planner" | "outside"; ids?: string[]; sort?: TaskSort; descending?: boolean },
     offset: number,
     limit: number,
   ): Read<Page<Task>> => {
     const pr = params.pr === undefined ? undefined : String(params.pr);
     return read<Page<Task>>(
-      "/v1/tasks" + query({ status: params.statuses?.join(","), stage: params.stages?.join(","), goal_id: params.goalId, pr, waiting: params.waiting === undefined ? undefined : String(params.waiting), has_it: params.hasIt, ids: params.ids === undefined ? undefined : params.ids.join(",") || ",", offset, limit }),
+      "/v1/tasks" + query({ status: params.statuses?.join(","), stage: params.stages?.join(","), goal_id: params.goalId, pr, waiting: params.waiting === undefined ? undefined : String(params.waiting), has_it: params.hasIt, ids: params.ids === undefined ? undefined : params.ids.join(",") || ",", sort: params.sort, descending: params.sort ? String(!!params.descending) : undefined, offset, limit }),
       { on: ["task"], goal: params.goalId, rows: taskRows(params) },
       (r: { tasks: Task[]; total: number }) => ({ items: listed<Task>(r, "tasks"), total: r.total }),
     );

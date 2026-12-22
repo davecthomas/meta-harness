@@ -137,8 +137,8 @@ class NewTask:
     kind: str = ""
     # For the fix of a document that becomes a new file: the text its pull request's first commit adds at its path.
     seed: str | None = None
-    # For the review and fix of a pull request Muxxy did not open (kinds.PULL_REQUEST): that pull request, the task's
-    # from the moment it is made.
+    # For the review and fix, or the review alone, of a pull request Muxxy did not open (kinds.ADOPTED): that pull
+    # request, the task's from the moment it is made.
     pr_url: str | None = None
 
 
@@ -167,8 +167,8 @@ def check(task: NewTask, *, internal: bool) -> None:
         raise Invalid("only Muxxy creates a task with a kind or a seed")
     if task.seed is not None and (task.kind != kinds.DOCUMENT_FIX or len(task.paths or []) != 1):
         raise Invalid(f"only a {kinds.DOCUMENT_FIX} task with one path has a seed")
-    if (task.pr_url is not None) != (task.kind == kinds.PULL_REQUEST):
-        raise Invalid(f"a {kinds.PULL_REQUEST} task names its pull request, and no other task is made with one")
+    if (task.pr_url is not None) != (task.kind in kinds.ADOPTED):
+        raise Invalid(f"a {' or '.join(kinds.ADOPTED)} task names its pull request, and no other task is made with one")
     if task.pr_url is not None and _pr_repo(task.pr_url) != task.repo.lower():
         raise Invalid(f"{task.pr_url} is not a pull request of {task.repo}")
     if len(task.reads or []) > MAX_READS:
@@ -888,6 +888,8 @@ RETRY_COLUMNS = "status, pr_url, resume, status_reason, reason_kind, reason_fact
 NEVER_STARTED_OVER = (
     "Muxxy did not open this pull request, so it never closes it to start over. Retry sends it back through its review"
 )
+# Why a task that only reviews a pull request Muxxy did not open is never merged (kinds.PULL_REQUEST_REVIEW).
+NEVER_MERGED = "This task only reviews the pull request and posts the review. Merge the pull request on GitHub"
 
 
 def retried_from(row: dict[str, Any], complexity: str | None) -> str | None:
@@ -943,6 +945,8 @@ def requeue(
             raise TaskError("the task has no pull request to start over from: retry it instead")
         if action == "restart" and kinds.adopted(row):
             raise TaskError(NEVER_STARTED_OVER)
+        if action == "merge" and kinds.of(row) == kinds.PULL_REQUEST_REVIEW:
+            raise TaskError(NEVER_MERGED)
         resume, carries = _next_work(row, action if action != "retry" else retried_from(row, complexity))
         what = {
             "merge": "asked for its pull request's merge",
@@ -1009,6 +1013,8 @@ def drive(
             raise TaskError("the task has no pull request")
         if action == "restart" and kinds.adopted(row):
             raise TaskError(NEVER_STARTED_OVER)
+        if action == "merge" and kinds.of(row) == kinds.PULL_REQUEST_REVIEW:
+            raise TaskError(NEVER_MERGED)
         # A start-over is a new attempt at the task, as an operator's is: its tries are counted from nothing.
         restart = action == "restart"
         if counted and not restart and row["drives"] >= MAX_DRIVES:

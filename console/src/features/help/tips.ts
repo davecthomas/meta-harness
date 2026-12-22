@@ -51,12 +51,16 @@ const STOP_TIPS: Record<Stage, string> = {
   review: "Review shows what Muxxy found in the document.",
   improve: "Improve fixes the document in a pull request.",
   plan: "Plan makes the issues and builds nothing.",
+  comment: "Comment posts Muxxy's review on the pull request and changes nothing.",
   build: "Build makes the issues and builds them.",
   merge: "Merge also has Muxxy merge each pull request once its checks and review pass, whatever the goal's autonomy.",
 };
 // A stage a goal type names its own way (said.TYPE_STAGE_LABELS) says what it does its own way too.
 const TYPE_STOP_TIPS: Partial<Record<string, Partial<Record<Stage, string>>>> = {
-  pull_request: { build: "Review and fix reviews the pull request and fixes what its checks and review find, then leaves the merge to you." },
+  pull_request: {
+    comment: "Review and comment posts one review on the pull request and pushes nothing to it.",
+    build: "Review, comment, and fix also fixes what its checks and review find, then leaves the merge to you.",
+  },
 };
 
 // What stopping after one stage does, for a goal type that may say it its own way.

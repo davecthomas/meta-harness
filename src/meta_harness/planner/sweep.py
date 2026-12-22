@@ -302,7 +302,7 @@ async def _make_pull_request_task(goal: dict, tasks: TaskClient, result: SweepRe
             tasks,
             goal,
             pull_request_goal.task_ref(goal["id"]),
-            kind=kinds.PULL_REQUEST,
+            kind=pull_request_goal.task_kind(goal),
             **pull_request_goal.task_fields(goal),
         )
     except (TaskApiError, Unplanned) as err:
@@ -595,9 +595,10 @@ async def _record_met(goal: dict, events: Events, result: SweepResult, reason: s
 async def _complete_pull_request_goal(
     goal: dict, tasks: TaskClient, events: Events, result: SweepResult, host: code_hosts.CodeHost | None = None
 ) -> None:
-    """Moves an active pull request goal to met once its pull request merged, by Muxxy or by hand: its task closed
-    (pull_request_goal.met), or its task was canceled when the pull request closed and a person reopened and merged it
-    later, which no watch of a canceled task reads again. One whose pull request is still closed stays for its owner."""
+    """Moves an active pull request goal to met once its pull request merged, by Muxxy or by hand, or once the task of
+    one that stops after comment posted its review: its task closed (pull_request_goal.met), or its task was canceled
+    when the pull request closed and a person reopened and merged it later, which no watch of a canceled task reads
+    again. One whose pull request is still closed stays for its owner."""
     if goal["status"] != "active":
         return
     try:
@@ -615,7 +616,8 @@ async def _complete_pull_request_goal(
             result.errors.append(f"{goal['id']}: its pull request could not be read: {err}")
             return
     if merged:
-        await _record_met(goal, events, result, "its pull request merged")
+        reviewed = task is not None and task.get("reason_kind") == "pull_reviewed"
+        await _record_met(goal, events, result, "Muxxy posted its review" if reviewed else "its pull request merged")
 
 
 async def _take_in_added(
@@ -1048,9 +1050,9 @@ async def new_task(
         return await asyncio.to_thread(
             tasks.create, external_ref=ref, goal_id=goal["id"], priority=goal["priority"], kind=kind, **fields
         )
-    if (kind == kinds.PULL_REQUEST) != goal_types.adopts(goal):
+    if (kind in kinds.ADOPTED) != goal_types.adopts(goal):
         raise Unplanned(f"{ref}: only a pull request goal's one task works on a pull request Muxxy did not open")
-    if kind == kinds.PULL_REQUEST:
+    if kind in kinds.ADOPTED:
         # Its plan is the empty one its creator approved (goals.start_approved): the goal itself says the task.
         if goal.get("status") not in ("active", "budget_exhausted"):
             raise Unplanned(f"{ref}: goal {goal['id']} is not under way, so no task starts")

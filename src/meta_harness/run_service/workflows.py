@@ -280,11 +280,14 @@ RETRIED = (
 # tier's model goes on from its work (RunTask._step_up). Behind the patch of the same name.
 STEP_UP = "step_up"
 STEP_UP_PATCH = "run-step-up"
-# A task on a pull request Muxxy did not open (task_kinds.PULL_REQUEST): every start goes to the review loop on that
+# A task on a pull request Muxxy did not open (task_kinds.ADOPTED): every start goes to the review loop on that
 # pull request, with no coding run (RunTask._resume). Asked for only by such a task, so no other history meets it.
 ADOPT_PATCH = "adopted-pull-request"
 # The outcome of such a task whose pull request was closed without merging: it ends canceled, with no run.
 CLOSED_UNMERGED = "closed_unmerged"
+# The outcome of such a task that only reviews (task_kinds.PULL_REQUEST_REVIEW), once its one review is posted: it ends
+# closed, with nothing pushed. Its loop runs behind the patch "adopted-review-only", asked for only by that kind.
+REVIEWED = "reviewed"
 
 
 @dataclass
@@ -384,9 +387,12 @@ class RunTask:
         # workflow that started before every task stored its kind.
         self._task_kind: str | None = None
         self._only_path = ""
-        # Whether the task works on a pull request Muxxy did not open (task_kinds.PULL_REQUEST), behind ADOPT_PATCH:
+        # Whether the task works on a pull request Muxxy did not open (task_kinds.ADOPTED), behind ADOPT_PATCH:
         # set once, where the run loop asks.
         self._adopts = False
+        # Whether such a task only reviews (task_kinds.PULL_REQUEST_REVIEW), behind its own patch: its loop posts one
+        # review and pushes nothing. Set once, where the run loop asks.
+        self._reviews_only = False
         # The repos the task's runs read besides their own (TaskSpec.reads).
         self._reads: list[str] = []
         # An operator's words on a review held for them, as they came: "dismiss:<round>:<n>:<why>", "proceed:<round>".
@@ -658,7 +664,7 @@ class RunTask:
             # How a run ended is the task's own state: INFO, and no System health problem.
             workflow.logger.info("%s ended review_unresolved: %s", self._where(), result.outcome_reason)
             await self._task_status("review_unresolved", result.outcome_reason, pr_url, kind=kind, facts=facts)
-        elif result.outcome in ("merged", "planned", ALREADY_DONE, NEEDS_PERSON):
+        elif result.outcome in ("merged", "planned", ALREADY_DONE, NEEDS_PERSON, REVIEWED):
             await self._task_status("closed", result.outcome_reason, pr_url, kind=kind, facts=facts)
         elif result.outcome == CLOSED_UNMERGED:
             # A person closed the pull request Muxxy was asked to work on: the task's own state, at INFO.
@@ -960,8 +966,13 @@ class RunTask:
         spent = Decimal(0)
         attempts: list[Attempt] = []
         # A pull request Muxxy did not open is the task's work from its first start, so every start picks it up there.
-        self._adopts = (
-            bool(self._task_id) and request.task_kind == task_kinds.PULL_REQUEST and workflow.patched(ADOPT_PATCH)
+        self._adopts = bool(self._task_id) and request.task_kind in task_kinds.ADOPTED and workflow.patched(ADOPT_PATCH)
+        # One that only reviews posts one review and pushes nothing. Its own patch, asked for only by that kind, so a
+        # task that reviews and fixes replays as it ran.
+        self._reviews_only = (
+            self._adopts
+            and request.task_kind == task_kinds.PULL_REQUEST_REVIEW
+            and workflow.patched("adopted-review-only")
         )
         if (request.resume or self._adopts) and self._task_id:
             # An operator sent the task back: pick up at its open pull request, or close it if that merged.
@@ -1862,7 +1873,8 @@ class RunTask:
                 kind="back_to_checks" if keeps else "back_to_review",
                 facts=fixes,
             )
-        if request.resume == "merge":
+        # A task that only reviews never merges: a merge asked of it reviews, as any start of it does.
+        if request.resume == "merge" and not self._reviews_only:
             asked = f"an operator asked for the merge at {loop.head[:12]}"
             merged = await self._merge(loop, asked, asked_for=True)
             if merged.state == "merged":
@@ -1895,7 +1907,13 @@ class RunTask:
             # The pull request is still at the commit its last review passed: that verdict stands, so its
             # checks and the merge are all that is left, and no review is spent on a commit already passed.
             passed = ""
-            if state.clean_head and state.clean_head == loop.head and workflow.patched("clean-review-stands"):
+            # A task that only reviews posts a review on every start: no clean verdict stands in for one.
+            if (
+                not self._reviews_only
+                and state.clean_head
+                and state.clean_head == loop.head
+                and workflow.patched("clean-review-stands")
+            ):
                 passed = state.clean
             outcome, reason = await self._review_loop(loop, standing=passed)
         if outcome == "merged" and loop.merge_sha:
@@ -2036,7 +2054,11 @@ class RunTask:
     ) -> tuple[str, str]:
         """The review loop on the task's pull request. Returns its outcome and why. With conflict, the pull
         request conflicts with its base, and the loop starts with the fix run that resolves it. With asked_for,
-        an operator asked for the merge, so a clean pull request merges whatever its goal's auto_merge says."""
+        an operator asked for the merge, so a clean pull request merges whatever its goal's auto_merge says.
+
+        A task that only reviews (_reviews_only) waits for the checks, runs one review and posts it, then ends
+        REVIEWED. It never brings the base in, runs no fix (for failed or stopped checks, or for findings) and never
+        merges, so nothing is pushed to the pull request."""
         info = workflow.info()
         log = workflow.logger
         try:
@@ -2085,7 +2107,7 @@ class RunTask:
                 # The failed checks the last fix round was asked for and left unchanged (_fix, behind its patch): this
                 # wait runs them once more at the same head, so the base is not brought in first.
                 again, loop.again = loop.again, []
-                if base_first and not standing and not again:
+                if base_first and not standing and not again and not self._reviews_only:
                     brought = await self._activity(
                         bring_base,
                         BaseRequest(
@@ -2141,7 +2163,7 @@ class RunTask:
                 # and no review. And a newer commit holds the checks: nothing starts, nobody is asked, and the loop goes
                 # on at the pull request's head. Data only: only the wait as it is now gives these two answers, and the
                 # same steps run for every answer it gave before, so a recorded history replays as it ran.
-                if checks.state == "stopped":
+                if checks.state == "stopped" and not self._reviews_only:
                     # The cause is the kind (failures.CHECK_CAUSES), and the facts are the check's data: said.py words
                     # them wherever they are read.
                     stop_facts = _stop_facts(checks)
@@ -2168,10 +2190,11 @@ class RunTask:
                     return "review_unresolved", (
                         f"fix round {round_no} changed nothing, and {', '.join(still)} still failed at {loop.head[:12]}"
                     )
-                if checks.state == "failed":
+                # A task that only reviews goes on to its review whatever its checks found: it fixes nothing.
+                if checks.state == "failed" and not self._reviews_only:
                     standing, clean_blocked = "", ""
                     fix = loop.prompt_request("fix", failed_checks=checks.failed)
-                elif standing:
+                elif standing and not self._reviews_only:
                     clean, standing = f"{standing}, and its checks passed at {loop.head[:12]}", ""
                     merged = await self._merge(loop, clean, asked_for=asked_for)
                     if merged.state == "head_changed":
@@ -2205,6 +2228,14 @@ class RunTask:
                         # The base's failures are said beside the pass (said.py _FOUND), so the card does not read
                         # as every check passing.
                         found = {"found": "inherited", "checks": list(checks.inherited)} if checks.inherited else {}
+                        if self._reviews_only and checks.state in ("failed", "stopped"):
+                            # A task that only reviews runs its review on failed or stopped checks too: said so.
+                            names = [c.name for c in checks.failed] if checks.state == "failed" else []
+                            reviewing = (
+                                f"its checks {checks.state} at {loop.head[:12]}, and review {reviews} of its pull "
+                                "request is running"
+                            )
+                            found = {"found": checks.state, "checks": names}
                         await self._task_status(
                             "running",
                             reviewing,
@@ -2257,6 +2288,13 @@ class RunTask:
                         retry_policy=CODE_HOST_RETRY,
                     )
                     log.info("%s: review round %d by %s: %s", info.workflow_id, reviews, reviewer, review["verdict"])
+                    if self._reviews_only:
+                        # Its one review is on the pull request: the task ends, with nothing pushed or merged.
+                        self._because("pull_reviewed", round=reviews, verdict=str(review["verdict"]))
+                        return REVIEWED, (
+                            f"review round {reviews} by {reviewer} is posted on the pull request at {loop.head[:12]}: "
+                            f"{review['verdict']}"
+                        )
                     # Each finding keeps its id, its round and its number in the reviewer's list, however the
                     # list is filtered after: the next round's reviewer judges it by that id (finding_resolved).
                     # Data only: no activity, timer or signal changes, so replay is unaffected.

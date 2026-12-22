@@ -50,8 +50,9 @@ GOAL_MOVES = {
 }
 
 
-# The stops that say whether a goal of a type with a merge stage merges (goal_types.MERGE, goal_types.BUILD).
-MERGE_STOP, BUILD_STOP = "merge", "build"
+# The stops that say whether a goal of a type with a merge stage merges (goal_types.MERGE, goal_types.BUILD), and the
+# stop of one that only reviews, which never merges (goal_types.COMMENT).
+MERGE_STOP, BUILD_STOP, COMMENT_STOP = "merge", "build", "comment"
 
 
 def _merges_by_stop(goal: dict[str, Any]) -> bool:
@@ -615,6 +616,9 @@ def update(
             # auto_merge, and an older caller's auto_merge moves the stop.
             if "stops_after" in fields:
                 fields["auto_merge"] = fields["stops_after"] == MERGE_STOP
+            elif "auto_merge" in fields and row.get("stops_after") == COMMENT_STOP:
+                # One that only reviews keeps its stop: its task pushes nothing, so it never merges.
+                fields["auto_merge"] = False
             elif "auto_merge" in fields:
                 fields["stops_after"] = MERGE_STOP if fields["auto_merge"] else BUILD_STOP
         elif "autonomy" in fields:
