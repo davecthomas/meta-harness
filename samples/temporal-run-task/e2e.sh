@@ -28,6 +28,8 @@
 #   service-restart  a task through the Task API while its agent runs: the gateway restarts, then the events,
 #                 tasks, planner and scheduler services, each in deploy order. The task still ends ready with
 #                 one run and no failed turn
+#   stack-restart  the whole stack stops and starts, as when a resize stops the VM, while a task waits between its
+#                 runs with no sandbox alive. The task goes on where it stood and ends ready with one run
 #   egress      the per-run sandbox network rules (stack.sh egress-check)
 #   cleanup       no per-run sandbox container or network is left
 #
@@ -47,7 +49,7 @@ unset MH_GITHUB_APPS ANTHROPIC_API_KEY OPENAI_API_KEY GOOGLE_GEMINI_API_KEY GOOG
 [ "${GATEWAY:-}" = fake ] || { echo "[e2e] run this through make e2e, which uses the fake gateway"; exit 2; }
 
 # Every step's name, in the order they run.
-STEPS="run cancel restart worker-restart spend-limit repo fallback task-api admission planned-goal service-restart egress"
+STEPS="run cancel restart worker-restart spend-limit repo fallback task-api admission planned-goal service-restart stack-restart egress"
 for name in ${E2E_STEPS:-}; do
   [[ " $STEPS " == *" $name "* ]] || { echo "[e2e] e2e.sh has no step $name. Its steps: $STEPS"; exit 2; }
 done
@@ -186,7 +188,7 @@ control_plane_up() {
   ../../scripts/services.sh start
 }
 
-if { wanted task-api || wanted admission || wanted planned-goal || wanted service-restart; } \
+if { wanted task-api || wanted admission || wanted planned-goal || wanted service-restart || wanted stack-restart; } \
   && ! step control-plane control_plane_up; then
   fail "control-plane: expected the event, task and planner services and the scheduler to start" control-plane
 fi
@@ -217,6 +219,13 @@ if wanted service-restart; then
     pass "service-restart: the gateway and each control-plane service restarted during a running task, which finished with one run and no failed turn"
   else
     fail "service-restart: expected the task to finish with one run, no failed turn and a ready status" service-restart
+  fi
+fi
+if wanted stack-restart; then
+  if step stack-restart env REF="e2e-$STAMP-stack-restart" DEMO=stack-restart FAKE_TURN_SECONDS=8 ./stack.sh run; then
+    pass "stack-restart: the whole stack stopped and started while a task was between its runs, and the task went on to ready with one run"
+  else
+    fail "stack-restart: expected a task between its runs to wait through the restart and end ready with one run" stack-restart
   fi
 fi
 [ -z "$started_services" ] || ../../scripts/services.sh stop >/dev/null

@@ -1,6 +1,6 @@
 """The meta-harness scheduler service: an admission pass every MH_ADMISSION_SECONDS, and its REST API part.
 
-    GET  /v1/kill-switch     whether the kill switch is on, who changed it and why
+    GET  /v1/kill-switch     whether the kill switch is on, who changed it and why, and when a drain ends by itself
     POST /v1/kill-switch     turn it on or off: {"engaged": true, "reason": "..."}, or set a mode:
                              {"mode": "drain"} starts no task, gives no slot and lets the sandboxes alive finish,
                              "stop" is engaged, "off" ends both
@@ -41,7 +41,7 @@ from meta_harness import passes
 from meta_harness import said
 from meta_harness import auth, fallback
 from meta_harness.scheduler import admission as admission_module
-from meta_harness.scheduler import slots
+from meta_harness.scheduler import drain, slots
 from meta_harness.scheduler.admission import Admission
 from meta_harness import clients
 
@@ -151,18 +151,13 @@ def create_app(
         if body.mode is None and body.engaged is None:
             raise errors.YoursToFix("give engaged, or a mode: stop, drain or off")
         if body.mode == "drain":
-            switch = admission_module.set_draining(True, who, body.reason)
+            admission_module.set_draining(True, who, body.reason)
         else:
             engaged = body.mode == "stop" if body.mode else bool(body.engaged)
             if body.mode == "off":
                 admission_module.set_draining(False, who, body.reason)
-            switch = admission_module.set_kill_switch(engaged, who, body.reason)
-        admission.events.emit(
-            "kill_switch_changed",
-            {"engaged": switch["engaged"], "reason": body.reason, "mode": mode_of(switch)},
-            actor=who,
-        )
-        return switch
+            admission_module.set_kill_switch(engaged, who, body.reason)
+        return drain.tell(admission.events, body.reason, who)
 
     @app.post("/v1/slots")
     def ask_for_a_slot(body: SlotIn, who: str = Depends(operator)) -> dict:
@@ -174,11 +169,6 @@ def create_app(
         return {"released": slots.release(run_id, body.sandbox_peak_bytes, body.database_peak_bytes)}
 
     return app
-
-
-def mode_of(switch: dict) -> str:
-    """The kill switch's mode: stop when it is on, drain while draining, otherwise off."""
-    return "stop" if switch["engaged"] else "drain" if switch.get("draining") else "off"
 
 
 async def start_run_task(task_id: str) -> None:

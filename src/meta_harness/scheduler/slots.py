@@ -200,6 +200,17 @@ def _count(conn: psycopg.Connection, which: LiteralString) -> int:
     return int(row[0]) if row else 0
 
 
+def alive(conn: psycopg.Connection) -> list[tuple[str, str | None]]:
+    """Each slot held now, a deploy's smoke task's left out: its run, and its task when it has one, the longest held
+    first. These are the sandboxes a deploy waits for before it stops the VM. A slot kept for a task's first run is
+    listed under the task's id until a pass in the drain frees it (free_stale)."""
+    return conn.execute(
+        "SELECT slot.run_id, slot.task_id FROM scheduler.sandbox_slot slot WHERE slot.given_at IS NOT NULL "
+        f"AND slot.released_at IS NULL AND NOT {IS_SMOKE} ORDER BY slot.given_at, slot.run_id",
+        {"smoke_repo": _smoke_repo()},
+    ).fetchall()
+
+
 def _smoke_repo() -> str:
     """The smoke repo as a lock row names it."""
     return str(local_repos.smoke_repo()).lower()
