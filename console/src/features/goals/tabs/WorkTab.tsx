@@ -14,6 +14,7 @@ import { HolderLink } from "../HolderLink";
 import { GoalFailures } from "../GoalFailures";
 import { NotReadyIssues } from "../NotReady";
 import { SetAsideIssues } from "../SetAside";
+import { MovedIssues } from "../MovedIssues";
 import { RemovedIssues } from "../RemovedIssues";
 import { HeldActions } from "../sizing";
 import { RemoveIssue } from "../RemoveIssue";
@@ -21,8 +22,9 @@ import { UndoSplit, UndoSplits } from "../UndoSplit";
 import { SplitNote } from "../SplitNote";
 import { IssueOpensProvider, opensPanel } from "../IssueOpens";
 import { originals } from "../splits";
-import { refLabel, trackerTitle } from "../../../api";
+import { api, refLabel, trackerTitle } from "../../../api";
 import { DataTable, Empty, IssueLink, ScrollFold, SectionTitle } from "../../../components/ui";
+import { useData } from "../../../data";
 import { useNow } from "../../../clock";
 import type { GoalTabProps } from "./types";
 import { changeLink } from "../changeLink";
@@ -50,6 +52,8 @@ export function WorkTab(props: GoalTabProps) {
   const { goal, tasks, ownTasks, open, changes, status, spend, taskSteps, waiting, states, refreshed, refreshError, reload, showSpend } = props;
   const needed = useNeededTasks();
   const byLabel = useTakesByLabel(goal);
+  // The issues another goal has now, from the progress read the page shares.
+  const moved = useData(api.goalIssuesChecked(goal.id)).data?.moved ?? [];
   // Every row with its task, so the board, the graph and the table open the task, not the tracker.
   const progress = useMemo(() => withTasks(props.progress, tasks), [props.progress, tasks]);
   // The goal's needs, from the one list every page reads: what puts an issue in Needs attention.
@@ -136,7 +140,7 @@ export function WorkTab(props: GoalTabProps) {
       {changes && !heldBy(goal) && <UnstickGoal goalId={goal.id} onChanged={() => reload()} />}
       {progress && <GoalFailures issues={progress} tasks={tasks} need={servedNeed(goalNeeds)} ended={!open} onChanged={() => reload()} />}
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!changes} onChanged={() => reload()} />}
-      {counted.length > 0 && <GoalProgress issues={counted} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} onSpend={() => showSpend()} />}
+      {counted.length > 0 && <GoalProgress issues={counted} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} moved={moved.length} onSpend={() => showSpend()} />}
       <ListBox count={drawn} split={(progress ?? []).filter((i) => !hasCard(i)).length}>
       {drawn > 0 && progress && shownView === "board" ? (
         <GoalBoard
@@ -233,11 +237,12 @@ export function WorkTab(props: GoalTabProps) {
         )}
         </IssueOpensProvider>
       ) : (
-        <Empty>{noTasksSaid(goal, status, byLabel)}</Empty>
+        <Empty>{noTasksSaid(goal, status, byLabel, moved.length)}</Empty>
       )}
       </ListBox>
       {/* What the goal goes on without, below the issues: they matter more. */}
       {progress && <SetAsideIssues goalId={goal.id} issues={progress} readOnly={!changes} onChanged={() => reload()} />}
+      <MovedIssues moved={moved} />
       <RemovedIssues goalId={goal.id} readOnly={!changes} onChanged={() => reload()} />
     </>
   );

@@ -559,6 +559,17 @@ export interface GoalIssues {
   issues: IssueProgress[];
   // The goal's own tasks, which no issue holds (a document's review, a planning run), placed as the issues are.
   own_tasks?: IssueProgress[];
+  // The issues another goal took from this goal, newest first (planner/store.py moved_from).
+  moved?: MovedIssue[];
+}
+
+// An issue another goal has now. holder: that goal's id and title; system_health and another mark a goal the reader
+// may not see (a System health goal, another person's goal); null when no goal has the issue.
+export interface MovedIssue {
+  ref: string;
+  title: string | null;
+  moved_at: string;
+  holder: { id: string; title?: string; system_health?: boolean; another?: boolean } | null;
 }
 
 // What a goal proposal is made from: the statement, and what is known about the goal. With goal_id, what is
