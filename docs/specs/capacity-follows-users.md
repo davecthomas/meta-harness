@@ -133,9 +133,11 @@ not guess its price.
 - **A queued task starts only when a slot is free**, and that slot is kept for its first run. The pass frees a kept
   slot when the task ends or starts waiting on something else. A smoke task always gets a slot, since
   `capacity.slots` keeps one for it.
-- **A slot comes back** when the run removes its sandbox (`POST /v1/slots/{run_id}/release`). The pass also frees the
-  slot of a run that has ended or whose task no longer runs, as it frees locks today. So a worker that died never
-  keeps one.
+- **A slot comes back** when the run removes its sandbox (`POST /v1/slots/{run_id}/release`). A release that never
+  reaches the scheduler must not keep the slot, since a kept slot is a sandbox the VM can no longer start. So the
+  slot also comes back three other ways: the run's workflow gives it back once the run is over, the pass frees the
+  slot of a task that no longer runs, and the pass frees any slot older than the longest a run may take since its
+  sandbox last started. So a worker that died never keeps one.
 - **The slot check moves last** in `Admission`, after the goal, budget, goal limit and path checks. The hold keeps
   its kind, `system_parallel`, and now means a sandbox is the only thing the task waits for. Its sentence becomes
   "All 12 sandboxes are in use. This task starts when one is free." A task that also waits on its goal or a path
@@ -193,12 +195,15 @@ not guess its price.
 
 - **A day's demand:** the most sandboxes wanted that held for 10 minutes in a row. For each run of 10 minutes, take
   its lowest minute. The day's demand is the highest of those.
-- **Slots needed:** the highest level that work reached on 2 days of the last 28, which is the second-highest
-  day's demand.
+- **Slots needed:** the highest level that work reached on 2 days of the last 28, no two of them next to each
+  other. Days next to each other that reached a level count as one for every two, rounded up, so a burst that runs
+  across midnight counts once. A day is a UTC day.
 - **Why these numbers.** A resize stops Muxxy for about 4 minutes, so a wait shorter than 10 costs less than its
   fix. By today's records December 4's burst wanted 33 sandboxes for 10 minutes and December 10's wanted 9: a rule
-  that read one day would have moved the VM for a burst that did not come back. Four weeks count every weekday
-  four times.
+  that read one day would have moved the VM for a burst that did not come back. That burst ran from 9:25 PM to
+  8:19 AM Central. By UTC days it falls in one day, and by Central days in two, at 33 and 28: a rule that counted
+  two days next to each other would have grown the VM for it, depending only on where a day starts. Four weeks
+  count every weekday four times.
 - **The size:** the cheapest machine type in Machine prices whose slots (`capacity.slots` at `KERNEL_SHARE`) are at
   least the slots needed. It holds at least as many as the smallest size a sysadmin set, and at most as many as
   the largest.
@@ -262,14 +267,15 @@ not guess its price.
 
 ### 7. What a sysadmin sees
 
-The Scale and cost page gains four parts above the sizes it shows today, and one below. All of it comes from
-`GET /v1/costs/scale`, read through `useData`. Its `about` names task changes, so the figures move as sandboxes
-start and stop.
+The Scale and cost page gains four parts above the sizes it shows today, and one below. It comes from
+`GET /v1/costs/scale`, read through `useData`, and the figures that move with each sandbox from a read of their
+own.
 
 - **Now.** Three figures from the slot table: sandboxes in use of the VM's slots ("3 of 12"), work waiting for a
   sandbox with the longest wait ("2, the longest 4 min"), and tasks in flight. While Muxxy drains, a line says who
-  set it and when it ends ("Muxxy starts no sandbox until 3:40 PM, for a move to n2-highmem-32"), with the drain's
-  control (`KillSwitch.tsx`).
+  set it and when it ends ("Muxxy starts no sandbox until 3:40 PM: a deploy moves the VM to another size"). The
+  banner on every page already ends a drain (`KillSwitch.tsx`), so the page adds no second button. These figures
+  are a read of their own, `GET /v1/costs/scale/now`, so a task that starts or ends reads only them again.
 - **Auto-scaling.** The switch and the smallest and largest sizes, as fields. Under them one sentence says what
   Muxxy does next and why, from the answer's new `autoscale` field, with the action that state has:
   - Nothing to do: "Work wanted at most 9 sandboxes on 2 days of the last 28. The VM holds 12."
@@ -425,6 +431,7 @@ The part that acts, small because the rule and the view already run. It ships of
 ## Done when
 
 - A fix run of a task in flight waits when every slot is in use, and starts when one frees.
+- A run whose release never reached the scheduler frees its slot while its task is still in flight.
 - A task with 3 attempts takes 3 slots, so the VM never runs more sandboxes than it holds.
 - A new person's first task gets the next free slot.
 - A task in a paused goal gets the goal's hold, not `system_parallel`, and does not count as waiting.
@@ -435,6 +442,9 @@ The part that acts, small because the rule and the view already run. It ships of
   n2-highmem-32, Muxxy picks n2-highmem-32.
 - With a daily demand of 33 on one day and 9 or fewer on the rest, Muxxy keeps the 12-slot VM. With
   `autoscale_repeat_days` at 1 it picks a size that holds 33.
+- With a daily demand of 33 on two days next to each other and 9 or fewer on the rest, Muxxy keeps the 12-slot VM.
+  With 14 on two days and a day between them, it picks a size that holds 14.
+- Muxxy never picks a size that holds no run.
 - Muxxy never picks a size that holds fewer than the smallest size a sysadmin set.
 - With auto-scaling off and a pick above the VM, every sysadmin gets `vm_resize_due`. It goes when the VM runs the
   pick.
