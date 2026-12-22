@@ -14,7 +14,7 @@ const goal = (given: Given) => taken(given, "goal");
 
 // One send for each move a goal offers (planner/goal_moves.py MOVES). Build this plan, Start and Resume make
 // the goal active under the name its state gives the move.
-const move = (action: "pause" | "resume" | "reopen" | "sweep") => sends("goalAction", (given) => [goal(given), action]);
+const move = (action: "pause" | "resume" | "reopen" | "sweep" | "complete") => sends("goalAction", (given) => [goal(given), action]);
 
 // A command that is one of the goal's moves, under the move's name: a caller offers it only for a goal whose
 // row lists the move (commands.ts offered), so a paused goal is offered Resume and never Pause. A command that
@@ -37,6 +37,8 @@ export const GOAL = {
   // A document's review that found something that blocks: review the document again, or go on with the findings open.
   review_document: asMove("change", sending("goals.review_document", "Review again", "Reads the document where it lives and reviews it again.", ["goal"], sends("reviewDocument", (given) => [goal(given)]))),
   accept_document: asMove("change", sending("goals.accept_document", "Accept as it is", "Leaves the review's open findings open and moves the goal on.", ["goal"], sends("acceptDocument", (given) => [goal(given)]))),
+  // A plan that finds every part of its goal already done: its owner finishes the goal as met (planner/actions.py FINISH).
+  finish: asMove("change", sending("goals.finish", "Finish the goal", "Marks the goal met, since every part of it is already done.", ["goal"], move("complete"))),
   // A review that left a fix, on a goal that stops after its review: fix the document in a pull request, then stop.
   fix_document: asMove("change", sending("goals.fix_document", "Improve the document", "Fixes the document in a pull request as its review asks, then stops.", ["goal"], sends("improveDocument", (given) => [goal(given)]))),
   // A fix of the document that ended without landing: run it again on the same issue.

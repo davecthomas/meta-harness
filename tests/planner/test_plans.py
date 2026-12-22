@@ -369,3 +369,29 @@ def test_a_problem_names_its_draft_and_one_about_the_whole_plan_names_nothing():
     assert found.names == ["a"]
     [found] = plans.problems([], REPOS)
     assert found.names == []
+
+
+def test_a_plan_finds_every_part_done_only_when_nothing_else_is_left():
+    item = {"ref": "gh:o/r#1", "decision": "leave_out", "kind": "already_done"}
+    plan = {"drafts": [], "items": [item, {**item, "kind": "same_work"}], "gaps": ["Already done: it is in main"]}
+
+    assert plans.all_done(plan)
+    assert plans.all_done({**plan, "gaps": []})
+    assert plans.all_done({**plan, "items": []}), "a goal with no issues whose gaps all say so"
+    assert not plans.all_done(None)
+    assert not plans.all_done({**plan, "drafts": [{"draft_id": "a"}]})
+    assert not plans.all_done({**plan, "gaps": ["Already done: x", "Which format?"]})
+    assert not plans.all_done({**plan, "items": [{**item, "kind": "person"}]})
+    assert not plans.all_done({**plan, "items": [{**item, "decision": "keep"}]})
+    assert not plans.all_done({"drafts": [], "items": [], "gaps": []}), "an empty plan found nothing"
+
+
+def test_an_already_done_gap_has_no_button_and_is_not_settled_with_the_rest():
+    from meta_harness.planner import plan_questions
+
+    plan = {"gaps": ["Already done: it is in main", "Which format?"], "gap_choices": {}}
+    done, other = (plan_questions._of_gap(plan, gap, "") for gap in plan["gaps"])
+
+    assert done["buttons"] == []
+    assert [b["action"] for b in other["buttons"]] == ["settle_gap", "write_answer"]
+    assert plan_questions.settle_all(plan, [done, other]) == ""

@@ -2597,6 +2597,10 @@ NOTHING_TO_FIX = {
 }
 
 
+# A plan that finds every part of its goal already done: said on the plan's page and beside the need to finish the goal.
+PLAN_ALL_DONE = "Every part of this goal is already done. Finish the goal to close it as met."
+
+
 def stopped_after(how: str, fixes: bool = True) -> tuple[str, str]:
     """Where a goal that stopped after a stage stands, by how that stage ended (goal_types.ending): the reason and
     the step, which name none of its buttons. fixes: improving the document would fix something

@@ -275,7 +275,12 @@ def register(
         goal, step = planning.as_read(goal, plan, taken)
         if plan:
             # Why it cannot be approved, for a person: `invalid` is written for the planning model.
-            plan = {**plan, "invalid_said": plans.said(plan, list(goal.get("repos") or []))}
+            plan = {
+                **plan,
+                "invalid_said": plans.said(plan, list(goal.get("repos") or [])),
+                # Every part of the goal is already done: nothing to build, and nothing to plan again.
+                "already_done": plans.all_done(plan),
+            }
         suggestion = suggestions.current(goal["id"])
         glance = plan_view.glance(goal, plan, *_limits(goal)) if plan else None
         review = plan_review.current(goal["id"])

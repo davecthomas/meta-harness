@@ -3772,7 +3772,8 @@ def create_app(
 
     @app.post("/v1/goals/{goal_id}/complete")
     def complete(goal_id: str, who: str = Depends(operator)) -> dict:
-        """Set a goal met by hand, for one whose remaining issues no longer matter. A goal that stopped after a stage
+        """Set a goal met by hand, for one whose remaining issues no longer matter, or whose plan finds every part
+        already done (plans.all_done). A goal that stopped after a stage
         (goal_types.ending) built nothing to call met: its next stage's button or Cancel ends its wait."""
         found = load(goal_id, access_levels.CHANGE)
         if goal_types.ending(found):
@@ -3782,7 +3783,13 @@ def create_app(
             # improvement.
             raise errors.NotNow(plain_words.IN_REVIEW_NOT_MET)
         before = found["status"]
-        goal = move(goal_id, who, "met", {"active", "paused", "stalled", "met"})
+        origins = {"active", "paused", "stalled", "met"}
+        if before == "planning":
+            # A plan that finds every part already done leaves nothing to build: its goal is finished as met.
+            with db.session(autocommit=True) as conn:
+                if plans.all_done(plans.latest(conn, goal_id)):
+                    origins.add("planning")
+        goal = move(goal_id, who, "met", origins)
         if before != "met":
             events.emit(
                 "goal_met",

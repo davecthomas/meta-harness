@@ -125,6 +125,20 @@ test("Build this plan starts a goal that only planned, wherever its need shows",
   vi.unstubAllGlobals();
 });
 
+test("a plan that finds every part done offers one Finish button, which marks the goal met", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    asked.push(`${init?.method ?? "GET"} ${url}`);
+    return Promise.resolve(new Response(JSON.stringify({ id: "g-1", status: "met" }), { status: 200 }));
+  });
+  show({ what: "Every part of this goal is already done. Finish the goal to close it as met.", ref: "", action: "finish_goal" }, "g-1", true);
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: /plan again/i })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Finish the goal" }));
+  await waitFor(() => expect(asked).toContain("POST /v1/goals/g-1/complete"));
+  vi.unstubAllGlobals();
+});
+
 test("a problem a service reported opens the logs at it, over the last day", () => {
   show({ what: "The planner reported an error 4 times in the last day: could not read goal g-1.", ref: "", action: "fix_problem", search: "could not read goal g-1" });
   expect(screen.getByRole("link", { name: "Open the logs" }).getAttribute("href")).toBe("/sysadmin/logs?minutes=1440&q=could%20not%20read%20goal%20g-1");
