@@ -6,6 +6,7 @@ import { ActionButton } from "../../components/ActionButton";
 import { CommandButton } from "../../components/CommandButton";
 import { InlineField } from "../../components/InlineField";
 import { PickedName } from "../../components/PickedName";
+import { StateLabel } from "../../components/StateLabel";
 import { ErrorAlert, Facts } from "../../components/ui";
 import { useData } from "../../data";
 import { counted, monthDay, number, time } from "../../display";
@@ -44,7 +45,7 @@ export function ScaleAutoscale({ autoscale, plan, demand, listed, deploysUrl, fi
         <Group justify="space-between" align="center" wrap="wrap" gap="md">
           <Stack gap={4} style={{ flex: "1 1 20rem" }}>
             <Text data-testid="scale-autoscale-said">{autoscaleSaid(autoscale, plan, demand, listed)}</Text>
-            {unstarted && waits === "next_deploy" && <Text size="sm" c="red" data-testid="scale-unstarted">GitHub did not start a deploy: {unstarted}</Text>}
+            {unstarted && waits === "next_deploy" && <StateLabel state="attention" testId="scale-unstarted">GitHub did not start a deploy: {unstarted}</StateLabel>}
             {(waits === "deploy" || waits === "failed" || unstarted) && deploysUrl && (
               <Anchor href={deploysUrl} target="_blank" rel="noreferrer" size="sm">Deploys on GitHub</Anchor>
             )}
