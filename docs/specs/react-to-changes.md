@@ -21,6 +21,10 @@ makes the author of either say how the two meet. So each kind of dependent misse
 | A system action | A timer reads everything: 16 passes, from 2 seconds to 1 hour apart | Late by up to a turn at every step of a chain. A case with no rule waits forever, as VL-16721 did |
 | A person | Needs, for their own work. A sysadmin's Inbox, for two kinds of event | A sysadmin is not told when a task in another user's goal stops stuck |
 
+Nobody can see any of this happen. A service that drops an event, or has one refused, logs it under a name
+System health leaves out (`problems.SKIPPED`). Nothing checks that a change had its event. The planner serves the
+last turn of each of its passes, and no page shows it.
+
 The delay is real and smaller than it looks. VL-16717's pull request merged at 6:20 PM CST. Its task closed at 6:27,
 once the merge commit's checks had passed, and that wait is by design. Its issue was recorded closed at 6:29. Those
 two minutes are the timer, and every later step in a chain waits for it again.
@@ -72,6 +76,7 @@ so a change with no event tells no page. "No event" is a gap this spec closes.
 | A user's role, access or keys change | `user_role_changed`, `user_deprovisioned`, and the key and connection events | A former Muxxy dev's work ends | The user's own pages. Sysadmins, of a first sign-in |
 | An outside system goes down or comes back | `outside_observed` | The Task Manager retries the tasks that waited on it | Nobody: every console's pages change |
 | Muxxy logs an error or a warning | `service_problem` | System health keeps the problem and files its issue | Sysadmins, on the Health page and in the Inbox |
+| A service loses an event, or saves a change with none | No event, and System health leaves the log line out | None | Nobody |
 | Something changes in GitHub or Jira | None: Muxxy asks | Each turn reads it | As the change it leads to |
 | Time passes: a wait's limit, a goal standing still | None | The timer's turn | As the change it leads to |
 
@@ -96,6 +101,8 @@ holds what it builds, and a test fails when the two differ. So the map is read i
 5. **The timer stays as the safety net**, on its own clock. Wakes never postpone it.
 6. **A wait is stored as data:** what it waits on and what ends it, never only a sentence.
 7. **A wake never makes a paid call or a retry happen more often.**
+8. **Muxxy checks its own events:** that one sent arrives, that none was lost, and that each announced change had
+   one. A failed check is a problem System health lists.
 
 A test enforces each rule that code can break.
 
@@ -153,7 +160,7 @@ One table maps each field that others depend on to the event that announces it:
 
 | Field | Announced by |
 |---|---|
-| `issue_link`: `state`, `dropped`, `goal_id`, `task_id` | `issue_closed`, `issue_dropped`, `issue_added`, `issue_joined`, and a new `issue_reopened` |
+| `issue_link`: `state`, `dropped`, `goal_id` | `issue_closed`, `issue_dropped`, `issue_added`, `issue_joined`, and a new `issue_reopened` |
 | `issue_link`: `held_kind`, `held_cause` | `issue_released` for every lift, and a new `issue_held` |
 | `goal`: `status` | `goal_changed`, `goal_met` |
 | `task`: `status` | `task_status_changed` |
@@ -164,8 +171,25 @@ write the `issue_link` fields today, most of them in `planner/store.py`. Those t
 only gets shorter.
 
 Each new event names the kinds of page data it changes in `CHANGES`, so a page that shows a hold or a reopened
-issue changes at once. Other fields, such as a title or a label, are not covered. Nothing waits on a repo's learned
-rules: a coding run reads them as it starts.
+issue changes at once. Other fields are not covered: a title, a label, or the task an issue has, which
+`issue_joined` and `task_created` already say. Nothing waits on a repo's learned rules: a coding run reads them as
+it starts.
+
+**The watch.** A writer can forget its event, and a process that dies loses the ones it held. So the planner checks
+once per minute (`announced.watch`):
+
+- Each reading holds the announced fields of every goal, of every issue of a goal that has not ended, and of every
+  task that has not ended. A row that ended since the reading before is read once more.
+- The watch compares the rows that both readings hold. A field that changed must have one of its events, naming
+  the row, recorded since the reading before. An event gets one more turn to arrive.
+- A change with no event is logged as a warning that names the field, the row and the missing event, marked as a
+  defect of Muxxy's. System health lists it.
+- The watch then records a new `change_found` event, which names the row and its goal or task. Every page that
+  shows the row reads again, and the goal turn and the Task Manager wake for it.
+
+The watch keeps its reading in memory, as the needs watch does. After a restart it starts from a new reading, so a
+change made while the planner restarts is not checked. It records an event of its own and never the missing one: a
+late original would then count twice in a reader that makes a record from each event.
 
 ### Waits as data: `waits.py`
 
@@ -192,17 +216,54 @@ is told, though it may be the first sign that Muxxy is at fault.
 - `informs.BUILDERS` gets an entry for it. The item names the owner and the task, says the reason, and links to
   the task. It shows as a notification on every sysadmin's open console.
 - A sysadmin is not served an item about their own goal. Their Needs list already has it.
+- The item is in the Inbox alone. System health keeps to the errors and warnings Muxxy logs, and a stopped task
+  is its goal's own state.
+
+### Muxxy checks its own events
+
+Three checks. Each failure is a problem System health lists, beside every other error Muxxy logs.
+
+| Check | How | A failure |
+|---|---|---|
+| An event that is sent arrives | Once per minute each follower records a `debug_ping`, the type that exists for checks, and times how long it takes to come back on its stream | Not back in 30 seconds: an error that names the service |
+| No event is lost | The event client counts what it dropped and what the event service refused. Once it sends again it logs one error: how many, of which types, from when to when | That error |
+| Each announced change had its event | The watch above | Its warning |
+
+Today System health leaves out every line logged under `meta_harness.events`, because a client that cannot send
+cannot report that it cannot. So a dropped event shows nowhere. From now on `problems.SKIPPED` names the client's
+own lines alone, and the client logs what it lost under another name, once it can send.
+
+**The Health page shows the three** in a part named Events, above its problems
+(`GET /v1/sysadmin/health/events`, for sysadmins):
+
+| Line | When good | Read from |
+|---|---|---|
+| Arrival | "Events arrive in 0.3 s", with when it was checked | The planner's own last check |
+| Loss | "No event lost in the last day" | The problems the event client logged in the last day |
+| Changes | "Every change had its event", with when the watch last ran | The problems the watch logged in the last day |
+
+- A line that is not good gives its newest problem's own words and links to that problem's card on the page.
+- The planner picks those problems by the file that logged them, which System health keeps.
+- Opening the part lists the planner's passes, which are all the passes that wake. For each: what wakes it, or why
+  no event can; how many turns an event started and how many the timer started since the planner started; when it
+  last ran; and its last error.
+- The page reads the part again once per minute, because the checks record no event a page reads.
+
+No page lists events. The log holds 167 kinds of event, down to each tool call, and a list cannot show the one
+that is missing.
 
 ## What each pass does
 
-| Pass | Timer today | Woken by |
+| Pass | Timer | Woken by |
 |---|---|---|
-| Goal turn: release, sweep, reviews, plans | 60 s | `task_status_changed`, `issue_closed`, `issue_dropped`, `issue_added`, `issue_reopened`, `issue_released`, `base_check_ran`, `goal_met`, `goal_changed` when the status changed |
-| Task Manager | `MH_SUPERVISOR_SECONDS`, 60 s when not set | `task_status_changed`, `pull_request_merged`, `issue_closed`, `base_check_ran`, `outside_observed`, `config_changed`, `goal_changed` when the status changed |
+| Goal turn: release, sweep, reviews, plans | 60 s | `task_status_changed`, `issue_closed`, `issue_dropped`, `issue_added`, `issue_reopened`, `issue_released`, `base_check_ran`, `goal_met`, `change_found`, `goal_changed` when the status changed |
+| Task Manager | `MH_SUPERVISOR_SECONDS`, 60 s when not set | `task_status_changed`, `pull_request_merged`, `issue_closed`, `base_check_ran`, `outside_observed`, `config_changed`, `change_found`, `goal_changed` when the status changed |
 | Former Muxxy devs | 300 s | `user_role_changed`, `user_deprovisioned` |
 | Label watch | set by the sysadmin | `config_changed`, `goal_watch_set` |
 | Tracker sign-in check | 15 s | `config_changed` |
 | Following events | one connection to a turn | Timer only: it is what hears the events |
+| Events check, new | 60 s | Timer only: it is what checks that an event arrives |
+| Watch on announced changes, new | 60 s | Timer only: it finds a change no event said |
 | Admission | `MH_ADMISSION_SECONDS`, 3 s when not set | Timer only: it ranks the whole queue each time, and 3 seconds is quick enough |
 | Milestones | 15 s | Timer only: it reads the log itself and keeps its place |
 | Needs watch | 60 s | Timer only: it finds what changes with time |
@@ -253,19 +314,22 @@ Task Manager's page shows. A woken turn that cleared standings would delete ever
 
 ## Order of work
 
-Four pull requests. Each ships alone.
+Five pull requests. Each ships alone.
 
 1. **The reported fault**, as above.
 2. **The follower and waking passes:** `Follower`, `goal_id` on the tail, `on` and `why`, `kept` on the follower,
    and the late-commit fix in `health/deploys.py`. Every pass declares its `on` or its `why`. Former Muxxy devs, the
    label watch and the tracker sign-in check wake. The goal turn and the Task Manager keep their timers, on a list
-   of passes still to move.
+   of passes still to move. The first two checks come with it: the events check, and the event client's line for
+   what it lost.
 3. **The goal turn and the Task Manager wake.** First check that each model call their turns can make is asked once
    for each fact: sizing, the issue builder, repo picking, splitting, plan suggestions, the completing summary, the
    writing pass of a follow-up or a tracker comment, the runs a turn starts, and the Task Manager's reading of a
    failure. One that is asked again at each turn runs on the timer's turn only.
-4. **Every dependent is declared:** announced changes with the three new events, the registry of waits,
-   `signals.table()` in the design doc, and the sysadmin's Inbox item for a task that stops in another user's goal.
+4. **Every change is announced:** `events/announced.py`, `issue_held` and `issue_reopened` and `issue_released` at
+   each write that sends none today, the test on writes, and the watch with its `change_found` event.
+5. **Every dependent is declared and shown:** the registry of waits, `signals.table()` in the design doc, the
+   sysadmin's Inbox item for a task that stops in another user's goal, and the Health page's Events part.
 
 ## Done when
 
@@ -286,6 +350,12 @@ Four pull requests. Each ships alone.
 - A page that shows an issue changes when the issue is held, released or reopened, with no wait for the needs
   watch.
 - A sysadmin's Inbox shows a task that stopped stuck in another user's goal, and none of their own.
+- An events check that does not come back in 30 seconds is a problem System health lists. So is an event the client
+  dropped, once the client sends again.
+- A write to an announced field that sends no event is a problem System health lists within two turns of the
+  watch, and the page that shows the row changes then.
+- The Health page's Events part gives the three lines. One that is not good gives its problem's words and links to
+  its card.
 - Tests fail a pass with neither `on` nor `why`, a kind of wait with no entry, a write to an announced field
   outside the named functions, and a design doc whose table of changes differs from the declarations.
 
@@ -298,6 +368,7 @@ Four pull requests. Each ships alone.
   who pays. Moving them to `kept.Answers` is its own spec.
 - **A message broker, or events written in the same transaction as the change.** The rules read the records and the
   timers cover a lost event, so no action depends on one arriving.
-- **A count of what the events missed.** Every pass would need code to tell what its timer found from what an event
-  should have brought. The tests above and the table of changes prevent what it would count.
+- **A count, for each pass, of what its timer found that an event should have brought.** Every pass would need code
+  to tell the two apart. The watch on announced changes finds the same gap in one place, from the records.
+- **A page that lists events.** The Health page's three lines say whether events work, and a list cannot.
 - **Rebuilding state from events.** The tables stay the record.
