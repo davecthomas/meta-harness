@@ -105,6 +105,8 @@ LINK_COLUMNS = (
     # The issue's size and what its sizing found, why it is held if it is, whether an operator ran it anyway, and
     # the issues an operator split it into.
     "size, sizing, held_reason, held_kind, held_system, run_anyway, split_into, content_hash, approved_hash, "
+    # The kind of problem a hold for a plan's problem is for, or the held issue it waits on (plan_holds.py).
+    "held_cause, "
     # Where the step a person takes is done, for an issue a plan left for a person (person_steps.py).
     "held_fix_at, "
     # What the planner last told the issue's tracker about its task (tracker_progress.py).
