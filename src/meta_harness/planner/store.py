@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any, Protocol
+from typing import Any, LiteralString, Protocol
 
 import psycopg
 from psycopg.rows import dict_row
@@ -1101,7 +1101,7 @@ def mark_removed(conn: psycopg.Connection, goal_id: str, refs: list[str]) -> Non
 
 
 # Which links move_link may take from the goal that has them.
-_MOVABLE = {
+_MOVABLE: dict[str, LiteralString] = {
     "any": "",
     "ended": " AND goal_id IN (SELECT id FROM planner.goal WHERE NOT (status = ANY(%(open)s)))",
     "dropped": " AND dropped",
@@ -1119,7 +1119,7 @@ def move_link(conn: psycopg.Connection, ref: str, taker: str | None = None, only
             "WITH gone AS (DELETE FROM planner.issue_link WHERE ref = %(ref)s AND goal_id IS DISTINCT FROM %(taker)s"
             + _MOVABLE[only]
             + " RETURNING goal_id, ref, title, repo) "
-            "INSERT INTO planner.issue_moved (goal_id, ref, title, repo) "
+            + "INSERT INTO planner.issue_moved (goal_id, ref, title, repo) "
             "SELECT goal_id, ref, COALESCE(title, ''), COALESCE(repo, '') FROM gone "
             "ON CONFLICT (goal_id, ref) DO UPDATE SET moved_at = now(), title = EXCLUDED.title, repo = EXCLUDED.repo",
             {"ref": ref, "taker": taker, "open": list(OPEN_GOAL_STATUSES)},
