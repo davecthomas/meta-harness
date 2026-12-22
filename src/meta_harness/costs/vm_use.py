@@ -52,9 +52,8 @@ def _drain(switch: dict[str, Any]) -> dict[str, Any] | None:
         "by": switch["changed_by"],
         "why": switch["reason"] or "",
         "since": switch["changed_at"],
-        # Null until the scheduler's switch has an end time: the pull request that adds `kill_switch.drain_until`
-        # serves it as admission.kill_switch()["drain_until"], in ISO text, and it shows here.
-        "until": switch.get("drain_until"),
+        # None for a drain only a person ends (scheduler/drain.py).
+        "until": switch["drain_until"],
     }
 
 
