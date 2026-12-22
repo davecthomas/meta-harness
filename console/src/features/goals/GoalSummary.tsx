@@ -94,7 +94,12 @@ export function GoalSummary({ goal, changes }: { goal: Goal; changes: boolean })
           [
             "How much Muxxy does without asking",
             <Editable goalId={goal.id} step={4} what="how much Muxxy does without asking" field="autonomy" changes={changes}>
-              <Text size="sm">{AUTONOMY[autonomyOf(goal)].label}: {AUTONOMY[autonomyOf(goal)].says}</Text>
+              {/* A type with a merge stage merges by its stop, so its level's words about merging would mislead. */}
+              <Text size="sm">
+                {goal.stages?.includes("merge")
+                  ? `${AUTONOMY[autonomyOf(goal)].label}. ${goal.stop === "merge" ? "Muxxy merges the pull request once its checks and review pass, as Stop after says." : "You merge the pull request: the goal stops after Review and fix."}`
+                  : `${AUTONOMY[autonomyOf(goal)].label}: ${AUTONOMY[autonomyOf(goal)].says}`}
+              </Text>
             </Editable>,
             TIPS.autonomy,
           ],

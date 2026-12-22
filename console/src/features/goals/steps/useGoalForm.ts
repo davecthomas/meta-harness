@@ -190,7 +190,8 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   const reviewsFirst = kind ? kind.stages[0] === "review" : source === "spec";
   // What the goal is sent and the page says: only what this start shows. The stop picked while the type offers it,
   // else the type's last stage. Null while Stop after does not show, so the goal stops after its type's last stage.
-  const lastStage = stages[stages.length - 1];
+  // The stop a new goal starts on: the type's own default, else its last stage (a pull request goal starts on build).
+  const lastStage = kind?.default_stop ?? (source === "pull_request" ? "build" : stages[stages.length - 1]);
   const stopsAfter: Stage | null = stopChoices.length < 2 ? null : stopAfter && stopChoices.includes(stopAfter) ? stopAfter : lastStage;
   const plansOnly = stopsAfter === "plan";
   // Whether the goal stops before it is planned: after its document's review, or once its fix lands. Only a goal

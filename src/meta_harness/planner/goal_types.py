@@ -100,11 +100,13 @@ class GoalType:
     stages: tuple[str, ...]
     may_stop_after: tuple[str, ...]
     sysadmin: bool = False
+    # The stop a new goal of the type starts on when it names none; None: its last stage.
+    default_stop: str | None = None
 
     @property
     def last(self) -> str:
-        """The stage a goal of the type stops after unless it is told to stop sooner."""
-        return self.stages[-1]
+        """The stage a goal of the type stops after unless it is told to stop sooner: its default stop."""
+        return self.default_stop or self.stages[-1]
 
 
 # Issues that exist, by label, picked by hand or assigned to Muxxy.
@@ -119,7 +121,8 @@ DESCRIBE = GoalType("describe", (PLAN, BUILD), (PLAN, BUILD))
 WATCH = GoalType("watch", (PLAN, BUILD), (BUILD,))
 # A pull request Muxxy did not open, which its one task reviews and fixes (sweep.py, tasks/kinds.py PULL_REQUEST). It
 # starts with an empty plan its creator approved, as a watch does, so no planning run spends on it.
-PULL_REQUEST = GoalType("pull_request", (BUILD, MERGE), (BUILD, MERGE))
+# It starts on Review and fix: a person merges the pull request someone else wrote unless the goal's owner picks Merge.
+PULL_REQUEST = GoalType("pull_request", (BUILD, MERGE), (BUILD, MERGE), default_stop=BUILD)
 # The issues System health files, watched by the Self-healing system goal (self_healing.py).
 SELF_HEALING = GoalType("self_healing", (PLAN, BUILD), (BUILD,), sysadmin=True)
 TYPES = (ISSUES, SPEC, DESCRIBE, WATCH, PULL_REQUEST, SELF_HEALING)
@@ -586,6 +589,7 @@ def served(kind: GoalType) -> dict[str, Any]:
         "stages": list(kind.stages),
         "may_stop_after": list(kind.may_stop_after),
         "labels": said.stage_labels(kind.name, kind.stages),
+        "default_stop": kind.last,
         "sysadmin": kind.sysadmin,
     }
 

@@ -24,7 +24,7 @@ from typing import Any
 import psycopg
 from fastapi import Depends, FastAPI
 
-from meta_harness import code_hosts, errors, local_repos, owners
+from meta_harness import code_hosts, db, errors, local_repos, owners, work
 from meta_harness.planner import goal_types, muxxy_devs, plans, store
 from meta_harness.tasks import kinds
 
@@ -154,21 +154,43 @@ def refuse_merge_on_own(repos: list[str], stop: str) -> None:
         )
 
 
-def refuse_held(conn: psycopg.Connection, pull_request: str) -> None:
-    """Refuses a pull request an open goal already holds, naming that goal when the person may read it: two tasks
-    pushing fixes to one branch would undo each other's work. Run in the save's transaction."""
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT id, audience, owner, created_by FROM planner.goal WHERE pull_request = %s AND status = ANY(%s)",
-            (pull_request, list(store.OPEN_GOAL_STATUSES)),
-        )
-        row = cur.fetchone()
+# The unique index that holds a pull request to one open goal (planner migration 0132).
+HELD_INDEX = "goal_open_pull_request"
+
+
+def refuse_held(conn: psycopg.Connection, pull_request: str, but: str = "") -> None:
+    """Refuses a pull request an open goal other than `but` already holds, naming that goal when the person may read
+    it: two tasks pushing fixes to one branch would undo each other's work. Run in the transaction that saves or
+    reopens the goal: it locks the pull request until that transaction ends, so a second save waits, then sees the
+    first. The look reads as the deployment, since the row rules hide other people's goals from the person who asks."""
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"pull-request:{pull_request}",))
+    with db.session(work.Work.for_deployment("the goals that hold a pull request"), autocommit=True) as read:
+        row = read.execute(
+            "SELECT id, audience, owner, created_by FROM planner.goal "
+            "WHERE pull_request = %s AND status = ANY(%s) AND id <> %s",
+            (pull_request, list(store.OPEN_GOAL_STATUSES), but),
+        ).fetchone()
     if row is None:
         return
-    goal: dict[str, Any] = dict(zip(("id", "audience", "owner", "created_by"), row, strict=True))
-    named = owners.named_goal(goal)
-    holder = f"goal {named}" if named else "another person's goal"
-    raise errors.YoursToFix(f"{holder} is already working on this pull request: open that goal, or pick another one")
+    raise held(dict(zip(("id", "audience", "owner", "created_by"), row, strict=True)))
+
+
+def held(goal: dict[str, Any] | None) -> errors.YoursToFix:
+    """The refusal of a pull request another open goal holds: that goal, named when the person may read it, or None
+    when only the index saw it (two saves at once)."""
+    named = owners.named_goal(goal) if goal is not None else ""
+    holder = f"goal {named}" if named else "another goal"
+    return errors.YoursToFix(f"{holder} is already working on this pull request: open that goal, or pick another one")
+
+
+def refuse_reopen(conn: psycopg.Connection, goal: dict[str, Any], fields: dict[str, Any]) -> None:
+    """Refuses to reopen a pull request goal whose pull request another open goal took since it ended."""
+    status = fields.get("status")
+    if not goal.get("pull_request") or status not in store.OPEN_GOAL_STATUSES:
+        return
+    if goal.get("status") in store.OPEN_GOAL_STATUSES:
+        return
+    refuse_held(conn, str(goal["pull_request"]), but=str(goal["id"]))
 
 
 def task_ref(goal_id: str) -> str:

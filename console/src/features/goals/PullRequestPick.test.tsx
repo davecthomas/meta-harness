@@ -13,11 +13,11 @@ function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 }
 
-function Harness() {
-  const [pull, setPull] = useState<PullPick | null>(null);
+function Harness({ repo = "o/a", start = null }: { repo?: string; start?: PullPick | null }) {
+  const [pull, setPull] = useState<PullPick | null>(start);
   return (
     <MantineProvider theme={theme}>
-      <PullRequestPick repo="o/a" value={pull} onChange={setPull} />
+      <PullRequestPick repo={repo} value={pull} onChange={setPull} />
       <output data-testid="value">{pull ? `${pull.repo}#${pull.number}` : ""}</output>
     </MantineProvider>
   );
@@ -51,4 +51,11 @@ test("when the list cannot be read, the field says why and takes a pasted addres
   fireEvent.change(typed, { target: { value: "https://github.com/o/a/pull/7" } });
 
   await waitFor(() => expect(screen.getByTestId("value").textContent).toBe("o/a#7"));
+});
+
+test("a pick from another repo is cleared once the repo changes", async () => {
+  vi.stubGlobal("fetch", vi.fn(() => respond({ repo: "o/b", pulls: [] })));
+  render(<Harness repo="o/b" start={{ repo: "o/a", number: 12, url: "https://github.com/o/a/pull/12", title: "Fix" }} />);
+
+  await waitFor(() => expect(screen.getByTestId("value").textContent).toBe(""));
 });

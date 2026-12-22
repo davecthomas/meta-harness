@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Select, Stack, Text, TextInput } from "@mantine/core";
 import { api, type OpenPull } from "../../api";
 import { useData } from "../../data";
@@ -27,6 +28,10 @@ const named = (pull: OpenPull): string => `#${pull.number} ${pull.title}${pull.a
 export function PullRequestPick({ repo, value, onChange }: { repo: string | undefined; value: PullPick | null; onChange: (next: PullPick | null) => void }) {
   const read = useData(repo ? api.repoPulls(repo) : null);
   const pulls = read.data?.pulls ?? null;
+  // A pick from another repo is no pick once the repo changes.
+  useEffect(() => {
+    if (value && repo && value.repo.toLowerCase() !== repo.toLowerCase()) onChange(null);
+  }, [repo, value, onChange]);
   if (!repo) return <Text size="sm" c="dimmed">Choose the repository in step 2 first.</Text>;
   if (!pulls && read.error) {
     return (

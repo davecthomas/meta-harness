@@ -109,10 +109,7 @@ def test_the_spec_type_reviews_first_and_only_the_watching_ones_never_stop_after
         "pull_request": ("build", "merge"),
         "self_healing": ("build",),
     }
-    assert {kind.name: kind.last for kind in goal_types.TYPES} == {
-        **{kind.name: "build" for kind in goal_types.TYPES},
-        "pull_request": "merge",
-    }
+    assert {kind.last for kind in goal_types.TYPES} == {"build"}, "a pull request goal starts on Review and fix too"
     assert [kind.name for kind in goal_types.TYPES if kind.sysadmin] == ["self_healing"]
     # Only a type with a merge stage merges by its stop; every other type merges as its autonomy says.
     assert [kind.name for kind in goal_types.TYPES if goal_types.merges_by_stop(kind)] == ["pull_request"]
@@ -279,6 +276,7 @@ def test_the_planner_serves_every_goal_type_in_the_order_new_goal_offers_them(wo
         "stages": ["review", "improve", "plan", "build"],
         "may_stop_after": ["review", "improve", "plan", "build"],
         "labels": {"review": "Review", "improve": "Improve", "plan": "Plan", "build": "Build"},
+        "default_stop": "build",
         "sysadmin": False,
     }
     # A pull request goal's build is its review and its fixes, and its merge is a stop of its own.
