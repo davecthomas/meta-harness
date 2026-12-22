@@ -1,11 +1,11 @@
 import { withParam } from "../../components/withParam";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { TIPS } from "../help/tips";
 import { DeleteCanceled } from "./DeleteCanceled";
 import { forSystemHealth } from "./GoalHistory";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Link } from "react-router-dom";
-import { Anchor, Badge, Button, Checkbox, Group, Progress, SegmentedControl, Select, Stack, Table, Text, Tooltip } from "@mantine/core";
+import { Anchor, Badge, Button, Checkbox, Group, Progress, SegmentedControl, Stack, Text, Tooltip } from "@mantine/core";
 import { IconPlus } from "@tabler/icons-react";
 import { OPEN_GOAL_STATUSES, goalLabel, goalTitle, api, type Goal } from "../../api";
 import { goalBadge } from "../../components/Outside";
@@ -15,11 +15,13 @@ import { PAGE } from "./goalsToWaitFor";
 import { useRowKeys } from "../../components/rowKeys";
 import { issueSourceLabel } from "./issueSource";
 import { budgetColor, budgetOf } from "./budget";
-import { budgetLine, costOf, sortGoals, spendHidden, totals, usedPercent, type SortKey } from "./goalCost";
+import { budgetLine, costOf, spendHidden, totals, usedPercent } from "./goalCost";
+import type { GoalSort } from "./api";
+import { ColumnTable, type Column } from "../../components/ColumnTable";
+import { useSort, type Direction } from "../../components/sort";
 import { dateTimeWithZone, money } from "../../display";
-import { RowCards } from "../../components/RowCards";
 import { may } from "./moves";
-import { type Head, DataTable, Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, NameCell, usePageTitle } from "../../components/ui";
+import { Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, usePageTitle } from "../../components/ui";
 import { useAccess } from "../../access";
 
 const FILTERS: Record<string, { label: string; statuses: string[] }> = {
@@ -30,23 +32,23 @@ const FILTERS: Record<string, { label: string; statuses: string[] }> = {
   all: { label: "All", statuses: [] },
 };
 
-// Each column by its heading and the cell it draws (goalCells). User shows only to a sysadmin, whose list holds
-// every user's goals.
-const COLUMNS = [
-  ["Goal", "name"],
-  ["User", "user"],
-  ["Status", "status"],
-  ["Cost", "cost"],
-  ["Budget", "budget"],
-  ["Issues come from", "source"],
-  ["Label", "label"],
-  ["Repos", "repos"],
-  ["Created", "created"],
-] as const;
-type Column = (typeof COLUMNS)[number];
+// Each column by its key, its heading, the sort key the server takes for it and the direction its first press
+// takes. User shows only to a reader whose list holds other people's goals.
+const COLUMNS: { key: string; label: string; sort: GoalSort; first?: Direction }[] = [
+  { key: "name", label: "Goal", sort: "title" },
+  { key: "user", label: "User", sort: "user" },
+  { key: "status", label: "Status", sort: "status" },
+  { key: "cost", label: "Cost", sort: "cost", first: -1 },
+  { key: "budget", label: "Budget", sort: "budget", first: -1 },
+  { key: "source", label: "Issues come from", sort: "source" },
+  { key: "label", label: "Label", sort: "label" },
+  { key: "repos", label: "Repos", sort: "repos" },
+  { key: "created", label: "Created", sort: "created", first: -1 },
+];
 // The columns whose names a new user may not know, each with its "i".
 const COLUMN_TIPS: Record<string, string> = { Cost: TIPS.cost, Budget: TIPS.budget, "Issues come from": TIPS.issuesFrom, Label: TIPS.label, Repos: TIPS.repos };
-const headOf = ([name]: Column): Head => (COLUMN_TIPS[name] ? [name, COLUMN_TIPS[name]] as const : name);
+// The page opens on the newest goals.
+const NEWEST = { column: "created", direction: -1 } as const;
 
 // What each column shows for a goal, for the table's cells and the phone's cards alike.
 function goalCells(g: Goal) {
@@ -103,10 +105,12 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
   const others = !system && (access.reads("others_goal") || access.reads("team_goal"));
   const onlyMine = params.get("mine") === "1";
   const mine = system ? access.changes("system_goal") : !others || onlyMine;
-  const columns = COLUMNS.filter(([name]) => others || name !== "User");
+  const keys = COLUMNS.filter((c) => others || c.key !== "user");
+  const sort = useSort(keys.map((c) => c.key), NEWEST);
+  const order = { sort: COLUMNS.find((c) => c.key === sort.column)!.sort, descending: sort.direction === -1 };
   const choose = (name: string, value: string | null) => setParams((was) => withParam(was, name, value));
   // Read through the store: a goal that changes shows in place, and one that leaves the filter leaves the list.
-  const goals = useReadPages((offset, limit) => api.goals(FILTERS[show].statuses, offset, limit, mine), 50, `goals:${show}:${mine}`, PAGE);
+  const goals = useReadPages((offset, limit) => api.goals(FILTERS[show].statuses, offset, limit, mine, order), 50, `goals:${show}:${mine}:${order.sort}:${order.descending}`, PAGE);
   // With nothing open, the page opens on the goals that were met, so it shows something useful.
   useEffect(() => {
     if (!asked && goals.total === 0) setParams((was) => withParam(was, "show", "met"), { replace: true });
@@ -114,8 +118,8 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
 
   // j and k move through the goals, Enter opens the one picked.
   const navigate = useNavigate();
-  const [sort, setSort] = useState<SortKey>("newest");
-  const shown = sortGoals(goals.items.filter((g) => forSystemHealth(g) === system), sort);
+  // The server orders every goal the filter matches: the page keeps that order.
+  const shown = goals.items.filter((g) => forSystemHealth(g) === system);
   const picked = useRowKeys(shown.length, (i) => navigate(`/goals/${shown[i].id}`));
   const sum = totals(shown);
   // Under Canceled, the goals the person checked to delete. A goal that left the list is dropped from the picks.
@@ -129,19 +133,18 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
   const toggle = (id: string, on: boolean) => setChecked((was) => (on ? [...was, id] : was.filter((x) => x !== id)));
   const pick = (g: Goal) =>
     may(g, "delete") ? <Checkbox aria-label={`Select ${goalTitle(g)}`} checked={checked.includes(g.id)} onChange={(e) => toggle(g.id, e.currentTarget.checked)} /> : null;
-  const heads = columns.map(headOf);
-  const head = pickable
-    ? [
-        <Checkbox
-          key="all"
-          aria-label="Select all"
-          checked={ids.length === deletable.length}
-          indeterminate={!!ids.length && ids.length < deletable.length}
-          onChange={(e) => setChecked(e.currentTarget.checked ? deletable.map((g) => g.id) : [])}
-        />,
-        ...heads,
-      ]
-    : heads;
+  // The cells are drawn once for the table and the phone's cards. The server sorts, so a column's value is only a
+  // mark that it sorts.
+  const cells = (g: Goal) => goalCells(g);
+  const table: Column<Goal>[] = keys.map((c) => ({
+    key: c.key,
+    label: c.label,
+    info: COLUMN_TIPS[c.label],
+    cell: (g: Goal) => cells(g)[c.key as keyof ReturnType<typeof goalCells>],
+    value: () => null,
+    first: c.first,
+    name: c.key === "name",
+  }));
 
   return (
     <>
@@ -157,19 +160,14 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
         />
         <Group gap="sm">
           {others && <Checkbox label="Only mine" checked={onlyMine} onChange={(e) => choose("mine", e.currentTarget.checked ? "1" : null)} />}
-          <Select
-            size="xs"
-            w={200}
-            aria-label="Sort goals"
-            value={sort}
-            onChange={(value) => setSort((value as SortKey) ?? "newest")}
-            data={[
-              { value: "newest", label: "Newest first" },
-              { value: "cost", label: "Most expensive first" },
-              { value: "used", label: "Most budget used first" },
-            ]}
-            allowDeselect={false}
-          />
+          {pickable && (
+            <Checkbox
+              aria-label="Select all"
+              checked={ids.length === deletable.length}
+              indeterminate={!!ids.length && ids.length < deletable.length}
+              onChange={(e) => setChecked(e.currentTarget.checked ? deletable.map((g) => g.id) : [])}
+            />
+          )}
           {deleting && goals.total !== null && <DeleteCanceled ids={ids} titles={Object.fromEntries(shown.map((g) => [g.id, goalTitle(g)]))} onChanged={() => setChecked([])} />}
           <Refreshing on={goals.refreshing} />
           {goals.total !== null && !system && <Text size="sm" c="dimmed">{shown.length} of {goals.total - (goals.items.length - shown.length)}</Text>}
@@ -178,42 +176,15 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
       <ErrorAlert error={goals.error} />
       {goals.items.length ? (
         <>
-        <RowCards
-          table={
-            <DataTable head={head} minWidth={980}>
-              {shown.map((g, i) => {
-                const c = goalCells(g);
-                return (
-                  <Table.Tr key={g.id} data-picked={picked === i || undefined} bg={picked === i ? "var(--mantine-color-default-hover)" : undefined}>
-                    {pickable && <Table.Td>{pick(g)}</Table.Td>}
-                    {columns.map(([, cell]) =>
-                      cell === "name" ? (
-                        <NameCell key={cell}>{c.name}</NameCell>
-                      ) : (
-                        <Table.Td key={cell} miw={cell === "budget" ? 150 : undefined} data-testid={cell === "cost" || cell === "budget" || cell === "user" ? `${cell}-${g.id}` : undefined}>
-                          {c[cell]}
-                        </Table.Td>
-                      ),
-                    )}
-                  </Table.Tr>
-                );
-              })}
-            </DataTable>
-          }
-          cards={shown.map((g, i) => {
-            const c = goalCells(g);
-            return {
-              key: g.id,
-              name: pickable && may(g, "delete") ? (
-                <Group gap="xs" wrap="nowrap">
-                  {pick(g)}
-                  {c.name}
-                </Group>
-              ) : c.name,
-              picked: picked === i,
-              fields: columns.filter(([, cell]) => cell !== "name").map(([name, cell]) => [name, c[cell]] as [string, ReactNode]),
-            };
-          })}
+        <ColumnTable
+          rows={shown}
+          columns={table}
+          rowKey={(g) => g.id}
+          sort={sort}
+          picked={picked ?? undefined}
+          lead={pickable ? pick : undefined}
+          cardActions={pickable ? pick : undefined}
+          rowProps={(g, i) => ({ "data-testid": `goal-${g.id}`, "data-picked": picked === i || undefined, bg: picked === i ? "var(--mantine-color-default-hover)" : undefined })}
         />
         <Text size="sm" mt="xs" data-testid="goal-totals">
           {shown.length} goal{shown.length === 1 ? "" : "s"} listed: {money(sum.cost)} spent
