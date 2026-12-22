@@ -1338,7 +1338,7 @@ pressed, and leaving with answers given asks first.
    the planned tasks in Muxxy.
 3. What the goal is made of: a label with its open issues listed, issues picked by hand, or the tracker's assigned
    issues; a spec from a repo file, a tracker issue or an upload (`SpecField.tsx`); or the description. **Stop after**
-   asks where the goal stops ([Goal types](#goal-types)). A tracker with parents offers to create an epic for the
+   is a slider over the type's stages ([Goal types](#goal-types)). A tracker with parents offers to create an epic for the
    planned issues.
 4. How it runs: the autonomy level (the user's last choice), adversarial plan review (the user's last choice) and the budget
    (the user's planner default). More holds priority, parallel tasks, allowed overage (10%, once there is a
@@ -1502,10 +1502,10 @@ improvement to `plan`, sets its stop to `plan`, reads the document where it live
 (`service.plan_document`). **Plan and build** (the move `plan_build_document`) does the same with its stop at `build`,
 so approving its plan builds it. **Build this plan** moves the stop to `build` as before. The need of a goal that
 stopped after its review is `improve_document`, and after its improvement `plan_document`; each holds its later stops
-(`stops`), drawn as one button each. New goal's step 3 asks **Stop after** for every type: the stages the type may stop
+(`stops`), drawn as one button each. New goal's step 3 shows **Stop after** as a slider (`steps/StopSlider.tsx`) for every type, and step 2 does for the Self-healing system. The track holds the type's stages, and further right, Muxxy does more. The slider picks among the stages the type may stop
 after, as `GET /v1/goals/types` serves them (`may_stop_after`), with its last stage picked (`steps/useGoalForm.ts`).
 Issues and a description offer Plan or Build, and a document Review, Improve, Plan or Build. A type that may stop
-after one stage only, a watch and the Self-healing system, shows no control and sends no stop. While the list cannot
+after one stage only, a watch and the Self-healing system, shows the slider disabled at that stage and sends no stop. While the list cannot
 be read, the control says why and offers every stage, except for a watching goal, which it offers none, and the
 create route refuses one the type lacks. Only a document has a stage before its plan, so only a document's button
 says it reviews. New goal sends `stops_after`. Change goal shows the saved stop the same way, locked, and sends none.
