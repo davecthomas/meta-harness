@@ -312,3 +312,43 @@ def test_a_goal_paused_by_deprovisioning_its_owner_records_the_change_and_keeps_
     finally:
         with db.connect(autocommit=True) as conn:
             conn.execute("DELETE FROM planner.goal WHERE id = %s", (goal_id,))
+
+
+def test_a_sent_invite_is_recorded_each_time_and_refused_for_no_one_to_invite(world):
+    client, events = world
+    client.post("/v1/admin/users", json={"email": "pat@example.com", "role": "user"}, headers=OPERATOR)
+    assert _users(client)["pat@example.com"]["invite_sent_at"] is None
+
+    first = client.post("/v1/admin/users/pat%40example.com/invite-sent", headers=OPERATOR)
+    assert first.status_code == 200 and first.json()["invite_sent_at"]
+    second = client.post("/v1/admin/users/pat%40example.com/invite-sent", headers=OPERATOR)
+    assert second.json()["invite_sent_at"] > first.json()["invite_sent_at"]
+    assert _users(client)["pat@example.com"]["invite_sent_at"] == second.json()["invite_sent_at"]
+    assert events.events.count(("user_invite_sent", {"email": "pat@example.com"})) == 2
+
+    assert client.post("/v1/admin/users/nobody%40example.com/invite-sent", headers=OPERATOR).status_code == 404
+    client.post("/v1/admin/users/pat@example.com/signed-in", headers=OPERATOR)
+    signed = client.post("/v1/admin/users/pat%40example.com/invite-sent", headers=OPERATOR)
+    assert signed.status_code == 409 and "has signed in already" in signed.json()["detail"]
+    client.delete("/v1/admin/users/pat@example.com", headers=OPERATOR)
+    assert client.post("/v1/admin/users/pat%40example.com/invite-sent", headers=OPERATOR).status_code == 404
+
+    for role in ("user", "muxxy_dev"):
+        denied = client.post("/v1/admin/users/pat%40example.com/invite-sent", headers={**OPERATOR, "X-MH-Role": role})
+        assert denied.status_code == 403
+
+
+def test_inviting_again_clears_the_send_and_the_edges_first_list_counts_as_sent(world):
+    client, _ = world
+    client.post("/v1/admin/users", json={"email": "pat@example.com"}, headers=OPERATOR)
+    client.post("/v1/admin/users/pat%40example.com/invite-sent", headers=OPERATOR)
+    client.delete("/v1/admin/users/pat@example.com", headers=OPERATOR)
+    again = client.post("/v1/admin/users", json={"email": "pat@example.com"}, headers=OPERATOR)
+    assert again.json()["invite_sent_at"] is None
+
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM planner.console_user")
+    client.post(
+        "/v1/admin/users/seed", json={"users": [{"email": "eve@example.com", "role": "user"}]}, headers=OPERATOR
+    )
+    assert _users(client)["eve@example.com"]["invite_sent_at"]

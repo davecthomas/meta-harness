@@ -263,6 +263,8 @@ export interface GoalTypeShown {
   may_stop_after: Stage[];
   // Each stage's name as the type says it (said.stage_labels): read through stageLabel.
   labels?: Partial<Record<string, string>>;
+  // The stop a new goal of the type starts on, when it names none (goal_types.GoalType.last).
+  default_stop?: Stage;
   sysadmin: boolean;
 }
 

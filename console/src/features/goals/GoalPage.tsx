@@ -388,7 +388,8 @@ export function GoalPage() {
               )}
             </Text>
             <DescriptionField goal={goal} readOnly={!changes} />
-            {changes && <ImproveLink goal={goal} />}
+            {/* A pull request goal's words are locked: it plans nothing, so there is nothing for AI to improve. */}
+            {changes && !goal.pull_request && <ImproveLink goal={goal} />}
             <Group gap="xs"><StatusBadge status={goalBadge(goal)} label={goalLabel(goal, goalBadge(goal))} /><Text size="sm" c="dimmed" ff="monospace">{goal.id}</Text></Group>
             <StageLine goal={goal} />
           </Stack>
