@@ -144,7 +144,7 @@ test.each<[string, Partial<AutoscaleStanding>, Partial<VmPlan>, string]>([
   ["one that moves as soon as Muxxy may deploy again", { waits: "quiet", machine_type: "n2-highmem-32", not_before: AT, by: AT }, LARGER, `${WANTED} Muxxy moves it to n2-highmem-32 on ${at}.`],
   ["one that waits for no quiet moment", { waits: "next_deploy", machine_type: "n2-highmem-32", not_before: AT, by: AT }, LARGER, `${WANTED} Muxxy moves it to n2-highmem-32 at the next deploy, or on ${at}.`],
   ["a smaller size, which has no time by which it moves", { waits: "quiet", machine_type: "e2-highmem-8" }, SMALLER, `${FEW} Muxxy moves it to e2-highmem-8 when no sandbox is alive.`],
-  ["a smaller size that waits for its days", { waits: "days", machine_type: "e2-highmem-8" }, LATER, "Muxxy shrinks once it has 28 days of records. It has 19."],
+  ["a smaller size that waits for its days", { waits: "days", machine_type: "e2-highmem-8" }, LATER, "Muxxy shrinks the VM to e2-highmem-8 once it has 28 days of records. It has 19."],
   ["a deploy under way", { waits: "deploy", machine_type: "n2-highmem-32" }, LARGER, "A deploy is moving the VM to n2-highmem-32."],
   ["a move no deploy could make", { waits: "failed", machine_type: "n2-highmem-32", tries: 3 }, LARGER, "Muxxy could not move the VM to n2-highmem-32 in 3 deploys."],
   [

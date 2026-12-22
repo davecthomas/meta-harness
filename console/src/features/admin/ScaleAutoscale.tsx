@@ -129,7 +129,7 @@ export function autoscaleSaid(autoscale: AutoscaleStanding, plan: VmPlan | null,
   const holds = slots === null ? "" : ` The VM holds ${number(slots)}.`;
   switch (waits) {
     case "days":
-      return `Muxxy shrinks ${records}`;
+      return `Muxxy shrinks the VM to ${target} ${records}`;
     case "deploy":
       return `A deploy is moving the VM to ${target}.`;
     case "failed":
