@@ -50,6 +50,7 @@ BY_GOAL = (
     "planner.goal_update",
     "planner.health_problem",
     "planner.issue_link",
+    "planner.issue_moved",
     "planner.plan",
     "planner.plan_left_out",
     "planner.plan_review",

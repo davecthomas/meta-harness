@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any, Protocol
+from typing import Any, LiteralString, Protocol
 
 import psycopg
 from psycopg.rows import dict_row
@@ -784,9 +784,11 @@ def goal_title(title: str | None, statement: str) -> str:
 HOLDS = work.Work.for_deployment("which goal holds an issue")
 
 
-def holding(conn: psycopg.Connection, refs: list[str]) -> dict[str, dict[str, str]]:
-    """For each ref an open goal holds, whoever owns the goal, that goal's id and title. One the asker may not see
-    has no title, and is named as owners.named_goal names it: `system`, or "" for another person's."""
+def holding(conn: psycopg.Connection, refs: list[str], ended: bool = False) -> dict[str, dict[str, Any]]:
+    """For each ref a goal holds (an open goal; an ended one too when `ended`), whoever owns the goal, that goal's
+    id and title. One the asker may not see has no title, and is named as owners.named_goal names it: `system`, or
+    "" for another person's. With `ended`, each also says `system_health` (a System health goal) and `another`
+    (another person's goal), so a reader can word those cases."""
     if not refs:
         return {}
     with db.step_as(conn, HOLDS):
@@ -794,12 +796,14 @@ def holding(conn: psycopg.Connection, refs: list[str]) -> dict[str, dict[str, st
             "SELECT l.ref, l.goal_id, g.audience, g.owner, g.created_by, g.title, g.statement "
             "FROM planner.issue_link l JOIN planner.goal g ON g.id = l.goal_id "
             "WHERE l.ref = ANY(%s) AND g.status = ANY(%s) AND NOT l.dropped",
-            (refs, list(OPEN_GOAL_STATUSES)),
+            (refs, sorted(GOAL_STATUSES) if ended else list(OPEN_GOAL_STATUSES)),
         ).fetchall()
     found = {}
     for ref, goal_id, audience, owner, created_by, title, statement in rows:
         named = owners.named_goal({"id": goal_id, "audience": audience, "owner": owner, "created_by": created_by})
         found[ref] = {"id": named, "title": goal_title(title, statement) if named == goal_id else ""}
+        if ended:
+            found[ref] |= {"system_health": audience == owners.SYSADMIN, "another": named == ""}
     return found
 
 
@@ -1018,7 +1022,7 @@ def _add_ref(conn: psycopg.Connection, goal_id: str, ref: str, repo: str, said: 
             if not row["dropped"] and said is not None:
                 said.append(f"{ref} moved here from {''.join(_said_goal(row))}.")
             # Another goal removed it or has ended: that goal's mark goes, and this goal takes the issue as new.
-            conn.execute("DELETE FROM planner.issue_link WHERE ref = %s", (ref,))
+            move_link(conn, ref, goal_id)
             row = None
         if row and row["dropped"]:
             # This goal removed it, and the operator has added it back: it is held again, with no task.
@@ -1096,22 +1100,58 @@ def mark_removed(conn: psycopg.Connection, goal_id: str, refs: list[str]) -> Non
     )
 
 
+# Which links move_link may take from the goal that has them.
+_MOVABLE: dict[str, LiteralString] = {
+    "any": "",
+    "ended": " AND goal_id IN (SELECT id FROM planner.goal WHERE NOT (status = ANY(%(open)s)))",
+    "dropped": " AND dropped",
+}
+
+
+def move_link(conn: psycopg.Connection, ref: str, taker: str | None = None, only: str = "any") -> bool:
+    """Delete another goal's link of an issue so a new goal can take it, and record that the goal lost it
+    (planner.issue_moved) in the same transaction. The only place that deletes another goal's link. taker: the goal
+    that takes the issue; its own link stays. only: `ended` for a link whose goal has ended, `dropped` for one the
+    goal removed, `any` for a link the caller has already judged. Returns whether a link was taken.
+    Which goal has the issue now is not stored: it is read from issue_link."""
+    with conn.transaction():
+        taken = conn.execute(
+            "WITH gone AS (DELETE FROM planner.issue_link WHERE ref = %(ref)s AND goal_id IS DISTINCT FROM %(taker)s"
+            + _MOVABLE[only]
+            + " RETURNING goal_id, ref, title, repo) "
+            + "INSERT INTO planner.issue_moved (goal_id, ref, title, repo) "
+            "SELECT goal_id, ref, COALESCE(title, ''), COALESCE(repo, '') FROM gone "
+            "ON CONFLICT (goal_id, ref) DO UPDATE SET moved_at = now(), title = EXCLUDED.title, repo = EXCLUDED.repo",
+            {"ref": ref, "taker": taker, "open": list(OPEN_GOAL_STATUSES)},
+        )
+        return taken.rowcount > 0
+
+
 def release_from_ended_goal(conn: psycopg.Connection, ref: str) -> bool:
     """Delete an issue's link when the goal that holds it has ended (met or canceled), so another goal takes the
     issue as one it has not seen. Returns whether it was released; a link an open goal holds stays."""
-    with conn.transaction():
-        done = conn.execute(
-            "DELETE FROM planner.issue_link l USING planner.goal g "
-            "WHERE l.ref = %s AND g.id = l.goal_id AND NOT (g.status = ANY(%s))",
-            (ref, list(OPEN_GOAL_STATUSES)),
-        )
-        return done.rowcount > 0
+    return move_link(conn, ref, only="ended")
 
 
 def forget_link(conn: psycopg.Connection, ref: str) -> None:
     """Delete the mark a goal left on an issue it removed, when another goal takes the issue."""
-    with conn.transaction():
-        conn.execute("DELETE FROM planner.issue_link WHERE ref = %s AND dropped", (ref,))
+    move_link(conn, ref, only="dropped")
+
+
+def moved_from(conn: psycopg.Connection, goal_id: str) -> list[dict[str, Any]]:
+    """The issues other goals took from this goal, newest first, each with its ref, title, repo and moved_at and
+    the goal that has it now (`holder`: id and title, null when no goal has it). An issue this goal holds again
+    is left out. The holder is read from issue_link each time, ended goals included."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT m.ref, m.title, m.repo, m.moved_at FROM planner.issue_moved m WHERE m.goal_id = %s "
+            "AND NOT EXISTS (SELECT 1 FROM planner.issue_link l WHERE l.ref = m.ref AND l.goal_id = m.goal_id "
+            "AND NOT l.dropped) ORDER BY m.moved_at DESC",
+            (goal_id,),
+        )
+        moved = cur.fetchall()
+    held = holding(conn, [row["ref"] for row in moved], ended=True)
+    return [{**row, "holder": held.get(row["ref"])} for row in moved]
 
 
 def save_sizing(
@@ -1498,7 +1538,7 @@ def _plan_row(cur: psycopg.Cursor[Any], goal_id: str, ref: str, repo: str) -> di
         if row and row["id"] != goal_id:
             if _holds(row):
                 raise GoalError(_refused(ref, row))
-            cur.execute("DELETE FROM planner.issue_link WHERE ref = %s", (ref,))
+            move_link(cur.connection, ref, goal_id)
             row = None
         if row is None:
             cur.execute(

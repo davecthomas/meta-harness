@@ -3313,7 +3313,8 @@ def create_app(
     @app.get("/v1/goals/{goal_id}/issues")
     async def goal_issues(goal_id: str, who: str = Depends(operator)) -> dict:
         """Each of the goal's issues with its task's status, pull request URL, pull request state and checks,
-        the goal's status, and for a goal no sweep covers, when its issues' states were read from the tracker.
+        the goal's status, `moved` (the issues another goal took from it, newest first, each with the goal that has it
+        now), and for a goal no sweep covers, when its issues' states were read from the tracker.
 
         The task's facts come from the Task API and the events recorded on it, never from the task
         service's tables.
@@ -3322,8 +3323,21 @@ def create_app(
         states = await current_states(goal)
         shown, own = await asyncio.to_thread(issues_view, goal_id, goal)
         await read_missing_titles(goal, shown)
-        answer = {"goal_id": goal_id, "goal_status": goal["status"], **states, "issues": shown, "own_tasks": own}
+        moved = await asyncio.to_thread(moved_issues, goal_id)
+        answer = {
+            "goal_id": goal_id,
+            "goal_status": goal["status"],
+            **states,
+            "issues": shown,
+            "own_tasks": own,
+            "moved": moved,
+        }
         return owners.spend_shown(goal, answer)
+
+    def moved_issues(goal_id: str) -> list[dict]:
+        """The issues other goals took from this goal, newest first, with the goal that has each now."""
+        with app.state.pool.connection() as conn:
+            return store.moved_from(conn, goal_id)
 
     @app.get("/v1/goals/{goal_id}/cancel-effects")
     def goal_cancel_effects(goal_id: str, who: str = Depends(operator)) -> dict:
