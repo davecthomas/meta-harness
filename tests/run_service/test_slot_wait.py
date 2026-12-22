@@ -53,7 +53,6 @@ class World:
         self.given: set[str] = set()
         self.asks: list[str] = []
         self.gave_up: list[str] = []
-        self.tries_to_give_up = 0
         self.runs: list[HarnessRequest] = []
         self.statuses: list[TaskStatusRequest] = []
         self.recorded: list[AttemptRecord] = []
@@ -64,7 +63,8 @@ class World:
         self.taken = asyncio.Event()
         # What a run's end is, given its request and its own result; an error to raise in its place.
         self.ends: Callable[[HarnessRequest, HarnessResult], HarnessResult] = lambda request, result: result
-        # Whether the scheduler answers, and takes a slot back, and whether the task service takes the words of a wait.
+        # Whether the scheduler answers an ask, whether it takes a slot back, and whether the task service takes the
+        # words of a wait.
         self.answers = True
         self.takes_back = True
         self.takes_the_wait = True
@@ -90,7 +90,6 @@ class World:
 
         @activity.defn(name="give_up_run_slot")
         async def give_up_run_slot(run_id: str) -> None:
-            self.tries_to_give_up += 1
             if not self.takes_back:
                 raise ApplicationError("could not reach the scheduler", type="Unreachable")
             self.gave_up.append(run_id)

@@ -22,9 +22,9 @@ from meta_harness.planner import actions
 from meta_harness.supervisor import failures, moves, rules
 from meta_harness.supervisor.rules import Facts, decide
 
-# The walk (_walk) takes about 45s on a free core, and the first test in each worker pays for it. Under
-# `pytest -n auto` on a busy runner it passed the 120s limit in pyproject.toml; the job's own limit still holds.
-pytestmark = pytest.mark.timeout(360)
+# The walk (_walk) takes minutes on a busy core, and the first test in each worker pays for it. Each value of a fact
+# such as waiting_on adds to it, so it has more than the limit in pyproject.toml; the job's own limit still holds.
+pytestmark = pytest.mark.timeout(600)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / "src/meta_harness/run_service/workflows.py"
