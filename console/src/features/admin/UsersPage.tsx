@@ -62,9 +62,20 @@ export function UsersPage() {
   const invite = useAction();
   const change = useAction();
 
-  const [inviting, setInviting] = useState<ConsoleUser | null>(null);
+  const [inviting, setInviting] = useState<{ user: ConsoleUser; justInvited: boolean } | null>(null);
   // The Muxxy dev whose trust record is open.
   const [trusting, setTrusting] = useState<string | null>(null);
+  // A link such as ?invite=pat%40example.com opens the dialog for that person once they are listed as invited.
+  const linked = params.get("invite");
+  const linkedUser = linked ? (users ?? []).find((u) => u.email === linked && u.status === "invited") : undefined;
+  const dialog = inviting ?? (linkedUser ? { user: linkedUser, justInvited: false } : null);
+  const closeDialog = () => {
+    setInviting(null);
+    if (!params.has("invite")) return;
+    const next = new URLSearchParams(params);
+    next.delete("invite");
+    setParams(next);
+  };
   const admins = (users ?? []).filter((u) => u.role === "admin" && u.status !== "deprovisioned").length;
   // The cells of one user's row, shared by the table and the phone cards. The suffix keeps labels apart.
   const parts = (u: ConsoleUser, suffix: string) => {
@@ -94,14 +105,20 @@ export function UsersPage() {
       ),
       // Empty for anyone but a Muxxy dev.
       trust: u.trust_level ? <TrustButton email={`${u.email}${suffix}`} level={u.trust_level} share={u.trust_share} onOpen={() => setTrusting(u.email)} /> : null,
-      status: <Badge color={STATUS_COLOR[u.status] ?? "gray"} variant="light" tt="none">{STATUS_NAME[u.status] ?? u.status}</Badge>,
+      status: (
+        <Stack gap={2} align="flex-start">
+          <Badge color={STATUS_COLOR[u.status] ?? "gray"} variant="light" tt="none">{STATUS_NAME[u.status] ?? u.status}</Badge>
+          {u.status === "invited" && u.invite_sent_at === null && <Text size="xs" c="orange">Not sent yet</Text>}
+          {u.status === "invited" && u.invite_sent_at && <Text size="xs" c="dimmed">Sent {dateTimeWithZone(u.invite_sent_at)}</Text>}
+        </Stack>
+      ),
       by: <Text size="sm" c="dimmed"><Address of={u.invited_by} />, {dateTimeWithZone(u.invited_at)}</Text>,
       last: <Text size="sm" c="dimmed">{u.last_sign_in_at ? dateTimeWithZone(u.last_sign_in_at) : "Never"}</Text>,
       actions: (
         <>
-          {u.status === "invited" && <Button size="compact-xs" onClick={() => setInviting(u)}>Email invite</Button>}
+          {u.status === "invited" && <Button size="compact-xs" variant={u.invite_sent_at === null ? "filled" : "default"} onClick={() => setInviting({ user: u, justInvited: false })}>Email invite</Button>}
           {gone ? (
-            <ActionButton size="compact-xs" variant="light" doing="Inviting…" run={(run) => run(api.inviteUser(u.email, u.role))}>Invite again</ActionButton>
+            <ActionButton size="compact-xs" variant="light" doing="Inviting…" run={async (run) => setInviting({ user: await run(api.inviteUser(u.email, u.role)), justInvited: true })}>Invite again</ActionButton>
           ) : confirming === u.email ? (
             <ActionButton
               size="compact-xs"
@@ -136,7 +153,7 @@ export function UsersPage() {
       {tab === "activity" && <UserActivity devs={users?.filter((u) => u.role === "muxxy_dev" && u.status !== "deprovisioned").length} />}
       {tab === "users" && <ErrorAlert error={error} />}
       <TrustRecord email={trusting} onClose={() => setTrusting(null)} />
-      {inviting && <InviteDialog email={inviting.email} by={inviting.invited_by} byName={(users ?? []).find((u) => u.email === inviting.invited_by)?.first_name} onClose={() => setInviting(null)} />}
+      {dialog && <InviteDialog email={dialog.user.email} by={dialog.user.invited_by} byName={(users ?? []).find((u) => u.email === dialog.user.invited_by)?.first_name} justInvited={dialog.justInvited} onClose={closeDialog} />}
       <Modal opened={changing !== null} onClose={() => !change.busy && setChanging(null)} title={asking?.title} centered>
         <Stack>
           <Text size="sm">{asking?.says}</Text>
@@ -164,9 +181,10 @@ export function UsersPage() {
           onSubmit={(e) => {
             e.preventDefault();
             void invite.act(async (run) => {
-              await run(api.inviteUser(email.trim(), role));
+              const user = await run(api.inviteUser(email.trim(), role));
               setEmail("");
               setRole("user");
+              setInviting({ user, justInvited: true });
             });
           }}
         >
@@ -184,7 +202,7 @@ export function UsersPage() {
             </Button>
           </Group>
           {invite.failed && <Failed failure={invite.failed} />}
-          <Text size="sm" c="dimmed" mt="xs">You send the invite from your own mail. After you invite someone, press Email invite on their row. It shows the email, copies it and opens a draft in your mail program.</Text>
+          <Text size="sm" c="dimmed" mt="xs">You send the invite from your own mail. After you press Invite, Muxxy shows the email with buttons that copy it and open a draft. Until you use one, their row says Not sent yet.</Text>
         </form>
       </Paper>
       {users && users.length === 0 && <Empty>No one has been invited yet. Until someone is, only the admins in the deployment's MH_CONSOLE_ADMINS setting can sign in. Invite an account above to manage access here.</Empty>}

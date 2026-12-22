@@ -59,6 +59,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Literal, cast
 
+import psycopg
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError, model_validator
@@ -1672,8 +1673,11 @@ def create_app(
         the goal_changed payload."""
         dropped: list[str] = []
         with app.state.pool.connection() as conn, conn.transaction():
-            # A reopen or a new label can turn a watch on where another goal watches the label (watch.py).
+            # A reopen or a new label can turn a watch on where another goal watches the label (watch.py), and a
+            # reopen can reach for a pull request another goal took since (pull_request_goal.py).
             watch.refuse_change(conn, goal_id, fields, who)
+            if "status" in fields:
+                pull_request_goal.refuse_reopen(conn, store.get(conn, goal_id), fields)
             goal, changed = store.update(conn, goal_id, dropped=dropped, **fields)
         goal_moves.record_change(events, goal, changed, who, **(event_extra or {}))
         membership.left(events, goal_id, dropped, who)
@@ -2896,7 +2900,13 @@ def create_app(
                     # sees this.
                     taken = {"label": body.label, "tracker": scheme, "tracker_settings": body.tracker_settings}
                     watch.refuse_taken(conn, {**taken, "watch": watched}, who)
-                goal, held = goals.make(conn, who, new, pairs, autonomy=body.autonomy, said=said)
+                try:
+                    goal, held = goals.make(conn, who, new, pairs, autonomy=body.autonomy, said=said)
+                except psycopg.errors.UniqueViolation as err:
+                    # Another save took the pull request between the look and this one's insert.
+                    if err.diag.constraint_name != pull_request_goal.HELD_INDEX:
+                        raise
+                    raise pull_request_goal.held(None) from err
                 if record is not None:
                     record(conn, goal["id"])
                 if reasons:

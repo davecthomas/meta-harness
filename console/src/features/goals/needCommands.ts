@@ -96,6 +96,7 @@ export const NEED = {
   file_health_issue: forProblem("file_health_issue", HEALTH.file_issue, { label: "File an issue", says: "Files the System health problem as an issue." }),
   send_to_self_healing: forProblem("send_to_self_healing", HEALTH.send),
   open_trackers: forNeed("open_trackers", "Open Issue trackers", "Opens Issue trackers in Configuration, where you choose each project's pick-up status.", opens(() => "/config?kind=trackers")),
+  email_invite: forNeed("email_invite", "Email invite", "Opens the invite email for this person on the Users page.", opens((given) => `/sysadmin/users?invite=${encodeURIComponent(need(given).email ?? "")}`)),
   open_issue: forNeed("open_issue", "Open the issue", "Opens the issue in its tracker.", opens((given) => issueUrl(need(given).ref) ?? `/goals/${goal(given)}?do=issues`)),
 } satisfies Record<string, Command>;
 
@@ -187,6 +188,8 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
       return named(NEED.file_health_issue);
     case "send_to_self_healing":
       return named(NEED.send_to_self_healing);
+    case "send_invite":
+      return named(NEED.email_invite);
     case "move_filed_issue":
     case "choose_pickup":
       return named(NEED.open_trackers);

@@ -337,3 +337,40 @@ def test_a_person_held_issues_card_names_the_step_from_its_held_reason():
     assert "register the DevFlow repository with this goal" in named["text"]
     bare = said.held_served("Needs a person:", "person")
     assert bare["text"] == said.held_text("person")
+
+
+def _invited_ago(hours: int, email: str, sent: bool = False) -> None:
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM planner.console_user WHERE email = %s", (email,))
+        conn.execute(
+            "INSERT INTO planner.console_user (email, role, status, invited_by, invited_at, invite_sent_at) "
+            "VALUES (%s, 'user', 'invited', 'root@example.com', now() - make_interval(hours => %s), "
+            "CASE WHEN %s THEN now() END)",
+            (email, hours, sent),
+        )
+
+
+def test_an_invite_unsent_after_a_day_is_asked_of_every_sysadmin_and_of_no_one_else(edge):
+    email = f"late-{uuid.uuid4().hex[:6]}@example.com"
+    fresh = f"fresh-{uuid.uuid4().hex[:6]}@example.com"
+    try:
+        _invited_ago(25, email)
+        _invited_ago(23, fresh)
+        served = client_needs = edge.get("/v1/needs", headers=_as("other-root@example.com", "admin")).json()["needs"]
+        [need] = [n for n in served if n["action"] == "send_invite" and n["title"] == email]
+        assert need["asks"] == "Email the invite" and need["key"] == f"send_invite:{email}"
+        assert (
+            need["what"]
+            == f"{email} was invited more than a day ago. Muxxy has no record that the invite email went out."
+        )
+        assert not [n for n in client_needs if n["title"] == fresh]
+        for who, role in (("ana@example.com", "user"), ("dev@example.com", "muxxy_dev")):
+            assert "send_invite" not in _actions(edge, who, role)
+        # Sending it ends the need.
+        _invited_ago(25, email, sent=True)
+        assert email not in [
+            n["title"] for n in edge.get("/v1/needs", headers=_as("root@example.com", "admin")).json()["needs"]
+        ]
+    finally:
+        with db.connect(autocommit=True) as conn:
+            conn.execute("DELETE FROM planner.console_user WHERE email = ANY(%s)", ([email, fresh],))

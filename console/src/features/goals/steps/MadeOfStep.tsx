@@ -69,7 +69,8 @@ export function MadeOfStep(props: {
   const taken = new Set(form.drop);
   // How many issues the goal has once it is saved: what it holds, less what is taken out, plus what is added.
   const after = existing ? existing.filter((i) => !taken.has(i.ref)).length + refs.filter((r) => !existing.some((i) => i.ref === r)).length : refs.length;
-  const asksChange = Boolean(props.asksChange) && !watching;
+  // A pull request goal plans nothing, so a change for its planner to read has nowhere to go.
+  const asksChange = Boolean(props.asksChange) && !watching && source !== "pull_request";
   const all = !asksChange && madeOfFields(form, props.asksEpic).every((f) => locked.has(f));
   // The tracker's switches, which a locked tracker shows as they were saved.
   const switches = asked.filter((s) => !s.required && s.name !== "parent");

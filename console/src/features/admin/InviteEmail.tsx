@@ -7,6 +7,7 @@ import { copyText } from "../../components/copyText";
 import { TAGLINE } from "../../brand/Splash";
 import { ActionButton } from "../../components/ActionButton";
 import { useAction } from "../../action";
+import { Failed } from "../../components/Failed";
 import { useMayChange } from "../../access";
 import { date } from "../../display";
 
@@ -184,11 +185,14 @@ function Preview({ html, height = 470 }: { html: string; height?: number }) {
   return <iframe title="The invite email" srcDoc={html} sandbox="" style={{ width: "100%", height, border: "1px solid var(--mantine-color-default-border)", borderRadius: 8, background: "#f4f1fb" }} />;
 }
 
-export function InviteDialog({ email, by, byName, onClose }: { email: string; by: string; byName?: string | null; onClose: () => void }) {
+// justInvited: the dialog opens right after Invite, so it says the person can sign in now. Each Copy press records the
+// send (api.markInviteSent), which the Users page shows on their row and which ends the need to send it.
+export function InviteDialog({ email, by, byName, justInvited, onClose }: { email: string; by: string; byName?: string | null; justInvited?: boolean; onClose: () => void }) {
   const invite: Invite = { inviter: by, "inviter-firstname": firstName(by, byName), email, link: window.location.origin };
   const { data: words, error: unread } = useData(api.inviteEmail());
   const [state, setState] = useState<"ready" | "gmail" | "mail">("ready");
   const [copyError, setError] = useState<string | null>(null);
+  const record = useAction();
   const error = copyError ?? (unread && !words ? `The invite email could not be read: ${unread}. Close this and press Email invite again.` : null);
   const html = words ? inviteHtml(words, invite) : "";
   const send = async (where: "gmail" | "mail") => {
@@ -201,6 +205,8 @@ export function InviteDialog({ email, by, byName, onClose }: { email: string; by
       return;
     }
     setState(where);
+    // Not awaited: an await before window.open lets the browser block the Gmail tab.
+    void record.act((run) => run(api.markInviteSent(email)));
     const subject = fill(words.subject, invite);
     if (where === "gmail") window.open(gmailDraft(email, subject), "_blank", "noopener");
     else window.location.href = inviteDraft(email, subject);
@@ -208,6 +214,7 @@ export function InviteDialog({ email, by, byName, onClose }: { email: string; by
   return (
     <Modal opened onClose={onClose} title={`Invite ${email}`} size={640} data-testid="invite-dialog">
       <Stack gap="sm">
+        {justInvited && <Text size="sm">{email} can sign in now. Send them this email so they know.</Text>}
         {words && <Preview html={html} />}
         {error && <Text size="sm" c="red" data-testid="invite-error">{error}</Text>}
         {state !== "ready" && (
@@ -215,10 +222,11 @@ export function InviteDialog({ email, by, byName, onClose }: { email: string; by
             Copied. A draft to {email} is opening in {state === "gmail" ? "Gmail, in a new tab" : "your mail app"}. Paste the email into it and send.
           </Text>
         )}
+        {record.failed && <Failed failure={record.failed} />}
         <Group justify="flex-end" gap="xs">
           <Button variant="default" onClick={onClose}>Close</Button>
           <Button variant="default" disabled={!words} onClick={() => void send("mail")}>Copy and open my mail app</Button>
-          <Button disabled={!words} onClick={() => void send("gmail")}>Copy and open Gmail</Button>
+          <Button data-autofocus disabled={!words} onClick={() => void send("gmail")}>Copy and open Gmail</Button>
         </Group>
       </Stack>
     </Modal>

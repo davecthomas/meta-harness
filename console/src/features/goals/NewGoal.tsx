@@ -300,7 +300,7 @@ export function NewGoal() {
   const startLabel = watching
     ? "Start watching"
     : pulled
-      ? stopsAfter === "build" ? "Save, review, and fix" : "Save, review, fix, and merge"
+      ? stopsAfter === "merge" ? "Save, review, fix, and merge" : "Save, review, and fix"
     : stopsBeforePlan
       ? improves ? "Save, review, and improve" : "Save and review"
       : reviewsFirst
@@ -847,7 +847,7 @@ export function NewGoal() {
                 {watching
                   ? "Start watching makes the goal active at once. Muxxy plans each issue as it comes in. Stop watching on the goal's page lets the goal finish what it holds and end."
                   : pulled
-                  ? `${startLabel} starts at once, with no plan. Muxxy waits for the pull request's checks and has another model review it. A fix runs for each failed check, conflict and finding until the review passes. ${stopsAfter === "build" ? "Then you merge it." : "Then Muxxy merges it."} Muxxy never closes the pull request or deletes its branch.`
+                  ? `${startLabel} starts at once, with no plan. Muxxy waits for the pull request's checks and has another model review it. A fix runs for each failed check, conflict and finding until the review passes. ${stopsAfter === "merge" ? "Then Muxxy merges it." : "Then you merge it."} Muxxy never deletes its branch or starts it over.`
                   : stopsBeforePlan
                   ? `${startLabel} starts Muxxy's review of the document. ${improves ? "When a finding blocks, Muxxy fixes the document in a pull request and reviews it again. " : ""}The findings show on the goal's page. Muxxy plans nothing until you press Plan or Plan and build there.`
                   : approvesItself(autonomy)

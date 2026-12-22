@@ -639,3 +639,20 @@ def test_a_set_aside_issue_held_for_a_plan_problem_is_listed_at_every_level(auto
     [need] = actions.for_goal(goal, [held], [])
     assert (need["ref"], need["goal_id"]) == ("jira:VL-2", "g-1")
     assert actions.held_view(held)["held_buttons"] == ["plan_again_issue", "open_issue"]
+
+
+def test_an_unsent_invite_is_one_need_for_the_person():
+    [need] = actions.for_unsent_invites(
+        [{"email": "pat@example.com", "invited_by": "dave", "invited_at": "2025-01-01T00:00:00+00:00"}]
+    )
+
+    assert (need["action"], need["asks"], need["title"], need["email"], need["signature"]) == (
+        actions.SEND_INVITE,
+        "Email the invite",
+        "pat@example.com",
+        "pat@example.com",
+        "pat@example.com",
+    )
+    assert need["since"] == "2025-01-01T00:00:00+00:00"
+    assert (need["ref"], need["task_id"], need["pr_url"], need["goal_id"]) == ("", "", "", "")
+    assert needs.key_of(need) == "send_invite:pat@example.com"

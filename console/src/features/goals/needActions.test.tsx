@@ -40,6 +40,13 @@ function show(need: Need, goalId = "", away = false) {
   saysOnce(container);
 }
 
+test("an unsent invite's need draws Email invite, which opens the Users page at that person", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } })));
+  show({ what: "pat@example.com was invited more than a day ago.", ref: "", action: "send_invite", email: "pat@example.com" }, "", true);
+  const link = await screen.findByRole("link", { name: "Email invite" });
+  expect(link.getAttribute("href")).toBe("/sysadmin/users?invite=pat%40example.com");
+});
+
 test("a link to a need opens its goal's page at the need", () => {
   expect(needLink("g-1", "raise_budget")).toBe("/goals/g-1?need=raise_budget");
 });
