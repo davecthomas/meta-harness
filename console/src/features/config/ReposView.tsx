@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Anchor, Badge, Button, Group, Modal, Paper, Stack, Table, Text, Textarea } from "@mantine/core";
+import { Anchor, Badge, Button, Group, Menu, Modal, Paper, Stack, Table, Text, Textarea } from "@mantine/core";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
@@ -19,6 +19,37 @@ import { READS_AGAIN, useData } from "../../data";
 
 function lines(text: string): string[] {
   return text.split("\n").map((l) => l.trim()).filter(Boolean);
+}
+
+// A link's App page, as its menu label: the install link without its scheme and its /installations/new tail.
+function appPage(url: string): string {
+  return url.replace(/^https?:\/\//, "").replace(/\/installations\/new.*$/, "");
+}
+
+// Where a repository the App cannot reach gets its App: GitHub's install page, one link per owner's App. The button
+// opens it in a new tab (a menu when there are several); the note is the same link as a sentence. With no link
+// it shows nothing.
+function InstallApp({ urls, as }: { urls: string[]; as: "button" | "note" }) {
+  if (urls.length === 0) return null;
+  if (as === "note") {
+    return (
+      <Text size="sm" c="dimmed" data-testid="install-note">
+        Missing a repository? Muxxy's GitHub App can't reach it yet.{" "}
+        <Anchor href={urls[0]} target="_blank" size="sm">Install the App</Anchor> on its organization, then reload this page.
+      </Text>
+    );
+  }
+  if (urls.length === 1) {
+    return <Button component="a" href={urls[0]} target="_blank" rel="noreferrer" variant="default">Add an organization</Button>;
+  }
+  return (
+    <Menu>
+      <Menu.Target><Button variant="default">Add an organization</Button></Menu.Target>
+      <Menu.Dropdown>
+        {urls.map((url) => <Menu.Item key={url} component="a" href={url} target="_blank" rel="noreferrer">{appPage(url)}</Menu.Item>)}
+      </Menu.Dropdown>
+    </Menu>
+  );
 }
 
 // The check on a merge to the repo's default branch that says the change is live (its deploy): picked from the
@@ -71,12 +102,7 @@ export function ReposView({ staging: s, asDeployment = null }: { staging: Stagin
       Add repository
     </Button>
   );
-  const installLine = install.length > 0 && (
-    <Text size="sm" c="dimmed">
-      A repository that is not offered needs the GitHub App installed on it:{" "}
-      {install.map((url) => <Anchor key={url} href={url} target="_blank" size="sm">install the App</Anchor>)}, then reload this page.
-    </Text>
-  );
+  const installButton = <InstallApp urls={install} as="button" />;
 
   const checksField = (name: string, r: any) => (
     <InlineField
@@ -124,14 +150,14 @@ export function ReposView({ staging: s, asDeployment = null }: { staging: Stagin
               save the change.
             </Text>
             {add}
-            {installLine}
+            {installButton}
           </Stack>
         </Paper>
       ) : (
         <>
-          <Group justify="space-between" align="flex-end" wrap="wrap">
-            {installLine || <span />}
+          <Group justify="flex-end" align="flex-end" wrap="wrap">
             {add}
+            {installButton}
           </Group>
           <RowCards
             table={
@@ -211,14 +237,11 @@ function AddRepo(props: { names: string[]; install: string[]; onClose: () => voi
           offered={props.names}
           value={name ? [name] : []}
           onChange={(v) => setName(v[0] ?? null)}
-          nothingFound="None left to add: install the GitHub App on the repository first"
+          nothingFound={props.install.length > 0 ? "The GitHub App can't reach a repository with that name. Install the App on its organization, then reload this page." : undefined}
         />
+        <InstallApp urls={props.install} as="note" />
         {props.names.length === 0 && props.install.length > 0 && (
-          <Text size="sm">
-            Every repository the App is installed on is listed already.{" "}
-            {props.install.map((url) => <Anchor key={url} href={url} target="_blank" size="sm">Install the App on another</Anchor>)}, then
-            reload this page.
-          </Text>
+          <Text size="sm">Every repository the App is installed on is listed already.</Text>
         )}
         <Textarea
           label="Default acceptance checks"
