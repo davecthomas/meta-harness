@@ -22,9 +22,9 @@ from meta_harness.planner import actions
 from meta_harness.supervisor import failures, moves, rules
 from meta_harness.supervisor.rules import Facts, decide
 
-# The walk (_walk) takes minutes on a busy core, and the first test in each worker pays for it. Each value of a fact
-# such as waiting_on adds to it, so it has more than the limit in pyproject.toml; the job's own limit still holds.
-pytestmark = pytest.mark.timeout(600)
+# The walk (_walk) takes about 45s on a free core, and the first test in each worker pays for it. Under
+# `pytest -n auto` on a busy runner it passed the 120s limit in pyproject.toml; the job's own limit still holds.
+pytestmark = pytest.mark.timeout(360)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / "src/meta_harness/run_service/workflows.py"
@@ -138,6 +138,15 @@ def _key(facts: Facts, decision: rules.Decision) -> tuple:
     )
 
 
+def _with(facts: Facts, name: str, value: object) -> Facts:
+    """The facts with one of them changed. The walk makes millions, and dataclasses.replace, which sets every field
+    one by one, took most of its time."""
+    changed = object.__new__(Facts)
+    changed.__dict__.update(facts.__dict__)
+    changed.__dict__[name] = value
+    return changed
+
+
 @functools.cache
 def _walk() -> tuple[tuple[Facts, rules.Decision], ...]:
     """Every distinct decision, with facts that reach it."""
@@ -157,7 +166,7 @@ def _walk() -> tuple[tuple[Facts, rules.Decision], ...]:
             for value in values:
                 if getattr(facts, name) == value:
                     continue
-                changed = dataclasses.replace(facts, **{name: value})
+                changed = _with(facts, name, value)
                 decision = decide(changed)
                 key = _key(changed, decision)
                 if key not in seen:
