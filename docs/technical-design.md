@@ -3688,7 +3688,7 @@ All runs in a workflow, including reviews and fixes, share the task's limit. Eac
 ### Publishing
 
 The worker first asks whether the goal's owner may still hold the repo, when it is Muxxy's own
-([Whose access a goal uses](#accounts-github-access-and-keys)). It then commits outside the sandbox, pushes `mh/<task>` (`mh/<KEY>-<task>` for a Jira issue, whose commits end with `Issue: <KEY>`) and opens a pull request (`run_service/pr_summary.py`).
+([Whose access a goal uses](#accounts-github-access-and-keys)). It then commits outside the sandbox, pushes `mh/<task>` (`mh/<KEY>-<task>` for a Jira issue, whose commits end with `Issue: <KEY>`) and opens a pull request (`run_service/pr_summary.py`). Its title starts with the task's ticket: `[<KEY>]` for a Jira issue, `[#<number>]` for a GitHub issue, else `[no ticket]` (`run_provenance.titled`).
 Retries reuse the branch and pull request. Fixes push to the same branch.
 
 If a run changes nothing and the task uses reviews, another model checks the base for the work. If it's there, the

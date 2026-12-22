@@ -167,6 +167,7 @@ def trailers(record: dict[str, Any] | None) -> list[str]:
 
 
 _JIRA_ISSUE = re.compile(r"^jira:([A-Z][A-Z0-9_]*-\d+)$")
+_GITHUB_ISSUE = re.compile(r"^(?:github:)?(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
 
 
 def jira_key(record: dict[str, Any] | None) -> str:
@@ -174,6 +175,20 @@ def jira_key(record: dict[str, Any] | None) -> str:
     GitHub issue or one in Muxxy's own tracker has none."""
     match = _JIRA_ISSUE.match(str((record or {}).get("issue") or ""))
     return match.group(1) if match else ""
+
+
+def titled(title: str, record: dict[str, Any] | None, repo: str, closes: str = "") -> str:
+    """A pull request's title with its ticket first: `[VL-15005] Fix` for a Jira issue, `[#12] Fix` for a GitHub
+    issue (`[owner/name#12]` when it is in another repo), else `[no ticket] Fix`. closes: the issue the pull request
+    closes, for a run whose record names none. An issue in Muxxy's own tracker has no number people know it by."""
+    issue = str((record or {}).get("issue") or closes)
+    github = _GITHUB_ISSUE.match(issue)
+    if github:
+        ticket = f"#{github['number']}" if github["repo"].lower() == repo.lower() else issue.removeprefix("github:")
+    else:
+        ticket = jira_key({"issue": issue}) or "no ticket"
+    tag = f"[{ticket}]"
+    return title if title.startswith(tag) else f"{tag} {title}"
 
 
 def branch_name(ref: str, record: dict[str, Any] | None, suffix: str = "") -> str:

@@ -718,7 +718,8 @@ async def publish(request: PublishRequest) -> PublishResult:
 
     # The commit's subject is the pull request's title as posted: the same words, and nothing in it that
     # closes an issue or names a person by itself.
-    title = await _sealed(request.title, outbound.TITLE)
+    titled = run_provenance.titled(request.title, request.provenance, request.repo, request.ticket)
+    title = await _sealed(titled, outbound.TITLE)
     message = _commit_message(request, str(title))
     try:
         published = await code_hosts.of().publish(

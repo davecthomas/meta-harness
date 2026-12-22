@@ -592,8 +592,8 @@ Report a vulnerability privately through
 Pull requests never set a version. The deploy computes each commit's version from `main`'s history:
 a base in [`VERSION`](VERSION), with a minor bump for each feature and a patch bump for each fix since
 ([`versioning.py`](src/meta_harness/versioning.py)). A pull request's title names its kind
-(`feat/…`, `fix/…`, or `chore`, `docs`, `test`, `ci`). Each successful deploy publishes a
-[release](https://github.com/davecthomas/meta-harness/releases) of the version it put into production.
+(`feat/…`, `fix/…`, or `chore`, `docs`, `test`, `ci`), after its ticket (`[VL-12]` or `[no ticket]`).
+Each successful deploy publishes a [release](https://github.com/davecthomas/meta-harness/releases) of the version it put into production.
 
 ## Contributing
 
