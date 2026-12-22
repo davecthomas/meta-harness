@@ -50,7 +50,7 @@ export const feature: Feature = {
   // names: the sends each page's forms run (commands.ts Command.names).
   nav: [
     { section: "Admin", label: "User statistics", to: "/sysadmin", icon: IconChartBar, area: "user_statistics" },
-    { section: "Admin", label: "Users", to: "/sysadmin/users", icon: IconUsers, area: USERS_PAGE, names: ["inviteUser", "setUserRole", "deprovisionUser", "trustStartOver", "trustMarkReverted", "trustRemoveMark"] },
+    { section: "Admin", label: "Users", to: "/sysadmin/users", icon: IconUsers, area: USERS_PAGE, names: ["inviteUser", "setUserRole", "deprovisionUser", "markInviteSent", "trustStartOver", "trustMarkReverted", "trustRemoveMark"] },
     { section: "Admin", label: "Privacy and terms", to: "/sysadmin/pages", icon: IconShieldLock, area: "public_pages", names: ["savePublicPage", "resetPublicPage", "previewPublicPage"] },
     { section: "Admin", label: "Deploys", to: "/sysadmin/deploys", icon: IconRocket, area: "deploys" },
     { section: "Admin", label: "Muxxy Health", to: "/sysadmin/health", icon: IconHeartbeat, area: "health", names: ["dismissProblem", "undismissProblem", "setProblemKind"] },

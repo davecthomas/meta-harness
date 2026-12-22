@@ -2345,6 +2345,18 @@
     ],
     "type": "object"
   },
+  "user_invite_sent v1": {
+    "additionalProperties": true,
+    "properties": {
+      "email": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "email"
+    ],
+    "type": "object"
+  },
   "user_invited v1": {
     "additionalProperties": true,
     "properties": {

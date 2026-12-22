@@ -199,3 +199,26 @@ def test_the_list_serves_the_repos_open_pull_requests_with_why_each_cannot_be_pi
         (12, True, ""),
         (14, False, pull_request_goal.FROM_A_FORK),
     ]
+
+
+@pytest.mark.db
+def test_a_goal_reopened_after_another_took_its_pull_request_is_refused_with_why(world, host):  # noqa: F811
+    client, *_ = world
+    pr = _fresh(host)
+    first = _made(client, host, pr).json()
+    with db.connect() as conn:
+        store.update(conn, first["id"], status="canceled")
+        conn.commit()
+    second = _made(client, host, pr)
+    assert second.status_code == 201, second.text
+
+    reopened = client.post(f"/v1/goals/{first['id']}/reopen", headers=OPERATOR)
+
+    assert reopened.status_code == 422 and "already working on this pull request" in reopened.text, reopened.text
+
+
+def test_only_a_branch_muxxy_opened_counts_as_muxxys_whole_change():
+    assert code_hosts.github.muxxys_branch("mh/VL-12-t-1") and not code_hosts.github.muxxys_branch("dana/fix-login")
+    refused = "! [rejected]        dana/fix-login -> dana/fix-login (stale info)"
+    assert code_hosts.github.STALE_LEASE.search(refused)
+    assert not code_hosts.github.STALE_LEASE.search("refusing to allow a GitHub App to create or update workflow")

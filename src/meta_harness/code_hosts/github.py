@@ -508,6 +508,17 @@ def _open_pull(repo: str, pull: dict[str, Any]) -> OpenPull:
     )
 
 
+# Git's refusal of a --force-with-lease push whose branch moved since the clone read it.
+STALE_LEASE = re.compile(r"stale info|\(fetch first\)|non-fast-forward", re.IGNORECASE)
+# The prefix of every branch Muxxy opens a pull request from (run_service activities._task_branch).
+MUXXY_BRANCH = "mh/"
+
+
+def muxxys_branch(branch: str) -> bool:
+    """Whether Muxxy opened the branch, so its whole diff over the base is Muxxy's own work."""
+    return branch.startswith(MUXXY_BRANCH)
+
+
 def pr_number(pr_url: str) -> tuple[str, int]:
     """The repo and number of a GitHub pull request URL."""
     match = PR_URL_PATTERN.match(pr_url)
@@ -1493,7 +1504,10 @@ class GitHub:
         before = await _built_on(git_dir, workspace, branch, base)
         refuse_unlisted_local(repo)
         permissions = WRITE_CODE
-        change = None if is_local(repo) else await workflow_change(git_dir, workspace, f"origin/{base}", commit)
+        # A branch Muxxy did not open holds its author's commits, so only what this clone adds over its remote head is
+        # the run's change: the author's own workflow edit is neither held for approval nor taken out by a fix.
+        since = before if before and not muxxys_branch(branch) else f"origin/{base}"
+        change = None if is_local(repo) else await workflow_change(git_dir, workspace, since, commit)
         if change is not None:
             # A change to a local action alone waits for its approval like any other, and needs no permission
             # beyond writing code: GitHub asks for the workflows permission only for a workflow file.
@@ -1523,6 +1537,14 @@ class GitHub:
                 git_dir, workspace, "push", "--quiet", "--force-with-lease", "origin", f"{branch}:{branch}", env=env
             )
         except CodeHostError as err:
+            if STALE_LEASE.search(str(err)):
+                # Someone pushed to the branch after this clone read it: nothing of theirs is overwritten, and a retry
+                # of this push would meet the same refusal.
+                raise CodeHostError(
+                    f"someone pushed to {branch} while the fix ran, so Muxxy pushed nothing over their commits. Retry "
+                    "the task to review the pull request at its new head",
+                    retryable=False,
+                ) from err
             if not WORKFLOW_PUSH_REFUSED.search(str(err)):
                 raise
             changed = ", ".join(change.files) if change else "a workflow file"
@@ -1559,6 +1581,13 @@ class GitHub:
         )
         if existing:
             return Published(branch, base, commit, files, existing[0]["html_url"], False, stamped, before)
+        if not muxxys_branch(branch):
+            # A pull request Muxxy did not open was closed while its fix ran: Muxxy never opens one of its own there.
+            raise CodeHostError(
+                f"the pull request of {branch} was closed while its fix ran, so Muxxy opened no new one. Its fix is on "
+                "the branch: reopen the pull request, then retry the task",
+                retryable=False,
+            )
         if not isinstance(body, str):
             body = await body(files)
         outbound.require(title, "a pull request's title", outbound.GITHUB, title=True)

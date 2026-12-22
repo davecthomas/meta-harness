@@ -31,6 +31,9 @@ export interface ConsoleUser {
   first_name?: string | null;
   invited_at: string;
   last_sign_in_at: string | null;
+  // When the invite email was last copied from the invite dialog (planner/users.py invite_sent): the press, not the
+  // delivery. Null until then. Absent from a planner from before this change.
+  invite_sent_at?: string | null;
   // For a Muxxy dev only: their trust level, and their score, the percent of their reviewed changes that were
   // approved, once enough of them were reviewed. Null for anyone else.
   trust_level?: TrustLevelName | null;
@@ -472,7 +475,10 @@ export const adminApi = {
   inviteUser: (email: string, role: string) => send<ConsoleUser>("/v1/admin/users", { method: "POST", body: JSON.stringify({ email, role }) }, { changes: [{ kinds: ["users"] }] }),
   setUserRole: (email: string, role: string) =>
     send<ConsoleUser>(`/v1/admin/users/${encodeURIComponent(email)}`, { method: "PATCH", body: JSON.stringify({ role }) }, { changes: [{ kinds: ["users"] }] }),
-  deprovisionUser: (email: string) => send<ConsoleUser>(`/v1/admin/users/${encodeURIComponent(email)}`, { method: "DELETE" }, { changes: [{ kinds: ["users"] }] }),
+  deprovisionUser: (email: string) => send<ConsoleUser>(`/v1/admin/users/${encodeURIComponent(email)}`, { method: "DELETE" }, { changes: [{ kinds: ["users", "needs"] }] }),
+  // Records that the invite email was copied and a draft opened. Each press sets the time again. It ends the person's
+  // send_invite need.
+  markInviteSent: (email: string) => send<ConsoleUser>(`/v1/admin/users/${encodeURIComponent(email)}/invite-sent`, { method: "POST" }, { changes: [{ kinds: ["users", "needs"] }] }),
   trustRecord,
   // No entry made before now counts toward their score, so their level is New.
   trustStartOver: (email: string) => send<TrustRecordAnswer>(...changesTrust(email, "start-over", "POST")),
