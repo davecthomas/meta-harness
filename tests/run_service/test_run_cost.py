@@ -25,8 +25,7 @@ from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 from temporalio.worker import Worker
 
-from meta_harness import db, migrations
-from meta_harness import remote
+from meta_harness import db, migrations, outside, remote
 from meta_harness.run_service import activities, run_grants, sandbox
 from meta_harness.run_service.shared import (
     AttemptRecord,
@@ -249,11 +248,12 @@ async def test_a_refused_grant_records_zero_and_clears_its_mark(gateway, store, 
 
 
 @pytest.mark.db
-async def test_a_refused_grant_after_a_live_one_still_counts_what_that_one_spent(gateway, store):
+@pytest.mark.parametrize("status", [409, 424])
+async def test_a_refused_grant_after_a_live_one_still_counts_what_that_one_spent(gateway, store, status):
     run_id = _run_id()
     await _issued(gateway, run_id)
     gateway.spend(run_id, "1.20")
-    gateway.refuse = 409
+    gateway.refuse = status
     request = HarnessRequest(run_id=run_id, prompt="p", candidate=CANDIDATE, spend_limit_usd="5.00")
 
     with pytest.raises(ApplicationError):
@@ -757,3 +757,65 @@ async def test_a_run_grant_names_the_goals_owner_by_id_and_the_tasks_repo(gatewa
     assert asked["caller_id"] == user_keys.caller_id("ana@example.com")
     assert asked["tags"][user_keys.PROJECT_TAG] == "acme/web"
     assert asked["profile_id"] == "u-ana"
+
+
+async def test_a_424_missing_key_refusal_forgets_the_grant_mark_and_raises_no_model_key(gateway, monkeypatch):
+    rows: dict[str, Decimal | None] = {}
+    gave_up: list[tuple[str, str]] = []
+    monkeypatch.setattr(activities, "_COSTS_HERE", {})
+    monkeypatch.setattr(db, "session", lambda *args, **kwargs: test_workflow.memory_cost_store(rows))
+    monkeypatch.setattr(outside, "gave_up", lambda system, detail="": gave_up.append((system, detail)))
+
+    run_id = _run_id()
+    gateway.refuse = 424
+    request = HarnessRequest(run_id=run_id, prompt="p", candidate=CANDIDATE, spend_limit_usd="4.00")
+    with pytest.raises(ApplicationError) as refused:
+        await activities._issue_grant("[test]", request, "run-task-test")
+
+    assert refused.value.non_retryable and refused.value.type == "NoModelKey"
+    assert run_id not in activities._COSTS_HERE and run_id not in rows
+    assert gave_up == []
+    assert await activities._revoke_grant("[test]", run_id) == "0"
+
+    # A 424 after an earlier live grant under the same run id preserves what that grant spent.
+    live_id = _run_id()
+    gateway.refuse = None
+    await _issued(gateway, live_id, limit="4.00")
+    gateway.spend(live_id, "1.20")
+    gateway.refuse = 424
+    with pytest.raises(ApplicationError) as after_live:
+        await activities._issue_grant(
+            "[test]", HarnessRequest(run_id=live_id, prompt="p", candidate=CANDIDATE, spend_limit_usd="4.00"), "w"
+        )
+    assert after_live.value.non_retryable and after_live.value.type == "NoModelKey"
+    assert Decimal(await activities._revoke_grant("[test]", live_id)) == Decimal("1.20")
+    assert gave_up == []
+
+    # A 503 still trips model_gateway and retries as GatewayUnavailable.
+    outage_id = _run_id()
+    gateway.refuse = 503
+    outage_req = HarnessRequest(run_id=outage_id, prompt="p", candidate=CANDIDATE, spend_limit_usd="4.00")
+    with pytest.raises(ApplicationError) as down:
+        await activities._issue_grant("[test]", outage_req, "run-task-test")
+    assert not down.value.non_retryable and down.value.type == "GatewayUnavailable"
+    assert [system for system, _ in gave_up] == ["model_gateway"]
+
+
+@pytest.mark.db
+async def test_a_424_refused_grant_records_zero_and_clears_its_db_mark(gateway, store, monkeypatch):
+    gave_up: list[tuple[str, str]] = []
+    monkeypatch.setattr(outside, "gave_up", lambda system, detail="": gave_up.append((system, detail)))
+    run_id = _run_id()
+    gateway.refuse = 424
+    request = HarnessRequest(run_id=run_id, prompt="p", candidate=CANDIDATE, spend_limit_usd="5.00")
+
+    with pytest.raises(ApplicationError) as refused:
+        await activities._issue_grant("[test]", request, "run-task-test")
+
+    assert refused.value.non_retryable and refused.value.type == "NoModelKey"
+    assert gave_up == []
+    assert await activities._revoke_grant("[test]", run_id) == "0"
+    assert Decimal(await _cleanup(run_id)) == 0
+    with db.connect() as conn:
+        row = conn.execute("SELECT 1 FROM run_service.run_cost WHERE run_id = %s", (run_id,)).fetchone()
+    assert row is None
