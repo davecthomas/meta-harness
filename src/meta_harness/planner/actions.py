@@ -30,6 +30,7 @@ from meta_harness.planner import (
     intake,
     issue_repo,
     person_steps,
+    plan_holds,
     plan_view,
     plan_pass,
     plan_questions,
@@ -201,7 +202,7 @@ def lifted_by(link: dict) -> str:
     if issue_repo.ruled_out(link):
         return "choose_repo"
     kind = failures.hold_of(link)
-    if kind == "plan_problem" and plain_words.plan_wait_of(link.get("held_reason")) == "held":
+    if kind == plan_holds.HOLD and plan_holds.awaited(link.get("held_cause")):
         # It moves once the issue it waits on does: nothing is asked of a person here.
         return ""
     return LIFTS[kind] if kind in LIFTS else UNKNOWN_LIFT
@@ -261,7 +262,11 @@ def held_view(link: dict, outgrown: bool = False, muxxy_lifts: bool = False) -> 
         # What its run_anyway button says (RUN_LABELS).
         "run_label": run_label(kind) if held else None,
         "held_said": plain_words.held_served(
-            link.get("held_reason"), kind, watching=muxxy_lifts, repo=link.get("held_repo")
+            link.get("held_reason"),
+            kind,
+            watching=muxxy_lifts,
+            repo=link.get("held_repo"),
+            cause=link.get("held_cause"),
         )
         if held
         else None,
@@ -2071,7 +2076,9 @@ PLAN_AGAIN = "Plan again"
 def asks(need: dict, goal: dict, task: dict | None, link: dict | None = None) -> str:
     """The need in a word or three, named for what is asked, since "needs you" alone says nothing. link: the
     issue it is about, whose hold for a wait on an unknown name asks for Plan again, not an edit."""
-    if need["action"] == "edit_issue" and plain_words.plan_wait_of((link or {}).get("held_reason")) == "unknown":
+    held = link or {}
+    unknown = failures.hold_of(held) == plan_holds.HOLD and held.get("held_cause") == plans.UNKNOWN_WAIT
+    if need["action"] == "edit_issue" and unknown:
         return PLAN_AGAIN
     if need["action"] == "open_task" and _by_cause(task or {}):
         return LIFT_ASKS.get(failures.lift_of(task or {}), ASKS["open_task"])
@@ -2133,7 +2140,11 @@ def _held_said(link: dict | None) -> str:
     found = link or {}
     if found.get("held_reason") and not found.get("refused_reason"):
         said_now = plain_words.held_text(
-            failures.hold_of(found), None, found.get("held_reason"), repo=found.get("held_repo")
+            failures.hold_of(found),
+            None,
+            found.get("held_reason"),
+            repo=found.get("held_repo"),
+            cause=found.get("held_cause"),
         )
         if said_now:
             return said_now
