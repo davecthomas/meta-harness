@@ -93,6 +93,26 @@ def test_its_task_is_made_from_the_goal_and_the_goal_is_met_only_once_that_task_
     assert not pull_request_goal.met(goal, [{**task, "status": "ready"}])
     assert pull_request_goal.met(goal, [{**task, "status": "closed"}])
     assert len(pull_request_goal.goal_title(12, "x" * 200)) == pull_request_goal.GOAL_TITLE_CHARS
+    assert pull_request_goal.task_kind({**goal, "goal_type": "pull_request"}) == kinds.PULL_REQUEST
+
+
+def test_a_goal_that_stops_after_comment_makes_a_task_that_only_reviews():
+    goal = {
+        "id": "g-2",
+        "pull_request": PR,
+        "title": "Review #12: Fix the login",
+        "statement": "",
+        "goal_type": "pull_request",
+        "stops_after": "comment",
+    }
+
+    fields = pull_request_goal.task_fields(goal)
+
+    assert pull_request_goal.task_kind(goal) == kinds.PULL_REQUEST_REVIEW
+    assert (fields["title"], fields["description"]) == ("Review #12: Fix the login", "Review pull request #12.")
+    task = {"id": "t-2", "kind": kinds.PULL_REQUEST_REVIEW, "external_ref": pull_request_goal.task_ref("g-2")}
+    assert pull_request_goal.its_task(goal, [task]) == task
+    assert pull_request_goal.met(goal, [{**task, "status": "closed"}]), "met once its review is posted"
 
 
 def _fresh(host) -> str:
@@ -120,8 +140,12 @@ def test_a_goal_on_a_pull_request_starts_at_once_with_one_task_on_it_and_no_plan
     goal = made.json()
     assert (goal["status"], goal["pull_request"]) == ("active", pr)
     assert goal["title"].startswith("Review #") and goal["title"].endswith(": Fix the login")
-    assert goal["stages"] == ["build", "merge"] and goal["stop"] == "build"
-    assert goal["stage_labels"] == {"build": "Review and fix", "merge": "Merge"}
+    assert goal["stages"] == ["comment", "build", "merge"] and goal["stop"] == "build"
+    assert goal["stage_labels"] == {
+        "comment": "Review and comment",
+        "build": "Review, comment, and fix",
+        "merge": "Merge",
+    }
     assert goal["tracker"] is None and goal["source"] == ["pull request"]
     with db.connect() as conn:
         plan = plans.latest(conn, goal["id"])
@@ -151,12 +175,37 @@ def test_its_stop_decides_whether_muxxy_merges_it_whatever_its_autonomy(world, h
     leaves = _made(client, host, autonomy="full").json()
 
     assert merges["auto_merge"] is True, "Merge merges at Standard"
-    assert leaves["auto_merge"] is False, "Review and fix leaves the merge to a person at Assertive"
+    assert leaves["auto_merge"] is False, "Review, comment, and fix leaves the merge to a person at Assertive"
     with db.connect() as conn:
         moved, _ = store.update(conn, leaves["id"], autonomy="yolo")
         assert moved["auto_merge"] is False, "autonomy leaves its merge alone"
         moved, _ = store.update(conn, leaves["id"], stops_after="merge")
         assert moved["auto_merge"] is True, "its stop moves it"
+
+
+@pytest.mark.db
+def test_a_goal_that_stops_after_comment_reviews_once_and_is_met_once_its_review_is_posted(world, host):  # noqa: F811
+    client, events, _, tasks = world
+
+    pr = _fresh(host)
+    made = _made(client, host, pr, stops_after="comment", statement="Review pull request.")
+
+    assert made.status_code == 201, made.text
+    goal = made.json()
+    assert (goal["stop"], goal["stage"], goal["auto_merge"]) == ("comment", "comment", False)
+    assert goal["stage_labels"]["comment"] == "Review and comment"
+    made_tasks = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]]
+    assert [(t["kind"], t["pr_url"]) for t in made_tasks] == [(kinds.PULL_REQUEST_REVIEW, pr)]
+    assert made_tasks[0]["title"].startswith("Review #") and not made_tasks[0]["title"].startswith("Review and fix")
+    with db.connect() as conn:
+        kept, _ = store.update(conn, goal["id"], auto_merge=True)
+        conn.commit()
+    assert (kept["stops_after"], kept["auto_merge"]) == ("comment", False), "an older caller's merge never moves it"
+    made_tasks[0].update(status="closed", reason_kind="pull_reviewed")
+    client.post(f"/v1/goals/{goal['id']}/sweep", headers=OPERATOR)
+    assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "met"
+    met = [e[1] for e in events.events if e[0] == "goal_met" and e[1]["goal_id"] == goal["id"]]
+    assert [m["reason"] for m in met] == ["Muxxy posted its review"]
 
 
 @pytest.mark.db
@@ -182,6 +231,7 @@ def test_a_pull_request_it_cannot_work_on_alone_is_refused_with_why(world, host,
 def test_on_muxxys_own_repo_it_may_review_and_fix_but_never_merges(monkeypatch):
     monkeypatch.setattr(pull_request_goal.muxxy_devs, "on_muxxy", lambda repos: True)
 
+    pull_request_goal.refuse_merge_on_own([REPO], "comment")
     pull_request_goal.refuse_merge_on_own([REPO], "build")
     with pytest.raises(Exception, match="does not merge a pull request it did not open on its own repo"):
         pull_request_goal.refuse_merge_on_own([REPO], "merge")

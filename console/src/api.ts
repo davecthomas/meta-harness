@@ -195,12 +195,12 @@ export type GoalMove = "build" | "improve_document" | "plan_document" | "plan_bu
 
 // A goal's stages, in the order a goal's work goes through them (planner/goal_types.py), and their names. merge: Muxxy
 // merges each pull request that passes, for a type with that stage; a goal of that type that stops after build leaves
-// its pull requests for a person to merge.
-export type Stage = "review" | "improve" | "plan" | "build" | "merge";
-export const STAGES: Stage[] = ["review", "improve", "plan", "build", "merge"];
-export const STAGE_LABEL: Record<Stage, string> = { review: "Review", improve: "Improve", plan: "Plan", build: "Build", merge: "Merge" };
+// its pull requests for a person to merge. comment: a pull request goal's review alone, posted on the pull request.
+export type Stage = "review" | "improve" | "plan" | "comment" | "build" | "merge";
+export const STAGES: Stage[] = ["review", "improve", "plan", "comment", "build", "merge"];
+export const STAGE_LABEL: Record<Stage, string> = { review: "Review", improve: "Improve", plan: "Plan", comment: "Comment", build: "Build", merge: "Merge" };
 // A stage's name as a goal's type says it, where the type names it its own way (said.TYPE_STAGE_LABELS): a pull
-// request goal's build is its review and its fixes. labels: the type's (GET /v1/goals/types) or the goal's
+// request goal's comment is its review alone, and its build is its review and its fixes. labels: the type's (GET /v1/goals/types) or the goal's
 // (stage_labels), else the usual name.
 export const stageLabel = (stage: Stage, labels?: Partial<Record<string, string>> | null): string => labels?.[stage] ?? STAGE_LABEL[stage] ?? stage;
 // How a goal that stopped after a stage ended (planner/goal_types.py ending).
@@ -321,7 +321,8 @@ export interface Task {
   external_ref: string;
   repo: string;
   task_type: string;
-  // What it is for beside its type (tasks/kinds.py): "" for an ordinary task, pull_request for a pull request goal's.
+  // What it is for beside its type (tasks/kinds.py): "" for an ordinary task, pull_request or pull_request_review for a
+  // pull request goal's.
   kind?: string;
   title: string;
   // Its short name, from the planner; null until it has one.

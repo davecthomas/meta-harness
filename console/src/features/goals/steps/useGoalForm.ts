@@ -173,15 +173,15 @@ export function useGoalForm(initial?: Goal, options: { source?: Source | null; t
   const kind = types.data?.types?.find((type) => type.name === source);
   // Why the list of goal types could not be read, while it never was: Stop after says so above its choices.
   const typesFailed = !types.data && types.error ? { error: types.error, more: types.more } : null;
-  // The type's stages in order, or while the list is not read every stage the type could have: merge only for a pull
-  // request goal, the one type that merges by its stop (planner/goal_types.py).
-  const fallback: readonly Stage[] = source === "pull_request" ? ["build", "merge"] : STAGES.filter((stage) => stage !== "merge");
+  // The type's stages in order, or while the list is not read every stage the type could have: comment and merge only
+  // for a pull request goal, the one type that only reviews or merges by its stop (planner/goal_types.py).
+  const fallback: readonly Stage[] = source === "pull_request" ? ["comment", "build", "merge"] : STAGES.filter((stage) => stage !== "comment" && stage !== "merge");
   const stages: readonly Stage[] = kind?.stages ?? fallback;
   // Stop after offers the stages the type may stop after, and shows only when it offers more than one. While the
   // list cannot be read it offers every stage, and the planner refuses one the type lacks. A watching goal plans
   // each issue as it comes, so it is offered none then. Until the first read ends it offers none.
   const stopChoices = kind ? STAGES.filter((stage) => kind.may_stop_after.includes(stage)) : typesFailed && source && !watching ? fallback : [];
-  // Each stage's name as the type says it: a pull request goal's build is Review and fix (stageLabel).
+  // Each stage's name as the type says it: a pull request goal's build is Review, comment, and fix (stageLabel).
   const stageLabels = kind?.labels ?? null;
   // Whether the type merges by its stop, not by its autonomy: it has a merge stage (goal_types.merges_by_stop).
   const mergesByStop = stages.includes("merge");
