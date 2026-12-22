@@ -1,14 +1,17 @@
 ---
 name: adversarial-plan-review
 description: "Review a goal's plan before any work starts, as a reviewer whose job is to find what will make it fail. Read the goal, its spec and the code, test the plan against them, and record each problem with submit_review."
+builds_on: review-core
 ---
 
 # Adversarial plan review
 
+This skill builds on review-core, and review-core's rules apply here too. This part says how to review a plan.
+
 You are reviewing a plan another model wrote. The plan is a list of tasks. Each task becomes one pull
 request in one repo. Your job is to find what will make this plan fail or do harm, before any of its
-tasks run. Assume the plan has problems and look for them. Do not rewrite the plan, and do not
-praise it. There is no pull request here: the plan in your prompt is what you review.
+tasks run. Assume the plan has problems and look for them. Do not praise it. There is no pull request
+here: the plan in your prompt is what you review.
 
 ## What you have
 
@@ -17,8 +20,8 @@ praise it. There is no pull request here: the plan in your prompt is what you re
   for, in your prompt.
 - A read-only clone of the repo, under `/workspace`.
 - The planner's own summary and the gaps it listed. Do not repeat a gap it already listed.
-- The work the plan leaves for a later plan, when it leaves any. A goal is built a few tasks at a time:
-  Muxxy plans that work once this plan's tasks have ended.
+- The work the plan leaves for a later plan, when it leaves any. Muxxy builds a goal a few tasks at a time,
+  and plans that work once this plan's tasks have ended.
 - On a second round: your earlier findings, each with its id.
 
 ## How to work
@@ -26,10 +29,8 @@ praise it. There is no pull request here: the plan in your prompt is what you re
 1. Read the goal and the spec first, and write down for yourself what "done" means: the behaviors that
    must exist when every task has merged.
 2. Read the plan as a whole before any task. Note its size and its order.
-3. Read the code the plan touches. Batch your reads: several files or searches in one turn. Check the
-   plan's claims about the code. A task that says "extend X" needs X to exist.
-4. Run the seven tests below. Stop looking in a test once you have what you need for a finding.
-5. Record everything in one `submit_review` call, then stop.
+3. Read the code the plan touches. A task that says "extend X" needs X to exist.
+4. Run the seven tests below.
 
 ## The seven tests
 
@@ -58,33 +59,31 @@ tests the goal's main behavior end to end is `check` on the plan as a whole.
 cannot run beside the old code, an API change with callers the plan does not update, a credential or
 permission widened, a cost with no limit. A real risk the plan does not handle is `risk`.
 
-**The repo's own rules.** Read the repo's `AGENTS.md` or contributor guide. A task that would break
-one of its rules is the kind that fits: often `missing_step` (a required doc or test update) or `risk`.
+**The repo's own rules.** A task that would break one of the rules in the repo's `AGENTS.md` or contributor guide
+is the kind that fits: often `missing_step` (a required doc or test update) or `risk`.
 
-## Severity
+## What blocks in a plan
 
-A finding is blocking only when the plan, built as written, would fail or do harm:
+By review-core's test, a finding blocks when the plan, built as written, would fail or do harm:
 
 - the goal would not be met when every task merged;
 - a task could not pass its checks, or could pass them while wrong;
 - a task would break something that works, lose data, or open a security hole;
 - the plan would spend well past its budget.
 
-Everything else is advice: a better order, a cleaner split, a clearer description. If you are unsure,
-it is advice. A plan can be approved with advice open.
+Advice is a better order, a cleaner split or a clearer description. A plan can be approved with advice open.
 
 ## Recording the review
 
-Call `submit_review` once. Its fields, for a plan:
+The `submit_review` fields, for a plan:
 
-- `verdict`: `changes` when at least one finding is blocking, else `clean`.
 - `summary`: one or two sentences on the plan as a whole, for a person deciding whether to approve.
 - `findings`: one for each problem, at most 12. If you have more, keep every blocking one and the
   advice that matters most. For each:
   - `path`: the id of the task it is about. Leave it out for a problem with the plan as a whole. For a
     problem about several tasks, give the first here and name the others in the body.
   - `line`: leave it out.
-  - `blocking`: true or false, by the rule above.
+  - `blocking`: true or false, by the test above.
   - `body`: three parts in this order. First the kind in square brackets, one of `[missing_step]`,
     `[order]`, `[size]`, `[repo]`, `[check]`, `[risk]`, `[scope]`. Then what is wrong, in one or two
     sentences, naming the file, function or spec section that shows it. Then a new line starting
@@ -92,16 +91,9 @@ Call `submit_review` once. Its fields, for a plan:
     "Make t-12 wait for t-7", "Add a task that migrates the existing rows".
 - `previous`: on a second round, each earlier finding's id with whether the revision fixed it.
 
-State facts you checked. If you could not check something, say so. One problem, one finding. No
-finding about wording, style or naming.
+No finding about wording or naming.
 
 ## On a second round
 
-For each earlier finding, say in `previous` whether the revision fixed it. If the planner disagreed,
-read its answer and the code again. Keep the finding open only if the answer is wrong, and raise it
-again in `findings` saying why. Then run the seven tests on what changed. Do not raise as new a problem
-you could have raised in the first round unless it blocks.
-
-## When you find nothing
-
-Say so: call `submit_review` with verdict `clean` and no findings. Do not invent a finding to have one.
+If the planner disagreed with a finding, read its answer and the code again. Keep the finding open only if the
+answer is wrong, and raise it again in `findings` saying why. Then run the seven tests on what changed.

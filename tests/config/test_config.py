@@ -755,7 +755,9 @@ def test_a_skill_a_shipped_profile_starts_to_name_reaches_the_deployments_profil
         assert "pi-review skills: no-ai-slop2" in saved["note"] and "pi-review bash_allow: python3" in saved["note"]
         now = store.active(conn, "profiles")["document"]["profiles"]
         coding = ["no-ai-slop2", "speak-simply", "design-and-scope"]
-        assert now["pi-review"]["skills"] == coding and "python3" in now["pi-review"]["bash_allow"]
+        # A deployment's reviewer profile gets the pull request review skill the same way.
+        assert now["pi-review"]["skills"] == [*coding, "pull-request-review"]
+        assert "python3" in now["pi-review"]["bash_allow"]
         assert now["pi-lean"]["skills"] == coding and now["pi-plan"]["skills"] == ["no-ai-slop2"]
         assert store.add_shipped_to_profiles(conn) == [], "a second start adds nothing"
 

@@ -58,7 +58,7 @@ def test_a_claim_passes_on_once_its_task_has_ended_and_never_on_a_timer(store):
         # A workflow that started under the coding prompt of the release before keeps its name in prepare's result.
         ("o/r", "task", "repo-task-v6", True),
         ("o/r", "task", "plan-v1", False),
-        ("o/r", "review", "review-v8", False),
+        ("o/r", "review", "review-v9", False),
         ("o/r", "fix", "fix-v5", False),
         ("o/r", "review", SECURITY_TEMPLATE, False),
         ("", "task", REPO_TEMPLATE, False),

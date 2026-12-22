@@ -302,6 +302,40 @@ test("a skill Muxxy uses itself says so, whether or not a profile loads it", () 
   expect(used("tidy-notes")).toBeUndefined();
 });
 
+test("the review skills show locked, say what uses them, and open to their text with no edit control", () => {
+  const shipped = { kind: "shipped" as const, locked: true };
+  const core: SkillEntry = {
+    description: "The rules every Muxxy review follows.",
+    source: shipped,
+    files: { "SKILL.md": "---\nname: review-core\ndescription: The rules every Muxxy review follows.\n---\n\n# Review core\n" },
+  };
+  const review: SkillEntry = {
+    description: "Review a pull request or another code change.",
+    source: shipped,
+    files: { "SKILL.md": "---\nname: pull-request-review\ndescription: Review a pull request.\nbuilds_on: review-core\n---\n\n# Pull request review\n" },
+  };
+  const original = { skills: { "review-core": core, "pull-request-review": review } };
+  const staging: Staging = { document: original, original, stage: () => {}, reasons: () => [] };
+  const profiles = { "pi-review": { skills: ["pull-request-review"] } };
+  for (const [name, title] of [["review-core", "# Review core"], ["pull-request-review", "# Pull request review"]]) {
+    render(<MantineProvider theme={theme}><SkillsView staging={staging} profiles={profiles} /></MantineProvider>);
+    const row = screen.getByTestId(`skill-${name}`);
+    expect(within(row).getByRole("img", { name: `${name} is locked` })).toBeTruthy();
+    expect(within(row).queryByRole("button", { name: `Remove skill ${name}` })).toBeNull();
+    expect(row.textContent).toContain(USED_BY_MUXXY[name]);
+    expect(row.textContent).not.toContain("No profile loads it");
+    fireEvent.click(within(row).getByRole("button", { name }));
+    const reader = screen.getByRole("dialog");
+    expect(reader.textContent).toContain(title);
+    expect(reader.textContent).toContain("changes only through a pull request");
+    expect(within(reader).queryByRole("textbox")).toBeNull();
+    cleanup();
+  }
+  render(<MantineProvider theme={theme}><SkillsView staging={staging} profiles={profiles} /></MantineProvider>);
+  expect(screen.getByTestId("skill-pull-request-review").textContent).toContain("Profiles: pi-review");
+  cleanup();
+});
+
 test("every column name has an info tip with text", async () => {
   show();
   expect(screen.getAllByRole("columnheader").length).toBe(SKILL_HEAD.length);

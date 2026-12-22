@@ -24,6 +24,7 @@ from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxR
 
 from meta_harness import charter, clients, fallback, local_repos, prompts
 from meta_harness.config import advanced
+from meta_harness.config import skills as shipped_skills
 from meta_harness.outbound import rules as writing_rules
 from meta_harness import passes
 from meta_harness.run_service import events, provenance_headers, routing, run_folders
@@ -58,7 +59,7 @@ from meta_harness.run_service.change_gate import approval_due
 from meta_harness.run_service.base_activities import bring_base
 from meta_harness.run_service.base_checks import known_base_checks, run_base_checks
 from meta_harness.run_service.budget_activities import budget_hold, goal_budget, goal_parallel_budget
-from meta_harness.run_service.prompt_activities import record_prompt
+from meta_harness.run_service.prompt_activities import REVIEW_SKILL, record_prompt
 from meta_harness.run_service.resume_activities import resume_state
 from meta_harness.run_service.restart_activities import close_for_restart
 from meta_harness.run_service.shared import TASK_QUEUE, TEMPORAL_ADDRESS, TEMPORAL_NAMESPACE
@@ -198,6 +199,12 @@ async def main() -> None:
         prompts.check_settings()
     except RuntimeError as err:
         print(f"[worker] a prompt is not usable: {err}", flush=True)
+        sys.exit(1)
+    try:
+        # Every review's prompt holds this skill's text, with the text of the skill it builds on.
+        shipped_skills.check_locked([REVIEW_SKILL])
+    except RuntimeError as err:
+        print(f"[worker] the pull request review skill is not usable: {err}", flush=True)
         sys.exit(1)
     try:
         provenance_headers.check_settings()

@@ -190,6 +190,7 @@
  "review-plan": ["drafts", "earlier", "gaps", "others", "repo", "repos", "skill", "spec", "statement", "summary", "title", "version"],
  "review-uncovered": ["report"],
  "review-v8": ["base", "branch", "checks", "checks_rule", "description", "paths", "pr_description", "previous", "repo", "title", "writing_rules"],
+ "review-v9": ["base", "branch", "checks", "checks_rule", "description", "paths", "pr_description", "previous", "repo", "skill", "title", "writing_rules"],
  "revise-plan-advice": ["advice"],
  "revise-plan-finding-change": ["change"],
  "revise-plan-finding-tasks": ["tasks"],
