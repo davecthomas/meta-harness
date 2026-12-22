@@ -159,9 +159,16 @@ async def prepare(request: RunTaskInput) -> PreparedRun:
     if request.pin:
         try:
             # A pin may name several pairs: the first runs, and the next is tried when it cannot go on.
-            pinned, *more = routing.pinned_all(request.pin)
+            all_pinned = routing.pinned_all(request.pin)
+            if not all_pinned:
+                raise ValueError("pin names no candidate")
         except (routing.CandidateError, ValueError) as err:
             raise ApplicationError(str(err), type="HarnessConfigError", non_retryable=True) from err
+        owner = await _who_pays(request.task_id) or {}
+        try:
+            pinned, *more = routing.with_a_key(all_pinned, owner.get("providers"))
+        except ValueError as err:
+            raise ApplicationError(str(err), type="NoModelKey", non_retryable=True) from err
     if request.repo or request.ticket:
         prepared = replace(await _prepare_repo_task(request, pinned), pinned_more=more)
         return replace(prepared, on_muxxy=await asyncio.to_thread(change_gate.on_muxxy, prepared.repo))
@@ -1334,6 +1341,11 @@ async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> s
             caller_id=user_keys.caller_id(owner),
         )
     except run_grants.RunGrantError as err:
+        # 424 means the user's profile lacks a key for this provider. Clear the mark and ask for a key
+        # without treating one user's missing key as a gateway outage.
+        if err.status == 424:
+            await _forget_refused_grant(tag, request.run_id, fresh_in_store, fresh_here)
+            raise ApplicationError(str(err), type="NoModelKey", non_retryable=True) from err
         # A refusal is the request's fault and retrying repeats it. No answer, or a 503, may pass.
         if err.status in (400, 401, 409, 422):
             await _forget_refused_grant(tag, request.run_id, fresh_in_store, fresh_here)

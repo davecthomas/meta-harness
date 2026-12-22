@@ -223,7 +223,7 @@ def provider_of(engine: str) -> str | None:
     return next((provider for start, provider in ENGINE_PROVIDERS if engine.lower().startswith(start)), None)
 
 
-def with_a_key(candidates: list[Candidate], providers: list[str] | None, tier: str) -> list[Candidate]:
+def with_a_key(candidates: list[Candidate], providers: list[str] | None, tier: str | None = None) -> list[Candidate]:
     """The candidates a run can use with the keys its goal's owner has: those of a provider they have a key
     for. providers None: the deployment's keys pay, and every candidate stays.
 
@@ -235,10 +235,15 @@ def with_a_key(candidates: list[Candidate], providers: list[str] | None, tier: s
     kept = [c for c in candidates if provider_of(c.engine) is None or provider_of(c.engine) in providers]
     if not kept:
         needed = sorted({p for c in candidates if (p := provider_of(c.engine))})
+        if tier:
+            raise ValueError(
+                f"no model for a {tier} task can run with the goal's owner's keys: its models need a key for "
+                f"{' or '.join(needed)}. Add one in Settings, under Model keys, or pick other coding models for {tier} "
+                "tasks under Planner, spend limits and models"
+            )
         raise ValueError(
-            f"no model for a {tier} task can run with the goal's owner's keys: its models need a key for "
-            f"{' or '.join(needed)}. Add one in Settings, under Model keys, or pick other coding models for {tier} "
-            "tasks under Planner, spend limits and models"
+            "no model for this task can run with the goal's owner's keys. Its models need a key for "
+            f"{' or '.join(needed)}. Add one in Settings, under Model keys"
         )
     return kept
 

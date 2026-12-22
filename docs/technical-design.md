@@ -3406,8 +3406,9 @@ workflow tries its candidates in order.
   candidate](#running-a-candidate) lists these failures. After the last candidate, `escalate` in `on_exhausted` allows
   the next tier up, within the ceiling.
 - **Pinned tasks:** a pin names the task's candidates. Pinned tasks and reviews skip routing and never move up a
-  tier. A fix run uses the pair that wrote the pull request, unless a sent-back task's floor is above that pair's tier
-  ([Restarts and send-backs](#restarts-and-send-backs)).
+  tier. When the goal owner's keys pay, `prepare` leaves out pinned candidates with no matching key and fails as
+  `NoModelKey` if none remain. A fix run uses the pair that wrote the pull request, unless a sent-back task's floor is
+  above that pair's tier ([Restarts and send-backs](#restarts-and-send-backs)).
 
 The `task_routed` event records the decision and its cost. Every route records one (`RunTask._route`): a first
 run's, each escalation's, parallel attempts' and a sent-back task's fix runs'. Run, task and goal limits don't
@@ -3582,9 +3583,10 @@ in `run_service.run_cost` from the first answer that gives it (`_revoke_grant` i
 - A second revoke, and `cleanup_run`, read the kept cost. This covers a non-retryable failure such as `ServiceLost`,
   which revokes before cleanup runs. It also covers a lost reply, whose repeated DELETE is told `0`.
 - A run with no row and no grant on the gateway never had a grant, and costs `0`.
-- If the gateway refuses the grant request (400, 401, 409 or 422), the worker asks it to revoke the run's grant.
+- If the gateway refuses the grant request (400, 401, 409, 422 or 424), the worker asks it to revoke the run's grant.
   When it answers that it has none, the worker deletes the row it just wrote, so the run costs `0`. A row from an
-  earlier attempt stays, and a live grant it finds keeps its cost.
+  earlier attempt stays, and a live grant it finds keeps its cost. A 424 means the owner's profile lacks a key for the
+  candidate's provider, so the run fails at once as `NoModelKey` and counts no gateway outage.
 - The worker process keeps a copy of each cost it learns. When the store can't be reached, a later revoke on the
   same worker reads that copy. A run this worker issued no grant for, with no grant on the gateway, costs `0`.
 - If Muxxy can't learn a run's cost, the run counts its whole spend limit against its task and goal. The workflow logs
