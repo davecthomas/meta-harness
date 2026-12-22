@@ -8,7 +8,7 @@ import dataclasses
 import pytest
 
 from meta_harness import db, errors, said
-from meta_harness.planner import actions, goal_changes, intake, needs, plan_holds, planning, plans
+from meta_harness.planner import actions, goal_changes, intake, needs, plan_holds, planning, plans, splits
 
 from . import test_intake
 from .test_intake import (
@@ -33,7 +33,7 @@ budgets_stop, yolo_offered = test_intake.budgets_stop, test_intake.yolo_offered
 # What the planner keeps writing for an issue: a decision the plan cannot use.
 WHY = "doesn't say whether to keep"
 # The problem of a wait on a name no plan has, which the sweep lifts once.
-UNKNOWN = "waits on something that isn't in the plan"
+UNKNOWN = "which isn't a task in this plan or an issue Muxxy can find"
 
 
 def _broken(ref):
@@ -360,7 +360,7 @@ def test_the_reason_names_the_problem_in_one_sentence():
 def test_a_hold_for_an_unknown_wait_lifts_on_the_sweep_and_the_next_intake_plans_it(client, parts):
     events, _, tasks = parts
     goal, ref = _held_alone(client, parts, _unknown, UNKNOWN)
-    assert "in the plan" in _link(ref)["held_reason"]
+    assert "in this plan" in _link(ref)["held_reason"]
 
     _sweep(client, goal)
 
@@ -400,3 +400,84 @@ def test_a_hold_for_another_plan_problem_stays_held_across_sweeps(client, parts)
 
     assert len(_planning(tasks, goal)) == 1
     _held_for_its_problem(ref)
+
+
+def _two_held_by_a_wait(client, parts):
+    """Two issues in one intake: the first waits on a name nothing has, the second on the first. Both are held."""
+    events, tracker, tasks = parts
+    label = _label()
+    goal = _made(client, label)
+    first, second = _two_join(client, tracker, label)
+    [run] = _planning(tasks, goal)
+    _ends(
+        events,
+        run,
+        [
+            ("issue_planned", {"ref": first, "decision": "keep", "depends_on": ["nowhere"]}),
+            ("issue_planned", {"ref": second, "decision": "keep", "depends_on": [first]}),
+        ],
+    )
+    _turn_of_plan(client, goal)
+    return goal, first, second
+
+
+def _cause(ref):
+    with db.session(autocommit=True) as conn:
+        return conn.execute("SELECT held_cause FROM planner.issue_link WHERE ref = %s", (ref,)).fetchone()[0]
+
+
+def _need_of(goal, ref):
+    return next((n for n in needs.of_goal(_goal(goal["id"]), []) if n["ref"] == ref), None)
+
+
+def test_an_issue_held_for_a_wait_on_an_unknown_name_names_it_and_asks_to_plan_again(client, parts):
+    goal, first, _ = _two_held_by_a_wait(client, parts)
+    link = _link(first)
+
+    text = said.held_text(plan_holds.HOLD, reason=link["held_reason"])
+
+    assert text == (
+        'Muxxy could not plan this issue: it waits on "nowhere", which isn\'t a task in this plan or an issue '
+        "Muxxy can find. Press Plan again."
+    )
+    assert first not in text and splits.short(first) not in text, "the card does not name its own issue"
+    assert actions.held_view(link)["held_buttons"] == ["plan_again_issue", "open_issue"]
+    need = _need_of(goal, first)
+    assert need["asks"] == "Plan again", need
+
+
+def test_an_issue_held_because_it_waits_on_a_held_issue_names_it_and_asks_nothing(client, parts):
+    goal, first, second = _two_held_by_a_wait(client, parts)
+    link = _link(second)
+    assert _cause(second) == plan_holds.HELD_WAIT + first
+
+    view = actions.held_view(link)
+    key = splits.short(first)
+
+    assert view["held_said"]["text"] == (
+        f"Muxxy could not plan this issue: it waits on {key}, which is on hold. It moves once {key} does."
+    )
+    assert view["held_buttons"] == [] and view["lifted_by"] is None
+    assert _need_of(goal, second) is None, "it is not in Needs attention"
+    assert all(n["ref"] != second for n in needs.of_goal(_goal(goal["id"]), []))
+
+
+def test_plan_again_on_the_held_issue_lifts_the_hold_of_the_issue_that_waits_on_it(client, parts):
+    goal, first, second = _two_held_by_a_wait(client, parts)
+
+    pressed = _plan_again(client, goal, first)
+
+    assert pressed.status_code == 200, pressed.text
+    assert _link(second)["held_kind"] != plan_holds.HOLD
+    assert _cause(second) is None
+
+
+def test_a_plan_problem_of_another_kind_still_asks_to_edit_the_issue(client, parts):
+    goal, ref = _held_alone(client, parts)
+    link = _link(ref)
+
+    text = said.held_text(plan_holds.HOLD, reason=link["held_reason"])
+
+    assert text.endswith("Edit the issue, or press Plan again.")
+    need = _need_of(goal, ref)
+    assert need["asks"] == "Edit the issue" and need["action"] == "edit_issue", need
