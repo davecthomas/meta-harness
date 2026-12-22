@@ -274,11 +274,12 @@ def active_users(
     """The (day, user) pairs on which one of the user's goals spent on AI, within the operator filter alone. Only an
     email is a user: the system's own work names no one."""
     where, params = _where(first, last, {k: v for k, v in filters.items() if k == "operator"})
-    return conn.execute(
+    query = cast(
+        LiteralString,
         f"SELECT DISTINCT day, operator FROM costs.daily_cost WHERE {where} AND source = 'model' "
         "AND goal_id <> '' AND usd > 0 AND operator LIKE '%%@%%'",
-        params,
-    ).fetchall()
+    )
+    return conn.execute(query, params).fetchall()
 
 
 def values(conn: psycopg.Connection, dimension: str, filters: dict[str, list[str]]) -> list[str]:
