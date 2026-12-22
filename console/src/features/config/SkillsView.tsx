@@ -206,6 +206,9 @@ export const USED_BY_MUXXY: Record<string, string> = {
   "document-review": "The planner follows it when it reviews a goal's document",
   "document-improve": "A goal's fix task follows it when it fixes the goal's document",
   "speak-simply": "Muxxy follows it when it writes each Muxxy Health summary",
+  "talk-with-muxxy": "Muxxy follows it when you talk with it",
+  "review-core": "Every review Muxxy runs follows it first: of a plan, a document or a pull request",
+  "pull-request-review": "Every review of a pull request follows it",
 };
 
 // Each column's name and what it decides.

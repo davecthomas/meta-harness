@@ -84,8 +84,9 @@ from meta_harness.run_service import (
     writing,
 )
 from meta_harness import code_hosts
+from meta_harness.config import skills as shipped_skills
 from meta_harness.supervisor import failures
-from meta_harness.run_service.prompt_activities import loop_template
+from meta_harness.run_service.prompt_activities import REVIEW_SKILL, loop_template
 from meta_harness.planner.tracker import task_text
 from meta_harness.tasks import kinds as task_kinds
 from meta_harness.tasks.client import TaskApiError
@@ -2998,7 +2999,8 @@ async def loop_prompt(request: LoopPromptRequest) -> str:
     own checks, to which it leaves the rest (own_checks.py). It closes with the
     charter (charter.py), so the reviewer and the fix are held to the same bar, then the writing rules. A review's shows the pull
     request's description as it stands, since the reviewer judges what it explains (why a file outside the
-    task's paths changed) and has no other way to read it."""
+    task's paths changed) and has no other way to read it. A review's holds the pull-request-review skill's shipped
+    text, with review-core's first (REVIEW_SKILL), so every reviewer gets the one standard whatever its profile."""
     values: dict[str, prompts.Piece] = {
         "repo": request.repo,
         "title": request.title,
@@ -3017,6 +3019,7 @@ async def loop_prompt(request: LoopPromptRequest) -> str:
             "previous": _previous(request),
             "checks_rule": _checks_rule(request) + await _uncovered(request),
             "pr_description": await _pr_description(request),
+            "skill": shipped_skills.shipped_text(REVIEW_SKILL),
         }
     elif name == loop_template("already_done"):
         # A line of the answer that reads as the block's end would close it early: the answer is a model's words.

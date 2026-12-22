@@ -6,7 +6,9 @@
     "document-improve",
     "speak-simply",
     "design-and-scope",
-    "talk-with-muxxy"
+    "talk-with-muxxy",
+    "review-core",
+    "pull-request-review"
   ],
   "renamed": {
     "architectural-coherence": "design-and-scope"

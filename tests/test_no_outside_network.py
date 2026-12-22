@@ -6,7 +6,8 @@ import time
 import httpx
 import pytest
 
-from meta_harness import prompts
+from meta_harness.config import skills
+from meta_harness.run_service.prompt_activities import REVIEW_SKILL
 
 
 def test_an_outside_host_does_not_resolve_and_says_so_at_once():
@@ -29,10 +30,10 @@ def test_this_machine_still_answers():
             assert client.getpeername()[0] == "127.0.0.1"
 
 
-def test_the_review_prompt_follows_refusals_and_runs_a_failing_check_on_the_base():
-    template = prompts.source("review-v8")
+def test_the_review_standard_follows_refusals_and_runs_a_failing_check_on_the_base():
+    standard = " ".join(skills.shipped_text(REVIEW_SKILL).split())
 
-    assert "Something lost to a request that was then refused is a finding" in template
-    assert "check the two cannot disagree" in template
-    assert "Run it on the base, in a worktree of origin/$base" in template
-    assert "If it passes there, the change broke it: that finding blocks" in template
+    assert "Something lost to a request that was then refused is a finding" in standard
+    assert "check the two cannot disagree" in standard
+    assert "Run it on the base, in a worktree of the base branch" in standard
+    assert "If it passes there, the change broke it: that finding blocks" in standard
