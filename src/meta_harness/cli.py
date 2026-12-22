@@ -162,7 +162,7 @@ def tasks_serve(host: str, port: int, own: int | None) -> None:
     from meta_harness.tasks.service import create_app
 
     _serve_logs("tasks")
-    _run(create_app(clients.events("task")), host, port, own)
+    _run(create_app(clients.events("task"), follow=True), host, port, own)
 
 
 @main.group()

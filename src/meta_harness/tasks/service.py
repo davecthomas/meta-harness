@@ -31,7 +31,7 @@ from fastapi import Depends, FastAPI, Query, Response
 from pydantic import BaseModel, Field
 
 from meta_harness import inbound
-from meta_harness import kept, passes, said, shown, sorting
+from meta_harness import clients, passes, said, shown, sorting
 from meta_harness import access_levels, auth, budget_request, db, display, local_repos, owners, prompts
 from meta_harness import code_hosts
 from meta_harness.planner import trust
@@ -51,7 +51,7 @@ from meta_harness.tasks import (
     store,
     workflow_changes,
 )
-from meta_harness.events import pages
+from meta_harness.events import following, pages
 from meta_harness.events.client import Events
 
 
@@ -474,6 +474,9 @@ def create_app(
     database_url: str | None = None,
     caller_keys: dict[str, str] | None = None,
     service_keys: dict[str, str] | None = None,
+    # Hear the event log (events/following.py), as a served task service does. Without it this copy keeps no answer
+    # that an event would drop.
+    follow: bool = False,
 ) -> FastAPI:
     callers = caller_keys if caller_keys is not None else auth.keys_from_env("MH_TASK_API_KEYS")
     services = service_keys if service_keys is not None else auth.keys_from_env("MH_SERVICE_KEYS")
@@ -486,12 +489,12 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.pool = db.pool(database_url)
-        # This copy's kept answers, so the run times kept for a sort stay until a run ends.
-        hearing = passes.every("kept answers", kept.EVERY_SECONDS, lambda: kept.follow(events), everywhere=True)
+        # What this copy hears drops its kept answers, so the run times kept for a sort stay until a run ends.
+        hearing = following.start("task service", events, clients.events("task")) if follow else []
         try:
             yield
         finally:
-            hearing.cancel()
+            await passes.ended(*hearing)
             app.state.pool.close()
 
     # Every route is held to the access table (auth.held_to_table).

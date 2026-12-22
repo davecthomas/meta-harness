@@ -6,6 +6,9 @@ had not yet given a task, and a voice session's last line was sometimes not yet 
 for the app before it hands back an HTTP answer, so the app here waits for its work first. A WebSocket session is
 cancelled as it closes, so its close waits too. Installed once for every test (tests/conftest.py); a test that
 overlaps requests on purpose turns it off with the `overlapping` mark.
+
+A pass an event wakes (passes.hear) is waited for the same way: `passes.settled` returns once the turn it woke has
+ended, and woken turns wait for no gap between them here.
 """
 
 import contextlib
@@ -62,7 +65,9 @@ async def _ended(done: anyio.Event) -> None:
 
 
 def install() -> None:
-    """Makes every test client built from now on wait for the work behind each request."""
+    """Makes every test client built from now on wait for the work behind each request, and an event's turn start at
+    once."""
+    passes.WOKEN_APART_SECONDS = 0.0
     transport = testclient._TestClientTransport
     if getattr(transport.__init__, "settles", False):
         return

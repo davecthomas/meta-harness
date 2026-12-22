@@ -107,7 +107,14 @@ def create_app(
         if lead:
             passes.lead("scheduler")
         # Each turn waits for this copy to lead (passes.every).
-        loop = passes.every("admission", every, admit_turn) if every > 0 else None
+        loop = None
+        if every > 0:
+            loop = passes.every(
+                "admission",
+                every,
+                admit_turn,
+                why="It ranks the whole queue at each turn, and 3 seconds is quick enough.",
+            )
         try:
             yield
         finally:

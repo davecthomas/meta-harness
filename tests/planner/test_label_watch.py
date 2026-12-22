@@ -775,7 +775,9 @@ def test_an_environment_value_between_0_and_a_minute_is_held_to_a_minute_and_log
 
 def test_the_planner_always_starts_the_pass_and_asks_its_pace_before_each_wait(parts, monkeypatch):
     started = []
-    monkeypatch.setattr(passes, "every", lambda name, seconds, turn, everywhere=False: started.append((name, seconds)))
+    monkeypatch.setattr(
+        passes, "every", lambda name, seconds, turn, everywhere=False, **_: started.append((name, seconds))
+    )
     events, tracker, tasks = parts
     app = create_app(
         events, tracker, tasks, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=1, titler=_no_title

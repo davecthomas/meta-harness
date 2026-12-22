@@ -26,7 +26,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import math
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -396,7 +396,7 @@ class Remote:
             raise Unreachable(self.system, f"{method} {httpx.URL(path).path}") from err
         return response.status_code, _data(self.system, response)
 
-    async def lines(self, path: str, quiet: float | None = None, **kwargs: Any) -> AsyncIterator[str]:
+    async def lines(self, path: str, quiet: float | None = None, **kwargs: Any) -> AsyncGenerator[str, None]:
         """A streamed answer to a GET, line by line, from a system that sends events as they happen.
 
         quiet: how many seconds the stream may send nothing before it counts as lost; `math.inf` for a stream

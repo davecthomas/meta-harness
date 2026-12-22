@@ -4,7 +4,8 @@
     GET  /v1/events               read events after from_position, filtered, paged
     GET  /v1/events/tail          the same filter as a live stream of server-sent events, resumable
                                   from any position with from_position or Last-Event-ID. With shown=true,
-                                  only what changed something a page shows, each with the kinds it changed
+                                  only what changed something a page shows, each with the kinds it changed.
+                                  With goals=true, each event with the goal it is about
     GET  /health
 
 After an append commits, Postgres NOTIFY wakes every tail handler, which fetches
@@ -15,6 +16,7 @@ every POLL_SECONDS.
 """
 
 import asyncio
+import functools
 import json
 import uuid
 from contextlib import asynccontextmanager
@@ -189,12 +191,14 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
         goal_id: str | None = None,
         from_position: int = 0,
         shown: bool = False,
+        goals: bool = False,
         who: str = Depends(service),
     ) -> StreamingResponse:
         """goal_id: only a goal's events, or several goals' with commas. from_position below 0 starts at the
         newest event, for a page that wants what happens from now on. shown: only the events that change
         something a page shows, each as its position, type, time, task and goal with `changes`, the kinds it
-        changed (store.changed)."""
+        changed (store.changed). goals: each event carries `goal_id`, the goal it is about, or null when it names
+        none, and the stream says first where it starts, for a service's follower (events/following.py)."""
         last_event_id = request.headers.get("last-event-id")
         cursor = int(last_event_id) if last_event_id and last_event_id.isdigit() else from_position
         if cursor < 0:
@@ -204,7 +208,7 @@ def create_app(database_url: str | None = None, service_keys: dict[str, str] | N
         return StreamingResponse(
             # The stream outlives this handler: it is told who it reads for, and does not rely on the request's
             # own context still holding.
-            _tail(app, request, filters, cursor, work.current(), shown),
+            _tail(app, request, filters, cursor, work.current(), shown, goals),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache"},
         )
@@ -219,19 +223,24 @@ async def _tail(
     cursor: int,
     seen: work.Work,
     shown: bool = False,
+    goals: bool = False,
 ):
     """Server-sent events: each event once, in position order, then new ones as they commit. seen: the request's
     work, which says whose events the stream reads: those of the goals a console user's role lets them read (and for
     a sysadmin who only reads, every goal's), or every event for a service's own. shown: what changed, in place of
-    the events themselves."""
+    the events themselves. goals: each event with its goal, after the position the stream starts from, as an `id`
+    with no event. A reader that loses the stream before its first event goes on from there."""
+    rows = store.changed if shown else functools.partial(store.read, goals=goals)
 
     def fetch(after: int, limit: int) -> list[dict[str, Any]]:
         with seen.run(), app.state.pool.connection() as conn:
-            return (store.changed if shown else store.read)(conn, filters, after, limit)
+            return rows(conn, filters, after, limit)
 
     sent: dict[str, int] = {}
     floor = cursor
     yield ": tail open\n\n"
+    if goals and not shown:
+        yield f"id: {cursor}\n\n"
     while not await request.is_disconnected():
         # Rows that committed after rows with higher positions: inside the window, never sent.
         window_start = max(floor, cursor - REREAD_WINDOW)

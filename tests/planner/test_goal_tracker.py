@@ -706,7 +706,7 @@ def test_the_trackers_list_serves_what_the_last_check_of_each_sign_in_found(worl
 def test_the_planner_starts_the_sign_in_check_and_a_save_of_the_trackers_asks_for_one(monkeypatch):
     started = []
     monkeypatch.setattr(
-        passes, "every", lambda name, seconds, turn, everywhere=False: started.append((name, seconds, everywhere))
+        passes, "every", lambda name, seconds, turn, everywhere=False, **_: started.append((name, seconds, everywhere))
     )
     app = create_app(
         Events(), Trackers([FakeGitHub(), FakeJira()]), FakeTasks(), operator_keys={"op-key": "dave@example.com"},

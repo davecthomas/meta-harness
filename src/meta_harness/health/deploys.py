@@ -15,7 +15,7 @@ from typing import Any
 
 import psycopg
 
-from meta_harness.health import rules
+from meta_harness.health import reading, rules
 
 EVENT = "deploy_window"
 STARTED, ENDED = "started", "ended"
@@ -37,46 +37,41 @@ class Window:
     end: datetime
 
 
-def _at(event: dict[str, Any]) -> datetime | None:
-    text = str(event.get("time_utc") or event.get("created_at") or "")
-    try:
-        return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(UTC)
-    except ValueError:
-        return None
-
-
-def ingest(conn: psycopg.Connection, events: Any) -> int:
+def ingest(conn: psycopg.Connection, events: Any, now: datetime | None = None) -> int:
     """Reads the deploy_window events after the last one read, each once, and records each deploy's start and end,
-    paired by the deploy's id. Returns how many it read. A read that fails raises, and the next sweep goes on from
-    where this one stopped."""
+    paired by the deploy's id. Returns how many it read. It stops at the first event too new to have settled
+    (reading.settled), which the next sweep reads. A read that fails raises, and the next sweep goes on from where
+    this one stopped."""
+    now = now or datetime.now(UTC)
     read = 0
     for _ in range(PAGES):
         row = conn.execute("SELECT deploy_position FROM planner.health_cursor WHERE id = 1").fetchone()
         after = int(row[0]) if row else 0
-        page = sorted(events.read(after, PAGE, event_type=EVENT).get("events") or [], key=lambda e: int(e["position"]))
+        settled = reading.settled(events.read(after, PAGE, event_type=EVENT).get("events") or [], now)
         with conn.transaction():
-            for event in page:
+            for event, _ in settled:
                 _record(conn, event)
-            if page:
+            if settled:
                 conn.execute(
-                    "UPDATE planner.health_cursor SET deploy_position = %s WHERE id = 1", (int(page[-1]["position"]),)
+                    "UPDATE planner.health_cursor SET deploy_position = %s WHERE id = 1",
+                    (reading.position(settled[-1][0]),),
                 )
-        read += len(page)
-        if len(page) < PAGE:
+        read += len(settled)
+        if len(settled) < PAGE:
             break
     return read
 
 
 def _record(conn: psycopg.Connection, event: dict[str, Any]) -> None:
     payload = event.get("payload") or {}
-    at = _at(event)
+    at = reading.at(event)
     deploy_id = str(payload.get("deploy_id") or "")
     if at is None or not deploy_id:
         return
     commit, outcome = str(payload.get("commit") or ""), str(payload.get("outcome") or "")
     if payload.get("state") == STARTED:
         # A boot sends its start once the services answer, saying when it began.
-        since = _at({"time_utc": payload.get("since")}) if payload.get("since") else None
+        since = reading.at({"time_utc": payload.get("since")}) if payload.get("since") else None
         conn.execute(
             "INSERT INTO planner.health_deploy (deploy_id, commit, started_at) VALUES (%s, %s, %s) "
             "ON CONFLICT DO NOTHING",

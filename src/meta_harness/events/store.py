@@ -26,14 +26,16 @@ COLUMNS = (
 )
 # Filters `tail` and `read` accept, each a column.
 FILTER_COLUMNS = ("run_id", "task_id", "event_type", "source")
-# What a reader of what changed is sent of an event: where it is in the stream, its type and time, and the task
-# and the goal it is about. A run's event names its task and not the goal, so the goal is read from the task.
-# No payload, tags or actor: the reader acts on the kinds alone, so it may be told of events it could not read.
-CHANGED_COLUMNS = (
-    "position, event_id, event_type, time_utc, task_id, "
+# The goal an event is about, or null when it names none. A run's event names its task and not the goal, so the goal
+# is read from the task.
+GOAL_ID = (
     "COALESCE(NULLIF(tags->>'goal_id', ''), NULLIF(payload->>'goal_id', ''), "
     "(SELECT goal_id FROM tasks.task WHERE id = events.event.task_id)) AS goal_id"
 )
+# What a reader of what changed is sent of an event: where it is in the stream, its type and time, and the task
+# and the goal it is about. No payload, tags or actor: the reader acts on the kinds alone, so it may be told of
+# events it could not read.
+CHANGED_COLUMNS = f"position, event_id, event_type, time_utc, task_id, {GOAL_ID}"
 
 
 class RejectedEvent(errors.YoursToFix, ValueError):
@@ -207,20 +209,23 @@ def read(
     from_position: int,
     limit: int,
     before_position: int | None = None,
+    goals: bool = False,
 ) -> list[dict[str, Any]]:
     """Events that match the filters, in position order: the first `limit` after from_position, or with
-    before_position the last `limit` before it, for paging back through a run's history."""
+    before_position the last `limit` before it, for paging back through a run's history. goals: each also carries
+    `goal_id`, the goal it is about."""
     where, params = _where(filters)
+    columns = f"{COLUMNS}, {GOAL_ID}" if goals else COLUMNS
     with conn.cursor(row_factory=dict_row) as cur:
         if before_position is not None:
             cur.execute(
-                f"SELECT {COLUMNS} FROM events.event WHERE position < %s AND position > %s{where} "
+                f"SELECT {columns} FROM events.event WHERE position < %s AND position > %s{where} "
                 f"ORDER BY position DESC LIMIT %s",
                 [before_position, from_position, *params, limit],
             )
             return [_jsonable(row) for row in reversed(cur.fetchall())]
         cur.execute(
-            f"SELECT {COLUMNS} FROM events.event WHERE position > %s{where} ORDER BY position LIMIT %s",
+            f"SELECT {columns} FROM events.event WHERE position > %s{where} ORDER BY position LIMIT %s",
             [from_position, *params, limit],
         )
         return [_jsonable(row) for row in cur.fetchall()]

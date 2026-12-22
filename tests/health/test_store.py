@@ -487,7 +487,7 @@ def test_a_problem_seen_only_while_a_deploy_restarted_the_services_is_the_deploy
         [problem(1, 2.95, "sig-cut", level="ERROR", count=40, mark="defect", named=[], logger="l", path="p", line=1)],
         [started, ended],
     )
-    assert deploys.ingest(conn, events) == 2
+    assert deploys.ingest(conn, events, NOW) == 2
     store.ingest(conn, events, now=NOW)
 
     found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}
@@ -498,6 +498,16 @@ def test_a_problem_seen_only_while_a_deploy_restarted_the_services_is_the_deploy
     assert "file_issue" not in store.buttons(cut) and "send" not in store.buttons(cut)
 
 
+def test_a_deploy_event_that_commits_after_a_later_one_was_read_is_still_read(conn):
+    """The log gives positions before it commits, so an event can appear behind one already read. Neither is read
+    until a minute has gone by, as service_problem events are."""
+    late, newer = window(1, 0.5 / 60, deploys.STARTED), window(2, 0.4 / 60, deploys.ENDED)
+    assert deploys.ingest(conn, Events([], [newer]), NOW) == 0, "it may have one behind it that has not committed"
+    assert deploys.ingest(conn, Events([], [late, newer]), NOW + store.SETTLED) == 2
+    [only] = deploys.windows(conn, NOW - timedelta(days=7))
+    assert only.end < only.start + deploys.LONGEST, "its end was paired with its start"
+
+
 def test_a_problem_that_goes_on_after_the_deploy_is_judged_by_what_came_after(conn):
     events = Events(
         [
@@ -506,7 +516,7 @@ def test_a_problem_that_goes_on_after_the_deploy_is_judged_by_what_came_after(co
         ],
         [window(1, 3, deploys.STARTED), window(2, 2.9, deploys.ENDED)],
     )
-    deploys.ingest(conn, events)
+    deploys.ingest(conn, events, NOW)
     store.ingest(conn, events, now=NOW)
 
     found = {p["signature"]: p for p in store.refresh(conn, now=NOW)}
@@ -515,7 +525,7 @@ def test_a_problem_that_goes_on_after_the_deploy_is_judged_by_what_came_after(co
 
 
 def test_a_deploy_whose_end_never_came_counts_for_the_longest_an_update_runs(conn):
-    deploys.ingest(conn, Events([], [window(1, 3, deploys.STARTED)]))
+    deploys.ingest(conn, Events([], [window(1, 3, deploys.STARTED)]), NOW)
 
     (only,) = deploys.windows(conn, NOW - timedelta(days=7))
 
@@ -534,6 +544,7 @@ def test_an_end_closes_its_own_deploy_and_a_window_reaches_a_little_past_it(conn
                 window(4, 2.8, deploys.ENDED, "c2", "rolled_back"),
             ],
         ),
+        NOW,
     )
 
     found = sorted(deploys.windows(conn, NOW - timedelta(days=7)), key=lambda w: w.start)
@@ -552,7 +563,7 @@ def test_an_end_whose_start_never_came_closes_no_other_deploy(conn):
         [problem(1, 5, "sig-real", level="ERROR", count=30, mark="defect", named=[], logger="l", path="p", line=1)],
         [window(1, 10, deploys.STARTED, "c1"), window(2, 1, deploys.ENDED, "c2", "rolled_back")],
     )
-    deploys.ingest(conn, events)
+    deploys.ingest(conn, events, NOW)
     store.ingest(conn, events, now=NOW)
 
     (only,) = deploys.windows(conn, NOW - timedelta(days=7))
@@ -563,7 +574,7 @@ def test_an_end_whose_start_never_came_closes_no_other_deploy(conn):
 
 
 def test_a_window_lasts_no_longer_than_an_update_runs_whenever_its_end_came(conn):
-    deploys.ingest(conn, Events([], [window(1, 10, deploys.STARTED), window(2, 1, deploys.ENDED)]))
+    deploys.ingest(conn, Events([], [window(1, 10, deploys.STARTED), window(2, 1, deploys.ENDED)]), NOW)
 
     (only,) = deploys.windows(conn, NOW - timedelta(days=7))
 
@@ -610,7 +621,7 @@ def test_what_a_deploy_logged_never_counts_after_a_fix_or_a_closed_issue(conn):
         ],
         [window(1, 3, deploys.STARTED), window(2, 2.9, deploys.ENDED)],
     )
-    deploys.ingest(conn, events)
+    deploys.ingest(conn, events, NOW)
     store.ingest(conn, events, now=NOW)
 
     assert store.seen_after(conn, "sig-fixed", NOW - timedelta(hours=4)) == []
@@ -622,7 +633,7 @@ def test_a_filed_problem_keeps_its_kind_while_only_deploys_log_it(conn):
         [problem(1, 2.95, "sig-filed", level="ERROR", count=40, mark="defect", named=[], logger="l", path="p", line=1)],
         [window(1, 3, deploys.STARTED), window(2, 2.9, deploys.ENDED)],
     )
-    deploys.ingest(conn, events)
+    deploys.ingest(conn, events, NOW)
     store.ingest(conn, events, now=NOW)
     conn.execute("UPDATE planner.health_problem SET state = %s, kind = %s", (rules.FILED, rules.DEFECT))
 
@@ -676,7 +687,7 @@ def _in_window(conn, mark: str, signature: str) -> dict:
         [problem(1, 2.95, signature, mark=mark, named=[], logger="l", path="p", line=1)],
         [window(1, 3, deploys.STARTED), window(2, 2.9, deploys.ENDED, outcome="updated")],
     )
-    deploys.ingest(conn, events)
+    deploys.ingest(conn, events, NOW)
     store.ingest(conn, events, now=NOW)
     return {p["signature"]: p for p in store.refresh(conn, now=NOW)}[signature]
 
