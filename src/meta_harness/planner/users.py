@@ -202,7 +202,9 @@ def invite_sent(conn: psycopg.Connection, email: str) -> dict:
             f"RETURNING {COLUMNS}",
             (email,),
         )
-        return _user(cur.fetchone())
+        updated = cur.fetchone()
+        assert updated is not None
+        return _user(updated)
 
 
 def unsent(conn: psycopg.Connection, older_than: timedelta) -> list[dict]:
