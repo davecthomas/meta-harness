@@ -1,5 +1,6 @@
 // Created by the meta-harness in run t-c6a75019b11a:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
+import { LOCKED_SENTENCE } from "./steps/locked";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
@@ -561,4 +562,21 @@ test("a link with no field leaves More closed", async () => {
   show("/goals/g-1/change?step=4");
   const step = await screen.findByTestId("step-4");
   expect(within(step).getByTestId("more-settings").getAttribute("aria-expanded")).toBe("false");
+});
+
+test("step 3 shows Stop after as a disabled slider at the saved stop, with the lock sentence, and Save sends no stop", async () => {
+  stub({ ...GOAL, source: ["prompt"], label: undefined, stop: "plan" });
+  show("/goals/g-1/change?step=3");
+  const stop = within(await screen.findByTestId("stop-after"));
+  const thumb = stop.getByRole("slider");
+  expect(thumb.getAttribute("aria-disabled")).toBe("true");
+  expect(thumb.getAttribute("aria-valuetext")).toBe("Plan");
+  expect(stop.getByTestId("locked-value").textContent).toContain(`Stop after. ${LOCKED_SENTENCE}`);
+  fireEvent.change(await screen.findByTestId("what-should-change"), { target: { value: "Also cover refunds" } });
+  const button = await screen.findByRole("button", { name: /^Save/ });
+  await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(button);
+  await screen.findByText("Goal page");
+  expect(saved.bodies[0].fields).not.toHaveProperty("stops_after");
+  expect(JSON.stringify(saved.bodies)).not.toContain("stops_after");
 });

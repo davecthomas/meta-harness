@@ -41,6 +41,7 @@ const CASES: Record<NeedAction, { needs: Asked[]; byHand?: true }> = {
   approve_plan: { needs: [about("approve_plan")] },
   fix_plan: { needs: [about("fix_plan")] },
   build_plan: { needs: [about("build_plan")] },
+  finish_goal: { needs: [about("finish_goal")] },
   improve_document: { needs: [about("improve_document")] },
   plan_document: { needs: [about("plan_document")] },
   improve_again: { needs: [about("improve_again")] },

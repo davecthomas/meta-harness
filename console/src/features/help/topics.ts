@@ -212,7 +212,7 @@ export const TOPICS: Topic[] = [
       { kind: "text", text: "When the task for an existing issue starts and nobody is assigned, Muxxy assigns the person in Assignee. Assignee starts as you: your Jira account from [Settings](/settings) or your GitHub login. You can pick someone else for this goal." },
       { kind: "text", text: "If Assignee is empty, the issues go to your own account. If you haven't chosen a Jira account or connected GitHub, they stay unassigned. If the tracker can't assign you in this project or these repositories, the field stays empty and says why." },
       { kind: "text", text: "For a Jira goal from a document or your own description, keep Create an epic for this goal, and add child work items turned on. When you approve the plan, Muxxy creates one epic with the goal's label and puts every new Jira issue under it. When the goal is met, Muxxy moves the epic to Done. If you use an existing epic as the document, the new issues go under that one." },
-      { kind: "text", text: "Step 3 asks where the goal stops, under Stop after. It starts on Build. To get the issues without the work, pick Plan. When you approve the plan, Muxxy creates the issues, and the epic when there is one, then the goal stops as Planned. Nothing is built, and the epic stays open. People can schedule and edit the issues in the tracker. When you want Muxxy to build them, press Build this plan on the goal's page. Muxxy then builds the issues as they are in the tracker, without planning again." },
+      { kind: "text", text: "Step 3 asks how far Muxxy takes the goal, on the Stop after slider. Further right, Muxxy does more. It starts on the last stage. A stage this kind of goal can't stop after shows dimmed, and a kind with one stop shows the slider fixed. To get the issues without the work, pick Plan. When you approve the plan, Muxxy creates the issues, and the epic when there is one, then the goal stops as Planned. Nothing is built, and the epic stays open. People can schedule and edit the issues in the tracker. When you want Muxxy to build them, press Build this plan on the goal's page. Muxxy then builds the issues as they are in the tracker, without planning again." },
       { kind: "text", text: "Muxxy reviews a document before it plans it. Before each review and before the plan, it reads the document again where it lives, so a change you make there counts. The findings show on the goal's page, and an epic or issue also gets them as a comment. When a finding blocks, the goal waits for you. Change the document and press Review again, or press Accept as it is to go on with the findings open." },
       { kind: "text", text: "When a finding blocks and the review gave a fix for it, Muxxy fixes the document in a pull request. The pull request changes only the document's file. For an epic, an issue or an upload, it adds the document as a new file under docs/ in the goal's first repo. An epic or issue gets a comment that links the pull request, and its description stays as it is. Questions the review left for you go on the pull request in one comment. Once the pull request merges, Muxxy reviews the document again. A fix that does not land waits for you: press Improve again, Review again, or Accept as it is." },
       { kind: "text", text: "Who merges the fix follows the goal's autonomy. At Chill and Standard you merge it. At Assertive Muxxy merges it once its checks and review pass. At YOLO Muxxy also answers each question that is not about scope, and lists its answers in the pull request. At every level, a fix whose pull request changes any other file waits for you to merge it." },
@@ -656,7 +656,7 @@ export const TOPICS: Topic[] = [
     title: "Performance",
     blocks: [
       { kind: "text", text: "[Performance](/performance) shows what model calls cost for your goals. It opens on the last 7 days. You can change the dates, choose a breakdown and filter the costs." },
-      { kind: "text", text: "It shows the total, daily average and change from the days before. It also shows a month's cost at the current trend, a chart, a breakdown and the most expensive tasks." },
+      { kind: "text", text: "It shows the total, daily average and change from the days before. Cost per active user per day: the total divided by the days each user worked on a goal. It also shows a month's cost at the current trend, a chart, a breakdown and the most expensive tasks." },
       { kind: "text", text: "A sysadmin sees costs for every goal and what each goal's cost is made of. They also see these figures for tasks in their own goals and tasks with no goal:" },
       {
         kind: "terms",
@@ -698,14 +698,14 @@ export const TOPICS: Topic[] = [
         kind: "steps",
         items: [
           "Open the Settings tab of [Repos](/repos?tab=settings).",
-          "Find the line that starts A repository that is not offered needs the GitHub App installed on it, and click install the App. GitHub opens the App's page.",
+          "Press Add an organization, next to Add repository. GitHub opens the App's page.",
           "Pick the organization, choose All repositories, and press Install. If the App is there already, GitHub shows Configure instead: open it, choose All repositories and press Save.",
           "Reload the Repos page. Press Add repository, and the organization's repos are offered.",
         ],
       },
       { kind: "text", text: "With All repositories, a repo made later is covered too, so nobody installs anything for it. A repo in another organization, or in someone's own account, needs its owner to install the App there." },
       { kind: "text", text: "Add repository offers only the repos the App can reach, so an organization's repos show there once the App is installed on it." },
-      { kind: "text", text: "If GitHub does not offer your organization, the App allows installs only on the account that owns it. Its owner opens the App's settings on GitHub, and under Advanced presses Make public. Then install it again from the link above." },
+      { kind: "text", text: "If GitHub does not offer your organization, the App allows installs only on the account that owns it. Its owner opens the App's settings on GitHub, and under Advanced presses Make public. Then press Add an organization again." },
     ],
   },
   {
@@ -939,7 +939,7 @@ export const TOPICS: Topic[] = [
           ["[Deploys](/sysadmin/deploys)", "The version and commit that are running, and a link to the deploy runs."],
           ["[Reviewer findings](/sysadmin/reviewers)", "The number of problems each review model found, and how many were fixed, not fixed, dismissed or not checked again. To choose other reviewers, open [AI models](/config?kind=ai_models)."],
           ["[Muxxy Health](/sysadmin/health)", "Each problem Muxxy's services logged in the last week. [Muxxy Health](#sysadmin-health) explains it."],
-          ["[Costs](/sysadmin/costs)", "What Muxxy costs: every user's AI cost and the Google Cloud bill. Choose All, AI or Cloud. All splits the total into AI and Cloud. AI has Performance's breakdowns and filters, a User filter among them. Cloud shows the bill by cloud service. If the bill can't be read, the page says why. Under the filters, it compares Muxxy with other coding harnesses, such as Claude Code, Codex and Gemini CLI. It says how much more the same work would have cost on each. A chart draws their running totals. Tick the harnesses to show. Each figure's i gives its formula. Press a section's title to fold it away."],
+          ["[Costs](/sysadmin/costs)", "What Muxxy costs: every user's AI cost and the Google Cloud bill. Choose All, AI or Cloud. All splits the total into AI and Cloud. AI has Performance's breakdowns and filters, a User filter among them. Cloud shows the bill by cloud service. Cost per active user per day: the total divided by the days each user worked on a goal. If the bill can't be read, the page says why. Under the filters, it compares Muxxy with other coding harnesses, such as Claude Code, Codex and Gemini CLI. It says how much more the same work would have cost on each. A chart draws their running totals. Tick the harnesses to show. Each figure's i gives its formula. Press a section's title to fold it away."],
           ["[Google Cloud](/sysadmin/cloud)", "Links to where Muxxy runs, in the Google Cloud console."],
           ["[Privacy and terms](/sysadmin/pages)", "The public privacy policy and terms of service. Edit the text, check Preview and press Save to publish it. To bring back the original, press Use Muxxy's own text."],
         ],

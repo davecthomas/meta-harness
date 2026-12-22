@@ -4,7 +4,7 @@ label and a sysadmin flag for each until the list is read or when it cannot be
 (console/src/features/goals/steps/sources.ts). These tests hold the console to the planner: the same five starts in
 the same order, no stops of its own, the same labels and the same one card for a sysadmin, no exact copy of a card's
 words in a console file, and Help naming each card by its label. That Stop after offers the stages each type may stop
-after, as the planner serves them, is held by the console's own tests (useGoalForm.test.ts, NewGoal.test.tsx)."""
+after, as the planner serves them, is held by the console's own tests (useGoalForm.test.ts, StopSlider.test.tsx, NewGoal.test.tsx)."""
 
 import re
 from pathlib import Path

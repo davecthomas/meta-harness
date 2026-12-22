@@ -1,11 +1,9 @@
 // Created by the meta-harness in run t-4c0cc5dcd7dd:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { LabelTip } from "../../../components/ui";
-import { stopAfterTip } from "../../help/tips";
-import { Anchor, Button, Checkbox, Group, SegmentedControl, Stack, Text, Textarea } from "@mantine/core";
+import { Anchor, Button, Checkbox, Group, Stack, Text, Textarea } from "@mantine/core";
 import { IconArrowRight, IconListCheck } from "@tabler/icons-react";
 import type { ReactNode } from "react";
-import { type IssueSource, type Stage, type Tracker, stageLabel } from "../../../api";
+import type { IssueSource, Stage, Tracker } from "../../../api";
 import { GoalTrackerFields } from "../../trackers/GoalTrackerFields";
 import { speaking } from "../../speech/SpeakButton";
 import { LabelField } from "../LabelField";
@@ -15,7 +13,7 @@ import { specName } from "../SpecDraft";
 import { LabelIssues } from "./LabelIssues";
 import { StepPanel } from "./StepPanel";
 import { LockedValue } from "./locked";
-import { ReadFailed } from "../../../components/ReadFailed";
+import { StopSlider } from "./StopSlider";
 import type { GoalForm } from "./useGoalForm";
 
 // The most a described change may hold, as the planner takes it (planner/goal_changes.py MAX_TEXT).
@@ -28,7 +26,7 @@ export function madeOfFields(form: GoalForm, asksEpic: boolean): string[] {
   return [
     ...own,
     ...(asksEpic ? ["createEpic"] : []),
-    ...(form.stopsAfter ? ["stopAfter"] : []),
+    ...(form.stopShown && source !== "self_healing" ? ["stopAfter"] : []),
   ];
 }
 
@@ -66,7 +64,7 @@ export function MadeOfStep(props: {
   existing?: { ref: string; title: string }[];
 }) {
   const { form, locked } = props;
-  const { source, watching, label, refs, spec, statement, title, chosen, tracker, trackerSettings, asked, untracked, labeled, createEpic, stopsAfter } = form;
+  const { source, watching, label, refs, spec, statement, title, chosen, tracker, trackerSettings, asked, untracked, labeled, createEpic } = form;
   const { existing } = props;
   const taken = new Set(form.drop);
   // How many issues the goal has once it is saved: what it holds, less what is taken out, plus what is added.
@@ -192,30 +190,26 @@ export function MadeOfStep(props: {
         ) : (
           <Checkbox label="Create an epic for this goal, and add child work items" checked={createEpic} onChange={(e) => form.setCreateEpic(e.currentTarget.checked)} data-testid="create-epic" />
         ))}
-      {/* The stages the goal's type may stop after (useGoalForm), with its last stage picked. A type with one shows none.
-          While the list of goal types cannot be read, it says why and offers every stage. */}
-      {stopsAfter &&
-        (locked.has("stopAfter") ? (
-          <LockedValue lead="Stop after.">{stageLabel(stopsAfter, form.stageLabels)}</LockedValue>
-        ) : (
-          <Stack gap={4}>
-            <LabelTip label="Stop after" info={stopAfterTip(form.stopChoices, source)} />
-            {form.typesFailed && <ReadFailed what="where the goal may stop" error={form.typesFailed.error} more={form.typesFailed.more} />}
-            <SegmentedControl
-              data={form.stopChoices.map((stage) => ({ value: stage, label: stageLabel(stage, form.stageLabels) }))}
-              value={stopsAfter}
-              onChange={(value) => {
-                const next = value as Stage;
-                form.setStopAfter(next);
-                // A goal that stops before its plan makes no work items, so it starts with no epic. Moving the stop
-                // back to the plan or the build offers the epic again.
-                const before = (stage: Stage) => form.stages.indexOf(stage) < form.stages.indexOf("plan");
-                if (form.stages.includes("plan") && before(next) !== before(stopsAfter)) form.setCreateEpic(!before(next));
-              }}
-              data-testid="stop-after"
-            />
-          </Stack>
-        ))}
+      {/* The slider over the goal's type's stages (useGoalForm), on its last stage to start. A type with one stop shows it
+          fixed. While the list of goal types cannot be read, it says why and offers every stage. */}
+      {form.stopShown && source !== "self_healing" && (
+        <StopSlider
+          stages={form.stages}
+          pickable={form.stopChoices}
+          value={form.stopShown}
+          labels={form.stageLabels}
+          type={source}
+          locked={locked.has("stopAfter")}
+          failed={form.typesFailed}
+          onChange={(next) => {
+            form.setStopAfter(next);
+            // A goal that stops before its plan makes no work items, so it starts with no epic. Moving the stop
+            // back to the plan or the build offers the epic again.
+            const before = (stage: Stage) => form.stages.indexOf(stage) < form.stages.indexOf("plan");
+            if (form.stages.includes("plan") && before(next) !== before(form.stopShown as Stage)) form.setCreateEpic(!before(next));
+          }}
+        />
+      )}
       <Group justify="flex-end">
         <Button rightSection={<IconArrowRight size={16} />} disabled={!props.ready} onClick={props.onContinue}>Continue</Button>
       </Group>

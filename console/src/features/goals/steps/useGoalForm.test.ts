@@ -77,13 +77,22 @@ test("the stop is the one picked while the goal's type offers it, else the type'
   act(() => result.current.fromGoal(GOAL));
   await waitFor(() => expect(result.current.stopChoices).toEqual(["plan", "build"]));
   expect(result.current.stopsAfter).toBe("plan");
-  expect(result.current.runsAnswer).toContain("Stop after Plan");
+  expect(result.current.stopShown).toBe("plan");
+  // The stop shows in step 3's answer, and step 4's no longer names it.
+  expect(result.current.madeAnswer).toMatch(/ \u00b7 Stop after Plan$|^Stop after Plan$/);
+  expect(result.current.runsAnswer).not.toContain("Stop after");
   act(() => result.current.setStopAfter(null));
   expect(result.current.stopsAfter).toBe("build");
-  expect(result.current.runsAnswer).not.toContain("Stop after");
+  expect(result.current.stopShown).toBe("build");
+  expect(result.current.madeAnswer).not.toContain("Stop after");
   // A type with one stop shows no Stop after and sends none: the planner stops it after its last stage.
   act(() => result.current.setSource("watch"));
   expect(result.current.stopsAfter).toBeNull();
+  // The slider still shows it, fixed.
+  expect(result.current.stopShown).toBe("build");
+  // The Self-healing system's stop is named in step 4, where its slider is.
+  act(() => result.current.setSource("self_healing"));
+  expect(result.current.madeAnswer).not.toContain("Stop after");
 });
 
 test("while the list of goal types cannot be read, the form says why and offers every stop but a watch's", async () => {

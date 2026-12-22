@@ -111,6 +111,23 @@ def kind_of(item: dict[str, Any]) -> str:
     return opening(item.get("reason"))[0]
 
 
+def all_done(plan: dict[str, Any] | None) -> bool:
+    """Whether the plan finds every part of its goal already done: it has no new task, each issue it decided on is
+    left out as work the repository has or another issue asks for, and every gap it left starts "Already done:".
+    There is then nothing to build and nothing to plan again: the goal is met, and its owner finishes it. Decided here
+    once, so the plan's page, its decision and the needs list agree."""
+    if not plan or plan.get("drafts") or plan.get("stopped_at"):
+        return False
+    items = plan.get("items") or []
+    gaps = [str(gap).strip().lower() for gap in plan.get("gaps") or []]
+    if not items and not gaps:
+        return False
+    done = (ALREADY_DONE, SAME_WORK)
+    if any(item.get("decision") != LEAVE_OUT or kind_of(item) not in done for item in items):
+        return False
+    return all(gap.startswith(OPENINGS[ALREADY_DONE].lower()) for gap in gaps)
+
+
 def left_for_person(item: dict[str, Any]) -> bool:
     """Whether the plan leaves the issue out because only a person can take its step (person_steps.py)."""
     return item.get("decision") == LEAVE_OUT and kind_of(item) == PERSON_STEP

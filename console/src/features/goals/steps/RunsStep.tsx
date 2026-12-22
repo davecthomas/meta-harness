@@ -13,6 +13,7 @@ import { LabelField } from "../LabelField";
 import { PARALLEL_HELP } from "../parallel";
 import { StartAfter } from "../StartAfter";
 import { startsWhen } from "../goalsToWaitFor";
+import { StopSlider } from "./StopSlider";
 import { StepPanel } from "./StepPanel";
 import { LockedValue } from "./locked";
 import { offers } from "./sources";
@@ -86,6 +87,9 @@ export function RunsStep(props: {
       )}
       {plansOnly && (
         <Text size="sm" data-testid="plans-only">{approvesItself(autonomy) ? "Muxxy approves the plan and creates the issues, then the goal stops." : "Approving the plan creates the issues, then the goal stops."} Nothing is built until you press Build this plan on the goal's page.</Text>
+      )}
+      {source === "self_healing" && form.stopShown && (
+        <StopSlider stages={form.stages} pickable={form.stopChoices} value={form.stopShown} labels={form.stageLabels} type={source} locked={locked.has("stopAfter")} failed={form.typesFailed} onChange={form.setStopAfter} />
       )}
       {locked.has("autonomy") ? (
         <LockedValue lead="How much Muxxy does without asking.">{AUTONOMY[autonomy].label}</LockedValue>

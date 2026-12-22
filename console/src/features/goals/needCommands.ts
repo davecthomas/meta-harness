@@ -62,6 +62,7 @@ export const NEED = {
   approve_plan: forNeed("approve_plan", "Approve the plan", "Opens the plan, where you approve it.", opens((given) => `/goals/${goal(given)}/plan?do=approve`)),
   plan_again: forNeed("plan_again", "Plan again", "Opens the plan, where you ask for a new one.", opens((given) => `/goals/${goal(given)}/plan?do=replan`)),
   build_plan: forGoal("build_plan", GOAL.build),
+  finish_goal: forGoal("finish_goal", GOAL.finish),
   improve_document: forGoal("improve_document", GOAL.improve_document),
   plan_document: forGoal("plan_document", GOAL.plan_document),
   improve_again: forNeed("improve_again", "Open the document's fix", "Opens the goal at its document's fix, where you run it again, review the document again or accept it as it is.", opens(atNeed("improve_again"))),
@@ -118,6 +119,8 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
       return named(NEED.plan_again);
     case "build_plan":
       return named(NEED.build_plan);
+    case "finish_goal":
+      return named(NEED.finish_goal);
     // Its first button is its first later stop: Plan when an improvement would fix nothing (needOwners.ts stopsOf).
     case "improve_document":
       return named(stopsOf(asked)?.includes("improve") === false ? NEED.plan_document : NEED.improve_document);

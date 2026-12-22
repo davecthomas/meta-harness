@@ -23,6 +23,7 @@ const ALL: Costs = {
   totals: [0, 7.45, 1.26],
   trend: { slope: 0.63, start: 2.27, end: 3.53 },
   total: 8.71, daily_average: 2.9033, previous_total: 4, change_percent: 117.8, projected_month: 105.9, delivered: 1, per_delivered: 8.71,
+  active_users: 2, user_days: 3, per_active_user: 2.9,
   top_tasks: [{ task_id: "t-1", title: "Fix it", usd: 3.25 }],
   labels: {},
   choices: { source: ["cloud", "model"], kind: ["planning", "task"], goal: ["g-a"], repo: ["o/r"], model: ["claude-sonnet-5"], operator: ["dave@example.com", "pat@example.com"] },
@@ -287,6 +288,7 @@ test("every figure on the Costs page says what it means, cost per delivered task
   show(() => ALL);
   const stats = await screen.findByTestId("cost-stats");
   expect(stats.textContent).toContain("Cost per delivered task$8.711 task merged");
+  expect(stats.textContent).toContain("Cost per active user per day$2.902 users worked on goals");
   for (const tile of stats.children) expect(within(tile as HTMLElement).getAllByRole("button", { name: /^About / })).toHaveLength(1);
 });
 
@@ -314,4 +316,10 @@ test("a section folds away under its title, and stays folded the next time the p
   fireEvent.click(title);
   expect(title.getAttribute("aria-expanded")).toBe("false");
   expect(window.localStorage.getItem("mh:fold:/sysadmin/costs:cost-breakdown")).toBe("closed");
+});
+
+test("the cost per active user tile says when no one worked on a goal", async () => {
+  show(() => ({ ...ALL, active_users: 0, user_days: 0, per_active_user: null }));
+  const stats = await screen.findByTestId("cost-stats");
+  expect(stats.textContent).toContain("Cost per active user per day–No one worked on a goal in these days");
 });

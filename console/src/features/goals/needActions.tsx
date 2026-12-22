@@ -248,7 +248,7 @@ export function HeldIssueAction({ goalId, issueRef, action, label, fallback, sho
 
 // What resolves a need: the page's own button for it. Every need has one.
 export type NeedAction =
-  | "approve_plan" | "accept_fix" | "build_plan" | "improve_document" | "improve_again" | "plan_document" | "review_document" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "send_to_self_healing"
+  | "approve_plan" | "accept_fix" | "build_plan" | "finish_goal" | "improve_document" | "improve_again" | "plan_document" | "review_document" | "merge" | "review" | "open_task" | "raise_budget" | "open_issue" | "fix_setting" | "fix_problem" | "check_events" | "check_health" | "file_health_issue" | "send_to_self_healing"
   | "settle_review" | "retry" | "split_or_run" | "fix_plan" | "answer_plan" | "fix_base" | "choose_issues" | "grant_github" | "no_repo_found" | "resume"
   // An issue in no goal that a plan's tasks wait on (planner/plan_questions.py NEED).
   | "settle_wait"
@@ -372,6 +372,9 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
       return <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} onClick={send(REPLAN)}>Plan again</Button>;
     case "build_plan":
       return <BuildPlan goalId={goalId} onDone={onDone} />;
+    // A plan that finds every part of the goal already done: the goal's one step is to finish it as met.
+    case "finish_goal":
+      return <CommandButton command={GOAL.finish} given={{ goal: goalId }} size="xs" color="teal" doing="Finishing…" leftSection={<IconCheck size={14} />} onDone={onDone} />;
     // A goal that stopped after its document's review or its improvement: a button for each later stop it may go
     // on to (Improve, Plan, Plan and build), or its next stage's alone from a planner that serves none.
     case "improve_document":

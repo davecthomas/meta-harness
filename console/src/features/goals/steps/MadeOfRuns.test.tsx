@@ -9,6 +9,7 @@ import { MadeOfStep } from "./MadeOfStep";
 import { RunsStep } from "./RunsStep";
 import { LOCKED_SENTENCE } from "./locked";
 import { type GoalForm, useGoalForm } from "./useGoalForm";
+import type { Stage } from "../../../api";
 import type { Source } from "./sources";
 import { AccessProvider, useServedAccess } from "../../../access";
 
@@ -17,6 +18,7 @@ function FromMe({ children }: { children: ReactNode }) {
   return <AccessProvider value={useServedAccess()}>{children}</AccessProvider>;
 }
 
+const ALL: Stage[] = ["review", "improve", "plan", "build"];
 
 vi.mock("../../trackers/GoalTrackerFields", () => ({ GoalTrackerFields: () => <input aria-label="tracker input" /> }));
 vi.mock("../LabelField", () => ({ LabelField: () => <input aria-label="label input" /> }));
@@ -52,9 +54,24 @@ test("a locked label shows its value, the lock and the sentence, with no input",
 
 test("a locked document shows its value as the document, never the spec, with no input", () => {
   // Its type may stop after several stages, so Stop after shows beside it and the step stays open.
-  wrap(made("spec", ["spec"], { stopChoices: ["review", "improve", "plan", "build"], stopsAfter: "build" }));
+  wrap(made("spec", ["spec"], { stages: ALL, stopChoices: ALL, stopsAfter: "build", stopShown: "build" }));
   expect(screen.getByText(`Document. ${LOCKED_SENTENCE}`)).toBeTruthy();
   expect(screen.queryByLabelText("spec input")).toBeNull();
+});
+
+test("a locked stop shows the slider disabled with the lock sentence", () => {
+  wrap(made("describe", ["stopAfter"], { stages: ["plan", "build"], stopChoices: ["plan", "build"], stopsAfter: "plan", stopShown: "plan" }));
+  expect(screen.getByRole("slider").getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe("Plan");
+  expect(screen.getByText(`Stop after. ${LOCKED_SENTENCE}`)).toBeTruthy();
+});
+
+test("Self-healing's step shows the Stop after slider, and its step 3 does not", () => {
+  const over = { stages: ["build"] as const, stopChoices: ["build"] as const, stopShown: "build" as const };
+  const healing = form("self_healing");
+  wrap(<RunsStep form={{ ...healing, ...over }} locked={new Set()} open done onEdit={() => {}} describing={null} asksEpic={false} more={false} onMore={() => {}} moreLine="" onReviewTouched={() => {}} systemParallel={null} readable issueSource={undefined} />);
+  expect(screen.getByRole("slider").getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByTestId("stop-after-fixed")).toBeTruthy();
 });
 
 test("a made-of step with every field locked folds to a locked panel with no pencil", () => {
