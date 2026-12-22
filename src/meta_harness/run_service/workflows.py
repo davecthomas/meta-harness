@@ -64,7 +64,8 @@ ready, with the reason.
 
 Each run of a Task API task holds a sandbox slot, one of the task policy's max_parallel. The run asks the scheduler for
 it before it starts, and waits until the scheduler gives it one, saying so on the task (_take_slot, behind the
-sandbox-slot patch). A task between its runs, as while its pull request's checks run, holds none.
+sandbox-slot patch). Once the run is over the workflow gives the slot back (_give_back_once_over). A task between its
+runs, as while its pull request's checks run, holds none.
 
 Before each run of a Task API task, record_prompt records the run's filled-in
 prompt as run_prompt (behind the run-prompt patch), so an operator can tell a
@@ -97,11 +98,12 @@ import asyncio
 import itertools
 import json
 import re
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Coroutine, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from decimal import Decimal
-from typing import Any, cast
+from functools import wraps
+from typing import Any, Concatenate, cast
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
@@ -384,6 +386,23 @@ FIXES_STRONGER = "stronger"
 FIXES_SAME = "same"
 
 
+def _says_when_over[**P, R](
+    run: Callable[Concatenate["RunTask", str, str, P], Coroutine[Any, Any, R]],
+) -> Callable[Concatenate["RunTask", str, str, P], Coroutine[Any, Any, R]]:
+    """Marks a run as over once RunTask._try is done with it, however it ended: finished, failed, timed out, or
+    canceled, before it started too. Data only: a worker that lets go of the workflow ends _try as well, and starting
+    anything then fails."""
+
+    @wraps(run)
+    async def until_over(self: "RunTask", prompt: str, run_id: str, *args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return await run(self, prompt, run_id, *args, **kwargs)
+        finally:
+            self._over.add(run_id)
+
+    return until_over
+
+
 @workflow.defn
 class RunTask:
     def __init__(self) -> None:
@@ -456,6 +475,8 @@ class RunTask:
         self._pause_stops: dict[str, OperatorMessage] = {}
         # Whether a run waits out its paused goal and says so on the task, so parallel attempts hold once.
         self._holding = False
+        # The runs that are over, whose slots go back (_give_back_once_over).
+        self._over: set[str] = set()
         # The runs the scheduler gave a slot since each last asked (slot_given), and those that wait for one past
         # SLOT_SOON. Whether the task says so now, whether that is being written, and what the task said before.
         self._slots_given: set[str] = set()
@@ -935,7 +956,9 @@ class RunTask:
         given theirs as their sandboxes start."""
         if not self._task_id or not workflow.patched("sandbox-slot"):
             return
-        if again and await self._ask_slot(run_id):
+        if not again:
+            asyncio.ensure_future(self._give_back_once_over(run_id))
+        elif await self._ask_slot(run_id):
             return
         self._live[run_id] = ""
 
@@ -990,9 +1013,16 @@ class RunTask:
                 await self._say_slot_wait(run_id, True)
         return run_id in self._slots_given
 
+    async def _give_back_once_over(self, run_id: str) -> None:
+        """Gives the run's slot back once the run is over, however it ended. The Lease step's own release can be lost,
+        and the slot would then stay held while the task goes on, as at its pull request. A second release changes
+        nothing. The task does not wait for this, so a scheduler that is down delays nothing."""
+        await workflow.wait_condition(lambda: run_id in self._over)
+        await self._give_up_slot(run_id)
+
     async def _give_up_slot(self, run_id: str) -> None:
-        """Gives up the slot of a run that holds for its paused goal, or its place in the wait. One that cannot be
-        given up stays the run's until the task ends or the run is over."""
+        """Gives up the slot of a run that is over or holds for its paused goal, or its place in the wait. A failure
+        ends no task: the scheduler frees a slot held longer than a run may take (scheduler/slots.py)."""
         try:
             await self._activity(
                 give_up_run_slot, run_id, start_to_close_timeout=TASK_API_TIMEOUT, retry_policy=TASK_API_RETRY
@@ -1001,7 +1031,7 @@ class RunTask:
             if isinstance(err.cause, CancelledError):
                 raise
             workflow.logger.warning(
-                "%s: could not give up the run's sandbox slot while its goal is paused: %s",
+                "%s: could not give the run's sandbox slot back: %s",
                 self._where(run_id),
                 err.cause or err,
                 extra={"problem": "outside"},
@@ -3451,6 +3481,7 @@ class RunTask:
             loop_prompt, request, start_to_close_timeout=PREPARE_TIMEOUT, retry_policy=PREPARE_RETRY
         )
 
+    @_says_when_over
     async def _try(
         self,
         prompt: str,
@@ -4181,8 +4212,14 @@ def _out_of_budget(harness: HarnessResult | None) -> bool:
 
 
 def harness_timeout(candidate: Candidate) -> timedelta:
-    """How long one run_harness attempt may take: the profile's max_minutes and the grace for start and Collect."""
-    minutes = float(candidate.profile.get("max_minutes") or DEFAULT_RUN_MINUTES)
+    """How long one run_harness attempt of this candidate may take (run_timeout)."""
+    return run_timeout(candidate.profile)
+
+
+def run_timeout(profile: dict[str, Any]) -> timedelta:
+    """How long one run_harness attempt on a harness profile may take: its max_minutes and the grace for start and
+    Collect. The scheduler reads it too, to free a slot held longer than any run may take (scheduler/slots.py)."""
+    minutes = float(profile.get("max_minutes") or DEFAULT_RUN_MINUTES)
     return timedelta(minutes=minutes) + HARNESS_GRACE
 
 

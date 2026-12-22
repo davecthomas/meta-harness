@@ -8,9 +8,11 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
+from temporalio.testing import ActivityEnvironment
 
-from meta_harness import db, local_repos, outside, remote
-from meta_harness.run_service import routing
+from meta_harness import clients, db, local_repos, outside, remote
+from meta_harness.run_service import routing, sandbox, slot_activities
+from meta_harness.run_service.workflows import run_timeout
 from meta_harness.scheduler import slots
 from meta_harness.scheduler.admission import set_draining
 from meta_harness.scheduler.client import SchedulerClient
@@ -81,7 +83,7 @@ def scheduler():
         yield client
 
 
-def test_a_runs_slot_is_recorded_from_its_ask_to_its_release_and_a_second_of_either_changes_nothing(scheduler):
+def test_a_runs_slot_is_recorded_from_its_ask_to_its_release_and_a_second_release_changes_nothing(scheduler):
     run_id = f"t-{uuid.uuid4().hex[:8]}:run-1"
 
     assert scheduler.ask_slot(run_id, "t-1", "wf-1", 6 * GB) is True, "a Lease step's ask is given at once"
@@ -89,7 +91,10 @@ def test_a_runs_slot_is_recorded_from_its_ask_to_its_release_and_a_second_of_eit
     assert (asked["task_id"], asked["workflow_id"], asked["sandbox_limit_bytes"]) == ("t-1", "wf-1", 6 * GB)
     assert asked["given_at"] == asked["asked_at"] and asked["released_at"] is None
     assert scheduler.ask_slot(run_id, "t-1", "wf-1", 6 * GB) is True
-    assert _slot(run_id) == asked, "a retried Lease attempt asks again"
+    again = _slot(run_id)
+    assert again == {**asked, "given_at": again["given_at"]} and again["given_at"] > asked["given_at"], (
+        "a retried Lease attempt asks again: the row says when the sandbox last started"
+    )
 
     scheduler.release_slot(run_id, 3 * GB, GB)
     released = _slot(run_id)
@@ -147,11 +152,18 @@ async def test_a_slot_is_freed_once_its_task_is_no_longer_in_flight_and_a_late_r
     assert late["released_at"] == freed["released_at"] and late["sandbox_peak_bytes"] == GB
 
 
-async def test_a_slot_of_no_task_is_freed_past_the_longest_run_and_not_before(repo, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(routing, "profiles", lambda: {"short": {"max_minutes": 5}, "long": {"max_minutes": 40}})
+@pytest.fixture
+def longest(monkeypatch) -> float:
+    """The most minutes a slot may be held after its sandbox started, on profiles of this test."""
+    profiles: dict[str, dict[str, Any]] = {"short": {"max_minutes": 5}, "long": {"max_minutes": 40}, "none": {}}
+    monkeypatch.setattr(routing, "profiles", lambda: profiles)
+    return run_timeout(profiles["long"]).total_seconds() / 60 + slots.GRACE_MINUTES
+
+
+async def test_a_slot_of_no_task_is_freed_past_the_longest_run_and_not_before(repo, longest):  # noqa: F811
     admission, _ = _admission(Tasks())
     slots.ask("t-1-base")
-    _age("t-1-base", 49)
+    _age("t-1-base", longest - 1)
     await admission.pass_once()
     assert _slot("t-1-base")["released_at"] is None
 
@@ -406,10 +418,12 @@ async def test_a_lease_steps_ask_is_given_when_every_slot_is_in_use_and_never_ta
     with db.connect(autocommit=True) as conn:
         assert slots.held(conn) == 2, "the check of the base branch, and the slot kept for the first run"
     assert _run(task_id, 1) is True, "the first run still finds its slot"
-    # Its Lease step asks again, with the limit the workflow did not know.
+    # Its Lease step asks again, with the limit the workflow did not know, as the sandbox starts.
     given = _slot(f"{task_id}:run-1")
     slots.ask(f"{task_id}:run-1", task_id, task_id, 6 * GB)
-    assert _slot(f"{task_id}:run-1") == {**given, "sandbox_limit_bytes": 6 * GB}
+    started = _slot(f"{task_id}:run-1")
+    assert started == {**given, "sandbox_limit_bytes": 6 * GB, "given_at": started["given_at"]}
+    assert started["given_at"] > given["given_at"]
 
 
 async def test_a_run_of_a_task_the_scheduler_did_not_start_never_waits():
@@ -431,6 +445,83 @@ async def test_a_slot_whose_worker_died_comes_back_once_its_task_ends(repo, goal
     with db.connect(autocommit=True) as conn:
         left = conn.execute("SELECT run_id FROM scheduler.sandbox_slot WHERE given_at IS NULL").fetchall()
     assert left == [], "its other run no longer waits"
+
+
+async def _one_slot(tasks: Tasks, admission: Any, started: list[str], repo_name: str) -> tuple[str, str]:
+    """Two tasks in flight with one slot between them. A run of the first holds it, and nothing released it, also when
+    the run is over. A run of the second waits for it. Returns both run ids."""
+    waits = await _in_flight(tasks, admission, started, repo_name, "g-bo")
+    holds = tasks.add(repo_name, goal_id="g-ana")
+    await admission.pass_once()
+    assert _run(holds, 1) and _run(waits, 2) is False
+    slots.ask(f"{holds}:run-1", holds, holds, 6 * GB)
+    return f"{holds}:run-1", f"{waits}:run-2"
+
+
+async def test_a_run_whose_release_was_lost_has_its_slot_given_back_by_its_workflow_and_the_next_run_gets_it(
+    repo,  # noqa: F811
+    goals,
+    scheduler,
+    monkeypatch,
+):
+    running: set[str] = set()
+
+    async def is_running(run_id: str) -> bool:
+        return run_id in running
+
+    monkeypatch.setenv("MH_SERVICE_KEY", "svc-key")
+    monkeypatch.setattr(clients, "scheduler", lambda: scheduler)
+    monkeypatch.setattr(sandbox, "is_running", is_running)
+    tasks = Tasks()
+    admission, started = _admission(tasks, goals, max_running=1)
+    lost, waits = await _one_slot(tasks, admission, started, repo)
+    await admission.pass_once()
+    assert _slot(lost)["released_at"] is None and _slot(waits)["given_at"] is None
+
+    running.add(lost)
+    await ActivityEnvironment().run(slot_activities.give_up_run_slot, lost)
+    assert _slot(lost)["released_at"] is None, "a sandbox that could not be removed still uses its slot"
+
+    running.clear()
+    await ActivityEnvironment().run(slot_activities.give_up_run_slot, lost)
+    await admission.pass_once()
+    assert tasks.tasks[lost.split(":")[0]]["status"] == "running", "its task is still in flight"
+    assert _slot(lost)["released_at"] is not None and _slot(waits)["given_at"] is not None
+
+
+async def test_a_slot_whose_every_release_was_lost_is_freed_past_the_longest_run_and_not_before(repo, goals, longest):  # noqa: F811
+    tasks = Tasks()
+    admission, started = _admission(tasks, goals, max_running=1)
+    lost, waits = await _one_slot(tasks, admission, started, repo)
+    asked = _slot(waits)["asked_at"]
+
+    _age(lost, longest - 1)
+    await admission.pass_once()
+    assert _slot(lost)["released_at"] is None and _slot(waits)["given_at"] is None
+
+    _age(lost, 2)
+    await admission.pass_once()
+    assert tasks.tasks[lost.split(":")[0]]["status"] == "running", "its task is still in flight"
+    assert _slot(lost)["released_at"] is not None and _slot(waits)["given_at"] is not None
+    assert _slot(waits)["asked_at"] == asked
+
+
+async def test_a_run_tried_again_keeps_its_slot_past_its_first_trys_bound(repo, goals, longest):  # noqa: F811
+    tasks = Tasks()
+    admission, started = _admission(tasks, goals, max_running=1)
+    run_id, waits = await _one_slot(tasks, admission, started, repo)
+    task_id = run_id.split(":")[0]
+
+    _age(run_id, longest - 1)
+    slots.ask(run_id, task_id, task_id, 6 * GB)
+    _age(run_id, longest - 1)
+    await admission.pass_once()
+    assert _slot(run_id)["released_at"] is None and _slot(waits)["given_at"] is None
+
+    _run(task_id, 1)
+    _age(run_id, 2)
+    await admission.pass_once()
+    assert _slot(run_id)["released_at"] is not None, "its workflow's ask starts no sandbox, so it adds no time"
 
 
 async def test_a_drain_gives_no_slot_and_the_waiting_run_has_one_after_it(repo, goals):  # noqa: F811

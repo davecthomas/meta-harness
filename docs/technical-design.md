@@ -4536,7 +4536,7 @@ paths and, last, whether a sandbox is free. The first that holds the task is its
   `detail` lists the holders, their goals and their open pull requests. When only open pull requests hold the files,
   the task's sentence names and links each (`said.waits_served`). Tasks with no paths, or only resuming a
   merge, skip this check.
-- **Start failure:** the scheduler frees the task's locks and tries again.
+- **Start failure:** the scheduler frees the task's locks and its slot, and tries again.
 - **Outside system** (hold kind `outside`): while a system a run needs is down, no task starts. `outside.RUN_NEEDS`
   lists them: Temporal, the database, GitHub's API, pull requests and Git, the model gateway and provider, and the
   machine that runs tasks. The hold's reason is the system's sentence, and `detail.system` its id. A start that fails
@@ -4568,14 +4568,23 @@ the task policy's `max_parallel`. A task between its runs, as while its pull req
   above the limit. It counts, and no more slots are given until enough are free.
 - **What a person sees:** a run that waits more than 10 seconds marks its task `waiting_on: sandbox`, shown as Waiting
   for a free sandbox. It needs nobody. The task's `sandbox_wait` events say when the wait began and ended.
-- **Giving it back:** the worker reads the peak memory of the sandbox and of its database from each container's
-  `memory.peak`. It removes the sandbox, then sends the peaks (`POST /v1/slots/{run_id}/release`). A sandbox that could
-  not be removed keeps its slot. A peak that could not be read is null.
-- **When the Lease step or the release cannot reach the scheduler:** the worker stops trying after 10 seconds and logs
-  a warning. The run goes on.
-- **Stale slots:** each admission pass frees the slot of a task no longer in flight and removes its waiting asks. It
-  frees the slot of a sandbox of no task once the slot is older than the longest harness profile's `max_minutes` plus
-  10 minutes.
+- **When the Lease step cannot reach the scheduler:** the worker stops trying after 10 seconds and logs a warning. The
+  sandbox starts.
+- **How a slot comes back:** in one of four ways, so a release that is lost costs a slot for a limited time. The first
+  to come frees the slot, and the later ones change nothing but the peaks.
+  1. **The Lease step's release.** The worker reads the peak memory of the sandbox and of its database from each
+     container's `memory.peak`. It removes the sandbox, then sends the peaks (`POST /v1/slots/{run_id}/release`), and
+     stops trying after 10 seconds. A peak that could not be read is null.
+  2. **The workflow's release.** Once the run is over, however it ended, the workflow sends the same release with no
+     peaks (`give_up_run_slot`). It comes after the last attempt of a run that Temporal tried again, and for a run
+     canceled before it started. Temporal tries it 10 times, over 11 minutes or more, and the task goes on meanwhile.
+  3. **The end of the task.** Each admission pass frees the slots of a task no longer in flight, and removes its waiting
+     asks.
+  4. **The most time a run may take:** the longest harness profile's `max_minutes`, and 10 minutes for the start and the
+     Collect step. Each pass frees a slot whose sandbox last started longer ago than that and 10 minutes more. The Lease
+     step's ask sets `given_at` anew on a slot held already, so a run tried again has the whole time again.
+
+  A sandbox that could not be removed and still runs keeps its slot in the first two.
 - **A drain or the kill switch** gives no slot. A waiting run waits on, also through a restart: its ask is a row in
   Postgres, and its workflow is in Temporal.
 - **Each minute's demand:** a row of `scheduler.demand_minute` holds the most slots held in that minute, the most runs

@@ -10,12 +10,16 @@ it, kept under the task's id (`keep`) until that run asks. Every other ask is gi
 comes from the Lease step, whose sandbox starts then. So the count passes the limit only for a run that did not wait,
 such as a check of the base branch.
 
-Each admission pass frees the slots whose sandbox must be gone (`free_stale`), as after a worker that died, and
-records the minute's demand (`record_demand`). Once a day it deletes what is older than KEPT_DAYS (`delete_old`).
+A slot comes back in one of four ways: the release as the sandbox is removed, the workflow's own once the run is over
+(run_service/slot_activities.py), the end of its task, and the most time a run may take. Each admission pass frees by
+the last two (`free_stale`), so a release that was lost, as after a worker that died, costs a slot for a while only.
+The pass also records the minute's demand (`record_demand`). Once a day it deletes what is older than KEPT_DAYS
+(`delete_old`).
 """
 
 from collections.abc import Collection
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, LiteralString
 
 import psycopg
@@ -28,8 +32,8 @@ KEPT_DAYS = 90
 # How long a slot stays kept for a started task whose first run has not asked for it. Its run asks within a minute or
 # two: past this it is doing something else, or runs code that does not ask. A run that asks later waits its turn.
 KEEP_MINUTES = 5
-# How long past the longest run a sandbox of no task may hold its slot: the bound a deploy's drain waits
-# (.github/workflows/deploy.yml).
+# How long past the most time a run may take a slot may be held, for the time between a run's attempts, as while a
+# deploy restarts the worker under it.
 GRACE_MINUTES = 10
 # Whether a slot is a deploy's smoke task's, which is left out of every count. Its repo is on its lock row
 # (admission._running leaves it out the same way).
@@ -69,12 +73,13 @@ def ask(
     may_wait: bool = False,
 ) -> dict[str, Any]:
     """A run asks for its sandbox's slot. Returns the slot's row, whose given_at is None while the run has to wait.
-    A run that holds its slot already asks again when its activity is tried again: that changes nothing. A run that
-    gave its slot back and starts another sandbox, as a base check tried again does, holds it anew.
+    A run that gave its slot back and starts another sandbox, as a base check tried again does, holds it anew.
 
     may_wait: the run's workflow asks, and waits until a pass gives the slot. It takes over the slot kept for its
     task's first run when that is still there. A task the scheduler did not start has nothing to wait for, so its
-    run, like every ask that cannot wait, is given its slot at once."""
+    run, like every ask that cannot wait, is given its slot at once. An ask that cannot wait is the Lease step's, as a
+    sandbox starts or a run tried again goes on in its own. So it sets given_at anew on a slot held already: given_at
+    says when the sandbox last started, and free_stale counts from it."""
     with db.session(autocommit=True) as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "INSERT INTO scheduler.sandbox_slot AS slot (run_id, task_id, workflow_id, sandbox_limit_bytes, asked_at) "
@@ -95,19 +100,19 @@ def ask(
         found = cur.fetchone()
         waits = may_wait and found is not None and found["in_flight"] and found["given_at"] is None
         if not waits or _take_kept(conn, str(task_id)):
-            _give(conn, run_id)
+            _give(conn, run_id, starts=not may_wait)
         cur.execute("SELECT * FROM scheduler.sandbox_slot WHERE run_id = %s", (run_id,))
         row = cur.fetchone()
     assert row is not None, "the row was written in this transaction"
     return row
 
 
-def _give(conn: psycopg.Connection, run_id: str) -> bool:
-    """Gives the run the slot it asked for. True when it still waited for it."""
+def _give(conn: psycopg.Connection, run_id: str, starts: bool = False) -> bool:
+    """Gives the run the slot it asked for. True when it still waited for it, or when its sandbox starts now."""
     given = conn.execute(
         "UPDATE scheduler.sandbox_slot SET given_at = now() "
-        "WHERE run_id = %s AND given_at IS NULL AND released_at IS NULL",
-        (run_id,),
+        "WHERE run_id = %s AND (given_at IS NULL OR %s) AND released_at IS NULL",
+        (run_id, starts),
     )
     return given.rowcount > 0
 
@@ -201,7 +206,8 @@ def _smoke_repo() -> str:
 
 def free_stale(moved_on: Collection[str] = (), stopping: bool = False) -> int:
     """Frees each slot whose sandbox must be gone, with no peaks, and returns how many: a task's once the task is no
-    longer in flight (it holds no lock row), and one of no task once it is older than the longest run may take.
+    longer in flight (it holds no lock row), and any slot once its sandbox last started longer ago than a run may take
+    (_longest_run). The second is for a slot whose release was lost while its task goes on, as at its pull request.
 
     What never had a sandbox leaves no row: a run's ask once its task is no longer in flight, and a slot kept for a
     first run that is not about to start. That is one of a task no longer in flight or that waits on something else
@@ -221,23 +227,21 @@ def free_stale(moved_on: Collection[str] = (), stopping: bool = False) -> int:
             "UPDATE scheduler.sandbox_slot slot SET released_at = now() WHERE slot.released_at IS NULL "
             f"AND slot.task_id IS NOT NULL AND NOT {IN_FLIGHT}"
         ).rowcount
-        # The harness profiles are read only while such a slot is held.
-        if conn.execute(
-            "SELECT 1 FROM scheduler.sandbox_slot WHERE released_at IS NULL AND task_id IS NULL LIMIT 1"
-        ).fetchone():
+        past = "released_at IS NULL AND given_at < now() - %s"
+        grace = timedelta(minutes=GRACE_MINUTES)
+        # The harness profiles are read only while a slot is held past the grace: every bound is longer.
+        if conn.execute(f"SELECT 1 FROM scheduler.sandbox_slot WHERE {past} LIMIT 1", (grace,)).fetchone():
             freed += conn.execute(
-                "UPDATE scheduler.sandbox_slot SET released_at = now() WHERE released_at IS NULL "
-                "AND task_id IS NULL AND given_at < now() - make_interval(secs => %s)",
-                (60 * (_longest_run_minutes() + GRACE_MINUTES),),
+                f"UPDATE scheduler.sandbox_slot SET released_at = now() WHERE {past}", (_longest_run() + grace,)
             ).rowcount
     return freed
 
 
-def _longest_run_minutes() -> float:
-    """The longest any harness profile lets a run take."""
-    from meta_harness.run_service import routing
+def _longest_run() -> timedelta:
+    """The most time one attempt of a run may take, on the harness profile that gives it the most."""
+    from meta_harness.run_service import routing, workflows
 
-    return max(float(profile["max_minutes"]) for profile in routing.profiles().values())
+    return max(workflows.run_timeout(profile) for profile in routing.profiles().values())
 
 
 def record_demand(conn: psycopg.Connection, queued: int, in_flight: int, limit: int | None) -> bool:

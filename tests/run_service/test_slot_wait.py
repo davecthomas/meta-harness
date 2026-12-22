@@ -1,10 +1,12 @@
-"""A run waits for its sandbox's slot before it starts, and says so on its task (RunTask._take_slot).
+"""A run waits for its sandbox's slot before it starts, says so on its task (RunTask._take_slot), and gives the slot
+back once it is over (RunTask._give_back_once_over).
 
 The scheduler is a stand-in: it gives a run its slot at once while it has one free, else once the test frees one,
-and the test then tells the workflow as an admission pass does (scheduler/admission.py). Each test acts once the run
-has asked, or once the task says that it waits."""
+and the test then tells the workflow as an admission pass does (scheduler/admission.py). No release of a Lease step
+reaches it. Each test acts once the run has asked, or once the task says that it waits."""
 
 import asyncio
+import contextlib
 import dataclasses
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -19,7 +21,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from meta_harness import said, shown
-from meta_harness.run_service.activities import NOT_TAKEN
+from meta_harness.run_service.activities import NOT_TAKEN, SERVICE_LOST
 from meta_harness.run_service.shared import (
     AttemptRecord,
     DeliverRequest,
@@ -51,6 +53,7 @@ class World:
         self.given: set[str] = set()
         self.asks: list[str] = []
         self.gave_up: list[str] = []
+        self.tries_to_give_up = 0
         self.runs: list[HarnessRequest] = []
         self.statuses: list[TaskStatusRequest] = []
         self.recorded: list[AttemptRecord] = []
@@ -61,8 +64,9 @@ class World:
         self.taken = asyncio.Event()
         # What a run's end is, given its request and its own result; an error to raise in its place.
         self.ends: Callable[[HarnessRequest, HarnessResult], HarnessResult] = lambda request, result: result
-        # Whether the scheduler answers, and whether the task service takes the words of a wait.
+        # Whether the scheduler answers, and takes a slot back, and whether the task service takes the words of a wait.
         self.answers = True
+        self.takes_back = True
         self.takes_the_wait = True
 
     def marks(self) -> list[str | None]:
@@ -86,6 +90,9 @@ class World:
 
         @activity.defn(name="give_up_run_slot")
         async def give_up_run_slot(run_id: str) -> None:
+            self.tries_to_give_up += 1
+            if not self.takes_back:
+                raise ApplicationError("could not reach the scheduler", type="Unreachable")
             self.gave_up.append(run_id)
             self.given.discard(run_id)
             self.did.append("gave_up")
@@ -114,6 +121,7 @@ class World:
         @activity.defn(name="cleanup_run")
         async def cleanup_run(run_id: str):
             self.cleaned.append(run_id)
+            self.did.append("cleaned")
             return await by_name["cleanup_run"](run_id)
 
         @activity.defn(name="deliver_message")
@@ -189,7 +197,7 @@ async def test_a_fix_run_waits_while_every_slot_is_in_use_and_starts_once_the_sc
     ), "the task says again what it does, as before the wait"
     marked = world.did.index(SLOT_WAITS)
     assert world.did[marked : marked + 3] == [SLOT_WAITS, before.reason_kind, "run"]
-    assert world.gave_up == []
+    assert world.gave_up == world.asks[: len(world.gave_up)] and fix in world.gave_up, "each gives its slot back once"
     _record(name, history)
 
 
@@ -221,8 +229,61 @@ async def test_a_task_canceled_while_its_run_waits_ends_canceled_with_no_run_to_
         await handle.cancel()
         with pytest.raises(WorkflowFailureError):
             await handle.result()
+        await waits.until(lambda: world.gave_up == world.asks, "the end of the run's wait for a slot")
     assert world.statuses[-1].status == "canceled"
     assert world.runs == [] and world.recorded == [] and world.cleaned == []
+
+
+async def test_a_run_gives_its_slot_back_only_once_its_last_try_is_over(env):  # noqa: F811
+    """A deploy that stops the worker under a run fails its activity's try, and the next try goes on in the sandbox."""
+    world = World(free=9)
+
+    def ends(request: HarnessRequest, result: HarnessResult) -> HarnessResult:
+        if len(world.runs) == 1:
+            raise ApplicationError("the worker stopped", type="HarnessUnavailable")
+        return result
+
+    world.ends = ends
+    async with _task(env, world, "slot-tried-again") as handle:
+        await handle.result()
+        await waits.until(lambda: bool(world.gave_up), "the slot given back")
+    first = world.runs[0].run_id
+    assert [r.run_id for r in world.runs[:2]] == [first, first]
+    assert world.gave_up[0] == first and world.gave_up.count(first) == 1
+    assert "gave_up" not in world.did[: world.did.index("run") + 2]
+
+
+async def test_a_run_that_failed_gives_its_slot_back_once_it_is_cleaned_up(env):  # noqa: F811
+    world = World(free=9)
+
+    def ends(request: HarnessRequest, result: HarnessResult) -> HarnessResult:
+        if len(world.runs) == 1:
+            raise ApplicationError("its database stopped", type=SERVICE_LOST, non_retryable=True)
+        return result
+
+    world.ends = ends
+    async with _task(env, world, "slot-failed") as handle:
+        with contextlib.suppress(WorkflowFailureError):
+            await handle.result()
+        await waits.until(lambda: bool(world.gave_up), "the slot given back")
+    first = world.runs[0].run_id
+    assert world.gave_up[0] == first and world.cleaned == [first]
+    assert world.did.index("cleaned") < world.did.index("gave_up")
+
+
+async def test_a_slot_that_cannot_be_given_back_fails_no_task_and_delays_none(env, caplog):  # noqa: F811
+    world = World(free=1)
+    world.takes_back = False
+    async with _task(env, world, "slot-not-taken-back") as handle:
+        await _says_it_waits(env, world, asks=2)
+        # Every try the retry policy allows, which takes about eleven minutes.
+        await env.sleep(SLOT_AGAIN * 2)
+        await waits.until(lambda: "could not give the run's sandbox slot back" in caplog.text, "the warning")
+        first, review = world.asks[:2]
+        assert first != review and world.gave_up == []
+        await _give(world, handle, review)
+        result = await handle.result()
+    assert result.outcome != "review_unresolved" and len(world.runs) == 2
 
 
 async def test_a_pause_while_a_run_waits_gives_up_its_place_and_the_run_asks_again_on_resume(env):  # noqa: F811
@@ -312,7 +373,9 @@ async def test_a_run_taken_up_again_after_its_sandbox_went_waits_for_a_slot_as_a
         world.free = 9
         await _give(world, handle, first)
         await handle.result()
+        await waits.until(lambda: bool(world.gave_up), "the slot given back")
     assert [r.run_id for r in world.runs[:2]] == [first, first] and world.marks() == ["sandbox", ""]
+    assert "gave_up" not in world.did[: world.did.index("run", world.did.index("run") + 1)], "kept between the two"
 
 
 async def test_a_task_canceled_while_a_run_taken_up_again_waits_counts_what_the_run_spent(env):  # noqa: F811
@@ -330,6 +393,7 @@ async def test_a_task_canceled_while_a_run_taken_up_again_waits_counts_what_the_
         await handle.cancel()
         with pytest.raises(WorkflowFailureError):
             await handle.result()
+        await waits.until(lambda: world.gave_up == world.cleaned, "the end of the run's wait for a slot")
     assert world.statuses[-1].status == "canceled" and world.cleaned == [world.runs[0].run_id]
     assert [a.attempt.detail for a in world.recorded] == ["canceled with its task"]
 

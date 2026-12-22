@@ -37,6 +37,7 @@ class Stack:
         )
         self.peaks: dict[str, int] = dict(PEAKS)
         self.destroy_fails = False
+        self.running = False
 
     def scheduler(self) -> SchedulerClient:
         client = SchedulerClient(base_url="http://scheduler.test", api_key="svc")
@@ -54,6 +55,9 @@ class Stack:
         return self.answer(request)
 
     async def docker(self, *args: str, env: dict[str, str] | None = None) -> tuple[int, str, str]:
+        if args[0] == "inspect":
+            self.calls.append(("inspect", args[-1]))
+            return (0, "true\n", "") if self.running else (1, "", "No such object")
         assert args[0] == "exec" and args[-1] == "/sys/fs/cgroup/memory.peak"
         self.calls.append(("peak", args[1]))
         found = self.peaks.get(args[1])
@@ -145,10 +149,12 @@ async def test_a_run_asks_before_it_starts_as_one_that_may_wait_and_hears_whethe
     assert stack.made()[-1] == "/v1/slots/t-1%3Arun-1/release"
 
 
-async def test_an_ask_the_scheduler_does_not_answer_fails_its_try_so_temporal_asks_again(stack):
+async def test_a_call_the_scheduler_does_not_answer_fails_its_try_so_temporal_calls_again(stack):
     stack.answer = _unreachable
     with pytest.raises(remote.Unreachable):
         await ActivityEnvironment().run(slot_activities.ask_run_slot, SlotRequest(RUN, "t-1"))
+    with pytest.raises(remote.Unreachable):
+        await ActivityEnvironment().run(slot_activities.give_up_run_slot, RUN)
 
 
 async def test_a_run_waits_for_nothing_when_there_is_no_scheduler_to_ask(stack, monkeypatch):
@@ -207,6 +213,10 @@ async def test_a_sandbox_left_running_keeps_its_slot(stack):
     stack.destroy_fails = True
     assert "Docker is stuck" in await activities._release("[t]", RUN, "ref")
     assert stack.made()[-1] == "destroy", "its slot is still in use, so the scheduler is told nothing"
+
+    stack.running = True
+    await ActivityEnvironment().run(slot_activities.give_up_run_slot, RUN)
+    assert stack.calls[-1] == ("inspect", sandbox.container_name(RUN)), "nor by its workflow, once the run is over"
 
 
 async def test_a_run_service_with_no_key_has_no_scheduler_to_tell(stack, monkeypatch, caplog):
