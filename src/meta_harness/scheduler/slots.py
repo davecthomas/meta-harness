@@ -11,8 +11,9 @@ comes from the Lease step, whose sandbox starts then. So the count passes the li
 such as a check of the base branch.
 
 A slot comes back in one of four ways: the release as the sandbox is removed, the workflow's own once the run is over
-(run_service/slot_activities.py), the end of its task, and the most time a run may take. Each admission pass frees by
-the last two (`free_stale`), so a release that was lost, as after a worker that died, costs a slot for a while only.
+(run_service/slot_activities.py), the end of its task, and the most time a sandbox may be alive. Each admission pass
+frees by the last two (`free_stale`), so a release that was lost, as after a worker that died, costs a slot for a
+while only.
 The pass also records the minute's demand (`record_demand`). Once a day it deletes what is older than KEPT_DAYS
 (`delete_old`).
 """
@@ -32,8 +33,8 @@ KEPT_DAYS = 90
 # How long a slot stays kept for a started task whose first run has not asked for it. Its run asks within a minute or
 # two: past this it is doing something else, or runs code that does not ask. A run that asks later waits its turn.
 KEEP_MINUTES = 5
-# How long past the most time a run may take a slot may be held, for the time between a run's attempts, as while a
-# deploy restarts the worker under it.
+# How long past the most time a sandbox may be alive a slot may be held, for the time between a run's attempts, as
+# while a deploy restarts the worker under it.
 GRACE_MINUTES = 10
 # Whether a slot is a deploy's smoke task's, which is left out of every count. Its repo is on its lock row
 # (admission._running leaves it out the same way).
@@ -206,8 +207,9 @@ def _smoke_repo() -> str:
 
 def free_stale(moved_on: Collection[str] = (), stopping: bool = False) -> int:
     """Frees each slot whose sandbox must be gone, with no peaks, and returns how many: a task's once the task is no
-    longer in flight (it holds no lock row), and any slot once its sandbox last started longer ago than a run may take
-    (_longest_run). The second is for a slot whose release was lost while its task goes on, as at its pull request.
+    longer in flight (it holds no lock row), and any slot once its sandbox last started longer ago than a sandbox may
+    be alive (_longest_alive). The second is for a slot whose release was lost while its task goes on, as at its pull
+    request.
 
     What never had a sandbox leaves no row: a run's ask once its task is no longer in flight, and a slot kept for a
     first run that is not about to start. That is one of a task no longer in flight or that waits on something else
@@ -232,16 +234,18 @@ def free_stale(moved_on: Collection[str] = (), stopping: bool = False) -> int:
         # The harness profiles are read only while a slot is held past the grace: every bound is longer.
         if conn.execute(f"SELECT 1 FROM scheduler.sandbox_slot WHERE {past} LIMIT 1", (grace,)).fetchone():
             freed += conn.execute(
-                f"UPDATE scheduler.sandbox_slot SET released_at = now() WHERE {past}", (_longest_run() + grace,)
+                f"UPDATE scheduler.sandbox_slot SET released_at = now() WHERE {past}", (_longest_alive() + grace,)
             ).rowcount
     return freed
 
 
-def _longest_run() -> timedelta:
-    """The most time one attempt of a run may take, on the harness profile that gives it the most."""
+def _longest_alive() -> timedelta:
+    """The most time a sandbox may be alive after it starts: one attempt of a run on the harness profile that gives it
+    the most, or a check of the base branch, whose sandbox takes a slot too (run_service/base_checks.py)."""
     from meta_harness.run_service import routing, workflows
 
-    return max(workflows.run_timeout(profile) for profile in routing.profiles().values())
+    runs = (workflows.run_timeout(profile) for profile in routing.profiles().values())
+    return max(workflows.BASE_CHECKS_TIMEOUT, *runs)
 
 
 def record_demand(conn: psycopg.Connection, queued: int, in_flight: int, limit: int | None) -> bool:

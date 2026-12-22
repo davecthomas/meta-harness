@@ -2,6 +2,7 @@
 (scheduler/slots.py)."""
 
 import uuid
+from datetime import timedelta
 from typing import Any
 
 import httpx
@@ -11,7 +12,7 @@ from psycopg.rows import dict_row
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness import clients, db, local_repos, outside, remote
-from meta_harness.run_service import routing, sandbox, slot_activities
+from meta_harness.run_service import routing, sandbox, slot_activities, workflows
 from meta_harness.run_service.workflows import run_timeout
 from meta_harness.scheduler import slots
 from meta_harness.scheduler.admission import set_draining
@@ -154,9 +155,11 @@ async def test_a_slot_is_freed_once_its_task_is_no_longer_in_flight_and_a_late_r
 
 @pytest.fixture
 def longest(monkeypatch) -> float:
-    """The most minutes a slot may be held after its sandbox started, on profiles of this test."""
+    """The most minutes a slot may be held after its sandbox started, on profiles of this test, whose longest run
+    takes longer than a check of the base branch."""
     profiles: dict[str, dict[str, Any]] = {"short": {"max_minutes": 5}, "long": {"max_minutes": 40}, "none": {}}
     monkeypatch.setattr(routing, "profiles", lambda: profiles)
+    monkeypatch.setattr(workflows, "BASE_CHECKS_TIMEOUT", timedelta(minutes=20))
     return run_timeout(profiles["long"]).total_seconds() / 60 + slots.GRACE_MINUTES
 
 
@@ -164,6 +167,23 @@ async def test_a_slot_of_no_task_is_freed_past_the_longest_run_and_not_before(re
     admission, _ = _admission(Tasks())
     slots.ask("t-1-base")
     _age("t-1-base", longest - 1)
+    await admission.pass_once()
+    assert _slot("t-1-base")["released_at"] is None
+
+    _age("t-1-base", 2)
+    await admission.pass_once()
+    assert _slot("t-1-base")["released_at"] is not None
+
+
+async def test_a_base_checks_slot_is_kept_for_as_long_as_the_check_may_take(repo, monkeypatch):  # noqa: F811
+    """A check of the base branch may take longer than any run, and its sandbox is alive for all of it."""
+    profiles: dict[str, dict[str, Any]] = {"short": {"max_minutes": 5}}
+    monkeypatch.setattr(routing, "profiles", lambda: profiles)
+    check = workflows.BASE_CHECKS_TIMEOUT.total_seconds() / 60
+    assert check > run_timeout(profiles["short"]).total_seconds() / 60 + slots.GRACE_MINUTES
+    admission, _ = _admission(Tasks())
+    slots.ask("t-1-base")
+    _age("t-1-base", check + slots.GRACE_MINUTES - 1)
     await admission.pass_once()
     assert _slot("t-1-base")["released_at"] is None
 

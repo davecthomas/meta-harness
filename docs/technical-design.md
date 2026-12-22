@@ -4580,9 +4580,10 @@ the task policy's `max_parallel`. A task between its runs, as while its pull req
      canceled before it started. Temporal tries it 10 times, over 11 minutes or more, and the task goes on meanwhile.
   3. **The end of the task.** Each admission pass frees the slots of a task no longer in flight, and removes its waiting
      asks.
-  4. **The most time a run may take:** the longest harness profile's `max_minutes`, and 10 minutes for the start and the
-     Collect step. Each pass frees a slot whose sandbox last started longer ago than that and 10 minutes more. The Lease
-     step's ask sets `given_at` anew on a slot held already, so a run tried again has the whole time again.
+  4. **The most time a sandbox may be alive:** the longest harness profile's `max_minutes` and 10 minutes for the start
+     and the Collect step, or the 2 hours a check of the base branch may take, when that is longer. Each pass frees a
+     slot whose sandbox last started longer ago than that and 10 minutes more. The Lease step's ask sets `given_at`
+     anew on a slot held already, so a run tried again has the whole time again.
 
   A sandbox that could not be removed and still runs keeps its slot in the first two.
 - **A drain or the kill switch** gives no slot. A waiting run waits on, also through a restart: its ask is a row in

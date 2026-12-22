@@ -1022,7 +1022,7 @@ class RunTask:
 
     async def _give_up_slot(self, run_id: str) -> None:
         """Gives up the slot of a run that is over or holds for its paused goal, or its place in the wait. A failure
-        ends no task: the scheduler frees a slot held longer than a run may take (scheduler/slots.py)."""
+        ends no task: the scheduler frees a slot held longer than a sandbox may be alive (scheduler/slots.py)."""
         try:
             await self._activity(
                 give_up_run_slot, run_id, start_to_close_timeout=TASK_API_TIMEOUT, retry_policy=TASK_API_RETRY
