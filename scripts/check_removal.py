@@ -11,7 +11,8 @@ to remove, one `tests/file.py::test_name` per line. It exits 0 only when each of
 stays noticed every one of those too. The parts of a check can run at once, each in a worktree of its own.
 
 A pass is half of the rule. Someone also reads each test and names the kept test that checks the same result, since a
-break here is a coarse one: a wrong amount, a changed constant or a changed sentence is never tried.
+break here is a coarse one: a wrong amount, a changed constant or a changed sentence is never tried, and nor is code
+that a test runs only in a process of its own.
 """
 
 import argparse
@@ -102,12 +103,9 @@ def _pytest(repo: Path, *args: str, limit: float | None = None) -> subprocess.Co
 
 
 def _cases(repo: Path, report: Path) -> Iterator[tuple[str, str, float]]:
-    """Each row of pytest's report: its test function (its file, when the file could not be read), how it ended and
-    its seconds."""
+    """Each row of pytest's report: its test function, how it ended and its seconds."""
     for case in ET.parse(report).iter("testcase"):
         parts = [*case.get("classname", "").split("."), case.get("name", "")]
-        if not parts[0]:
-            parts = parts[-1].split(".")
         for cut in range(len(parts), 0, -1):
             file = "/".join(parts[:cut]) + ".py"
             if (repo / file).is_file():
@@ -117,15 +115,13 @@ def _cases(repo: Path, report: Path) -> Iterator[tuple[str, str, float]]:
                 break
 
 
-def _source_id(repo: Path) -> str:
-    """What names the committed source, so a map made of other source is refused."""
-    command = ["git", "rev-parse", f"HEAD:{SOURCE}"]
-    return subprocess.run(command, cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
 
 
 def make_map(repo: Path, to: Path, workers: str) -> None:
-    """Runs the tests once and writes the source they ran on, the test functions that run each line, and each test
-    function's seconds. A line that runs at import is left out, since every test runs it."""
+    """Runs the tests once and writes the commit they ran on, the test functions that run each line, each test
+    function's seconds and which did not pass. A line that runs at import is left out, since every test runs it."""
     from coverage import CoverageData
 
     covered = repo / ".coverage"
@@ -140,8 +136,11 @@ def make_map(repo: Path, to: Path, workers: str) -> None:
         if ran.returncode not in (0, 1) or not covered.exists():
             raise SystemExit(f"The tests did not run to the end. Fix what stopped them, then map again. {ran.stderr}")
         seconds: dict[str, float] = {}
-        for test, _, took in _cases(repo, report):
+        not_passed: set[str] = set()
+        for test, how, took in _cases(repo, report):
             seconds[test] = seconds.get(test, 0) + took
+            if how != "passed":
+                not_passed.add(test)
     coverage = CoverageData(str(covered))
     coverage.read()
     lines: dict[str, dict[str, list[str]]] = {}
@@ -154,7 +153,9 @@ def make_map(repo: Path, to: Path, workers: str) -> None:
         }
     if not any(lines.values()):
         raise SystemExit("Coverage recorded no test names, so nothing could be checked. Map again with --workers auto.")
-    to.write_text(json.dumps({"source": _source_id(repo), "lines": lines, "seconds": seconds}))
+    commit = _git(repo, "rev-parse", "HEAD")
+    made = {"commit": commit, "lines": lines, "seconds": seconds, "not_passed": sorted(not_passed)}
+    to.write_text(json.dumps(made))
     print(f"{len(seconds)} test functions and {len(lines)} source files are in {to}")
 
 
@@ -165,12 +166,16 @@ class Check:
         self.repo = repo
         self.removed = removed
         read = json.loads(made.read_text())
-        if read["source"] != _source_id(repo):
-            raise SystemExit("The map was made from other source, so its lines are not these. Map again.")
         self.lines: dict[str, dict[str, list[str]]] = read["lines"]
         self.seconds: dict[str, float] = read["seconds"]
         if unknown := [t for t in removed if t not in self.seconds]:
             raise SystemExit(f"The map has no such test. Correct the list, or map again: {', '.join(unknown)}")
+        # A test that failed part-way has only its first lines in the map.
+        if partly := [t for t in removed if t in read["not_passed"]]:
+            raise SystemExit(f"These did not pass as the map was made. Fix them, then map again: {', '.join(partly)}")
+        files = [str(SOURCE), ":(glob)**/conftest.py", *sorted({t.split("::")[0] for t in removed})]
+        if changed := _git(repo, "diff", "--name-only", read["commit"], "--", *files):
+            raise SystemExit(f"These changed since the map was made. Map again: {', '.join(changed.splitlines())}")
 
     def _outcomes(self, tests: list[str], stop: bool = False) -> dict[str, str] | None:
         """How each test function ended, the worst of its rows. None when they ran out of time. stop: end at the
@@ -181,7 +186,6 @@ class Check:
             names.write_text("\n".join(tests))
             args = [
                 "--timeout=60",
-                "--continue-on-collection-errors",
                 f"--junitxml={report}",
                 *(["-x"] if stop else []),
             ]
@@ -193,9 +197,7 @@ class Check:
                 raise SystemExit(f"pytest could not run the tests: {ran.stdout[-600:]} {ran.stderr[-600:]}")
             ended: dict[str, str] = {}
             for name, how, _ in _cases(self.repo, report):
-                # A file that cannot be read fails each of its tests.
-                for test in [name] if "::" in name else [t for t in tests if t.startswith(f"{name}::")]:
-                    ended[test] = max(ended.get(test, how), how, key=["passed", "skipped", "failed"].index)
+                ended[name] = max(ended.get(name, how), how, key=["passed", "skipped", "failed"].index)
         if ran.returncode == 1 and "failed" not in ended.values():
             raise SystemExit(f"pytest failed and named no test: {ran.stdout[-600:]}")
         return ended
@@ -285,12 +287,8 @@ class Check:
 
 def _own_worktree(repo: Path) -> bool:
     """Whether repo is a linked git worktree with no change under src."""
-
-    def git(*args: str) -> str:
-        return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
-
-    own, shared = (Path(repo, git("rev-parse", which)).resolve() for which in ("--git-dir", "--git-common-dir"))
-    return own != shared and not git("status", "--porcelain", "--", str(SOURCE))
+    own, shared = (Path(repo, _git(repo, "rev-parse", which)).resolve() for which in ("--git-dir", "--git-common-dir"))
+    return own != shared and not _git(repo, "status", "--porcelain", "--", str(SOURCE))
 
 
 def main(args: list[str]) -> int:

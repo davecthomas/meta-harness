@@ -10,6 +10,7 @@ from types import ModuleType
 import pytest
 
 SCRIPT = Path(__file__).parents[1] / "scripts/check_removal.py"
+WHO = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
 
 PRICES = """\
 def total(prices, off):
@@ -63,12 +64,12 @@ def small(tmp_path_factory: pytest.TempPathFactory) -> Path:
         "pyproject.toml": "[tool.pytest.ini_options]\n",
         "src/meta_harness/__init__.py": "",
         "src/meta_harness/prices.py": PRICES,
+        "tests/conftest.py": "",
         "tests/test_prices.py": TESTS,
     }.items():
         (main / name).parent.mkdir(parents=True, exist_ok=True)
         (main / name).write_text(text)
-    who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
-    for args in (["init", "-q"], ["add", "."], [*who, "commit", "-qm", "x"], ["worktree", "add", "-q", str(linked)]):
+    for args in (["init", "-q"], ["add", "."], [*WHO, "commit", "-qm", "x"], ["worktree", "add", "-q", str(linked)]):
         made = _run(["git", *args], main)
         assert made.returncode == 0, made.stderr
     mapped = _run([sys.executable, str(SCRIPT), "map", "map.json", "--workers", "0"], linked)
@@ -118,8 +119,8 @@ def test_it_says_how_many_breaks_it_left_untried(small: Path) -> None:
 @pytest.mark.parametrize(
     ("test", "said"),
     [
-        ("test_that_fails_whatever_the_code_does", "must pass, in time, before anything is broken"),
-        ("test_that_skips", "must pass, in time, before anything is broken"),
+        ("test_that_fails_whatever_the_code_does", "did not pass as the map was made"),
+        ("test_that_skips", "did not pass as the map was made"),
         ("test_since_renamed", "The map has no such test"),
     ],
 )
@@ -128,13 +129,40 @@ def test_a_list_it_cannot_judge_stops_with_what_to_do(small: Path, test: str, sa
     assert ran.returncode == 1 and said in ran.stderr, ran.stdout + ran.stderr
 
 
-def test_a_map_of_other_source_is_refused(small: Path) -> None:
+@pytest.mark.parametrize("changed", ["src/meta_harness/prices.py", "tests/test_prices.py", "tests/conftest.py"])
+def test_a_map_made_before_what_a_listed_test_runs_changed_is_refused(small: Path, changed: str) -> None:
+    file = small / changed
+    was = file.read_text()
+    file.write_text("# New.\n" + was)
+    assert _run(["git", *WHO, "commit", "-qam", "y"], small).returncode == 0
+    ran = _check(small, "test_a_total_again")
+    file.write_text(was)
+    assert _run(["git", *WHO, "commit", "-qam", "z"], small).returncode == 0
+    assert ran.returncode == 1 and f"Map again: {changed}" in ran.stderr, ran.stdout + ran.stderr
+
+
+def test_a_test_that_failed_as_the_map_was_made_is_refused(small: Path) -> None:
+    """It ran only its first lines then, so the map does not hold the rest of what it checks."""
     made = small / "map.json"
     kept = made.read_text()
-    made.write_text(json.dumps(json.loads(kept) | {"source": "0" * 40}))
+    assert json.loads(kept)["not_passed"] == [
+        f"tests/test_prices.py::test_that_{end}"
+        for end in ("fails_after_the_mark", "fails_whatever_the_code_does", "skips")
+    ]
+    made.write_text(json.dumps(json.loads(kept) | {"not_passed": ["tests/test_prices.py::test_a_total_again"]}))
     ran = _check(small, "test_a_total_again")
     made.write_text(kept)
-    assert ran.returncode == 1 and "The map was made from other source" in ran.stderr
+    assert ran.returncode == 1 and "did not pass as the map was made" in ran.stderr
+
+
+@pytest.mark.parametrize("test", ["test_that_fails_whatever_the_code_does", "test_that_skips"])
+def test_a_test_that_no_longer_passes_is_refused_before_anything_is_broken(small: Path, test: str) -> None:
+    made = small / "map.json"
+    kept = made.read_text()
+    made.write_text(json.dumps(json.loads(kept) | {"not_passed": []}))
+    ran = _check(small, test)
+    made.write_text(kept)
+    assert ran.returncode == 1 and "must pass, in time, before anything is broken" in ran.stderr
 
 
 def test_it_edits_no_source_outside_a_worktree_of_its_own_or_over_a_change(small: Path) -> None:
