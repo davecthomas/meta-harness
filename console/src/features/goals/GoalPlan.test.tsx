@@ -1072,7 +1072,7 @@ function approvedServing(top: Partial<Plan>, issues: object[]) {
   return approved;
 }
 
-const MERGED = { ref: "jira:VL-1", repo: "o/a", state: "closed", depends_on: [], refused_reason: null, task_id: "t-9", task_status: "closed", shown: "done", task_status_reason: null, pr_url: "https://github.com/o/a/pull/1822", pr_state: "merged" };
+const MERGED = { ref: "jira:VL-1", repo: "o/a", state: "closed", depends_on: [], refused_reason: null, task_id: "t-9", task_status: "closed", shown: "closed", task_status_reason: null, pr_url: "https://github.com/o/a/pull/1822", pr_state: "merged" };
 
 test("an approved version's line says who approved it and when, and a version not approved keeps its line", async () => {
   approvedServing({ approved_by: "Muxxy", approved_version: 1 }, []);

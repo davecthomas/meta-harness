@@ -151,7 +151,6 @@ export function IssueDecisions(props: {
         ];
         const now = !onChange && item.decision === "keep" ? nowOf.get(issue.ref) : undefined;
         const begun = now && (now.task_id || now.shown === "closed") ? now : null;
-        const status = begun?.shown ?? begun?.task_status;
         return (
           <Card key={issue.ref} withBorder padding="sm" data-testid={`plan-issue-${issue.ref}`} opacity={item.decision === "leave_out" ? 0.7 : 1}>
             <Stack gap="xs">
@@ -202,7 +201,7 @@ export function IssueDecisions(props: {
               {begun && (
                 <Stack gap={4} data-testid={`plan-now-${issue.ref}`}>
                   <Group gap="xs">
-                    {status && <StatusBadge status={status} />}
+                    {(begun.shown || begun.task_status) && <StatusBadge status={(begun.shown ?? begun.task_status)!} />}
                     {begun.task_id && <Anchor component={Link} to={`/tasks/${begun.task_id}`} size="xs">Open the task</Anchor>}
                     {begun.pr_url && (
                       <Group gap={4}>
@@ -241,7 +240,7 @@ export function IssueDecisions(props: {
                   {(item.paths?.length ?? 0) > 0 && <Text size="xs" c="dimmed">Paths: {item.paths?.join(", ")}</Text>}
                 </Stack>
               )}
-              {item.decision === "keep" && !onChange && <Names label={status === "closed" ? "Waited on" : "Waits on"} names={named(item.depends_on)} />}
+              {item.decision === "keep" && !onChange && <Names label={now?.state === "closed" ? "Waited on" : "Waits on"} names={named(item.depends_on)} />}
               {item.decision === "keep" && onChange && (
                 <MultiSelect
                   size="xs"
