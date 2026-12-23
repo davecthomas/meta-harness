@@ -447,7 +447,8 @@ def check_task_policy(
     tasks now run in the same slots as every other), is ignored, so a stored document that names one loads.
 
     fits_vm False leaves out whether max_parallel fits the VM: a save refuses a policy the VM cannot hold, but one
-    saved before the VM shrank runs at the room the VM has (store.max_parallel).
+    saved before the VM shrank runs at the room the VM has (store.max_parallel). With auto-scaling on, as others says,
+    a save leaves it out too: the limit is then the VM's slots, and max_parallel is not used.
 
     stored True, for a service that reads the saved policy: an on-or-off remedy (ON_OR_OFF) set above 1, which an
     earlier save took, is no problem. It reads as on (remedy_tries), so it stops no service. A new save refuses it."""
@@ -457,7 +458,8 @@ def check_task_policy(
         reasons.append("max_parallel must be a positive whole number: the most sandboxes at once")
     else:
         try:
-            ceiling = sandbox_ceiling() if fits_vm else None
+            scales = (others or {}).get("advanced", {}).get("autoscale") is True
+            ceiling = sandbox_ceiling() if fits_vm and not scales else None
         except ConfigError as err:
             ceiling = None
             reasons += err.reasons

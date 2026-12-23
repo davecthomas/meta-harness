@@ -135,7 +135,11 @@ def _limits(goal: dict) -> tuple[dict[str, str], int | None]:
         size: str(overrides.size_limit(size, limit, ceiling, mine))
         for size, limit in advanced.value("max_usd_by_size").items()
     }
-    most = [limit for limit in (goal.get("max_parallel"), policy.get("max_parallel")) if limit]
+    try:
+        at_once = config_store.max_parallel()
+    except Exception:  # noqa: BLE001 - a policy with a mistake elsewhere in it still says its number
+        at_once = policy.get("max_parallel")
+    most = [limit for limit in (goal.get("max_parallel"), at_once) if limit]
     return limits, min(most, default=None)
 
 

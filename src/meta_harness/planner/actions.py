@@ -92,9 +92,14 @@ SEND_TO_SELF_HEALING = "send_to_self_healing"
 # An invited person whose invite email has no recorded send after a day (for_unsent_invites): its button opens the
 # invite email on the Users page.
 SEND_INVITE = "send_invite"
-# The work's demand calls for another size of VM than the one Muxxy runs on (for_resize): its button opens that size
-# on the Scale and cost page.
+# The work's demand calls for another size of VM than the one Muxxy runs on, with auto-scaling off (for_resize): its
+# button opens that size on the Scale and cost page.
 VM_RESIZE_DUE = "vm_resize_due"
+# The largest size Muxxy may grow its VM to holds fewer sandboxes than the work wants, or a saved largest or smallest
+# size has left Machine prices (for_size_limits): its button opens that field on the Scale and cost page.
+VM_CEILING_LOW = "vm_ceiling_low"
+# Muxxy could not move its VM to the size the work calls for (for_failed_resize): its button asks again.
+VM_RESIZE_FAILED = "vm_resize_failed"
 # A goal whose document's review found something that blocks, or did not finish (document_review.asks): its owner
 # presses Review again, once the document is changed where it lives, or Accept as it is.
 REVIEW_DOCUMENT = "review_document"
@@ -1718,6 +1723,73 @@ def for_resize(due: dict | None) -> list[dict]:
     ]
 
 
+def for_size_limits(limits: list[dict]) -> list[dict]:
+    """The need for another largest or smallest size, one for each saved size to pick again (costs/autoscale.py
+    needs). It is gone once a size that fits is saved, or once the work wants less."""
+    return [
+        {
+            "what": size_limit_said(limit),
+            "ref": "",
+            "action": VM_CEILING_LOW,
+            "task_id": "",
+            "pr_url": "",
+            "asks": ASKS[VM_CEILING_LOW],
+            "title": limit["machine_type"],
+            "machine_type": limit["machine_type"],
+            "goal_id": "",
+            "signature": limit["field"],
+            "fix_field": limit["field"],
+        }
+        for limit in limits
+    ]
+
+
+# What each size setting is, in a sentence that names its size.
+_SIZE_LIMITS = {
+    "autoscale_ceiling": "the largest size Muxxy may grow to",
+    "autoscale_floor": "the smallest size Muxxy may shrink to",
+}
+
+
+def size_limit_said(limit: dict) -> str:
+    """Why a saved largest or smallest size is to be picked again: it has left Machine prices, or it holds fewer
+    sandboxes than the work wanted."""
+    name = _SIZE_LIMITS[limit["field"]]
+    if limit["slots"] is None:
+        return f"{limit['machine_type']}, {name}, is no longer in Machine prices. Pick another."
+    wanted = f"Work wanted {_sandboxes(limit['slots_needed'])} on {_days(limit['repeat_days'])}"
+    return f"{wanted}, and {name} holds {display.number(limit['slots'])}."
+
+
+def for_failed_resize(failed: dict | None) -> list[dict]:
+    """The need for a move of the VM that no deploy could make, or none. It is gone once a sysadmin asks again, or once
+    the work calls for another size. link: Muxxy's deploys on GitHub, which show why."""
+    if failed is None:
+        return []
+    return [
+        {
+            "what": failed_resize_said(failed),
+            "ref": "",
+            "action": VM_RESIZE_FAILED,
+            "task_id": "",
+            "pr_url": "",
+            "asks": ASKS[VM_RESIZE_FAILED],
+            "title": failed["machine_type"],
+            "machine_type": failed["machine_type"],
+            "goal_id": "",
+            "signature": failed["machine_type"],
+            "link": failed["link"],
+        }
+    ]
+
+
+def failed_resize_said(failed: dict) -> str:
+    """The size Muxxy could not move the VM to, and how many deploys tried."""
+    tries = failed["tries"]
+    deploys = f"{display.number(tries)} deploy{'' if tries == 1 else 's'}"
+    return f"Muxxy could not move the VM to {failed['machine_type']} in {deploys}."
+
+
 def resize_said(due: dict) -> str:
     """How many sandboxes the work wanted beside how many the VM holds, then the size picked, how many it holds and
     what it costs more or less per month."""
@@ -2103,6 +2175,9 @@ ASKS = {
     SEND_INVITE: "Email the invite",
     # Another size of VM than the one Muxxy runs on, for every sysadmin (for_resize).
     VM_RESIZE_DUE: "Decide on the VM's size",
+    # A largest or smallest size to pick again (for_size_limits), and a move no deploy could make (for_failed_resize).
+    VM_CEILING_LOW: "Pick the VM's size limits",
+    VM_RESIZE_FAILED: "Try the VM's move again",
     # System health's high problems, and problems with Muxxy's own systems, on the Health page (for_health).
     "check_health": "Decide on system problems",
     # A high defect System health suggests, filed by its button when file_issues is ask (for_health).
@@ -2262,6 +2337,10 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return need.get("what") or "An invite email has not gone out yet."
     if action == VM_RESIZE_DUE:
         return need.get("what") or "The work calls for another size of VM."
+    if action == VM_CEILING_LOW:
+        return need.get("what") or "A size limit for the VM needs another pick."
+    if action == VM_RESIZE_FAILED:
+        return need.get("what") or "Muxxy could not move the VM to the size the work calls for."
     if action == "resume":
         return need.get("what") or "This goal waits for a goal that has stopped. Start now ends the wait."
     if action == AWAITED:

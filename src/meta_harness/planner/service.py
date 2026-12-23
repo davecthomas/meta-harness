@@ -400,7 +400,8 @@ class GoalPatch(BaseModel):
 
 
 def system_max_parallel() -> int | None:
-    """The task policy's max_parallel, the most sandboxes at once; None when the policy cannot be read."""
+    """The most sandboxes at once, as the scheduler reads it (config/store.py max_parallel): the task policy's, or the
+    VM's slots with auto-scaling on. None when the policy cannot be read."""
     try:
         return config_store.max_parallel()
     except Exception:  # noqa: BLE001 - the scheduler refuses a bad policy at its own startup
@@ -420,17 +421,7 @@ def add_shipped_configuration(pool, events: Events) -> None:
             *config_store.rename_skills(conn),
         ]:
             print(f"[planner] configuration {saved['kind']} v{saved['version']}: {saved['note']}", flush=True)
-            events.emit(
-                "config_changed",
-                {
-                    "kind": saved["kind"],
-                    "version": saved["version"],
-                    "origin": saved["origin"],
-                    "note": saved["note"],
-                    "rolled_back_from": None,
-                },
-                actor=config_store.SHIPPED_BY,
-            )
+            config_store.announce(events, saved, config_store.SHIPPED_BY)
 
 
 def supervisor_seconds() -> float:
@@ -1730,14 +1721,16 @@ def create_app(
                     why="It finds a change no event said.",
                 )
             )
-            started.append(passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events)))
-            # The size of VM the work's demand calls for, which the need for another size reads.
+            sized = passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events))
+            started.append(sized)
+            # The size of VM the work's demand calls for, and the move to it with auto-scaling on. A saved setting
+            # wakes it. The timer reads what no event says: how many sandboxes work wanted, and a quiet moment.
             started.append(
                 passes.every(
                     vm_size_plan.NAME,
                     vm_size_plan.EVERY_SECONDS,
-                    lambda: asyncio.to_thread(vm_size_plan.turn, events),
-                    why="It reads how many sandboxes work wanted each minute, which no event says.",
+                    lambda woken: vm_size_plan.turn(events, sized),
+                    on=("config_changed",),
                 )
             )
             if supervise_seconds > 0:

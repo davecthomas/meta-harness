@@ -246,8 +246,10 @@ the plan or raising the budget.
   on. For each one it shows how many runs fit at once and its cost per month and per task.
   Above them it shows the sandboxes in use, how many work wanted on each of the last 28 days,
   and the size that calls for. Sysadmins are told when that is another size than the VM runs.
-  **Restart with new settings** moves the VM to the size picked, and the cost charts mark each
-  change of the VM's size.
+  With **Resize the VM by itself** on, Muxxy moves the VM to that size when no sandbox is alive.
+  It stays between the smallest and largest size a sysadmin picks. **Restart with new settings**
+  moves the VM to the size picked and turns that off. The cost charts mark each change of the
+  VM's size.
 - **Operator console:** live goal boards, task timelines, a streaming terminal, diffs with line comments,
   checks, reviews, versioned configuration with rollback, a command palette and keyboard shortcuts.
   Every page updates from one stream of changes. A button stays busy until the page shows its
@@ -556,8 +558,9 @@ A merge deploys nothing when only documentation changed since the commit product
 3. A smoke task runs through the deployed system. A failed boot rolls the VM back, and a failed deploy
    opens an issue to fix it.
 
-A deploy keeps the VM's machine type unless an admin picks another on the Scale and cost page or a
-manual deploy names one. A new size stops and starts the VM, after running tasks get time to finish.
+A deploy keeps the VM's machine type unless an admin picks another on the Scale and cost page,
+Muxxy asks for one with auto-scaling on, or a manual deploy names one. A new size stops and starts
+the VM, after running tasks get time to finish.
 At boot, the VM's memory sets how many runs it holds at once.
 
 The deployment's own settings are in a git-ignored file and a repository secret, outside the

@@ -245,6 +245,13 @@ def test_who_asked_for_a_resize_is_told_only_to_a_reader_of_the_users(conn, monk
     assert [{**r, "asked_by": None} for r in untold] == [{**r, "asked_by": None} for r in told]
 
 
+def test_auto_scaling_is_no_person_so_every_viewer_is_told_it_asked():
+    from meta_harness.costs import resizes
+
+    entries = [{"asked_by": restart.AUTO, "tries": 0}, {"asked_by": "ada@example.com", "tries": 1}, {"asked_by": None}]
+    assert resizes.unnamed(entries) == [{"asked_by": restart.AUTO, "tries": 0}, {"tries": 1}, {"asked_by": None}]
+
+
 def test_the_resizes_are_listed_while_the_event_service_does_not_answer(conn):
     class Down(Events):
         def read(self, *args: Any, **filters: Any) -> dict:

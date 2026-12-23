@@ -49,7 +49,7 @@ test("a name the list lacks is refused, and one it has is taken in the list's sp
   expect(onCommit).not.toHaveBeenCalled();
   fireEvent.change(input, { target: { value: "bug" } });
   fireEvent.keyDown(input, { key: "Enter" });
-  await waitFor(() => expect(onCommit).toHaveBeenCalledWith("Bug"));
+  await waitFor(() => expect(onCommit).toHaveBeenCalledWith("Bug", expect.any(Function)));
 });
 
 test("a saved name the list lacks is marked", () => {
@@ -70,5 +70,5 @@ test("a typed value is taken when the list cannot be read, and the reason is sho
   expect(input.getAttribute("placeholder")).toBe("Type its name");
   fireEvent.change(input, { target: { value: " Story " } });
   fireEvent.keyDown(input, { key: "Enter" });
-  await waitFor(() => expect(onCommit).toHaveBeenCalledWith("Story"));
+  await waitFor(() => expect(onCommit).toHaveBeenCalledWith("Story", expect.any(Function)));
 });

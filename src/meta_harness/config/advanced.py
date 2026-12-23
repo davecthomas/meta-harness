@@ -78,7 +78,7 @@ def _nothing(others: dict[str, dict[str, Any]]) -> Decimal | None:
     return None
 
 
-def _no_choices() -> list[str]:
+def _no_choices(others: dict[str, dict[str, Any]]) -> list[str]:
     return []
 
 
@@ -103,7 +103,7 @@ class Setting:
     most: Callable[[dict[str, dict[str, Any]]], Decimal | None] = _nothing
     # What the highest value is, said after it in a reason, with what to do.
     most_is: str = ""
-    # The kinds `most` reads, which `value` reads beside the Advanced document.
+    # The kinds `most` and `choices` read, which `value` reads beside the Advanced document.
     reads: tuple[str, ...] = ()
     # For SIZES: the type of each size's value.
     each: str = ""
@@ -120,8 +120,12 @@ class Setting:
     read_from: str = ""
     # For a whole number the Advanced tab shows as a switch: the value it stores when turned on. Off stores 0.
     switch_on: int | None = None
-    # For CHOICE: every value a save takes, which `GET /v1/config` serves for the field to offer.
-    choices: Callable[[], list[str]] = _no_choices
+    # For CHOICE: every value a save takes, given the other kinds' documents, which `GET /v1/config` serves for the
+    # field to offer.
+    choices: Callable[[dict[str, dict[str, Any]]], list[str]] = _no_choices
+    # For CHOICE: a saved value that has left the list since is read as it was saved, and the reader says so. Without
+    # it, such a value reads as the default.
+    kept: bool = False
 
 
 def _no_size_default() -> Decimal:
@@ -259,12 +263,39 @@ def _constant(found: Any) -> Callable[[], Any]:
     return lambda: found
 
 
-def _locales() -> list[str]:
+def _locales(others: dict[str, dict[str, Any]]) -> list[str]:
     return display.locales()
 
 
-def _time_zones() -> list[str]:
+def _time_zones(others: dict[str, dict[str, Any]]) -> list[str]:
     return display.time_zones()
+
+
+def _document(kind: str, others: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Another kind's document: the one a save checks against, else the committed one. It takes no lock, since the
+    check runs inside a save (store.settled_document)."""
+    from meta_harness.config import store
+
+    return others[kind] if kind in others else store.settled_document(kind)
+
+
+def _machine_types(others: dict[str, dict[str, Any]]) -> list[str]:
+    """Every machine type in Machine prices, the sizes the VM can run at."""
+    from meta_harness.costs import scale
+
+    return [entry["machine_type"] for entry in scale.machines(_document("machine_prices", others))]
+
+
+def _machine_type_rule(key: str) -> Callable[[Any], list[str]]:
+    """A machine type's name, whether or not Machine prices still lists it (Setting.kept)."""
+
+    def rule(given: Any) -> list[str]:
+        from meta_harness.costs import machine
+
+        named = machine.MACHINE_TYPE.fullmatch(str(given))
+        return [] if named else [f"{key} must be a Compute Engine machine type, such as e2-highmem-16"]
+
+    return rule
 
 
 # What a cap of a day or of one review says after its highest value.
@@ -527,6 +558,33 @@ SETTINGS: dict[str, Setting] = {
             most=_at_most(90),
             rule=_whole_days_rule,
         ),
+        # Whether Muxxy resizes its VM by itself, and between which two sizes (costs/autoscale.py).
+        Setting(
+            key="autoscale",
+            section="runs",
+            type=SWITCH,
+            label="Resize the VM by itself",
+            default=_constant(False),
+            source="constant",
+        ),
+        *(
+            Setting(
+                key=key,
+                section="runs",
+                type=CHOICE,
+                label=label,
+                default=_constant(None),
+                source="constant",
+                choices=_machine_types,
+                kept=True,
+                rule=_machine_type_rule(key),
+                reads=("machine_prices",),
+            )
+            for key, label in (
+                ("autoscale_ceiling", "Largest size Muxxy may grow to"),
+                ("autoscale_floor", "Smallest size Muxxy may shrink to"),
+            )
+        ),
         Setting(
             key="merge_wait_minutes",
             section="pull_requests",
@@ -692,8 +750,6 @@ _OTHER_WORDS = {
 
 def _rule_words(setting: Setting, kind: str, most: Decimal | None) -> str:
     """What a value of a type and the setting's range must be, in words."""
-    if kind == CHOICE:
-        return f'a value from its list on the Advanced tab, such as "{setting.default()}"'
     if kind not in NUMBERS:
         return _OTHER_WORDS[kind]
     words = _NUMBER_WORDS[kind]
@@ -734,9 +790,15 @@ def _one(setting: Setting, kind: str, name: str, given: Any, most: Decimal | Non
         return [f"{name} must be {_rule_words(setting, kind, most)}"]
     if kind == READERS and not _readers(given):
         return [f"{name} must be {_rule_words(setting, kind, most)}"]
-    if kind == CHOICE and (not isinstance(given, str) or given not in setting.choices()):
-        return [f"{name} must be {_rule_words(setting, kind, most)}"]
     return setting.rule(given)
+
+
+def _choice(setting: Setting, given: Any, others: dict[str, dict[str, Any]], kept: bool) -> list[str]:
+    """Problems with a value picked from the setting's list. kept: a value that has left the list since is taken."""
+    if isinstance(given, str) and (kept or given in setting.choices(others)):
+        return setting.rule(given)
+    example = setting.default() or next(iter(setting.choices(others)), "")
+    return [f'{setting.key} must be a value from its list on the Advanced tab, such as "{example}"']
 
 
 def _readers(given: Any) -> bool:
@@ -751,6 +813,8 @@ def _readers(given: Any) -> bool:
 def problems(setting: Setting, given: Any, others: dict[str, dict[str, Any]]) -> list[str]:
     """Problems with a setting's value, given the other kinds' documents. Each reason starts with what it is about:
     the setting's key, or `<key>.<size>` for one size, so the console shows it beside that field."""
+    if setting.type == CHOICE:
+        return _choice(setting, given, others, setting.kept)
     most = setting.most(others)
     if setting.type != SIZES:
         return _one(setting, setting.type, setting.key, given, most)
@@ -780,7 +844,55 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]] | None = N
     for setting in SETTINGS.values():
         if setting.key in document:
             reasons += problems(setting, document[setting.key], others)
-    return reasons
+    return reasons or _autoscale_problems(document, others)
+
+
+# What a save says when the three settings that let Muxxy resize its VM do not fit each other. The console shows each
+# at the size it is about (advanced.ts `refused`).
+PICK_CEILING = "Pick the largest size Muxxy may grow to."
+PICK_FLOOR = "Pick a smallest size that holds no more than the largest."
+
+
+def _autoscale_problems(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
+    """Why a document whose settings are each fine is refused for what the three autoscale ones say together. A size
+    that has left Machine prices is refused only with auto-scaling on, so a save can always turn it off."""
+    on, sizes = document.get("autoscale") is True, ("autoscale_ceiling", "autoscale_floor")
+    if on and not document.get("autoscale_ceiling"):
+        return [PICK_CEILING]
+    if on:
+        gone = [r for key in sizes if key in document for r in _choice(SETTINGS[key], document[key], others, False)]
+        if gone:
+            return gone
+    ceiling, floor = (document.get(key) for key in sizes)
+    if not ceiling or not floor:
+        return []
+    slots = _slots_of_machines(others)
+    return [PICK_FLOOR] if ceiling in slots and slots.get(floor, 0) > slots[ceiling] else []
+
+
+def _slots_of_machines(others: dict[str, dict[str, Any]]) -> dict[str, int]:
+    """The run slots of each machine type in Machine prices, at the largest harness profile's memory."""
+    from meta_harness import capacity
+    from meta_harness.costs import scale
+
+    sandbox = capacity.largest_sandbox_gb(_document("profiles", others).get("profiles") or {})
+    return {m["machine_type"]: scale.slots_of(m, sandbox) for m in scale.machines(_document("machine_prices", others))}
+
+
+def turn_off_autoscale(conn: "psycopg.Connection", who: str, note: str) -> dict[str, Any] | None:
+    """Turns off Resize the VM by itself, when a person chooses the VM's size. Returns the version saved, None when it
+    was off. The rest of the document is kept as it is and not checked again, so no other setting can stop it. Where
+    services read files, no one saves a setting, and nothing changes."""
+    from meta_harness.config import store
+
+    if not store.from_database():
+        return None
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"config:{KIND}",))
+        document = store.active(conn, KIND)["document"]
+        if document.get("autoscale") is not True:
+            return None
+        return store._insert(conn, KIND, {**document, "autoscale": False}, who, note, "edit", None)
 
 
 def _normal(kind: str, given: Any) -> Any:
@@ -1019,7 +1131,7 @@ def served(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> dict[
         if setting.switch_on is not None:
             entry["switch_on"] = setting.switch_on
         if setting.type == CHOICE:
-            entry["choices"] = setting.choices()
+            entry["choices"] = setting.choices(others)
         found[setting.key] = entry
     return found
 
