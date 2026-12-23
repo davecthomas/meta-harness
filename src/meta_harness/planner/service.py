@@ -542,8 +542,8 @@ def create_app(
         async with locks.setdefault(goal_id, asyncio.Lock()):
             yield
 
-    # One step of the planner's own work per goal at a time: the timer's turn, an event's turn beside it, and a
-    # request that starts a goal's plan or its review may all reach one goal in the same moment.
+    # One step of the planner's own work per goal at a time: the timer's turn, the events' turns beside it and beside
+    # each other, and a request that starts a goal's plan or its review may all reach one goal in the same moment.
     turns: dict[str, asyncio.Lock] = {}
 
     @asynccontextmanager
@@ -1303,7 +1303,7 @@ def create_app(
         it unswept, with nothing to say so.
 
         Each goal is held for its step (goal_turn) and read again once it is held. The timer's turn lists every goal
-        and takes most of a minute to reach the last, an event's turn runs beside it, and a request may be working
+        and takes most of a minute to reach the last, each goal's own turn runs beside it, and a request may be working
         on the same goal: the step acts on the goal as whoever held it before left it. still: whether the goal, as
         it is now, is still one of the step's, by the rule its lister chose it with, which may read the database. One
         that is not is left alone: whoever moved it recorded the change, and that wakes the goal's next turn."""
@@ -1661,9 +1661,11 @@ def create_app(
                         "change_found",
                         passes.On("goal_changed", wakes.status_changed),
                     ),
-                    # The timer's turn goes over every goal, a few seconds each: a goal that changed has its turn
-                    # beside it, and each step holds the goal it works on (each).
+                    # The timer's turn goes over every goal, a few seconds each, and a turn may wait most of a minute
+                    # on a model: a goal that changed has its turn at once, beside the timer's turn and beside the turns
+                    # of other goals, and each step holds the goal it works on (each).
                     beside_timer=True,
+                    per_goal=True,
                 )
             )
             started.append(passes.once("titling of goals", title_untitled()))

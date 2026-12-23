@@ -2736,6 +2736,14 @@ Between the timer's sweeps, an event starts a turn for the goals it reaches (`se
   event's turn beside that turn could reach the goal first.
 - **An event's turn runs beside the timer's turn** (`beside_timer`). The timer's turn sweeps every goal, a few seconds
   each, then writes the goals' updates. A goal that changes meanwhile has its turn at once.
+- **Each goal has its own turns** (`per_goal`). An event that names a goal wakes a turn for that goal alone, which
+  starts at once, beside the turns of other goals. So a change to one goal never waits while another goal's turn waits
+  for its tracker or collects a plan a model writes. At most four goals have a woken turn at once
+  (`passes.WOKEN_AT_ONCE`), and one goal's woken turns start at least 10 seconds apart. The events that name no goal,
+  such as an event about a repo, share one more line of turns.
+- **What a goal's turn records about another goal wakes that goal once the turn has ended.** The turn that starts a
+  waiting goal records that goal's change before it has finished starting it. A turn for the waiting goal that began at
+  once would read it half changed, find nothing to do and never be woken for the rest.
 - **Each goal has one step at a time** (`service.goal_turn`). A step of either turn holds its goal and reads it again
   before it acts (`service.each`). A goal that is no longer one of the step's, such as one paused since the turn
   listed it, is left alone: the change that moved it wakes its next turn. A request that starts a goal's plan or its
@@ -5289,6 +5297,13 @@ both raises an error.
   change never waits for a long timer's turn to end. Two timer's turns still never overlap, and neither do two
   events' turns. The timer's turn then leaves a wake to the event's turn, and its next turn is due from when it
   ended. The planner's sweep says so, and each of its steps holds the goal it works on.
+- **A turn for each goal:** a pass that says `per_goal` keeps a line of waiting events for each goal an event names,
+  and one more for the events that name no goal. A line has one woken turn at a time, and its turns start at least 10
+  seconds apart. The turns of up to four lines run at once (`WOKEN_AT_ONCE`), beside the timer's turn, and a line
+  that waits for room starts when a turn ends, the one that has waited longest first. An event that a woken turn
+  recorded wakes another line once that turn has ended, as every wake waited for the running turn when the pass had
+  one line. What the timer's turn records wakes a line at once, since that turn comes back to every goal itself. The
+  planner's sweep says so.
 - **A wake for some events of a type:** an entry of `on` can be a `passes.On`, which holds the type and a test of the
   event. `goal_changed` wakes the sweep and the Task Manager only when it says the goal's status changed. The Task
   Manager wakes for an `outside_observed` event only when it says a system went down or came back (`outside.changed`).

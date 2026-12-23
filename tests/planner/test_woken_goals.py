@@ -85,9 +85,11 @@ class ToldTracker(Tracker):
         self.down = False
         # How long each read of open issues takes.
         self.slow = 0.0
-        # A test sets `holds` to keep the next read from answering until it is set. `held` says a read waits on it.
+        # A test sets `holds` to keep the next read from answering until it is set. `held` says a read waits on it,
+        # and `went_on` that it waits no more.
         self.holds: threading.Event | None = None
         self.held = threading.Event()
+        self.went_on = threading.Event()
 
     async def list_open(self, repo: str, label: str | None) -> list[Any]:
         self.listed.append(label)
@@ -98,6 +100,7 @@ class ToldTracker(Tracker):
         if self.holds is not None and not self.held.is_set():
             self.held.set()
             await asyncio.to_thread(self.holds.wait, 10)
+            self.went_on.set()
         return await super().list_open(repo, label)
 
     async def set_status(self, ref: str, status: str) -> bool:
@@ -415,6 +418,34 @@ def test_an_events_turn_runs_beside_the_timers_turn_which_leaves_a_goal_that_cha
     world.client.portal.call(passes.settled)
     assert world.tracker.listed == [first], "the goal paused since the turn listed it is not swept"
     assert world.client.get(f"/v1/goals/{later}", headers=OPERATOR).json()["status"] == "paused"
+
+
+def test_a_change_to_one_goal_has_its_turn_while_another_goals_turn_runs(world, quiet):
+    """A goal's turn may wait most of a minute on its tracker, or on a plan a model writes. A change to another goal
+    used to wait for that turn to end. Each goal has its own turns now (passes.every, per_goal)."""
+    labels = [_label(), _label()]
+    slow, other = (world.goal(label) for label in labels)
+    world.log.hears = True
+    world.tracker.listed.clear()
+    timers, woken = _turns(SWEEP)
+    world.tracker.holds = threading.Event()
+    assert world.client.portal is not None
+
+    # The first goal's turn begins, and its sweep waits for the tracker.
+    added = {"ref": f"github:{REPO}#1"}
+    world.client.portal.call(functools.partial(world.log.emit, "issue_added", added, tags={"goal_id": slow["id"]}))
+    assert world.tracker.held.wait(10)
+
+    since = passes.mark()
+    world.client.portal.call(functools.partial(world.log.emit, "issue_added", added, tags={"goal_id": other["id"]}))
+    world.client.portal.call(functools.partial(passes.settled, since=since))
+    assert world.tracker.listed == labels, "the second goal was swept"
+    assert not world.tracker.went_on.is_set(), "while the first goal's turn still waits for the tracker"
+    assert _turns(SWEEP) == (timers, woken + 2)
+
+    world.tracker.holds.set()
+    world.client.portal.call(passes.settled)
+    assert world.tracker.listed == labels and _turns(SWEEP) == (timers, woken + 2)
 
 
 def test_a_goal_left_to_the_timer_is_left_to_the_timers_turn_that_runs_beside_an_event(world, quiet):
