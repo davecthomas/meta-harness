@@ -925,7 +925,7 @@ async def test_with_one_slot_left_it_goes_to_the_user_with_nothing_running(repo)
     first = await admission.pass_once()
 
     assert first.started == [anas[0], bos], "one each, though Ana queued three first"
-    assert first.held[anas[1]] == "Both sandboxes are in use. This task starts when one is free."
+    assert first.held[anas[1]] == "Both task sandboxes are in use. This task starts when one is free."
 
 
 # --- a system outside Muxxy that a run needs is down (meta_harness/outside.py) ---

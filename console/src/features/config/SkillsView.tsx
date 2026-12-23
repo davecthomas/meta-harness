@@ -180,7 +180,7 @@ function ImportDialog({ names, onClose, onAdd }: { names: string[]; onClose: () 
             <Text size="sm">{read.skill.description}</Text>
             <Text size="xs" c="dimmed">{sourceLine(read.skill.source)}</Text>
             <Alert color="yellow">
-              Read all of it before adding it. A run that loads this skill follows its instructions and may run its scripts, inside its sandbox.
+              Read all of it before adding it. A run that loads this skill follows its instructions and may run its scripts, inside its task sandbox.
             </Alert>
             <SkillFiles skill={read.skill} />
             <Group justify="flex-end">

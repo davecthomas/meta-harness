@@ -591,8 +591,8 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 freed = disk_watch.free(ref, run_id)
                 print(f"{tag} {over}. Removed its container and {freed} bytes of its folders", flush=True)
                 raise ApplicationError(
-                    f"Muxxy stopped the run because {over}. It removed the run's sandbox and folders and starts no "
-                    "other model. Make the task write less. A sysadmin can raise Disk per run",
+                    f"Muxxy stopped the run because {over}. It removed the run's task sandbox and folders and starts "
+                    "no other model. Make the task write less. A sysadmin can raise Disk per run",
                     type=disk_watch.DISK_LIMIT,
                     non_retryable=True,
                 )
@@ -601,7 +601,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 _service_lost(request.task_id, run_id, lost)
                 # Not tried again as it is: the next candidate gets a sandbox and services of its own.
                 raise ApplicationError(
-                    f"the run was stopped because {lost}. Its sandbox is removed, and the task's next model "
+                    f"the run was stopped because {lost}. Its task sandbox is removed, and the task's next model "
                     "starts in a new one",
                     type=SERVICE_LOST,
                     non_retryable=True,
@@ -1044,8 +1044,8 @@ def _pr_body(request: PublishRequest, summary: pr_summary.Section) -> str:
         *_run_lines(request),
         "",
         (
-            "Opened by Muxxy. A coding agent made these changes in a copy of this repo, in a sandbox that holds no "
-            "GitHub credentials. Muxxy committed and pushed them."
+            "Opened by Muxxy. A coding agent made these changes in a copy of this repo, in a task sandbox that holds "
+            "no GitHub credentials. Muxxy committed and pushed them."
         ),
     ]
     return "\n".join(lines)
@@ -3666,7 +3666,7 @@ HELD_PATHS: dict[str, str] = {
     "src/meta_harness/tasks/pushes.py": "which commits on such a change are Muxxy's own",
     "src/meta_harness/run_service/change_gate.py": "the gate that holds such a change until a person approves it",
     "src/meta_harness/run_service/change_facts.py": "what the gate reads of a pull request",
-    "src/meta_harness/run_service/sandbox.py": "the sandbox a run is kept in",
+    "src/meta_harness/run_service/sandbox.py": "the task sandbox a run is kept in",
     "src/meta_harness/run_service/workflows.py": "when a task's change is reviewed, held, pushed and merged",
     "src/meta_harness/tasks/service.py": "who may retry, merge, approve or raise the spend limit of a task",
     "src/meta_harness/owners.py": "whose tasks and goals a request may read and change",
@@ -3966,7 +3966,7 @@ async def deliver_message(request: DeliverRequest) -> str:
 
     box = await sandbox.find(request.run_id)
     if box is None:
-        return f"{NOT_TAKEN}: no sandbox for {request.run_id} is running"
+        return f"{NOT_TAKEN}: no task sandbox for {request.run_id} is running"
     message = request.message
     async with harness_client.client(box) as http:
         try:
