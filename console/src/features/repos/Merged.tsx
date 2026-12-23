@@ -17,9 +17,10 @@ const VIEWS = [
 // The pull requests Muxxy has merged, in every repo and all time, from its own records (GET /v1/activity/merged):
 // how many, and how many merged in each day, week or month from the first one to today. All repos draws one series,
 // their sum; By repo draws one for each repo, with a chip that hides it, and the total and the trend count only the
-// repos shown. Trend only leaves the trend line, the average and the median.
-export function Merged() {
-  const { data: found, error, more } = useData(api.merged());
+// repos shown. Trend only leaves the trend line, the average and the median. mine: only the asker's goals (Only
+// mine); everyone: the asker reads every user's, which the Total's note says.
+export function Merged({ mine = false, everyone = false }: { mine?: boolean; everyone?: boolean }) {
+  const { data: found, error, more } = useData(api.merged(mine), { keep: true });
   const [view, setView] = useState(ALL);
   const [hidden, setHidden] = useState<string[]>([]);
   const [trendOnly, setTrendOnly] = useState(false);
@@ -38,8 +39,8 @@ export function Merged() {
       {error && <ReadFailed what="the merged pull requests" error={error} more={more} />}
       {found && found.total === 0 && (
         <Paper withBorder p="lg" radius="md" data-testid="none-merged">
-          <Text fw={600}>No pull request merged yet</Text>
-          <Text size="sm" c="dimmed">Each pull request Muxxy merges counts here.</Text>
+          <Text fw={600}>{mine ? "None of your goals has a merged pull request yet" : "No pull request merged yet"}</Text>
+          <Text size="sm" c="dimmed">{mine ? "Each pull request Muxxy merges for one of your goals counts here." : "Each pull request Muxxy merges counts here."}</Text>
         </Paper>
       )}
       {found && found.total > 0 && (
@@ -48,7 +49,7 @@ export function Merged() {
             <StatTile
               label="Total"
               value={String(total)}
-              note={`Since ${date(found.from)}`}
+              note={mine ? `Your goals, since ${date(found.from)}` : everyone ? `All users, since ${date(found.from)}` : `Since ${date(found.from)}`}
               info="Every pull request Muxxy merged in the repos shown, from the first one to today."
             />
           </Box>
