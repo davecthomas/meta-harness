@@ -367,6 +367,8 @@ A task's standing gains two nullable columns: `condition`, and `about`, the thin
 - The event is `task_status_changed` or `change_found`, and it names an issue in `about` or that issue's task. The first
   says the blocker stopped or started. The second finds a close whose event was lost.
 
+A goal's changed status still reaches every task of that goal, and `base_check_ran` every task in its repo, as today.
+
 So a waiting task's page shows at once that a person canceled the issue it waits for. When that issue's task fails, the
 page shows it at the timer's next turn, because `dependency` reads where the other task stood before this turn.
 
@@ -473,7 +475,7 @@ goal merges by itself, and `review_again` otherwise.
 | `WorkerShutdown`, `TimeoutError`, `PlannerUnavailable`, `BudgetUnavailable`, `sandbox_broke`; a transient failure read from words | `nothing` | `run_again`, with today's tries and waits | Once those are used, off, or too old: `run_again` once, then `muxxy_failed` | |
 | `SandboxUnavailable`, `HarnessUnavailable`, `ServiceLost`, `harness_error`, `server_shutdown`, `GatewayUnavailable`, `model_error`, `every_candidate_failed`, `no_attempt_finished`; any other outside system | `system_down` | Wait. With no outage seen, `run_again` with today's tries and waits. | While it is down, none, and the page names it. Once it is up and those are used: `run_again` once, then `muxxy_failed` | Muxxy: `run_again` |
 | `checks_stopped_outside` | `system_down` (GitHub Actions) | Wait | While it is down, none. Then `rerun_check` once, `open_pull_request` | Muxxy: `rerun_check` |
-| `needs_work`, from a run, a fix run or a review | `change_not_merged` | `find_change` once, then wait | While an issue makes the change, none. When nothing will close that issue (`rules.IN_THE_WAY`), a link to the first step of that issue's stopped task, or with no such task today's sentence and `open_goal`. With no issue, after a day or with no tries left: `edit_issue`, then `run_again` labeled "The change it needs is merged, run it again" | Muxxy: `run_again`, or with a pull request `review_again`, which brings the base in first |
+| `needs_work`, from a run, a fix run or a review | `change_not_merged` | `find_change` once, then wait | While an issue makes the change, none. When nothing will close that issue (`rules.IN_THE_WAY`), a link to the first step of that issue's own stopped task. When there is no such task, or it has no step, today's sentence and `open_goal`. With no issue, after a day or with no tries left: `edit_issue`, then `run_again` labeled "The change it needs is merged, run it again" | Muxxy: `run_again`, or with a pull request `review_again`, which brings the base in first |
 | `check_limit_low` | `check_limit_low` | Wait | None on the task. The repo's one need raises the limit, as today. | Muxxy: `rerun_check` |
 | `check_limit_unknown`, `check_stopped`, `merge_refused_check_stopped` | `check_failing` | `rerun_check` | `rerun_check` once, `merge_as_is` when its review passed, `open_pull_request` | Muxxy: back to its review |
 | `max_turns`, `turn_limit`, `max_minutes`, `time_limit`; diagnosis `limit`; no pull request | `too_big` | `stronger`, then `split` | `stronger` when there is one to try and the run was within its size's turns; else `split`, `edit_issue` | An edit starts it |
