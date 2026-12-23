@@ -719,7 +719,8 @@ Each part is one pull request, merged in order.
    part on, a task that waits for a merge goes on at the merge.
 4. **Muxxy acts from it.** The optional `step` on the retry route, and `pressed`; the Task Manager's and `auto_split`'s
    own steps; the start once a condition is over; version 2 of `task_stopped`; the edit; the close of a canceled
-   original; `end_merged`; a person's cancel; a sysadmin's need for `muxxy_failed`. This comes before the pages, because their sentences promise it.
+   original; `end_merged`; a person's cancel; a sysadmin's need for `muxxy_failed`. This comes before the pages, because
+   their sentences promise it.
 5. **Every page reads it.** The surfaces above, the new labels, and the deletions they allow.
 6. **The press is checked.** `Checked` in the store and `NotOffered` in the API. Steps on a `ready` task pass as they do
    today until part 7.
