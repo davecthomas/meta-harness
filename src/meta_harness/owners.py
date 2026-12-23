@@ -613,6 +613,25 @@ def sees_goal(conn: Any, goal_id: str | None) -> bool:
     return conn.execute(f"SELECT 1 FROM ({_my_goals()}) mine WHERE id = %s", (user, goal_id)).fetchone() is not None
 
 
+def owned_tasks(tasks: Sequence[dict[str, Any]], user: str) -> list[dict[str, Any]]:
+    """The tasks whose goal this user owns (OWN_SQL, the rule the row rules use), for Activity's Only mine. Muxxy's own
+    work is left out: tasks of a sysadmin goal and tasks of no goal. A task's `mine` field is not used, since it is
+    also true for Muxxy's own work when a sysadmin asks. Reads the goals as the deployment's own work, so what the
+    asker reads widely does not change the answer."""
+    from meta_harness import db
+    from meta_harness.work import Work
+
+    wanted = sorted({str(task["goal_id"]) for task in tasks if task.get("goal_id")})
+    if not wanted:
+        return []
+    query = f"SELECT id FROM planner.goal WHERE id = ANY(%s) AND {OWN_SQL.format(user='%s')}"
+    with db.session(Work.for_deployment("owned tasks"), autocommit=True) as conn:
+        # OWN_SQL is this module's own text; the user and the ids are parameters.
+        rows = conn.execute(cast(LiteralString, query), (wanted, user.strip().lower())).fetchall()
+    mine = {str(row[0]) for row in rows}
+    return [task for task in tasks if str(task.get("goal_id") or "") in mine]
+
+
 def named_goal(goal: dict[str, Any]) -> str:
     """How a goal is named to whoever is asking when it holds something they reach, such as an issue: by its id, or
     for a sysadmin goal they may not read, as the system's. "" for another person's goal they may not read, which is
