@@ -16,6 +16,8 @@ from meta_harness.code_hosts import CANCELED, FAILED, PASSED, STOPPED, CodeHostE
 from meta_harness.run_service.provenance import COMMIT, Provenance
 from meta_harness.run_service.shared import MergeRequest
 
+from .test_guidance_writer import store  # noqa: F401 - store is a fixture
+
 
 def _git(*args: str, cwd: Path) -> str:
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
@@ -164,7 +166,8 @@ async def test_any_other_merge_error_is_raised(monkeypatch):
         await code_hosts.of().merge_pull_request("o/r", 7, "abc")
 
 
-async def test_a_merge_records_the_merged_event(monkeypatch):
+@pytest.mark.db
+async def test_a_merge_records_the_merged_event(store, monkeypatch):  # noqa: F811
     _github(monkeypatch, None, {})
     emitted = []
     ids = []
@@ -196,6 +199,33 @@ async def test_a_merge_records_the_merged_event(monkeypatch):
     # One event per pull request, with the id the goal sweep makes for the same merge: a task reopened after its
     # pull request merged merges a second one, whose event the first one's must not take the place of.
     assert ids == [activities.events.stable_id("t-1", "pull_request_merged", "https://github.com/o/r/pull/7")]
+
+
+@pytest.mark.db
+async def test_a_merge_the_code_host_refuses_records_no_merged_event(store, monkeypatch):  # noqa: F811
+    async def merge_pull_request(repo, number, head_sha, base, kind="", provenance=None):
+        return "blocked", "", head_sha, "405: At least 1 approving review is required"
+
+    async def pull_request_files(repo, number):
+        return [{"path": "src/app.py", "previous_path": None}]
+
+    async def none(repo, ref):
+        return []
+
+    emitted = []
+    monkeypatch.setattr(activities.events, "emit", lambda kind, payload, **fields: emitted.append(kind))
+    monkeypatch.setattr(code_hosts.GitHub, "merge_pull_request", staticmethod(merge_pull_request))
+    monkeypatch.setattr(code_hosts.GitHub, "pull_request_files", staticmethod(pull_request_files))
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(none))
+    monkeypatch.setattr(code_hosts.GitHub, "required_checks", staticmethod(none))
+    request = MergeRequest(
+        task_id="t-1", repo="o/r", pr_url="https://github.com/o/r/pull/7", branch="mh/t-1", base="main", head_sha="abc"
+    )
+
+    result = await ActivityEnvironment().run(activities.merge_pr, request)
+
+    assert (result.state, result.merge_sha) == ("blocked", "")
+    assert "pull_request_merged" not in emitted, "the pull request is still open"
 
 
 async def test_auto_merge_is_read_from_the_goal_as_the_planner_has_it(monkeypatch):

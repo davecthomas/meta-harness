@@ -9,13 +9,14 @@ import dataclasses
 import json
 import logging
 import subprocess
+import uuid
 from pathlib import Path
 
 import pytest
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness import errors, outbound, prompts
-from meta_harness.run_service import activities, checks_again, routing
+from meta_harness.run_service import activities, checks_again, routing, task_activities
 from meta_harness import code_hosts
 from meta_harness.code_hosts import (
     CANCELED,
@@ -28,7 +29,16 @@ from meta_harness.code_hosts import (
     CheckRun,
     CodeHostError,
 )
-from meta_harness.run_service.shared import ChecksRequest, FailedCheck, LoopPromptRequest, PostReviewRequest
+from meta_harness.run_service.shared import (
+    Attempt,
+    AttemptRecord,
+    ChecksRequest,
+    FailedCheck,
+    LoopPromptRequest,
+    PostReviewRequest,
+)
+
+from .test_guidance_writer import store  # noqa: F401 - store is a fixture
 
 
 def _git(*args: str, cwd: Path) -> str:
@@ -82,6 +92,37 @@ async def test_a_model_that_committed_a_fix_reviews_nothing_of_the_task(tmp_path
     )
     policy = await ActivityEnvironment().run(activities.review_policy, "claude:claude-opus-5-5")
     assert [r.label for r in policy.reviewers] == ["harness:pi-review/claude:claude-sonnet-5"]
+
+
+@pytest.mark.db
+async def test_a_model_whose_run_handed_the_work_on_reviews_nothing_of_the_task(store, tmp_path, monkeypatch):  # noqa: F811
+    """A run that steps up at its turn checkpoint leaves its commits for the stronger model's run, so both wrote it.
+    The model of an earlier try, whose work the task started over from, wrote none of it."""
+    task_id = f"t-{uuid.uuid4().hex[:12]}"
+    runs = [
+        ("standard", "harness:pi-lean/claude:claude-opus-5-5", "finished"),
+        ("standard", "harness:pi-lean/claude:claude-sonnet-5", "step_up"),
+        ("strong", "harness:pi-careful/openai-responses:gpt-6-sol", "finished"),
+    ]
+    for number, (tier, label, decision) in enumerate(runs, 1):
+        run = Attempt(number, tier, label, f"{task_id}:run-{number}", decision, "", "0")
+        task_activities._insert_run(AttemptRecord(task_id, run, routing.pinned(label)))
+    _policy(
+        tmp_path,
+        monkeypatch,
+        [
+            "harness:pi-review/claude:claude-sonnet-5",
+            "harness:pi-review/openai-responses:gpt-6-sol",
+            "harness:pi-review/claude:claude-opus-5-5",
+        ],
+    )
+    env = ActivityEnvironment()
+    env.info = dataclasses.replace(env.info, workflow_id=task_id)
+
+    policy = await env.run(activities.review_policy, "openai-responses:gpt-6-sol")
+
+    assert activities._committers(task_id) == {"claude-sonnet-5", "gpt-6-sol"}
+    assert [r.label for r in policy.reviewers] == ["harness:pi-review/claude:claude-opus-5-5"]
 
 
 async def test_a_reviewer_pair_with_no_active_profile_is_skipped_and_named(tmp_path, monkeypatch):
