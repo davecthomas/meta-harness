@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import time
+from datetime import UTC, datetime
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -13,9 +14,10 @@ from typing import Any
 
 import httpx
 import pytest
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
-from meta_harness import clients, remote, retrying
+from meta_harness import clients, outside, remote, retrying
 from meta_harness.config import advanced
 from meta_harness.run_service import activities, sandbox, slot_activities
 from meta_harness.run_service.shared import Candidate, HarnessRequest, SlotRequest
@@ -330,3 +332,26 @@ def test_the_limit_recorded_is_the_one_the_sandbox_is_started_with(tmp_path):
         resources=RESOURCES,
     )
     assert args[args.index("--memory") + 1] == f"{RESOURCES.memory_bytes // 1024**2}m" == "5632m"
+
+
+async def test_a_sandbox_that_starts_ends_an_outage_of_the_task_machine(stack, monkeypatch):
+    """Each start that fails counts against the task machine, and nothing used to count for it: after an outage
+    the machine stayed unsettled, and the Task Manager let one waiting task back per window (Dec 22, 2026)."""
+
+    async def fails(*args: Any, **kwargs: Any) -> Any:
+        raise sandbox.SandboxError("the harness server did not answer")
+
+    monkeypatch.setattr(sandbox, "ensure", fails)
+    for _ in range(outside.GIVE_UPS):
+        with pytest.raises(ApplicationError, match="did not answer"):
+            await activities._lease("[t]", RUN, "ref", "img", RESOURCES, task_id="t-1")
+    assert outside.observed().is_down("sandbox_host")
+    stopped = datetime.fromtimestamp(time.time() - 1, UTC)
+
+    monkeypatch.setattr(sandbox, "ensure", stack.ensure)
+    await activities._lease("[t]", RUN, "ref", "img", RESOURCES, task_id="t-1")
+
+    health = outside.observed()
+    assert not health.is_down("sandbox_host") and not health.of("sandbox_host").unsettled
+    # What the Task Manager reads for a task the outage stopped (supervisor/loop.py, _outside): it runs once more.
+    assert health.recovered_after("sandbox_host", stopped) is not None

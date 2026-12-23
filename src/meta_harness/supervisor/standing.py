@@ -124,6 +124,9 @@ def for_tasks(conn: psycopg.Connection, task_ids: list[str], autonomy: dict[str,
     except psycopg.Error as err:
         outside.gave_up("database", str(err))
         return {task_id: unread() for task_id in task_ids}
+    # The read that failed is the one that says the database is back: without it the database stayed unsettled
+    # for good after three failed reads. A set lookup when it never gave up.
+    outside.worked("database")
     return {
         row["task_id"]: {
             **{

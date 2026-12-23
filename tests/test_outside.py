@@ -3,8 +3,9 @@
 
 import logging
 import re
+import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import psycopg
@@ -384,6 +385,85 @@ async def test_services_share_what_they_observe_so_they_agree_and_a_recovery_out
     outside.forget()
     outside.install(emit, broken)
     assert await outside.down() == [], "an unreadable record reads as all up"
+
+
+def _shared_record() -> tuple[list[dict], object, object]:
+    """The shared record as the event service keeps it, with the emit and the read a service installs."""
+    sent: list[dict] = []
+
+    def emit(event_type: str, payload: dict | None = None, **fields: object) -> str:
+        assert event_type == "outside_observed"
+        sent.append({"payload": payload, "time_utc": datetime.now(UTC).isoformat()})
+        return "e"
+
+    def read(from_position: int = 0, limit: int = 500, **filters: object) -> dict:
+        return {"events": list(sent)}
+
+    return sent, emit, read
+
+
+async def test_a_service_that_restarted_during_an_outage_records_the_answer_that_ends_it():
+    """On Dec 22, 2026 the worker restarted with the deploy that ended an outage of the task machine. It knew of no
+    give-up, so no sandbox it started counted, and the machine stayed unsettled: one waiting task every five
+    minutes."""
+    sent, emit, read = _shared_record()
+    # What the worker shared before it restarted, longer ago than a window.
+    before = (datetime.now(UTC) - timedelta(seconds=outside.WINDOW_SECONDS + 60)).isoformat()
+    sent.extend(
+        {"payload": {"system": "sandbox_host", "ok": False, "source": "observed", "id": f"b-{n}"}, "time_utc": before}
+        for n in range(outside.GIVE_UPS)
+    )
+    outside.install(emit, read)
+    assert outside.observed().of("sandbox_host").unsettled, "nothing has tried it for a window, and nothing worked"
+
+    # The worker after its restart: nothing observed of its own, and nothing read yet.
+    outside.forget()
+    outside.install(emit, read)
+    outside.worked("sandbox_host")
+    assert len(sent) == outside.GIVE_UPS, "by itself it knows of no give-up, so its success is not recorded"
+
+    await outside.answered("sandbox_host", "no_such_system")
+    assert (sent[-1]["payload"]["system"], sent[-1]["payload"]["ok"]) == ("sandbox_host", True)
+    # Every other service now reads the machine as back, for every task at once.
+    outside.forget()
+    outside.install(emit, read)
+    state = (await outside.health()).of("sandbox_host")
+    assert not state.down and not state.unsettled and state.recovered_at is not None
+
+
+async def test_an_answer_is_recorded_on_what_the_service_saw_when_the_shared_record_is_unreadable_or_slow(monkeypatch):
+    sent: list[dict] = []
+
+    def emit(event_type: str, payload: dict | None = None, **fields: object) -> str:
+        sent.append(dict(payload or {}))
+        return "e"
+
+    def broken(*args: object, **kwargs: object) -> dict:
+        raise httpx.ConnectError("the event service is down")
+
+    outside.install(emit, broken)
+    _put_down("model_gateway")
+    await outside.answered("model_gateway")
+    assert (sent[-1]["system"], sent[-1]["ok"]) == ("model_gateway", True)
+    assert await outside.down() == []
+
+    # A record that takes longer to read than an answer waits for: the answer is recorded, and nothing is raised.
+    _put_down("sandbox_host")
+    release = threading.Event()
+
+    def slow(now: float | None = None) -> outside.Health:
+        release.wait(5)
+        return outside.Health()
+
+    monkeypatch.setattr(outside, "observed", slow)
+    monkeypatch.setattr(outside, "ANSWERED_SECONDS", 0.02)
+    began = time.monotonic()
+    try:
+        await outside.answered("sandbox_host")
+    finally:
+        release.set()
+    assert time.monotonic() - began < 2
+    assert (sent[-1]["system"], sent[-1]["ok"]) == ("sandbox_host", True)
 
 
 class _Record:
