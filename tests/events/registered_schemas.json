@@ -4520,6 +4520,77 @@
     ],
     "additionalProperties": true
   },
+  "vm_size_planned v1": {
+    "type": "object",
+    "properties": {
+      "slots_needed": {
+        "type": "integer"
+      },
+      "days": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "day": {
+              "type": "string"
+            },
+            "demand": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "day",
+            "demand"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "days_read": {
+        "type": "integer"
+      },
+      "days_recorded": {
+        "type": "integer"
+      },
+      "minutes": {
+        "type": "integer"
+      },
+      "repeat_days": {
+        "type": "integer"
+      },
+      "machine_type": {
+        "type": "string"
+      },
+      "slots": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "from_machine_type": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "from_slots": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "waits": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "slots_needed",
+      "days",
+      "machine_type",
+      "from_machine_type",
+      "waits"
+    ],
+    "additionalProperties": true
+  },
   "goal_watch_set v1": {
     "type": "object",
     "properties": {

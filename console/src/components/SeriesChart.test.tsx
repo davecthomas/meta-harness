@@ -83,3 +83,37 @@ test("with every series hidden it says how to show them, and keeps the legend", 
   fireEvent.click(within(screen.getByTestId("legend")).getByRole("button", { name: "Show all" }));
   expect(screen.getByTestId("chart")).toBeTruthy();
 });
+
+test("a chart draws its levels as steps, names the buckets it is given, and shades one with no record", () => {
+  render(
+    <MantineProvider theme={theme}>
+      <SeriesChart
+        buckets={["2026-11-28", "2026-11-29", "2026-11-30"]}
+        bucket="day"
+        series={[{ key: "a", values: [null, 0, 4] }, { key: "b", values: [null, 0, 2] }]}
+        look="bar"
+        label={(key) => key.toUpperCase()}
+        color={() => "var(--series-1)"}
+        show={String}
+        title={() => "Counts"}
+        caption="Counts"
+        steps={{ label: "Room", values: [3, 3, null] }}
+        named={{ 2: "Nov 30: 6" }}
+        missing="Not recorded"
+        testId="chart"
+        legendTestId="legend"
+      />
+    </MantineProvider>,
+  );
+  const chart = screen.getByTestId("chart");
+  expect([...chart.querySelectorAll("[data-missing]")].map((r) => r.getAttribute("data-missing"))).toEqual(["2026-11-28"]);
+  expect(chart.querySelector('[data-named="2026-11-30"]')?.textContent).toBe("Nov 30: 6");
+  // One stretch across the two days with a level, and nothing on the day with none.
+  const steps = screen.getByTestId("chart-steps").getAttribute("d") ?? "";
+  expect(steps.match(/M/g)).toHaveLength(1);
+  expect(steps.match(/L/g)).toHaveLength(3);
+  expect(screen.getByTestId("legend").textContent).toBe("ABNot recordedRoom");
+  expect(within(chart).getByRole("img", { name: "Nov 28: Not recorded, Room 3" })).toBeTruthy();
+  expect(within(chart).getByRole("img", { name: "Nov 29: 0, Room 3" })).toBeTruthy();
+  expect(within(chart).getByRole("img", { name: "Nov 30: 6" })).toBeTruthy();
+});

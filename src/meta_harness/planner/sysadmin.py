@@ -148,8 +148,6 @@ def capacity(conn: Any) -> dict[str, Any]:
     sandboxes is None when the deployment sets no ceiling, as on a laptop, or sets one that cannot be read: the
     scheduler reports that setting itself.
     """
-    # A queued task held for nothing else has the hold `system_parallel` (scheduler/holds.py).
-    queued = conn.execute("SELECT count(*) FROM scheduler.task_hold WHERE kind = 'system_parallel'").fetchone()[0]
     try:
         ceiling = kinds.sandbox_ceiling()
     except Exception:  # noqa: BLE001 - the scheduler stops on a bad value and names it
@@ -157,7 +155,7 @@ def capacity(conn: Any) -> dict[str, Any]:
     return {
         "sandboxes_in_use": slots.held(conn),
         "sandboxes": ceiling,
-        "waiting_for_sandbox": slots.waiting(conn) + int(queued),
+        "waiting_for_sandbox": slots.waits(conn)[0],
     }
 
 

@@ -1,7 +1,7 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
-import { Anchor, Center, Group, Loader, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
-import { api, type Scale, type ScaleSize, type SizeRestart } from "../../api";
+import { useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { Anchor, Box, Center, Group, Loader, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
+import { api, type Scale, type ScaleSize, type SizeRestart, type VmDemand } from "../../api";
 import { useData } from "../../data";
 import { useMayChange } from "../../access";
 import { ActionButton } from "../../components/ActionButton";
@@ -10,11 +10,19 @@ import { Refreshing } from "../../components/Refreshing";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { StepSlider } from "../../components/StepSlider";
 import { bucketLabel } from "../../components/SeriesChart";
-import { cssPercent, dateTimeWithZone, money, moneyWhole } from "../../display";
+import { counted, cssPercent, money, moneyWhole, number } from "../../display";
+import { ScaleDemand, nextDays } from "./ScaleDemand";
+import { ScaleMemory } from "./ScaleMemory";
+import { ScaleNow } from "./ScaleNow";
+import { ScalePlan } from "./ScalePlan";
+import { ScaleResizes } from "./ScaleResizes";
+import { SIZE_PARAM } from "./scaleLink";
 
-// Scale and cost: what Muxxy would cost per month and per task on each machine type its VM can run on, and how many
-// runs each holds (GET /v1/costs/scale, costs/scale.py). The slider and the rows pick a size to model, and only
-// the Restart button changes the VM (costs/restart.py). The machine types and their prices are a Configuration kind.
+// Scale and cost: what fills the VM now, the size its demand calls for (ScalePlan, ScaleDemand), then what Muxxy
+// would cost per month and per task on each machine type its VM can run on, and how many runs each holds
+// (GET /v1/costs/scale, costs/scale.py). The slider and the rows pick a size to model, which the address keeps, and
+// only the Restart button changes the VM (costs/restart.py). The machine types and their prices are a Configuration
+// kind.
 
 const VM_COLOR = "var(--series-1)";
 const OTHER_COLOR = "var(--series-2)";
@@ -27,19 +35,39 @@ function fromNow(picked: number, now: number, said: (n: number) => string, unit:
   return `${said(Math.abs(change))} ${change > 0 ? "more" : "less"} ${unit} than now`;
 }
 
-// How the busiest moment of the week would have gone at a size.
-function waits(size: ScaleSize, busiest: number): string {
-  if (size.waits === 0) return "All run";
-  return `${busiest - size.waits} run, ${size.waits} wait`;
+// How the demand Muxxy sizes for would go at a size.
+function waits(size: ScaleSize, needed: number): string {
+  if (needed <= size.slots) return "All run";
+  return `${number(size.slots)} run, ${number(needed - size.slots)} wait`;
+}
+
+function DemandTile({ demand, size, now }: { demand: VmDemand; size: ScaleSize; now: ScaleSize | null }) {
+  const needed = demand.slots_needed;
+  return (
+    <StatTile
+      label="At the demand Muxxy sizes for"
+      value={needed ? waits(size, needed) : demand.days_recorded ? "None wanted" : "–"}
+      explains={!demand.days_recorded}
+      note={
+        needed
+          ? `${counted(needed, "sandbox", "sandboxes")} at once${now ? `. Now: ${waits(now, needed).toLowerCase()}` : ""}`
+          : demand.days_recorded
+            ? undefined
+            : "No day's demand is recorded yet."
+      }
+      info={`The most sandboxes work wanted for ${counted(demand.minutes, "minute")} in a row on ${number(demand.repeat_days)} of the last ${counted(demand.days_read, "day")}, against this size's slots.${nextDays(demand)}`}
+    />
+  );
 }
 
 export function ScalePage() {
   usePageTitle("Scale and cost");
   // Read again each minute, so an ask's progress shows as the deploy brings the VM to it.
   const { data: found, error, refreshing } = useData(api.costsScale());
-  const [picked, setPicked] = useState<number | null>(null);
   // Everyone may model a size. Only one who may change it is told what a restart there does.
   const mayRestart = useMayChange();
+  const [address, setAddress] = useSearchParams();
+  const picker = useRef<HTMLDivElement>(null);
   if (!found)
     return (
       <>
@@ -49,18 +77,27 @@ export function ScalePage() {
     );
   const sizes = found.sizes;
   const nowAt = sizes.findIndex((s) => s.current);
-  const at = picked ?? (nowAt >= 0 ? nowAt : 0);
+  const picked = sizes.findIndex((s) => s.machine_type === address.get(SIZE_PARAM));
+  const at = Math.max(picked >= 0 ? picked : nowAt, 0);
+  const pick = (machineType: string) =>
+    setAddress((before) => {
+      before.set(SIZE_PARAM, machineType);
+      return before;
+    }, { replace: true });
   const size = sizes[at];
   const now = nowAt >= 0 ? sizes[nowAt] : null;
+  // Muxxy's pick is offered above the chart, so picking it there brings the sizes into view.
+  const pickBelow = (machineType: string) => {
+    pick(machineType);
+    picker.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  };
   // The slider steps through the run slot counts the sizes give, fewest first. Several machine types can give the
   // same count: a step picks the one Muxxy runs on, else the cheapest, and the rows pick any of them.
   const counts = [...new Set(sizes.map((s) => s.slots))];
   const step = (i: number) => {
-    const same = sizes.map((s, at) => ({ s, at })).filter(({ s }) => s.slots === counts[i]);
-    const kept = same.find(({ s }) => s.current) ?? same.reduce((a, b) => (b.s.per_month < a.s.per_month ? b : a));
-    setPicked(kept.at);
+    const same = sizes.filter((s) => s.slots === counts[i]);
+    pick((same.find((s) => s.current) ?? same.reduce((a, b) => (b.per_month < a.per_month ? b : a))).machine_type);
   };
-  const busiest = found.busiest?.tasks ?? 0;
   const widest = Math.max(...sizes.map((s) => s.per_month), 1);
   const other = found.other_per_day * MONTH;
   const span = `${bucketLabel(found.from, "day")} to ${bucketLabel(found.to, "day")}`;
@@ -68,11 +105,21 @@ export function ScalePage() {
     <>
       <PageHeader title="Scale and cost" actions={<Refreshing on={refreshing} />} />
       <ErrorAlert error={error} />
+      <Stack gap="md" mb="md">
+        <ScaleNow />
+        {found.demand && (
+          <>
+            <ScalePlan plan={found.plan ?? null} demand={found.demand} onPick={size && pickBelow} />
+            {found.demand.days_recorded > 0 && <ScaleDemand demand={found.demand} />}
+            {found.memory && <ScaleMemory memory={found.memory} days={found.demand.days_read} />}
+          </>
+        )}
+      </Stack>
       {!size ? (
         <Text c="dimmed">No machine type has a price. Add one in Configuration, Machine prices.</Text>
       ) : (
         <Stack gap="md">
-          <Paper withBorder p="md" data-testid="scale-slider">
+          <Paper withBorder p="md" ref={picker} data-testid="scale-slider">
             <Group justify="space-between" wrap="wrap" gap="xs" mb="sm">
               <Text fw={600}>Run slots</Text>
               <Text fw={600} data-testid="scale-pick">
@@ -107,16 +154,7 @@ export function ScalePage() {
               }
               info="This size's cost for the 7 days, divided by the tasks whose pull request merged in them."
             />
-            <StatTile
-              label="At the week's busiest hour"
-              value={found.busiest ? waits(size, busiest) : "None ran"}
-              note={
-                found.busiest
-                  ? `${busiest} ${busiest === 1 ? "task" : "tasks"} at once, ${dateTimeWithZone(found.busiest.at)}${now ? `. Now: ${waits(now, busiest).toLowerCase()}` : ""}`
-                  : undefined
-              }
-              info="The most tasks that ran at once in the 7 days, against this size's slots."
-            />
+            {found.demand && <DemandTile demand={found.demand} size={size} now={now} />}
           </StatGrid>
 
           <Paper withBorder p="md" data-testid="scale-sizes">
@@ -132,7 +170,7 @@ export function ScalePage() {
                 <UnstyledButton
                   key={s.machine_type}
                   aria-pressed={i === at}
-                  onClick={() => setPicked(i)}
+                  onClick={() => pick(s.machine_type)}
                   data-size={s.machine_type}
                   className="mh-scale-size"
                   style={{
@@ -142,12 +180,14 @@ export function ScalePage() {
                     borderRadius: 8,
                     border: `1px solid ${i === at ? "var(--mantine-primary-color-filled)" : "transparent"}`,
                     background: i === at ? "var(--mantine-color-default-hover)" : undefined,
-                    opacity: i === at ? 1 : 0.55,
+                    // Muxxy's pick is never faded: in the dark theme its words would be too faint to read (WCAG 1.4.3).
+                    opacity: i === at || s.machine_type === found.plan?.machine_type ? 1 : 0.55,
                   }}
                 >
                   <span>
                     <Text fw={600} span>{s.slots} slots</Text>
                     {s.current && <Text span>, now</Text>}
+                    {s.machine_type === found.plan?.machine_type && <Text span>, Muxxy's pick</Text>}
                     <Text size="sm" c="dimmed">{s.machine_type}</Text>
                   </span>
                   <span style={{ display: "flex", gap: 2, height: 22 }}>
@@ -177,6 +217,7 @@ export function ScalePage() {
           </Text>
         </Stack>
       )}
+      {!!found.resizes?.length && <Box mt="md"><ScaleResizes resizes={found.resizes} /></Box>}
     </>
   );
 }

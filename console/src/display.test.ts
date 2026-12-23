@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
   ago,
   callDuration,
+  counted,
   cssPercent,
   currentLocale,
   date,
@@ -16,6 +17,7 @@ import {
   duration,
   durationWords,
   everyWords,
+  gigabytes,
   hour,
   longDate,
   money,
@@ -185,6 +187,17 @@ test.each([
 ])("a count kept short reads in %s", (locale, shown) => {
   setLocale(locale);
   expect([numberShort(900), numberShort(1234), numberShort(74_498), numberShort(550_000), numberShort(8_123_456)]).toEqual(shown);
+});
+
+test("memory reads in GB to a tenth, and a whole number of them with no place", () => {
+  const GB = 1024 ** 3;
+  expect([gigabytes(8 * GB), gigabytes(2.94 * GB), gigabytes(0.25 * GB), gigabytes(7.98 * GB)]).toEqual(["8 GB", "2.9 GB", "0.3 GB", "8 GB"]);
+  setLocale("de-DE");
+  expect(gigabytes(2.9 * GB)).toBe("2,9 GB");
+});
+
+test("a count reads with what it counts, one or more", () => {
+  expect([counted(1, "day"), counted(28, "day"), counted(1, "sandbox", "sandboxes"), counted(2400, "sandbox", "sandboxes")]).toEqual(["1 day", "28 days", "1 sandbox", "2,400 sandboxes"]);
 });
 
 test.each([

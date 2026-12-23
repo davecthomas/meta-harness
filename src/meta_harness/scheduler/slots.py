@@ -20,7 +20,7 @@ The pass also records the minute's demand (`record_demand`). Once a day it delet
 
 from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, LiteralString
 
 import psycopg
@@ -189,6 +189,20 @@ def held(conn: psycopg.Connection) -> int:
 def waiting(conn: psycopg.Connection) -> int:
     """How many runs wait for a slot now, a deploy's smoke task's left out."""
     return _count(conn, "slot.given_at IS NULL")
+
+
+def waits(conn: psycopg.Connection) -> tuple[int, datetime | None]:
+    """What waits for a free sandbox and nothing else, with when the longest of those waits began, None when nothing
+    waits: each run that asked for a slot and has none, and each queued task held for the limit alone (holds.py,
+    `system_parallel`). A deploy's smoke task's are left out. Every page that says how full the VM is reads this."""
+    row = conn.execute(
+        "SELECT count(*), min(since) FROM ("
+        "SELECT slot.asked_at AS since FROM scheduler.sandbox_slot slot WHERE slot.given_at IS NULL "
+        f"AND slot.released_at IS NULL AND NOT {IS_SMOKE} "
+        "UNION ALL SELECT since FROM scheduler.task_hold WHERE kind = 'system_parallel') AS waits",
+        {"smoke_repo": _smoke_repo()},
+    ).fetchone()
+    return (int(row[0]), row[1]) if row else (0, None)
 
 
 def _count(conn: psycopg.Connection, which: LiteralString) -> int:

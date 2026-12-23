@@ -351,6 +351,7 @@ def test_every_configuration_kind_is_an_area_of_its_own():
         ("GET", "/v1/reviewers", (access_levels.REVIEWERS, READ)),
         ("POST", "/v1/costs/harvest", (access_levels.COSTS, CHANGE)),
         ("GET", "/v1/costs/scale", (access_levels.SCALE, READ)),
+        ("GET", "/v1/costs/scale/now", (access_levels.SCALE, READ)),
         ("POST", "/v1/costs/scale/restart", (access_levels.SCALE, CHANGE)),
         ("GET", "/v1/costs/harnesses", (access_levels.HARNESS_COMPARISON, READ)),
         ("GET", "/v1/repos/available", (access_levels.REPOS_AVAILABLE, READ)),

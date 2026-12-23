@@ -76,6 +76,9 @@ export const ADVANCED_SECTIONS: AdvancedSection[] = [
       { key: "failed_run_days", label: "Days Muxxy keeps a failed run's folder", type: "days", tip: "How long Muxxy keeps the run folder of a failed task after its last change. A retry in that time goes on from the work it kept." },
       { key: "egress_check_run_days", label: "Days Muxxy keeps a failed egress check's folder", type: "days", tip: "How long Muxxy keeps an egress check's folder after its last change." },
       { key: "sandbox_services", label: "Database beside every run", type: "switch", tip: "Whether each run gets a database of its own beside it." },
+      { key: "autoscale_minutes", label: "Minutes work must want a sandbox to count", type: "whole_number", per: "minutes", tip: "How many minutes in a row work must want a number of sandboxes before Muxxy counts it toward the VM's size. Scale and cost shows the size that gives." },
+      { key: "autoscale_repeat_days", label: "Days a level must be reached", type: "whole_number", per: "days", tip: "On how many days work must want that many sandboxes. Two days next to each other count once. At 1, one busy day is enough." },
+      { key: "autoscale_days", label: "Days of demand Muxxy reads", type: "days", tip: "How many days back Muxxy reads, today included. It picks a smaller size only when it has a record of each of them." },
     ],
   },
   {

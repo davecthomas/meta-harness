@@ -363,7 +363,31 @@ const scaleSize = (machine_type: string, vcpus: number, memory_gib: number, usd_
   machine_type, vcpus, memory_gib, usd_per_hour, slots, vm_per_day: Math.round(usd_per_hour * 24 * 100) / 100,
   per_day: Math.round((usd_per_hour * 24 + 6.2) * 100) / 100, per_month: Math.round((usd_per_hour * 24 + 6.2) * 30.4), per_task: Math.round(((usd_per_hour * 24 + 6.2) * 7 / 23) * 100) / 100, waits, current,
 });
+// 28 days of demand, the first 5 with no record, and two that wanted 14 sandboxes on a VM with slots for 8 to 12.
+const scaleDays = Array.from({ length: 28 }, (_, n) => {
+  const recorded = n >= 5;
+  const wanted = !recorded ? 0 : n === 16 || n === 22 ? 14 : (n * 5) % 9;
+  const slots = n <= 12 ? 12 : 8;
+  const day = new Date(Date.UTC(2026, 10, 4 + n)).toISOString().slice(0, 10);
+  return { day, recorded, demand: wanted, alive: Math.min(wanted, slots), waiting: Math.max(wanted - slots, 0), slots, waited_minutes: wanted > slots ? 34 : 0 };
+});
+const cameFrom = scaleDays.filter((d) => d.demand === 14).map((d) => ({ day: d.day, demand: d.demand }));
+const GB = 1024 ** 3;
+const SCALE_NOW = { sandboxes: 3, limit: 8, waiting: 2, longest_wait_since: new Date(Date.now() - 245_000).toISOString(), tasks_in_flight: 9, drain: { by: "deploy", why: "a deploy replaces the VM", since: "2026-12-01T15:00:00Z", until: null } };
 const SCALE = {
+  demand: {
+    days: scaleDays, slots_needed: 14, came_from: cameFrom.map((d) => d.day), minutes: 10, repeat_days: 2, days_read: 28, days_recorded: 23,
+    marks: [{ at: "2026-11-16T17:37:00Z", machine_type: "e2-highmem-16", slots: 8, from: "n2-standard-48", from_slots: 12, label: "e2-highmem-16, 8 slots", change: "n2-standard-48, 12 slots to e2-highmem-16, 8 slots" }],
+  },
+  plan: {
+    machine_type: "e2-standard-32", later_machine_type: null, slots_needed: 14, days: cameFrom, days_above: 0, counted_above: 0, days_read: 28, days_recorded: 23, minutes: 10, repeat_days: 2,
+    worked_out_at: "2026-12-01T17:55:00Z", runs: { machine_type: "e2-highmem-16", slots: 8 }, case: "larger",
+  },
+  memory: { runs: 2400, most_bytes: 2.9 * GB, kept_bytes: 8 * GB, at_limit: 3 },
+  resizes: [
+    { at: "2026-11-30T12:00:00Z", machine_type: "e2-highmem-8", from_machine_type: "e2-highmem-16", asked_by: "ada@example.com", outcome: "failed", tries: 3, stopped_seconds: null },
+    { at: "2026-11-16T17:37:00Z", machine_type: "e2-highmem-16", from_machine_type: "n2-standard-48", asked_by: "ada@example.com", outcome: "done", tries: 1, stopped_seconds: 240 },
+  ],
   from: "2026-11-25", to: "2026-12-01", cloud_connected: true, ai_usd: 420, cloud_usd: 164, compute_engine_usd: 121, other_per_day: 6.2, delivered: 23,
   busiest: { at: "2026-11-29T15:00:00Z", tasks: 7 }, current: { machine_type: "e2-highmem-16", slots: 8 }, region: "us-central1",
   ask: null, max_tries: 3, deploys_url: "https://github.com/o/r/actions/workflows/deploy.yml",
@@ -472,6 +496,7 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/costs/goals") return { from: q.get("from"), to: q.get("to"), ...GOAL_COSTS };
   if (path === "/v1/costs/harnesses") return harnesses(q);
   if (path === "/v1/costs/scale") return SCALE;
+  if (path === "/v1/costs/scale/now") return SCALE_NOW;
   if (path === "/v1/repos/available") return { repos: [{ name: "o/r", private: true }, { name: "o/docs", private: false }], install_urls: ["https://github.com/apps/muxxy/installations/new"] };
   // A repo is named in the path, so a read about the long repo the phone pass serves is answered too.
   if (/^\/v1\/repos\/[^/]+\/[^/]+\/checks$/.test(path)) return { repo: path.split("/").slice(3, 5).join("/"), checks: ["ci", "lint", "deploy"] };

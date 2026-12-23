@@ -4,7 +4,9 @@
     GET  /v1/costs/harnesses  the same work's cost on other coding harnesses (admins, compare.py)
     POST /v1/costs/harvest    harvest every source now (admins)
     POST /v1/costs/sizes      record a change of the VM's size from before the planner recorded it (admins)
-    GET  /v1/costs/scale      each machine type's run slots and cost, for the Scale and cost page (admins, scale.py)
+    GET  /v1/costs/scale      each machine type's run slots and cost, the size the VM's demand calls for and its
+                              resizes, for the Scale and cost page (everyone, scale.py)
+    GET  /v1/costs/scale/now  what fills the VM now, for the same page (everyone, scale.py)
     POST /v1/costs/scale/restart  ask the VM to run at a machine type, and start a deploy (admins, restart.py)
 
 Each answer with days carries `marks`: the changes of the VM's size in them, for the charts' lines (machine.py).
@@ -364,7 +366,7 @@ def register(
             in_view = store.tasks(conn, first, last, {})
         return sum(1 for task_id in in_view if (known.get(task_id) or {}).get("outcome") == "merged")
 
-    scale.register(app, operator, delivered)
+    scale.register(app, operator, delivered, events)
     restart.register(app, operator)
 
     def harvest_now(force: bool = False) -> dict[str, Any]:
