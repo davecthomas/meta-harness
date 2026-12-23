@@ -153,6 +153,8 @@ async def test_a_stopped_check_on_a_branch_behind_the_bases_workflows_is_restart
     # workflow, the second row counts the restart as its start.
     assert json.loads(restart["finding"])["asked"] == [WEB] and json.loads(restart["finding"])["started"] == []
     assert json.loads(reopened["finding"])["started"] == [WEB] and json.loads(reopened["finding"])["unstarted"] == []
+    assert reopened["because"] == f"Muxxy reopened pull request #9 to start {WEB} again"
+    assert checks_again.earlier("t-1", HEAD).started == {WEB}
     [restart] = _remedies(seen)
     # One said.py kind words both halves, with the host's words for the stop; the commit stays in the finding.
     assert restart["because"] == (

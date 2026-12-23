@@ -98,9 +98,11 @@ def _failed(reason: str, ago: timedelta) -> dict:
 def test_the_task_page_says_a_retry_is_coming_only_when_the_task_manager_makes_it():
     """The page reads the same rule: with the remedy off no retry of the task's own is coming, and one after a
     restart still is."""
-    off = Retry().enabled({"remedies": {"retry": 0}})
+    on, off = Retry().enabled({}), Retry().enabled({"remedies": {"retry": 0}})
+    assert (on, off) == (True, False), "on unless the policy turns it off"
     outage = _failed("TaskFailed: every candidate failed (3 runs)", timedelta(minutes=6))
-    assert rules.retry_coming(outage, NOW, enabled=off, failure="transient")["coming"] is False
-    assert rules.retry_coming(outage, NOW, enabled=True, failure="transient")["coming"] is True
+    none = rules.retry_coming(outage, NOW, enabled=off, failure="transient")
+    assert none["coming"] is False and none["reason"] == ""
+    assert rules.retry_coming(outage, NOW, enabled=on, failure="transient")["coming"] is True
     restarted = _failed(RESTARTED, timedelta(minutes=6))
     assert rules.retry_coming(restarted, NOW, enabled=off, failure="transient")["coming"] is True

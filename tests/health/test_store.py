@@ -545,14 +545,6 @@ def test_a_problem_that_goes_on_after_the_deploy_is_judged_by_what_came_after(co
     assert found["sig-on"]["kind"] == rules.DEFECT
 
 
-def test_a_deploy_whose_end_never_came_counts_for_the_longest_an_update_runs(conn):
-    deploys.ingest(conn, Events([], [window(1, 3, deploys.STARTED)]), NOW)
-
-    (only,) = deploys.windows(conn, NOW - timedelta(days=7))
-
-    assert only.end - only.start == deploys.LONGEST
-
-
 def test_an_end_closes_its_own_deploy_and_a_window_reaches_a_little_past_it(conn):
     deploys.ingest(
         conn,

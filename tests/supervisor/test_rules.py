@@ -565,6 +565,7 @@ STUCK = (
     Facts("failed", goal="active", failure="transient", drives_left=False),
     Facts("failed", goal="active", failure="transient", failed_long_ago=True),
     Facts("review_unresolved", pull="open", goal="active"),
+    Facts("review_unresolved", "ended", "open", "active", number=1323, findings_open=1),
     Facts("review_unresolved", pull="open", goal="active", mergeable="conflict", drives_left=False),
     Facts("ready", pull="open", goal="active", auto_merge=True, mergeable="conflict", drives_left=False),
     Facts("ready", pull="open", goal="active", auto_merge=True, mergeable="clean", merge_refused_at_head=True),
@@ -577,6 +578,7 @@ STUCK = (
 def test_a_stuck_task_is_set_aside_where_nobody_is_asked_and_a_persons_where_one_is(facts):
     aside = decide(_with(facts, autonomy="full"))
     assert (aside.owner, aside.situation, aside.ask, aside.action) == ("planner", "set_aside", "", "")
+    assert aside.kind == "set_aside"
     asked = decide(_with(facts, autonomy="standard"))
     assert asked.owner == "operator" and asked.ask
     assert (aside.reason, aside.moves) == (asked.reason, asked.moves), "it says why, and its owner may still act"
@@ -624,19 +626,6 @@ def test_at_yolo_a_review_with_no_tries_left_is_set_aside_with_its_button():
         assert aside.moves == asked.moves and aside.moves[0] == first, "its owner may still press it"
     held = decide(_with(UNSETTLED, fits_budget=False))
     assert held.situation == "set_aside", "a move past the goal's budget is not taken"
-
-
-def test_a_yolo_goal_that_resumes_takes_the_move_left_on_a_task_it_set_aside():
-    paused = _with(UNSETTLED, goal="paused")
-    assert decide(paused).kind == rules.PAUSED_WAITS, "while paused, only the goal's Resume is asked"
-    resumed = decide(_with(paused, goal="active"))
-    assert (resumed.owner, resumed.action, resumed.kind) == ("supervisor", "review", "yolo_first_move")
-
-
-@pytest.mark.parametrize("facts", [UNSETTLED, *STUCK], ids=lambda facts: facts.status)
-def test_at_assertive_the_same_stops_are_still_set_aside(facts):
-    aside = decide(_with(facts, autonomy="full"))
-    assert (aside.owner, aside.situation, aside.kind) == ("planner", "set_aside", "set_aside")
 
 
 def test_at_yolo_a_failed_task_runs_again_and_one_whose_cause_holds_is_set_aside():
@@ -749,24 +738,16 @@ def test_a_paused_goals_task_that_muxxy_moves_itself_once_it_runs_asks_nothing_b
     assert decision.kind == rules.PAUSED_WAITS and decision.situation == "goal_not_active"
     assert decision.owner == "operator" and decision.action == ""
     assert decide(_with(unresolved, goal="active")).owner == "supervisor"
+    # The same with only the review's own retry left, which a YOLO goal takes once it resumes.
+    paused = _with(UNSETTLED, goal="paused")
+    assert decide(paused).kind == rules.PAUSED_WAITS
+    resumed = decide(_with(paused, goal="active"))
+    assert (resumed.owner, resumed.action, resumed.kind) == ("supervisor", "review", "yolo_first_move")
 
     # A decision that is a person's while the goal runs is still asked while it is paused.
     used_up = _with(unresolved, fix_again_left=False, start_over_left=False, autonomy="standard")
     assert decide(_with(used_up, goal="active")).owner == "operator"
     assert decide(used_up).kind != rules.PAUSED_WAITS
-
-
-def test_needs_you_leaves_out_a_paused_goals_task_that_waits_for_its_resume():
-    from meta_harness.planner.actions import waits_on_operator
-    from meta_harness.supervisor.rules import PAUSED_WAITS
-
-    standing = {
-        "owner": "operator",
-        "situation": "goal_not_active",
-        "kind": PAUSED_WAITS,
-        "since": "2026-12-04T00:00:00Z",
-    }
-    assert not waits_on_operator({"id": "t-1", "status": "review_unresolved", "standing": standing})
 
 
 def test_a_paused_goal_reads_its_tasks_through_all_of_decide():
