@@ -225,7 +225,7 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
         return ("reopen_pull_request", "cancel")
     if situation == "parked_no_pull_request":
         return ("start_over", "cancel")
-    if situation in ("blocked_on_stuck", "blocked_on_unheld"):
+    if situation in ("blocked_on_stuck", "blocked_on_aside", "blocked_on_circle", "blocked_on_unheld"):
         return ("open_goal", "cancel")
     if situation == "blocked_no_goal":
         return ("cancel",)

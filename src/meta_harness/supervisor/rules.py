@@ -55,6 +55,8 @@ NOT_OUTSIDE = (
     "operator_review",
     "workflow_change",
     "blocked_on_stuck",
+    "blocked_on_aside",
+    "blocked_on_circle",
     "blocked_on_unheld",
     "blocked_no_goal",
     "parked_no_pull_request",
@@ -121,6 +123,8 @@ SETS_ASIDE = (
     "merge_tries_used",
     "checks_missing_restarted",
     "blocked_on_stuck",
+    "blocked_on_aside",
+    "blocked_on_circle",
     "blocked_on_unheld",
 )
 ASKS_NOBODY = ("full", "yolo")
@@ -198,11 +202,18 @@ ACTIONS = (
     "end_hold",
     "restart_checks",
 )
-# Where the issues a blocked task waits on stand. open: each is being worked, or will be. stuck: one's task
-# failed, was canceled or ended unresolved, and waits on an operator. aside: one's
-# goal went on without it before it had a task. unheld: one is in no open goal, so nothing
-# is working on it.
-DEPENDENCIES = ("open", "stuck", "aside", "unheld")
+# Why nothing brings an issue a task waits on to a close, by how it stands: each is a stop of its own,
+# `blocked_on_<how>`, that asks a person. stuck: its task failed, was canceled or ended unresolved, and waits on an
+# operator. aside: its goal goes on without it, and it has no task. circle: it waits on this task's own issue.
+# unheld: no goal at work has it.
+IN_THE_WAY = {
+    "stuck": "whose task has stopped",
+    "aside": "which its goal set aside before it started",
+    "circle": "which waits on this task's own issue",
+    "unheld": "which no active goal has, so nothing is working on it",
+}
+# Where the issues a task waits on stand. open: each is being worked, or will be.
+DEPENDENCIES = ("open", *IN_THE_WAY)
 # Whether a failure was the system's or the task's (failures.kind).
 FAILURES = ("transient", "permanent")
 # The goals under which a task the supervisor retries would run: a task of any other goal would only be held.
@@ -1309,48 +1320,25 @@ def _queued(facts: Facts) -> Decision:
 
 
 def _on_an_issue(facts: Facts) -> Decision | None:
-    """The decision for a task that waits on an issue nothing brings to a close by itself: its task has stopped for a
-    person, an outage holds it, or no goal has it. None while that issue is worked on, or will be. One rule for a
+    """The decision for a task that waits on an issue nothing brings to a close by itself (IN_THE_WAY), or that an
+    outage holds. None while that issue is worked on, or will be. One rule for a
     blocked task and for a stopped one that needs that issue's change first (_waits_for_work)."""
-    if facts.dependency == "stuck":
-        return Decision(
-            "operator",
-            "blocked_on_stuck",
-            f"it waits on {facts.blocker or 'an issue'}, whose task has stopped",
-            ask=f"Retry or fix the task of {facts.blocker or 'that issue'} from the goal's page: this one goes on "
-            "once that issue closes.",
-            kind="blocked_on_stuck",
-            facts={"key": facts.blocker},
-        )
-    if facts.dependency == "aside":
-        return Decision(
-            "operator",
-            "blocked_on_stuck",
-            f"it waits on {facts.blocker or 'an issue'}, which its goal set aside before it started",
-            ask=f"Run {facts.blocker or 'that issue'} from the goal's page, or close it: this one goes on once that issue "
-            "closes.",
-            kind="blocked_on_aside",
-            facts={"key": facts.blocker},
-        )
+    key = facts.blocker or "another issue"
+    if facts.dependency in IN_THE_WAY:
+        why = IN_THE_WAY[facts.dependency]
+        situation = f"blocked_on_{facts.dependency}"
+        return Decision("operator", situation, f"it waits on {key}, {why}", kind=situation, facts={"key": key})
     holder = outside.BY_ID.get(facts.blocked_by)
     # An issue an outage holds holds this task too: it waits with it, and nobody is asked.
     if holder is not None:
         return Decision(
             "outside",
             "blocked_on_outside",
-            f"it waits on {facts.blocker or 'an issue'}, whose task waits on {holder.name}",
+            f"it waits on {key}, whose task waits on {holder.name}",
             action="wait",
             system=holder.id,
             kind="blocked_on_outside",
-            facts={"key": facts.blocker or "an issue", "system_name": holder.name},
-        )
-    if facts.dependency == "unheld":
-        return Decision(
-            "operator",
-            "blocked_on_unheld",
-            f"it waits on {facts.blocker or 'an issue'}, which is in no open goal, so nothing is working on it",
-            kind="blocked_on_unheld",
-            facts={"key": facts.blocker},
+            facts={"key": key, "system_name": holder.name},
         )
     return None
 
@@ -2127,7 +2115,8 @@ RULES: dict[str, Rule] = {
     PAUSED_WAITS: Rule(("goal_not_active",), _OP),
     "queued": Rule(("queued",), ("scheduler",)),
     "blocked_on_stuck": Rule(("blocked_on_stuck",), _OP),
-    "blocked_on_aside": Rule(("blocked_on_stuck",), _OP),
+    "blocked_on_aside": Rule(("blocked_on_aside",), _OP),
+    "blocked_on_circle": Rule(("blocked_on_circle",), _OP),
     "blocked_on_outside": Rule(("blocked_on_outside",), ("outside",)),
     "blocked_on_unheld": Rule(("blocked_on_unheld",), _OP),
     "blocked": Rule(("blocked",), _PLAN),

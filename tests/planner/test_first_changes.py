@@ -214,9 +214,11 @@ def test_a_wait_a_person_takes_away_is_no_close_so_the_change_is_looked_for(worl
     assert task["waits_on"] is None and len(model["asked"]) == 1
 
 
-def test_an_issue_of_another_goal_that_the_change_names_is_waited_on(world, model):  # noqa: F811
+@pytest.mark.parametrize("made_by", [lambda theirs, _: theirs, lambda _, nobodys: nobodys], ids=["theirs", "nobody's"])
+def test_an_issue_outside_the_goal_that_the_change_names_is_waited_on(world, model, made_by):  # noqa: F811
     """Another person's goal holds it. Its title comes from this goal's tracker, and no other issue of that goal is
-    shown to the model."""
+    shown to the model. One that no goal has is shown too: a person is asked to add it to one, and it is not filed
+    twice."""
     client, tracker, tasks, goal, ref = _started(world)
     other = _goal(client)
     theirs = _issue(tracker, other, "Read the new format.", "Read it")
@@ -225,15 +227,106 @@ def test_an_issue_of_another_goal_that_the_change_names_is_waited_on(world, mode
     with db.connect(autocommit=True) as conn:
         conn.execute("UPDATE planner.goal SET owner = 'someone.else@example.com' WHERE id = %s", (other["id"],))
     nobodys = tracker.add(REPO, _number(), body="In no goal.", labels=[], title="In no goal")
-    task = _stop(tasks, ref, change=f"{theirs.removeprefix('github:')} adds the reader, not #{nobodys.rsplit('#')[-1]}")
-    model["answer"] = {**NOTHING, "made_by": theirs}
+    task = _stop(tasks, ref, change=f"{theirs.removeprefix('github:')} or #{nobodys.rsplit('#')[-1]} adds the reader")
+    model["answer"] = {**NOTHING, "made_by": made_by(theirs, nobodys)}
 
     _sweep(client, goal)
 
     shown = model["asked"][0].split('"open_issues"')[1]
-    assert theirs in shown and "Read it" in shown
-    assert unnamed not in shown and "A private matter" not in shown and nobodys not in shown
-    assert task["waits_on"] == [theirs] and _filed(tracker, ref) == []
+    assert theirs in shown and "Read it" in shown and nobodys in shown
+    assert unnamed not in shown and "A private matter" not in shown
+    assert task["waits_on"] == [made_by(theirs, nobodys)] and _filed(tracker, ref) == []
+
+
+@pytest.mark.parametrize("held", ["copy", "outsider", "aside", "in no goal"])
+def test_an_issue_outside_the_goal_that_nothing_will_close_is_not_shown_to_the_model(world, model, held):  # noqa: F811
+    client, tracker, tasks, goal, ref = _started(world)
+    title = "Words nobody here has read"
+    if held == "in no goal":
+        theirs = tracker.add(REPO, _number(), body="Read the new format.", labels=[], title=title)
+        tracker.issues[theirs] = dataclasses.replace(tracker.issues[theirs], author="eve", author_association="NONE")
+    else:
+        other = _goal(client)
+        theirs = _issue(tracker, other, "Read the new format.", title)
+        _sweep(client, other)
+        kind, aside = ("size", "it is held") if held == "aside" else (held, None)
+        with db.connect(autocommit=True) as conn:
+            conn.execute(
+                "UPDATE planner.issue_link SET task_id = NULL, held_reason = 'it is held', held_kind = %s, "
+                "set_aside = %s WHERE ref = %s",
+                (kind, aside, theirs),
+            )
+    task = _stop(tasks, ref, change=f"{theirs.removeprefix('github:')} adds the reader")
+    model["answer"] = {**NOTHING, "made_by": theirs}
+
+    _sweep(client, goal)
+
+    assert title not in model["asked"][0] and task.get("waits_on") is None
+
+
+def test_two_goals_never_wait_on_each_other(world, model):  # noqa: F811
+    client, tracker, tasks, goal, ref = _started(world)
+    other = _goal(client)
+    theirs = _issue(tracker, other, "Read the new format.", "Read it")
+    _sweep(client, other)
+    ours = _stop(tasks, ref, change=f"{theirs.removeprefix('github:')} adds the reader")
+    model["answer"] = {**NOTHING, "made_by": theirs}
+    _sweep(client, goal)
+    assert ours["waits_on"] == [theirs]
+
+    stopped = _stop(tasks, theirs, change=f"{ref.removeprefix('github:')} defines the format")
+    model["answer"] = {**NOTHING, "made_by": ref}
+    _sweep(client, other)
+
+    assert ref not in model["asked"][1].split('"open_issues"')[1] and stopped.get("waits_on") is None
+
+
+def _starts(world, task: dict) -> None:  # noqa: F811
+    """The task's workflow starts, as the task service records it."""
+    world[1].emit("task_status_changed", {"from": "queued", "to": "running"}, task_id=task["id"])
+
+
+@pytest.mark.parametrize("named_by", ["the change", "the issue"])
+def test_a_named_issue_that_closes_while_the_task_works_is_the_change_made(world, model, named_by):  # noqa: F811
+    """The task worked without the change, so it goes on now: nothing is asked or filed for it. Once it has started
+    again and stops the same way, that close says nothing, and the change is looked for."""
+    client, tracker, tasks, goal, ref = _started(world)
+    reader = _issue(tracker, goal, "Read the new format.", "Read it")
+    _sweep(client, goal)
+    _starts(world, _task(tasks, ref))
+    if named_by == "the issue":
+        _depends(tracker, ref, reader)
+    _close(tracker, tasks, reader)
+    _sweep(client, goal)
+    number = reader.rsplit("#", 1)[-1]
+    change = f"#{number}, which reads the new format" if named_by == "the change" else CHANGE
+    task = _stop(tasks, ref, change=change)
+
+    _sweep(client, goal)
+
+    assert task["waits_on"] == [] and model["asked"] == [] and _filed(tracker, ref) == []
+
+    _starts(world, task)
+    task["waits_on"] = None  # As the task store leaves a task that stops.
+    _sweep(client, goal)
+
+    assert len(model["asked"]) == 1 and len(_filed(tracker, ref)) == 1
+
+
+def test_a_close_while_the_task_works_is_not_enough_when_another_named_issue_is_open(world, model):  # noqa: F811
+    client, tracker, tasks, goal, ref = _started(world)
+    reader = _issue(tracker, goal, "Read the new format.", "Read it")
+    second = _issue(tracker, goal, "Read it in the worker too.", "Read it there")
+    _sweep(client, goal)
+    _starts(world, _task(tasks, ref))
+    _close(tracker, tasks, reader)
+    _sweep(client, goal)
+    task = _stop(tasks, ref, change=" and ".join(f"#{each.rsplit('#', 1)[-1]}" for each in (reader, second)))
+    model["answer"] = {**NOTHING, "made_by": second}
+
+    _sweep(client, goal)
+
+    assert task["waits_on"] == [second]
 
 
 def test_an_issue_nothing_will_close_is_not_offered_as_the_one_to_wait_on(world):  # noqa: F811
@@ -267,6 +360,10 @@ def test_an_issue_filed_as_a_first_change_files_none_of_its_own(world, model):  
     assert _filed(tracker, first.ref) == [] and len(model["asked"]) == 1 and stopped.get("waits_on") is None
     with db.connect(autocommit=True) as conn:
         assert not first_change.due(store.get(conn, goal["id"]), stopped), "the Task Manager waits on no such issue"
+        # Nor does a part of it, once it was split.
+        part = f"github:{REPO}#{_number()}"
+        conn.execute("UPDATE planner.issue_link SET split_into = %s WHERE ref = %s", ([part], first.ref))
+        assert not first_change.due(store.get(conn, goal["id"]), {**stopped, "external_ref": part})
 
 
 def test_a_filing_that_a_defect_stops_is_one_try_and_stops_no_other_task(world, model, monkeypatch):  # noqa: F811

@@ -392,13 +392,17 @@ KINDS: dict[str, Kind] = {
         "The task waits on {key}, which its goal set aside before it started.",
         "Run {key} from the goal's page, or close it, and this task goes on once {key} closes.",
     ),
+    "blocked_on_circle": Kind(
+        "The task waits on {key}, which waits on this task's own issue.",
+        "Edit one of the two issues to do without the other, or cancel one of their tasks.",
+    ),
     "blocked_on_outside": Kind(
         "The task waits on {key}, whose task waits on {system_name}.",
         "Both go on when it recovers, with nothing needed from you.",
     ),
     "blocked_on_unheld": Kind(
-        "The task waits on {key}, which is in no open goal, so nothing is working on it.",
-        "Add {key} to a goal, or close it if it is done.",
+        "The task waits on {key}, which no active goal has, so nothing is working on it.",
+        "Add {key} to an active goal, resume the goal that has it, or close it if it is done.",
     ),
     "blocked": Kind("The task waits on other issues.", "Muxxy queues it once they close."),
     "blocked_no_goal": Kind(
@@ -1246,14 +1250,11 @@ CAUSES: dict[str, tuple[str, str]] = {
         "The pull request's checks did not appear, even after Muxxy restarted them.",
         "Retry the task, or check the repository's workflows.",
     ),
-    "blocked_on_stuck": (
-        "The task waits on another task that is stuck.",
-        "Fix the other task, or retry this one.",
-    ),
-    "blocked_on_unheld": (
-        "The task waits on another task that is not running.",
-        "Retry the other task, or retry this one.",
-    ),
+    # An issue the task waits on is in the way: the same words as when a person is asked about it.
+    **{
+        kind: (KINDS[kind].what, KINDS[kind].next)
+        for kind in ("blocked_on_stuck", "blocked_on_aside", "blocked_on_circle", "blocked_on_unheld")
+    },
 }
 
 

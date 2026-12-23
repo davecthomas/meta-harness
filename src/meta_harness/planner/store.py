@@ -809,6 +809,19 @@ def holding(conn: psycopg.Connection, refs: list[str], ended: bool = False) -> d
     return found
 
 
+def goal_statuses(conn: psycopg.Connection, refs: list[str]) -> dict[str, str]:
+    """The status of the goal that holds each of these issues, whoever owns it. An issue in no goal is left out."""
+    if not refs:
+        return {}
+    with db.step_as(conn, HOLDS):
+        rows = conn.execute(
+            "SELECT l.ref, g.status FROM planner.issue_link l JOIN planner.goal g ON g.id = l.goal_id "
+            "WHERE l.ref = ANY(%s) AND NOT l.dropped",
+            (refs,),
+        ).fetchall()
+    return dict(rows)
+
+
 def holders(conn: psycopg.Connection, refs: list[str]) -> dict[str, str]:
     """For each ref an open goal holds, that goal's id: `system` for a sysadmin goal the asker may not see, and ""
     for another person's."""
@@ -1600,6 +1613,24 @@ def waits_of(named: list[str], link: dict[str, Any] | None) -> list[str]:
     without = link.get("starts_without") or []
     every: list[str] = [*named, *(link.get("plan_depends_on") or [])]
     return [ref for ref in dict.fromkeys(every) if ref not in without]
+
+
+def waits_for(conn: psycopg.Connection, ref: str, other: str) -> bool:
+    """Whether the open issue waits for the other one, itself or through any others, by every goal's record: the goals
+    may be different people's. A task that waited for it would then wait for itself."""
+    left, seen = [ref], set()
+    with db.step_as(conn, HOLDS):
+        while left:
+            each = left.pop()
+            found = None if each in seen else link(conn, each)
+            seen.add(each)
+            if found is None or found["state"] == "closed":
+                continue
+            waits = waits_of(found.get("depends_on") or [], found)
+            if other in waits:
+                return True
+            left += waits
+    return False
 
 
 def add_plan_wait(conn: psycopg.Connection, goal_id: str, ref: str, waits_for: str) -> None:

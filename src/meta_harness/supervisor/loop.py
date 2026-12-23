@@ -46,6 +46,8 @@ from decimal import Decimal
 from collections.abc import Awaitable, Callable, Iterable
 from typing import Any, Protocol
 
+from psycopg.rows import dict_row
+
 from meta_harness import spend
 from meta_harness import acting, db, errors, fallback, outside, owners, said, shown, user_keys
 from meta_harness.planner import check_limits, cost_facts, membership, store as goal_store
@@ -789,9 +791,8 @@ class Supervisor:
         every issue this stop waited for says so, though the branch did not move, as when that change was another
         repo's. The task keeps what it waited for (tasks/store.py set_waits_on), so a close that came while its goal
         was paused, or while a person was asked, still counts."""
-        waits = task.get("waits_on")
-        issue = await asyncio.to_thread(first_open, waits or [])
-        closed = waits is not None and not issue
+        issue = await asyncio.to_thread(_first_open, task)
+        closed = task.get("waits_on") is not None and not issue
         return {
             "change": first_change.change_of(task),
             "change_issue": issue,
@@ -1088,29 +1089,25 @@ def reached(woken: Woken, found: list[dict]) -> set[str]:
         or str(task.get("repo")).lower() in repos
         or task.get("goal_id") in goals
     }
-    waiting = [
-        task
-        for task in found
-        if task["id"] not in ids
-        and (task["status"] == "blocked" or (task.get("waits_on") is not None and _needs_change(task)))
-    ]
+    waiting = [task for task in found if task["id"] not in ids and (task["status"] == "blocked" or _needs_change(task))]
     if not waiting:
         return ids
-    with db.session(autocommit=True) as conn:
-        rows = conn.execute(
-            "SELECT ref, depends_on, task_id FROM planner.issue_link WHERE ref = ANY(%s) OR task_id = ANY(%s)",
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+        rows = cur.execute(
+            "SELECT ref, task_id, depends_on, plan_depends_on, starts_without FROM planner.issue_link "
+            "WHERE ref = ANY(%s) OR task_id = ANY(%s)",
             ([task["external_ref"] for task in waiting if task.get("external_ref")], list(woken.tasks)),
         ).fetchall()
     # A task that closed is not among the open ones, so its issue is read from its link.
-    refs = woken.issues | {ref for ref, _, task_id in rows if task_id in woken.tasks}
-    named = {ref: depends_on for ref, depends_on, _ in rows}
+    refs = woken.issues | {row["ref"] for row in rows if row["task_id"] in woken.tasks}
+    links = {row["ref"]: row for row in rows}
     # A stopped one whose every issue closed goes on now, whichever of the two the event found: the planner takes a
     # closed issue off it (tasks/store.py set_waits_on).
     return ids | {
         task["id"]
         for task in waiting
-        if refs & set(_waits_on(task, named.get(task.get("external_ref"))))
-        or (task["status"] != "blocked" and not task["waits_on"])
+        if refs & set(_waits_on(task, links.get(task.get("external_ref"))))
+        or (task["status"] != "blocked" and task.get("waits_on") == [])
     }
 
 
@@ -1119,13 +1116,16 @@ def _lowered(repos: Iterable[str]) -> set[str]:
     return {repo.lower() for repo in repos}
 
 
-def _waits_on(task: dict, named: list[str] | None) -> list[str]:
+def _waits_on(task: dict, link: dict | None) -> list[str]:
     """The issues a task waits on. A blocked one: those its own issue names now (its link's `depends_on`), else those
     the task was made with. One that stopped for a change it needs first: those the planner wrote on it
-    (planner/first_changes.py)."""
-    if task["status"] != "blocked":
-        return task.get("waits_on") or []
-    return named or task.get("depends_on") or []
+    (planner/first_changes.py). Until the planner has looked at this stop, those its issue and its goal's plan name
+    (store.waits_of), so a task that stops again still waits for the issue it waited for."""
+    named = (link or {}).get("depends_on") or []
+    if task["status"] == "blocked":
+        return named or task.get("depends_on") or []
+    waits = task.get("waits_on")
+    return waits if waits is not None else goal_store.waits_of(named, link)
 
 
 def _needs_change(task: dict) -> bool:
@@ -1133,60 +1133,66 @@ def _needs_change(task: dict) -> bool:
     return task["status"] in ("failed", "review_unresolved") and failures.of(task).unmerged
 
 
-def first_open(refs: list[str]) -> str:
-    """The first of these issues that is still open, by the name a person writes, or empty when none is. One that no
-    goal has is open as far as the records say: the planner's sweep reads it in its tracker, and takes it off the task
-    once it closed."""
-    if not refs:
-        return ""
+def _open_waits(conn: Any, task: dict) -> list[tuple[str, dict | None]]:
+    """The issues the task waits on (_waits_on) that are still open, each with its goal's link, or None for one no goal
+    has. That one is open as far as the records say: the planner's sweep reads it in its tracker, and takes it off a
+    stopped task once it closed. Until that sweep has looked at the stop, one no goal has is left out: only the issue's
+    text names it, and it may have closed long ago."""
+    own = goal_store.link(conn, task["external_ref"]) if task.get("external_ref") else None
+    looked_at = task["status"] == "blocked" or task.get("waits_on") is not None
+    found = [(ref, goal_store.link(conn, ref)) for ref in _waits_on(task, own)]
+    return [(ref, link) for ref, link in found if (link["state"] != "closed" if link else looked_at)]
+
+
+def _first_open(task: dict) -> str:
+    """The first open issue the stopped task waits on, by the name a person writes, or empty when there is none."""
     with db.session(autocommit=True) as conn:
-        for ref in refs:
-            link = goal_store.link(conn, ref)
-            if link is None or link["state"] != "closed":
-                return ref.removeprefix("github:")
-    return ""
+        waits = _open_waits(conn, task)
+    return waits[0][0].removeprefix("github:") if waits else ""
 
 
 def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.Standing]) -> tuple[str, str]:
     """Where the issues a task waits on stand (rules.DEPENDENCIES), and the first one in the way: a blocked task, or one
     that stopped for a change one of them makes.
 
-    It goes on when every issue it depends on closes, which needs each to be worked on. One
-    is in the way when its task ended without closing it and waits on an operator (stuck), when it is the
-    task's own issue, when its goal goes on without it before it has a task (aside), or when no open goal holds it,
-    so no task will ever close it (unheld). An issue whose task waits on an outside system's outage holds this one
-    too, and nobody is asked (outside). An issue whose task is running, queued, or being retried by the supervisor
-    is not in the way.
-    """
+    It goes on when every issue it depends on closes, which needs each to be worked on. An issue whose task runs, is
+    queued, or is being retried by the supervisor is not in the way. One is in the way when:
+
+    - its task ended without closing it and waits on an operator, or it is the task's own issue (stuck);
+    - its goal, which asks nobody, set it aside before it had a task (aside);
+    - it waits for the task's own issue, so neither would ever go on (circle);
+    - no goal has it, or its goal is not at work and its task does not run, so nothing closes it (unheld).
+
+    An issue whose task waits on an outside system's outage holds this one too, and nobody is asked (outside)."""
     own = task.get("external_ref") or ""
+    unheld = ""
+    held_by: tuple[str, str] | None = None
     with db.session(autocommit=True) as conn:
-        link = goal_store.link(conn, own) if own else None
-        refs = _waits_on(task, (link or {}).get("depends_on"))
-        unheld = ""
-        open_goals = goal_store.holders(conn, refs)
-        held_by: tuple[str, str] | None = None
-        for ref in refs:
+        waits = _open_waits(conn, task)
+        goals = goal_store.goal_statuses(conn, [ref for ref, _ in waits])
+        for ref, held in waits:
             name = str(ref).removeprefix("github:")
             if ref == own:
                 return "stuck", f"{name}, its own issue"
-            held = goal_store.link(conn, ref)
-            if held is not None and held["state"] == "closed" and not held.get("dropped"):
-                continue
-            if held is None or held.get("dropped") or not (held.get("task_id") or ref in open_goals):
+            if held is None or held.get("dropped"):
                 unheld = unheld or name
                 continue
-            if not held.get("task_id"):
-                # Held for a person or refused, in a goal that asks nobody (planner/aside.py): nothing will close it.
-                if held.get("set_aside"):
+            other = by_id.get(held["task_id"]) if held.get("task_id") else None
+            was = before.get(held["task_id"]) if held.get("task_id") else None
+            status = other["status"] if other else ""
+            if status in ("failed", "canceled", "review_unresolved") and was:
+                if was.owner == "operator" or was.situation == SET_ASIDE:
+                    return "stuck", name
+            if status in ("blocked", "ready") and was and was.situation == SET_ASIDE:
+                return "stuck", name
+            if status not in (*shown.LIVE, "ready"):
+                if goals.get(ref) not in SWEPT:
+                    unheld = unheld or name
+                    continue
+                if held.get("set_aside") and not held.get("task_id"):
                     return "aside", name
-                continue
-            other = by_id.get(held["task_id"])
-            was = before.get(held["task_id"])
-            ended = other and other["status"] in ("failed", "canceled", "review_unresolved")
-            if ended and was and (was.owner == "operator" or was.situation == SET_ASIDE):
-                return "stuck", name
-            if other and other["status"] in ("blocked", "ready") and was and was.situation == SET_ASIDE:
-                return "stuck", name
+                if own and goal_store.waits_for(conn, ref, own):
+                    return "circle", name
             if was and was.owner == "outside" and was.system:
                 # Not in the way of anyone a person could ask: it waits out an outage, and so does this one.
                 held_by = held_by or (name, was.system)

@@ -147,11 +147,13 @@ def test_an_issue_that_makes_the_change_and_that_nothing_works_on_is_asked_about
     stuck = decide(dataclasses.replace(facts, dependency="stuck"))
     unheld = decide(dataclasses.replace(facts, dependency="unheld"))
     aside = decide(dataclasses.replace(facts, dependency="aside"))
+    circle = decide(dataclasses.replace(facts, dependency="circle"))
     down = decide(dataclasses.replace(facts, blocked_by="github_actions"))
 
     assert (stuck.owner, stuck.kind) == ("operator", "blocked_on_stuck")
     assert (unheld.owner, unheld.kind) == ("operator", "blocked_on_unheld")
     assert (aside.owner, aside.kind) == ("operator", "blocked_on_aside")
+    assert (circle.owner, circle.kind) == ("operator", "blocked_on_circle")
     assert (down.owner, down.kind) == ("outside", "blocked_on_outside")
 
 
@@ -443,10 +445,63 @@ async def test_an_issue_nothing_will_close_asks_a_person_at_once(waits: Waits):
     found = await waits.stands(0)
     assert (found["owner"], found["said"]["kind"]) == ("operator", "blocked_on_aside")
 
-    waits.link(goal_id=_goal("canceled"))
-    found = await waits.stands(1)
-    assert (found["owner"], found["said"]["kind"]) == ("operator", "blocked_on_unheld")
-    assert waits.tasks.driven == []
+    for minute, status in enumerate(("canceled", "paused"), start=1):
+        waits.link(goal_id=_goal(status))
+        found = await waits.stands(minute)
+        assert (found["owner"], found["said"]["kind"]) == ("operator", "blocked_on_unheld"), status
+    assert found["moves"] == ["open_goal", "cancel"] and waits.tasks.driven == []
+
+
+@pytest.mark.db
+async def test_two_tasks_that_wait_on_each_other_ask_a_person_and_an_edit_ends_it(waits: Waits):
+    """The other issue is another goal's, and its plan has it wait for this task's own. Neither would ever go on."""
+    own = waits.task["external_ref"]
+    waits.link(goal_id=_goal("active"))
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.issue_link SET depends_on = %s WHERE ref = %s", ([own], waits.first))
+
+    found = await waits.stands(0)
+
+    name = waits.first.removeprefix("github:")
+    assert (found["owner"], found["situation"]) == ("operator", "blocked_on_circle")
+    assert found["said"]["text"].startswith(f"The task waits on {name}, which waits on this task's own issue.")
+    waits.link()
+    assert (await waits.stands(1))["situation"] == "waits_for_issue"
+
+
+@pytest.mark.db
+async def test_an_issue_set_aside_is_named_where_the_goal_asks_nobody(waits: Waits):
+    """The task is set aside in turn, in the words a person would be asked with."""
+    waits.link(held_reason="too large", held_kind="size", set_aside="too large")
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET autonomy = 'yolo' WHERE id = %s", (waits.goal_id,))
+
+    found = await waits.stands(0)
+
+    name = waits.first.removeprefix("github:")
+    assert (found["owner"], found["situation"]) == ("planner", rules.SET_ASIDE)
+    assert f"The task waits on {name}, which its goal set aside before it started." in found["said"]["text"]
+
+
+@pytest.mark.db
+async def test_a_task_that_stops_again_still_waits_for_the_issue_its_plan_names(waits: Waits):
+    """A new stop clears what the task waited for (tasks/store.py set_status), and the planner has not looked yet. The
+    default branch moved meanwhile, which is no reason to run it."""
+    waits.link()
+    with db.connect(autocommit=True) as conn:
+        goal_store.add_plan_wait(conn, waits.goal_id, waits.task["external_ref"], waits.first)
+    waits.task["waits_on"] = None
+    waits.supervisor.host.head = "b" * 40
+
+    assert (await waits.stands(0))["situation"] == "waits_for_issue" and waits.tasks.driven == []
+
+    # Its close reaches the task by that name too, and the task goes on once the planner has noted the close.
+    waits.link("closed")
+    closed = Woken.by({"event_type": "issue_closed", "goal_id": None, "payload": {"ref": waits.first}})
+    assert (await waits.stands(1, closed))["said"]["kind"] == "waits_for_work_named" and waits.tasks.driven == []
+    waits.task["waits_on"] = []
+    await waits.stands(2)
+    assert [drive[1] for drive in waits.tasks.driven] == ["retry"]
 
 
 @pytest.mark.db

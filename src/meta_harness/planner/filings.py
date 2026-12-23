@@ -516,10 +516,12 @@ def _row(key: str) -> dict[str, Any] | None:
 
 
 def filed_as(ref: str, start: str) -> bool:
-    """Whether Muxxy filed the issue under a key that starts so: what it was filed for."""
+    """Whether Muxxy filed the issue, or the one it is a part of, under a key that starts so: what it was filed for."""
     with db.session(autocommit=True) as conn:
         found = conn.execute(
-            "SELECT 1 FROM planner.filing WHERE ref = %s AND starts_with(key, %s) LIMIT 1", (ref, start)
+            "SELECT 1 FROM planner.filing WHERE starts_with(key, %(start)s) AND (ref = %(ref)s OR ref IN "
+            "(SELECT ref FROM planner.issue_link WHERE %(ref)s = ANY(split_into))) LIMIT 1",
+            {"start": start, "ref": ref},
         ).fetchone()
     return found is not None
 

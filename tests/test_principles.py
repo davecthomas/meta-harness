@@ -230,6 +230,8 @@ def test_every_kind_recorded_has_its_sentence_and_every_sentence_is_recorded():
         *rules.GOES_STALE.values(),
         *failures.CHECKS_WAIT_CAUSES,
         *(kind for kind, _, _ in rules._HELD.values()),
+        # An issue the task waits on is in the way.
+        *(f"blocked_on_{dependency}" for dependency in rules.IN_THE_WAY),
         # A pull request that waits for a reviewer on GitHub (failures.REVIEW_KINDS).
         failures.REVIEW_WAIT,
         failures.CHANGES_ASKED,

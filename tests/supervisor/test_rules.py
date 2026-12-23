@@ -469,7 +469,7 @@ def test_a_blocked_task_behind_a_stuck_or_unheld_issue_is_an_operators_and_names
     stuck = decide(Facts("blocked", goal="active", dependency="stuck", blocker="o/r#7"))
     assert stuck.owner == "operator" and "it waits on o/r#7, whose task has stopped" in stuck.reason
     unheld = decide(Facts("blocked", goal="active", dependency="unheld", blocker="o/r#9"))
-    assert unheld.owner == "operator" and "o/r#9, which is in no open goal" in unheld.reason
+    assert unheld.owner == "operator" and "o/r#9, which no active goal has" in unheld.reason
     assert decide(Facts("blocked", goal="active")).owner == "planner"
 
 

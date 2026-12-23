@@ -9,11 +9,12 @@ merge at all, and each such run stopped the same way.
 So after each sweep of an active goal, `look` takes each of its open issues whose task stopped that way
 (failures.Read.unmerged) and works out which open issues it waits on: those its own text names now, so a person's
 `Depends on:` line counts at once, and those its plan names (store.waits_of). When none is open, it asks a model once
-whether an open issue makes the change: one of the goal's, or one of another open goal that the change's own words
-name. That issue is the wait, or the one drafted here is filed for the goal (goal_issue.py), as a failing base's fix
-is. What the task waits on is written on it (`waits_on`), as a blocked task's is, and the Task Manager waits for
-exactly that issue: its close wakes both (supervisor/rules.py _waits_for_work). Once each issue it waited for closed,
-the list is empty and stays so until the task stops again: the change is made, and nothing more is looked for.
+whether an open issue makes the change: one of the goal's, or one outside it that the change's own words name. That
+issue is the wait, or the one drafted here is filed for the goal (goal_issue.py), as a failing base's fix is. What the
+task waits on is written on it (`waits_on`), as a blocked task's is, and the Task Manager waits for exactly that issue:
+its close wakes both (supervisor/rules.py _waits_for_work). Once each issue it waited for closed, or the ones it names
+closed while it worked, the list is empty and stays so until the task stops again: the change is made, and nothing more
+is looked for.
 
 Every try is a remedy in the supervisor's ledger (too_large.recorded), at most the task policy's
 `remedies.first_change` for an issue (default 1, 0 turns it off). Whether one is left is decided in
@@ -28,7 +29,7 @@ from typing import Any
 
 from meta_harness import db, errors, passes, prompts, spend
 from meta_harness.config.kinds import remedy_tries
-from meta_harness.planner import goal_issue, splits, store
+from meta_harness.planner import goal_issue, muxxy_devs, splits, store
 from meta_harness.planner.auto_split import as_approved, stopped
 from meta_harness.planner.sweep import goal_tracker, is_open
 from meta_harness.run_service import routing
@@ -99,22 +100,42 @@ async def _look_at(goal: dict, link: dict, task: dict, source: Any, tracker: Any
         if issue is None:
             return ""
         before = task.get("waits_on")
-        named = [ref for ref in store.waits_of(issue.depends_on, link) if ref != link["ref"]]
-        waits: list[str] | None = [ref for ref in named if await is_open(ref, source)]
+        ref, change = link["ref"], change_of(task)
+        named = [each for each in store.waits_of(issue.depends_on, link) if each != ref]
+        waits: list[str] | None = [each for each in named if await is_open(each, source)]
         made = ""
         if not waits:
             # What it waited for closed, or is no longer named: only a close says the change is made.
-            closed = before is not None and all([not await is_open(ref, source) for ref in before])
+            if before is None:
+                in_change = tracker_refs.named_in(change, ref)[:NAMED_MOST]
+                closed = await asyncio.to_thread(_closed_since_it_started, events, task["id"], {*named, *in_change})
+                before = in_change if closed else None
+            closed = before is not None and all([not await is_open(each, source) for each in before])
             waits = [] if closed else None
             if await asyncio.to_thread(due, goal, {**task, "waits_on": waits}):
                 made = await _find_or_file(goal, link, task, issue, source, tracker, events)
                 waits = [made] if made else None
-        if waits != before:
+        if waits != task.get("waits_on"):
             await asyncio.to_thread(tasks.set_waits_on, task["id"], waits)
         return made
-    except (TrackerError, TaskApiError) as err:
+    except errors.OutsideError as err:
         _could_not(goal, f"work out what {link['ref']} waits on", err)
         return ""
+
+
+def _closed_since_it_started(events: Any, task_id: str, refs: set[str]) -> bool:
+    """Whether one of these issues closed after the task last started. It then worked without that issue's change, and
+    can go on with it now. After a later start the close says nothing: the task had the change, and stopped again."""
+    if not refs:
+        return False
+    # An issue of another person's goal may be the one that closed, and only that it closed is read.
+    with store.HOLDS.run():
+        moves = events.read(0, 500, task_id=task_id, event_type="task_status_changed")["events"]
+        starts = [move["position"] for move in moves if move["payload"].get("from") == "queued"]
+        if not starts:
+            return False
+        closes = events.read(starts[-1], 500, event_type="issue_closed")["events"]
+    return any(close["payload"].get("ref") in refs for close in closes)
 
 
 async def _find_or_file(
@@ -138,7 +159,7 @@ async def _find_or_file(
     }
     try:
         others = await asyncio.to_thread(_others, goal["id"], ref)
-        others += await _named(goal["id"], ref, change_of(task), source)
+        others += await _named(goal, ref, change_of(task), source)
         made, body, title = await _answer(goal, task, issue, others, events)
         filed = not made
         if filed:
@@ -207,48 +228,57 @@ def origin(ref: str) -> str:
 
 
 def _others(goal_id: str, ref: str) -> list[dict]:
-    """The goal's other open issues that may make the change: not one whose parts run in its place, not one held as a
-    copy or an outsider's (NOT_WAITED_ON), not one the goal set aside before it had a task, and not one that waits on
-    this issue itself, through any others, which would leave each waiting for the other."""
+    """The goal's other open issues that may make the change (_may_make_it)."""
     with db.session(autocommit=True) as conn:
         links = store.links(conn, goal_id)
-    waits = {link["ref"]: store.waits_of(link.get("depends_on") or [], link) for link in links}
+        return [link for link in links if link["ref"] != ref and _may_make_it(conn, link, ref)]
 
-    def on_this(other: str, seen: set[str]) -> bool:
-        return other == ref or any(on_this(w, seen | {other}) for w in waits.get(other, []) if w not in seen)
 
-    return [
-        link
-        for link in links
-        if link["state"] == "open"
+def _may_make_it(conn: Any, link: dict, ref: str) -> bool:
+    """Whether an issue a goal holds can be what the issue `ref` waits on for its change: an open one, not one whose
+    parts run in its place, not one held as a copy or an outsider's (NOT_WAITED_ON), not one its goal set aside before
+    it had a task, and not one that waits on `ref` itself, which would leave each waiting for the other."""
+    return (
+        link["state"] == "open"
         and not splits.is_replaced(link)
         and failures.hold_of(link) not in NOT_WAITED_ON
         and not (link.get("set_aside") and not link.get("task_id"))
-        and not on_this(link["ref"], set())
-    ]
+        and not store.waits_for(conn, link["ref"], ref)
+    )
 
 
-async def _named(goal_id: str, ref: str, change: str, source: Any) -> list[dict]:
-    """The open issues of other open goals that the change's own words name, so work another goal has is waited on and
-    not filed again. Another person's goal may hold one, so only that it is held is read of the goal. The issue is read
-    in this goal's tracker, with its access: one it may not read is left out."""
-    named = tracker_refs.named_in(change, ref)[:NAMED_MOST]
-    held = await asyncio.to_thread(_held_elsewhere, goal_id, named)
+async def _named(goal: dict, ref: str, change: str, source: Any) -> list[dict]:
+    """The open issues outside this goal that the change's own words name, so work that is under way or asked for
+    elsewhere is waited on and not filed again. When no goal has it, the Task Manager asks a person to add it to one.
+
+    Each is read in this goal's tracker, with its access: one it may not read is left out. Another person's goal may
+    hold it, so its record is read as the deployment's work and says only whether it can be waited on (_may_make_it).
+    An outsider's issue that no goal took up is left out too: no model reads its words before a person does."""
     found = []
-    for each in (name for name in named if name in held):
+    for each in tracker_refs.named_in(change, ref)[:NAMED_MOST]:
+        link, waited_on = await asyncio.to_thread(_elsewhere, goal["id"], ref, each)
+        if not waited_on:
+            continue
         try:
             issue = await source.read(each)
         except (TrackerError, ValueError):
             continue
-        if issue.state == "open" and ref not in issue.depends_on:
-            found.append({"ref": each, "title": issue.title})
+        if issue.state != "open" or ref in issue.depends_on:
+            continue
+        if not (link and link.get("task_id")) and await muxxy_devs.outsider(issue, goal, source=source):
+            continue
+        found.append({"ref": each, "title": issue.title})
     return found
 
 
-def _held_elsewhere(goal_id: str, refs: list[str]) -> set[str]:
-    """Which of these issues another open goal holds."""
-    with db.session(autocommit=True) as conn:
-        return {ref for ref, goal in store.holders(conn, refs).items() if goal != goal_id}
+def _elsewhere(goal_id: str, ref: str, other: str) -> tuple[dict | None, bool]:
+    """The link of an issue outside this goal, or None when no goal has it, and whether `ref` may wait on it. The
+    goal's own issues are in _others already, or are left out there for good reason."""
+    with db.session(store.HOLDS, autocommit=True) as conn:
+        link = store.link(conn, other)
+        if link is None or link.get("dropped"):
+            return None, True
+        return link, link["goal_id"] != goal_id and _may_make_it(conn, link, ref)
 
 
 def _waits_for(goal_id: str, ref: str, made: str) -> None:
