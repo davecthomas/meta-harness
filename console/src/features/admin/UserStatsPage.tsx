@@ -13,7 +13,8 @@ const PROVIDERS: Record<string, string> = { anthropic: "Anthropic", openai: "Ope
 const when = (at: string | null) => (at ? date(at) : "Never");
 
 // The sysadmin console's first page: every user with their sign-in, goals, tasks, spend, keys and GitHub
-// connection. It lists no goal and no task: what a user works on is theirs alone.
+// connection. It lists no goal and no task: what a user works on is theirs alone. Someone who reads no other user
+// gets the same totals and their own row.
 export function UserStatsPage() {
   usePageTitle("User statistics");
   const { data: found, error, refreshing } = useData(api.userStats());
@@ -33,6 +34,7 @@ export function UserStatsPage() {
           {found.capacity && <StatTile label="Waiting for a sandbox" value={found.capacity.waiting_for_sandbox} />}
         </StatGrid>
       )}
+      {found?.scope === "own" && <Text size="sm" mb="md" data-testid="own-scope">The totals count everyone who uses Muxxy. The table shows only you.</Text>}
       {found && users.length === 0 && !found.system && <Empty>No user yet. Invite one on the Users page.</Empty>}
       {(users.length > 0 || found?.system) && (
         <DataTable head={["User", "Last sign-in", "Goals", "Tasks", "Spent", "Model keys", "GitHub"]} minWidth={860}>

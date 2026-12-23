@@ -44,6 +44,18 @@ test("the sysadmin sees each user's use as counts, and no deprovisioned user", a
   expect(totals.getByText("$12.40")).toBeTruthy();
 });
 
+test("someone who reads no other user sees the totals and their own row, and is told so", async () => {
+  const answer = { ...ANSWER, scope: "own", users: [ANSWER.users[1]] };
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(answer), { status: 200, headers: { "Content-Type": "application/json" } })));
+  render(<MantineProvider theme={theme}><MemoryRouter><UserStatsPage /></MemoryRouter></MantineProvider>);
+
+  expect(await screen.findByTestId("stats-pat@example.com")).toBeTruthy();
+  expect(screen.getByTestId("own-scope").textContent).toBe("The totals count everyone who uses Muxxy. The table shows only you.");
+  expect(within(screen.getByTestId("user-totals")).getByText("$12.40")).toBeTruthy();
+  expect(screen.queryByTestId("stats-dave@example.com")).toBeNull();
+  expect(screen.queryByTestId("stats-system")).toBeNull();
+});
+
 test("the sysadmin goals show on a line of their own, System, apart from every user", async () => {
   const answer = { ...ANSWER, system: { goals: 2, open_goals: 1, tasks: 3, running_tasks: 1, spent_usd: "4.10" } };
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(answer), { status: 200, headers: { "Content-Type": "application/json" } })));

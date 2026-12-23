@@ -218,7 +218,7 @@ test("under All, a cloud bill that cannot be read is said above totals that leav
 
 test("the Google Cloud page links to the console and shows no costs", async () => {
   vi.stubGlobal("fetch", (url: string) => {
-    const body = url.startsWith("/v1/admin/deploys") ? { version: "1.0.0", commit: null, revision: null, project: "p-1", region: "us-central1", zone: "us-central1-a" } : {};
+    const body = url.startsWith("/v1/admin/cloud") ? { project: "p-1", region: "us-central1", zone: "us-central1-a" } : {};
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(<MantineProvider theme={theme}><MemoryRouter><CloudPage /></MemoryRouter></MantineProvider>);

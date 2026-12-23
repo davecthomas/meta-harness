@@ -50,9 +50,9 @@ an admin changes on the console's Users page (meta_harness.edge.directory).
 MH_CONSOLE_OPERATORS and MH_CONSOLE_ADMINS are the first access list: they
 decide until the planner has users, and seed them. Each request is held to the access table (access_levels.py): a
 person reads an area their role reads and changes one it changes, and gets 403 with who can for any other
-(auth.table_refusal). So a regular user reads most configuration and changes none of it, and reads no user's
-statistics. Every service's routes hold the same rule. The edge serves two areas itself:
-GET /v1/admin/deploys says what is deployed, and GET /v1/admin/logs reads the
+(auth.table_refusal). So a regular user reads most configuration and changes none of it, and reads no other
+person's statistics. Every service's routes hold the same rule. The edge serves three areas itself:
+GET /v1/admin/deploys says what is deployed, GET /v1/admin/cloud where it runs, and GET /v1/admin/logs reads the
 VM's services' and the edge's logs from Cloud Logging (meta_harness.edge.logs).
 """
 
@@ -794,7 +794,8 @@ def create_app(
 
     @app.get("/v1/admin/deploys")
     def deploys(request: Request) -> Response:
-        """What is deployed: the commit the release stack deployed to the VM and the edge, and the edge's revision."""
+        """What is deployed: the commit the release stack deployed to the VM and the edge, and the edge's revision.
+        Where it runs is /v1/admin/cloud's, which fewer people read."""
         who, denied = signed_in(request)
         if denied:
             return denied
@@ -806,6 +807,21 @@ def create_app(
                     "version": __version__,
                     "commit": deployed_commit(),
                     "revision": environment.K_REVISION() or None,
+                }
+            )
+        )
+
+    @app.get("/v1/admin/cloud")
+    def cloud(request: Request) -> Response:
+        """Where the deployment runs: its Google Cloud project, region and zone, for the Google Cloud page's links."""
+        who, denied = signed_in(request)
+        if denied:
+            return denied
+        if refused := refused_by_table(request, who):
+            return refused
+        return private(
+            JSONResponse(
+                {
                     "project": environment.MH_PROJECT() or None,
                     "region": environment.MH_REGION() or None,
                     "zone": environment.MH_ZONE() or None,

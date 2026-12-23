@@ -90,8 +90,7 @@ export function describeAudit(e: MhEvent): string {
 export function CloudPage() {
   usePageTitle("Google Cloud");
   // Where the deployment runs, as the edge reports it (deploy/environment.json, through the release stack).
-  const { data: deployed } = useData(api.deploys());
-  const where = deployed?.project ? { project: deployed.project, region: deployed.region ?? null, zone: deployed.zone ?? null } : null;
+  const { data: where, error } = useData(api.cloud());
   const p = where?.project;
   const links: [string, string, string][] = [
     ...(p
@@ -107,7 +106,8 @@ export function CloudPage() {
   return (
     <>
       <PageHeader title="Google Cloud" />
-      {!p && <Alert color="yellow" mb="md">The edge did not report which Google Cloud project it runs in, so this page links only to the deploy runs.</Alert>}
+      <ErrorAlert error={error} />
+      {where && !p && <Alert color="yellow" mb="md">The edge did not report which Google Cloud project it runs in, so this page links only to the deploy runs.</Alert>}
       <SimpleGrid cols={{ base: 1, md: 2 }}>
         {links.map(([title, href, what]) => (
           <Paper key={title} p="md" withBorder>

@@ -5,8 +5,8 @@
     POST /v1/costs/harvest    harvest every source now (admins)
     POST /v1/costs/sizes      record a change of the VM's size from before the planner recorded it (admins)
     GET  /v1/costs/scale      each machine type's run slots and cost, the size the VM's demand calls for and its
-                              resizes, for the Scale and cost page (admins, scale.py)
-    GET  /v1/costs/scale/now  what fills the VM now, for the same page (admins, scale.py)
+                              resizes, for the Scale and cost page (everyone, scale.py)
+    GET  /v1/costs/scale/now  what fills the VM now, for the same page (everyone, scale.py)
     POST /v1/costs/scale/restart  ask the VM to run at a machine type, and start a deploy (admins, restart.py)
     POST /v1/costs/scale/move-now   move the VM to the size Muxxy picked, with sandboxes alive too (admins,
                                     autoscale.py)

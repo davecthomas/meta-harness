@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { AutoscaleStanding, Scale, ScaleSize, VmNow } from "../../api";
 import { changed, forget } from "../../data";
 import { theme } from "../../theme";
+import { Holds, type Level } from "../../access";
 import { reasonTarget } from "../config/staging";
 import { ScalePage } from "./ScalePage";
 
@@ -69,6 +70,23 @@ test("the page opens on the size Muxxy runs on, and picking a row models another
   expect(figures()).toContain("4 run, 4 wait");
   expect(figures()).toContain("8 sandboxes at once. Now: all run");
   expect(screen.getByRole("button", { pressed: true }).getAttribute("data-size")).toBe("e2-highmem-8");
+});
+
+test("one who may only read the page models a size and is offered no restart", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    asked.push(`${init?.method ?? "GET"} ${url}`);
+    return json(url === "/v1/costs/scale/now" ? NOW : SCALE);
+  });
+  render(<MantineProvider theme={theme}><MemoryRouter><Holds level="read"><ScalePage /></Holds></MemoryRouter></MantineProvider>);
+
+  fireEvent.click(await screen.findByRole("button", { pressed: false, name: /4 slots/ }));
+  expect(screen.getByTestId("scale-pick").textContent).toBe("4 on e2-highmem-8");
+  expect(screen.queryByTestId("scale-restart")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Restart/ })).toBeNull();
+  // The page only reads: nothing it sends may change anything.
+  expect(asked).toContain("GET /v1/costs/scale");
+  expect(asked.filter((sent) => !sent.startsWith("GET "))).toEqual([]);
 });
 
 test("the basis line says what the model is made of, and where the prices are changed", async () => {
@@ -200,7 +218,7 @@ test("Restart is busy from the press, and a refusal shows under it", async () =>
 const CHOICES = { type: "choice", section: "runs", default: null, choices: ["e2-highmem-8", "e2-highmem-16", "n2-standard-48"] };
 
 // Draws the page with these settings saved. Returns every send, and answers a save of the settings as the service does.
-function showScaling(standing: Partial<AutoscaleStanding>, settings: Record<string, unknown> = {}, at = "/sysadmin/scale", refuse?: string, press: unknown = { ask: null, canceled: null, started: true, why: "" }) {
+function showScaling(standing: Partial<AutoscaleStanding>, settings: Record<string, unknown> = {}, at = "/sysadmin/scale", refuse?: string, press: unknown = { ask: null, canceled: null, started: true, why: "" }, level: Level = "change") {
   const sent: { url: string; body: any }[] = [];
   let document = settings;
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
@@ -215,7 +233,7 @@ function showScaling(standing: Partial<AutoscaleStanding>, settings: Record<stri
     if (url === "/v1/config") return json({ kinds: [], source: "db", advanced: { autoscale: { type: "switch", section: "runs", default: false }, autoscale_ceiling: CHOICES, autoscale_floor: CHOICES } });
     return json(url === "/v1/costs/scale" ? { ...SCALE, autoscale: { ...SCALE.autoscale, ...standing } } : url === "/v1/costs/scale/now" ? NOW : {});
   });
-  render(<MantineProvider theme={theme}><MemoryRouter initialEntries={[at]}><ScalePage /></MemoryRouter></MantineProvider>);
+  render(<MantineProvider theme={theme}><MemoryRouter initialEntries={[at]}><Holds level={level}><ScalePage /></Holds></MemoryRouter></MantineProvider>);
   return sent;
 }
 
@@ -259,6 +277,23 @@ test("a move that waits offers Move now and Stay, each for the size it names", a
   fireEvent.click(screen.getByRole("button", { name: "Stay on n2-standard-48" }));
   await waitFor(() => expect(sent[1]).toEqual({ url: "/v1/costs/scale/restart", body: { machine_type: "n2-standard-48" } }));
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+test("one who may only read the page sees where auto-scaling stands and is offered no way to change it", async () => {
+  const settings = { autoscale: true, autoscale_ceiling: "n2-standard-48" };
+  for (const waits of ["quiet", "failed"] as const) {
+    // A link to a field opens it only for one who may change it.
+    const sent = showScaling({ on: true, waits, machine_type: "e2-highmem-16", tries: 3 }, settings, "/sysadmin/scale?field=autoscale_ceiling", undefined, undefined, "read");
+    expect((await screen.findByTestId("scale-autoscale-said")).textContent).toContain("e2-highmem-16");
+    const box = screen.getByTestId("scale-autoscale");
+    await waitFor(() => expect(box.textContent).toContain("n2-standard-48"));
+    for (const name of [/Move now/, /Stay on/, /Try again/, /Edit/]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    for (const control of box.querySelectorAll<HTMLInputElement>("input")) expect(control.disabled).toBe(true);
+    expect(sent).toEqual([]);
+    cleanup();
+    forget();
+  }
 });
 
 test("a deploy GitHub would not start for Move now says why", async () => {

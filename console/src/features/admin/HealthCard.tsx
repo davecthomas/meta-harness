@@ -30,7 +30,7 @@ export const KINDS: Record<string, { title: string; label: string }> = {
   work: { title: "Work", label: "Work" },
   deploy: { title: "During a deploy", label: "Deploy" },
 };
-const STATES: Record<string, [State, string]> = {
+export const STATES: Record<string, [State, string]> = {
   seen: ["info", "Seen"],
   suggested: ["warn", "Suggested for a fix"],
   filed: ["info", "Issue filed"],

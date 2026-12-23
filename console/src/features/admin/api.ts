@@ -244,6 +244,19 @@ export interface HealthEvents {
   passes: PassStatus[];
 }
 
+// Muxxy Health in brief (GET /v1/sysadmin/health-brief, health/brief.py): how many problems of one kind are in one
+// service and one state. service: empty for a setup problem, which is no service's.
+export interface HealthLine {
+  kind: "defect" | "setup";
+  service: string;
+  state: string;
+  count: number;
+  last_seen: string | null;
+}
+export interface HealthBrief {
+  lines: HealthLine[];
+}
+
 export interface HealthList {
   problems: HealthProblem[];
   // Problems quiet for over a week, kept for a sysadmin's choice (a kind, or a dismissal for good), or for an open
@@ -333,7 +346,8 @@ export interface ScaleSize {
 export interface SizeAsk {
   asked_at: string;
   machine_type: string;
-  asked_by: string;
+  // Absent for a viewer who reads no other user.
+  asked_by?: string;
   tries: number;
   settled_at: string | null;
   outcome: "done" | "failed" | "replaced" | "canceled" | null;
@@ -521,8 +535,11 @@ export interface UserStats {
 export type SystemStats = Pick<UserStats, "goals" | "open_goals" | "tasks" | "running_tasks" | "spent_usd">;
 
 export interface UserStatsAnswer {
+  // own: the viewer reads no other user, so users holds their row alone. Absent from an older planner, which
+  // serves everyone's.
+  scope?: "all" | "own";
   users: UserStats[];
-  // Absent from an older planner.
+  // Absent under the scope own.
   system?: SystemStats;
   totals: { users: number; signed_in: number; open_goals: number; running_tasks: number; spent_usd: string };
   // How full the deployment is. sandboxes: the most it runs at once, null when it sets no limit.
@@ -608,11 +625,9 @@ export const adminApi = {
   // The newest page from `start`, read on a pace while the person follows the log, in view or not.
   logsFollowed: (params: { unit?: string; severity?: string; q?: string; start: string; end?: string; user?: string; repo?: string }) =>
     read<LogPage>("/v1/admin/logs" + query(params), { on: [], every: { ms: 5000, why: "no event names a log line, and Follow shows each as it is logged" }, always: true }),
-  deploys: () =>
-    read<{ version: string; commit: string | null; revision: string | null; project?: string | null; region?: string | null; zone?: string | null }>(
-      "/v1/admin/deploys",
-      { on: [] },
-    ),
+  deploys: () => read<{ version: string; commit: string | null; revision: string | null }>("/v1/admin/deploys", { on: [] }),
+  // Where the deployment runs, for the Google Cloud page's links.
+  cloud: () => read<{ project: string | null; region: string | null; zone: string | null }>("/v1/admin/cloud", { on: [] }),
   // The console's users: list them, invite one, set a role, end one's access.
   users: () => read<ConsoleUser[]>("/v1/admin/users", { on: ["users"] }, (r: unknown) => listed<ConsoleUser>(r, "users")),
   // The email domains a user may be invited from: read them, or replace them (at least one). The send answers them
@@ -667,6 +682,12 @@ export const adminApi = {
     send<{ html: string }>(`/v1/admin/pages/${name}/preview`, { method: "POST", body: JSON.stringify({ body }), headers: SAVES_NOTHING }, {}),
   // The page says how issues are filed and why System health is off, which a save of its settings changes.
   health: () => read<HealthList>("/v1/sysadmin/health", { on: ["health", "config"] }),
+  // What is wrong with Muxxy and how far its fix is, for someone who does not read the problems.
+  healthBrief: () =>
+    read<HealthBrief>("/v1/sysadmin/health-brief", {
+      on: [],
+      every: { ms: 60_000, why: "a problem's change is told only to those who read the problems" },
+    }),
   // How Muxxy's own events are doing, for the page's Events part. A check that finds something wrong logs a problem,
   // which is a change of health.
   healthEvents: () =>
