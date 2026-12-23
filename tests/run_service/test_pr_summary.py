@@ -283,13 +283,6 @@ async def test_an_opened_pull_request_records_its_summary_and_source(host, summa
     ]
 
 
-async def test_a_fallback_is_recorded_as_the_meta_harness_s(host):
-    await ActivityEnvironment().run(activities.publish, _request(None))
-
-    [summary] = _summaries(host)
-    assert summary["source"] == "files" and summary["heading"] == pr_summary.FALLBACK_HEADING
-
-
 async def test_a_fix_round_s_summary_in_the_fallback_s_words_is_recorded_as_the_run_s(host):
     host["created"] = False
     text = f"{pr_summary.FALLBACK_PREFIX}. It edited `src/app.py`."

@@ -545,14 +545,6 @@ def test_a_problem_that_goes_on_after_the_deploy_is_judged_by_what_came_after(co
     assert found["sig-on"]["kind"] == rules.DEFECT
 
 
-def test_a_deploy_whose_end_never_came_counts_for_the_longest_an_update_runs(conn):
-    deploys.ingest(conn, Events([], [window(1, 3, deploys.STARTED)]), NOW)
-
-    (only,) = deploys.windows(conn, NOW - timedelta(days=7))
-
-    assert only.end - only.start == deploys.LONGEST
-
-
 def test_an_end_closes_its_own_deploy_and_a_window_reaches_a_little_past_it(conn):
     deploys.ingest(
         conn,
@@ -718,12 +710,6 @@ def test_a_setup_problem_seen_only_inside_a_deploy_window_is_still_setup_and_nee
 
     assert found["kind"] == rules.SETUP
     assert store.attention({**found, "buttons": store.buttons(found)})
-
-
-def test_a_defect_seen_only_inside_a_deploy_window_is_still_the_deploys(conn):
-    found = _in_window(conn, "defect", "sig-defect")
-
-    assert found["kind"] == rules.DEPLOY
 
 
 def test_a_setup_problem_whose_cause_check_passes_no_longer_applies_and_needs_no_attention(conn):

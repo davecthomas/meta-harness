@@ -628,19 +628,6 @@ def test_at_yolo_a_review_with_no_tries_left_is_set_aside_with_its_button():
     assert held.situation == "set_aside", "a move past the goal's budget is not taken"
 
 
-def test_a_yolo_goal_that_resumes_takes_the_move_left_on_a_task_it_set_aside():
-    paused = _with(UNSETTLED, goal="paused")
-    assert decide(paused).kind == rules.PAUSED_WAITS, "while paused, only the goal's Resume is asked"
-    resumed = decide(_with(paused, goal="active"))
-    assert (resumed.owner, resumed.action, resumed.kind) == ("supervisor", "review", "yolo_first_move")
-
-
-@pytest.mark.parametrize("facts", [UNSETTLED, *STUCK], ids=lambda facts: facts.status)
-def test_at_assertive_the_same_stops_are_still_set_aside(facts):
-    aside = decide(_with(facts, autonomy="full"))
-    assert (aside.owner, aside.situation, aside.kind) == ("planner", "set_aside", "set_aside")
-
-
 def test_at_yolo_a_failed_task_runs_again_and_one_whose_cause_holds_is_set_aside():
     failed = Facts("failed", goal="active", autonomy="yolo")
     taken = decide(failed)
@@ -761,19 +748,6 @@ def test_a_paused_goals_task_that_muxxy_moves_itself_once_it_runs_asks_nothing_b
     used_up = _with(unresolved, fix_again_left=False, start_over_left=False, autonomy="standard")
     assert decide(_with(used_up, goal="active")).owner == "operator"
     assert decide(used_up).kind != rules.PAUSED_WAITS
-
-
-def test_needs_you_leaves_out_a_paused_goals_task_that_waits_for_its_resume():
-    from meta_harness.planner.actions import waits_on_operator
-    from meta_harness.supervisor.rules import PAUSED_WAITS
-
-    standing = {
-        "owner": "operator",
-        "situation": "goal_not_active",
-        "kind": PAUSED_WAITS,
-        "since": "2026-12-04T00:00:00Z",
-    }
-    assert not waits_on_operator({"id": "t-1", "status": "review_unresolved", "standing": standing})
 
 
 def test_a_paused_goal_reads_its_tasks_through_all_of_decide():

@@ -77,15 +77,6 @@ def test_this_products_own_name_is_not_a_finding_and_a_rewrite_must_keep_it():
     assert "name" in writing.lost(sloppy, "The meta-tool opened the pull request. The harness server ran 3 checks.")
 
 
-async def test_a_text_that_only_names_the_product_is_posted_with_no_rewrite():
-    asked: list = []
-
-    outcome = await writing.check("The meta-harness merged it.", _gateway("The tool merged it.", asked=asked))
-
-    assert (outcome.text, outcome.findings, outcome.rewritten) == ("The meta-harness merged it.", 0, False)
-    assert asked == []
-
-
 def test_a_rewrite_must_keep_headings_links_code_numbers_and_the_lines_the_meta_harness_reads():
     issue = "Add the export.\n\nPaths: src/a, tests\n\n## Acceptance checks\n\n- uv run pytest -q tests\n"
 

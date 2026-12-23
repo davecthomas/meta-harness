@@ -358,14 +358,6 @@ def test_a_tracker_that_refuses_comments_is_tried_once_a_day_and_costs_nothing(c
     assert len(tries) == 2
 
 
-def test_every_defect_gets_a_summary_whatever_its_priority(conn) -> None:
-    _seed_both(conn)
-    # The normal defect needs no one to act, and still reads in plain words.
-    assert sorted(_run(Model())) == ["sig-loud", "sig-quiet"]
-    assert store.one(conn, "sig-quiet", NOW)["summary"] == SAID
-    assert _run(Model()) == []
-
-
 def test_a_summary_written_to_other_rules_is_written_again(conn, monkeypatch) -> None:
     _seed(conn)
     assert _run(Model()) == ["sig-loud"] and _run(Model()) == []

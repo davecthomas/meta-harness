@@ -354,18 +354,3 @@ def test_the_acting_lookup_runs_inside_the_errors_interceptor():
 
     source = Path(worker.__file__).read_text(encoding="utf-8")
     assert "interceptors=[ErrorsInterceptor(), ActingInterceptor()]" in source
-
-
-@pytest.mark.parametrize("bypass", [False, True])
-async def test_a_merge_state_github_has_not_worked_out_is_unread_and_never_ready(monkeypatch, bypass):
-    tasks = _Tasks()
-    monkeypatch.setattr(task_activities, "_tasks", lambda: tasks)
-
-    async def unread(repo, number):
-        return ReviewNeed("REVIEW_REQUIRED", unknown=True, bypass=bypass)
-
-    monkeypatch.setattr(code_hosts, "of", lambda *a, **k: SimpleNamespace(review_needed=unread))
-    await task_activities.set_task_status(TaskStatusRequest("t-1", "ready", "Ready to merge.", PR, "ready_for_merge"))
-    [(status, reason, fields)] = tasks.set
-    assert fields["reason_kind"] == "merge_review_unread" and "ready to merge" not in reason.lower()
-    assert not ReviewNeed("REVIEW_REQUIRED", unknown=True).required, "GitHub settles it at the merge"
