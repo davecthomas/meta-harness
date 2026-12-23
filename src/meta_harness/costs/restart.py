@@ -8,6 +8,9 @@ queues. Before it plans the VM, each deploy asks the VM for the open ask (`mh de
 which counts a try. The deploy started for the ask is also given its machine type, so it applies it even when the VM
 cannot be asked. The planner settles the ask as it starts: done on the asked size, failed once MAX_TRIES deploys have
 tried it and the VM runs another.
+
+An ask that waits for a quiet moment (`when_quiet`) is applied only by a deploy that finds no sandbox alive. Any other
+deploy leaves it open and counts no try.
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ MAX_TRIES = 3
 WORKFLOW = "deploy.yml"
 BRANCH = "main"
 OPEN, DONE, FAILED, REPLACED, CANCELED = None, "done", "failed", "replaced", "canceled"
-COLUMNS = "asked_at, machine_type, asked_by, tries, settled_at, outcome"
+COLUMNS = "asked_at, machine_type, asked_by, tries, settled_at, outcome, when_quiet"
 
 
 @dataclass(frozen=True)
@@ -45,6 +48,8 @@ class Ask:
     tries: int
     settled_at: datetime | None
     outcome: str | None
+    # Whether a deploy applies it only when no sandbox is alive.
+    when_quiet: bool = False
 
     def said(self) -> dict[str, Any]:
         return {
@@ -79,16 +84,18 @@ def latest(conn: psycopg.Connection, since: datetime) -> Ask | None:
     )
 
 
-def ask(conn: psycopg.Connection, machine_type: str, by: str, now: datetime) -> Ask:
-    """Records an ask for a machine type, which replaces any open one."""
+def ask(conn: psycopg.Connection, machine_type: str, by: str, now: datetime, when_quiet: bool = False) -> Ask:
+    """Records an ask for a machine type, which replaces any open one. when_quiet: a deploy applies it only when no
+    sandbox is alive. Otherwise the deploy that applies it waits for the sandboxes alive."""
     with conn.transaction():
         conn.execute(
             "UPDATE costs.size_ask SET settled_at = %s, outcome = %s WHERE settled_at IS NULL", (now, REPLACED)
         )
         conn.execute(
-            "INSERT INTO costs.size_ask (asked_at, machine_type, asked_by) VALUES (%s, %s, %s)", (now, machine_type, by)
+            "INSERT INTO costs.size_ask (asked_at, machine_type, asked_by, when_quiet) VALUES (%s, %s, %s, %s)",
+            (now, machine_type, by, when_quiet),
         )
-    return Ask(now, machine_type, by, 0, None, OPEN)
+    return Ask(now, machine_type, by, 0, None, OPEN, when_quiet)
 
 
 def cancel(conn: psycopg.Connection, now: datetime) -> Ask | None:
@@ -102,9 +109,11 @@ def cancel(conn: psycopg.Connection, now: datetime) -> Ask | None:
     return found
 
 
-def for_deploy(conn: psycopg.Connection, now: datetime) -> str:
+def for_deploy(conn: psycopg.Connection, now: datetime, quiet: Callable[[], bool] | None = None) -> str:
     """The machine type a deploy brings the VM to: the open ask's, counted as one of its tries. "" when no ask is
-    open, or when the open one has had its tries, which fails it."""
+    open, or when the open one has had its tries, which fails it. Also "" for an ask that waits for a quiet moment
+    when this is not one, which counts no try. quiet: whether it is one, asked only for such an ask; it also keeps any
+    sandbox from starting until the VM has moved (scheduler/drain.py). None: the deploy cannot tell, so it is not."""
     with conn.transaction():
         found = _ask(
             conn.execute(
@@ -116,6 +125,8 @@ def for_deploy(conn: psycopg.Connection, now: datetime) -> str:
             return ""
         if found.tries >= MAX_TRIES:
             _fail(conn, found, now)
+            return ""
+        if found.when_quiet and not (quiet and quiet()):
             return ""
         conn.execute("UPDATE costs.size_ask SET tries = tries + 1 WHERE asked_at = %s", (found.asked_at,))
     return found.machine_type
@@ -146,6 +157,16 @@ def settle(conn: psycopg.Connection, runs: str, now: datetime) -> None:
         log.info("the VM runs at %s, as an admin asked", runs)
     elif newest.outcome is OPEN and newest.tries >= MAX_TRIES:
         _fail(conn, newest, now)
+
+
+async def start_deploy(repo: str, machine_type: str | None = None) -> None:
+    """Starts a deploy of main in Muxxy's own repo, as the GitHub App. machine_type: the size it brings the VM to.
+    None: the deploy reads the open ask from the VM (`for_deploy`).
+
+    Raises:
+        CodeHostError: GitHub would not start it. An open ask then waits for the next deploy.
+    """
+    await code_hosts.of().start_workflow(repo, WORKFLOW, BRANCH, {"machine_type": machine_type} if machine_type else {})
 
 
 def deploys_url(repo: str) -> str:
@@ -199,7 +220,7 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
             if asked is None:
                 return {"ask": None, "canceled": canceled.said() if canceled else None, "started": False, "why": ""}
             try:
-                await code_hosts.of().start_workflow(repo, WORKFLOW, BRANCH, {"machine_type": name})
+                await start_deploy(repo, name)
             except code_hosts.CodeHostError as err:
                 log.warning("could not start a deploy for a new size: %s", err, extra={"problem": "outside"})
                 return {"ask": asked.said(), "canceled": None, "started": False, "why": str(err)}

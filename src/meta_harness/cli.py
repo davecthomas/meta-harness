@@ -187,20 +187,32 @@ def deploy_window(state: str, deploy_id: str, commit: str, outcome: str, since: 
 
 
 @deploy.command("size")
-def deploy_size() -> None:
+@click.option(
+    "--minutes",
+    type=click.IntRange(min=1),
+    default=None,
+    help="How long this deploy's drain may last. Without it, an ask that waits for a quiet moment goes on waiting.",
+)
+def deploy_size(minutes: int | None) -> None:
     """Print the machine type an admin asked the VM to run at, and count the deploy's try (costs/restart.py).
-    Prints nothing when no ask is open. The deploy runs it over IAP SSH before it plans the VM (deploy/vm/size.sh)."""
+    Prints nothing when no ask is open. For an ask that waits for a quiet moment, it prints the type only when no
+    sandbox is alive, and leaves the drain on so none starts before the VM moves. The deploy runs it over IAP SSH
+    before it plans the VM (deploy/vm/size.sh)."""
     from datetime import UTC, datetime
 
     from meta_harness import db
     from meta_harness.costs import restart
+    from meta_harness.scheduler import drain
     from meta_harness.work import Work
 
+    events = clients.events("scheduler")
     with (
         Work.for_deployment("a deploy's read of the size an admin asked for").run(),
         db.session(autocommit=True) as conn,
     ):
-        click.echo(restart.for_deploy(conn, datetime.now(UTC)))
+        quiet = (lambda: drain.quiet(conn, events, minutes)) if minutes else None
+        click.echo(restart.for_deploy(conn, datetime.now(UTC), quiet))
+    _send_what_changed(events)
 
 
 @deploy.command("smoke")
@@ -595,27 +607,54 @@ def scheduler_serve(host: str, port: int, own: int | None) -> None:
     _run(app, host, port, own)
 
 
+def _send_what_changed(events: Any) -> None:
+    """Sends what a deploy's command recorded before the command ends, since the client sends from a thread that ends
+    with it. The change itself is made already, and holds whether or not the event service takes the record."""
+    if not events.flush():
+        click.echo("the event service did not record the change", err=True)
+    events.close(0)
+
+
 @scheduler.command("drain")
 @click.argument("state", type=click.Choice(["on", "off"]))
 @click.option("--reason", default=None, help="Why, for the kill switch's record.")
-def scheduler_drain(state: str, reason: str | None) -> None:
-    """Start or end a drain: no new task starts, and running tasks finish. A deploy that replaces the VM drains
-    first (deploy/vm/drain.sh), and the new VM's boot ends it."""
-    from meta_harness.scheduler.admission import set_draining
-    from meta_harness.scheduler.service import mode_of
+@click.option(
+    "--minutes",
+    type=click.IntRange(min=1),
+    default=None,
+    help="With on: when the drain ends by itself, in minutes from now. Without it, only off ends the drain.",
+)
+def scheduler_drain(state: str, reason: str | None, minutes: int | None) -> None:
+    """Start or end a deploy's drain: no new task starts, and the sandboxes alive finish. A deploy that replaces the VM
+    drains first (deploy/vm/drain.sh), and the new VM's boot ends it. A drain a person set is left as it is."""
+    from meta_harness.scheduler import drain
+    from meta_harness.scheduler.admission import kill_switch
 
-    draining = state == "on"
-    why = reason or ("a deploy replaces the VM" if draining else "the VM booted")
-    switch = set_draining(draining, "deploy", why)
-    try:
-        clients.events("scheduler").emit(
-            "kill_switch_changed",
-            {"engaged": switch["engaged"], "reason": why, "mode": mode_of(switch)},
-            actor="deploy",
-        )
-    except Exception as err:  # noqa: BLE001 - the drain holds whether or not the event service records it
-        click.echo(f"the event service did not record the change: {err}", err=True)
-    click.echo(f"draining: {switch['draining']}")
+    events = clients.events("scheduler")
+    if state == "on":
+        drain.start(events, reason or "a deploy replaces the VM", minutes)
+    else:
+        drain.end(events, reason or "the VM booted")
+    click.echo(f"draining: {kill_switch()['draining']}")
+    if drain.a_persons():
+        # Never who: a deploy prints this in the public log of its run.
+        click.echo("a person set this drain, so it stays on until a person ends it in the console")
+    _send_what_changed(events)
+
+
+@scheduler.command("sandboxes")
+def scheduler_sandboxes() -> None:
+    """Print the sandboxes alive, one line each with its run and its task. Prints nothing when none is alive. A deploy
+    waits for them before it stops the VM (deploy/vm/drain.sh)."""
+    from meta_harness.scheduler import slots
+    from meta_harness.work import Work
+
+    with (
+        Work.for_deployment("the sandboxes a deploy waits for").run(),
+        db.session(autocommit=True) as conn,
+    ):
+        for run_id, task_id in slots.alive(conn):
+            click.echo(f"run {run_id}  {f'task {task_id}' if task_id else 'no task'}")
 
 
 @scheduler.command("admit")

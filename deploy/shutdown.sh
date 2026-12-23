@@ -6,8 +6,8 @@
 #   shutdown.sh backup [DIR]      dumps the database (goals, tasks, events, config) to DIR
 #                                 (default: MH_BACKUP_DIR, ~/meta-harness-backups)
 #   shutdown.sh pause [--force]   stops it, keeping everything: turns the deploy workflow off so a merge cannot
-#                                 start it again, drains (no new task starts), waits for running tasks to
-#                                 finish, then stops the VM. --force stops the VM without waiting.
+#                                 start it again, drains (no new task starts), waits for the sandboxes alive
+#                                 to finish, then stops the VM. --force stops the VM without waiting.
 #   shutdown.sh resume            undoes pause: starts the VM, lets tasks start, turns the deploy workflow on
 #   shutdown.sh disable           backs up, pauses, then unlinks the project's billing account: nothing more is billed.
 #                                 Google may delete what the project holds if billing stays off
@@ -68,7 +68,7 @@ status() {
   say "deploy workflow: $(gh api "repos/$REPO/actions/workflows/deploy.yml" -q .state 2>/dev/null || echo unknown)"
   say "billing: $(gcloud billing projects describe "$P" --format='value(billingEnabled,billingAccountName)' 2>/dev/null || echo unknown)"
   if [ "$(vm_status)" = RUNNING ]; then
-    say "running tasks:"
+    say "sandboxes alive:"
     vm "sudo bash /opt/meta-harness/deploy/vm/drain.sh running" || true
   fi
 }
@@ -110,11 +110,11 @@ pause() {
     for i in $(seq 1 "$WAIT_MINUTES"); do
       running=$(vm "sudo bash /opt/meta-harness/deploy/vm/drain.sh running")
       [ -z "$running" ] && break
-      say "still running after $i of $WAIT_MINUTES minutes:"
+      say "sandboxes still alive after $i of $WAIT_MINUTES minutes:"
       echo "$running"
       sleep 60
     done
-    [ -z "$running" ] || die "tasks are still running after $WAIT_MINUTES minutes, so the VM was NOT stopped (it is drained: nothing new starts). Wait and run $0 pause again, set MH_WAIT_MINUTES, or stop them with $0 pause --force."
+    [ -z "$running" ] || die "sandboxes are still alive after $WAIT_MINUTES minutes, so the VM was NOT stopped (it is drained: nothing new starts). Wait and run $0 pause again, set MH_WAIT_MINUTES, or stop them with $0 pause --force."
   fi
   say "stopping the VM"
   gcloud compute instances add-labels "$VM" --project "$P" --zone "$Z" --labels mh-paused=true
@@ -172,7 +172,7 @@ backup_first() {
 disable() {
   local account
   account=$(gcloud billing projects describe "$P" --format="value(billingAccountName)")
-  confirm "This backs up the database to $BACKUPS, stops the meta-harness once running tasks finish, and unlinks billing account ${account:-none} from $P. Nothing more is billed, and Google may delete what the project holds if billing stays off."
+  confirm "This backs up the database to $BACKUPS, stops the meta-harness once the sandboxes alive finish, and unlinks billing account ${account:-none} from $P. Nothing more is billed, and Google may delete what the project holds if billing stays off."
   backup_first
   pause "${1:-}"
   say "unlinking billing"
@@ -181,7 +181,7 @@ disable() {
 }
 
 delete() {
-  confirm "This backs up the database to $BACKUPS, stops the meta-harness without waiting for running tasks, and shuts down project $P: the VM, its disks, the database, secrets, the console's hosting and the Terraform state. Google keeps the project 30 days, during which gcloud projects undelete $P brings it back; then it is gone."
+  confirm "This backs up the database to $BACKUPS, stops the meta-harness without waiting for the sandboxes alive, and shuts down project $P: the VM, its disks, the database, secrets, the console's hosting and the Terraform state. Google keeps the project 30 days, during which gcloud projects undelete $P brings it back; then it is gone."
   backup_first
   pause --force
   say "shutting down project $P"

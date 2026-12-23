@@ -1,7 +1,9 @@
 .venv/
 __pycache__/
 temporal.log
+temporal-restarted.log
 gateway.log
+gateway-restarted.log
 worker.log
 harness-server.log
 runs/

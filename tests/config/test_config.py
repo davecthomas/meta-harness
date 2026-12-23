@@ -667,6 +667,18 @@ def test_a_policy_the_vm_outgrew_runs_on_the_room_left_and_says_so_until_it_fits
     assert fallback.DEFAULTED == {} and sent[-1] == {} and len(sent) == 3
 
 
+def test_a_worker_starts_on_a_vm_smaller_than_the_policy_it_was_saved_for(client, monkeypatch):
+    """The VM shrank below Sandboxes at once: the worker starts, and prints the limit it runs on."""
+    from meta_harness.run_service import routing
+
+    monkeypatch.setenv("MH_CONFIG_SOURCE", "db")
+    monkeypatch.setenv("MH_MAX_SANDBOXES", "12")
+    policy = client.get("/v1/config/task_policy").json()["document"]
+    client.put("/v1/config/task_policy", json={"document": {**policy, "max_parallel": 10}})
+    monkeypatch.setenv("MH_MAX_SANDBOXES", "4")
+    assert routing.review_policy_lines()[0] == "sandboxes: up to 4 at once"
+
+
 def test_the_scheduler_reads_max_parallel_from_the_active_version(client, monkeypatch):
     monkeypatch.setenv("MH_CONFIG_SOURCE", "db")
     monkeypatch.delenv("MH_MAX_SANDBOXES", raising=False)
