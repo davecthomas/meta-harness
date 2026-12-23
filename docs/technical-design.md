@@ -3395,9 +3395,9 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   frames) and the line's fields. The model gets the call's result after that. A line is kept before it is shown
   because the end of a conversation stops what is still under way: a line the person saw is in their log. The
   table's row rule (`row_rules.BY_OWNER`) lets each person read and write only their own lines. A write runs in a
-  thread. One that fails is logged under its own name, the line still shows and the conversation goes on. `GET
-  /v1/me/talk/log` (`planner/talk_api.py`) serves the caller's newest 50 conversations, newest first, each with its
-  lines in order: `{"conversations": [{"conversation", "lines"}]}`.
+  thread. One that fails is logged under its own name, the line still shows and the conversation goes on.
+  `GET /v1/me/talk/log` (`planner/talk_api.py`) serves the caller's newest 50 conversations, newest first, each with
+  its lines in order: `{"conversations": [{"conversation", "lines"}]}`.
 
   A line holds no words. It has no sound, nothing the person or Muxxy said, and no amount or words given to a
   command. Nor does it hold the name the model called a goal or a task by.

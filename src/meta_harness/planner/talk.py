@@ -201,8 +201,8 @@ async def _from_person(held: _Held, first: str | bytes | None = None) -> None:
 
 async def _understood(held: _Held, line: talk_lines.Line, call: str = "") -> None:
     """Keeps the line of what Muxxy understood, then shows it to the person (the `understood` frame). Kept first, since
-    the end of a conversation stops what is still under way: a line the person saw is in their log. call: the tool
-    call's id, when it was one."""
+    the end of a conversation stops what is still under way: a line the person saw is in their log, unless its write
+    failed. call: the tool call's id, when it was one."""
     await talk_lines.keep(held.work, line)
     await held.person.send(json.dumps(line.frame(call)))
 
@@ -216,9 +216,9 @@ async def _answered(
     failed: bool,
     took: talk_tools.Took,
 ) -> None:
-    """Keeps and shows the person what Muxxy understood of a tool call, then gives the model its result and the console
-    what the person can say next. A call made before the person has spoken, as Muxxy opens the conversation, has no
-    line."""
+    """Keeps the line of what Muxxy understood of a tool call and shows it to the person, then gives the model its
+    result and the console what the person can say next. A call made before the person has spoken, as Muxxy opens the
+    conversation, has no line."""
     line = talk_lines.called(held.conversation, name, result, failed, took) if held.talked else None
     if line is not None:
         await _understood(held, line, str(call.get("tool_call_id") or ""))
