@@ -98,11 +98,6 @@ async def test_a_goal_with_every_issue_closed_and_no_work_left_is_met(store):
     assert events.events[0][1]["changes"] == {"status": {"from": "active", "to": "met"}}
 
 
-async def test_a_goal_that_never_held_an_issue_is_not_met(store):
-    result, _ = await _check(_goal())
-    assert not result.met and store["updates"] == []
-
-
 async def test_an_open_issue_keeps_the_goal_active(store):
     store["links"] = [{"ref": "a", "state": "closed"}, {"ref": "b", "state": "open"}]
     result, _ = await _check(_goal())

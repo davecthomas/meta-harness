@@ -68,7 +68,7 @@ async def test_a_task_past_the_systems_limit_says_how_many_sandboxes_are_in_use(
     hold = _hold(second)
     assert started == [first]
     assert hold["kind"] == "system_parallel" and hold["detail"] == {"sandboxes": 1}
-    assert hold["reason"] == "The only sandbox is in use. This task starts when one is free."
+    assert hold["reason"] == "The only task sandbox is in use. This task starts when one is free."
 
 
 async def test_a_hold_is_recorded_once_and_survives_a_restart(repo):  # noqa: F811

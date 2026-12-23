@@ -646,7 +646,7 @@ export function steps(events: MhEvent[]): Step[] {
         waitFor({ key: `p${e.position}`, column: 0, title: "Waiting for more budget", detail: moneyText(String(p.reason ?? "")), tone: "warn", start: time });
         break;
       case "sandbox_wait":
-        if (p.waiting) waitFor({ key: `p${e.position}`, column: 0, title: "Waiting for a free sandbox", detail: "", tone: "plain", start: time });
+        if (p.waiting) waitFor({ key: `p${e.position}`, column: 0, title: "Waiting for a free task sandbox", detail: "", tone: "plain", start: time });
         else endWait(time);
         break;
       case "budget_decision":

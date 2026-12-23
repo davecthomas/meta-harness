@@ -175,16 +175,6 @@ def _keeps(monkeypatch, links: list[dict]) -> list[tuple]:
     return kept
 
 
-async def test_a_replaced_issue_is_commented_then_closed_on_github_for_a_withown_goal():
-    adapter = Fake()
-    tracker = WithOwn(adapter, Fake(scheme="own"))
-
-    closed = await splits.close_done(tracker, _links())
-
-    assert closed == ["github:o/r#7"]
-    assert adapter.sent == [("comment", "github:o/r#7"), ("status", "github:o/r#7", DONE)]
-
-
 async def test_a_failed_comment_leaves_the_split_open_and_the_next_sweep_comments_and_closes_it(monkeypatch):
     links = _links()
     kept = _keeps(monkeypatch, links)

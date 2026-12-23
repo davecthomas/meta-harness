@@ -75,7 +75,7 @@ test("a wait for a free sandbox is a step that ends when the run has one", () =>
     ev("sandbox_wait", { waiting: false }, 900),
     ...run(2, "review", "review", 50, "0.19"),
   ]);
-  const wait = path.find((s) => s.title === "Waiting for a free sandbox")!;
+  const wait = path.find((s) => s.title === "Waiting for a free task sandbox")!;
   expect(wait).toMatchObject({ kind: "wait", detail: "", tone: "plain" });
   expect(Date.parse(wait.end!) - Date.parse(wait.start)).toBe(900_000);
 });

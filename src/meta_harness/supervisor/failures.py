@@ -61,8 +61,9 @@ _TRANSIENT = re.compile(
             r"worker shutdown",
             # The per-run sandbox, the harness server in it, or the HTTP Gateway did not answer.
             r"SandboxUnavailable",
-            # The agent's blocked tool said a tool or its sandbox stopped working (run_service/workflows.py).
-            r"\bits sandbox stopped working: ",
+            # The agent's blocked tool said a tool or its task sandbox stopped working (run_service/workflows.py). A
+            # record from before the word "task" was in the sentence says "its sandbox".
+            r"\bits (?:task )?sandbox stopped working: ",
             r"HarnessUnavailable",
             r"GatewayUnavailable",
             r"PlannerUnavailable",

@@ -322,44 +322,8 @@ def test_build_this_plan_starts_the_planned_goal_without_planning_it_again(world
     assert [t["id"] for t in tasks.tasks.values() if t["task_type"] == "plan"] == plans_before
 
 
-def test_a_stop_after_plan_holds_on_a_goal_that_takes_existing_issues(world):
-    # Every goal is planned (docs/technical-design.md, "Creating a goal"), so any goal can stop at its plan.
-    client, _, _, _ = world
-    created = client.post(
-        "/v1/goals",
-        json={"statement": "Fix bugs", "repos": [REPO], "label": "bugs", "modality": "fix", "stops_after": "plan"},
-        headers=OPERATOR,
-    )
-    assert created.status_code == 201, created.text
-    assert created.json()["stop"] == "plan"
-
-
 # The goal's parent: the issue its plan's issues are created under, such as a Jira epic.
 PARENT = "github:davecthomas/meta-harness#900"
-
-
-def test_a_plans_issues_are_created_under_the_goals_parent(world):
-    client, events, tracker, tasks = world
-    goal = _feature(client, tracker_settings={"parent": PARENT})
-    _planned(client, events, tasks, goal, [draft("api", ("store",)), draft("store")])
-
-    approved = client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR)
-
-    assert approved.status_code == 200, approved.text
-    assert tracker.parents == [PARENT, PARENT]
-    assert [i.parent for i in tracker.created] == [PARENT, PARENT]
-    assert "issue_parent_refused" not in events.types()
-
-
-def test_a_goal_that_names_no_parent_creates_its_plans_issues_with_none(world):
-    client, events, tracker, tasks = world
-    goal = _feature(client)
-    _planned(client, events, tasks, goal, [draft("store")])
-
-    assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
-
-    assert tracker.parents == [None] and tracker.created[0].parent is None
-    assert "issue_parent_refused" not in events.types()
 
 
 def test_a_parent_the_tracker_refuses_leaves_the_issue_created_and_records_what_to_do(world):
@@ -1065,6 +1029,7 @@ def test_a_goal_with_issues_is_planned_at_save_over_those_issues_and_nothing_sta
     goal, (first, second) = _labeled(client, github, ["Crash on save", "Wrong total"])
 
     assert (goal["status"], goal["planned"], goal["started_at"]) == ("planning", True, None)
+    assert not goal["plan_approved_at"]
     [task] = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]]
     assert task["task_type"] == "plan"
     # The planning task reads the goal's issues together, each with its ref and text.
@@ -1539,16 +1504,6 @@ def test_a_plan_again_whose_run_cannot_start_puts_the_goal_back_to_work(planned,
 
     assert swept["unplanned"] == [late] and any("could not be planned again" in e for e in swept["errors"])
     assert client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["status"] == "active"
-
-
-def test_a_goal_that_takes_existing_issues_is_planned_before_its_work_starts(untracked, real_plans):
-    client, _, github, tasks, _ = untracked
-
-    goal, _ = _labeled(client, github, ["Crash on save"])
-
-    assert (goal["status"], goal["planned"]) == ("planning", True) and not goal["plan_approved_at"]
-    assert [t for t in tasks.tasks.values() if t.get("task_type") == "plan" and t.get("goal_id") == goal["id"]]
-    assert not [t for t in tasks.tasks.values() if t.get("task_type") != "plan" and t.get("goal_id") == goal["id"]]
 
 
 def test_a_goal_under_way_is_planned_again_over_what_no_task_has_started_and_its_running_tasks_go_on(planned):

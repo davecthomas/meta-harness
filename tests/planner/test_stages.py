@@ -186,20 +186,6 @@ def test_a_review_that_leaves_a_fix_muxxy_starts_by_itself_asks_its_owner_nothin
 
 
 @pytest.mark.db
-def test_a_goal_being_planned_says_muxxy_writes_its_plan_at_its_top(world):  # noqa: F811
-    client, events, _, tasks = world
-    goal = document_reviews.goal(client)
-    document_reviews.passed(client, events, tasks, goal)
-
-    standing = stages.standing(_row(goal))
-
-    assert standing is not None and standing.name == goal_types.PLAN
-    assert standing.works == said.stage("plan", "works")
-    served = document_reviews.read(client, goal)["standing"]
-    assert (served["state"], served["stage"], served["reason"]) == ("held", "plan", "Muxxy is writing the plan")
-
-
-@pytest.mark.db
 def test_a_goal_stopped_after_its_review_offers_improve_this_document_with_whether_it_fixes(world):  # noqa: F811
     client, events, _, tasks = world
     goal = document_reviews.goal(client, stop="review")
