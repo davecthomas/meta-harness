@@ -418,7 +418,7 @@ test.each([
   fireEvent.click(await screen.findByTestId("pull-pick"));
   fireEvent.click(await screen.findByText("#12 Fix the login (dana)"));
   const stops = within(screen.getByTestId("stop-after"));
-  expect(Array.from(screen.getByTestId("stop-after").querySelectorAll("[data-stage]")).map((mark) => mark.getAttribute("data-stage"))).toEqual(["comment", "build", "merge"]);
+  expect(Array.from(screen.getByTestId("stop-after").querySelectorAll("[data-step]")).map((mark) => mark.getAttribute("data-step"))).toEqual(["comment", "build", "merge"]);
   expect(stops.getByRole("slider").getAttribute("aria-valuetext")).toBe("Review, comment, and fix");
   await stopAt(stage);
   await next(3);
@@ -752,7 +752,7 @@ test.each([["Review", true], ["Improve", true], ["Plan", false]])("a goal from a
 
 // Stop after, as every type that may stop after more than one stage offers it: the planner's stops, Build picked.
 // The stages on the Stop after track, in order.
-const markStages = (): (string | null)[] => Array.from(document.querySelectorAll('[data-testid="stop-after"] [data-stage]')).map((m) => m.getAttribute("data-stage"));
+const markStages = (): (string | null)[] => Array.from(document.querySelectorAll('[data-testid="stop-after"] [data-step]')).map((m) => m.getAttribute("data-step"));
 
 const stopAfter = async () => within(await screen.findByTestId("stop-after"));
 

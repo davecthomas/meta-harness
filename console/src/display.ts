@@ -116,6 +116,12 @@ export function numberShort(value: Amount): string {
   return written(numberFormat("short", { notation: "compact" }), amount(value));
 }
 
+// Memory, from bytes, to a tenth of a GB of 1024 MB, as a run's limits are set: "2.9 GB", "8 GB"; de-DE "2,9 GB".
+export function gigabytes(bytes: number): string {
+  const size = Math.round((bytes / 1024 ** 3) * 10) / 10;
+  return `${number(size, Number.isInteger(size) ? 0 : 1)} GB`;
+}
+
 // Dollar-hours, to two or three figures: they span from under 1 to several hundred. "1.23", "12.3", "1,235".
 export function dollarHours(value: number): string {
   return number(value, value >= 100 ? 0 : value >= 10 ? 1 : 2);
@@ -294,7 +300,8 @@ export function timeOrDay(value: Moment, now: Moment = Date.now()): string {
   return shown.getFullYear() !== today.getFullYear() ? date(shown) : monthDay(shown);
 }
 
-const counted = (count: number, unit: string) => `${number(count)} ${unit}${count === 1 ? "" : "s"}`;
+// A count with what it counts: "1 day", "28 days"; units: a plural that is not the word with an s, "3 sandboxes".
+export const counted = (count: number, unit: string, units = `${unit}s`) => `${number(count)} ${count === 1 ? unit : units}`;
 
 // How long ago, in words: "just now" under a minute, then "5 minutes ago", "3 hours ago", "2 days ago". A moment
 // after now is just now.

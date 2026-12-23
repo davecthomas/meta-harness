@@ -1,0 +1,37 @@
+/* The slider of StepSlider.tsx. Its dots and thumb are large enough to hit, and a press anywhere in the 44 px high
+   band goes to the nearest step. The selectors name two classes, so they win over Mantine's own whichever file loads
+   last. */
+.mh-step-slider { --mh-dot: 24px; --mh-end: 12px; }
+.mh-step-slider .mh-step-slider-root,
+.mh-step-slider .mh-step-slider-band { height: 44px; }
+.mh-step-slider .mh-step-slider-band:not([data-disabled]) { cursor: pointer; }
+
+/* Mantine places a dot by its own 12 px size, so the larger one moves back by half the difference. */
+.mh-step-slider .mh-step-slider-dot {
+  width: var(--mh-dot);
+  height: var(--mh-dot);
+  transform: translate(calc((12px - var(--mh-dot)) / 2), calc((12px - var(--mh-dot)) / 2));
+  border: 3px solid var(--mh-control-border);
+  background-color: var(--mantine-color-body);
+}
+.mh-step-slider .mh-step-slider-dot[data-filled] { border-color: var(--slider-color); background-color: var(--slider-color); }
+.mh-step-slider .mh-step-slider-dot[data-disabled] { border-color: var(--mh-control-border); background-color: var(--mantine-color-body); }
+
+.mh-step-slider .mh-step-slider-bar[data-disabled] { background-color: var(--mh-control-border); }
+
+/* Mantine hides the thumb of a slider no one can move. Here it stays, so the step it is set to shows. */
+.mh-step-slider .mh-step-slider-thumb[data-disabled] {
+  display: flex;
+  cursor: not-allowed;
+  border-color: var(--mantine-color-disabled-color);
+  background-color: var(--mantine-color-body);
+}
+
+/* The labels are a row of their own, so one that wraps pushes down what follows. The grid has two columns for each
+   gap between dots: a label in the middle takes one on each side of its dot, and the first and last take one and
+   start or end at the bar's edge. */
+.mh-step-slider-labels { display: grid; align-items: start; padding-inline: var(--mh-end); }
+.mh-step-slider-label { padding: 4px 6px; min-height: 28px; text-align: center; font-size: var(--mantine-font-size-sm); line-height: 1.4; }
+.mh-step-slider-label:first-child { margin-inline-start: calc(-1 * var(--mh-end)); padding-inline-start: 0; text-align: start; }
+.mh-step-slider-label:last-child:not(:first-child) { margin-inline-end: calc(-1 * var(--mh-end)); padding-inline-end: 0; text-align: end; }
+.mh-step-slider-label[data-chosen] { font-weight: 600; }

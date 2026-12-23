@@ -1,7 +1,11 @@
 """The Scale and cost page's model: what Muxxy would cost per month and per task on each machine type it may
 run on, and how many runs each holds (docs/technical-design.md, Scale and cost).
 
-    GET /v1/costs/scale   each machine type's run slots and cost, from the last 7 days' costs (admins)
+    GET /v1/costs/scale       each machine type's run slots and cost, from the last 7 days' costs, with the size the
+                              VM's demand calls for (sizing.py), the memory its runs used (vm_use.memory) and its
+                              resizes (resizes.py) (admins)
+    GET /v1/costs/scale/now   what fills the VM now (vm_use.now), apart from the rest because it changes with every
+                              task, and the rest is slow to work out (admins)
 
 The machine types and their hourly prices are a Configuration kind (config/machine_prices.json), so an admin
 keeps the prices true and adds a type. Everything but the VM is taken as it was in the last 7 full days the bill
@@ -26,7 +30,7 @@ from typing import Any, Callable
 import psycopg
 from fastapi import Depends, FastAPI
 
-from meta_harness import capacity, db
+from meta_harness import access_levels, capacity, db, owners
 from meta_harness.costs import compare, machine
 from meta_harness.work import Work
 
@@ -119,6 +123,16 @@ def _profiles() -> dict[str, Any]:
     return routing.profiles()
 
 
+def sandbox_gb() -> float:
+    """The memory a run's sandbox may use, at the largest harness profile's cap."""
+    return capacity.largest_sandbox_gb(_profiles())
+
+
+def slots_of(entry: dict[str, Any], sandbox: float) -> int:
+    """The run slots of a machine type in the price list, whose sandboxes may use `sandbox` GB each."""
+    return capacity.slots(entry["memory_gib"] * capacity.KERNEL_SHARE, sandbox)
+
+
 def busiest(conn: psycopg.Connection, first: date, last: date) -> dict[str, Any] | None:
     """The most tasks that ran at once from the start of one day to the end of another, and the hour it happened
     in; None when none ran."""
@@ -166,7 +180,7 @@ def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date
     other = (ai + cloud - compute) / DAYS
     tasks = delivered(first, last)
     peak = busiest(conn, first, last)
-    sandbox = capacity.largest_sandbox_gb(_profiles())
+    sandbox = sandbox_gb()
     now = machine.last(conn)
     from meta_harness.costs import restart
 
@@ -174,7 +188,7 @@ def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date
     repo = restart.own_repo()[0]
     sizes = []
     for entry in listed:
-        slots = capacity.slots(entry["memory_gib"] * capacity.KERNEL_SHARE, sandbox)
+        slots = slots_of(entry, sandbox)
         per_day = other + entry["usd_per_hour"] * 24
         sizes.append(
             {
@@ -211,14 +225,51 @@ def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date
     }
 
 
-def register(app: FastAPI, operator: Callable[..., str], delivered: Callable[[date, date], int | None]) -> None:
-    """Adds GET /v1/costs/scale, which only whoever reads Scale and cost reaches (access_levels.SCALE, held by every
-    service's app: auth.held_to_table). delivered counts the merged tasks among those with costs in some days."""
+def answer(
+    conn: psycopg.Connection, now: datetime, delivered: Callable[[date, date], int | None], events: Any = None
+) -> dict[str, Any]:
+    """What GET /v1/costs/scale serves: the model of each size, each day's demand and the size it calls for
+    (sizing.py), the memory the runs used over those days, and the VM's resizes."""
+    from meta_harness.costs import resizes, sizing, vm_use
+
+    by = sizing.rule()
+    days = sizing.read_days(conn, by, now.date())
+    return {
+        **model(conn, now.date(), delivered),
+        "demand": sizing.demand(conn, by, days),
+        "plan": sizing.served(conn),
+        "memory": vm_use.memory(conn, days[0].day),
+        "resizes": resizes.recent(conn, events, now),
+    }
+
+
+def register(
+    app: FastAPI,
+    operator: Callable[..., str],
+    delivered: Callable[[date, date], int | None],
+    events: Any = None,
+) -> None:
+    """Adds the routes above, which only whoever reads Scale and cost reaches (access_levels.SCALE, held by every
+    service's app: auth.held_to_table). delivered counts the merged tasks among those with costs in some days. events:
+    the event client, which a resize's drain is read from."""
 
     @app.get("/v1/costs/scale")
     def scale(who: str = Depends(operator)) -> dict:
         """Each machine type Muxxy may run on: its run slots, and what Muxxy would cost
-        per day, per month and per task on it, from the last 7 days' costs. Only a sysadmin sees it, since it counts
-        every user's work and the cloud bill."""
+        per day, per month and per task on it, from the last 7 days' costs. With them, the size its demand calls for
+        and its resizes (answer). Only a sysadmin sees it, since it counts every user's work and the cloud bill. Who
+        asked for a resize is a person, so only a reader of the users is told (resizes.unnamed)."""
+        from meta_harness.costs import resizes
+
+        names_people = owners.reads_area(access_levels.USERS)
         with Work.for_deployment("an admin's model of each machine size").run(), db.session(autocommit=True) as conn:
-            return model(conn, datetime.now(UTC).date(), delivered)
+            found = answer(conn, datetime.now(UTC), delivered, events)
+        return found if names_people else {**found, "resizes": resizes.unnamed(found["resizes"])}
+
+    @app.get("/v1/costs/scale/now")
+    def scale_now(who: str = Depends(operator)) -> dict:
+        """What fills the VM now (vm_use.now), for the same sysadmins: it counts every user's work."""
+        from meta_harness.costs import vm_use
+
+        with Work.for_deployment("an admin's look at what fills the VM").run(), db.session(autocommit=True) as conn:
+            return vm_use.now(conn)

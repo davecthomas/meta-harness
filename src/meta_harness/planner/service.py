@@ -74,6 +74,7 @@ from meta_harness import said as plain_words
 from meta_harness.outbound import rules as writing_rules
 from meta_harness import access_levels, acting, auth, db, github_user, outside, overrides, owners, retrying, user_keys
 from meta_harness.costs import api as costs_api
+from meta_harness.costs import autoscale as vm_size_plan
 from meta_harness.events import following
 from meta_harness.config import advanced
 from meta_harness.config import api as config_api
@@ -1716,6 +1717,15 @@ def create_app(
                 )
             )
             started.append(passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events)))
+            # The size of VM the work's demand calls for, which the need for another size reads.
+            started.append(
+                passes.every(
+                    vm_size_plan.NAME,
+                    vm_size_plan.EVERY_SECONDS,
+                    lambda: asyncio.to_thread(vm_size_plan.turn, events),
+                    why="It reads how many sandboxes work wanted each minute, which no event says.",
+                )
+            )
             if supervise_seconds > 0:
                 started.append(
                     passes.every(

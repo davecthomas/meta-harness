@@ -92,6 +92,9 @@ SEND_TO_SELF_HEALING = "send_to_self_healing"
 # An invited person whose invite email has no recorded send after a day (for_unsent_invites): its button opens the
 # invite email on the Users page.
 SEND_INVITE = "send_invite"
+# The work's demand calls for another size of VM than the one Muxxy runs on (for_resize): its button opens that size
+# on the Scale and cost page.
+VM_RESIZE_DUE = "vm_resize_due"
 # A goal whose document's review found something that blocks, or did not finish (document_review.asks): its owner
 # presses Review again, once the document is changed where it lives, or Accept as it is.
 REVIEW_DOCUMENT = "review_document"
@@ -1690,6 +1693,73 @@ def for_unsent_invites(rows: list[dict]) -> list[dict]:
     ]
 
 
+def for_resize(due: dict | None) -> list[dict]:
+    """The need for another size of VM, from what the kept plan calls for (costs/sizing.py due), or none. It is gone
+    once the VM runs that size, or once the plan calls for the size the VM runs."""
+    if due is None:
+        return []
+    return [
+        {
+            "what": resize_said(due),
+            "ref": "",
+            "action": VM_RESIZE_DUE,
+            "task_id": "",
+            "pr_url": "",
+            "asks": ASKS[VM_RESIZE_DUE],
+            "title": due["machine_type"],
+            "machine_type": due["machine_type"],
+            "goal_id": "",
+            "signature": due["machine_type"],
+        }
+    ]
+
+
+def resize_said(due: dict) -> str:
+    """How many sandboxes the work wanted beside how many the VM holds, then the size picked, how many it holds and
+    what it costs more or less per month."""
+    holds = f" and the VM holds {display.number(due['vm_slots'])}" if due["vm_slots"] else ""
+    wanted = f"{demand_said(due)}{holds}.{next_days_said(due)}"
+    size = f"{due['machine_type']} holds {display.number(due['slots'])}"
+    more = due["more_per_month"]
+    if more is None:
+        return f"{wanted} {size}."
+    amount = display.money_whole(abs(more))
+    if amount == display.money_whole(0):
+        return f"{wanted} {size}, for the same cost per month."
+    return f"{wanted} {size}, for {amount} {'more' if more > 0 else 'less'} per month."
+
+
+def demand_said(due: dict) -> str:
+    """The sandboxes the work wanted, as the size rule reads them (costs/sizing.py): a level the VM cannot hold with
+    its days, else the most it wanted. When some days wanted more, too few of them for the rule, it says how many."""
+    needed, above = due["slots_needed"], due["days_above"]
+    if needed > (due["vm_slots"] or 0):
+        return f"Work wanted {_sandboxes(needed)} on {_days(due['repeat_days'])}"
+    if not needed:
+        held = f"for {display.number(due['minutes'])} minute{'' if due['minutes'] == 1 else 's'} in a row"
+        return f"Work wanted a sandbox {held} on only {_days(above)}" if above else f"Work wanted no sandbox {held}"
+    if above:
+        return f"Work wanted more than {_sandboxes(needed)} on only {_days(above)}"
+    return f"Work wanted at most {_sandboxes(needed)}"
+
+
+def next_days_said(due: dict) -> str:
+    """The sentence after demand_said's when the days it counts are more than the rule counts, since some are next to
+    each other (costs/sizing.py counted): two days in a row may be one burst. Empty when there are none."""
+    above, counted = due["days_above"], due["counted_above"]
+    if due["slots_needed"] > (due["vm_slots"] or 0) or above == counted:
+        return ""
+    return f" Those days count as {_days(counted)}, since {'they' if above == 2 else 'some'} are next to each other."
+
+
+def _sandboxes(count: int) -> str:
+    return f"{display.number(count)} sandbox{'' if count == 1 else 'es'}"
+
+
+def _days(count: int) -> str:
+    return f"{display.number(count)} day{'' if count == 1 else 's'}"
+
+
 def said_of(need: dict) -> dict:
     """A need's sentence in `served`'s shape (said.stated), so a page draws it once and keeps under Details only
     what it leaves out: an outside system's error that the sentence names (a tracker that refused a filing), shown
@@ -2027,6 +2097,8 @@ ASKS = {
     MOVE_ISSUE: "Move the issue",
     # An invite no one recorded sending a day after it was made, for every sysadmin (for_unsent_invites).
     SEND_INVITE: "Email the invite",
+    # Another size of VM than the one Muxxy runs on, for every sysadmin (for_resize).
+    VM_RESIZE_DUE: "Decide on the VM's size",
     # System health's high problems, and problems with Muxxy's own systems, on the Health page (for_health).
     "check_health": "Decide on system problems",
     # A high defect System health suggests, filed by its button when file_issues is ask (for_health).
@@ -2184,6 +2256,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return need.get("what") or scope_said(need.get("scope") or github_user.WORKFLOW_SCOPE)
     if action == SEND_INVITE:
         return need.get("what") or "An invite email has not gone out yet."
+    if action == VM_RESIZE_DUE:
+        return need.get("what") or "The work calls for another size of VM."
     if action == "resume":
         return need.get("what") or "This goal waits for a goal that has stopped. Start now ends the wait."
     if action == AWAITED:

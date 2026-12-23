@@ -47,6 +47,13 @@ test("an unsent invite's need draws Email invite, which opens the Users page at 
   expect(link.getAttribute("href")).toBe("/sysadmin/users?invite=pat%40example.com");
 });
 
+test("the need for another size of VM opens Scale and cost with that size picked", async () => {
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } })));
+  show({ what: "Work wanted 14 sandboxes on 2 days and the VM holds 12.", ref: "", action: "vm_resize_due", machine_type: "n2-highmem-32" }, "", true);
+  const link = await screen.findByRole("link", { name: "Open Scale and cost" });
+  expect(link.getAttribute("href")).toBe("/sysadmin/scale?size=n2-highmem-32");
+});
+
 test("a link to a need opens its goal's page at the need", () => {
   expect(needLink("g-1", "raise_budget")).toBe("/goals/g-1?need=raise_budget");
 });
