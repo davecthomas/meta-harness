@@ -5,6 +5,7 @@ import { Refreshing } from "../../components/Refreshing";
 import { DataTable, Empty, ErrorAlert, PageHeader, NameCell, usePageTitle } from "../../components/ui";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { date, money } from "../../display";
+import { TASK_SANDBOX_INFO } from "../config/advanced";
 
 // The answer's types live with its read in api.ts.
 export type { SystemStats, UserStats, UserStatsAnswer } from "./api";
@@ -30,8 +31,8 @@ export function UserStatsPage() {
           <StatTile label="Open goals" value={found.totals.open_goals} />
           <StatTile label="Running tasks" value={found.totals.running_tasks} />
           <StatTile label="Spent" value={money(found.totals.spent_usd)} />
-          {found.capacity && <StatTile label="Sandboxes in use" value={found.capacity.sandboxes === null ? found.capacity.sandboxes_in_use : `${found.capacity.sandboxes_in_use} of ${found.capacity.sandboxes}`} />}
-          {found.capacity && <StatTile label="Waiting for a sandbox" value={found.capacity.waiting_for_sandbox} />}
+          {found.capacity && <StatTile label="Task sandboxes in use" value={found.capacity.sandboxes === null ? found.capacity.sandboxes_in_use : `${found.capacity.sandboxes_in_use} of ${found.capacity.sandboxes}`} info={TASK_SANDBOX_INFO} />}
+          {found.capacity && <StatTile label="Waiting for a task sandbox" value={found.capacity.waiting_for_sandbox} />}
         </StatGrid>
       )}
       {found?.scope === "own" && <Text size="sm" mb="md" data-testid="own-scope">The totals count everyone who uses Muxxy. The table shows only you.</Text>}

@@ -523,9 +523,11 @@ test("a choice with no default says what its empty field means, takes a value fr
   show(<Staged start={{}} />);
   const row = rowOf("autoscale_ceiling");
   expect(row.getByText("Automatic")).toBeTruthy();
-  fireEvent.click(row.getByRole("button", { name: "Edit Largest size Muxxy may grow to" }));
-  choose("Largest size Muxxy may grow to", "z9-huge-1");
+  fireEvent.click(row.getByRole("button", { name: "Edit Most task sandboxes at once" }));
+  choose("Most task sandboxes at once", "z9-huge-1");
   expect(await screen.findByText("Machine prices has no machine type named z9-huge-1: pick one from the list, or leave it empty for automatic")).toBeTruthy();
-  choose("Largest size Muxxy may grow to", "n2-highmem-32");
+  choose("Most task sandboxes at once", "n2-highmem-32");
   await waitFor(() => expect(staged().autoscale_ceiling).toBe("n2-highmem-32"));
+  // This page reads no slots or costs, so a saved size shows its machine type.
+  expect(row.getByText("n2-highmem-32")).toBeTruthy();
 });

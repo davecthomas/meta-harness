@@ -214,7 +214,7 @@ def sources(conn: Any) -> dict[str, dict]:
         },
         "temporal": {
             "configured": False,
-            "note": "Temporal runs on the VM, so its cost is inside Compute Engine's, under cloud.",
+            "note": "Temporal runs on the server, so its cost is inside Compute Engine's, under cloud.",
         },
     }
 
@@ -427,7 +427,8 @@ def register(
         at = body.changed_at if body.changed_at.tzinfo else body.changed_at.replace(tzinfo=UTC)
         if at > datetime.now(UTC):
             raise errors.YoursToFix(
-                "changed_at is in the future.", "Give the time the VM took its new size, from Google Cloud's audit log"
+                "changed_at is in the future.",
+                "Give the time the server took its new size, from Google Cloud's audit log",
             )
         sizes = [
             machine.Size(body.machine_type.strip(), body.slots),
@@ -438,7 +439,9 @@ def register(
                 "a machine type is a Compute Engine name, such as e2-highmem-16.", "Give the names the audit log shows"
             )
         if any(size.slots is not None and size.slots < 1 for size in sizes):
-            raise errors.YoursToFix("slots is a positive whole number.", "Give the run slots each size had")
+            raise errors.YoursToFix(
+                "slots is a positive whole number.", "Give the number of task sandboxes each size could run"
+            )
         with Work.for_deployment("an admin's record of the VM's size").run(), db.session(autocommit=True) as conn:
             recorded = machine.add(conn, events, sizes[0], at, sizes[1], who, _size_facts(sizes[0], sizes[1]))
             found = machine.marks(conn, at.date(), at.date())

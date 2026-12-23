@@ -1,9 +1,10 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { retries } from "../../client";
 import { theme } from "../../theme";
+import { TASK_SANDBOX_INFO } from "../config/advanced";
 import { feature } from "./index";
 import { UserStatsPage, type UserStatsAnswer } from "./UserStatsPage";
 
@@ -40,7 +41,9 @@ test("the sysadmin sees each user's use as counts, and no deprovisioned user", a
   expect(screen.queryByTestId("stats-gone@example.com")).toBeNull();
   const totals = within(screen.getByTestId("user-totals"));
   expect(totals.getByText("6 of 8")).toBeTruthy();
-  expect(totals.getByText("Waiting for a sandbox").parentElement?.textContent).toContain("4");
+  fireEvent.mouseEnter(totals.getByRole("button", { name: "About Task sandboxes in use" }));
+  expect((await screen.findByRole("tooltip")).textContent).toBe(TASK_SANDBOX_INFO);
+  expect(totals.getByText("Waiting for a task sandbox").parentElement?.textContent).toContain("4");
   expect(totals.getByText("$12.40")).toBeTruthy();
 });
 

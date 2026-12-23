@@ -380,8 +380,9 @@ def test_another_size_of_vm_is_asked_of_every_sysadmin_until_the_vm_runs_it(edge
         served = edge.get("/v1/needs", headers=_as("root@example.com", "admin")).json()["needs"]
         [need] = [n for n in served if n["action"] == "vm_resize_due"]
         assert need["key"] == "vm_resize_due:n2-highmem-32" and need["machine_type"] == "n2-highmem-32"
-        assert need["what"].startswith("Work wanted 14 sandboxes on 2 days and the VM holds 12. n2-highmem-32 holds ")
-        assert re.search(r", for \$[\d,]+ more per month\.$", need["what"]), need["what"]
+        wanted = "Work wanted 14 task sandboxes on 2 days and the server can run 12. "
+        size = r"A server for \d+ task sandboxes \(n2-highmem-32\)"
+        assert re.fullmatch(rf"{re.escape(wanted)}{size} costs \$[\d,]+ more per month\.", need["what"]), need["what"]
         for who, role in (("ana@example.com", "user"), ("dev@example.com", "muxxy_dev")):
             assert "vm_resize_due" not in _actions(edge, who, role)
 
@@ -397,7 +398,8 @@ def test_another_size_of_vm_is_asked_of_every_sysadmin_until_the_vm_runs_it(edge
         served = edge.get("/v1/needs", headers=_as("root@example.com", "admin")).json()["needs"]
         [need] = [n for n in served if n["action"].startswith("vm_")]
         assert need["key"] == "vm_resize_failed:n2-highmem-32"
-        assert need["what"] == "Muxxy could not move the VM to n2-highmem-32 in 3 deploys."
+        size = r"a server for \d+ task sandboxes \(n2-highmem-32\)"
+        assert re.fullmatch(rf"Muxxy could not move to {size} in 3 deploys\.", need["what"]), need["what"]
         monkeypatch.setattr(sizing, "rule", lambda: replace(rule, ceiling="n2-highmem-64"))
         assert "vm_ceiling_low" in _actions(edge, "root@example.com", "admin")
         for who, role in (("ana@example.com", "user"), ("dev@example.com", "muxxy_dev")):

@@ -6,6 +6,7 @@ import type { AutoscaleStanding, Scale, ScaleSize, VmDemand, VmNow } from "../..
 import { changed, forget } from "../../data";
 import { theme } from "../../theme";
 import { Holds, type Level } from "../../access";
+import { TASK_SANDBOX_INFO } from "../config/advanced";
 import { reasonTarget } from "../config/staging";
 import { ScalePage } from "./ScalePage";
 
@@ -63,12 +64,12 @@ test("the page opens on the size Muxxy runs on, and picking a row models another
   expect(figures()).toContain("Same as now");
   expect(screen.getByText("14 now")).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { pressed: false, name: /4 slots/ }));
+  fireEvent.click(screen.getByRole("button", { pressed: false, name: /^4 task sandboxes/ }));
   expect(screen.getByTestId("scale-pick").textContent).toBe("4 on e2-highmem-8");
   expect(figures()).toContain("$1,438 less per month than now");
   expect(figures()).toContain("At the demand Muxxy sizes for");
   expect(figures()).toContain("4 run, 4 wait");
-  expect(figures()).toContain("8 sandboxes at once. Now: all run");
+  expect(figures()).toContain("8 task sandboxes at once. Now: all run");
   expect(screen.getByRole("button", { pressed: true }).getAttribute("data-size")).toBe("e2-highmem-8");
 });
 
@@ -80,7 +81,7 @@ test("one who may only read the page models a size and is offered no restart", a
   });
   render(<MantineProvider theme={theme}><MemoryRouter><Holds level="read"><ScalePage /></Holds></MemoryRouter></MantineProvider>);
 
-  fireEvent.click(await screen.findByRole("button", { pressed: false, name: /4 slots/ }));
+  fireEvent.click(await screen.findByRole("button", { pressed: false, name: /^4 task sandboxes/ }));
   expect(screen.getByTestId("scale-pick").textContent).toBe("4 on e2-highmem-8");
   expect(screen.queryByTestId("scale-restart")).toBeNull();
   expect(screen.queryByRole("button", { name: /Restart/ })).toBeNull();
@@ -110,24 +111,24 @@ test("the Restart button is off at the size Muxxy runs, and on another size asks
   expect((button as HTMLButtonElement).disabled).toBe(true);
   expect(screen.getByTestId("scale-restart-note").textContent).toBe("Muxxy runs on this size now. Pick another size to model it.");
 
-  fireEvent.click(screen.getByRole("button", { pressed: false, name: /12 slots/ }));
-  expect(screen.getByTestId("scale-restart-note").textContent).toContain("Moves Muxxy to e2-highmem-16 with 12 run slots.");
+  fireEvent.click(screen.getByRole("button", { pressed: false, name: /^12 task sandboxes/ }));
+  expect(screen.getByTestId("scale-restart-note").textContent).toContain("Moves Muxxy to a server for 12 task sandboxes (e2-highmem-16).");
   fireEvent.click(screen.getByRole("button", { name: "Restart with new settings" }));
   expect(await screen.findByRole("button", { name: "Restart asked" })).toBeTruthy();
   expect(asked).toEqual(["e2-highmem-16"]);
-  expect(screen.getByTestId("scale-restart-note").textContent).toContain("Muxxy restarts on e2-highmem-16 at the next deploy.");
+  expect(screen.getByTestId("scale-restart-note").textContent).toContain("Muxxy restarts on a server for 12 task sandboxes (e2-highmem-16) at the next deploy.");
   expect(screen.getByRole("link", { name: "Deploys on GitHub" }).getAttribute("href")).toBe(SCALE.deploys_url);
 
   // Back on the size it runs, the button keeps it there, which cancels the ask.
-  fireEvent.click(screen.getByRole("button", { pressed: false, name: /14 slots/ }));
+  fireEvent.click(screen.getByRole("button", { pressed: false, name: /^14 task sandboxes/ }));
   expect(screen.getByRole("button", { name: "Stay on n2-standard-48" })).toBeTruthy();
-  expect(screen.getByTestId("scale-restart-note").textContent).toBe("A restart on e2-highmem-16 waits for a deploy.");
+  expect(screen.getByTestId("scale-restart-note").textContent).toBe("A restart on a server for 12 task sandboxes (e2-highmem-16) waits for a deploy.");
 });
 
 test("an ask whose deploys did not bring the VM to it says so, and the button asks again", async () => {
   show({ ...SCALE, ask: { asked_at: "2026-12-08T12:00:00+00:00", machine_type: "e2-highmem-8", asked_by: "ada", tries: 3, settled_at: "2026-12-08T15:00:00+00:00", outcome: "failed" } });
-  expect((await screen.findByTestId("scale-restart-failed")).textContent).toBe("The restart on e2-highmem-8 failed in 3 deploys. Deploys on GitHub");
-  fireEvent.click(screen.getByRole("button", { pressed: false, name: /4 slots/ }));
+  expect((await screen.findByTestId("scale-restart-failed")).textContent).toBe("The restart on a server for 4 task sandboxes (e2-highmem-8) failed in 3 deploys. Deploys on GitHub");
+  fireEvent.click(screen.getByRole("button", { pressed: false, name: /^4 task sandboxes/ }));
   expect((screen.getByRole("button", { name: "Restart with new settings" }) as HTMLButtonElement).disabled).toBe(false);
 });
 
@@ -154,7 +155,7 @@ test("Muxxy's pick is named in its row, and the button above picks it", async ()
   show();
   const row = await screen.findByRole("button", { name: /Muxxy's pick/ });
   expect(row.getAttribute("data-size")).toBe("e2-highmem-16");
-  expect(screen.getByTestId("scale-autoscale-said").textContent).toBe("Auto-scaling is off. Muxxy would move the VM to e2-highmem-16.");
+  expect(screen.getByTestId("scale-autoscale-said").textContent).toBe("Auto-scaling is off. Muxxy would move to a server for 12 task sandboxes (e2-highmem-16).");
   fireEvent.click(screen.getByRole("button", { name: "Pick e2-highmem-16" }));
   expect(screen.getByTestId("scale-pick").textContent).toBe("12 on e2-highmem-16");
 });
@@ -202,7 +203,7 @@ test("Restart is busy from the press, and a refusal shows under it", async () =>
   });
   render(<MantineProvider theme={theme}><MemoryRouter><ScalePage /></MemoryRouter></MantineProvider>);
   await screen.findByRole("button", { name: "Restart with new settings" });
-  fireEvent.click(screen.getByRole("button", { pressed: false, name: /12 slots/ }));
+  fireEvent.click(screen.getByRole("button", { pressed: false, name: /^12 task sandboxes/ }));
   const button = screen.getByRole("button", { name: "Restart with new settings" });
   fireEvent.click(button);
   expect(button.getAttribute("aria-busy")).toBe("true");
@@ -215,11 +216,18 @@ test("Restart is busy from the press, and a refusal shows under it", async () =>
 
 // The Auto-scaling box
 
-const CHOICES = { type: "choice", section: "runs", default: null, choices: ["e2-highmem-8", "e2-highmem-16", "n2-standard-48"] };
+const CHOICES = { type: "choice", section: "runs", default: null };
+
+// What the info beside a name says, by the name of its button.
+async function infoOf(name: string): Promise<string | null> {
+  fireEvent.mouseEnter(await screen.findByRole("button", { name }));
+  return (await screen.findByRole("tooltip")).textContent;
+}
 
 // Draws the page with these settings saved. Returns every send, and answers a save of the settings as the service does.
-function showScaling(standing: Partial<AutoscaleStanding>, settings: Record<string, unknown> = {}, at = "/sysadmin/scale", refuse?: string, press: unknown = { ask: null, canceled: null, started: true, why: "" }, level: Level = "change") {
+function showScaling(standing: Partial<AutoscaleStanding>, settings: Record<string, unknown> = {}, at = "/sysadmin/scale", refuse?: string, press: unknown = { ask: null, canceled: null, started: true, why: "" }, level: Level = "change", scale: Scale = SCALE) {
   const sent: { url: string; body: any }[] = [];
+  const choices = { ...CHOICES, choices: scale.sizes.map((s) => s.machine_type) };
   let document = settings;
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (init?.method && init.method !== "GET") {
@@ -230,8 +238,8 @@ function showScaling(standing: Partial<AutoscaleStanding>, settings: Record<stri
       document = body.document;
     }
     if (url === "/v1/config/advanced") return json({ kind: "advanced", version: 4, document });
-    if (url === "/v1/config") return json({ kinds: [], source: "db", advanced: { autoscale: { type: "switch", section: "runs", default: false }, autoscale_ceiling: CHOICES, autoscale_floor: CHOICES } });
-    return json(url === "/v1/costs/scale" ? { ...SCALE, autoscale: { ...SCALE.autoscale, ...standing } } : url === "/v1/costs/scale/now" ? NOW : {});
+    if (url === "/v1/config") return json({ kinds: [], source: "db", advanced: { autoscale: { type: "switch", section: "runs", default: false }, autoscale_ceiling: choices, autoscale_floor: choices } });
+    return json(url === "/v1/costs/scale" ? { ...scale, autoscale: { ...SCALE.autoscale, ...standing } } : url === "/v1/costs/scale/now" ? NOW : {});
   });
   render(<MantineProvider theme={theme}><MemoryRouter initialEntries={[at]}><Holds level={level}><ScalePage /></Holds></MemoryRouter></MantineProvider>);
   return sent;
@@ -239,8 +247,8 @@ function showScaling(standing: Partial<AutoscaleStanding>, settings: Record<stri
 
 test("the switch and the two sizes save through the settings, each as a version that keeps the rest", async () => {
   const sent = showScaling({}, { task_steps: 40 });
-  fireEvent.click(await screen.findByRole("button", { name: "Edit Largest size Muxxy may grow to" }));
-  const field = screen.getByRole("combobox", { name: "Largest size Muxxy may grow to" });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Most task sandboxes at once" }));
+  const field = screen.getByRole("combobox", { name: "Most task sandboxes at once" });
   fireEvent.change(field, { target: { value: "z9-huge-1" } });
   fireEvent.keyDown(field, { key: "Enter" });
   expect(await screen.findByText("Machine prices has no machine type named z9-huge-1: pick one from the list, or leave it empty for automatic")).toBeTruthy();
@@ -250,8 +258,8 @@ test("the switch and the two sizes save through the settings, each as a version 
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/config/advanced", body: { document: { task_steps: 40, autoscale_ceiling: "n2-standard-48" }, note: "Changed on Scale and cost" } }]));
 
   const box = () => screen.getByTestId("scale-autoscale");
-  await waitFor(() => expect(box().textContent).toContain("n2-standard-48"));
-  fireEvent.click(screen.getByRole("switch", { name: "Resize the VM by itself" }));
+  await waitFor(() => expect(box().textContent).toContain("14, $525 per month"));
+  fireEvent.click(screen.getByRole("switch", { name: "Auto-scaling" }));
   await waitFor(() => expect(sent).toHaveLength(2));
   expect(sent[1].body.document).toEqual({ task_steps: 40, autoscale_ceiling: "n2-standard-48", autoscale: true });
 });
@@ -259,7 +267,7 @@ test("the switch and the two sizes save through the settings, each as a version 
 test("a save the service refuses says why under its field", async () => {
   const why = "autoscale_ceiling must be a value from its list on the Advanced tab";
   showScaling({}, { autoscale_ceiling: "n2-highmem-64" }, "/sysadmin/scale", why);
-  fireEvent.click(await screen.findByRole("switch", { name: "Resize the VM by itself" }));
+  fireEvent.click(await screen.findByRole("switch", { name: "Auto-scaling" }));
   expect(await screen.findByText(why)).toBeTruthy();
 });
 
@@ -269,36 +277,78 @@ const BETWEEN = {
   now: { machine_type: "e2-highmem-16", slots: 12, usd_per_month: 527.57 },
 };
 
-test("one press turns auto-scaling on with no size picked, and an empty size reads Automatic with the size that stands for it", async () => {
+test("one press turns auto-scaling on with no size picked, and an empty limit reads Automatic with the task sandboxes and cost of the size that stands for it", async () => {
   const sent = showScaling({ between: BETWEEN });
-  await screen.findByRole("switch", { name: "Resize the VM by itself" });
+  await screen.findByRole("switch", { name: "Auto-scaling" });
   const box = () => screen.getByTestId("scale-autoscale").textContent ?? "";
-  expect(box()).toContain("Automatic (n2-highmem-48)");
-  expect(box()).toContain("Automatic (e2-highmem-8)");
+  expect(box()).toContain("Automatic (44, $2,294 per month)");
+  expect(box()).toContain("Automatic (4, $264 per month)");
   expect(box()).not.toContain("None");
-  fireEvent.click(screen.getByRole("switch", { name: "Resize the VM by itself" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Auto-scaling" }));
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/config/advanced", body: { document: { autoscale: true }, note: "Changed on Scale and cost" } }]));
+});
+
+// The sizes with what each costs per hour, so each has a cost per month of its own.
+const PRICED = { ...SCALE, sizes: [size("e2-highmem-8", 4, 2362, { usd_per_hour: 0.3616 }), size("e2-highmem-16", 12, 2625, { usd_per_hour: 0.7231, current: true }), size("n2-highmem-32", 28, 3627, { usd_per_hour: 2.0962 })] };
+
+test("a saved limit reads as its task sandboxes and its cost per month, and the list names the machine type too", async () => {
+  const sent = showScaling({ on: true, ceiling: "n2-highmem-32", floor: "e2-highmem-8" }, { autoscale: true, autoscale_ceiling: "n2-highmem-32", autoscale_floor: "e2-highmem-8" }, "/sysadmin/scale", undefined, undefined, "change", PRICED);
+  const field = async (label: string) => (await screen.findByRole("button", { name: `Edit ${label}` })).parentElement?.textContent;
+  expect(await field("Most task sandboxes at once")).toBe("28, $1,529 per month");
+  expect(await field("Fewest task sandboxes at once")).toBe("4, $264 per month");
+
+  fireEvent.click(screen.getByRole("button", { name: "Edit Most task sandboxes at once" }));
+  const input = screen.getByRole<HTMLInputElement>("combobox", { name: "Most task sandboxes at once" });
+  expect(input.value).toBe("28, $1,529 per month (n2-highmem-32)");
+  fireEvent.change(input, { target: { value: "" } });
+  const options = await screen.findAllByRole("option");
+  expect(options.map((option) => option.textContent)).toEqual(["4, $264 per month (e2-highmem-8)", "12, $528 per month (e2-highmem-16)", "28, $1,529 per month (n2-highmem-32)"]);
+  // The one picked saves its machine type.
+  fireEvent.click(options[1]);
+  expect(input.value).toBe("12, $528 per month (e2-highmem-16)");
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(sent.map((s) => s.body.document)).toEqual([{ autoscale: true, autoscale_ceiling: "e2-highmem-16", autoscale_floor: "e2-highmem-8" }]));
+});
+
+test("a limit closed as it was saves nothing", async () => {
+  const sent = showScaling({ on: true, ceiling: "n2-highmem-32" }, { autoscale: true, autoscale_ceiling: "n2-highmem-32" }, "/sysadmin/scale", undefined, undefined, "change", PRICED);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Most task sandboxes at once" }));
+  const input = screen.getByRole("combobox", { name: "Most task sandboxes at once" });
+  // Typed as its machine type, it is the size already saved.
+  fireEvent.change(input, { target: { value: "n2-highmem-32" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
+  expect(sent).toEqual([]);
+});
+
+test.each([
+  ["the task sandboxes in use", "About Task sandboxes in use", TASK_SANDBOX_INFO],
+  ["the slider", "About Task sandboxes at once", TASK_SANDBOX_INFO],
+  ["the most", "What Most task sandboxes at once is", `${TASK_SANDBOX_INFO} This is the largest server auto-scaling may move to, from Machine prices. With none set, it is the largest one there.`],
+  ["the fewest", "What Fewest task sandboxes at once is", `${TASK_SANDBOX_INFO} This is the smallest server auto-scaling may move to, from Machine prices. With none set, it is the smallest one there. Set one to keep room for work you know is coming.`],
+])("the info says what a task sandbox is, beside %s", async (_, name, info) => {
+  expect(TASK_SANDBOX_INFO).toBe("A task sandbox is where Muxxy works on one task. More task sandboxes mean more tasks worked on at the same time.");
+  showScaling({});
+  expect(await infoOf(name)).toBe(info);
 });
 
 test("an emptied size names none until the page has read the sizes with none set there", async () => {
   // The settings were just saved with no size, and the sizes are still the ones read with both set.
   showScaling({ ceiling: "n2-standard-48", floor: "e2-highmem-16", between: { ...BETWEEN, smallest: BETWEEN.now, largest: { ...BETWEEN.largest, machine_type: "n2-standard-48" } } });
-  await screen.findByRole("switch", { name: "Resize the VM by itself" });
+  await screen.findByRole("switch", { name: "Auto-scaling" });
   expect(screen.getAllByText("Automatic")).toHaveLength(2);
 });
 
 test.each<[string, Partial<AutoscaleStanding>, string | null]>([
-  ["on", { on: true, between: BETWEEN }, "Muxxy keeps the VM between 4 and 44 sandboxes, at $264 to $2,294 per month. It holds 12 now, at $528 per month."],
-  ["off", { on: false, between: BETWEEN }, "When on, Muxxy keeps the VM between 4 and 44 sandboxes, at $264 to $2,294 per month. It holds 12 now, at $528 per month."],
-  ["one size, which the VM runs", { on: true, between: { ...BETWEEN, smallest: BETWEEN.now, largest: BETWEEN.now } }, "Muxxy keeps the VM at 12 sandboxes, at $528 per month."],
-  ["one size, off", { on: false, between: { ...BETWEEN, smallest: BETWEEN.now, largest: BETWEEN.now } }, "When on, Muxxy keeps the VM at 12 sandboxes, at $528 per month."],
-  ["one size, which the VM does not run yet", { on: true, between: { ...BETWEEN, largest: BETWEEN.smallest } }, "Muxxy keeps the VM at 4 sandboxes, at $264 per month. It holds 12 now, at $528 per month."],
-  ["a VM whose size is not known", { on: true, between: { ...BETWEEN, now: null } }, "Muxxy keeps the VM between 4 and 44 sandboxes, at $264 to $2,294 per month."],
-  ["a VM whose slots are not known", { on: true, between: { ...BETWEEN, now: { ...BETWEEN.now, slots: null } } }, "Muxxy keeps the VM between 4 and 44 sandboxes, at $264 to $2,294 per month."],
-  ["a VM whose price is not known", { on: true, between: { ...BETWEEN, now: { ...BETWEEN.now, usd_per_month: null } } }, "Muxxy keeps the VM between 4 and 44 sandboxes, at $264 to $2,294 per month. It holds 12 now."],
+  ["on", { on: true, between: BETWEEN }, "The server runs 12 task sandboxes at once now, for $528 per month."],
+  ["off", { on: false, between: BETWEEN }, "The server runs 12 task sandboxes at once now, for $528 per month."],
+  ["a VM of one slot", { on: true, between: { ...BETWEEN, now: { ...BETWEEN.now, slots: 1 } } }, "The server runs 1 task sandbox at once now, for $528 per month."],
+  ["a VM whose price is not known", { on: true, between: { ...BETWEEN, now: { ...BETWEEN.now, usd_per_month: null } } }, "The server runs 12 task sandboxes at once now."],
+  ["a VM whose size is not known", { on: true, between: { ...BETWEEN, now: null } }, null],
+  ["a VM whose slots are not known", { on: true, between: { ...BETWEEN, now: { ...BETWEEN.now, slots: null } } }, null],
   ["no size it may pick", { on: true, between: null }, null],
   ["a planner that serves no sizes yet", { on: true }, null],
-])("the box says between which sizes Muxxy keeps the VM and what each costs: %s", async (_, standing, line) => {
+])("the box says how many task sandboxes the server runs now and what it costs: %s", async (_, standing, line) => {
   show({ ...SCALE, autoscale: { ...SCALE.autoscale!, ...standing } });
   await screen.findByTestId("scale-autoscale-said");
   expect(screen.queryByTestId("scale-autoscale-range")?.textContent ?? null).toBe(line);
@@ -312,19 +362,19 @@ test("the tile's info says the spare Muxxy adds, and nothing of it when there is
     fireEvent.mouseEnter(await screen.findByRole("button", { name: "About At the demand Muxxy sizes for" }));
     return (await screen.findByRole("tooltip")).textContent;
   };
-  const demand = "The most sandboxes work wanted for 10 minutes in a row on 2 of the last 28 days, against this size's slots. Two days next to each other count once.";
-  expect(await info({ spare_percent: 15, slots_with_spare: 10 })).toBe(`${demand} Muxxy sizes the VM for that plus 15% spare.`);
+  const demand = "The most task sandboxes work wanted for 10 minutes in a row on 2 of the last 28 days, against how many this size can run. Two days next to each other count once.";
+  expect(await info({ spare_percent: 15, slots_with_spare: 10 })).toBe(`${demand} Muxxy sizes the server for that plus 15% spare.`);
   expect(await info({ spare_percent: 0, slots_with_spare: 8 })).toBe(demand);
   expect(await info({})).toBe(demand);
   // The tile itself says how the demand goes, with no spare in it.
-  expect(screen.getByTestId("scale-figures").textContent).toContain("8 sandboxes at once");
+  expect(screen.getByTestId("scale-figures").textContent).toContain("8 task sandboxes at once");
 });
 
 test("a saved size Machine prices no longer lists is marked, and a link opens its field", async () => {
   showScaling({ on: true, waits: "", machine_type: null }, { autoscale: true, autoscale_ceiling: "n2-highmem-64" }, "/sysadmin/scale?field=autoscale_ceiling");
   expect((await screen.findByTestId("autoscale_ceiling-unlisted")).textContent).toBe("Machine prices has no machine type named n2-highmem-64");
-  expect(screen.getByRole("combobox", { name: "Largest size Muxxy may grow to" })).toBeTruthy();
-  expect(screen.queryByRole("combobox", { name: "Smallest size Muxxy may shrink to" })).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Most task sandboxes at once" })).toBeTruthy();
+  expect(screen.queryByRole("combobox", { name: "Fewest task sandboxes at once" })).toBeNull();
 });
 
 test("a move that waits offers Move now and Stay, each for the size it names", async () => {
@@ -344,7 +394,7 @@ test("one who may only read the page sees where auto-scaling stands and is offer
     const sent = showScaling({ on: true, waits, machine_type: "e2-highmem-16", tries: 3 }, settings, "/sysadmin/scale?field=autoscale_ceiling", undefined, undefined, "read");
     expect((await screen.findByTestId("scale-autoscale-said")).textContent).toContain("e2-highmem-16");
     const box = screen.getByTestId("scale-autoscale");
-    await waitFor(() => expect(box.textContent).toContain("n2-standard-48"));
+    await waitFor(() => expect(box.textContent).toContain("14, $525 per month"));
     for (const name of [/Move now/, /Stay on/, /Try again/, /Edit/]) expect(screen.queryByRole("button", { name })).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
     for (const control of box.querySelectorAll<HTMLInputElement>("input")) expect(control.disabled).toBe(true);
@@ -362,14 +412,14 @@ test("a deploy GitHub would not start for Move now says why", async () => {
 
 test("a failed move offers Try again and links the deploys, and one under way links them alone", async () => {
   const sent = showScaling({ on: true, waits: "failed", machine_type: "e2-highmem-16", tries: 3 }, { autoscale: true });
-  expect((await screen.findByTestId("scale-autoscale-said")).textContent).toBe("Muxxy could not move the VM to e2-highmem-16 in 3 deploys.");
+  expect((await screen.findByTestId("scale-autoscale-said")).textContent).toBe("Muxxy could not move to a server for 12 task sandboxes (e2-highmem-16) in 3 deploys.");
   expect(screen.getByRole("link", { name: "Deploys on GitHub" }).getAttribute("href")).toBe(SCALE.deploys_url);
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(sent).toEqual([{ url: "/v1/costs/scale/try-again", body: { machine_type: "e2-highmem-16" } }]));
   cleanup();
   forget();
   showScaling({ on: true, waits: "deploy", machine_type: "e2-highmem-16" }, { autoscale: true });
-  expect((await screen.findByTestId("scale-autoscale-said")).textContent).toBe("A deploy is moving the VM to e2-highmem-16.");
+  expect((await screen.findByTestId("scale-autoscale-said")).textContent).toBe("A deploy is moving Muxxy to a server for 12 task sandboxes (e2-highmem-16).");
   expect(screen.getByRole("link", { name: "Deploys on GitHub" })).toBeTruthy();
   for (const name of ["Move now", "Try again", "Stay on n2-standard-48"]) expect(screen.queryByRole("button", { name })).toBeNull();
 });
@@ -377,10 +427,10 @@ test("a failed move offers Try again and links the deploys, and one under way li
 test("Restart says it turns auto-scaling off while that is on, and leaves Muxxy's own ask to the box", async () => {
   const ask = { asked_at: "2026-12-08T12:00:00+00:00", machine_type: "e2-highmem-16", asked_by: "auto-scaling", tries: 0, settled_at: null, outcome: null };
   show({ ...SCALE, ask, autoscale: { ...SCALE.autoscale!, on: true, waits: "quiet" } });
-  fireEvent.click(await screen.findByRole("button", { pressed: false, name: /12 slots/ }));
+  fireEvent.click(await screen.findByRole("button", { pressed: false, name: /^12 task sandboxes/ }));
   const note = () => screen.getByTestId("scale-restart-note").textContent;
-  expect(note()).toBe("Moves Muxxy to e2-highmem-16 with 12 run slots. Running tasks finish first, then Muxxy stops while the VM changes size. This turns auto-scaling off.");
+  expect(note()).toBe("Moves Muxxy to a server for 12 task sandboxes (e2-highmem-16). Running tasks finish first, then Muxxy stops while the server changes size. This turns auto-scaling off.");
   expect((screen.getByRole("button", { name: "Restart with new settings" }) as HTMLButtonElement).disabled).toBe(false);
-  fireEvent.click(screen.getByRole("button", { pressed: false, name: /14 slots/ }));
+  fireEvent.click(screen.getByRole("button", { pressed: false, name: /^14 task sandboxes/ }));
   expect(note()).toBe("Muxxy runs on this size now. Pick another size to model it.");
 });

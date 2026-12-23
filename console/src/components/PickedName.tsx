@@ -14,6 +14,10 @@ export type PickedNameProps = {
   what: string;
   where: string;
   value: string;
+  // How the value reads when it is not being edited, and how a name reads in the list to pick from. Left out: as the
+  // name itself. A name's own spelling is taken as well as the words the list shows for it.
+  shown?: string;
+  said?: (name: string) => string;
   // Shown when there is no value.
   empty: string;
   // What an empty field means, said beside a refused name. Left out: the default applies.
@@ -40,36 +44,39 @@ export type PickedNameProps = {
 // list, so it is not mistyped. A name the list lacks is refused, and one already saved is marked. When the
 // list cannot be read (unreadable: why), or is empty and the field is not strict, the name can still be typed.
 export function PickedName(props: PickedNameProps) {
-  const { known } = props;
+  const { known, said = (name: string) => name } = props;
+  // The name a draft stands for: one on the list by its words or its spelling, else what was typed.
+  const named = (draft: string) => (known ?? []).find((name) => said(name) === draft.trim()) ?? onList(known, draft) ?? draft.trim();
   const listed = !!known?.length || (!!props.strict && known !== null && !props.unreadable);
   return (
     <div>
       <InlineField
         kind="custom"
         label={props.label}
-        value={props.value}
-        display={props.value ? <Text size="sm">{props.value}</Text> : <Text size="sm" c="dimmed">{props.empty}</Text>}
+        value={onList(known, props.value) ? said(props.value) : props.value}
+        display={props.value ? <Text size="sm">{props.shown ?? props.value}</Text> : <Text size="sm" c="dimmed">{props.empty}</Text>}
         changed={props.changed}
         readOnly={props.readOnly}
         reasons={props.reasons}
         opened={props.opened}
+        same={props.said && ((a: string, b: string) => named(a) === named(b))}
         check={(draft: string) =>
-          listed && draft.trim() && !onList(known, draft) ? `${props.where} has no ${props.what} named ${draft.trim()}: pick one from the list, or leave it empty${props.emptied ?? " for the default"}` : null
+          listed && draft.trim() && !onList(known, named(draft)) ? `${props.where} has no ${props.what} named ${draft.trim()}: pick one from the list, or leave it empty${props.emptied ?? " for the default"}` : null
         }
         input={(draft) => (
           <Autocomplete
             aria-label={props.label}
             size="xs"
-            w={220}
+            w={props.said ? 320 : 220}
             placeholder={known === null && !props.unreadable ? "Loading…" : known?.length ? `Pick ${/^[aeiou]/i.test(props.what) ? "an" : "a"} ${props.what}` : listed ? `No ${props.what} to pick` : "Type its name"}
             value={draft.value}
             onChange={draft.onChange}
-            data={known ?? []}
+            data={(known ?? []).map(said)}
             error={draft.invalid}
             maxDropdownHeight={260}
           />
         )}
-        onCommit={(v: string, run) => props.onCommit(onList(known, v) ?? v.trim(), run)}
+        onCommit={(v: string, run) => props.onCommit(named(v), run)}
       />
       {listed && props.value && !onList(known, props.value) ? (
         <Text size="xs" c="orange" data-testid={props.testId}>{props.where} has no {props.what} named {props.value}</Text>

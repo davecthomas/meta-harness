@@ -15,7 +15,8 @@ const WAITING = "waiting";
 const NAMES: Record<string, string> = { [ALIVE]: "Running", [WAITING]: "Waiting" };
 const COLORS: Record<string, string> = { [ALIVE]: "var(--series-1)", [WAITING]: "var(--series-2)" };
 const MISSING = "Not recorded";
-const SLOTS = "Slots on the VM";
+const SLOTS = "Task sandboxes the server can run";
+const NEEDED = "Task sandboxes needed";
 
 // The part of the rule a person cannot guess: one burst that runs past midnight counts once. Nothing where one day is
 // enough.
@@ -37,7 +38,7 @@ export function ScaleDemand({ demand }: { demand: VmDemand }) {
   return (
     <Paper withBorder p="md" data-testid="scale-demand">
       <Text fw={650} component="div" mb="xs">
-        <LabelTip label="Demand per day" named="About Demand per day" info={`The most sandboxes work wanted for ${minutes} in a row that day, running and waiting. A day runs from midnight to midnight UTC. Slots needed is the most wanted on ${counted(demand.repeat_days, "day")}.${nextDays(demand)}${spare && ` The line adds ${spare}.`}`} />
+        <LabelTip label="Demand per day" named="About Demand per day" info={`The most task sandboxes work wanted for ${minutes} in a row that day, running and waiting. A day runs from midnight to midnight UTC. ${NEEDED} is the most wanted on ${counted(demand.repeat_days, "day")}.${nextDays(demand)}${spare && ` The line adds ${spare}.`}`} />
       </Text>
       <SeriesChart
         buckets={buckets}
@@ -50,10 +51,10 @@ export function ScaleDemand({ demand }: { demand: VmDemand }) {
         label={(key) => NAMES[key]}
         color={(key) => COLORS[key]}
         show={countText}
-        title={() => `Sandboxes work wanted per day, ${bucketLabel(buckets[0], "day")} to ${bucketLabel(buckets[buckets.length - 1], "day")}, at most ${number(Math.max(0, ...held.map((day) => day.demand)))}. ${number(demand.days_recorded)} of ${counted(days.length, "day")} recorded.`}
-        caption="Sandboxes work wanted per day"
+        title={() => `Task sandboxes work wanted per day, ${bucketLabel(buckets[0], "day")} to ${bucketLabel(buckets[buckets.length - 1], "day")}, at most ${number(Math.max(0, ...held.map((day) => day.demand)))}. ${number(demand.days_recorded)} of ${counted(days.length, "day")} recorded.`}
+        caption="Task sandboxes work wanted per day"
         steps={{ label: SLOTS, values: days.map((day) => day.slots) }}
-        guides={{ average: { label: spare ? "Slots needed with spare" : "Slots needed", value: withSpare(demand) || null } }}
+        guides={{ average: { label: spare ? `${NEEDED} with spare` : NEEDED, value: withSpare(demand) || null } }}
         named={Object.fromEntries(days.flatMap((day, i) => (demand.came_from.includes(day.day) ? [[i, `${bucketLabel(day.day, "day")}: ${number(day.demand)}`]] : [])))}
         missing={MISSING}
         nothing="None wanted"
@@ -95,7 +96,7 @@ function DayTip({ day, minutes }: { day: VmDemandDay; minutes: string }) {
       {!day.recorded ? (
         <div>{MISSING}</div>
       ) : day.demand === 0 ? (
-        <div>No sandbox wanted for {minutes} in a row</div>
+        <div>No task sandbox wanted for {minutes} in a row</div>
       ) : (
         <>
           <div><strong>{number(day.demand)}</strong> wanted for {minutes}</div>
@@ -108,7 +109,7 @@ function DayTip({ day, minutes }: { day: VmDemandDay; minutes: string }) {
           ))}
         </>
       )}
-      {day.slots !== null && <div><strong>{number(day.slots)}</strong> {day.slots === 1 ? "slot" : "slots"} on the VM</div>}
+      {day.slots !== null && <div><strong>{number(day.slots)}</strong> {day.slots === 1 ? "task sandbox" : "task sandboxes"} the server can run</div>}
       {day.recorded && <div>{day.waited_minutes ? `Work waited in ${counted(day.waited_minutes, "minute")}` : "No work waited"}</div>}
     </div>
   );

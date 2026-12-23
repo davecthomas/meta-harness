@@ -710,7 +710,7 @@ def test_auto_scaling_turns_on_with_no_size_set_and_a_smallest_size_holds_no_mor
     assert refused(autoscale=True, autoscale_ceiling="n2-highmem-32") == []
     sizes = {"autoscale_ceiling": "e2-highmem-16", "autoscale_floor": "n2-highmem-32"}
     for on in (True, False):
-        assert refused(autoscale=on, **sizes) == ["Pick a smallest size that holds no more than the largest."]
+        assert refused(autoscale=on, **sizes) == ["Fewest task sandboxes at once must be no more than the most."]
     # The same size as both keeps the VM at it.
     assert refused(autoscale=True, autoscale_ceiling="n2-highmem-32", autoscale_floor="n2-highmem-32") == []
 

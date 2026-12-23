@@ -4,23 +4,26 @@ import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { expect, test } from "vitest";
 import { TASK_POLICY_REMOVED, TaskPolicyView, viewOnly, type Staging } from "./ConfigViews";
+import { TASK_SANDBOX_INFO } from "./advanced";
 import { isChanged, setIn } from "./staging";
 import { theme } from "../../theme";
 
 const POLICY = { max_parallel: 6, review: { reviewers: ["harness:pi-review/claude:claude-opus-5-5"], max_rounds: 3 } };
 
-test("the task policy shows its parallel limit beside the VM's ceiling", () => {
+test("the task policy shows its parallel limit beside the VM's ceiling, and says what a task sandbox is", async () => {
   render(
     <MantineProvider theme={theme}>
       <TaskPolicyView policy={POLICY} maxSandboxes={8} />
     </MantineProvider>,
   );
   expect(screen.getByText("6, across all goals")).toBeTruthy();
-  expect(screen.getByText(/At most 8, the number of sandboxes this deployment's VM can run/)).toBeTruthy();
+  expect(screen.getByText(/At most 8, the number of task sandboxes the server can run/)).toBeTruthy();
   // No slots are kept for System health: its goals' tasks run in these.
   expect(screen.queryByText("System health tasks")).toBeNull();
   // The reviewers are under AI models.
   expect(screen.queryByText("claude:claude-opus-5-5")).toBeNull();
+  fireEvent.mouseEnter(screen.getByRole("button", { name: "What Task sandboxes at once is" }));
+  expect((await screen.findByRole("tooltip")).textContent).toBe(`${TASK_SANDBOX_INFO} This is the most in use at the same time. Each run uses one. A task between its runs uses none.`);
 });
 
 function Staged() {
@@ -34,25 +37,25 @@ function Staged() {
   );
 }
 
-test("Sandboxes at once edits in place, refused above the VM's ceiling and staged within it", async () => {
+test("Task sandboxes at once edits in place, refused above the VM's ceiling and staged within it", async () => {
   render(
     <MantineProvider theme={theme}>
       <Staged />
     </MantineProvider>,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Edit Sandboxes at once" }));
-  fireEvent.change(screen.getByLabelText("Sandboxes at once"), { target: { value: "9" } });
-  fireEvent.keyDown(screen.getByLabelText("Sandboxes at once"), { key: "Enter" });
+  fireEvent.click(screen.getByRole("button", { name: "Edit Task sandboxes at once" }));
+  fireEvent.change(screen.getByLabelText("Task sandboxes at once"), { target: { value: "9" } });
+  fireEvent.keyDown(screen.getByLabelText("Task sandboxes at once"), { key: "Enter" });
   expect(await screen.findByText("At most 8")).toBeTruthy();
 
-  fireEvent.change(screen.getByLabelText("Sandboxes at once"), { target: { value: "8" } });
-  fireEvent.keyDown(screen.getByLabelText("Sandboxes at once"), { key: "Enter" });
+  fireEvent.change(screen.getByLabelText("Task sandboxes at once"), { target: { value: "8" } });
+  fireEvent.keyDown(screen.getByLabelText("Task sandboxes at once"), { key: "Enter" });
   expect(await screen.findByText("8, across all goals")).toBeTruthy();
   await waitFor(() => expect(screen.getByText("staged")).toBeTruthy());
   expect(screen.getByText("not saved")).toBeTruthy();
 });
 
-test("with auto-scaling on, Sandboxes at once shows the VM's slots and is read only", () => {
+test("with auto-scaling on, Task sandboxes at once shows the VM's slots and is read only", () => {
   const staging: Staging = { ...viewOnly(POLICY), readOnly: false };
   render(
     <MantineProvider theme={theme}>
@@ -60,8 +63,8 @@ test("with auto-scaling on, Sandboxes at once shows the VM's slots and is read o
     </MantineProvider>,
   );
   expect(screen.getByText("28, across all goals")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Edit Sandboxes at once" })).toBeNull();
-  expect(screen.getByText(/^Auto-scaling sets this/).textContent).toBe("Auto-scaling sets this to what the VM holds. Turn it off on Scale and cost to set it here.");
+  expect(screen.queryByRole("button", { name: "Edit Task sandboxes at once" })).toBeNull();
+  expect(screen.getByText(/^Auto-scaling sets this/).textContent).toBe("Auto-scaling sets this to what the server can run. Turn it off on Scale and cost to set it here.");
   expect(screen.getByRole("link", { name: "Scale and cost" }).getAttribute("href")).toBe("/sysadmin/scale");
   // Every other setting of the policy still edits.
   expect(screen.getAllByRole("button", { name: /^Edit / }).length).toBeGreaterThan(0);
@@ -124,10 +127,10 @@ test("a stored policy that still keeps slots for System health shows none, and t
     </MantineProvider>,
   );
   expect(screen.queryByText("System health tasks")).toBeNull();
-  expect(screen.getByText(/At most 8, the number of sandboxes/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Edit Sandboxes at once" }));
-  fireEvent.change(screen.getByLabelText("Sandboxes at once"), { target: { value: "7" } });
-  fireEvent.keyDown(screen.getByLabelText("Sandboxes at once"), { key: "Enter" });
+  expect(screen.getByText(/At most 8, the number of task sandboxes/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Edit Task sandboxes at once" }));
+  fireEvent.change(screen.getByLabelText("Task sandboxes at once"), { target: { value: "7" } });
+  fireEvent.keyDown(screen.getByLabelText("Task sandboxes at once"), { key: "Enter" });
   await waitFor(() => expect(staged.length).toBe(1));
   expect(staged[0]).toEqual([[], { ...POLICY, max_parallel: 7 }]);
   expect(TASK_POLICY_REMOVED).toEqual(["system_parallel"]);

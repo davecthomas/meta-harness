@@ -103,7 +103,7 @@ async def test_a_drain_past_its_end_time_ends_at_the_next_pass_and_tasks_start(r
         "on GitHub, under Actions, to see where it stopped"
     ]
     assert events.changes == [
-        ("drain", "deploy", "a deploy replaces the VM"),
+        ("drain", "deploy", "a deploy replaces the server"),
         ("off", "scheduler", "the drain reached its end time"),
     ]
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Anchor, Button, Group, Loader, Paper, Stack, Text } from "@mantine/core";
-import { api, type AutoscaleStanding, type SizeRestart, type VmDemand, type VmPlan } from "../../api";
+import { api, type AutoscaleStanding, type SizeRestart, type VmDemand, type VmPlan, type VmSizeCost } from "../../api";
 import type { Run } from "../../action";
 import { ActionButton } from "../../components/ActionButton";
 import { CommandButton } from "../../components/CommandButton";
@@ -14,17 +14,28 @@ import { advancedSetting, emptiedHint } from "../config/advanced";
 import { SCALE } from "./scaleCommands";
 import { spareSaid, withSpare } from "./ScaleDemand";
 
-// Auto-scaling: whether Muxxy moves the VM to the size its work needs, between which sizes and what each costs, and where
-// the next move stands, with the button that state has. The sentences work nothing out: the plan says what the work
+// Auto-scaling: whether Muxxy moves the VM to the size its work needs, the most and the fewest task sandboxes it may
+// have and what each costs, what the VM runs now, and where the next move stands, with the button that state has. The sentences work nothing out: the plan says what the work
 // wanted (costs/sizing.py), and `autoscale` the sizes and why Muxxy has not moved (costs/autoscale.py). field: the
 // setting a link opened.
+
+// A number of task sandboxes in words: "28 task sandboxes".
+export const taskSandboxes = (count: number): string => counted(count, "task sandbox", "task sandboxes");
+
+// A size in a sentence, as the services say it (costs/machine.py server_said): "a server for 28 task sandboxes
+// (n2-highmem-32)", or its machine type alone when its slots are not known.
+export const serverSaid = (machineType: string, slots: number | null | undefined): string =>
+  slots == null ? machineType : `a server for ${taskSandboxes(slots)} (${machineType})`;
+
+// A size as a limit shows it: "28, $1,529 per month".
+const limitSaid = (size: VmSizeCost): string => `${number(size.slots)}, ${moneyWhole(size.usd_per_month)} per month`;
 
 export function ScaleAutoscale({ autoscale, plan, demand, listed, deploysUrl, field, onPick }: {
   autoscale: AutoscaleStanding;
   plan: VmPlan | null;
   demand: VmDemand;
-  // The machine types in Machine prices.
-  listed: string[];
+  // The sizes in Machine prices.
+  listed: VmSizeCost[];
   deploysUrl: string;
   field: string | null;
   onPick?: (machineType: string) => void;
@@ -39,12 +50,12 @@ export function ScaleAutoscale({ autoscale, plan, demand, listed, deploysUrl, fi
   const pressed = (answer: SizeRestart) => setUnstarted(answer.why);
   const runs = plan?.runs?.machine_type;
   const waiting = waits === "quiet" || waits === "next_deploy";
-  const range = rangeSaid(autoscale);
+  const range = nowSaid(autoscale);
   return (
     <Paper withBorder p="md" ref={box} data-testid="scale-autoscale">
       <Stack gap="sm">
         <Text fw={650}>Auto-scaling</Text>
-        <AutoscaleFields field={field} autoscale={autoscale} />
+        <AutoscaleFields field={field} autoscale={autoscale} listed={listed} />
         {range && <Text data-testid="scale-autoscale-range">{range}</Text>}
         <Group justify="space-between" align="center" wrap="wrap" gap="md">
           <Stack gap={4} style={{ flex: "1 1 20rem" }}>
@@ -70,9 +81,10 @@ export function ScaleAutoscale({ autoscale, plan, demand, listed, deploysUrl, fi
 // What the version history says of a value saved here.
 export const SAVED_HERE = "Changed on Scale and cost";
 
-// The switch and the two sizes, which are Advanced settings: each saves as it is committed, as a version of them. An
-// empty size names the one that stands for it, once the page has read the sizes with none set there.
-function AutoscaleFields({ field, autoscale }: { field: string | null; autoscale: AutoscaleStanding }) {
+// The switch and the two limits, which are Advanced settings: each saves as it is committed, as a version of them. A
+// limit saves a machine type, and reads as how many task sandboxes that size runs and what it costs. An empty one reads
+// as the size that stands for it, once the page has read the sizes with none set there.
+function AutoscaleFields({ field, autoscale, listed }: { field: string | null; autoscale: AutoscaleStanding; listed: VmSizeCost[] }) {
   const kinds = useData(api.configKinds());
   const saved = useData(api.config("advanced"));
   const document = saved.data?.document;
@@ -86,13 +98,15 @@ function AutoscaleFields({ field, autoscale }: { field: string | null; autoscale
   const on = document.autoscale === true;
   const switched = advancedSetting("autoscale");
   const { between, ceiling, floor } = autoscale;
-  const ends: [string, string | undefined][] = [
-    ["autoscale_ceiling", ceiling ? undefined : between?.largest.machine_type],
-    ["autoscale_floor", floor ? undefined : between?.smallest.machine_type],
+  const ends: [string, VmSizeCost | undefined][] = [
+    ["autoscale_ceiling", ceiling ? undefined : between?.largest],
+    ["autoscale_floor", floor ? undefined : between?.smallest],
   ];
-  const sizes = ends.map(([key, standsIn]): [string, ReactNode, string] => {
+  const of = (name: unknown) => listed.find((size) => size.machine_type === name);
+  const limits = ends.map(([key, standsIn]): [string, ReactNode, string] => {
     const setting = advancedSetting(key);
     const value = document[key];
+    const size = of(value);
     return [
       setting.label,
       <PickedName
@@ -101,7 +115,12 @@ function AutoscaleFields({ field, autoscale }: { field: string | null; autoscale
         what={setting.what ?? ""}
         where={setting.where ?? ""}
         value={typeof value === "string" ? value : ""}
-        empty={`${setting.empty}${standsIn ? ` (${standsIn})` : ""}`}
+        shown={size && limitSaid(size)}
+        said={(name) => {
+          const named = of(name);
+          return named ? `${limitSaid(named)} (${name})` : name;
+        }}
+        empty={`${setting.empty}${standsIn ? ` (${limitSaid(standsIn)})` : ""}`}
         emptied={emptiedHint(setting)}
         known={served?.[key]?.choices ?? null}
         unreadable={served?.[key]?.choices ? null : "the list was not sent"}
@@ -117,7 +136,7 @@ function AutoscaleFields({ field, autoscale }: { field: string | null; autoscale
     <Facts
       items={[
         [switched.label, <InlineField kind="switch" label={switched.label} nameByLabel value={on} switchLabel={on ? "On" : "Off"} onCommit={(next, run) => save("autoscale", next, run)} />, switched.tip],
-        ...sizes,
+        ...limits,
       ]}
     />
   );
@@ -126,75 +145,71 @@ function AutoscaleFields({ field, autoscale }: { field: string | null; autoscale
 // "Dec 23 at 4:10 PM".
 const moment = (at: string) => `${monthDay(at)} at ${time(at)}`;
 
-export function autoscaleSaid(autoscale: AutoscaleStanding, plan: VmPlan | null, demand: VmDemand, listed: string[]): string {
+export function autoscaleSaid(autoscale: AutoscaleStanding, plan: VmPlan | null, demand: VmDemand, listed: VmSizeCost[]): string {
   if (!plan) return demand.days_recorded ? "Muxxy has not worked out a size yet." : "Muxxy has no record of demand yet.";
   const { waits, machine_type: target } = autoscale;
+  const runs = plan.runs?.slots ?? null;
+  // A size's slots: what the VM is known to run at its own, else what Machine prices gives.
+  const slotsOf = (name: string) => (name === plan.runs?.machine_type ? runs : null) ?? listed.find((size) => size.machine_type === name)?.slots ?? null;
+  const said = (name: string) => serverSaid(name, slotsOf(name));
+  const to = target ? said(target) : "";
   const records = `once it has ${counted(plan.days_read, "day")} of records. It has ${number(plan.days_recorded)}.`;
   if (!autoscale.on) {
-    const would = !target ? (plan.runs ? `keep ${plan.machine_type}.` : `pick ${plan.machine_type}.`) : `move the VM to ${target}${waits === "days" ? ` ${records}` : "."}`;
+    const would = !target ? `${plan.runs ? "stay on" : "pick"} ${said(plan.machine_type)}.` : `move to ${to}${waits === "days" ? ` ${records}` : "."}`;
     return `Auto-scaling is off. Muxxy would ${would}`;
   }
-  const slots = plan.runs?.slots ?? null;
   const spare = spareSaid(plan);
-  const room = spare && ` With ${spare} the VM needs room for ${number(withSpare(plan))}.`;
-  const wanted = `${demandSaid(plan, slots)}.${nextDaysSaid(plan, slots)}${room}`;
-  const holds = slots === null ? "" : ` The VM holds ${number(slots)}.`;
+  const wanted = `${demandSaid(plan, runs)}.${nextDaysSaid(plan, runs)}${spare && ` With ${spare}, the server needs room for ${number(withSpare(plan))}.`}`;
+  const room = runs === null ? "" : spare ? ` It runs ${number(runs)}.` : ` The server can run ${number(runs)}.`;
   switch (waits) {
     case "days":
-      return `Muxxy shrinks the VM to ${target} ${records}`;
+      return `Muxxy moves to ${to} ${records}`;
     case "deploy":
-      return `A deploy is moving the VM to ${target}.`;
+      return `A deploy is moving Muxxy to ${to}.`;
     case "failed":
-      return `Muxxy could not move the VM to ${target} in ${counted(autoscale.tries, "deploy")}.`;
+      return `Muxxy could not move to ${to} in ${counted(autoscale.tries, "deploy")}.`;
     case "quiet":
     case "next_deploy":
-      return `${wanted}${holds} Muxxy moves it to ${target} ${whenSaid(autoscale)}.`;
+      return `${wanted}${room} Muxxy moves to ${to} ${whenSaid(autoscale, target !== null && slotsOf(target) !== null)}.`;
     case "largest":
-      if (!autoscale.ceiling) return `${wanted}${holds} Machine prices lists no larger size.`;
-      return listed.includes(autoscale.ceiling)
-        ? `${wanted}${holds} The largest size Muxxy may grow to holds no more.`
-        : `${wanted}${holds} Muxxy grows once you pick a largest size that is in Machine prices.`;
+      if (!autoscale.ceiling) return `${wanted}${room} Machine prices lists no larger server.`;
+      if (!listed.some((size) => size.machine_type === autoscale.ceiling))
+        return `${wanted}${room} Muxxy moves to a larger server once you pick a size in Machine prices for ${advancedSetting("autoscale_ceiling").label}.`;
+      return `${wanted}${room} ${runs === null ? "The server runs" : "That is"} the most task sandboxes auto-scaling may use.`;
     default:
-      return `${wanted}${holds}`;
+      return `${wanted}${room}`;
   }
 }
 
-// The sizes the VM stays between and what it costs per month at each, then the size it runs now, unless the one size
-// Muxxy keeps it at says that already. Empty when the sizes are not known.
-function rangeSaid({ on, between }: AutoscaleStanding): string {
-  if (!between) return "";
-  const { smallest, largest, now } = between;
-  const one = smallest.machine_type === largest.machine_type;
-  const cost = (usd: number | null) => (usd === null ? "" : `, at ${moneyWhole(usd)} per month`);
-  const kept = one
-    ? `at ${counted(smallest.slots, "sandbox", "sandboxes")}${cost(smallest.usd_per_month)}`
-    : `between ${number(smallest.slots)} and ${number(largest.slots)} sandboxes, at ${moneyWhole(smallest.usd_per_month)} to ${moneyWhole(largest.usd_per_month)} per month`;
-  const said = `${on ? "Muxxy" : "When on, Muxxy"} keeps the VM ${kept}.`;
-  if (!now || now.slots === null || (one && now.machine_type === smallest.machine_type)) return said;
-  return `${said} It holds ${number(now.slots)} now${cost(now.usd_per_month)}.`;
+// How many task sandboxes the VM runs at once now, and what it costs per month. Empty when that is not known.
+function nowSaid({ between }: AutoscaleStanding): string {
+  const now = between?.now;
+  if (!now || now.slots === null) return "";
+  return `The server runs ${taskSandboxes(now.slots)} at once now${now.usd_per_month === null ? "" : `, for ${moneyWhole(now.usd_per_month)} per month`}.`;
 }
 
-// When a move happens: at the first quiet moment Muxxy may start a deploy in, or at a set time whatever runs.
-function whenSaid({ waits, not_before: after, by }: AutoscaleStanding): string {
+// When a move happens: at the first quiet moment Muxxy may start a deploy in, or at a set time whatever runs. counts:
+// whether the words before it count task sandboxes, which "none" then stands for.
+function whenSaid({ waits, not_before: after, by }: AutoscaleStanding, counts: boolean): string {
   if (waits === "next_deploy") return `at the next deploy${by ? `, or on ${moment(by)}` : ""}`;
   if (by && by === after) return `on ${moment(by)}`;
-  return `when no sandbox is alive${after ? ` after ${moment(after)}` : ""}${by ? `, or on ${moment(by)}` : ""}`;
+  return `when ${counts ? "none" : "no task sandbox"} is in use${after ? ` after ${moment(after)}` : ""}${by ? `, or on ${moment(by)}` : ""}`;
 }
 
-// The sandboxes the work wanted, as the needs list says it (planner/actions.py demand_said): a level the VM cannot
+// The task sandboxes the work wanted, as the needs list says it (planner/actions.py demand_said): a level the VM cannot
 // hold with the spare, with its days, else the most it wanted. "At most" would be untrue of a level some days passed,
 // too few of them for the rule. The days read are those with a record while some have none.
 function demandSaid(plan: VmPlan, slots: number | null): string {
   const needed = plan.slots_needed;
-  const sandboxes = counted(needed, "sandbox", "sandboxes");
+  const sandboxes = taskSandboxes(needed);
   const minutes = counted(plan.minutes, "minute");
   const all = plan.days_recorded >= plan.days_read;
   const read = all ? ` of the last ${number(plan.days_read)}` : ` of the ${number(plan.days_recorded)} recorded`;
   const above = plan.days_above;
   if (!needed) {
-    if (above) return `Work wanted a sandbox for ${minutes} in a row on only ${counted(above, "day")}${read}`;
+    if (above) return `Work wanted a task sandbox for ${minutes} in a row on only ${counted(above, "day")}${read}`;
     const days = all ? ` in the last ${counted(plan.days_read, "day")}` : ` on the ${counted(plan.days_recorded, "day")} recorded`;
-    return `Work wanted no sandbox for ${minutes} in a row${days}`;
+    return `Work wanted no task sandbox for ${minutes} in a row${days}`;
   }
   if (slots === null || withSpare(plan) > slots) return `Work wanted ${sandboxes} for ${minutes} on ${named(plan.days.map((d) => monthDay(d.day)))}`;
   if (above) return `Work wanted more than ${sandboxes} on only ${counted(above, "day")}${read}`;

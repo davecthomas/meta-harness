@@ -598,7 +598,7 @@ def test_the_task_policy_is_a_kind_whose_parallel_limit_the_vm_caps(client, monk
     refused = client.put("/v1/config/task_policy", json={"document": too_many})
     assert refused.status_code == 422
     assert refused.json()["detail"]["reasons"] == [
-        "max_parallel 13 is more than the 12 sandboxes this deployment's VM holds. Set it to 12 or fewer"
+        "max_parallel 13 is more than the 12 task sandboxes the server can run. Set it to 12 or fewer"
     ]
 
     gone = {**policy, "review": {**policy["review"], "reviewers": ["harness:pi-gone/claude:claude-opus-5-5"]}}
@@ -651,14 +651,14 @@ def test_a_policy_the_vm_outgrew_runs_on_the_room_left_and_says_so_until_it_fits
         "setting": "task_policy.max_parallel",
         "value": "12",
         "default": "10",
-        "fix": "Set Sandboxes at once in the task policy (Configuration) to 10 or fewer",
+        "fix": "Set Task sandboxes at once in the task policy (Configuration) to 10 or fewer",
     }
     assert len(sent) == 1
 
     monkeypatch.setenv("MH_MAX_SANDBOXES", "1")
     assert store.max_parallel(report=True) == 1
     assert fallback.DEFAULTED["task_policy.max_parallel"]["fix"] == (
-        "Set Sandboxes at once in the task policy (Configuration) to 1 or fewer"
+        "Set Task sandboxes at once in the task policy (Configuration) to 1 or fewer"
     )
 
     monkeypatch.setenv("MH_MAX_SANDBOXES", "12")
@@ -669,7 +669,7 @@ def test_a_policy_the_vm_outgrew_runs_on_the_room_left_and_says_so_until_it_fits
 
 def test_with_auto_scaling_on_the_limit_is_the_vms_slots_and_every_reader_says_the_same(client, monkeypatch):
     """The scheduler's limit and the planner's `/v1/limits` follow the VM as Muxxy moves it, whatever Sandboxes at
-    once says. With auto-scaling off, Sandboxes at once limits the sandboxes again."""
+    once says. With auto-scaling off, Task sandboxes at once limits the sandboxes again."""
     from meta_harness import fallback
     from meta_harness.planner import service as planner_service
 
@@ -701,7 +701,7 @@ def test_with_auto_scaling_on_the_limit_is_the_vms_slots_and_every_reader_says_t
 
 
 def test_a_worker_starts_on_a_vm_smaller_than_the_policy_it_was_saved_for(client, monkeypatch):
-    """The VM shrank below Sandboxes at once: the worker starts, and prints the limit it runs on."""
+    """The VM shrank below Task sandboxes at once: the worker starts, and prints the limit it runs on."""
     from meta_harness.run_service import routing
 
     monkeypatch.setenv("MH_CONFIG_SOURCE", "db")

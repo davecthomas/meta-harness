@@ -33,7 +33,7 @@ BEGINS = "<!-- signals.table() begins: write it again with `uv run python -m met
 ENDS = "<!-- signals.table() ends -->"
 
 GOAL_TURN, TASK_MANAGER = "sweep", "supervisor"
-SIGN_IN, LABEL_WATCH, VM_SIZE = "tracker sign-in check", "label watch", "VM size plan"
+SIGN_IN, LABEL_WATCH, VM_SIZE = "tracker sign-in check", "label watch", "Server size plan"
 # How the table names the passes a reader knows by another name.
 CALLED = {**{name: f"the {called}" for name, called in event_checks.NAMES.items()}, former_devs.NAME: "Muxxy"}
 
@@ -176,7 +176,7 @@ ROWS = (
     ),
     Row("System health files an issue", ("health_issue_filed",)),
     Row(
-        "The VM's size changes",
+        "The server's size changes",
         ("machine_size_changed",),
         {VM_SIZE: "checks whether the work needs another size"},
         owes="Every sysadmin",
@@ -193,7 +193,7 @@ ROWS = (
 INBOX = {
     "health_issue_filed": "Every sysadmin, in the Inbox, when nobody asked for the issue",
     "task_stopped": "Every sysadmin but the goal's owner, in the Inbox",
-    "machine_size_changed": "Every sysadmin, in the Inbox, when auto-scaling resized the VM",
+    "machine_size_changed": "Every sysadmin, in the Inbox, when auto-scaling resized the server",
 }
 # Who a notice tells and when, by its kind (notices.KINDS).
 NOTICES = {

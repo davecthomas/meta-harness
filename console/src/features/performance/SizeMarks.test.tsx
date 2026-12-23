@@ -14,7 +14,7 @@ test("a change falls where its time is among the chart's buckets, and nowhere ou
 
 test("no line runs through a label: the labels sit in rows above every line", () => {
   // Three changes close together near the right edge, as production's were, so labels flip and stack.
-  const mark = (at: string, machine_type: string, slots: number) => ({ at, machine_type, slots, label: `${machine_type}, ${slots} slots`, change: "" });
+  const mark = (at: string, machine_type: string, slots: number) => ({ at, machine_type, slots, label: `${machine_type}, ${slots} task sandboxes`, change: "" });
   const marks = [mark("2026-11-29T22:57:43Z", "e2-standard-32", 12), mark("2026-12-04T17:37:49Z", "n2-standard-48", 14), mark("2026-12-09T01:25:12Z", "e2-highmem-16", 12)];
   const xs: Record<string, number> = { "e2-standard-32": 915, "n2-standard-48": 1042, "e2-highmem-16": 1157 };
   const { container } = render(

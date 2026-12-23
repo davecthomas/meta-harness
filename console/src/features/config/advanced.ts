@@ -47,6 +47,9 @@ export interface AdvancedSection {
   settings: AdvancedSetting[];
 }
 
+// What a task sandbox is: the info beside each number of them, on Scale and cost, User statistics, Task policy and here.
+export const TASK_SANDBOX_INFO = "A task sandbox is where Muxxy works on one task. More task sandboxes mean more tasks worked on at the same time.";
+
 export const ADVANCED_SECTIONS: AdvancedSection[] = [
   {
     key: "spending", title: "Spending",
@@ -82,13 +85,13 @@ export const ADVANCED_SECTIONS: AdvancedSection[] = [
       { key: "failed_run_days", label: "Days Muxxy keeps a failed run's folder", type: "days", tip: "How long Muxxy keeps the run folder of a failed task after its last change. A retry in that time goes on from the work it kept." },
       { key: "egress_check_run_days", label: "Days Muxxy keeps a failed egress check's folder", type: "days", tip: "How long Muxxy keeps an egress check's folder after its last change." },
       { key: "sandbox_services", label: "Database beside every run", type: "switch", tip: "Whether each run gets a database of its own beside it." },
-      { key: "autoscale_minutes", label: "Minutes work must want a sandbox to count", type: "whole_number", per: "minutes", tip: "How many minutes in a row work must want a number of sandboxes before Muxxy counts it toward the VM's size. Scale and cost shows the size that gives." },
-      { key: "autoscale_repeat_days", label: "Days a level must be reached", type: "whole_number", per: "days", tip: "On how many days work must want that many sandboxes. Two days next to each other count once. At 1, one busy day is enough." },
+      { key: "autoscale_minutes", label: "Minutes work must want a task sandbox to count", type: "whole_number", per: "minutes", tip: "How many minutes in a row work must want a number of task sandboxes before Muxxy counts it toward the server's size. Scale and cost shows the size that gives." },
+      { key: "autoscale_repeat_days", label: "Days a level must be reached", type: "whole_number", per: "days", tip: "On how many days work must want that many task sandboxes. Two days next to each other count once. At 1, one busy day is enough." },
       { key: "autoscale_days", label: "Days of demand Muxxy reads", type: "days", tip: "How many days back Muxxy reads, today included. It picks a smaller size only when it has a record of each of them." },
-      { key: "autoscale_spare_percent", label: "Spare room on the VM", type: "percent", tip: "How much room Muxxy adds to what the work wanted when it sizes the VM, rounded up to a whole sandbox. At 15%, work that wanted 11 sandboxes gets a VM that holds at least 13." },
-      { key: "autoscale", label: "Resize the VM by itself", type: "switch", tip: "Whether Muxxy moves its VM to the size its work needs. It moves when no sandbox is alive, or after 24 hours for a larger size. Muxxy stops for a few minutes while the VM moves. While this is on, the VM's slots are the most sandboxes at once." },
-      { key: "autoscale_ceiling", label: "Largest size Muxxy may grow to", type: "choice", what: "machine type", where: "Machine prices", empty: "Automatic", tip: "The largest size Muxxy may move its VM to by itself, from Machine prices. With none set, it is the largest size there." },
-      { key: "autoscale_floor", label: "Smallest size Muxxy may shrink to", type: "choice", what: "machine type", where: "Machine prices", empty: "Automatic", refused: "Pick a smallest size", tip: "The smallest size Muxxy may move its VM to by itself, from Machine prices. With none set, it is the smallest size there. Set one to keep room for work you know is coming." },
+      { key: "autoscale_spare_percent", label: "Spare room on the server", type: "percent", tip: "How much room Muxxy adds to what the work wanted when it sizes the server, rounded up to a whole task sandbox. At 15%, work that wanted 11 task sandboxes gets a server that can run at least 13." },
+      { key: "autoscale", label: "Auto-scaling", type: "switch", tip: "Whether Muxxy moves to a larger or smaller server as its work needs. It moves when no task sandbox is in use, or after 24 hours for a larger server. Muxxy stops for a few minutes while it moves. While this is on, Muxxy may use every task sandbox the server can run." },
+      { key: "autoscale_ceiling", label: "Most task sandboxes at once", type: "choice", what: "machine type", where: "Machine prices", empty: "Automatic", tip: `${TASK_SANDBOX_INFO} This is the largest server auto-scaling may move to, from Machine prices. With none set, it is the largest one there.` },
+      { key: "autoscale_floor", label: "Fewest task sandboxes at once", type: "choice", what: "machine type", where: "Machine prices", empty: "Automatic", refused: "Fewest task sandboxes at once", tip: `${TASK_SANDBOX_INFO} This is the smallest server auto-scaling may move to, from Machine prices. With none set, it is the smallest one there. Set one to keep room for work you know is coming.` },
     ],
   },
   {

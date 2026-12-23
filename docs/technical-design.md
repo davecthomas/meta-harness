@@ -3192,8 +3192,9 @@ on System health.
 
 A resize auto-scaling asked for is one as well. `machine_size_changed` says who asked for the machine type and what the
 VM costs per month at the old and the new one (VM size changes, under Errors and costs). The item reads "Auto-scaling
-resized the VM from <old size> to <new size>." and says how much more or less the VM costs per month, to the dollar.
-When Machine prices lacks either size, or the cost is the same to the dollar, it gives the two sizes alone. It links to
+resized the server from 12 task sandboxes to 28." and says how much more or less the server costs per month, to the
+dollar. When the event lacks either number, or both are the same, it names the two machine types in their place. When
+Machine prices lacks either size, or the cost is the same to the dollar, it says nothing of the cost. It links to
 Scale and cost and is marked `notify`. The ask is auto-scaling's too when a sysadmin pressed Move now or Try again for
 the size it picked, so every other sysadmin hears of that resize as well. A resize a person asked for on Scale and
 cost makes no item, and neither does a change of run slots alone.
@@ -4555,7 +4556,7 @@ switch and the systems outside Muxxy first, then for each task at its goal, its 
 paths and, last, whether a sandbox is free. The first that holds the task is its reason.
 
 - **Kill switch:** `stop` and `drain` start no new sandbox.
-- **Sandboxes at once:** the task policy's `max_parallel` (10 as shipped) is the most sandboxes alive at once, across
+- **Task sandboxes at once:** the task policy's `max_parallel` (10 as shipped) is the most sandboxes alive at once, across
   all goals. A queued task starts only with a free [sandbox slot](#sandbox-slots-and-demand), which becomes its first
   run's. A task that waits for one has the hold `system_parallel`. This is checked last, so nothing else held that
   task at that pass. Smoke tasks are exempt.
@@ -5287,7 +5288,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A goal starts or stops watching a label | `goal_watch_set` | The label watch looks for the label's new issues. | The goal's owner, in Needs you. |
 | A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
 | A change to Muxxy waits for approval, is approved or is sent back | `approval_waits`, `approval_given`, `approval_sent_back` | An answer moves the change in the same request. | Whoever may approve it, or its author once it is sent back, in Needs you. |
-| A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The VM size plan looks again. | Nobody. |
+| A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The Server size plan looks again. | Nobody. |
 | A user's role changes, or their access ends | `user_role_changed`, `user_deprovisioned` | Muxxy ends what a former Muxxy dev has open on Muxxy's own repo. | Nobody. |
 | A user adds or removes a key or a GitHub connection | `user_key_set`, `user_key_removed`, `github_connected`, `github_disconnected` | Nothing. | The user, in Needs you. |
 | A user signs in for the first time | `user_first_sign_in` | Nothing. | Every sysadmin, in the Inbox. |
@@ -5295,7 +5296,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A system outside Muxxy goes down or comes back | `outside_observed` | The Task Manager goes on with the tasks that waited on the system. The scheduler holds queued tasks while it is down. | Nobody. |
 | Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin, in Needs you. |
 | System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
-| The VM's size changes | `machine_size_changed` | At its next timer turn, the VM size plan checks whether the work needs another size. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when auto-scaling resized the VM. |
+| The server's size changes | `machine_size_changed` | At its next timer turn, the Server size plan checks whether the work needs another size. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when auto-scaling resized the server. |
 | A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
 | Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, shipped version. | Whoever hears of the change it leads to. |
 
@@ -5696,7 +5697,7 @@ both raises an error.
 - **Cost chart views:** the cost chart opens as stacked areas, and the buttons under it switch to stacked bars or a
   table; the browser keeps the pick. The filters name themselves inside their fields, which leaves out a row of labels.
 - **VM size changes:** both cost charts draw a line at each change of the VM's size, labeled with the new size
-  ("e2-highmem-16, 12 slots"); hovering or focusing the line shows the change. `costs.machine_size` holds each size
+  ("e2-highmem-16, 12 task sandboxes"); hovering or focusing the line shows the change. `costs.machine_size` holds each size
   and when it took effect (`costs/machine.py`). A resize stops and starts the VM, so as the planner starts it reads
   the machine type from the metadata server and the run slots from `MH_MAX_SANDBOXES`, and records a size that
   differs from the last, with a `machine_size_changed` event. The event says who asked for the machine type: a person,
@@ -5757,13 +5758,13 @@ both raises an error.
     each is its default, so auto-scaling is off for that read. A read for each setting could fail for the largest size
     alone and leave auto-scaling on with no limit.
 
-  The planner's `VM size plan` pass (`costs/autoscale.py`) works this out every 5 minutes and keeps it in the one row
+  The planner's `Server size plan` pass (`costs/autoscale.py`) works this out every 5 minutes and keeps it in the one row
   of `costs.size_plan`, with the spare it was worked out with (`spare_percent`). A saved setting wakes it too. It sends
   `vm_size_planned` when the size picked, the slots needed, the spare or what the move waits for (`waits`) changes. The
   event's `slots_needed` has no spare in it. The page names the size in its row, and draws each day's demand against the
   slots the VM had (`ScaleDemand.tsx`), with a line at the slots needed with their spare and a day that has no record
   shaded. A tile says how that demand would go at the size picked.
-- **Auto-scaling:** with the Advanced setting Resize the VM by itself (`autoscale`, off as shipped), the same pass moves
+- **Auto-scaling:** with the Advanced setting Auto-scaling (`autoscale`, off as shipped), the same pass moves
   the VM to the size picked. It asks as the Restart button does, and a deploy applies the ask. The switch is all it
   needs: with no size set, Machine prices alone limits the size. A save refuses a smallest size that holds more than
   the largest and, with the switch on, a size Machine prices does not list.
@@ -5776,12 +5777,14 @@ both raises an error.
     except for the ask it was for. A merge's deploy may apply the open ask.
   - **Ends:** Muxxy cancels its own ask once the pick is another size or auto-scaling goes off. Three deploys that
     could not apply it fail it, and Muxxy does not ask for that size again until a sysadmin presses Try again.
-  - **The page:** the Auto-scaling box (`ScaleAutoscale.tsx`) has the switch and the two sizes, saved as Advanced
-    settings. A size not set reads Automatic, with the machine type that stands for it. One line under them says between
-    how many sandboxes Muxxy keeps the VM, what the VM costs per month at each end, and the same of the size it runs
-    now. It comes from `autoscale.between`: the smallest and the largest size the rule may pick (`sizing.span`) and the
-    VM's own. The line is left out while a saved size that has left Machine prices stands for a VM whose own size the
-    list lacks. Then one sentence says where the next move stands (`autoscale.standing`, served as `autoscale`). It also
+  - **The page:** the Auto-scaling box (`ScaleAutoscale.tsx`) has the switch and the two sizes, Most task
+    sandboxes at once (`autoscale_ceiling`) and Fewest task sandboxes at once (`autoscale_floor`), saved as Advanced
+    settings. Each saves a machine type, and reads as the number of sandboxes it runs and its cost per month. The list
+    to pick from names the machine type too. A size not set reads Automatic, with the same two figures of the size that
+    stands for it. One line under them says how many sandboxes the VM runs at once now and what it costs per month.
+    Both come from `autoscale.between`: the smallest and the largest size the rule may pick (`sizing.span`) and the
+    VM's own. It is empty while a saved size that has left Machine prices stands for a VM whose own size the list
+    lacks, and the line is then left out. Then one sentence says where the next move stands (`autoscale.standing`, served as `autoscale`). It also
     says when no size Muxxy may pick holds what the work needs. A move that waits has Move now
     (`POST /v1/costs/scale/move-now`), which starts a deploy whatever runs, and Stay, which cancels the ask and turns
     auto-scaling off. A failed one has Try again (`POST /v1/costs/scale/try-again`).

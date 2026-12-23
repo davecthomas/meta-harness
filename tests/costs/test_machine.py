@@ -253,8 +253,8 @@ def test_the_marks_are_the_changes_in_the_days_asked_for(clean):
         late = machine.marks(conn, date(2026, 12, 9), date(2026, 12, 9))
 
     assert [m["at"] for m in found] == ["2026-11-29T22:57:43+00:00", "2026-12-04T17:37:49+00:00"]
-    assert found[0]["label"] == "e2-standard-32, 12 slots"
-    assert found[1]["change"] == "e2-standard-32, 12 slots to n2-standard-48, 14 slots"
+    assert found[0]["label"] == "e2-standard-32, 12 task sandboxes"
+    assert found[1]["change"] == "e2-standard-32, 12 task sandboxes to n2-standard-48, 14 task sandboxes"
     assert [m["machine_type"] for m in late] == ["e2-highmem-16"]
     assert len(events.emitted) == 3, "each change is announced, and the first size is no change"
 
@@ -288,7 +288,7 @@ def test_an_admin_records_an_earlier_change_and_both_charts_get_its_mark(clean):
 
         span = {"from": "2026-12-01", "to": "2026-12-05"}
         [mark] = client.get("/v1/costs", params=span).json()["marks"]
-        assert mark["label"] == "n2-standard-48, 14 slots" and mark["at"] == "2026-12-04T17:37:49+00:00"
+        assert mark["label"] == "n2-standard-48, 14 task sandboxes" and mark["at"] == "2026-12-04T17:37:49+00:00"
         assert client.get("/v1/costs", params={"from": "2026-12-05", "to": "2026-12-08"}).json()["marks"] == []
 
         assert client.post("/v1/costs/sizes", json={**change, "changed_at": "2099-01-01T00:00:00Z"}).status_code == 422

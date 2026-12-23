@@ -530,7 +530,7 @@ SETTINGS: dict[str, Setting] = {
             key="autoscale_minutes",
             section="runs",
             type=WHOLE_NUMBER,
-            label="Minutes work must want a sandbox to count",
+            label="Minutes work must want a task sandbox to count",
             default=_constant(10),
             source="constant",
             least=Decimal(1),
@@ -562,7 +562,7 @@ SETTINGS: dict[str, Setting] = {
             key="autoscale_spare_percent",
             section="runs",
             type=PERCENT,
-            label="Spare room on the VM",
+            label="Spare room on the server",
             default=_constant(15),
             source="constant",
             least=Decimal(0),
@@ -574,7 +574,7 @@ SETTINGS: dict[str, Setting] = {
             key="autoscale",
             section="runs",
             type=SWITCH,
-            label="Resize the VM by itself",
+            label="Auto-scaling",
             default=_constant(False),
             source="constant",
         ),
@@ -592,8 +592,8 @@ SETTINGS: dict[str, Setting] = {
                 reads=("machine_prices",),
             )
             for key, label in (
-                ("autoscale_ceiling", "Largest size Muxxy may grow to"),
-                ("autoscale_floor", "Smallest size Muxxy may shrink to"),
+                ("autoscale_ceiling", "Most task sandboxes at once"),
+                ("autoscale_floor", "Fewest task sandboxes at once"),
             )
         ),
         Setting(
@@ -860,7 +860,7 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]] | None = N
 
 # What a save says when the two sizes Muxxy keeps its VM between do not fit each other. The console shows it at the size
 # it is about (advanced.ts `refused`).
-PICK_FLOOR = "Pick a smallest size that holds no more than the largest."
+PICK_FLOOR = "Fewest task sandboxes at once must be no more than the most."
 
 
 def _autoscale_problems(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
@@ -888,7 +888,7 @@ def _slots_of_machines(others: dict[str, dict[str, Any]]) -> dict[str, int]:
 
 
 def turn_off_autoscale(conn: "psycopg.Connection", who: str, note: str) -> dict[str, Any] | None:
-    """Turns off Resize the VM by itself, when a person chooses the VM's size. Returns the version saved, None when it
+    """Turns off Auto-scaling, when a person chooses the VM's size. Returns the version saved, None when it
     was off. The rest of the document is kept as it is and not checked again, so no other setting can stop it. Where
     services read files, no one saves a setting, and nothing changes."""
     from meta_harness.config import store

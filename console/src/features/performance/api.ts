@@ -44,7 +44,7 @@ export interface Costs {
 }
 
 // A change of the VM's size (costs/machine.py): when it took effect, the new size, the label a chart's line shows
-// ("e2-highmem-16, 12 slots"), and the change in words for its hover.
+// ("e2-highmem-16, 12 task sandboxes"), and the change in words for its hover.
 export interface SizeMark {
   at: string;
   machine_type: string;
