@@ -589,7 +589,7 @@ def test_a_feature_goal_saved_without_starting_plans_when_it_is_first_resumed(wo
 def test_a_fix_goal_needs_a_label_or_issues_and_waits_with_none_open(world, real_plans):
     client, _, _, tasks = world
     bare = client.post("/v1/goals", json={"statement": "Fix bugs", "repos": [REPO]}, headers=OPERATOR)
-    assert bare.status_code == 422
+    assert bare.status_code == 422 and "label" in bare.text
     fix = client.post(
         "/v1/goals", json={"statement": "Fix bugs", "repos": [REPO], "label": "bug-x"}, headers=OPERATOR
     ).json()
@@ -1053,6 +1053,7 @@ def test_a_goal_with_issues_is_planned_at_save_over_those_issues_and_nothing_sta
     goal, (first, second) = _labeled(client, github, ["Crash on save", "Wrong total"])
 
     assert (goal["status"], goal["planned"], goal["started_at"]) == ("planning", True, None)
+    assert not goal["plan_approved_at"]
     [task] = [t for t in tasks.tasks.values() if t.get("goal_id") == goal["id"]]
     assert task["task_type"] == "plan"
     # The planning task reads the goal's issues together, each with its ref and text.

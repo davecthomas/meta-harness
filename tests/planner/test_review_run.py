@@ -301,6 +301,7 @@ def test_a_version_whose_review_could_not_start_is_reviewed_again_only_when_a_pe
     assert (
         run.events.events[-1][0] == review_run.finished(run.subject) and run.events.events[-1][1]["state"] == "failed"
     )
+    assert review_run.standing(run.rows(), run.v(1)) == review_run.UNFINISHED
 
     assert run.start(item) is None
     task = run.start(item, asked_by="dave")
@@ -444,7 +445,8 @@ def test_standing_current_and_groups_say_where_the_review_stands_and_what_it_fou
     assert review["findings"][0]["says"] == "WRONG." and "shown_says" not in review["findings"][0], "as served"
     assert [f["id"] for f in review_run.open_blocking(run.subject, run.goal["id"])] == [run.id(1, 1)]
 
-    review_run.settle(run.subject, run.goal["id"], [run.id(1, 1)], review_run.DISMISSED)
+    assert review_run.settle(run.subject, run.goal["id"], [run.id(1, 1)], review_run.DISMISSED) == 1
+    assert review_run.settle(run.subject, run.goal["id"], [run.id(1, 1)], review_run.DISMISSED) == 0, "it was already"
     review_run.settle(run.subject, run.goal["id"], [run.id(1, 2)], review_run.REVISED)
     assert stands() == review_run.PASSED, "nothing that blocks is open"
     review = review_run.current(run.subject, run.goal["id"])

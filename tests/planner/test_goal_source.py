@@ -89,6 +89,7 @@ def test_a_goal_from_more_than_one_source_keeps_each(world):  # noqa: F811
 def test_a_changed_label_or_description_keeps_the_source(world):  # noqa: F811
     client, *_ = world
     goal = _goal(client, label="muxxy-pri-2")
+    assert goal["source"] == ["muxxy-pri-2"]
     changed = client.patch(
         f"/v1/goals/{goal['id']}", json={"label": "other", "statement": "A new description"}, headers=OPERATOR
     )

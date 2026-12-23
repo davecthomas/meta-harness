@@ -77,6 +77,7 @@ def test_a_goal_saved_and_started_later_does_not_count_the_time_it_was_saved():
     log = Log().status(120, "paused", "active")
     got = run(goal("active", started=120), log, now=150)
     assert got["running_seconds"] == seconds(30)
+    assert got["running_since"] == at(120).isoformat()
     saved = run(goal("paused", started=None), Log(), now=150)
     assert saved["running_seconds"] == 0 and saved["running_since"] is None
 

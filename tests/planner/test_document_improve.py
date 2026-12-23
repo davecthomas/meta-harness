@@ -205,6 +205,7 @@ def test_the_merged_fix_gets_a_new_review_and_the_goal_ends_improved(world, host
     assert document_fix.rows(goal["id"])[0].state == "landed"
     assert specs.of(goal["id"])["text"] == FIXED, "the document is read again where it lives"
     assert len(_reviews(tasks, goal)) == 2, "the new version gets its review"
+    assert review_run.current(document_review.DOCUMENT, goal["id"])["state"] == "running"
     [(_, number, body)] = host["comments"]
     assert number == 7 and "- d1-2, line 1: CSV?" in body, "the advice's question is left for the author"
 

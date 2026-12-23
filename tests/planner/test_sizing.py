@@ -80,13 +80,20 @@ def test_checks_the_issue_has_that_the_model_calls_missing_are_a_doubt_with_its_
     assert (outcome.missing, outcome.doubts) == (["testable_outcome"], [])
 
 
-def test_an_issue_with_no_checks_section_is_missing_them_whatever_the_model_says():
-    issue = _issue("Fix it.\n\nPaths: src", paths=("src",))
-    for said in ([], ["acceptance_checks"], ["paths"]):
-        data = {"size": "small", "reasons": [], "missing": said, "missing_reason": "none listed", "split": []}
+@pytest.mark.parametrize(
+    ("issue", "lacks", "has"),
+    [
+        (_issue("Fix it.\n\nPaths: src", paths=("src",)), "acceptance_checks", "paths"),
+        (_issue(f"Fix it.\n\n{CHECKS}", checks=("make test",)), "paths", "acceptance_checks"),
+    ],
+    ids=["no checks section", "no paths line"],
+)
+def test_an_issue_is_missing_the_part_it_lacks_whatever_the_model_says(issue, lacks, has):
+    for said in ([], [lacks], [has], [has, lacks]):
+        data = {"size": "small", "reasons": [], "missing": said, "missing_reason": "checks look thin", "split": []}
         sized = sizing.parse(data, issue, "m", "0")
-        assert sized.missing == ["acceptance_checks"], said
-        assert [d["part"] for d in sized.doubts] == (["paths"] if "paths" in said else []), said
+        assert sized.missing == [lacks], said
+        assert [d["part"] for d in sized.doubts] == ([has] if has in said else []), said
 
 
 def test_an_issue_with_no_paths_line_is_missing_it_whatever_the_model_says():
@@ -648,7 +655,8 @@ def test_an_issue_with_no_checks_anywhere_is_sized_and_runs_with_the_gap_shown(w
 
     assert swept["refused"] == [] and swept["joined"] == [ref]
     assert [p["ref"] for p in _payloads(events, "issue_sized")] == [ref]
-    assert _task(tasks, ref)["acceptance_checks"] == [], "it runs with no checks"
+    task = _task(tasks, ref)
+    assert (task["status"], task["acceptance_checks"]) == ("queued", []), "it runs with no checks"
     card = _shown(client, goal)[ref]
     assert card["missing"] == ["acceptance_checks"] and card["refused_reason"] is None
 

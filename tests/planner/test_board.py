@@ -408,6 +408,8 @@ def test_an_open_split_issue_stands_where_its_parts_do_and_runs_only_while_a_par
     assert _column(_split(1, 11, 12), _part(11, "failed"), _part(12, "queued")) == "stopped"
     assert _column(_split(1, 11, 12), _part(11, "failed"), _part(12, "running")) == "running"
     assert _column(_part(11, "failed"), _split(1, 11, 12), _part(12, "queued")) == "stopped"
+    one_left = _place([_split(1, 11, 12), _closed(11), _part(12, "running")])[_ref(1)]
+    assert (one_left["column"], one_left["says"]) == ("running", "Split into 2 parts: 1 done, 1 at work")
     assert _column(_split(1, 11, 12), _closed(11), _closed(12)) == "done"
     merged = _part(11, "closed", pr_url=PR, pr_state="merged")
     assert _column(_split(1, 11, 12), merged, _part(12, "closed")) == "done"
@@ -567,6 +569,7 @@ def test_a_split_issue_has_no_card_and_opens_its_parts_tasks():
         "parts": [{"ref": "github:o/r#2", "task_id": "t2"}, {"ref": "github:o/r#3", "task_id": None}],
     }
     assert found["github:o/r#2"]["card"] is True
+    assert found["github:o/r#2"]["opens"] == {"kind": "task", "task_id": "t2"}
 
 
 def test_the_planner_counts_an_issue_by_the_rule_its_card_is_served_by():

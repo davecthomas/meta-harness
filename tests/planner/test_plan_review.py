@@ -117,7 +117,8 @@ def test_every_reviewer_of_another_family_is_kept_in_order_and_the_planners_fami
     assert plan_review.pick("harness:pi-plan/claude:x", [b]) == []
 
 
-def test_the_review_pins_every_reviewer_of_another_family_in_order(world, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("count", [1, 2])
+def test_the_review_pins_every_reviewer_of_another_family_in_order(world, monkeypatch, count):  # noqa: F811
     client, events, _, tasks = world
     goal = _feature(client, autonomy="ask", adversarial_review=True)
     _planned(client, events, tasks, goal, [draft("store")])
@@ -126,8 +127,8 @@ def test_the_review_pins_every_reviewer_of_another_family_in_order(world, monkey
         c for c in ("harness:r/claude:m", "harness:r/openai-responses:m") if plan_review.engine_of(c) == planner
     )
     other = [c for c in ("harness:r/claude:m2", "harness:r/openai-responses:m2", "harness:r/gemini:m2") if c != same]
-    other = [c for c in other if plan_review.engine_of(c) != planner][:2]
-    monkeypatch.setattr(plan_review, "reviewers", lambda: [other[0], same, other[1]])
+    other = [c for c in other if plan_review.engine_of(c) != planner][:count]
+    monkeypatch.setattr(plan_review, "reviewers", lambda: [other[0], same, *other[1:]])
     _review(client, tasks, events, goal)
     task = next(t for t in tasks.tasks.values() if is_plan_review(t))
     assert task["pin"] == ",".join(other)

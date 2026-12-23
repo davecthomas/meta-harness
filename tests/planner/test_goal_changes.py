@@ -106,7 +106,7 @@ def test_a_met_goal_says_to_reopen_it_first(world):
     assert "goal_change_asked" not in events.types()
 
 
-def test_the_same_change_sent_again_before_a_plan_takes_it_in_is_saved_once(world):
+def test_a_change_is_saved_once_with_who_and_when_though_sent_again_before_a_plan_takes_it_in(world):
     client, events, _ = world
     goal = _feature(client)
     assert _ask(client, goal["id"], "Also export to CSV.").status_code == 200
@@ -114,7 +114,9 @@ def test_the_same_change_sent_again_before_a_plan_takes_it_in_is_saved_once(worl
     again = _ask(client, goal["id"], "  Also export to CSV. ")
 
     assert again.status_code == 200, again.text
-    assert [c["text"] for c in again.json()["changes"]] == ["Also export to CSV."]
+    [change] = again.json()["changes"]
+    assert (change["text"], change["by"], change["plan_version"]) == ("Also export to CSV.", "dave", None)
+    assert change["at"]
     assert events.types().count("goal_change_asked") == 1
     # Another change between the two is not the newest waiting one, so the second ask is saved as asked.
     assert _ask(client, goal["id"], "Keep it small.").status_code == 200

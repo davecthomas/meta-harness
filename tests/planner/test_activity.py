@@ -215,6 +215,7 @@ def test_an_event_just_after_new_year_in_utc_is_in_the_year_before_in_a_zone_beh
     found = activity.activity([pull], reader, NOW, tz=CHICAGO, year=2025)
     assert day_of(found)["2025-12-31"]["merged"] == 1
     assert activity.activity([pull], reader, NOW, tz=CHICAGO, year=2026)["total"] == 0
+    assert set(day_of(activity.activity([pull], reader, NOW, year=2026))) == {"2026-01-01"}, "UTC with no zone"
 
 
 def test_a_year_shows_only_pull_requests_with_a_contribution_in_it_and_first_year_is_the_oldest_task() -> None:
@@ -224,6 +225,8 @@ def test_a_year_shows_only_pull_requests_with_a_contribution_in_it_and_first_yea
     assert [r["repo"] for r in found["repos"]] == ["o/new"]
     assert found["first_year"] == 2024
     assert activity.activity([old, new], at_time(), NOW, year=2025)["repos"] == []
+    unopened = task("t-none", "o/r", 0, created_at="2022-01-01T10:00:00+00:00", pr_url=None)
+    assert activity.activity([unopened, old, new], at_time(), NOW, year=2026)["first_year"] == 2024, "no pull request"
 
 
 @pytest.mark.parametrize("year", [1999, 2027])

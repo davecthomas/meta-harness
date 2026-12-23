@@ -441,17 +441,24 @@ def test_every_goal_answer_and_short_list_says_a_goal_that_stopped_after_its_pla
     goal = _feature(client, stops_after="plan", title=f"Exports {uuid.uuid4().hex[:8]}")
     assert (goal["stage"], goal["ending"]) == ("plan", None), "the create answer"
     assert not {"goal_type", "stops_after"} & set(goal)
+    shown = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    assert (shown["stage"], shown["ending"]) == ("plan", None), "the goal's own read"
+    assert shown["awaited"]["tasks"]["kind"] == "goal_plan_only_awaited"
     _planned(client, events, tasks, goal, [draft("store")])
     assert client.post(f"/v1/goals/{goal['id']}/approve", headers=OPERATOR).status_code == 200
 
     found = client.get("/v1/search", params={"q": goal["title"]}, headers=OPERATOR).json()["goals"]
     assert [(g["status"], g["stage"], g["ending"]) for g in found] == [("paused", "plan", "planned")]
     assert "started_at" in found[0]
+    listed = next(g for g in client.get("/v1/goals", headers=OPERATOR).json()["goals"] if g["id"] == goal["id"])
+    assert (listed["stage"], listed["ending"]) == ("plan", "planned"), "the list of goals"
 
     paused = client.post(f"/v1/goals/{goal['id']}/pause", headers=OPERATOR).json()
     assert (paused["stage"], paused["ending"]) == ("plan", "planned"), "the pause answer"
     built = client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR).json()
     assert (built["status"], built["stage"], built["ending"]) == ("active", "build", None), "Build this plan's answer"
+    shown = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    assert (shown["status"], shown["stage"], shown["ending"]) == ("active", "build", None), "and the read after it"
     assert not {"goal_type", "stops_after"} & set(built)
     canceled = client.post(f"/v1/goals/{goal['id']}/cancel", headers=OPERATOR).json()
     assert (canceled["status"], canceled["ending"]) == ("canceled", None)

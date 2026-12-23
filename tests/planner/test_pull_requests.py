@@ -476,7 +476,15 @@ async def test_the_sweep_records_what_checks_state_says_for_every_mix():
     }
     assert events.events[-1]["event_id"] == run_events.checks_id("t-7", "h7", "stopped", ["web"])
 
-    # A replaced check whose newer run passed on the same commit is that run's: passed.
+    # Every failure the base's, and no stop beside it: passed, with the base's failure listed apart.
+    host.runs["h7"] = [_run("lint"), _run("tests", ended=FAILED)]
+    await _watch(tasks, host, events)
+    assert events.events[-1]["payload"] == {"head_sha": "h7", "state": "passed", "failed": [], "inherited": ["tests"]}
+
+    # A replaced check is its newer run's on the same commit: failed when that one failed, passed when it passed.
+    host.runs["h7"] = [replaced, _run("web", ended=FAILED)]
+    await _watch(tasks, host, events)
+    assert events.events[-1]["payload"] == {"head_sha": "h7", "state": "failed", "failed": ["web"]}
     host.runs["h7"] = [replaced, _run("web"), _run("lint")]
     await _watch(tasks, host, events)
     assert events.events[-1]["payload"] == {"head_sha": "h7", "state": "passed", "failed": []}

@@ -601,6 +601,7 @@ def test_plan_again_that_plans_the_issue_says_each_hold_that_lifted_once(client,
     assert pressed.status_code == 200 and pressed.json()["lifted"] is True, pressed.text
     assert set(_plan_issues(goal)) == set(refs)
     assert _released(events) == refs
+    assert all(_link(ref)["held_kind"] != plan_holds.HOLD and _cause(ref) is None for ref in refs)
 
 
 @pytest.mark.parametrize("fails", ["starts no run", "says why", "raises"])

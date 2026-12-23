@@ -73,7 +73,9 @@ def _filed(events: Events, signature: str, **more: Any) -> None:
     _event(events, "health_issue_filed", {"signature": signature, "ref": "VL-1", "by": "automatic", **more})
 
 
-def test_an_issue_filed_on_its_own_informs_a_sysadmin_with_its_link_and_is_no_need(world: World) -> None:
+def test_an_issue_filed_on_its_own_informs_a_sysadmin_with_its_link_and_is_no_notification_and_no_need(
+    world: World,
+) -> None:
     http, events, signature = world
     _filed(events, signature)
     # One a sysadmin filed by the button is theirs already: it informs nobody.
@@ -82,7 +84,8 @@ def test_an_issue_filed_on_its_own_informs_a_sysadmin_with_its_link_and_is_no_ne
     assert [(i["kind"], i["title"], i["href"], i["to"]) for i in served["informs"]] == [
         ("issue_filed", "could not write the update", ISSUE, "")
     ]
-    # Never counted, never a need.
+    # Never a notification, never counted, never a need.
+    assert [i["notify"] for i in served["informs"]] == [False]
     assert served["count"] == len(served["needs"])
     assert not {i["key"] for i in served["informs"]} & {n["key"] for n in served["needs"]}
 

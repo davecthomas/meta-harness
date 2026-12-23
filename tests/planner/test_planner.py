@@ -392,7 +392,7 @@ async def test_a_sweep_turns_labeled_issues_into_tasks_once(api, parts):
     with_checks = tracker.add(
         "davecthomas/meta-harness",
         _number(),
-        body="Broken.\n\n## Acceptance checks\n- `make test`\n",
+        body="Broken.\n\nPaths: docs\n\n## Acceptance checks\n- `make test`\n",
         labels=[label],
     )
     defaults = tracker.add("davecthomas/meta-harness", _number(), body="Also broken.", labels=[label])
@@ -403,6 +403,7 @@ async def test_a_sweep_turns_labeled_issues_into_tasks_once(api, parts):
     by_ref = {t["external_ref"]: t for t in tasks.tasks.values()}
     assert by_ref[with_checks]["acceptance_checks"] == ["make test"]
     assert by_ref[defaults]["acceptance_checks"] == ["uv sync", "uv run ruff check .", "uv run pytest -q"]
+    assert (by_ref[with_checks]["paths"], by_ref[defaults]["paths"]) == (["docs"], None)
     assert by_ref[with_checks]["goal_id"] == goal["id"]
     shown = api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
     assert {i["ref"] for i in shown["issues"]} == {with_checks, defaults}
