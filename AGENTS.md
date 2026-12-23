@@ -53,6 +53,15 @@ is. Its Classes section lists the main classes.
   skipped on main is one main passes, and the deploy waits only for the rest
   (`deploy/main_checks.py`).
 
+## Tests
+
+- Before you add a test, search for one that already checks the behavior. Add to it when the setup, the action and
+  the expected behavior are the same. A new row in a table-driven test is the cheapest way.
+- Write a separate test for a different behavior, failure, connection between two parts, or past bug.
+- A rule needs two tests: one for the rule, and one that fails when the code stops applying it.
+- Do not join unrelated checks in one test to keep the count down.
+- When you remove a test, name the test that still checks its behavior.
+
 ## Rules
 
 - Never call a model provider, the real HTTP Gateway, GitHub or Google Cloud

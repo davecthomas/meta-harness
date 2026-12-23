@@ -48,6 +48,8 @@ Then read the whole change, with `git diff` from the base to the head, and the c
 ## Tests
 
 - Where the code has tests, the change's behavior has tests too. New behavior with no test is a finding.
+- A new test that repeats what another test checks is a finding. Name the other test. It is a follow-up and does not
+  block. A test that checks that a rule is applied does not repeat the test of the rule.
 - Each test tests the claim: it would fail if the change were wrong or missing. A test that passes either way proves
   nothing, and is a finding.
 - A check the description says failed before the change is not explained away. Run it on the base, in a worktree of
