@@ -117,7 +117,7 @@ export function describe(e: MhEvent): Line | null {
     case "task_cancel_requested": return line("warn", `cancel requested: ${p.reason}`);
     case "budget_hold": return line("warn", `held for budget: ${moneyText(String(p.reason ?? ""))}`);
     case "review_hold": return line("warn", `review held for an operator: ${p.reason}`);
-    case "sandbox_wait": return line("status", p.waiting ? "waiting for a free sandbox" : "a sandbox is free, so the run starts");
+    case "sandbox_wait": return line("status", p.waiting ? "waiting for a free task sandbox" : "a task sandbox is free, so the run starts");
     case "finding_dismissed": return line("info", `${e.actor ?? "operator"} dismissed finding ${p.finding} of round ${p.round}: ${p.reason}`);
     case "review_proceeded": return line("info", `${e.actor ?? "operator"}: send round ${p.round} to its fix run now`);
     case "budget_decision": return line("info", `${e.actor ?? "operator"}: ${p.action === "end" ? "end the task" : p.max_usd ? `raise the spend limit to ${money(p.max_usd)}` : "look at the budget again"}`);

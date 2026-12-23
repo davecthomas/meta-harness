@@ -94,7 +94,7 @@ RECORDED = {
     "sandbox_blocked": ("sandbox_blocked", "run 1 ended blocked: the sandbox refused a host; it needs egress to it"),
     "sandbox_broke": (
         "sandbox_broke",
-        'run 1 stopped because its sandbox stopped working: every bash, read and ls call returns only "..."; it needs '
+        'run 1 stopped because its task sandbox stopped working: every bash, read and ls call returns only "..."; it needs '
         "a sandbox whose tools answer",
     ),
     # The agent's words after the workflow's name what is missing, and may say anything: a sandbox, a time limit.

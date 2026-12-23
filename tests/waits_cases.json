@@ -230,19 +230,19 @@
   "raw": "",
   "raw_by": "muxxy",
   "refs": [],
-  "short": "waiting for a free sandbox",
-  "text": "All 12 sandboxes are in use. This task starts when one is free.",
+  "short": "waiting for a free task sandbox",
+  "text": "All 12 task sandboxes are in use. This task starts when one is free.",
   "until": null,
   "wordings": {
-   "balanced.high": "All 12 sandboxes are in use. This task starts when one is free.",
-   "balanced.low": "All 12 sandboxes are in use. This task starts when one is free.",
-   "balanced.medium": "All 12 sandboxes are in use. This task starts when one is free.",
-   "casual.high": "All 12 sandboxes are in use. This task starts when one is free.",
-   "casual.low": "All 12 sandboxes are in use. This task starts when one is free.",
-   "casual.medium": "All 12 sandboxes are in use. This task starts when one is free.",
-   "formal.high": "All 12 sandboxes are in use. This task starts when one is free.",
-   "formal.low": "All 12 sandboxes are in use. This task starts when one is free.",
-   "formal.medium": "All 12 sandboxes are in use. This task starts when one is free."
+   "balanced.high": "All 12 task sandboxes are in use. This task starts when one is free.",
+   "balanced.low": "All 12 task sandboxes are in use. This task starts when one is free.",
+   "balanced.medium": "All 12 task sandboxes are in use. This task starts when one is free.",
+   "casual.high": "All 12 task sandboxes are in use. This task starts when one is free.",
+   "casual.low": "All 12 task sandboxes are in use. This task starts when one is free.",
+   "casual.medium": "All 12 task sandboxes are in use. This task starts when one is free.",
+   "formal.high": "All 12 task sandboxes are in use. This task starts when one is free.",
+   "formal.low": "All 12 task sandboxes are in use. This task starts when one is free.",
+   "formal.medium": "All 12 task sandboxes are in use. This task starts when one is free."
   }
  }
 }
