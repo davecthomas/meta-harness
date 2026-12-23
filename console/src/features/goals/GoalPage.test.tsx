@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { changed, READS_AGAIN } from "../../data";
+import { changed, readNow, READS_AGAIN } from "../../data";
 import { CHECK_FIRST, NOTHING_CHANGED } from "../../action";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
@@ -13,7 +13,7 @@ import { fakeTime, pass } from "../../testClock";
 import { setTrackers } from "../trackers/refs";
 import type { Trackers } from "../trackers/api";
 import { forgetNeeds, needsYouItems, type ServerNeed } from "../overview/needsYou";
-import type { IssueProgress } from "../../api";
+import { api, type IssueProgress } from "../../api";
 import { NeedButton } from "./needActions";
 
 function respond(body: unknown, status = 200) {
@@ -1391,4 +1391,82 @@ test("on their own goal the owner is drawn every control as before, and no line 
   expect(screen.getByRole("button", { name: "Cancel goal" })).toBeTruthy();
   expect(screen.queryByTestId("read-only")).toBeNull();
   expect(screen.getByRole("tab", { name: "Spend" })).toBeTruthy();
+});
+
+// Every tab the page selects, in order, without repeats.
+function recordTabs(): string[] {
+  const seen: string[] = [];
+  const look = () => {
+    const name = screen.queryAllByRole("tab").find((t) => t.getAttribute("aria-selected") === "true")?.textContent?.replace(/\d+$/, "");
+    if (name && seen[seen.length - 1] !== name) seen.push(name);
+  };
+  new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-selected"] });
+  look();
+  return seen;
+}
+
+test("a held row that says planning, then a fresh read that says active, draws one tab", async () => {
+  vi.stubGlobal("EventSource", class { static CLOSED = 2; addEventListener() {} close() {} });
+  let served = "planning";
+  vi.stubGlobal("fetch", (url: string) => (url.startsWith("/v1/tasks") ? respond({ tasks: [], total: 0 }) : url.includes("/plan") ? respond({}) : respond(goal(served))));
+  await readNow(api.goal("g-1"));
+  served = "active";
+  const seen = recordTabs();
+  renderAt("/goals/g-1", <GoalPage />);
+  await screen.findByRole("tab", { name: "Plan" });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy());
+  expect(seen).toEqual(["Plan"]);
+});
+
+test("a goal that goes from planning to active with its page open stays on Plan", async () => {
+  vi.stubGlobal("EventSource", class { static CLOSED = 2; addEventListener() {} close() {} });
+  let served = "planning";
+  vi.stubGlobal("fetch", (url: string) => (url.startsWith("/v1/tasks") ? respond({ tasks: [], total: 0 }) : url.includes("/plan") ? respond({}) : respond(goal(served))));
+  renderAt("/goals/g-1", <GoalPage />);
+  await screen.findByRole("tab", { name: "Plan" });
+  expect(screen.getByRole("tab", { name: "Plan" }).getAttribute("aria-selected")).toBe("true");
+  served = "active";
+  await act(() => readNow(api.goal("g-1")));
+  await screen.findByRole("button", { name: "Pause" });
+  expect(screen.getByRole("tab", { name: "Plan" }).getAttribute("aria-selected")).toBe("true");
+});
+
+test("going from one goal to another in the same page opens the second on the tab its own status names", async () => {
+  vi.stubGlobal("EventSource", class { static CLOSED = 2; addEventListener() {} close() {} });
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    if (url.includes("/plan")) return respond({});
+    if (url === "/v1/goals/g-2") return respond({ ...goal("paused"), id: "g-2" });
+    return respond(goal("active"));
+  });
+  function Go() {
+    const navigate = useNavigate();
+    return <button onClick={() => navigate("/goals/g-2")}>Next goal</button>;
+  }
+  renderAt("/goals/g-1", <><Go /><GoalPage /></>);
+  await screen.findByRole("tab", { name: "Work" });
+  expect(screen.getByRole("tab", { name: "Work" }).getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Next goal" }));
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true"));
+});
+
+test("pausing an active goal with its Board showing keeps the Board", async () => {
+  vi.stubGlobal("EventSource", class { static CLOSED = 2; addEventListener() {} close() {} });
+  let status = "active";
+  const link = { ref: "github:o/r#1", repo: "o/r", state: "open", depends_on: [], refused_reason: null, picked: false };
+  const row = { ...link, title: "Crash on save", task_id: null, task_status: null, task_status_reason: null, pr_url: null, pr_state: null, checks: null, column: "queued" };
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      status = "paused";
+      return respond(goal(status));
+    }
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    if (url === "/v1/goals/g-1/issues") return respond({ issues: [row] });
+    return respond({ ...goal(status), issues: [link] });
+  });
+  renderAt("/goals/g-1", <GoalPage />);
+  await screen.findByTestId("column-queued");
+  fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
+  await screen.findByRole("button", { name: "Resume" });
+  expect(screen.getByTestId("column-queued")).toBeTruthy();
 });
