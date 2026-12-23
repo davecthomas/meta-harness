@@ -1,6 +1,7 @@
 """scripts/check_removal.py, run on a small repo of its own: whether tests can go with nothing lost."""
 
 import importlib.util
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -17,8 +18,11 @@ def total(prices, off):
     return sum(prices)
 """
 TESTS = """\
+import time
 import pytest
 from meta_harness.prices import total
+
+SEEN = []
 
 @pytest.mark.parametrize("prices", [[1, 2], [3]])
 def test_a_total(prices):
@@ -32,6 +36,18 @@ def test_a_discount_comes_off():
 
 def test_that_fails_whatever_the_code_does():
     assert total([3], 1) == 5
+
+def test_that_leaves_a_mark():
+    total([3], 1)
+    SEEN.append(1)
+
+def test_that_fails_after_the_mark():
+    time.sleep(0.1)
+    total([3], 1)
+    assert not SEEN
+
+def test_that_skips():
+    pytest.skip("no database")
 """
 
 
@@ -41,10 +57,10 @@ def _run(command: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
 
 @pytest.fixture(scope="module")
 def small(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A worktree of a repo with one source file, four tests and their map."""
+    """A worktree of a repo with one source file, its tests and their map."""
     main, linked = tmp_path_factory.mktemp("repo") / "main", tmp_path_factory.mktemp("linked") / "copy"
     for name, text in {
-        "pyproject.toml": '[tool.pytest.ini_options]\npythonpath = ["src"]\n',
+        "pyproject.toml": "[tool.pytest.ini_options]\n",
         "src/meta_harness/__init__.py": "",
         "src/meta_harness/prices.py": PRICES,
         "tests/test_prices.py": TESTS,
@@ -55,39 +71,55 @@ def small(tmp_path_factory: pytest.TempPathFactory) -> Path:
     for args in (["init", "-q"], ["add", "."], [*who, "commit", "-qm", "x"], ["worktree", "add", "-q", str(linked)]):
         made = _run(["git", *args], main)
         assert made.returncode == 0, made.stderr
-    mapped = _run([sys.executable, str(SCRIPT), "map", "data", "--workers", "0"], linked)
-    assert "4 test functions" in mapped.stdout, mapped.stdout + mapped.stderr
+    mapped = _run([sys.executable, str(SCRIPT), "map", "map.json", "--workers", "0"], linked)
+    assert "7 test functions" in mapped.stdout, mapped.stdout + mapped.stderr
     return linked
 
 
-def _check(repo: Path, *tests: str) -> subprocess.CompletedProcess[str]:
+def _check(repo: Path, *tests: str, options: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
     (repo / "removed.txt").write_text("".join(f"tests/test_prices.py::{t}\n" for t in tests))
-    return _run([sys.executable, str(SCRIPT), "check", "data", "removed.txt"], repo)
+    return _run([sys.executable, str(SCRIPT), "check", "map.json", "removed.txt", *options], repo)
 
 
 def test_a_repeated_test_can_go(small: Path) -> None:
     ran = _check(small, "test_a_total_again")
     assert ran.returncode == 0, ran.stdout + ran.stderr
-    assert "1 noticed, 0 by them alone" in ran.stdout
+    assert "SAFE tests/test_prices.py::test_a_total_again: 2 of 2 breaks tried, 1 noticed, 0 of them" in ran.stdout
 
 
 def test_a_test_that_alone_notices_a_break_stays_and_the_source_is_put_back(small: Path) -> None:
-    """A test that fails whatever the code does runs the same line, and does not count as noticing."""
+    """Two others run the same line and fail with it broken: one fails whatever the code does, and one only after
+    another test. Neither notices."""
     ran = _check(small, "test_a_discount_comes_off")
     assert ran.returncode == 1, ran.stdout + ran.stderr
-    assert "LOST src/meta_harness/prices.py:3 as None | tests/test_prices.py::test_a_discount_comes_off" in ran.stdout
+    assert "src/meta_harness/prices.py:3 as None: no test that stays notices" in ran.stdout
+    assert "LOST tests/test_prices.py::test_a_discount_comes_off" in ran.stdout
     assert (small / "src/meta_harness/prices.py").read_text() == PRICES
 
 
 def test_two_tests_that_only_cover_each_other_cannot_both_go(small: Path) -> None:
     ran = _check(small, "test_a_total", "test_a_total_again")
     assert ran.returncode == 1 and "prices.py:4 as None" in ran.stdout, ran.stdout + ran.stderr
+    assert ran.stdout.count("LOST") == 2
+
+
+def test_a_test_that_notices_nothing_is_not_judged_and_never_passes(small: Path) -> None:
+    ran = _check(small, "test_a_total_again", "test_that_leaves_a_mark", options=("--part", "2/2"))
+    assert ran.returncode == 1, ran.stdout + ran.stderr
+    assert "NOT JUDGED tests/test_prices.py::test_that_leaves_a_mark" in ran.stdout
+    assert "test_a_total_again" not in ran.stdout, "the first part's"
+
+
+def test_it_says_how_many_breaks_it_left_untried(small: Path) -> None:
+    ran = _check(small, "test_a_total_again", options=("--breaks", "1"))
+    assert "test_a_total_again: 1 of 2 breaks tried" in ran.stdout, ran.stdout + ran.stderr
 
 
 @pytest.mark.parametrize(
     ("test", "said"),
     [
-        ("test_that_fails_whatever_the_code_does", "fails before anything is broken"),
+        ("test_that_fails_whatever_the_code_does", "must pass, in time, before anything is broken"),
+        ("test_that_skips", "must pass, in time, before anything is broken"),
         ("test_since_renamed", "The map has no such test"),
     ],
 )
@@ -96,11 +128,26 @@ def test_a_list_it_cannot_judge_stops_with_what_to_do(small: Path, test: str, sa
     assert ran.returncode == 1 and said in ran.stderr, ran.stdout + ran.stderr
 
 
-def test_it_edits_no_source_outside_a_worktree_of_its_own(small: Path) -> None:
+def test_a_map_of_other_source_is_refused(small: Path) -> None:
+    made = small / "map.json"
+    kept = made.read_text()
+    made.write_text(json.dumps(json.loads(kept) | {"source": "0" * 40}))
+    ran = _check(small, "test_a_total_again")
+    made.write_text(kept)
+    assert ran.returncode == 1 and "The map was made from other source" in ran.stderr
+
+
+def test_it_edits_no_source_outside_a_worktree_of_its_own_or_over_a_change(small: Path) -> None:
     main = Path(_run(["git", "rev-parse", "--git-common-dir"], small).stdout.strip()).parent
     (main / "removed.txt").write_text("tests/test_prices.py::test_a_total\n")
-    ran = _run([sys.executable, str(SCRIPT), "check", str(small / "data"), "removed.txt"], main)
+    ran = _run([sys.executable, str(SCRIPT), "check", str(small / "map.json"), "removed.txt"], main)
     assert ran.returncode == 2 and "run it in a git worktree of its own" in ran.stderr
+    prices = small / "src/meta_harness/prices.py"
+    prices.write_text(PRICES + "# mine\n")
+    ran = _check(small, "test_a_total_again")
+    changed = prices.read_text()
+    prices.write_text(PRICES)
+    assert ran.returncode == 2 and changed == PRICES + "# mine\n"
 
 
 def _script() -> ModuleType:
@@ -110,6 +157,25 @@ def _script() -> ModuleType:
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def test_a_stop_as_the_break_is_written_puts_the_source_back(small: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    script, write = _script(), Path.write_bytes
+    monkeypatch.chdir(small)
+    check = script.Check(small, small / "map.json", ["tests/test_prices.py::test_a_total"])
+    writes: list[bytes] = []
+
+    def stopped(path: Path, data: bytes) -> int:
+        writes.append(data)
+        done = write(path, data)
+        if len(writes) == 1:
+            raise KeyboardInterrupt
+        return done
+
+    monkeypatch.setattr(Path, "write_bytes", stopped)
+    with pytest.raises(KeyboardInterrupt), check._broken(script.Break("prices.py", 2, 0, 3, "")):
+        pass
+    assert len(writes) == 2 and (small / "src/meta_harness/prices.py").read_text() == PRICES
 
 
 @pytest.mark.parametrize(

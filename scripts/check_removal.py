@@ -1,36 +1,37 @@
-"""Checks whether removing tests would lose protection: it breaks the lines they run, one at a time, and names each
-break that only the tests to be removed notice.
+"""Checks whether removing tests would lose protection: it breaks lines they run, one at a time, and names each break
+that only the tests to be removed notice.
 
 Run it in a git worktree of its own, since it edits source files and puts each back. It takes two steps:
 
-    uv run python scripts/check_removal.py map DATA
-    uv run python scripts/check_removal.py check DATA REMOVED.txt [--part 1/4]
+    uv run python scripts/check_removal.py map MAP.json
+    uv run python scripts/check_removal.py check MAP.json REMOVED.txt [--part 1/4]
 
-`map` runs the tests once and writes to DATA which test runs which line, and how long each test takes. `check` reads
-the tests to remove, one `tests/file.py::test_name` per line, and exits 1 when a break would go unnoticed. The parts of
-a check can run at once, each in a worktree of its own and with its own MH_TEST_DATABASE_URL.
+`map` runs the tests once and writes which test runs which line, and how long each test takes. `check` reads the tests
+to remove, one `tests/file.py::test_name` per line. It exits 0 only when each of them noticed a break and a test that
+stays noticed every one of those too. The parts of a check can run at once, each in a worktree of its own.
 
-A pass is half of the rule. Someone also reads each test and names the kept test that checks the same result.
+A pass is half of the rule. Someone also reads each test and names the kept test that checks the same result, since a
+break here is a coarse one: a wrong amount, a changed constant or a changed sentence is never tried.
 """
 
 import argparse
 import ast
 import json
 import os
-import random
-import re
 import signal
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 SOURCE = Path("src/meta_harness")
 # A line that more test functions than this run is left alone: running them all for each break takes too long.
 MOST_TESTS = 150
-RAN_OUT = "ran out of time"
+RAN_OUT = "the tests that stay ran out of time"
 OPPOSITE = {
     ast.Eq: "!=",
     ast.NotEq: "==",
@@ -54,21 +55,6 @@ class Break:
     start: int
     end: int
     new: str
-
-
-@dataclass(frozen=True)
-class Result:
-    """What noticed one break: a test to be removed, and a test that stays. Either is empty when none did."""
-
-    test: str
-    broken: Break
-    removed: str
-    kept: str
-
-    @property
-    def lost(self) -> bool:
-        """Whether the break would go unnoticed. Kept tests that ran out of time have shown nothing."""
-        return bool(self.removed) and self.kept in ("", RAN_OUT)
 
 
 def function_of(context: str) -> str:
@@ -108,140 +94,193 @@ def breaks(module: str, source: str) -> Iterator[Break]:
 
 
 def _pytest(repo: Path, *args: str, limit: float | None = None) -> subprocess.CompletedProcess[str]:
-    env = {k: v for k, v in os.environ.items() if k != "COVERAGE_CORE"} | {"PYTHONDONTWRITEBYTECODE": "1"}
+    """Runs pytest on this worktree's source. With no database it stops, since a skipped test notices nothing."""
+    env = {k: v for k, v in os.environ.items() if k != "COVERAGE_CORE"}
+    env |= {"PYTHONPATH": str(repo / "src"), "PYTHONDONTWRITEBYTECODE": "1", "MH_REQUIRE_DATABASE": "1"}
     command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *args]
     return subprocess.run(command, cwd=repo, env=env, capture_output=True, text=True, timeout=limit)
 
 
-def make_map(repo: Path, data: Path, workers: str) -> None:
-    """Runs the tests once and writes ctx.json (module, line, the test functions that run it) and times.json (each test
-    function's seconds). A line that runs at import is left out, since every test runs it."""
+def _cases(repo: Path, report: Path) -> Iterator[tuple[str, str, float]]:
+    """Each row of pytest's report: its test function (its file, when the file could not be read), how it ended and
+    its seconds."""
+    for case in ET.parse(report).iter("testcase"):
+        parts = [*case.get("classname", "").split("."), case.get("name", "")]
+        if not parts[0]:
+            parts = parts[-1].split(".")
+        for cut in range(len(parts), 0, -1):
+            file = "/".join(parts[:cut]) + ".py"
+            if (repo / file).is_file():
+                kinds = {child.tag for child in case}
+                ended = "failed" if kinds & {"failure", "error"} else "skipped" if "skipped" in kinds else "passed"
+                yield function_of("::".join([file, *parts[cut:]])), ended, float(case.get("time", 0))
+                break
+
+
+def _source_id(repo: Path) -> str:
+    """What names the committed source, so a map made of other source is refused."""
+    command = ["git", "rev-parse", f"HEAD:{SOURCE}"]
+    return subprocess.run(command, cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def make_map(repo: Path, to: Path, workers: str) -> None:
+    """Runs the tests once and writes the source they ran on, the test functions that run each line, and each test
+    function's seconds. A line that runs at import is left out, since every test runs it."""
     from coverage import CoverageData
 
-    data.mkdir(parents=True, exist_ok=True)
-    report, covered = data / "junit.xml", repo / ".coverage"
+    covered = repo / ".coverage"
     covered.unlink(missing_ok=True)
-    ran = _pytest(
-        repo, "-n", workers, f"--cov={SOURCE}", "--cov-context=test", "--cov-report=", f"--junitxml={report}", "tests"
-    )
-    print(ran.stdout[-600:])
-    if ran.returncode not in (0, 1) or not covered.exists():
-        raise SystemExit(f"The tests did not run to the end. Fix what stopped them, then run map again. {ran.stderr}")
+    with tempfile.TemporaryDirectory() as folder:
+        report = Path(folder, "report.xml")
+        spread = ["-n", workers] if workers != "0" else ["-n", "0", "--dist", "no"]
+        ran = _pytest(
+            repo, *spread, f"--cov={SOURCE}", "--cov-context=test", "--cov-report=", f"--junitxml={report}", "tests"
+        )
+        print(ran.stdout[-600:])
+        if ran.returncode not in (0, 1) or not covered.exists():
+            raise SystemExit(f"The tests did not run to the end. Fix what stopped them, then map again. {ran.stderr}")
+        seconds: dict[str, float] = {}
+        for test, _, took in _cases(repo, report):
+            seconds[test] = seconds.get(test, 0) + took
     coverage = CoverageData(str(covered))
     coverage.read()
     lines: dict[str, dict[str, list[str]]] = {}
     for path in coverage.measured_files():
-        module = Path(path).resolve().relative_to(repo / SOURCE).as_posix()
-        by_line = coverage.contexts_by_lineno(path)
+        module = Path(path).resolve().relative_to(repo.resolve() / SOURCE).as_posix()
         lines[module] = {
             str(line): sorted({function_of(c) for c in contexts})
-            for line, contexts in by_line.items()
+            for line, contexts in coverage.contexts_by_lineno(path).items()
             if contexts and "" not in contexts
         }
-    seconds: dict[str, float] = {}
-    for case in ET.parse(report).iter("testcase"):
-        parts = case.get("classname", "").split(".")
-        for cut in range(len(parts), 0, -1):
-            file = "/".join(parts[:cut]) + ".py"
-            if (repo / file).is_file():
-                name = function_of("::".join([file, *parts[cut:], case.get("name", "")]))
-                seconds[name] = seconds.get(name, 0) + float(case.get("time", 0))
-                break
-    (data / "ctx.json").write_text(json.dumps(lines))
-    (data / "times.json").write_text(json.dumps(seconds))
-    print(f"{len(seconds)} test functions and {len(lines)} source files are in {data}")
+    if not any(lines.values()):
+        raise SystemExit("Coverage recorded no test names, so nothing could be checked. Map again with --workers auto.")
+    to.write_text(json.dumps({"source": _source_id(repo), "lines": lines, "seconds": seconds}))
+    print(f"{len(seconds)} test functions and {len(lines)} source files are in {to}")
 
 
 class Check:
     """Whether the tests that stay notice what the tests to be removed notice."""
 
-    def __init__(self, repo: Path, data: Path, removed: list[str]) -> None:
+    def __init__(self, repo: Path, made: Path, removed: list[str]) -> None:
         self.repo = repo
         self.removed = removed
-        self.lines: dict[str, dict[str, list[str]]] = json.loads((data / "ctx.json").read_text())
-        self.seconds: dict[str, float] = json.loads((data / "times.json").read_text())
+        read = json.loads(made.read_text())
+        if read["source"] != _source_id(repo):
+            raise SystemExit("The map was made from other source, so its lines are not these. Map again.")
+        self.lines: dict[str, dict[str, list[str]]] = read["lines"]
+        self.seconds: dict[str, float] = read["seconds"]
         if unknown := [t for t in removed if t not in self.seconds]:
-            raise SystemExit(f"The map has no such test. Correct the list, or run map again: {', '.join(unknown)}")
+            raise SystemExit(f"The map has no such test. Correct the list, or map again: {', '.join(unknown)}")
 
-    def _first_failure(self, tests: list[str]) -> str:
-        """The first of the tests that fails, RAN_OUT, or nothing when every one passes."""
-        names = self.repo / ".check_removal_ids"
-        names.write_text("\n".join(tests))
+    def _outcomes(self, tests: list[str], stop: bool = False) -> dict[str, str] | None:
+        """How each test function ended, the worst of its rows. None when they ran out of time. stop: end at the
+        first failure."""
         limit = max(300.0, 4 * sum(self.seconds.get(t, 0) for t in tests))
-        try:
-            ran = _pytest(self.repo, "-x", "--tb=no", "-rfE", "--timeout=60", f"@{names}", limit=limit)
-        except subprocess.TimeoutExpired:
-            return RAN_OUT
-        finally:
-            names.unlink()
-        if ran.returncode == 0:
-            return ""
-        if found := re.search(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", ran.stdout, re.M):
-            return found[1]
-        if "Timeout" in ran.stdout + ran.stderr:
-            return RAN_OUT
-        raise SystemExit(f"pytest ran no test: {ran.stdout[-300:]} {ran.stderr[-300:]}")
+        with tempfile.TemporaryDirectory() as folder:
+            names, report = Path(folder, "names"), Path(folder, "report.xml")
+            names.write_text("\n".join(tests))
+            args = [
+                "--timeout=60",
+                "--continue-on-collection-errors",
+                f"--junitxml={report}",
+                *(["-x"] if stop else []),
+            ]
+            try:
+                ran = _pytest(self.repo, *args, f"@{names}", limit=limit)
+            except subprocess.TimeoutExpired:
+                return None
+            if ran.returncode not in (0, 1) or not report.exists():
+                raise SystemExit(f"pytest could not run the tests: {ran.stdout[-600:]} {ran.stderr[-600:]}")
+            ended: dict[str, str] = {}
+            for name, how, _ in _cases(self.repo, report):
+                # A file that cannot be read fails each of its tests.
+                for test in [name] if "::" in name else [t for t in tests if t.startswith(f"{name}::")]:
+                    ended[test] = max(ended.get(test, how), how, key=["passed", "skipped", "failed"].index)
+        if ran.returncode == 1 and "failed" not in ended.values():
+            raise SystemExit(f"pytest failed and named no test: {ran.stdout[-600:]}")
+        return ended
 
-    def to_try(self, each: int) -> dict[str, list[Break]]:
-        """For each test to remove, up to `each` breaks of the lines it runs, the same ones every time."""
-        going = set(self.removed)
-        found: dict[str, list[Break]] = {test: [] for test in self.removed}
-        for module, lines in sorted(self.lines.items()):
-            ours = {int(n): going & set(t) for n, t in lines.items() if len(t) <= MOST_TESTS and going & set(t)}
-            if ours:
-                for one in breaks(module, (self.repo / SOURCE / module).read_text()):
-                    for test in ours.get(one.line, ()):
-                        found[test].append(one)
-        pick = random.Random(7)
-        return {test: pick.sample(all_, min(each, len(all_))) for test, all_ in found.items()}
-
-    def _noticed(self, one: Break) -> tuple[str, str]:
-        """The test to be removed that fails with the break in, and the test that stays that does."""
+    @contextmanager
+    def _broken(self, one: Break) -> Iterator[None]:
+        """The source with the break in, put back whatever happens."""
         path = self.repo / SOURCE / one.module
+        whole = path.read_bytes()
+        try:
+            path.write_bytes(whole[: one.start] + one.new.encode() + whole[one.end :])
+            yield
+        finally:
+            path.write_bytes(whole)
+
+    def _noticed(self, one: Break) -> tuple[list[str], str]:
+        """The tests to be removed that notice the break, and the test that stays that does: RAN_OUT when they were
+        too slow to say, empty when none does."""
         tests = self.lines[one.module][str(one.line)]
         ours = [t for t in tests if t in self.removed]
-        # Quickest first, since the first to fail settles it.
+        with self._broken(one):
+            ended = self._outcomes(ours)
+        noticed = [t for t in ours if ended is None or ended.get(t) != "passed"]
+        # Quickest first, since the first to notice settles it.
         rest = sorted((t for t in tests if t not in self.removed), key=lambda t: self.seconds.get(t, 0))
-        whole = path.read_bytes()
-        broken = whole[: one.start] + one.new.encode() + whole[one.end :]
+        while noticed and rest:
+            with self._broken(one):
+                ended = self._outcomes(rest, stop=True)
+            if ended is None:
+                return noticed, RAN_OUT
+            kept = next((t for t in rest if ended.get(t) == "failed"), "")
+            if not kept:
+                return noticed, ""
+            # A test notices the break only when, alone, it fails with it and passes without it. One that fails by
+            # chance, or after another test, is left out and the others are asked.
+            with self._broken(one):
+                alone = self._outcomes([kept])
+            if alone == {kept: "failed"} and self._outcomes([kept]) == {kept: "passed"}:
+                return noticed, kept
+            rest.remove(kept)
+        return noticed, ""
 
-        def fails(names: list[str]) -> str:
-            path.write_bytes(broken)
-            try:
-                return self._first_failure(names)
-            finally:
-                path.write_bytes(whole)
+    def _to_try(self, test: str) -> tuple[list[Break], int]:
+        """Every break of the lines a test runs, those that the fewest tests that stay run first, and how many lines
+        are left out as run by too many tests."""
+        found: list[tuple[int, Break]] = []
+        left_out = 0
+        for module, lines in sorted(self.lines.items()):
+            staying = {int(n): len(set(t) - set(self.removed)) for n, t in lines.items() if test in t}
+            crowded = {n for n in staying if len(lines[str(n)]) > MOST_TESTS}
+            left_out += len(crowded)
+            if staying.keys() - crowded:
+                for one in breaks(module, (self.repo / SOURCE / module).read_text()):
+                    if one.line in staying and one.line not in crowded:
+                        found.append((staying[one.line], one))
+        return [one for _, one in sorted(found, key=lambda f: f[0])], left_out
 
-        removed = fails(ours)
-        while removed and rest:
-            kept = fails(rest)
-            if kept in ("", RAN_OUT):
-                return removed, kept
-            # A test that fails on the whole code too has noticed nothing: leave it out and ask the others.
-            if not self._first_failure([function_of(kept)]):
-                return removed, kept
-            rest = [t for t in rest if t != function_of(kept)]
-        return removed, ""
-
-    def run(self, each: int, part: int, parts: int) -> list[Result]:
-        """Tries this part's breaks. The tests to be removed must pass before anything is broken."""
-        if failed := self._first_failure(self.removed):
-            raise SystemExit(f"{failed} fails before anything is broken. Fix it, or take it off the list.")
-        tried = self.to_try(each)
-        first: dict[Break, str] = {}
-        for test, all_ in tried.items():
-            for one in all_:
-                first.setdefault(one, test)
-        for test in (t for t, all_ in tried.items() if not all_ and part == 1):
-            print(f"NOT JUDGED {test}: each line it runs is run by over {MOST_TESTS} tests or has nothing to break")
-        results = []
-        for one, test in list(first.items())[part - 1 :: parts]:
-            result = Result(test, one, *self._noticed(one))
-            results.append(result)
-            if result.lost:
-                why = "the tests that stay ran out of time" if result.kept else "only this test notices"
-                print(f"LOST {SOURCE / one.module}:{one.line} as {one.new[:90]} | {result.removed} | {why}", flush=True)
-        return results
+    def run(self, each: int, tests: list[str]) -> bool:
+        """Tries up to `each` breaks for each of the tests and prints what came of each test. Whether every one of
+        them can go: it noticed a break, and a test that stays noticed each one it did."""
+        ended = self._outcomes(self.removed) or {}
+        if bad := [t for t in self.removed if ended.get(t) != "passed"]:
+            raise SystemExit(f"Each test to remove must pass, in time, before anything is broken: {', '.join(bad)}")
+        results: dict[Break, tuple[list[str], str]] = {}
+        fine = True
+        for test in tests:
+            all_, left_out = self._to_try(test)
+            lost = noticed = 0
+            for one in all_[:each]:
+                if one not in results:
+                    results[one] = self._noticed(one)
+                by, kept = results[one]
+                noticed += test in by
+                if test in by and kept in ("", RAN_OUT):
+                    lost += 1
+                    why = kept or "no test that stays notices"
+                    print(f"  {SOURCE / one.module}:{one.line} as {one.new[:90]}: {why}")
+            verdict = "LOST" if lost else "SAFE" if noticed else "NOT JUDGED"
+            fine = fine and verdict == "SAFE"
+            print(
+                f"{verdict} {test}: {min(each, len(all_))} of {len(all_)} breaks tried, {noticed} noticed, {lost} of "
+                f"them by no test that stays; {left_out} lines left out, each run by over {MOST_TESTS} tests",
+                flush=True,
+            )
+        return fine
 
 
 def _own_worktree(repo: Path) -> bool:
@@ -250,39 +289,33 @@ def _own_worktree(repo: Path) -> bool:
     def git(*args: str) -> str:
         return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
 
-    linked = (
-        Path(repo, git("rev-parse", "--git-dir")).resolve()
-        != Path(repo, git("rev-parse", "--git-common-dir")).resolve()
-    )
-    return linked and not git("status", "--porcelain", "--", str(SOURCE))
+    own, shared = (Path(repo, git("rev-parse", which)).resolve() for which in ("--git-dir", "--git-common-dir"))
+    return own != shared and not git("status", "--porcelain", "--", str(SOURCE))
 
 
 def main(args: list[str]) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("step", choices=["map", "check"])
-    parser.add_argument("data", type=Path, help="the folder for the map")
+    parser.add_argument("map", type=Path, help="the file that map writes and check reads")
     parser.add_argument("removed", type=Path, nargs="?", help="a file with the tests to remove, one per line")
     parser.add_argument("--workers", default="auto", help="how many tests map runs at once")
     parser.add_argument("--breaks", type=int, default=20, help="the most breaks to try for each test")
-    parser.add_argument("--part", default="1/1", help="which part of the check to run, such as 2/4")
+    parser.add_argument("--part", default="1/1", help="which part of the tests to check, such as 2/4")
     asked = parser.parse_args(args)
     repo = Path.cwd()
+    if not _own_worktree(repo):
+        parser.error("this edits files under src: run it in a git worktree of its own with no change there")
     if asked.step == "map":
-        make_map(repo, asked.data, asked.workers)
+        make_map(repo, asked.map, asked.workers)
         return 0
     if asked.removed is None:
         parser.error("name the file with the tests to remove")
-    if not _own_worktree(repo):
-        parser.error("this edits files under src: run it in a git worktree of its own with no change there")
-    # Being told to stop must still put the source file back.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
+    # Being told to stop, or a closed terminal, must still put the source file back.
+    for told in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(told, lambda *_: sys.exit("stopped"))
     removed = [line.strip() for line in asked.removed.read_text().splitlines() if line.strip()]
     part, parts = (int(n) for n in asked.part.split("/"))
-    results = Check(repo, asked.data, removed).run(asked.breaks, part, parts)
-    lost = [r for r in results if r.lost]
-    noticed = sum(1 for r in results if r.removed)
-    print(f"{len(removed)} tests to remove: {len(results)} breaks tried, {noticed} noticed, {len(lost)} by them alone")
-    return 1 if lost else 0
+    return 0 if Check(repo, asked.map, removed).run(asked.breaks, removed[part - 1 :: parts]) else 1
 
 
 if __name__ == "__main__":
