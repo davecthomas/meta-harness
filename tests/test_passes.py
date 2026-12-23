@@ -912,6 +912,7 @@ async def test_the_gap_between_woken_turns_is_each_goals_own(monkeypatch):
     pass_.opens("g-1", "g-2")
     try:
         await asyncio.wait_for(pass_.first.wait(), 5)
+        before = time.monotonic()
         passes.hear(_event(goal="g-1"))
         await passes.settled()
         passes.hear(_event(goal="g-1"))
@@ -920,9 +921,8 @@ async def test_the_gap_between_woken_turns_is_each_goals_own(monkeypatch):
     finally:
         await passes.ended(pass_.task)
     assert pass_.began == ["g-1", "g-2", "g-1"], "the other goal's turn did not wait for the gap"
-    first, _, again = pass_.at
-    # Kept between the moments the pass chose to start each turn: a turn's body notes its start a moment later.
-    assert again - first >= 0.195
+    # The gap runs from the moment the pass chose to start the goal's first turn, which came after `before`.
+    assert pass_.at[2] - before >= 0.2
 
 
 async def test_no_more_than_a_few_goals_have_a_woken_turn_at_once(monkeypatch):
@@ -996,8 +996,9 @@ async def test_each_goals_turn_runs_beside_the_timers_turn_and_a_pass_that_stops
 async def test_what_a_goals_turn_records_about_another_goal_wakes_that_goal_once_the_turn_has_ended(monkeypatch):
     """The planner's turn for a goal that was met starts the goal that waited for it, and records that goal's change
     before it has finished starting it. A turn for the second goal that began at once read it half changed, found
-    nothing to do, and no later event woke it. Someone else's event about the second goal still starts its turn at
-    once, and so does what the timer's turn records: that turn comes back to every goal itself."""
+    nothing to do, and no later event woke it. What else comes for the second goal meanwhile waits with it, and has
+    the same turn. What the timer's turn records starts the goal's turn at once: that turn comes back to every goal
+    itself."""
     events = Records(monkeypatch)
     recorded = asyncio.Event()
 
@@ -1019,13 +1020,14 @@ async def test_what_a_goals_turn_records_about_another_goal_wakes_that_goal_once
         passes.hear(_event(goal="g-1"))
         await asyncio.wait_for(recorded.wait(), 5)
         comes_back()
-        await asyncio.sleep(0.05)
-        assert pass_.began == ["g-1"], "the other goal's turn waits for the turn that recorded its change"
+        passes.hear(_event(goal="g-2", payload={"ref": "o/r#9"}))
         passes.hear(_event(goal="g-3"))
         await pass_.until(lambda: pass_.began == ["g-1", "g-3"])
+        assert pass_.began == ["g-1", "g-3"], "the other goal's turn waits for the turn that recorded its change"
         pass_.opens("g-1", "g-2", "g-3")
         await pass_.until(lambda: pass_.began == ["g-1", "g-3", "g-2"])
         await pass_.until(lambda: not pass_.running[False])
+        assert pass_.began == ["g-1", "g-3", "g-2"], "one turn for what the first turn recorded and what came with it"
 
         # The timer's next turn records the same change, and runs on: the goal's turn starts beside it.
         recorded.clear()
@@ -1033,6 +1035,115 @@ async def test_what_a_goals_turn_records_about_another_goal_wakes_that_goal_once
         comes_back()
         await pass_.until(lambda: pass_.began == ["g-1", "g-3", "g-2", "g-2"])
         assert pass_.running[True] == 1, "while the timer's turn that recorded it still runs"
+    finally:
+        await passes.ended(pass_.task)
+
+
+class Hands(Lines):
+    """A pass whose turn for the goal g-1 hands on the goals a test names. It notes what `hand_on` said in each turn,
+    and what each event's turn was woken for."""
+
+    def __init__(self, *on: str | passes.On, others: tuple[str, ...] = (), **options: Any) -> None:
+        self.others = others
+        self.handed: list[bool] = []
+        self.woken_for: list[passes.Woken] = []
+        super().__init__(*on, **options)
+
+    async def does(self, woken: passes.Woken) -> None:
+        if woken.by_timer or "g-1" in woken.goals:
+            self.handed.append(passes.hand_on(set(self.others)))
+        if not woken.by_timer:
+            self.woken_for.append(woken)
+        await super().does(woken)
+
+
+async def test_a_goals_turn_hands_on_the_other_goals_its_events_reach():
+    """An event names one goal and may reach others, as a check of a repo's base branch reaches every goal in the
+    repo. The planner's turn for the goal did the work of them all, so it waited for any whose own turn was in a long
+    step, and the goal's next change waited with it. Each goal reached has a turn of its own."""
+    pass_ = Hands("issue_closed", "base_check_ran", others=("g-2", "g-3"))
+    try:
+        await asyncio.wait_for(pass_.first.wait(), 5)
+        since = passes.mark()
+        passes.hear(_event("base_check_ran", goal="g-1", payload={"repo": "o/r"}))
+        await pass_.until(lambda: pass_.began == ["g-1", "g-2", "g-3"])
+        assert pass_.running[False] == 3, "each began while the turn that handed it on still runs"
+        assert pass_.handed == [False, True], "the timer's turn does the work of every goal itself"
+        for woken, goal in zip(pass_.woken_for[1:], ("g-2", "g-3"), strict=True):
+            assert woken == passes.Woken(goals=frozenset({goal}), types=frozenset({"base_check_ran"}))
+
+        # A goal handed on while its turn runs has one more turn, once that one ends.
+        pass_.opens("g-1")
+        await pass_.until(lambda: pass_.running[False] == 2)
+        passes.hear(_event(goal="g-1"))
+        await pass_.until(lambda: pass_.began == ["g-1", "g-2", "g-3", "g-1"])
+        assert pass_.handed == [False, True, True]
+
+        # Whoever waits for the work behind a request waits for the turns handed on too.
+        waits = asyncio.ensure_future(passes.settled(since=since))
+        await asyncio.sleep(0.05)
+        assert not waits.done()
+        pass_.opens("g-2", "g-3")
+        await asyncio.wait_for(waits, 5)
+        assert pass_.began == ["g-1", "g-2", "g-3", "g-1", "g-2", "g-3"]
+    finally:
+        await passes.ended(pass_.task)
+
+
+async def test_only_an_events_turn_of_a_pass_whose_goals_have_a_turn_each_hands_on():
+    """`hand_on` says no to any other code, which then does the work for those goals itself."""
+    assert passes.hand_on({"g-2"}) is False, "outside any turn"
+    handed: list[bool] = []
+
+    class Asks(Turns):
+        async def does(self, woken: passes.Woken) -> None:
+            handed.append(passes.hand_on({"g-2"}))
+
+    async with Asks("issue_closed", beside_timer=True) as pass_:
+        passes.hear(_event(goal="g-1"))
+        await passes.settled()
+        assert handed == [False, False], "the timer's turn, and an event's turn of a pass with one line"
+        assert [woken.goals for woken in pass_.woken] == [frozenset(), {"g-1"}], "and nothing was woken for the goal"
+
+
+async def test_what_a_running_turn_records_about_a_goal_is_not_taken_by_that_goals_turn_as_it_begins(monkeypatch):
+    """A goal's turn is chosen, and begins a moment later. An event that another running turn recorded about the goal
+    in that moment went into the wake the new turn then took, so the turn began beside the one that recorded it and
+    no later turn came. The wake is taken as the goal is chosen, and the event waits for the next turn."""
+    events = Records(monkeypatch)
+    pass_ = Lines("issue_closed")
+    try:
+        await asyncio.wait_for(pass_.first.wait(), 5)
+        [wakes] = [wakes for wakes in passes._waking if wakes.name == "woken"]
+        chosen = wakes.next_up
+
+        def then_recorded(*args: Any) -> Any:
+            """The pass chooses g-2, and the event g-1's turn recorded about g-2 arrives before g-2's turn begins."""
+            starts = chosen(*args)
+            if any(line == "g-2" for line, _ in starts[0]) and events.sent:
+                sent = events.sent.pop()
+                passes.hear({**sent, "goal_id": sent["tags"]["goal_id"]})
+            return starts
+
+        monkeypatch.setattr(wakes, "next_up", then_recorded)
+        original = pass_.does
+
+        async def does(woken: passes.Woken) -> None:
+            if "g-1" in woken.goals:
+                await events.record(goal="g-2", ref="o/r#2")
+            await original(woken)
+
+        monkeypatch.setattr(pass_, "does", does)
+        passes.hear(_event(goal="g-1"))
+        await pass_.until(lambda: pass_.began == ["g-1"] and bool(events.sent))
+        passes.hear(_event(goal="g-2", payload={"ref": "o/r#3"}))
+        await pass_.until(lambda: pass_.began == ["g-1", "g-2"])
+        pass_.opens("g-2")
+        await asyncio.sleep(0.05)
+        assert pass_.began == ["g-1", "g-2"], "what g-1's turn recorded waits for that turn to end"
+        pass_.opens("g-1")
+        await pass_.until(lambda: pass_.began == ["g-1", "g-2", "g-2"])
+        await passes.settled()
     finally:
         await passes.ended(pass_.task)
 

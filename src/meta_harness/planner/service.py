@@ -1244,18 +1244,24 @@ def create_app(
         """Every reviewing goal's turn (review_turn), one goal's failure never stopping the next goal's. It runs
         before the plans' turn, so a goal whose review passed is planned in the same pass. only: these goals alone."""
         await each(
-            await listed(reviewing_goals, "reviews", only), review_turn, "turn of its document's review", in_review
+            await listed(reviewing_goals, "reviews", only),
+            review_turn,
+            "turn of its document's review",
+            in_review,
+            woken=only is not None,
         )
 
     async def plans_turn(only: set[str] | None = None) -> None:
         """Every planning goal's turn (plan_turn), one goal's failure never stopping the next goal's. Then the watch's
         errors of goals it no longer watches go (watched_only). only: the turn of these goals alone."""
-        await each(await listed(planning_goals, "plans", only), plan_turn, "turn of its plan", in_planning)
+        woken = only is not None
+        await each(await listed(planning_goals, "plans", only), plan_turn, "turn of its plan", in_planning, woken)
         await each(
             await listed(paused_drafting, "paused plans", only),
             collect_paused,
             "collecting of its revised plan",
             lambda goal: goal["status"] == "paused",
+            woken,
         )
         if only is None:
             await passes.part("dropping the watch's errors of goals it no longer watches", watched_only)
@@ -1297,7 +1303,7 @@ def create_app(
             if goal_id not in goal_ids and (record.get("by_source") or {}).get(label_watch.SOURCE):
                 swept(goal_id, [], source=label_watch.SOURCE)
 
-    async def each(goals: list[dict], one, what: str, still: Callable[[dict], bool]) -> None:
+    async def each(goals: list[dict], one, what: str, still: Callable[[dict], bool], woken: bool = False) -> None:
         """Run one for each goal, one goal's failure never stopping the next goal's turn. A sweep used to be
         wrapped as a whole pass with its exceptions dropped, so one goal that raised left every goal after
         it unswept, with nothing to say so.
@@ -1306,9 +1312,15 @@ def create_app(
         and takes most of a minute to reach the last, each goal's own turn runs beside it, and a request may be working
         on the same goal: the step acts on the goal as whoever held it before left it. still: whether the goal, as
         it is now, is still one of the step's, by the rule its lister chose it with, which may read the database. One
-        that is not is left alone: whoever moved it recorded the change, and that wakes the goal's next turn."""
+        that is not is left alone: whoever moved it recorded the change, and that wakes the goal's next turn.
+
+        woken: the step is an event's turn's. A goal that waits for the timer by the time it is held is left to it
+        (wakes.waits_for_timer). The turn that held the goal before may be the one whose step just failed, and doing
+        that step again here would pay for it twice."""
 
         def now(goal_id: str) -> dict | None:
+            if woken and wakes.waits_for_timer(goal_id):
+                return None
             fresh = load(goal_id)
             return fresh if still(fresh) else None
 
@@ -1424,9 +1436,13 @@ def create_app(
 
     async def woken_sweep(woken: passes.Woken) -> None:
         """An event's turn of the planner's sweep: the steps of the timer's turn that move a goal, in its order, for
-        the goals the event reaches (wakes.goals_of) and those whose wait is over. goal_met names the goal that ended
-        and none that waits for it, so every waiting goal is looked at, which reads only the database. A goal with a
-        step to do again waits for the timer (wakes.waits_for_timer)."""
+        the goal the events named. The other goals they reach (wakes.goals_of), and the waiting goals whose wait is
+        over, are handed on to turns of their own (passes.hand_on). So a goal's work is done in its own line of turns:
+        it never waits while another goal's turn waits for a tracker or a model, and a goal is swept once for the
+        events of however many goals that reach it. The turn of events that name no goal, such as a check of a repo's
+        base branch that no task asked for, only hands on. goal_met names the goal that ended and none that waits for
+        it, so every waiting goal is looked at, which reads only the database. A goal with a step to do again waits
+        for the timer (wakes.waits_for_timer)."""
 
         def due() -> list[dict]:
             return [goal for goal in waiting_goals_due() if not wakes.waits_for_timer(goal["id"])]
@@ -1435,10 +1451,19 @@ def create_app(
             with app.state.pool.connection() as conn:
                 return {goal_id for goal_id in wakes.goals_of(conn, woken) if not wakes.waits_for_timer(goal_id)}
 
-        await passes.part("release of waiting goals", lambda: release_waiting(due))
-        if not (goals := await asyncio.to_thread(reached)):
+        waiting = await listed(due, "release of waiting goals")
+        goals = await asyncio.to_thread(reached)
+        others = (goals | {goal["id"] for goal in waiting}) - woken.goals
+        if others and passes.hand_on(others):
+            goals &= woken.goals
+            waiting = [goal for goal in waiting if goal["id"] in woken.goals]
+        await passes.part(
+            "release of waiting goals",
+            lambda: each(waiting, release_one, "start of waiting goals", wait_over, woken=True),
+        )
+        if not goals:
             return
-        await each(await listed(swept_goals, "sweep", goals), sweep_one, "sweep", sweep.is_swept)
+        await each(await listed(swept_goals, "sweep", goals), sweep_one, "sweep", sweep.is_swept, woken=True)
         await reviews_turn(goals)
         await plans_turn(goals)
 

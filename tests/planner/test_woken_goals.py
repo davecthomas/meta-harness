@@ -90,9 +90,19 @@ class ToldTracker(Tracker):
         self.holds: threading.Event | None = None
         self.held = threading.Event()
         self.went_on = threading.Event()
+        # Tells a test that waits for a label's open issues to be listed (`listed_times`) of each time one is.
+        self.listing = threading.Condition()
+
+    def listed_times(self, label: str, times: int, seconds: float = 5.0) -> bool:
+        """Waits until the label's open issues were listed this many times, and says whether they were. For a test
+        that holds one goal's turn, where waiting for every turn to end (passes.settled) would wait for that one."""
+        with self.listing:
+            return self.listing.wait_for(lambda: self.listed.count(label) >= times, seconds)
 
     async def list_open(self, repo: str, label: str | None) -> list[Any]:
-        self.listed.append(label)
+        with self.listing:
+            self.listed.append(label)
+            self.listing.notify_all()
         if self.down:
             raise TrackerError("the tracker did not answer", retryable=False)
         if self.slow:
@@ -446,6 +456,80 @@ def test_a_change_to_one_goal_has_its_turn_while_another_goals_turn_runs(world, 
     world.tracker.holds.set()
     world.client.portal.call(passes.settled)
     assert world.tracker.listed == labels and _turns(SWEEP) == (timers, woken + 2)
+
+
+def _emit(world: World, event_type: str, payload: dict[str, Any], goal: dict[str, Any]) -> None:
+    """Another service records an event about a goal, and the test goes on while the turns it wakes run."""
+    assert world.client.portal is not None
+    tagged = functools.partial(world.log.emit, event_type, payload, tags={"goal_id": goal["id"]})
+    world.client.portal.call(tagged)
+
+
+def test_a_goals_turn_hands_on_the_other_goals_its_events_reach(world, quiet):
+    """A check of a repo's base branch that one goal's task ran names that goal and reaches every goal in the repo.
+    The goal's turn used to sweep them all itself, so it waited for any of them whose own turn was in a long step, and
+    the goal's next change waited with it. Each goal reached has a turn of its own now (passes.hand_on)."""
+    labels = [_label(), _label()]
+    slow, mine = (world.goal(label) for label in labels)
+    world.log.hears = True
+    world.tracker.listed.clear()
+    timers = _turns(SWEEP)[0]
+    world.tracker.holds = threading.Event()
+    assert world.client.portal is not None
+
+    # The first goal's turn begins, and its sweep waits for the tracker.
+    _emit(world, "issue_added", {"ref": f"github:{REPO}#1"}, slow)
+    assert world.tracker.held.wait(10)
+
+    _emit(world, "base_check_ran", {"repo": REPO, "goal_id": mine["id"]}, mine)
+    _emit(world, "issue_added", {"ref": f"github:{REPO}#2"}, mine)
+    # Its turn for the check, and one more for the issue that came while that turn ran.
+    assert world.tracker.listed_times(labels[1], 2), "the goal's next change did not wait for the first goal's turn"
+    assert world.tracker.listed == [labels[0], labels[1], labels[1]]
+    assert not world.tracker.went_on.is_set(), "while the first goal's turn still waits for the tracker"
+
+    world.tracker.holds.set()
+    world.client.portal.call(passes.settled)
+    assert world.tracker.listed == [*labels, labels[1], labels[0]], "then the first goal has its turn for the check"
+    assert _turns(SWEEP)[0] == timers, "events alone"
+
+
+@pytest.mark.parametrize("held_by", ["its own turn", "the timer's turn"])
+def test_a_step_that_fails_is_not_done_again_by_a_turn_that_waited_for_its_goal(world, quiet, held_by):
+    """A step that could not finish is done again on the timer alone, since doing it again may be paid for. A turn
+    that waited for the goal while the step failed used to find the goal unmarked when it listed it, and did the step
+    again as soon as it held the goal."""
+    failing, other = _label(), _label()
+    goal, beside = world.goal(failing), world.goal(other)
+    world.log.hears = True
+    world.tracker.listed.clear()
+    held = threading.Event()
+
+    async def list_open(repo: str, label: str | None) -> list[Any]:
+        world.tracker.listed.append(label)
+        if label != failing:
+            return []
+        if not held.is_set():
+            held.set()
+            # Long enough for the turn the events below wake to come and wait for the goal.
+            await asyncio.sleep(0.5)
+        raise TrackerError("the tracker did not answer", retryable=False)
+
+    world.tracker.list_open = list_open  # type: ignore[method-assign]
+    assert world.client.portal is not None
+    if held_by == "its own turn":
+        _emit(world, "issue_added", {"ref": f"github:{REPO}#1"}, goal)
+    else:
+        world.clock.ahead += HOUR + 1
+        world.client.portal.call(functools.partial(world.log.emit, "base_check_ran", ELSEWHERE))
+    assert held.wait(10)
+
+    # While the step waits for the tracker, another goal's check reaches the goal, and so does an event of its own.
+    _emit(world, "base_check_ran", {"repo": REPO, "goal_id": beside["id"]}, beside)
+    _emit(world, "issue_added", {"ref": f"github:{REPO}#2"}, goal)
+    world.client.portal.call(passes.settled)
+    assert world.tracker.listed.count(failing) == 1, "the step that failed waits for the timer"
+    assert other in world.tracker.listed
 
 
 def test_a_goal_left_to_the_timer_is_left_to_the_timers_turn_that_runs_beside_an_event(world, quiet):
