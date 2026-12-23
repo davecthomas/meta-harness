@@ -94,6 +94,10 @@ def test_a_cost_that_could_not_be_read_goes_last_both_ways(goals, monkeypatch):
 
 def test_two_pages_of_a_sorted_list_hold_each_goal_once(goals):
     client, made = goals
+    # Goals that tie in every sort: only a fixed order among them keeps one off two pages.
+    with db.session(autocommit=True) as conn:
+        for _ in range(8):
+            store.create(conn, "dave", store.NewGoal(statement="Work.", repos=["o/r"], label=None))
     for sort in store.GOAL_SORT_NAMES:
         for descending in ("false", "true"):
             seen: list[str] = []

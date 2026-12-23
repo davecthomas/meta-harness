@@ -5,8 +5,10 @@ from collections.abc import Callable
 from typing import Annotated, Literal
 
 import pytest
-from fastapi import FastAPI, Query
+from fastapi import Body, FastAPI, Query
 from fastapi.testclient import TestClient
+from pydantic import AfterValidator
+from pydantic.errors import PydanticUserError
 
 
 @pytest.fixture
@@ -60,3 +62,49 @@ def test_two_fields_that_differ_in_how_a_default_is_made_each_give_their_own(cli
     for name in ("first", "second"):
         assert client.get(f"/{name}").json() == [name]
         assert client.get(f"/{name}", params={"names": "given"}).json() == ["given"]
+
+
+def test_two_fields_checked_by_classes_of_one_name_each_use_their_own() -> None:
+    app = FastAPI()
+
+    def held_to(most: int) -> Callable[..., int]:
+        class Check(int):
+            def __new__(cls, given: int) -> "Check":
+                return super().__new__(cls, min(given, most))
+
+        def route(limit: Annotated[int, AfterValidator(Check), Query()]) -> int:
+            return limit
+
+        return route
+
+    app.get("/one")(held_to(1))
+    app.get("/hundred")(held_to(100))
+    asked = TestClient(app)
+    assert [asked.get(path, params={"limit": 500}).json() for path in ("/one", "/hundred")] == [1, 100]
+
+
+def test_a_name_that_only_the_test_setup_knows_is_not_found_for_a_field() -> None:
+    """`Path` is imported by tests/conftest.py and not here, so the real app could not read this field either."""
+    app = FastAPI()
+
+    @app.post("/files")
+    def files(names: Annotated[list["Path"], Body()]) -> int:  # noqa: F821  # pyright: ignore[reportUndefinedVariable]
+        return len(names)
+
+    with pytest.raises(PydanticUserError, match="Path"):
+        TestClient(app).post("/files", json=["a"])
+
+
+def test_a_second_app_uses_the_checkers_the_first_one_built() -> None:
+    """Fails when FastAPI builds them another way, so an upgrade that makes the tests slow again is seen."""
+
+    def checker() -> object:
+        app = FastAPI()
+
+        @app.get("/")
+        def route(limit: Annotated[int, Query(ge=1, le=10)]) -> int:
+            return limit
+
+        return app.routes[-1].dependant.query_params[0]._type_adapter  # type: ignore[attr-defined]
+
+    assert checker() is checker()

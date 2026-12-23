@@ -40,11 +40,15 @@ def _reuse_field_checkers() -> None:
     made: dict[tuple[Any, ...], tuple[Any, Any]] = {}
 
     def reuse(annotated: Any, **settings: Any) -> Any:
+        # A name the type mentions is looked up where FastAPI asked, never among this file's own names.
+        settings["_parent_depth"] = 3
         if get_origin(annotated) is not Annotated:
             return build(annotated, **settings)
         kind, *rest = get_args(annotated)
         # The type is also there as it prints: `int | str` equals `str | int`, and their messages differ in order.
-        key = (kind, repr(kind), repr(rest), repr(settings))
+        # And a class that checks a value prints like any other class of its name.
+        checks = tuple(id(getattr(one, "func", None)) for one in rest)
+        key = (kind, repr(kind), repr(rest), checks, repr(settings))
         try:
             found = made.get(key)
         except TypeError:  # A type that cannot be a key.
