@@ -182,11 +182,15 @@ def test_one_look_a_day_files_the_follow_ups_of_goals_that_ended_longer_ago(part
     monkeypatch.setattr(tasks, "unnamed", lambda: [], raising=False)
     monkeypatch.setattr(tasks, "unnamed", lambda: [], raising=False)
     monkeypatch.setattr(service, "follow_up_goal", looked)
-    monkeypatch.setattr(service, "followed_up_goals", lambda: [{"id": "g-ended", "status": "met"}])
     app = create_app(
         events, tracker, tasks, operator_keys={"op-key": "dave"}, service_keys={}, sweep_seconds=1, titler=_no_title
     )
     with TestClient(app) as client:
+        # The pass reads each goal again when its turn comes, so the goal is one the database has.
+        ended = _goal(client, _label())
+        with db.connect(autocommit=True) as conn:
+            conn.execute("UPDATE planner.goal SET status = 'met' WHERE id = %s", (ended["id"],))
+        monkeypatch.setattr(service, "followed_up_goals", lambda: [{**ended, "status": "met"}])
         with db.connect(autocommit=True) as conn:
             conn.execute("DELETE FROM planner.pass_due WHERE name = 'late follow-ups'")
         for _ in range(2):
@@ -195,7 +199,7 @@ def test_one_look_a_day_files_the_follow_ups_of_goals_that_ended_longer_ago(part
             # The timer's turn, which looks at everything.
             client.portal.call(turns["sweep"], service.passes.Woken(everything=True))
 
-    assert looks == [("g-ended", True), ("g-ended", False)]
+    assert looks == [(ended["id"], True), (ended["id"], False)]
 
 
 async def test_a_goal_that_ended_before_muxxy_filed_an_ended_goals_follow_ups_files_none(api, parts):

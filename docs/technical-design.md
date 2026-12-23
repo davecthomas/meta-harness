@@ -2735,7 +2735,8 @@ Between the timer's sweeps, an event starts a turn for the goals it reaches (`se
   before it acts (`service.each`). A goal that is no longer one of the step's, such as one paused since the turn
   listed it, is left alone: the change that moved it wakes its next turn. A request that starts a goal's plan or its
   review holds the goal the same way (`plan_asked`, `review_asked`). So a Start and the turn it wakes start one
-  planning run between them, and a goal with nothing to plan is paused once.
+  planning run between them, and a goal with nothing to plan is paused once. The hold is one copy's own and never
+  waits for the lead. So in a deploy's few seconds, a request the other copy serves may still meet the pass's step.
 
 ### Ending a goal
 

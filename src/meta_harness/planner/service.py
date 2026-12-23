@@ -560,8 +560,11 @@ def create_app(
         the step before left, so two never both start its planning run, release it or move it. A request used to
         race the turn its own change woke: both found the goal had nothing to plan, both paused it, and the second
         failed. Held outside the goal's lock, never inside: a step takes that lock itself for its sweep, its watch and
-        its cancel. Only in the copy that leads, as the goal's lock."""
-        await passes.leading()
+        its cancel.
+
+        It holds the goal in this copy only, and never waits for the lead as the goal's lock does: a request a copy
+        serves during a deploy is answered, not held until the copy leads. The pass runs in the copy that leads, so
+        for those few seconds a request the other copy serves may still meet the pass's step."""
         async with turns.setdefault(goal_id, asyncio.Lock()):
             yield
 
@@ -1816,9 +1819,11 @@ def create_app(
     app.state.updates_writing = set()
     app.state.update_tasks = set()
     app.state.each = each
-    # A planning goal's turn in the pass, and the goals that have one, for the pass and for its tests.
+    # A planning goal's turn in the pass, the goals that have one and the test of one goal, for the pass and for its
+    # tests.
     app.state.plan_turn = plan_turn
     app.state.planning_goals = planning_goals
+    app.state.in_planning = in_planning
     # Every plan's turn in the pass, the paused goals' plans included.
     app.state.plans_turn = plans_turn
     # Every reviewing goal's turn in the pass, before the plans' (document_review.turn).
