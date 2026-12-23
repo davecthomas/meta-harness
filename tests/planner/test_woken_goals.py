@@ -6,6 +6,7 @@ moved because an event said where to look. Every event the planner records comes
 gives it, so a turn's own events start the next turn, as they do in production.
 """
 
+import ast
 import asyncio
 import functools
 import logging
@@ -14,6 +15,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -24,7 +26,7 @@ from meta_harness import ai, db, passes
 from meta_harness.events import client as events_client
 from meta_harness.events import following
 from meta_harness.events.following import Follower
-from meta_harness.planner import plan_holds, reach, repo_pick, sizing, store, wakes
+from meta_harness.planner import plan_holds, reach, repo_pick, service, sizing, store, wakes
 from meta_harness.planner.service import create_app
 from meta_harness.supervisor import diagnose, standing
 from meta_harness.trackers.base import TrackerError
@@ -172,6 +174,7 @@ def world(migrated, registry, monkeypatch, caplog) -> Iterator[World]:  # noqa: 
     monkeypatch.setattr(passes, "_statuses", {})
     monkeypatch.setattr(following, "start", lambda *args: [])
     monkeypatch.setattr(wakes, "_unfinished", set())
+    monkeypatch.setattr(wakes, "_retrying", set())
     monkeypatch.setenv("MH_SUPERVISOR_SECONDS", str(HOUR))
     clock = Clock()
     monkeypatch.setattr(passes, "time", clock)
@@ -196,7 +199,8 @@ def world(migrated, registry, monkeypatch, caplog) -> Iterator[World]:  # noqa: 
     )  # fmt: skip
     with TestClient(app) as client:
         made = World(client, log, tracker, tasks, clock)
-        # Each pass's first turn is the timer's, and answers whatever came before it.
+        # Each pass's first turn is the timer's. The Task Manager's answers whatever came before it. The sweep's
+        # leaves this event to an event's turn beside it (beside_timer).
         made.says("base_check_ran", ELSEWHERE)
         assert _turns(SWEEP)[0] == _turns(TASK_MANAGER)[0] == 1
         yield made
@@ -347,7 +351,8 @@ def test_a_start_and_the_turn_it_wakes_pause_a_goal_with_nothing_to_plan_once_an
     goal = world.goal(label, start=False)
     assert goal["status"] == "paused"
     # The read of the goal's open issues takes long enough for the woken turn to reach the goal meanwhile.
-    world.tracker.slow = 0.2
+    world.tracker.slow = 0.5
+    woken = _turns(SWEEP)[1]
 
     with caplog.at_level(logging.WARNING):
         started = world.client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
@@ -355,7 +360,7 @@ def test_a_start_and_the_turn_it_wakes_pause_a_goal_with_nothing_to_plan_once_an
     assert started.status_code == 409 and "no open issue to plan yet" in started.json()["detail"]
     assert world.read(goal)["status"] == "paused"
     assert _statuses(world, goal) == ["planning", "paused"]
-    assert _turns(SWEEP)[1] >= 1, "the move woke the goal's turn"
+    assert _turns(SWEEP)[1] > woken, "the move woke the goal's turn"
     assert _turn_failures(caplog) == []
     assert test_intake._planning(world.tasks, goal) == []
 
@@ -364,7 +369,8 @@ def test_a_start_and_the_turn_it_wakes_start_one_planning_run(world, real_plans,
     label = _label()
     goal = world.goal(label, start=False)
     world.tracker.add(REPO, _number(), labels=[label])
-    world.tracker.slow = 0.2
+    world.tracker.slow = 0.5
+    woken = _turns(SWEEP)[1]
 
     with caplog.at_level(logging.WARNING):
         started = world.client.post(f"/v1/goals/{goal['id']}/resume", headers=OPERATOR)
@@ -377,7 +383,7 @@ def test_a_start_and_the_turn_it_wakes_start_one_planning_run(world, real_plans,
         if event["event_type"] == "plan_requested" and event["payload"]["goal_id"] == goal["id"]
     ]
     assert len(asked) == 1 and len(test_intake._planning(world.tasks, goal)) == 1
-    assert _turns(SWEEP)[1] >= 1, "the move woke the goal's turn"
+    assert _turns(SWEEP)[1] > woken, "the move woke the goal's turn"
     assert _turn_failures(caplog) == []
 
 
@@ -409,6 +415,82 @@ def test_an_events_turn_runs_beside_the_timers_turn_which_leaves_a_goal_that_cha
     world.client.portal.call(passes.settled)
     assert world.tracker.listed == [first], "the goal paused since the turn listed it is not swept"
     assert world.client.get(f"/v1/goals/{later}", headers=OPERATOR).json()["status"] == "paused"
+
+
+def test_a_goal_left_to_the_timer_is_left_to_the_timers_turn_that_runs_beside_an_event(world, quiet):
+    """The timer's turn takes over the goals with a step to do again when it begins, and reaches each seconds later.
+    An event's turn beside it used to find such a goal unmarked meanwhile and do its step first, so a step that may
+    be paid for was done again twice in one turn of the timer."""
+    labels = {_label(): "", _label(): ""}
+    for label in labels:
+        labels[label] = world.goal(label)["id"]
+    world.log.hears = True
+    world.tracker.down = True
+    world.timer()
+    world.tracker.down = False
+    world.tracker.listed.clear()
+    world.tracker.holds = threading.Event()
+    assert world.client.portal is not None
+
+    # The timer's turn begins, and its sweep of the first goal waits for the tracker.
+    world.clock.ahead += HOUR + 1
+    world.client.portal.call(functools.partial(world.log.emit, "base_check_ran", ELSEWHERE))
+    assert world.tracker.held.wait(10)
+    [first] = world.tracker.listed
+    later = next(label for label in labels if label != first)
+
+    since = passes.mark()
+    world.client.portal.call(
+        functools.partial(world.log.emit, "issue_added", {"ref": f"github:{REPO}#1"}, tags={"goal_id": labels[later]})
+    )
+    world.client.portal.call(functools.partial(passes.settled, since=since))
+    assert world.tracker.listed == [first], "the event's turn left the goal to the timer's turn"
+
+    world.tracker.holds.set()
+    world.client.portal.call(passes.settled)
+    assert world.tracker.listed == [first, later], "which did its step again, once"
+    world.says("issue_added", {"ref": f"github:{REPO}#1"}, tags={"goal_id": labels[later]})
+    assert world.tracker.listed[2:] == [later], "once a turn of it worked, events wake it again"
+
+
+def test_two_whole_turns_never_run_at_once(world, quiet, monkeypatch):
+    """An event that names nothing asks for the whole turn, as the timer does, and an event's turn runs beside the
+    timer's. Two whole turns at once would each write the goals' updates and name the same tasks."""
+    naming, most = [0], [0]
+
+    async def named(*args: Any) -> None:
+        naming[0] += 1
+        most[0] = max(most[0], naming[0])
+        await asyncio.sleep(0.2)
+        naming[0] -= 1
+
+    monkeypatch.setattr(service.naming, "name_unnamed", named)
+    world.log.hears = True
+    timers, woken = _turns(SWEEP)
+
+    world.clock.ahead += HOUR + 1
+    world.says("base_check_ran", {})
+
+    assert _turns(SWEEP) == (timers + 1, woken + 1), "the timer's turn, and the turn of the event that names nothing"
+    assert most == [1]
+
+
+def test_only_a_step_of_the_goals_turn_starts_its_first_planning_run_or_its_review():
+    """plan_one and review_now run while the goal is held (goal_turn): a step of the pass, or a request's way in
+    (plan_asked, review_asked). A request that called one itself raced the turn its own change woke, and both
+    started the goal's planning run."""
+    source = Path(str(service.__file__)).read_text()
+    held = {"plan_one": {"plan_asked", "plan_turn", "release_one"}, "review_now": {"review_asked", "release_one"}}
+    found: dict[str, set[str]] = {name: set() for name in held}
+
+    def walk(node: ast.AST, inside: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.Name) and child.id in held and isinstance(child.ctx, ast.Load):
+                found[child.id].add(inside)
+            walk(child, child.name if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef) else inside)
+
+    walk(ast.parse(source), "")
+    assert found == held
 
 
 def test_a_goal_whose_last_turn_failed_waits_for_the_timer(world, quiet):

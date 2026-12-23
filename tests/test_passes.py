@@ -10,6 +10,7 @@ import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import psycopg
 import pytest
@@ -367,7 +368,9 @@ async def test_woken_turns_start_apart_and_the_timers_turn_answers_a_wake(monkey
             passes.hear(_event())
             await passes.settled()
     _, first, second, third = pass_.started
-    assert second - first >= 0.1 and third - second >= 0.1
+    # The gap is kept between the moments the pass chose to start each turn. A turn's body notes its start a few
+    # microseconds later, and not the same few each time.
+    assert second - first >= 0.095 and third - second >= 0.095
 
     # A wake held back by the gap is answered by the timer when that is due first, and makes no turn of its own.
     monkeypatch.setattr(passes, "WOKEN_APART_SECONDS", 1800.0)
@@ -608,7 +611,7 @@ async def test_a_wake_by_someone_else_ends_the_row_of_a_passs_own_wakes(caplog, 
 class Held(Turns):
     """A pass whose timer's turn, and whose event's turn, each run until the test lets them go."""
 
-    def __init__(self, *on: str | passes.On, **options) -> None:
+    def __init__(self, *on: str | passes.On, **options: Any) -> None:
         self.timing, self.woke = asyncio.Event(), asyncio.Event()
         self.timer_goes, self.event_goes = asyncio.Event(), asyncio.Event()
         self.running = {True: 0, False: 0}
@@ -628,6 +631,19 @@ class Held(Turns):
             raise
         finally:
             self.running[mine] -= 1
+
+    async def until(self, reached: Callable[[], bool]) -> None:
+        """Waits until the pass reached it, and fails the test when it does not in 5 seconds."""
+
+        async def polled() -> None:
+            while not reached():
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(polled(), 5)
+
+    def timers(self) -> int:
+        """How many turns the timer started."""
+        return sum(woken.by_timer for woken in self.woken)
 
 
 async def test_an_events_turn_runs_while_the_timers_turn_does_for_a_pass_that_says_so():
@@ -683,8 +699,7 @@ async def test_beside_each_other_two_timers_turns_never_overlap_and_neither_do_t
 
         pass_.timing.clear()
         pass_.timer_goes.set()
-        while sum(woken.by_timer for woken in pass_.woken) < 3:
-            await asyncio.sleep(0.01)
+        await pass_.until(lambda: pass_.timers() >= 3)
     finally:
         await passes.ended(pass_.task)
     assert pass_.most == {True: 1, False: 1}
@@ -700,8 +715,7 @@ async def test_the_timers_turn_beside_leaves_a_wake_to_the_events_turn(monkeypat
     try:
         await asyncio.wait_for(pass_.timing.wait(), 5)
         pass_.timer_goes.set()
-        while pass_.running[True]:
-            await asyncio.sleep(0.01)
+        await pass_.until(lambda: not pass_.running[True])
         pass_.timer_goes.clear()
         pass_.timing.clear()
         pass_.event_goes.set()
@@ -713,8 +727,7 @@ async def test_the_timers_turn_beside_leaves_a_wake_to_the_events_turn(monkeypat
         clock.ahead = 3601
         await asyncio.wait_for(pass_.woke.wait(), 5)
         await asyncio.wait_for(pass_.timing.wait(), 5)
-        while pass_.running[False]:
-            await asyncio.sleep(0.01)
+        await pass_.until(lambda: not pass_.running[False])
         assert [woken.by_timer for woken in pass_.woken] == [True, False, True, False]
         assert pass_.woken[3].goals == {"g-2"}
         assert pass_.running[True] == 1, "the wake was answered while the timer's turn still runs"
@@ -732,23 +745,25 @@ async def test_beside_events_turns_the_timers_next_turn_is_due_from_when_its_las
     pass_ = Held("issue_closed", seconds=0.2, beside_timer=True)
     try:
         await asyncio.wait_for(pass_.timing.wait(), 5)
-        await asyncio.sleep(0.15)
+        # The first turn runs for longer than the pace, and the next is due a whole pace after it ended.
+        await asyncio.sleep(0.3)
         pass_.timer_goes.set()
-        while sum(woken.by_timer for woken in pass_.woken) < 3:
-            await asyncio.sleep(0.01)
+        await pass_.until(lambda: pass_.timers() >= 3)
     finally:
         await passes.ended(pass_.task)
     first, second, third = pass_.started[:3]
-    assert second - first >= 0.15 + 0.2, "its pace is counted from the end of a turn, however long the turn took"
+    assert second - first >= 0.3 + 0.2, "its pace is counted from the end of a turn, however long the turn took"
     assert third - second >= 0.2
 
 
 async def test_a_pass_that_stops_stops_its_timers_turn_that_runs_beside_too():
     pass_ = Held("issue_closed", beside_timer=True)
-    await asyncio.wait_for(pass_.timing.wait(), 5)
-    passes.hear(_event(goal="g-1"))
-    await asyncio.wait_for(pass_.woke.wait(), 5)
-    await passes.ended(pass_.task)
+    try:
+        await asyncio.wait_for(pass_.timing.wait(), 5)
+        passes.hear(_event(goal="g-1"))
+        await asyncio.wait_for(pass_.woke.wait(), 5)
+    finally:
+        await passes.ended(pass_.task)
     assert sorted(pass_.stopped) == [False, True] and pass_.running == {True: 0, False: 0}
     assert not [task for task in passes._running if task.get_name() == "woken" and not task.done()]
 
