@@ -246,7 +246,7 @@ def stage(link: dict, task: dict | None, auto_merge: bool) -> str:
     if waits := shown.waits_on_person(task):
         return f"waits on the operator: {waits}"
     if task.get("waiting_on") == shown.FOR_SANDBOX:
-        return "its next run starts by itself when a sandbox is free. Nothing is needed from the operator"
+        return "its next run starts by itself when a task sandbox is free. Nothing is needed from the operator"
     if status == "queued":
         return "queued: it starts when its turn comes. Nothing is needed from the operator"
     if status == "taken_over":

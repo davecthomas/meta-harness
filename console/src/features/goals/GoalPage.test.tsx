@@ -1007,6 +1007,10 @@ function watchScrolls() {
   return { scrolled, blocks, done: () => spy.mockRestore() };
 }
 
+// A tab with its mark. Chrome names it "Plan 1 needs you". jsdom reports the tab's two spans as inline, so the name it
+// gives has no space between them.
+const marked = (tab: string, says: string) => new RegExp(`^${tab} ?${says}$`);
+
 test("a tab is marked with how many of the goal's needs are in it: Plan, Work and Spend", async () => {
   const needs = {
     now: [
@@ -1020,10 +1024,10 @@ test("a tab is marked with how many of the goal's needs are in it: Plan, Work an
   };
   renderNeeds("/goals/g-1", needs);
 
-  expect(await screen.findByRole("tab", { name: "Plan 1 needs you" })).toBeTruthy();
-  expect(screen.getByRole("tab", { name: "Work 2 need you" })).toBeTruthy();
-  expect(screen.getByRole("tab", { name: "Spend 1 needs you" })).toBeTruthy();
-  expect(within(screen.getByRole("tab", { name: "Work 2 need you" })).getByLabelText("2 need you").textContent).toBe("2");
+  expect(await screen.findByRole("tab", { name: marked("Plan", "1 needs you") })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: marked("Work", "2 need you") })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: marked("Spend", "1 needs you") })).toBeTruthy();
+  expect(within(screen.getByRole("tab", { name: marked("Work", "2 need you") })).getByLabelText("2 need you").textContent).toBe("2");
   expect(mark("Overview")).toBeNull();
   expect(mark("Settings")).toBeNull();
 });
@@ -1053,7 +1057,7 @@ test("no tab is marked when nothing needs the user", async () => {
 test("a tab's mark goes away once a live update says the need is settled", async () => {
   const needs = { now: [served("retry", { task_id: "t-1" })] };
   renderNeeds("/goals/g-1", needs);
-  expect(await screen.findByRole("tab", { name: "Work 1 needs you" })).toBeTruthy();
+  expect(await screen.findByRole("tab", { name: marked("Work", "1 needs you") })).toBeTruthy();
 
   // The task was retried elsewhere: the stream tells the store the goal's needs changed, and it reads the list again.
   needs.now = [];
@@ -1102,7 +1106,7 @@ test.each([
   fireEvent.click(await screen.findByRole("button", { name: press }));
 
   await waitFor(() => expect(selected()).toEqual(["Spend1"]));
-  expect(screen.getByRole("tab", { name: "Spend 1 needs you" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: marked("Spend", "1 needs you") })).toBeTruthy();
   await waitFor(() => expect(scrolls.scrolled).toContain("goal-budget"));
   await waitFor(() => expect(seen.at).toBe("?tab=spend"));
   scrolls.done();

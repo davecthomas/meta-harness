@@ -1049,7 +1049,7 @@ class RunTask:
         try:
             while self._slot_said != bool(self._slot_waits):
                 now = bool(self._slot_waits)
-                said = _Said("every sandbox is in use", kind=SLOT_WAITS) if now else self._status_said
+                said = _Said("every task sandbox is in use", kind=SLOT_WAITS) if now else self._status_said
                 await self._set_status("running", said, SLOT_SAID_RETRY, shown.FOR_SANDBOX if now else "")
                 self._slot_said = now
         except ActivityError as err:
@@ -1458,7 +1458,7 @@ class RunTask:
                 block = str(wall.get("kind") or "")
                 if block == failures.BROKEN:
                     self._because("sandbox_broke", run=attempt, what=what, needs=needs)
-                    said = f"run {attempt} stopped because its sandbox stopped working: {what}; it needs {needs}"
+                    said = f"run {attempt} stopped because its task sandbox stopped working: {what}; it needs {needs}"
                     raise _failed(said[:500], attempts)
                 kept = block if block == failures.REFUSED else ""
                 self._because("sandbox_blocked", run=attempt, what=what, needs=needs, block=kept)
@@ -3714,7 +3714,7 @@ class RunTask:
                 return None, "final", detail, self._run_cost(run_id, None, left)
             run_spent = self._run_cost(run_id, cleanup.grant_spent_usd, left)
             if cleanup.sandbox_left:
-                detail = f"{detail}; its sandbox was left: {cleanup.sandbox_left}"
+                detail = f"{detail}; its task sandbox was left: {cleanup.sandbox_left}"
             answer = failures.of_run(kind, "", str(err.cause or err))
             return None, self._decide(answer, failures.earlier_step(kind, "")), detail, run_spent
         self._live.pop(run_id, None)

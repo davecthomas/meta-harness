@@ -5046,7 +5046,7 @@ plan review, and `plans.save` carries an open one into each new version, so no f
 **What a budget hold names.** A budget hold's reason names what the next run is for, such as "a fix for what the
 security review found (fix run 3)". A running task that holds shows what it waits for and who acts
 (`src/meta_harness/shown.py`, served as `shown`): Muxxy is raising its budget, Waits for more budget, You can dismiss findings, A
-person is reviewing, Waits for a person's approval, or Waiting for a free sandbox. Whether it is yours comes from Needs you.
+person is reviewing, Waits for a person's approval, or Waiting for a free task sandbox. Whether it is yours comes from Needs you.
 
 **The budget hold while a raise is coming.** One rule, `raise_limit.will_raise`, says whether `raise_limit` will raise a
 held task's limit. The remedy and the Task Manager's rules use it, so they cannot disagree. It is true when the hold is
