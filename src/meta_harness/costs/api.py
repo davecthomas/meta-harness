@@ -8,6 +8,9 @@
                               resizes, for the Scale and cost page (everyone, scale.py)
     GET  /v1/costs/scale/now  what fills the VM now, for the same page (everyone, scale.py)
     POST /v1/costs/scale/restart  ask the VM to run at a machine type, and start a deploy (admins, restart.py)
+    POST /v1/costs/scale/move-now   move the VM to the size Muxxy picked, with sandboxes alive too (admins,
+                                    autoscale.py)
+    POST /v1/costs/scale/try-again  ask again for a size Muxxy could not move the VM to (admins, autoscale.py)
 
 Each answer with days carries `marks`: the changes of the VM's size in them, for the charts' lines (machine.py).
 
@@ -50,6 +53,7 @@ from pydantic import BaseModel
 from meta_harness import db, fallback
 from meta_harness.costs import (
     activity,
+    autoscale,
     cloud_source,
     compare,
     gateway_source,
@@ -367,7 +371,8 @@ def register(
         return sum(1 for task_id in in_view if (known.get(task_id) or {}).get("outcome") == "merged")
 
     scale.register(app, operator, delivered, events)
-    restart.register(app, operator)
+    restart.register(app, operator, events)
+    autoscale.register(app, operator)
 
     def harvest_now(force: bool = False) -> dict[str, Any]:
         """Harvest every source as the deployment's own work, an admin's harvest too: it reads every task and

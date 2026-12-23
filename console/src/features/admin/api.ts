@@ -387,9 +387,31 @@ export interface Scale {
   demand?: VmDemand;
   // Null until Muxxy has worked out a size.
   plan?: VmPlan | null;
+  // Where Muxxy's own move of the VM stands.
+  autoscale?: AutoscaleStanding;
   memory?: VmMemory;
   resizes?: VmResize[];
 }
+
+// Auto-scaling (costs/autoscale.py): whether it is on, the largest and smallest sizes set, and why Muxxy has not moved
+// the VM: "" with nothing to do, "off", "days" for a smaller size that waits for a record of every day, "quiet" for a
+// moment with no sandbox alive, "next_deploy", "deploy" while one moves it, "failed", or "largest" when the largest
+// size holds too few. machine_type: the size it moves to, or would, null when it keeps its size. tries: how many
+// deploys tried a failed move. not_before: until when Muxxy starts no deploy by itself, null when it may now. by: when
+// it moves the VM whatever runs, null when it waits for a quiet moment.
+export interface AutoscaleStanding {
+  on: boolean;
+  ceiling: string | null;
+  floor: string | null;
+  waits: string;
+  machine_type: string | null;
+  tries: number;
+  not_before: string | null;
+  by: string | null;
+}
+
+// Who asked, for an ask Muxxy made by itself (costs/restart.py AUTO).
+export const AUTO_SCALING = "auto-scaling";
 
 // What fills the VM now (GET /v1/costs/scale/now, costs/vm_use.py): the sandboxes alive, the most that may be (null
 // when the setting cannot be read), what waits for one, and the drain while one is on. longest_wait_since: when the
@@ -459,8 +481,8 @@ export interface VmMemory {
 }
 
 // One resize of the VM (costs/resizes.py). asked_by and tries are null for one nobody asked for with the Restart
-// button, and asked_by is absent for a viewer who reads no other user. stopped_seconds: how long no sandbox could
-// start, null when it has no record.
+// button, and asked_by is absent for a viewer who reads no other user. when_quiet: whether an open ask waits for a
+// moment with no sandbox alive. stopped_seconds: how long no sandbox could start, null when it has no record.
 export interface VmResize {
   at: string;
   machine_type: string;
@@ -468,6 +490,7 @@ export interface VmResize {
   asked_by?: string | null;
   outcome: SizeAsk["outcome"];
   tries: number | null;
+  when_quiet?: boolean;
   stopped_seconds: number | null;
 }
 
@@ -562,6 +585,14 @@ export interface UserActivityAnswer {
 const withPage = (page: PublicPage, found: { pages: PublicPage[]; max_chars: number } | null) =>
   found && { ...found, pages: found.pages.map((p) => (p.name === page.name ? page : p)) };
 
+// A press that asks for a size of the VM (costs/restart.py, costs/autoscale.py): what it changes is the size asked for,
+// the auto-scaling setting and what the VM needs of a sysadmin.
+const asksForSize = (press: "restart" | "move-now" | "try-again", machine_type: string): [string, RequestInit, SendAbout] => [
+  `/v1/costs/scale/${press}`,
+  { method: "POST", body: JSON.stringify({ machine_type }) },
+  { changes: [{ kinds: ["config", "needs"] }] },
+];
+
 // A Muxxy dev's trust record, and the sends that change it. Each answers the whole record, which shows at once.
 const trustRecord = (email: string) => read<TrustRecordAnswer>(`/v1/admin/users/${encodeURIComponent(email)}/trust`, { on: ["users"] });
 const changesTrust = (email: string, path: string, method: "POST" | "DELETE"): [string, RequestInit, SendAbout] => [
@@ -580,9 +611,11 @@ export const adminApi = {
   // What fills the VM now, apart from the rest of the page: every task that starts, waits or ends changes it, and the
   // rest is slow to work out. A drain's start and end are a change of config.
   costsScaleNow: () => read<VmNow>("/v1/costs/scale/now", { on: ["task", "config"] }),
-  costsRestart: (machine_type: string) =>
-    // The ask shows on the Scale and cost page, which is read again at the answer.
-    send<SizeRestart>("/v1/costs/scale/restart", { method: "POST", body: JSON.stringify({ machine_type }) }, { changes: [{ kinds: ["config"] }] }),
+  // Each asks for the VM's size. The ask shows on the Scale and cost page, which is read again at the answer. Restart
+  // turns auto-scaling off too, so what the VM's size needs of a sysadmin changes.
+  costsRestart: (machine_type: string) => send<SizeRestart>(...asksForSize("restart", machine_type)),
+  scaleMoveNow: (machine_type: string) => send<SizeRestart>(...asksForSize("move-now", machine_type)),
+  scaleTryAgain: (machine_type: string) => send<SizeRestart>(...asksForSize("try-again", machine_type)),
   // A page of log entries: the newest, or with `page` the next older ones, read with the `start` the first page
   // answered and the same filters. `next` is the token for the next older page, null when none is left.
   // With the unit model-calls, `user` (an email) and `repo` keep only the model calls made for that user and in that repo.

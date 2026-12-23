@@ -1,5 +1,5 @@
 import { Group, Paper, Stack, Text } from "@mantine/core";
-import type { VmResize } from "../../api";
+import { AUTO_SCALING, type VmResize } from "../../api";
 import { StateLabel } from "../../components/StateLabel";
 import { counted, dateTimeWithZone, duration } from "../../display";
 
@@ -29,6 +29,7 @@ export function ScaleResizes({ resizes }: { resizes: VmResize[] }) {
 
 // Who asked. The name is left out for a viewer who reads no other user, and null when nobody asked on this page.
 function askedSaid(by: string | null | undefined): string {
+  if (by === AUTO_SCALING) return "Auto-scaling";
   if (by === undefined) return "Asked for by a sysadmin";
   return by ? `Asked for by ${by}` : "Not asked for on this page";
 }
@@ -44,6 +45,6 @@ function wentSaid(resize: VmResize): string {
     case "canceled":
       return "Canceled";
     default:
-      return "Waits for a deploy";
+      return resize.when_quiet ? "Waits for a quiet moment" : "Waits for a deploy";
   }
 }

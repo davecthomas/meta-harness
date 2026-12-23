@@ -2,8 +2,8 @@
 run on, and how many runs each holds (docs/technical-design.md, Scale and cost).
 
     GET /v1/costs/scale       each machine type's run slots and cost, from the last 7 days' costs, with the size the
-                              VM's demand calls for (sizing.py), the memory its runs used (vm_use.memory) and its
-                              resizes (resizes.py)
+                              VM's demand calls for (sizing.py), where Muxxy's move to it stands (autoscale.py),
+                              the memory its runs used (vm_use.memory) and its resizes (resizes.py)
     GET /v1/costs/scale/now   what fills the VM now (vm_use.now), apart from the rest because it changes with every
                               task, and the rest is slow to work out
 
@@ -229,8 +229,9 @@ def answer(
     conn: psycopg.Connection, now: datetime, delivered: Callable[[date, date], int | None], events: Any = None
 ) -> dict[str, Any]:
     """What GET /v1/costs/scale serves: the model of each size, each day's demand and the size it calls for
-    (sizing.py), the memory the runs used over those days, and the VM's resizes."""
-    from meta_harness.costs import resizes, sizing, vm_use
+    (sizing.py), where Muxxy's own move to that size stands, the memory the runs used over those days, and the VM's
+    resizes."""
+    from meta_harness.costs import autoscale, resizes, sizing, vm_use
 
     by = sizing.rule()
     days = sizing.read_days(conn, by, now.date())
@@ -238,6 +239,7 @@ def answer(
         **model(conn, now.date(), delivered),
         "demand": sizing.demand(conn, by, days),
         "plan": sizing.served(conn),
+        "autoscale": autoscale.served(conn, now),
         "memory": vm_use.memory(conn, days[0].day),
         "resizes": resizes.recent(conn, events, now),
     }
@@ -266,7 +268,7 @@ def register(
             found = answer(conn, datetime.now(UTC), delivered, events)
         if names_people:
             return found
-        ask = found["ask"] and {name: value for name, value in found["ask"].items() if name != "asked_by"}
+        ask = resizes.unnamed([found["ask"]])[0] if found["ask"] else None
         return {**found, "ask": ask, "resizes": resizes.unnamed(found["resizes"])}
 
     @app.get("/v1/costs/scale/now")

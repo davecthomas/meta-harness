@@ -399,7 +399,8 @@ class GoalPatch(BaseModel):
 
 
 def system_max_parallel() -> int | None:
-    """The task policy's max_parallel, the most sandboxes at once; None when the policy cannot be read."""
+    """The most sandboxes at once, as the scheduler reads it (config/store.py max_parallel): the task policy's, or the
+    VM's slots with auto-scaling on. None when the policy cannot be read."""
     try:
         return config_store.max_parallel()
     except Exception:  # noqa: BLE001 - the scheduler refuses a bad policy at its own startup
@@ -419,17 +420,7 @@ def add_shipped_configuration(pool, events: Events) -> None:
             *config_store.rename_skills(conn),
         ]:
             print(f"[planner] configuration {saved['kind']} v{saved['version']}: {saved['note']}", flush=True)
-            events.emit(
-                "config_changed",
-                {
-                    "kind": saved["kind"],
-                    "version": saved["version"],
-                    "origin": saved["origin"],
-                    "note": saved["note"],
-                    "rolled_back_from": None,
-                },
-                actor=config_store.SHIPPED_BY,
-            )
+            config_store.announce(events, saved, config_store.SHIPPED_BY)
 
 
 def supervisor_seconds() -> float:
@@ -548,6 +539,25 @@ def create_app(
         it, and a lock held in one process would not stop the other."""
         await passes.leading()
         async with locks.setdefault(goal_id, asyncio.Lock()):
+            yield
+
+    # One step of the planner's own work per goal at a time: the timer's turn, an event's turn beside it, and a
+    # request that starts a goal's plan or its review may all reach one goal in the same moment.
+    turns: dict[str, asyncio.Lock] = {}
+
+    @asynccontextmanager
+    async def goal_turn(goal_id: str) -> AsyncIterator[None]:
+        """Holds the goal for one step of the planner's work on it: a step of the sweep pass (each), or the first
+        step a request does itself (plan_asked, review_asked). Whoever waited reads the goal again and acts on what
+        the step before left, so two never both start its planning run, release it or move it. A request used to
+        race the turn its own change woke: both found the goal had nothing to plan, both paused it, and the second
+        failed. Held outside the goal's lock, never inside: a step takes that lock itself for its sweep, its watch and
+        its cancel.
+
+        It holds the goal in this copy and waits for no lead itself. Both who take it are in the copy that leads
+        already: the pass runs only there, and a request that changes something waits for the lead before its route
+        runs (inbound.changes_wait_for_the_lead)."""
+        async with turns.setdefault(goal_id, asyncio.Lock()):
             yield
 
     # Each issue is sized before it becomes a task: one model call, the first time a sweep sees it.
@@ -839,9 +849,12 @@ def create_app(
         waits for a sysadmin to choose one, whatever its autonomy. A goal that plans over issues that exist, and
         has none open yet, is not planned: a planning run would spend on nothing. It goes back to not started, and
         False comes back. A watching goal with none stays as it is, since the label watch brings its issues
-        (watch.py)."""
-        if not await asyncio.to_thread(plan_pass.first_run_missing, await asyncio.to_thread(load, goal["id"])):
-            return True
+        (watch.py). It runs in the goal's turn (goal_turn): a request's own call goes through plan_asked. It plans
+        the goal as it is now, read again here: whoever held the goal before may have picked its repos, and a model
+        is not paid to pick them twice."""
+        goal, answer = await first_run(goal["id"])
+        if answer is not None:
+            return answer
         try:
             if not goal.get("repos"):
                 # Muxxy found no repo for it already: its owner is asked to choose (actions.no_repo_found). A
@@ -900,6 +913,30 @@ def create_app(
                 start_failures[goal["id"]] = str(err)
             wakes.tries_again(goal["id"])
         return True
+
+    async def first_run(goal_id: str) -> tuple[dict, bool | None]:
+        """The goal as it is now, and what plan_one answers when it has no first planning run to start: False for a
+        goal that is paused, which another step of its turn put back with nothing to plan, and True for any other.
+        None for a goal whose first run is still to start."""
+
+        def read() -> tuple[dict, bool | None]:
+            fresh = load(goal_id)
+            if plan_pass.first_run_missing(fresh):
+                return fresh, None
+            return fresh, fresh["status"] != "paused"
+
+        return await asyncio.to_thread(read)
+
+    async def plan_asked(goal: dict, who: str) -> bool:
+        """plan_one for a request that just moved the goal to planning, as the goal's turn. The move's event wakes
+        the sweep pass for the goal, and the turn that comes waits here, then finds the run started or the goal put
+        back. A goal with no first run to start is answered at once, with no wait for a turn that may be collecting
+        its plan."""
+        _, answer = await first_run(goal["id"])
+        if answer is not None:
+            return answer
+        async with goal_turn(goal["id"]):
+            return await plan_one(goal, who)
 
     async def suggest(goal: dict) -> None:
         """A planning goal's suggested fix: started for its latest plan when that has gaps a change to the plan
@@ -993,12 +1030,16 @@ def create_app(
                 extra={"problem": "defect"},
             )
 
-    def planning_goals() -> list[dict]:
-        """The goals with a plan in the making: those planning, and those working with an open intake
+    def in_planning(goal: dict) -> bool:
+        """Whether the goal, as it is now, has a plan in the making: it is planning, or it works with an open intake
         (intake.py)."""
+        return goal["status"] in ("planning", "active", "stalled", "budget_exhausted") and plan_pass.planning(goal)
+
+    def planning_goals() -> list[dict]:
+        """The goals with a plan in the making (in_planning)."""
         with app.state.pool.connection() as conn:
             listed = store.list_goals(conn, ["planning", "active", "stalled", "budget_exhausted"])
-            return [g for g in listed if plan_pass.planning(g)]
+            return [g for g in listed if in_planning(g)]
 
     def paused_drafting() -> list[dict]:
         """The paused goals with a planning run drafting, and the goals that only planned with a plan newer than
@@ -1169,20 +1210,38 @@ def create_app(
 
     async def review_now(goal: dict) -> None:
         """A goal that just moved to reviewing has its turn at once, so its review starts before the answer goes
-        back. Its failure is recorded under its name, and the planner's next pass tries again."""
+        back. Its failure is recorded under its name, and the planner's next pass tries again. It runs in the goal's
+        turn (goal_turn): a request's own call goes through review_asked."""
         await passes.part("review of a goal's document", lambda: review_turn(goal))
+
+    def in_review(goal: dict) -> bool:
+        """Whether the goal's document, as the goal is now, is in review."""
+        return goal["status"] == goal_types.REVIEWING
+
+    async def review_asked(goal: dict) -> None:
+        """review_now for a request that just moved the goal to its review, as the goal's turn: the turn the move's
+        event wakes waits here, and a goal that turn already took out of review is left as it is."""
+        async with goal_turn(goal["id"]):
+            fresh = await asyncio.to_thread(load, goal["id"])
+            if in_review(fresh):
+                await review_now(fresh)
 
     async def reviews_turn(only: set[str] | None = None) -> None:
         """Every reviewing goal's turn (review_turn), one goal's failure never stopping the next goal's. It runs
         before the plans' turn, so a goal whose review passed is planned in the same pass. only: these goals alone."""
-        await each(await listed(reviewing_goals, "reviews", only), review_turn, "turn of its document's review")
+        await each(
+            await listed(reviewing_goals, "reviews", only), review_turn, "turn of its document's review", in_review
+        )
 
     async def plans_turn(only: set[str] | None = None) -> None:
         """Every planning goal's turn (plan_turn), one goal's failure never stopping the next goal's. Then the watch's
         errors of goals it no longer watches go (watched_only). only: the turn of these goals alone."""
-        await each(await listed(planning_goals, "plans", only), plan_turn, "turn of its plan")
+        await each(await listed(planning_goals, "plans", only), plan_turn, "turn of its plan", in_planning)
         await each(
-            await listed(paused_drafting, "paused plans", only), collect_paused, "collecting of its revised plan"
+            await listed(paused_drafting, "paused plans", only),
+            collect_paused,
+            "collecting of its revised plan",
+            lambda goal: goal["status"] == "paused",
         )
         if only is None:
             await passes.part("dropping the watch's errors of goals it no longer watches", watched_only)
@@ -1224,18 +1283,33 @@ def create_app(
             if goal_id not in goal_ids and (record.get("by_source") or {}).get(label_watch.SOURCE):
                 swept(goal_id, [], source=label_watch.SOURCE)
 
-    async def each(goals: list[dict], one, what: str) -> None:
+    async def each(goals: list[dict], one, what: str, still: Callable[[dict], bool]) -> None:
         """Run one for each goal, one goal's failure never stopping the next goal's turn. A sweep used to be
         wrapped as a whole pass with its exceptions dropped, so one goal that raised left every goal after
-        it unswept, with nothing to say so."""
+        it unswept, with nothing to say so.
+
+        Each goal is held for its step (goal_turn) and read again once it is held. The timer's turn lists every goal
+        and takes most of a minute to reach the last, an event's turn runs beside it, and a request may be working
+        on the same goal: the step acts on the goal as whoever held it before left it. still: whether the goal, as
+        it is now, is still one of the step's, by the rule its lister chose it with, which may read the database. One
+        that is not is left alone: whoever moved it recorded the change, and that wakes the goal's next turn."""
+
+        def now(goal_id: str) -> dict | None:
+            fresh = load(goal_id)
+            return fresh if still(fresh) else None
+
         for goal in goals:
             try:
-                # The goal's owner's keys pay for the model calls its work makes (user_keys.py), and its work on
-                # GitHub is done as the operator it acts as, for this goal's turn only. The identity a sweep set
-                # used to stay for whatever came next in the loop: the next goal's planning, or the daily read
-                # of security alerts, then read and wrote GitHub with another user's token.
-                with work.Work.for_goal(goal).run():
-                    result = await one(goal)
+                async with goal_turn(goal["id"]):
+                    fresh = await asyncio.to_thread(now, goal["id"])
+                    if fresh is None:
+                        continue
+                    # The goal's owner's keys pay for the model calls its work makes (user_keys.py), and its work on
+                    # GitHub is done as the operator it acts as, for this goal's turn only. The identity a sweep set
+                    # used to stay for whatever came next in the loop: the next goal's planning, or the daily read
+                    # of security alerts, then read and wrote GitHub with another user's token.
+                    with work.Work.for_goal(fresh).run():
+                        result = await one(fresh)
             except asyncio.CancelledError:
                 raise
             except Exception as err:  # noqa: BLE001 - recorded on the goal; the next goal still gets its turn
@@ -1329,7 +1403,7 @@ def create_app(
         also files the review follow-ups still not filed of the goals that ended more than a week ago."""
         late = await passes.due("late follow-ups", LATE_FOLLOW_UPS_SECONDS)
         look = functools.partial(follow_up_one, late=late)
-        await each(await listed(followed_up_goals, "follow-up"), look, "follow-up")
+        await each(await listed(followed_up_goals, "follow-up"), look, "follow-up", sweep.is_followed_up)
         # The canceled tasks of no goal, which no goal's sweep lists.
         # Tasks of no goal: the deployment's own work, which its keys pay for.
         await passes.part("follow-up of tasks of no goal", lambda: follow_up_goalless(tasks, events, host))
@@ -1350,20 +1424,33 @@ def create_app(
         await passes.part("release of waiting goals", lambda: release_waiting(due))
         if not (goals := await asyncio.to_thread(reached)):
             return
-        await each(await listed(swept_goals, "sweep", goals), sweep_one, "sweep")
+        await each(await listed(swept_goals, "sweep", goals), sweep_one, "sweep", sweep.is_swept)
         await reviews_turn(goals)
         await plans_turn(goals)
 
+    # An event that names nothing asks for the whole turn, as the timer does, and an event's turn runs beside the
+    # timer's (beside_timer). Two whole turns at once would each write the goals' updates and file what System health
+    # found, so the second waits for the first, as it did when turns never overlapped.
+    whole_turn = asyncio.Lock()
+
     async def sweep_turn(woken: passes.Woken) -> None:
         """One turn of the planner's sweep, which `passes.every` repeats: every goal and the planner's other work on
-        the timer, and the goals an event reaches between them (woken_sweep)."""
+        the timer (every_goal), and the goals an event reaches between and beside them (woken_sweep)."""
         if not woken.everything:
             await woken_sweep(woken)
             return
-        wakes.timer_turn()
+        async with whole_turn:
+            wakes.timer_turn()
+            try:
+                await every_goal()
+            finally:
+                wakes.timer_turn_ended()
+
+    async def every_goal() -> None:
+        """The whole turn of the planner's sweep: every goal, and the planner's other work."""
         # A waiting goal whose wait is over starts first, so its first sweep and plan are this turn's.
         await passes.part("release of waiting goals", release_waiting)
-        await each(await listed(swept_goals, "sweep"), sweep_one, "sweep")
+        await each(await listed(swept_goals, "sweep"), sweep_one, "sweep", sweep.is_swept)
         # System health: each problem the services logged, kept with its kind and priority (meta_harness/health).
         await asyncio.to_thread(health_sweep)
         # While no assignee is picked, the sysadmin's own tracker account is found by email.
@@ -1447,10 +1534,18 @@ def create_app(
         with app.state.pool.connection() as conn:
             return start_after.due(conn)
 
+    def wait_over(goal: dict) -> bool:
+        """Whether the goal, as it is now, still waits and its wait is over, by the rule start_after.due lists them
+        with. One whose wait was put back since, or that waits again for a goal a person reopened, is not started."""
+        if not start_after.waits(goal):
+            return False
+        with app.state.pool.connection() as conn:
+            return start_after.over(conn, goal)
+
     async def release_waiting(due: Callable[[], list[dict]] = waiting_goals_due) -> None:
         """Every waiting goal whose wait is over starts, one goal's failure never stopping the next goal's. due: what
         lists them."""
-        await each(await listed(due, "release of waiting goals"), release_one, "start of waiting goals")
+        await each(await listed(due, "release of waiting goals"), release_one, "start of waiting goals", wait_over)
 
     supervisor = Supervisor(tasks, events, workflows or TemporalWorkflows(), host)
     supervise_seconds = supervisor_seconds()
@@ -1552,6 +1647,9 @@ def create_app(
                         "change_found",
                         passes.On("goal_changed", wakes.status_changed),
                     ),
+                    # The timer's turn goes over every goal, a few seconds each: a goal that changed has its turn
+                    # beside it, and each step holds the goal it works on (each).
+                    beside_timer=True,
                 )
             )
             started.append(passes.once("titling of goals", title_untitled()))
@@ -1609,14 +1707,16 @@ def create_app(
                     why="It finds a change no event said.",
                 )
             )
-            started.append(passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events)))
-            # The size of VM the work's demand calls for, which the need for another size reads.
+            sized = passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events))
+            started.append(sized)
+            # The size of VM the work's demand calls for, and the move to it with auto-scaling on. A saved setting
+            # wakes it. The timer reads what no event says: how many sandboxes work wanted, and a quiet moment.
             started.append(
                 passes.every(
                     vm_size_plan.NAME,
                     vm_size_plan.EVERY_SECONDS,
-                    lambda: asyncio.to_thread(vm_size_plan.turn, events),
-                    why="It reads how many sandboxes work wanted each minute, which no event says.",
+                    lambda woken: vm_size_plan.turn(events, sized),
+                    on=("config_changed",),
                 )
             )
             if supervise_seconds > 0:
@@ -1754,9 +1854,11 @@ def create_app(
     app.state.updates_writing = set()
     app.state.update_tasks = set()
     app.state.each = each
-    # A planning goal's turn in the pass, and the goals that have one, for the pass and for its tests.
+    # A planning goal's turn in the pass, the goals that have one and the test of one goal, for the pass and for its
+    # tests.
     app.state.plan_turn = plan_turn
     app.state.planning_goals = planning_goals
+    app.state.in_planning = in_planning
     # Every plan's turn in the pass, the paused goals' plans included.
     app.state.plans_turn = plans_turn
     # Every reviewing goal's turn in the pass, before the plans' (document_review.turn).
@@ -3085,11 +3187,11 @@ def create_app(
         unmoved = await ready.move_picked(goal_tracker(tracker, goal), held) if held else []
         if goal["status"] == "planning":
             # Before the answer goes back, so the goal it shows already names its planning task.
-            await plan_one(goal, who)
+            await plan_asked(goal, who)
             goal = await asyncio.to_thread(load, goal["id"])
         elif goal["status"] == goal_types.REVIEWING:
             # A goal from a document reviews it first (goal_types.SPEC), and its review starts now.
-            await review_now(goal)
+            await review_asked(goal)
             goal = await asyncio.to_thread(load, goal["id"])
         if not goal["title"]:
             passes.once("titling of a goal", title_one(goal))
@@ -3306,7 +3408,7 @@ def create_app(
 
     # What the stages of a goal's document need from the planner: their turns and their routes (document_flow.py).
     flow = stage_deps.Deps(
-        tasks, events, lambda goal: goal_tracker(tracker, goal), load, plan_one, served, document_failures
+        tasks, events, lambda goal: goal_tracker(tracker, goal), load, plan_asked, served, document_failures
     )
 
     @app.get("/v1/goals/{goal_id}/updates")
@@ -3848,11 +3950,11 @@ def create_app(
         if current["status"] == "paused" and store.started(current) == goal_types.REVIEWING:
             # A goal paused in its review goes back to it, never to its plan.
             goal, _ = await asyncio.to_thread(move_with, goal_id, who, goal_types.REVIEWING, {"paused"}, **clears)
-            await review_now(goal)
+            await review_asked(goal)
             return {**goal_types.as_served(await asyncio.to_thread(load, goal_id)), **({"said": said} if said else {})}
         if current["status"] == "paused" and store.started(current) == "planning":
             goal, _ = await asyncio.to_thread(move_with, goal_id, who, "planning", {"paused"}, **clears)
-            if not await plan_one(goal, who):
+            if not await plan_asked(goal, who):
                 if clears:
                     await keep_wait(current, who, left)
                 where = (
@@ -3949,11 +4051,11 @@ def create_app(
         goal = await asyncio.to_thread(move, goal_id, who, "active", {"met", "canceled", "active"})
         if goal["status"] == "planning":
             # A goal from before every goal was planned is planned first (store.started).
-            await plan_one(goal, who)
+            await plan_asked(goal, who)
             return goal_types.as_served(await asyncio.to_thread(load, goal_id))
         if goal["status"] == goal_types.REVIEWING:
             # A goal canceled in its review goes back to it (store.started).
-            await review_now(goal)
+            await review_asked(goal)
             return goal_types.as_served(await asyncio.to_thread(load, goal_id))
         passes.once("sweep of one goal", sweep_one(goal))
         return goal_types.as_served(goal)
@@ -4114,7 +4216,7 @@ def create_app(
     # An operator waits on this sizing (Fix with AI sizes the changed issue), so it keeps the default deadline.
     size_now = sizer or functools.partial(sizing.size_issue, policy=retrying.DEFAULT)
     sizing_api.register(app, operator, load, events, tracker, sweep_one, tasks=tasks, sizer=size_now)
-    ready_api.register(app, operator, load, events, plan_one, sweep_one, tracker)
+    ready_api.register(app, operator, load, events, plan_asked, sweep_one, tracker)
     stuck_follow_ups.register(app, operator, tracker)
     unstick_api.register(app, operator, load, tasks)
     aside_api.register(app, operator, load, move, tasks, events, sweep_one, tracker)

@@ -262,9 +262,11 @@ export function reasonTarget(kind: ConfigKind, document: Record<string, any>, re
     return TRUST_FIELDS.find((key) => reason.startsWith(`${key} `)) ?? null;
   }
   // Advanced: each reason starts with its setting's key (`check` in config/advanced.py), or "<key>.<size>" for one
-  // size of a size setting, which goes on that size's field.
+  // size of a size setting, which goes on that size's field. One about how settings fit each other starts with the
+  // words the setting names (`refused`).
   if (kind === "advanced") {
-    const key = ADVANCED_SECTIONS.flatMap((section) => section.settings).find((setting) => reason.startsWith(`${setting.key} `) || reason.startsWith(`${setting.key}:`) || reason.startsWith(`${setting.key}.`))?.key;
+    const settings = ADVANCED_SECTIONS.flatMap((section) => section.settings);
+    const key = settings.find((setting) => reason.startsWith(`${setting.key} `) || reason.startsWith(`${setting.key}:`) || reason.startsWith(`${setting.key}.`) || (setting.refused && reason.startsWith(setting.refused)))?.key;
     if (!key) return null;
     return reason.match(new RegExp(`^(${key}\\.\\w+) `))?.[1] ?? key;
   }

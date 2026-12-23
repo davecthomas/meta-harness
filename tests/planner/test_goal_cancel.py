@@ -311,23 +311,28 @@ def test_a_refused_issue_becomes_a_task_once_it_is_given_its_acceptance_checks(a
     assert shown[0]["refused_reason"] is None and shown[0]["task_id"]
 
 
-async def test_one_goals_failing_sweep_does_not_stop_the_next_goals_and_is_kept_for_its_page(api):
+def test_one_goals_failing_sweep_does_not_stop_the_next_goals_and_is_kept_for_its_page(api):
     swept: list[str] = []
+    bad, partly, good = (_goal(api, _label()) for _ in range(3))
+    stopped = _goal(api, _label())
+    assert api.post(f"/v1/goals/{stopped['id']}/pause", headers=OPERATOR).status_code == 200
 
     async def one(goal):
-        if goal["id"] == "g-bad":
+        if goal["id"] == bad["id"]:
             raise RuntimeError("the task service is not answering")
         swept.append(goal["id"])
-        return sweep.SweepResult(goal["id"], errors=["o/r: GitHub answered 502"] if goal["id"] == "g-partly" else [])
+        return sweep.SweepResult(goal["id"], errors=["o/r: GitHub answered 502"] if goal["id"] == partly["id"] else [])
 
-    await api.app.state.each([{"id": "g-bad"}, {"id": "g-partly"}, {"id": "g-good"}], one, "sweep")
+    # The goals as the turn listed them: the last was paused since, and is no longer one to sweep.
+    listed = [bad, partly, good, {**stopped, "status": "active"}]
+    asyncio.run(api.app.state.each(listed, one, "sweep", sweep.is_swept))
 
-    assert swept == ["g-partly", "g-good"], "the goals after the one that raised are still swept"
+    assert swept == [partly["id"], good["id"]], "the goals after the one that raised are still swept"
     sweeps = api.app.state.sweeps
-    assert sweeps["g-bad"]["errors"] == ["the sweep failed: the task service is not answering"]
-    assert sweeps["g-partly"]["errors"] == ["o/r: GitHub answered 502"] and sweeps["g-good"]["errors"] == []
+    assert sweeps[bad["id"]]["errors"] == ["the sweep failed: the task service is not answering"]
+    assert sweeps[partly["id"]]["errors"] == ["o/r: GitHub answered 502"] and sweeps[good["id"]]["errors"] == []
     failing = api.get("/v1/supervisor", headers=OPERATOR).json()["sweeps_failing"]
-    assert set(failing) == {"g-bad", "g-partly"}
+    assert {bad["id"], partly["id"]} <= set(failing) and not {good["id"], stopped["id"]} & set(failing)
 
 
 class _Side:

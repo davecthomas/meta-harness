@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { Alert, Stack, Text } from "@mantine/core";
+import { Alert, Anchor, Stack, Text } from "@mantine/core";
+import { Link } from "react-router-dom";
 import { AUTONOMY, type Autonomy } from "../goals/autonomy";
 import { InlineField } from "../../components/InlineField";
 import { Facts } from "../../components/ui";
@@ -152,9 +153,11 @@ function ceilingRow(s: Staging, key: keyof SpendCeilings, label: string, per: st
 
 // The reviewers are under AI models. overage: Default overage for a new goal, on Advanced, in percent; null when it is
 // not known, and the budget policy's line then names the setting.
-export function TaskPolicyView({ policy, maxSandboxes, staging, ceilings, overage = null }: { policy: Record<string, any>; maxSandboxes: number | null; staging?: Staging; ceilings?: SpendCeilings | null; overage?: number | null }) {
+// autoscale: whether Muxxy resizes the VM by itself. The VM's slots are then the limit, and Sandboxes at once shows them.
+export function TaskPolicyView({ policy, maxSandboxes, autoscale = false, staging, ceilings, overage = null }: { policy: Record<string, any>; maxSandboxes: number | null; autoscale?: boolean; staging?: Staging; ceilings?: SpendCeilings | null; overage?: number | null }) {
   const s = droppingRemoved(staging ?? viewOnly(policy), TASK_POLICY_REMOVED);
   const doc = s.document;
+  const atOnce = autoscale ? (maxSandboxes ?? doc.max_parallel) : doc.max_parallel;
   return (
     <Facts
       items={[
@@ -164,17 +167,19 @@ export function TaskPolicyView({ policy, maxSandboxes, staging, ceilings, overag
             <InlineField
               kind="number"
               label="Sandboxes at once"
-              value={doc.max_parallel ?? null}
+              value={atOnce ?? null}
               min={1}
               max={maxSandboxes || undefined}
               decimalScale={0}
-              display={<Text size="sm" fw={600}>{doc.max_parallel}, across all goals</Text>}
+              display={<Text size="sm" fw={600}>{atOnce}, across all goals</Text>}
               changed={changed(s, ["max_parallel"])}
               reasons={s.reasons("max_parallel")}
-              readOnly={s.readOnly}
+              readOnly={s.readOnly || autoscale}
               onCommit={(v) => s.stage(["max_parallel"], v)}
             />
-            <Text size="sm" c="dimmed">{ceilingLine(maxSandboxes)}</Text>
+            <Text size="sm" c="dimmed">
+              {autoscale ? <>Auto-scaling sets this to what the VM holds. Turn it off on <Anchor component={Link} to="/sysadmin/scale" size="sm">Scale and cost</Anchor> to set it here.</> : ceilingLine(maxSandboxes)}
+            </Text>
           </Stack>,
           "The most sandboxes in use at the same time. Each run uses one. A task between its runs uses none.",
         ],

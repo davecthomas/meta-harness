@@ -50,6 +50,7 @@ export function ConfigPage() {
   const maxSandboxes = config?.max_sandboxes ?? null;
   const ceilings = config?.spend_ceilings ?? null;
   const advanced = config?.advanced ?? null;
+  const autoscale = config?.autoscale ?? false;
   // A `kind` in the address always wins: a link from Help, Needs you or an error opens its own tab. The router's
   // tiers are part of AI models now: an old link to them goes there.
   const asked = params.get("kind") as ConfigKind | null;
@@ -99,7 +100,7 @@ export function ConfigPage() {
         </SideScroll>
         {kinds.filter(tabbed).map((k) => (
           <Tabs.Panel key={k.kind} value={k.kind}>
-            <KindPanel summary={k} maxSandboxes={maxSandboxes} ceilings={ceilings} advanced={advanced} field={k.kind === shown ? field : null} asDeployment={config?.as_deployment ?? null} />
+            <KindPanel summary={k} maxSandboxes={maxSandboxes} autoscale={autoscale} ceilings={ceilings} advanced={advanced} field={k.kind === shown ? field : null} asDeployment={config?.as_deployment ?? null} />
           </Tabs.Panel>
         ))}
       </Tabs>
@@ -108,7 +109,8 @@ export function ConfigPage() {
 }
 
 // asDeployment: what a profile or a repo that leaves its own setting out gets (GET /v1/config `as_deployment`).
-export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, asDeployment }: { summary: ConfigSummary; maxSandboxes: number | null; ceilings?: SpendCeilings | null; advanced?: Record<string, AdvancedServed> | null; field?: string | null; asDeployment?: AsDeployment | null }) {
+// autoscale: whether Muxxy resizes the VM by itself, which sets the task policy's Sandboxes at once.
+export function KindPanel({ summary, maxSandboxes, autoscale = false, ceilings, advanced, field, asDeployment }: { summary: ConfigSummary; maxSandboxes: number | null; autoscale?: boolean; ceilings?: SpendCeilings | null; advanced?: Record<string, AdvancedServed> | null; field?: string | null; asDeployment?: AsDeployment | null }) {
   const { data: current, error: currentError } = useData(api.config(summary.kind));
   const { data: versions, error: versionsError } = useData(api.configVersions(summary.kind));
   // The document with the staged changes, or null while nothing is staged.
@@ -270,7 +272,7 @@ export function KindPanel({ summary, maxSandboxes, ceilings, advanced, field, as
       {summary.kind === "repos" && <ReposView staging={staging} asDeployment={asDeployment?.repos ?? null} />}
       {summary.kind === "trackers" && <TrackersView staging={staging} />}
       {summary.kind === "planning" && <PlanningView staging={staging} />}
-      {summary.kind === "task_policy" && <TaskPolicyView policy={document} maxSandboxes={maxSandboxes} staging={staging} ceilings={ceilings} overage={typeof overage === "number" ? overage : null} />}
+      {summary.kind === "task_policy" && <TaskPolicyView policy={document} maxSandboxes={maxSandboxes} autoscale={autoscale} staging={staging} ceilings={ceilings} overage={typeof overage === "number" ? overage : null} />}
       {summary.kind === "advanced" && <AdvancedView staging={staging} served={advanced} field={field} />}
       {summary.kind === "system_health" && <SystemHealthView staging={staging} />}
       {summary.kind === "other_harnesses" && <OtherHarnessesView staging={staging} />}

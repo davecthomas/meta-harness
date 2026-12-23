@@ -691,6 +691,42 @@ def test_another_size_of_vm_is_one_need_that_names_the_size_and_its_cost():
     assert actions.for_resize(None) == []
 
 
+def test_a_size_limit_to_pick_again_is_one_need_that_opens_its_field():
+    low = {
+        "field": "autoscale_ceiling",
+        "machine_type": "n2-highmem-32",
+        "slots": 28,
+        "slots_needed": 30,
+        "repeat_days": 2,
+    }
+    gone = {"field": "autoscale_floor", "machine_type": "e2-highmem-4", "slots": None}
+    ceiling, floor = actions.for_size_limits([low, gone])
+
+    assert ceiling["action"] == floor["action"] == actions.VM_CEILING_LOW == "vm_ceiling_low"
+    assert ceiling["asks"] == "Pick the VM's size limits"
+    assert ceiling["what"] == ("Work wanted 30 sandboxes on 2 days, and the largest size Muxxy may grow to holds 28.")
+    assert floor["what"] == (
+        "e2-highmem-4, the smallest size Muxxy may shrink to, is no longer in Machine prices. Pick another."
+    )
+    assert (ceiling["fix_field"], floor["fix_field"]) == ("autoscale_ceiling", "autoscale_floor")
+    assert [needs.key_of(n) for n in (ceiling, floor)] == [
+        "vm_ceiling_low:autoscale_ceiling",
+        "vm_ceiling_low:autoscale_floor",
+    ]
+    assert actions.for_size_limits([]) == []
+
+
+def test_a_move_no_deploy_could_make_is_one_need_with_the_deploys_to_read():
+    link = "https://github.com/octo/muxxy/actions/workflows/deploy.yml"
+    [need] = actions.for_failed_resize({"machine_type": "n2-highmem-32", "tries": 3, "link": link})
+
+    assert need["action"] == actions.VM_RESIZE_FAILED == "vm_resize_failed"
+    assert need["asks"] == "Try the VM's move again" and need["link"] == link
+    assert need["what"] == "Muxxy could not move the VM to n2-highmem-32 in 3 deploys."
+    assert needs.key_of(need) == "vm_resize_failed:n2-highmem-32"
+    assert actions.for_failed_resize(None) == []
+
+
 def test_the_resize_need_says_only_what_the_days_show():
     smaller = _due(
         machine_type="e2-highmem-8",

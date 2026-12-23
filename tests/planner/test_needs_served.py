@@ -363,7 +363,8 @@ def _vm(*sizes: tuple[str, int]) -> None:
             )
 
 
-def test_another_size_of_vm_is_asked_of_every_sysadmin_until_the_vm_runs_it(edge):
+def test_another_size_of_vm_is_asked_of_every_sysadmin_until_the_vm_runs_it(edge, monkeypatch):
+    from dataclasses import replace
     from datetime import UTC, datetime
 
     from meta_harness.costs import sizing
@@ -384,12 +385,33 @@ def test_another_size_of_vm_is_asked_of_every_sysadmin_until_the_vm_runs_it(edge
         for who, role in (("ana@example.com", "user"), ("dev@example.com", "muxxy_dev")):
             assert "vm_resize_due" not in _actions(edge, who, role)
 
+        # With auto-scaling on Muxxy moves the VM itself, and asks only once it could not.
+        rule = sizing.Rule(10, 2, 28, on=True, ceiling="n2-highmem-32")
+        monkeypatch.setattr(sizing, "rule", lambda: rule)
+        assert not {"vm_resize_due", "vm_resize_failed"} & set(_actions(edge, "root@example.com", "admin"))
+        with db.connect(autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO costs.size_ask (asked_at, machine_type, asked_by, tries, settled_at, outcome) "
+                "VALUES (now(), 'n2-highmem-32', 'auto-scaling', 3, now(), 'failed')"
+            )
+        served = edge.get("/v1/needs", headers=_as("root@example.com", "admin")).json()["needs"]
+        [need] = [n for n in served if n["action"].startswith("vm_")]
+        assert need["key"] == "vm_resize_failed:n2-highmem-32"
+        assert need["what"] == "Muxxy could not move the VM to n2-highmem-32 in 3 deploys."
+        monkeypatch.setattr(sizing, "rule", lambda: replace(rule, ceiling="n2-highmem-64"))
+        assert "vm_ceiling_low" in _actions(edge, "root@example.com", "admin")
+        for who, role in (("ana@example.com", "user"), ("dev@example.com", "muxxy_dev")):
+            assert not {"vm_ceiling_low", "vm_resize_failed"} & set(_actions(edge, who, role))
+
         _vm(("e2-highmem-16", 12), ("n2-highmem-32", 28))
+        assert "vm_resize_failed" not in _actions(edge, "root@example.com", "admin"), "the VM runs the size picked"
+        monkeypatch.setattr(sizing, "rule", lambda: sizing.Rule(10, 2, 28))
         assert "vm_resize_due" not in _actions(edge, "root@example.com", "admin"), "the VM runs the size picked"
     finally:
         with db.connect(autocommit=True) as conn:
             sizing.keep(conn, None)
             conn.execute("DELETE FROM costs.machine_size")
+            conn.execute("DELETE FROM costs.size_ask")
 
 
 def test_an_invite_unsent_after_a_day_is_asked_of_every_sysadmin_and_of_no_one_else(edge):

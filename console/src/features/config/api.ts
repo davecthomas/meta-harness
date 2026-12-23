@@ -121,9 +121,10 @@ export interface DisplaySettings {
 export const configApi = {
   // max_sandboxes: the most sandboxes the deployment's VM holds, the ceiling on max_parallel; null when unset.
   // spend_ceilings: the task policy's spend ceilings, each one's default and highest amount.
-  // advanced: each Advanced setting's default and range, by key.
+  // advanced: each Advanced setting's default and range, by key. autoscale: whether Muxxy resizes its VM by itself,
+  // so max_sandboxes is the limit and max_parallel is not used.
   configKinds: () =>
-    read<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null; spend_ceilings?: SpendCeilings; advanced?: Record<string, AdvancedServed>; as_deployment?: AsDeployment }>("/v1/config", { on: ["config"] }),
+    read<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null; spend_ceilings?: SpendCeilings; advanced?: Record<string, AdvancedServed>; as_deployment?: AsDeployment; autoscale?: boolean }>("/v1/config", { on: ["config"] }),
   configModels: () =>
     read<{ name: string; engine: string; model: string; status: string }[]>("/v1/config/models", { on: ["config"] }, (r: unknown) => listed(r, "models")),
   // The harness images the deployment builds, which a profile's image is picked from; default: the image a
@@ -151,9 +152,10 @@ export const configApi = {
   display: () => read<DisplaySettings>("/v1/display", { on: ["config"] }),
   configVersions: (kind: ConfigKind) =>
     read<ConfigVersion[]>(`/v1/config/${kind}/versions`, { on: ["config"] }, (r: unknown) => listed(r, "versions")),
-  // Each answers the version it made active, which the page shows at once.
+  // Each answers the version it made active, which the page shows at once. A setting may be what a need asks for, such
+  // as the largest size of VM.
   saveConfig: (kind: ConfigKind, document: unknown, note: string) =>
-    send<ConfigVersion>(`/v1/config/${kind}`, { method: "PUT", body: JSON.stringify({ document, note: note || null }) }, { changes: [{ kinds: ["config"] }], shows: shows(configApi.config(kind), (active: ConfigVersion) => active) }),
+    send<ConfigVersion>(`/v1/config/${kind}`, { method: "PUT", body: JSON.stringify({ document, note: note || null }) }, { changes: [{ kinds: ["config", "needs"] }], shows: shows(configApi.config(kind), (active: ConfigVersion) => active) }),
   rollbackConfig: (kind: ConfigKind, version: number) =>
-    send<ConfigVersion>(`/v1/config/${kind}/rollback`, { method: "POST", body: JSON.stringify({ version }) }, { changes: [{ kinds: ["config"] }], shows: shows(configApi.config(kind), (active: ConfigVersion) => active) }),
+    send<ConfigVersion>(`/v1/config/${kind}/rollback`, { method: "POST", body: JSON.stringify({ version }) }, { changes: [{ kinds: ["config", "needs"] }], shows: shows(configApi.config(kind), (active: ConfigVersion) => active) }),
 };

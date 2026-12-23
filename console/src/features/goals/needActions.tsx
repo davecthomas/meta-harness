@@ -10,7 +10,8 @@ import { Details } from "../../components/Said";
 import { SettingLink } from "../../components/SettingLink";
 import { IssueLink } from "../../components/ui";
 import { HEALTH } from "../admin/healthCommands";
-import { scaleAt } from "../admin/scaleLink";
+import { SCALE } from "../admin/scaleCommands";
+import { scaleAt, scaleField } from "../admin/scaleLink";
 import { startConnect } from "../github/GitHubConnect";
 import { tasksApi } from "../tasks/api";
 import { retryLimit } from "../tasks/Remedies";
@@ -273,8 +274,9 @@ export type NeedAction =
   // invite email on the Users page.
   | "send_invite"
   // The work's demand calls for another size of VM (planner/actions.py VM_RESIZE_DUE): its button opens that size on
-  // the Scale and cost page.
-  | "vm_resize_due"
+  // the Scale and cost page. Its largest or smallest size is to be picked again (VM_CEILING_LOW): its button opens that
+  // field there. Muxxy could not move the VM (VM_RESIZE_FAILED): its button asks again.
+  | "vm_resize_due" | "vm_ceiling_low" | "vm_resize_failed"
   // A project with no pick-up status, so Muxxy picks up none of its issues (planner/actions.py CHOOSE_PICKUP).
   | "choose_pickup"
   // What lifts each other kind of hold on an issue (planner/actions.py LIFTS).
@@ -300,7 +302,8 @@ export function raisesGoalBudget(action: string | null | undefined): boolean {
 // improve: a document review's need offers Improve the document too (planner/actions.py REVIEW_DOCUMENT).
 // question: for settle_wait, the plan's question with its buttons, as the Plan page draws it.
 // fix_field: the Advanced setting a task's stop names (planner/actions.py STOP_FIELDS), such as Disk per run: a
-// sysadmin sees a link to its field beside the task's button.
+// sysadmin sees a link to its field beside the task's button. For vm_ceiling_low, the size its button opens.
+// machine_type, link: for vm_resize_failed, the size its button asks for again, and Muxxy's deploys on GitHub.
 export type Need = { key?: string; email?: string; machine_type?: string; what: string; ref: string; action?: NeedAction | ""; improve?: boolean; fix_field?: string; buttons?: { improve?: string; review?: string; accept?: string }; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; fixable?: boolean; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string; question?: PlanQuestion };
 
 // Events the goal page listens for, so a need is resolved where it is shown: the plan's approval, and the
@@ -544,6 +547,17 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
     // Another size of VM: the Scale and cost page, with that size picked.
     case "vm_resize_due":
       return <Button size="xs" variant="default" component={Link} to={scaleAt(need.machine_type)}>Open Scale and cost</Button>;
+    // A largest or smallest size to pick again: its field on the Scale and cost page.
+    case "vm_ceiling_low":
+      return <Button size="xs" variant="default" component={Link} to={scaleField(need.fix_field)}>Pick a size</Button>;
+    // A move no deploy could make: ask again, and the deploys, which show why.
+    case "vm_resize_failed":
+      return (
+        <Group gap="xs">
+          <CommandButton command={SCALE.try_again} given={{ machine_type: need.machine_type ?? "" }} size="xs" variant="default" doing="Asking…" onDone={onDone} />
+          {need.link && <Button size="xs" variant="default" component="a" href={need.link} target="_blank" rel="noreferrer">Deploys on GitHub</Button>}
+        </Group>
+      );
     // The event service could not be read, so what the services reported is not known: the logs, at the planner's
     // warning. fix_problem is no longer served (a logged problem is on the Health page) and goes once no planner
     // that serves it is running.

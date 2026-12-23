@@ -667,6 +667,42 @@ def test_a_policy_the_vm_outgrew_runs_on_the_room_left_and_says_so_until_it_fits
     assert fallback.DEFAULTED == {} and sent[-1] == {} and len(sent) == 3
 
 
+def test_with_auto_scaling_on_the_limit_is_the_vms_slots_and_every_reader_says_the_same(client, monkeypatch):
+    """The scheduler's limit and the planner's `/v1/limits` follow the VM as Muxxy moves it, whatever Sandboxes at
+    once says. With auto-scaling off, Sandboxes at once limits the sandboxes again."""
+    from meta_harness import fallback
+    from meta_harness.planner import service as planner_service
+
+    monkeypatch.setenv("MH_CONFIG_SOURCE", "db")
+    monkeypatch.setenv("MH_MAX_SANDBOXES", "12")
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "_resend", lambda: None)
+    policy = {**client.get("/v1/config/task_policy").json()["document"], "max_parallel": 10}
+    assert client.put("/v1/config/task_policy", json={"document": policy}).status_code == 200
+    listed = client.get("/v1/config/machine_prices").json()["document"]["machines"]
+    largest = max(listed, key=lambda m: m["memory_gib"])["machine_type"]
+    advanced = client.get("/v1/config/advanced").json()["document"]
+    assert client.get("/v1/config").json()["autoscale"] is False and store.max_parallel() == 10
+
+    refused = client.put("/v1/config/advanced", json={"document": {**advanced, "autoscale": True}})
+    assert refused.status_code == 422
+    assert refused.json()["detail"]["reasons"] == ["Pick the largest size Muxxy may grow to."]
+    on = {**advanced, "autoscale": True, "autoscale_ceiling": largest}
+    assert client.put("/v1/config/advanced", json={"document": on}).status_code == 200
+
+    assert client.get("/v1/config").json()["autoscale"] is True
+    for slots in ("12", "28", "4"):
+        monkeypatch.setenv("MH_MAX_SANDBOXES", slots)
+        assert store.max_parallel(report=True) == planner_service.system_max_parallel() == int(slots)
+    assert fallback.DEFAULTED == {}, "a policy above the VM is no mistake while the limit follows the VM"
+    # A save of the policy says nothing of a number that is not used.
+    assert client.put("/v1/config/task_policy", json={"document": policy}).status_code == 200
+
+    assert client.put("/v1/config/advanced", json={"document": {**on, "autoscale": False}}).status_code == 200
+    monkeypatch.setenv("MH_MAX_SANDBOXES", "28")
+    assert store.max_parallel(report=True) == planner_service.system_max_parallel() == 10
+
+
 def test_a_worker_starts_on_a_vm_smaller_than_the_policy_it_was_saved_for(client, monkeypatch):
     """The VM shrank below Sandboxes at once: the worker starts, and prints the limit it runs on."""
     from meta_harness.run_service import routing

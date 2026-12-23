@@ -182,7 +182,9 @@ const KINDS: [string, string, string][] = [
   ["other_harnesses", "Other harnesses", "The coding harnesses the Costs page compares Muxxy with: the model each one runs and what its seats cost."],
   ["machine_prices", "Machine prices", "The machine types Muxxy's VM can run on and what each costs per hour, for the Scale and cost page."],
 ];
-const DOCUMENTS: Record<string, Record<string, unknown>> = { ai_models: AI_MODELS, profiles: PROFILES, skills: SKILLS };
+// The Advanced settings saved: Muxxy resizes its VM by itself, between two of the sizes in Machine prices.
+const ADVANCED = { autoscale: true, autoscale_ceiling: "e2-standard-32", autoscale_floor: "e2-highmem-8" };
+const DOCUMENTS: Record<string, Record<string, unknown>> = { ai_models: AI_MODELS, profiles: PROFILES, skills: SKILLS, advanced: ADVANCED };
 // A kind's versions, newest first: the AI models have an edit over the seed, every other kind only its seed.
 function configVersions(kind: string) {
   const seed = { kind, version: 1, document: DOCUMENTS[kind] ?? {}, edited_by: "seed", note: null, origin: "seed", rolled_back_from: null, created_at: "2026-11-07T23:00:00Z" };
@@ -391,6 +393,8 @@ const SCALE = {
   from: "2026-11-25", to: "2026-12-01", cloud_connected: true, ai_usd: 420, cloud_usd: 164, compute_engine_usd: 121, other_per_day: 6.2, delivered: 23,
   busiest: { at: "2026-11-29T15:00:00Z", tasks: 7 }, current: { machine_type: "e2-highmem-16", slots: 8 }, region: "us-central1",
   ask: null, max_tries: 3, deploys_url: "https://github.com/o/r/actions/workflows/deploy.yml",
+  // Auto-scaling is on, and its move to the larger size waits for a moment with no sandbox alive.
+  autoscale: { on: true, ceiling: "e2-standard-32", floor: "e2-highmem-8", waits: "quiet", machine_type: "e2-standard-32", tries: 0, not_before: null, by: "2026-12-02T17:55:00Z" },
   sizes: [scaleSize("e2-highmem-8", 8, 64, 0.3616, 4, 3), scaleSize("e2-highmem-16", 16, 128, 0.7231, 8, 0, true), scaleSize("e2-standard-32", 32, 128, 1.072, 14, 0)],
 };
 
@@ -505,7 +509,9 @@ export function answer(world: World, url: URL): unknown {
       const [active] = configVersions(kind);
       return { kind, title, description, version: active.version, edited_by: active.edited_by, created_at: active.created_at };
     });
-    return { source: "db", max_sandboxes: 8, kinds };
+    const size = { type: "choice", section: "runs", default: null, choices: SCALE.sizes.map((s) => s.machine_type) };
+    const advanced = { autoscale: { type: "switch", section: "runs", default: false }, autoscale_ceiling: size, autoscale_floor: size };
+    return { source: "db", max_sandboxes: 8, autoscale: true, advanced, kinds };
   }
   if (path === "/v1/config/models") return { models: [OPUS, SONNET, HAIKU].map((name) => ({ name, engine: name.split(":")[0], model: name.split(":")[1], status: "priced" })) };
   if (path === "/v1/config/embedding-models") return { models: [{ name: EMBEDDING }] };

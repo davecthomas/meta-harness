@@ -44,6 +44,8 @@ const SERVED: Record<string, AdvancedServed> = {
   label_watch_seconds: { type: "seconds", section: "timing", default: 300, least: "60", above: false, most: "3600", or_zero: true },
   updates_min_seconds: { type: "seconds", section: "timing", default: 90, least: "0", above: true },
   locale: { type: "choice", section: "display", default: "en-US", choices: ["de-DE", "en-GB", "en-US"] },
+  autoscale: { type: "switch", section: "runs", default: false },
+  autoscale_ceiling: { type: "choice", section: "runs", default: null, choices: ["e2-highmem-16", "n2-highmem-32"] },
   time_zone: { type: "choice", section: "display", default: "America/Chicago", choices: ["America/Chicago", "Europe/Berlin", "UTC"] },
 };
 
@@ -515,4 +517,15 @@ test("a choice whose list the service did not send still takes a typed value", a
 test("a link to a choice opens its field", () => {
   show(<Staged field="locale" />);
   expect(screen.getByRole("combobox", { name: "Number and date format" })).toBeTruthy();
+});
+
+test("a choice with no default reads None, takes a value from its list, and names whose list it is", async () => {
+  show(<Staged start={{}} />);
+  const row = rowOf("autoscale_ceiling");
+  expect(row.getByText("None")).toBeTruthy();
+  fireEvent.click(row.getByRole("button", { name: "Edit Largest size Muxxy may grow to" }));
+  choose("Largest size Muxxy may grow to", "z9-huge-1");
+  expect(await screen.findByText("Machine prices has no machine type named z9-huge-1: pick one from the list, or leave it empty for none")).toBeTruthy();
+  choose("Largest size Muxxy may grow to", "n2-highmem-32");
+  await waitFor(() => expect(staged().autoscale_ceiling).toBe("n2-highmem-32"));
 });

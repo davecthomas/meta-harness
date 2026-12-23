@@ -1,6 +1,7 @@
 """The size of VM the work's demand calls for: the rule over each minute's demand, the planner's pass that keeps what
 it finds, and the event it sends when that changes."""
 
+import asyncio
 import threading
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
@@ -64,7 +65,9 @@ def _days(*demands: int | None) -> list[sizing.Day]:
 
 def _pick(days: list[sizing.Day], repeat_days: int = 2, runs: machine.Size | None = VM) -> tuple[str, str | None]:
     needed, _ = sizing.slots_needed(days, repeat_days)
-    return sizing.pick(needed, SIZES, runs, all(day.recorded for day in days))
+    found = sizing.pick(needed, SIZES, runs, all(day.recorded for day in days))
+    assert found is not None
+    return found
 
 
 def test_a_level_two_days_reached_picks_a_size_that_holds_it():
@@ -145,6 +148,46 @@ def test_the_cheapest_of_the_sizes_that_hold_it_is_picked_and_a_cheaper_one_with
     assert sizing.pick(9, [*SIZES, dear], machine.Size("n2-standard-32", 12), False) == ("e2-highmem-16", None)
 
 
+def _bounded(
+    needed: int, recorded: bool = True, runs: machine.Size | None = VM, **settings: Any
+) -> tuple[str, str | None] | None:
+    by = sizing.Rule(minutes=10, repeat_days=2, days=28, **settings)
+    return sizing.pick(needed, SIZES, runs, recorded, sizing.bounds(by, SIZES, runs))
+
+
+def test_the_pick_holds_no_fewer_than_the_smallest_size_and_no_more_than_the_largest():
+    assert _bounded(3) == ("e2-highmem-8", None)
+    assert _bounded(3, floor="e2-highmem-16") == ("e2-highmem-16", None)
+    assert _bounded(3, floor="n2-highmem-32") == ("n2-highmem-32", None), "room kept for work a sysadmin knows of"
+    assert _bounded(40, ceiling="n2-highmem-32") == ("n2-highmem-32", None)
+    assert _bounded(9, ceiling="n2-highmem-32") == ("e2-highmem-16", None)
+    # A VM above the largest size comes down to it, once every day is recorded.
+    above = machine.Size("n2-highmem-48", 43)
+    assert _bounded(40, runs=above, ceiling="n2-highmem-32") == ("n2-highmem-32", None)
+    assert _bounded(40, recorded=False, runs=above, ceiling="n2-highmem-32") == ("n2-highmem-48", "n2-highmem-32")
+
+
+def test_above_the_largest_size_the_cheapest_with_as_many_slots_is_picked():
+    dear = sizing.Priced("n2-standard-64", 28, Decimal("3.00"))
+    sizes = [*SIZES, dear]
+    by = sizing.Rule(minutes=10, repeat_days=2, days=28, ceiling="n2-standard-64")
+    assert sizing.pick(40, sizes, VM, True, sizing.bounds(by, sizes, VM)) == ("n2-highmem-32", None)
+
+
+def test_a_saved_size_no_longer_listed_stops_the_pick_at_the_vms_size():
+    assert _bounded(40, ceiling="n2-highmem-64") == ("e2-highmem-16", None), "it does not grow"
+    assert _bounded(3, ceiling="n2-highmem-64") == ("e2-highmem-8", None), "it still shrinks"
+    assert _bounded(3, floor="e2-highmem-4") == ("e2-highmem-16", None), "it does not shrink"
+    assert _bounded(14, floor="e2-highmem-4") == ("n2-highmem-32", None), "it still grows"
+    # On with no largest size, which no save allows, does not grow either.
+    assert _bounded(40, on=True) == ("e2-highmem-16", None)
+
+
+def test_a_size_of_the_same_price_never_moves_the_vm():
+    twin = sizing.Priced("e2-custom-16", 12, Decimal("0.72"))
+    assert sizing.pick(9, [twin, *SIZES], VM, True) == ("e2-highmem-16", None)
+
+
 # With the database.
 
 
@@ -195,6 +238,10 @@ def record(
         )
 
 
+def _turn(events: Events) -> sizing.Plan | None:
+    return asyncio.run(autoscale.turn(events))
+
+
 def _runs(conn: Any, size: machine.Size, at: datetime) -> None:
     machine.add(conn, Events(), size, at, machine.last(conn), "x")
 
@@ -234,13 +281,13 @@ def test_the_pass_keeps_the_plan_and_sends_its_event_once_per_change(conn, monke
 
     monkeypatch.setattr(autoscale, "datetime", Clock)
     events = Events()
-    assert autoscale.turn(events) is None and events.sent == [], "with no day recorded there is no plan"
+    assert _turn(events) is None and events.sent == [], "with no day recorded there is no plan"
     assert sizing.kept(conn) is None
 
     _runs(conn, VM, NOW - timedelta(days=40))
     record(conn, TODAY - timedelta(days=6), 12, 2)
     record(conn, TODAY, 14)
-    plan = autoscale.turn(events)
+    plan = _turn(events)
     assert plan is not None and sizing.kept(conn) == plan
     assert (plan.machine_type, plan.slots_needed, plan.days_recorded, plan.days_read) == ("n2-highmem-32", 14, 2, 28)
     [(name, payload)] = events.sent
@@ -255,20 +302,20 @@ def test_the_pass_keeps_the_plan_and_sends_its_event_once_per_change(conn, monke
         "slots": 28,
         "from_machine_type": "e2-highmem-16",
         "from_slots": 12,
-        "waits": "",
+        "waits": "off",
     }
     [schema] = [t.json_schema for t in types.REGISTRY if t.name == "vm_size_planned"]
     assert set(payload) == set(schema["properties"])
 
     # The same pick and the same slots needed: the row is kept again, and nothing is told.
     record(conn, TODAY - timedelta(days=3), 2)
-    again = autoscale.turn(events)
+    again = _turn(events)
     assert again is not None and again.days_recorded == 3 and len(events.sent) == 1
 
     # The demand falls, with 25 days not recorded: the VM's size stays, and the event says what the smaller one waits on.
     conn.execute("DELETE FROM scheduler.demand_minute WHERE alive > 2")
     record(conn, TODAY, 3)
-    later = autoscale.turn(events)
+    later = _turn(events)
     assert later is not None and (later.machine_type, later.later_machine_type) == ("e2-highmem-16", "e2-highmem-8")
     assert events.sent[-1][1]["waits"] == "days" and events.sent[-1][1]["machine_type"] == "e2-highmem-8"
     assert len(events.sent) == 2
@@ -321,9 +368,9 @@ def test_with_no_size_that_holds_a_run_there_is_no_plan(conn, monkeypatch):
 @pytest.mark.db
 def test_a_plan_whose_records_are_gone_is_dropped(conn):
     record(conn, datetime.now(UTC).date(), 14)
-    assert autoscale.turn(Events()) is not None and sizing.kept(conn) is not None
+    assert _turn(Events()) is not None and sizing.kept(conn) is not None
     conn.execute("DELETE FROM scheduler.demand_minute")
-    assert autoscale.turn(Events()) is None and sizing.kept(conn) is None
+    assert _turn(Events()) is None and sizing.kept(conn) is None
 
 
 @pytest.mark.db
@@ -358,6 +405,13 @@ def test_a_size_taken_out_of_machine_prices_is_not_asked_for(conn, monkeypatch):
 
 
 def test_the_rule_reads_the_advanced_settings(monkeypatch):
-    values = {"autoscale_minutes": 5, "autoscale_repeat_days": 1, "autoscale_days": Decimal("14")}
+    values = {
+        "autoscale_minutes": 5,
+        "autoscale_repeat_days": 1,
+        "autoscale_days": Decimal("14"),
+        "autoscale": True,
+        "autoscale_ceiling": "n2-highmem-32",
+        "autoscale_floor": None,
+    }
     monkeypatch.setattr(sizing.advanced, "value", values.__getitem__)
-    assert sizing.rule() == sizing.Rule(5, 1, 14)
+    assert sizing.rule() == sizing.Rule(5, 1, 14, True, "n2-highmem-32", None)

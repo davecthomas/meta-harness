@@ -481,6 +481,15 @@ def _insert(
     return _row(row)
 
 
+def announce(events: Any, saved: dict[str, Any], who: str) -> None:
+    """Sends the `config_changed` event of a version just made active."""
+    events.emit(
+        "config_changed",
+        {name: saved[name] for name in ("kind", "version", "origin", "note", "rolled_back_from")},
+        actor=who,
+    )
+
+
 def _known(kind: str) -> None:
     if kind not in KINDS:
         raise KeyError(kind)
@@ -624,7 +633,8 @@ def _checked_policy() -> dict[str, Any]:
 
 def max_parallel(*, report: bool = False) -> int:
     """The most sandboxes at once: the task policy's max_parallel, or the sandboxes the VM holds when that is less,
-    as after the VM shrank. So a smaller VM never stops the scheduler.
+    as after the VM shrank. So a smaller VM never stops the scheduler. With auto-scaling on it is what the VM holds,
+    whatever the policy says, so a VM Muxxy grew is used.
 
     report True, for the scheduler: a policy over the room is logged and listed in what needs the operator until it
     fits (fallback.note). Other readers, such as the planner's `/v1/limits`, leave report False.
@@ -636,6 +646,10 @@ def max_parallel(*, report: bool = False) -> int:
     asked = int(_checked_policy()["max_parallel"])
     ceiling = sandbox_ceiling()
     room = ceiling
+    if room is not None and _follows_the_vm():
+        if report:
+            _fits_the_vm()
+        return room
     if room is None or asked <= room:
         if report:
             _fits_the_vm()
@@ -643,6 +657,13 @@ def max_parallel(*, report: bool = False) -> int:
     if report:
         _more_than_the_vm(asked, room)
     return room
+
+
+def _follows_the_vm() -> bool:
+    """Whether auto-scaling is on (Resize the VM by itself), so the limit follows the VM."""
+    from meta_harness.config import advanced
+
+    return bool(advanced.value("autoscale"))
 
 
 MORE_THAN_THE_VM = "task_policy.max_parallel"

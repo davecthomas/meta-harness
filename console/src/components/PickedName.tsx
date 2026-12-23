@@ -1,5 +1,6 @@
 import { Autocomplete, Text } from "@mantine/core";
-import { InlineField } from "./InlineField";
+import type { Run } from "../action";
+import { InlineField, type CommitResult } from "./InlineField";
 
 // The list's own spelling of a name, whatever capitals it was typed in; undefined when the list has none.
 function onList(known: string[] | null, name: string): string | undefined {
@@ -15,6 +16,8 @@ export type PickedNameProps = {
   value: string;
   // Shown when there is no value.
   empty: string;
+  // What an empty field means, said beside a refused name. Left out: the default applies.
+  emptied?: string;
   // The service's list: null while it loads.
   known: string[] | null;
   // Why the list cannot be read, else null.
@@ -29,7 +32,8 @@ export type PickedNameProps = {
   // A list that was read refuses every name it lacks, even when it is empty. Without strict an empty list
   // takes any name.
   strict?: boolean;
-  onCommit: (name: string) => void;
+  // Takes the name, "" when it was emptied. One that saves it runs its send through `run`.
+  onCommit: (name: string, run: Run) => CommitResult | Promise<CommitResult>;
 };
 
 // A name that must match something a service can list, such as a status or an issue type: picked from that
@@ -50,7 +54,7 @@ export function PickedName(props: PickedNameProps) {
         reasons={props.reasons}
         opened={props.opened}
         check={(draft: string) =>
-          listed && draft.trim() && !onList(known, draft) ? `${props.where} has no ${props.what} named ${draft.trim()}: pick one from the list, or leave it empty for the default` : null
+          listed && draft.trim() && !onList(known, draft) ? `${props.where} has no ${props.what} named ${draft.trim()}: pick one from the list, or leave it empty${props.emptied ?? " for the default"}` : null
         }
         input={(draft) => (
           <Autocomplete
@@ -65,7 +69,7 @@ export function PickedName(props: PickedNameProps) {
             maxDropdownHeight={260}
           />
         )}
-        onCommit={(v: string) => props.onCommit(onList(known, v) ?? v.trim())}
+        onCommit={(v: string, run) => props.onCommit(onList(known, v) ?? v.trim(), run)}
       />
       {listed && props.value && !onList(known, props.value) ? (
         <Text size="xs" c="orange" data-testid={props.testId}>{props.where} has no {props.what} named {props.value}</Text>
