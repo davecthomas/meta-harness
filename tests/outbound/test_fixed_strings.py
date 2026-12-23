@@ -21,6 +21,7 @@ import pytest
 
 from meta_harness import prompts
 from meta_harness.config import skills
+from meta_harness.health import event_checks
 from meta_harness.run_service import writing
 
 pytestmark = pytest.mark.console_source
@@ -248,13 +249,13 @@ def _unshown_lines(path: Path) -> set[int]:
 
 def old_words(strings: list[tuple[str, int, str]]) -> list[str]:
     """Each string of two words or more that says "VM", "slot" or "sandbox" without "task", as a line naming its
-    file and the words."""
+    file and the words. A pass's name in the log passes when event_checks.NAMES gives the one people see."""
     found: list[str] = []
     unshown: dict[str, set[int]] = {}
     for file, line, text in strings:
         match = OLD_WORDS.search(PLACEHOLDER.sub(FILLED, text))
         kept = NO_PAGE_SHOWS.get(file, set())
-        if not match or len(text.split()) < 2 or "*" in kept or text in kept:
+        if not match or len(text.split()) < 2 or "*" in kept or text in kept or text in event_checks.NAMES:
             continue
         if file.endswith(".py"):
             if file not in unshown:
