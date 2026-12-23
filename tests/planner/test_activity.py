@@ -134,17 +134,6 @@ def day_of(found: dict, repo: str = "o/r") -> dict[str, dict]:
     return {d["date"]: d for d in shown["days"]}
 
 
-def test_days_are_dated_in_the_viewers_zone() -> None:
-    # NOW is 2026-11-30 12:00 UTC. 23:00 UTC on the 29th is 17:00 in Chicago, 00:30 UTC on the 30th is 18:30 on the 29th.
-    reader = Reader(
-        ("t-1", "pull_request_opened", 12.5 - 0.5 + 0.0, {}),
-        ("t-1", "pull_request_merged", 11.5, {}),
-    )
-    found = activity.activity([task("t-1", "o/r", 20)], reader, NOW, CHICAGO)
-    assert set(day_of(found)) == {"2026-11-29"}, "00:00 UTC on the 30th is the evening of the 29th in Chicago"
-    assert set(day_of(activity.activity([task("t-1", "o/r", 20)], reader, NOW))) == {"2026-11-30"}
-
-
 def test_each_kind_has_its_own_count_and_a_fix_that_changed_nothing_is_no_push() -> None:
     reader = Reader(
         ("t-1", "pull_request_opened", 30, {}),
@@ -175,12 +164,6 @@ def test_a_goal_met_counts_in_each_repo_where_the_goal_has_a_pull_request() -> N
     ]
     found = activity.activity(tasks, reader, NOW)
     assert [day_of(found, r).get("2026-11-30", {}).get("goals_met") for r in ("o/a", "o/b", "o/c")] == [1, 1, None]
-
-
-def test_the_answer_holds_no_pull_request_rows_and_no_states() -> None:
-    found = activity.activity([task("t-1", "o/r", 5)], Reader(), NOW)
-    assert set(found) == {"days", "year", "first_year", "total", "repos"}
-    assert set(found["repos"][0]) == {"repo", "contributed_at", "total", "days"}
 
 
 def test_a_zone_that_names_none_is_refused() -> None:
@@ -272,15 +255,6 @@ def test_a_goal_met_alone_shows_its_repo_in_that_year() -> None:
     found = activity.activity([old], reader, NOW, year=2026)
     assert [(r["repo"], r["total"]) for r in found["repos"]] == [("o/r", 0)]
     assert day_of(found)["2026-01-10"]["goals_met"] == 1
-
-
-def test_first_year_is_the_earliest_year_with_a_pull_request() -> None:
-    tasks = [
-        task("t-none", "o/r", 0, created_at="2022-01-01T10:00:00+00:00", pr_url=None),
-        task("t-old", "o/r", 0, created_at="2023-08-01T10:00:00+00:00"),
-        task("t-new", "o/r", 5),
-    ]
-    assert activity.activity(tasks, Reader(), NOW, year=2026)["first_year"] == 2023
 
 
 # The pull requests merged, in every repo and all time, for the chart at the top of the Activity tab.

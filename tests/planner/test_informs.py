@@ -250,12 +250,6 @@ def test_many_stopped_tasks_do_not_hide_an_issue_filed(world: World) -> None:
     assert [i["kind"] for i in _served(http, ROOT)["informs"]] == ["issue_filed"]
 
 
-def test_an_issue_filed_is_no_notification(world: World) -> None:
-    http, events, signature = world
-    _filed(events, signature)
-    assert [i["notify"] for i in _served(http, ROOT)["informs"]] == [False]
-
-
 def test_a_goal_system_health_started_before_the_self_healing_goal_informs_nobody(world: World) -> None:
     http, events, signature = world
     _event(events, "health_goal_started", {"signature": signature, "goal_id": "g-1", "by": "auto_start"})

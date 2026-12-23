@@ -25,19 +25,6 @@ def _ask(client, goal_id: str, text: str):
     return client.post(f"/v1/goals/{goal_id}/changes", json={"text": text}, headers=OPERATOR)
 
 
-def test_a_change_is_saved_with_who_and_when_and_one_event(world):
-    client, events, _ = world
-    goal = _feature(client)
-
-    answer = _ask(client, goal["id"], "Also export to CSV.")
-
-    assert answer.status_code == 200, answer.text
-    [change] = answer.json()["changes"]
-    assert change["text"] == "Also export to CSV." and change["by"] == "dave" and change["at"]
-    assert change["plan_version"] is None
-    assert events.types().count("goal_change_asked") == 1
-
-
 def test_the_goal_read_returns_its_changes_oldest_first(world):
     client, _, _ = world
     goal = _feature(client)

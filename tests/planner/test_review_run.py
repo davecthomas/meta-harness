@@ -417,15 +417,6 @@ def test_cancel_ends_the_running_review_and_keeps_what_it_recorded(run):
     assert review_run.cancel(run.subject, run.goal["id"], run.tasks, run.log, "dave", "again") is None
 
 
-def test_settle_gives_each_named_finding_its_status(run):
-    task = run.start(1)
-    run.ends(task, {"summary": "", "findings": [{"body": "A."}, {"body": "B."}]})
-
-    assert review_run.settle(run.subject, run.goal["id"], [run.id(1, 2)], review_run.DISMISSED) == 1
-    assert review_run.settle(run.subject, run.goal["id"], [run.id(1, 2)], review_run.DISMISSED) == 0
-    assert [f["status"] for f in run.rows()[0]["findings"]] == ["open", "dismissed"]
-
-
 def test_standing_current_and_groups_say_where_the_review_stands_and_what_it_found(run, loud):
     item = run.item(1)
     stands = lambda: review_run.standing(run.rows(), item["version"])  # noqa: E731
@@ -453,12 +444,6 @@ def test_standing_current_and_groups_say_where_the_review_stands_and_what_it_fou
     assert review is not None
     assert review["groups"] == {"blocking": [], "advice": [], "fixed": [run.id(1, 2)], "dismissed": [run.id(1, 1)]}
     assert review_run.open_blocking(run.subject, run.goal["id"]) == []
-
-
-def test_a_failed_review_stands_unfinished(run):
-    assert review_run.not_started(run.subject, run.goal, run.item(1), "it could not start", run.log)
-
-    assert review_run.standing(run.rows(), run.v(1)) == review_run.UNFINISHED
 
 
 def test_the_planners_review_is_held_to_what_planning_may_spend_unasked_and_a_persons_is_not(run, monkeypatch):

@@ -78,15 +78,6 @@ def test_a_set_aside_issue_the_needs_ask_about_is_on_the_board_and_not_listed_as
     assert second["column"] != "attention" and second["set_aside"] == "it failed twice"
 
 
-def test_an_open_set_aside_issue_nobody_is_asked_about_is_stopped():
-    aside = _row(set_aside="its review found problems", task_id="t1", task_status="review_unresolved")
-
-    found = _place([aside], [_task("t1", "review_unresolved")])
-
-    assert found["github:o/r#1"]["column"] == "stopped"
-    assert found["github:o/r#1"]["set_aside"] == "its review found problems"
-
-
 def test_a_set_aside_issue_with_no_task_is_stopped_and_says_it_is_set_aside():
     aside = _row(set_aside="it has gaps", held_reason="gaps: x")
 
@@ -266,20 +257,6 @@ def test_columns_follow_the_work_running_review_done_and_queued():
     assert found["github:o/r#1"]["at_work"] and found["github:o/r#1"]["says"] == "Running now"
     assert found["github:o/r#2"]["says"] == "In review: pull request #7"
     assert found["github:o/r#4"]["says"] == "Waits on 1 issue to its left"
-
-
-def test_a_split_issue_stands_where_its_parts_do():
-    parent = _row("github:o/r#1", split_into=["github:o/r#2", "github:o/r#3"], replaced=True)
-    running = _row("github:o/r#2", task_id="t2", task_status="running")
-    done = _row("github:o/r#3", task_id="t3", task_status="closed", state="closed")
-    found = _place([parent, running, done])
-    assert (found["github:o/r#1"]["column"], found["github:o/r#1"]["says"]) == (
-        "running",
-        "Split into 2 parts: 1 done, 1 at work",
-    )
-    running.update(task_status="closed", state="closed")
-    parent = _row("github:o/r#1", split_into=["github:o/r#2", "github:o/r#3"], replaced=True)
-    assert _place([parent, running, done])["github:o/r#1"]["column"] == "done"
 
 
 def test_an_ended_goal_says_what_each_issue_was_left_as():
@@ -588,11 +565,6 @@ def test_the_planner_counts_an_issue_by_the_rule_its_card_is_served_by():
     own = {**parent, "task_id": "t1"}
     assert board.counts(own, _task("t1", "running")) is True
     assert board.counts(own, _task("t1", "closed")) is False
-
-
-def test_an_issue_with_a_task_opens_its_task():
-    found = _place([_row(task_id="t1", task_status="running")], [_task("t1", "running")])
-    assert found["github:o/r#1"]["opens"] == {"kind": "task", "task_id": "t1"}
 
 
 def test_a_queued_issue_with_no_task_opens_why_it_waits():

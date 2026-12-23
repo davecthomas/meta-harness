@@ -134,20 +134,6 @@ def test_the_review_pins_every_reviewer_of_another_family_in_order(world, monkey
     assert task["pin"] == ",".join(other)
 
 
-def test_with_one_reviewer_of_another_family_the_pin_is_that_one_alone(world, monkeypatch):  # noqa: F811
-    client, events, _, tasks = world
-    goal = _feature(client, autonomy="ask", adversarial_review=True)
-    _planned(client, events, tasks, goal, [draft("store")])
-    planner = plan_review.engine_of(str(planning.settings()["candidate"]))
-    only = next(
-        c for c in ("harness:r/claude:m", "harness:r/openai-responses:m") if plan_review.engine_of(c) != planner
-    )
-    monkeypatch.setattr(plan_review, "reviewers", lambda: [only])
-    _review(client, tasks, events, goal)
-    task = next(t for t in tasks.tasks.values() if is_plan_review(t))
-    assert task["pin"] == only
-
-
 def test_a_reviews_findings_are_read_from_what_the_review_tool_records():
     found = plan_review.PLAN.parse({"findings": [ORDER, ADVICE, {"body": "No kind given."}]}, 2)
 

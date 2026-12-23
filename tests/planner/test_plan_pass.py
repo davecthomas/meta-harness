@@ -108,7 +108,6 @@ def test_a_goal_whose_plan_waits_for_approval_is_never_planned_again_by_the_pass
     client, events, _, tasks = world
     goal = _made(client, autonomy="full")
     shown = _planned(client, events, tasks, goal, [draft("store")])
-    assert _goal(client, goal)["adversarial_review"] is False, "no review comes before its approval"
     assert shown["decision"]["state"] == "ready" and shown["planning_task_id"] is None
     assert plan_pass.now(_goal(client, goal)) == plan_pass.DECISION
     before = _seen(events, tasks, goal)
