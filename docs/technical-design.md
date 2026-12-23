@@ -5752,7 +5752,10 @@ both raises an error.
     smallest size in Machine prices. With no largest size set, it may grow to the largest there. When a largest size is
     set and holds too few, the pick is the cheapest that holds as many as that size. A saved size that has left Machine
     prices stands for the VM's own size. While the largest has left, Muxxy does not grow the VM, and while the smallest
-    has, it does not shrink it (`sizing.bounds`).
+    has, it does not shrink it (`sizing.bounds`). A stored size that a save would refuse stands for the VM's own too.
+  - The rule's settings are read together, in one read (`sizing.rule`, `advanced.values`). When they cannot be read,
+    each is its default, so auto-scaling is off for that read. A read for each setting could fail for the largest size
+    alone and leave auto-scaling on with no limit.
 
   The planner's `VM size plan` pass (`costs/autoscale.py`) works this out every 5 minutes and keeps it in the one row
   of `costs.size_plan`, with the spare it was worked out with (`spare_percent`). A saved setting wakes it too. It sends
@@ -5777,7 +5780,8 @@ both raises an error.
     settings. A size not set reads Automatic, with the machine type that stands for it. One line under them says between
     how many sandboxes Muxxy keeps the VM, what the VM costs per month at each end, and the same of the size it runs
     now. It comes from `autoscale.between`: the smallest and the largest size the rule may pick (`sizing.span`) and the
-    VM's own. Then one sentence says where the next move stands (`autoscale.standing`, served as `autoscale`). It also
+    VM's own. The line is left out while a saved size that has left Machine prices stands for a VM whose own size the
+    list lacks. Then one sentence says where the next move stands (`autoscale.standing`, served as `autoscale`). It also
     says when no size Muxxy may pick holds what the work needs. A move that waits has Move now
     (`POST /v1/costs/scale/move-now`), which starts a deploy whatever runs, and Stay, which cancels the ask and turns
     auto-scaling off. A failed one has Try again (`POST /v1/costs/scale/try-again`).

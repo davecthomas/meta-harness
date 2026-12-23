@@ -60,16 +60,38 @@ class Rule:
     spare_percent: int = 0
 
 
+# The settings the rule takes, read together (rule).
+RULE_SETTINGS = (
+    "autoscale_minutes",
+    "autoscale_repeat_days",
+    "autoscale_days",
+    "autoscale",
+    "autoscale_ceiling",
+    "autoscale_floor",
+    "autoscale_spare_percent",
+)
+
+
 def rule() -> Rule:
-    """The rule's settings in force. A bad stored value reads as its default (advanced.value)."""
+    """The rule's settings in force, from one read of them (advanced.values). A bad stored value reads as its default.
+    When the settings cannot be read, each is its default, so auto-scaling is off for that read: a read that failed
+    for the largest size alone would leave auto-scaling on with no limit. A largest or smallest size that is stored is
+    kept as its text even when a save would refuse it, so it stands for the VM's own size, as one that has left
+    Machine prices does (`bounds`), and never reads as none set."""
+    found, document = advanced.values(*RULE_SETTINGS)
+    stored = document if isinstance(document, dict) else {}
+
+    def size(key: str) -> str | None:
+        return str(stored[key]) if stored.get(key) not in (None, "") else found[key]
+
     return Rule(
-        minutes=int(advanced.value("autoscale_minutes")),
-        repeat_days=int(advanced.value("autoscale_repeat_days")),
-        days=int(advanced.value("autoscale_days")),
-        on=bool(advanced.value("autoscale")),
-        ceiling=advanced.value("autoscale_ceiling"),
-        floor=advanced.value("autoscale_floor"),
-        spare_percent=int(advanced.value("autoscale_spare_percent")),
+        minutes=int(found["autoscale_minutes"]),
+        repeat_days=int(found["autoscale_repeat_days"]),
+        days=int(found["autoscale_days"]),
+        on=bool(found["autoscale"]),
+        ceiling=size("autoscale_ceiling"),
+        floor=size("autoscale_floor"),
+        spare_percent=int(found["autoscale_spare_percent"]),
     )
 
 

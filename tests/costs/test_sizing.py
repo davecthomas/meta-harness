@@ -517,5 +517,49 @@ def test_the_rule_reads_the_advanced_settings(monkeypatch):
         "autoscale_floor": None,
         "autoscale_spare_percent": 20,
     }
-    monkeypatch.setattr(sizing.advanced, "value", values.__getitem__)
+    stored = {"autoscale_ceiling": "n2-highmem-32"}
+    monkeypatch.setattr(sizing.advanced, "values", lambda *keys: ({key: values[key] for key in keys}, stored))
     assert sizing.rule() == sizing.Rule(5, 1, 14, True, "n2-highmem-32", None, 20)
+
+
+def _reads(monkeypatch, documents: dict[str, dict], fails: str = "") -> list[str]:
+    """Makes the rule read these documents by kind, as it would the active versions, and returns the kinds as they
+    are read. fails: a kind whose read fails."""
+    read: list[str] = []
+
+    def current(kind: str) -> dict:
+        read.append(kind)
+        if kind == fails:
+            raise RuntimeError("the database cannot be reached")
+        return documents.get(kind, {})
+
+    monkeypatch.setattr(sizing.advanced, "_LEFT_OUT", set())
+    monkeypatch.setattr("meta_harness.config.store.current_document", current)
+    return read
+
+
+SAVED = {"autoscale": True, "autoscale_ceiling": "n2-highmem-32", "autoscale_spare_percent": 0}
+
+
+def test_the_rule_reads_its_settings_in_one_read(monkeypatch):
+    read = _reads(monkeypatch, {"advanced": SAVED})
+    assert sizing.rule() == sizing.Rule(10, 2, 28, True, "n2-highmem-32", None, 0)
+    assert sorted(read) == ["advanced", "machine_prices"]
+
+
+@pytest.mark.parametrize("fails", ["advanced", "machine_prices"])
+def test_settings_that_cannot_be_read_never_leave_auto_scaling_on_with_no_largest_size(monkeypatch, fails):
+    """A read for each setting let one that failed lift the largest size alone: on, and no limit."""
+    _reads(monkeypatch, {"advanced": SAVED}, fails=fails)
+    by = sizing.rule()
+    assert by == sizing.Rule(10, 2, 28, False, None, None, 15)
+    assert not by.on
+
+
+@pytest.mark.parametrize("bad", [5, "not a machine type!"])
+def test_a_stored_largest_size_a_save_would_refuse_stands_for_the_vms_own(monkeypatch, bad):
+    _reads(monkeypatch, {"advanced": {**SAVED, "autoscale_ceiling": bad}})
+    by = sizing.rule()
+    assert by.on and by.ceiling == str(bad)
+    sizes = [sizing.Priced("e2-highmem-16", 12, Decimal("0.72")), sizing.Priced("n2-highmem-48", 44, Decimal("3.14"))]
+    assert sizing.bounds(by, sizes, machine.Size("e2-highmem-16", 12)).most == 12

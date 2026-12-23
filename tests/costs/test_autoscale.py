@@ -510,6 +510,9 @@ def test_the_page_is_served_the_sizes_muxxy_keeps_the_vm_between(conn, planner, 
         "slots": None,
         "usd_per_month": None,
     }
+    # A saved size that has left Machine prices stands for the VM's own, which the list lacks here: no size to name.
+    assert _between(conn, planner, floor="n2-highmem-64") is None
+    assert _between(conn, planner, ceiling="n2-highmem-64") is None
     monkeypatch.setattr(sizing, "priced", lambda: [])
     assert _between(conn, planner) is None
 

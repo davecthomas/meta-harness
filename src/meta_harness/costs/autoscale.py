@@ -286,11 +286,15 @@ def served(conn: psycopg.Connection, now: datetime) -> dict[str, Any]:
 def _between(found: _Now) -> dict[str, Any] | None:
     """The smallest and the largest size Muxxy may move the VM to (sizing.span), and the size it runs now, None when
     that is not known: each with its slots and what the VM alone costs per month, None for a part that is not known.
-    None when no size may be picked."""
+    None when no size may be picked. None too while a saved size that has left Machine prices stands for a VM whose
+    own size the list lacks: Muxxy then keeps the VM as it is, at a size `span` cannot name."""
     ends = sizing.span(found.rule, found.sizes, found.runs)
     if ends is None:
         return None
     prices = {size.machine_type: size.usd_per_hour for size in found.sizes}
+    left = any(name and name not in prices for name in (found.rule.ceiling, found.rule.floor))
+    if left and (found.runs is None or found.runs.machine_type not in prices):
+        return None
 
     def said(size: sizing.Priced | machine.Size) -> dict[str, Any]:
         price = prices.get(size.machine_type)

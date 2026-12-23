@@ -1054,22 +1054,50 @@ def value(key: str, *, settled: bool = False) -> Any:
 
     setting = SETTINGS[key]
     read = store.settled_document if settled else store.current_document
-    try:
-        default, held_from = default_of(setting)
-    except Exception:  # noqa: BLE001 - a default read from a document that cannot be read answers the shipped one
-        default, held_from = setting.default(), None
+    default, held_from = _default(setting)
     try:
         document = read(KIND)
         others = {kind: read(kind) for kind in setting.reads}
     except Exception:  # noqa: BLE001 - an unreadable document answers the default, as a setting left out does
         return default
+    return _taken(setting, document, others, default, held_from)
+
+
+def values(*keys: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Several settings from one read of the documents, each as `value` gives it, and the Advanced document they were
+    read from. A reader that takes settings together uses it: with a read for each, one that failed would leave it
+    some settings as saved and the rest at their defaults, such as auto-scaling on with its largest size gone. When
+    a document cannot be read, every setting is its default and the document is None."""
+    from meta_harness.config import store
+
+    settings = [SETTINGS[key] for key in keys]
+    try:
+        document = store.current_document(KIND)
+        others = {kind: store.current_document(kind) for kind in {kind for s in settings for kind in s.reads}}
+    except Exception:  # noqa: BLE001 - unreadable documents answer every default together, never a part of them
+        return {setting.key: _default(setting)[0] for setting in settings}, None
+    return {setting.key: _taken(setting, document, others, *_default(setting)) for setting in settings}, document
+
+
+def _default(setting: Setting) -> tuple[Any, Any]:
+    """A setting's default as a reader uses it and the value it was held from (default_of), or the shipped default
+    when the document that default is read from cannot be read."""
+    try:
+        return default_of(setting)
+    except Exception:  # noqa: BLE001 - a default read from a document that cannot be read answers the shipped one
+        return setting.default(), None
+
+
+def _taken(setting: Setting, document: Any, others: dict[str, dict[str, Any]], default: Any, held_from: Any) -> Any:
+    """A setting's value in the documents read, with what `value` records of it: a stored value the check refuses, a
+    default held to the range, or neither."""
     found, reasons = resolved(setting, document, others)
     if reasons:
-        _fell_back(setting, document[key], default, reasons)
-    elif held_from is not None and key not in document:
+        _fell_back(setting, document[setting.key], default, reasons)
+    elif held_from is not None and setting.key not in document:
         _held(setting, held_from, default)
     else:
-        fallback.clear(f"{KIND}.{key}")
+        fallback.clear(f"{KIND}.{setting.key}")
     return found
 
 

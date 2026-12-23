@@ -551,6 +551,29 @@ def test_a_setting_reads_its_default_until_a_value_is_saved_then_the_value_on_th
     assert fallback.DEFAULTED == {}
 
 
+def test_settings_read_together_come_from_one_read_or_are_all_their_defaults(monkeypatch):
+    keys = ("autoscale", "autoscale_ceiling", "autoscale_spare_percent")
+    saved = {"autoscale": True, "autoscale_ceiling": "n2-highmem-32", "autoscale_spare_percent": 0}
+    read: list[str] = []
+
+    def current(kind: str) -> dict:
+        read.append(kind)
+        if kind == "machine_prices" and len(read) > 2:
+            raise RuntimeError("the database cannot be reached")
+        return saved if kind == "advanced" else {}
+
+    monkeypatch.setattr(store, "current_document", current)
+    found, document = advanced.values(*keys)
+    assert found == {key: advanced.resolved(advanced.SETTINGS[key], saved, {})[0] for key in keys}
+    assert found["autoscale"] is True and found["autoscale_ceiling"] == "n2-highmem-32" and document == saved
+    assert sorted(read) == ["advanced", "machine_prices"]
+    # One document that cannot be read gives every default, never the saved switch beside a missing size.
+    assert advanced.values(*keys) == (
+        {"autoscale": False, "autoscale_ceiling": None, "autoscale_spare_percent": 15},
+        None,
+    )
+
+
 @pytest.mark.parametrize("key", sorted(REFUSED))
 def test_a_save_refuses_a_value_outside_a_settings_range_and_a_stored_one_reads_as_the_default(key, monkeypatch):
     documents: dict[str, dict] = {"advanced": {}}
