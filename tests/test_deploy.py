@@ -2229,8 +2229,9 @@ def _run_step(
     """Runs the step NAME from a folder laid out as the checkout, with stand-ins on PATH: gcloud, whose reads of the
     VM's report fail the first time and then answer REPORTS in turn (the last one again and again), whose SSH login
     works when LOGIN, whose other commands over SSH print SAYS and drop the connection, and whose metadata change
-    fails FAILS times; git, which fetches nothing and shows a startup script; and a sleep and a timeout that do not
-    wait. Returns the run and gcloud's calls; the step's outputs are in tmp_path/outputs."""
+    fails FAILS times; git, which fetches nothing and shows a startup script; a timeout that does not wait; and a
+    clock that only sleep moves, so a deadline passes after the same reads on any machine. Returns the run and
+    gcloud's calls; the step's outputs are in tmp_path/outputs."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     calls, reads, changes = tmp_path / "gcloud-calls", tmp_path / "reads", tmp_path / "changes"
@@ -2257,7 +2258,10 @@ esac
 """
     )
     (bin_dir / "git").write_text('#!/bin/bash\n[ "$1" = show ] && echo "the startup script of ${2%%:*}"\nexit 0\n')
-    (bin_dir / "sleep").write_text("#!/bin/sh\nexit 0\n")
+    clock = tmp_path / "clock"
+    clock.write_text("1000\n")
+    (bin_dir / "sleep").write_text(f"#!/bin/sh\necho $(($(cat {clock}) + $1)) >{clock}\n")
+    (bin_dir / "date").write_text(f'#!/bin/sh\n[ "$*" = +%s ] && exec cat {clock}\nexec /bin/date "$@"\n')
     (bin_dir / "timeout").write_text('#!/bin/sh\nshift\nexec "$@"\n')
     for stub in bin_dir.iterdir():
         stub.chmod(0o755)
@@ -2323,7 +2327,7 @@ def test_a_restart_whose_boot_fails_is_read_from_the_new_boot(tmp_path: Path):
 def test_a_report_that_never_changes_is_left_to_the_smoke_task(tmp_path: Path):
     """The boot ended before the first read, or never began. The report cannot tell which, so the step fails
     neither: it warns, and the smoke task runs."""
-    run, _calls = _run_step(tmp_path, WAIT, {"BOOTED": "true", "VM_BOOT_BEGINS_SECONDS": "1"}, [f"ok {B}"])
+    run, _calls = _run_step(tmp_path, WAIT, {"BOOTED": "true", "VM_BOOT_BEGINS_SECONDS": "10"}, [f"ok {B}"])
     assert run.returncode == 0, run.stdout + run.stderr
     assert f"::warning::The VM's report still reads 'ok {B}' 5 minutes after the VM started again." in run.stdout
     assert (tmp_path / "outputs").read_text() == f"result=ok {B}\n"

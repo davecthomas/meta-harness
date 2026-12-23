@@ -16,9 +16,12 @@ pytestmark = pytest.mark.db
 
 @pytest.fixture
 def world():
-    # Each test starts with no users: the table is the deployment's one access list.
+    # Each test starts with no users: the table is the deployment's one access list. Nor does another file's test leave
+    # one of these people a GitHub connection or a key.
     with db.connect(autocommit=True) as conn:
         conn.execute("DELETE FROM planner.console_user")
+        conn.execute("DELETE FROM planner.github_connection")
+        conn.execute("DELETE FROM planner.user_key")
         # The tests invite people at example.com: the deployment's own default is another domain.
         conn.execute("DELETE FROM planner.invite_domain")
         conn.execute("INSERT INTO planner.invite_domain (domain) VALUES ('example.com')")
