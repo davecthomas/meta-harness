@@ -1,0 +1,51 @@
+number,test,verdict,why,twin
+1,planner/test_goal_changes_waiting.py::test_two_waiting_changes_go_into_one_revising_run,fold,"Same story as the twin with a second change added. Its own check: both changes go into one run, in order.",planner/test_goal_changes_waiting.py::test_a_change_saved_while_a_run_drafts_starts_a_revising_run_when_the_plan_is_saved
+2,planner/test_watch.py::test_a_goal_that_does_not_watch_still_waits_for_its_first_issue,remove,"The twin asserts the same thing in its first step. The twin is a candidate too, so only one of the two may go.",planner/test_planner.py::test_a_goal_is_met_when_its_last_issue_closes_and_its_tasks_are_done
+3,supervisor/test_outside_cases.py::test_case_11_a_failure_no_model_could_read_is_read_again_and_never_called_the_tasks_own,keep,The closest kept tests do not check this result.,
+4,supervisor/test_rules.py::test_a_set_aside_review_keeps_its_open_finding_count_in_its_facts,keep,The closest kept tests do not check this result.,
+5,planner/test_filings.py::test_a_tracker_with_no_statuses_is_no_problem,keep,The closest kept tests do not check this result.,
+6,planner/test_planner.py::test_a_removed_issue_whose_task_failed_is_canceled_and_listed_as_removed_and_can_be_added_back,keep,The closest kept tests do not check this result.,
+7,test_said.py::test_an_error_that_is_all_internals_answers_the_plain_fallback_not_the_raw_text,keep,The closest kept tests do not check this result.,
+8,trackers/test_jira.py::test_a_goal_is_offered_the_listed_projects_and_the_setup_every_project,keep,The closest kept tests do not check this result.,
+9,tasks/test_task_service.py::test_a_steer_message_is_taken_while_a_run_is_in_progress,remove,"The twin ends by sending the same steer message during a run and getting 202. It does so in a fix run, not a first run.",tasks/test_task_service.py::test_a_steer_message_is_refused_while_only_a_review_runs_and_says_so
+10,run_service/test_run_provenance.py::test_a_retry_under_the_tasks_other_workflow_id_follows_the_run_before_it,keep,The closest kept tests do not check this result.,
+11,test_kept.py::test_an_event_this_process_records_drops_what_its_kinds_name_before_the_stream_brings_it_back,keep,Holds a bug that was found in use.,
+12,tasks/test_task_reads.py::test_a_task_that_names_no_reads_reads_none,fold,One line that checks a default. It fits in the twin.,tasks/test_task_reads.py::test_a_task_keeps_the_repos_it_reads_and_a_remade_one_takes_the_new_ones
+13,supervisor/test_goes_on.py::test_a_failure_of_the_work_starts_from_the_base,keep,The closest kept tests do not check this result.,
+14,test_principles.py::test_a_record_with_no_kind_is_still_cleaned,keep,The closest kept tests do not check this result.,
+15,run_service/test_workflow.py::test_a_finished_run_ends_the_loop_with_the_tier_thinking_and_the_profile_timeout,keep,The closest kept tests do not check this result.,
+16,planner/test_plans.py::test_a_plan_drafted_from_an_issue_asking_for_a_chrome_check_has_no_task_for_it_and_names_it_in_gaps,remove,"The fake hands over a gap that names Chrome and the test reads it back. No model or prompt is tested, and kept tests check that gaps are passed on.",planner/test_plan_gaps.py::test_dismissing_a_gap_takes_it_out_of_the_version_and_records_who
+17,config/test_advanced_db.py::test_the_configuration_list_serves_each_advanced_default_and_range,keep,The closest kept tests do not check this result.,
+18,test_work.py::test_a_step_changes_one_fact_and_keeps_the_rest,keep,The closest kept tests do not check this result.,
+19,planner/test_document_goal_page.py::test_a_goal_stopped_after_a_clean_review_offers_plan_and_plan_and_build,remove,"The twin asserts the same list of moves. The stops it checks are also checked in planner/test_stages.py, in a candidate that then has to stay.",planner/test_document_review.py::test_stop_after_review_ends_reviewed_ready_to_build_with_no_blocking_finding
+20,planner/test_goal_budget.py::test_a_split_issue_whose_parts_run_in_its_place_is_not_an_issue_left,keep,The closest kept tests do not check this result.,
+21,planner/test_stages.py::test_a_goal_stopped_after_its_review_offers_improve_this_document_with_whether_it_fixes,keep,The closest kept tests do not check this result.,
+22,planner/test_enrich.py::test_accept_of_the_same_statement_records_nothing,keep,The closest kept tests do not check this result.,
+23,run_service/test_writing.py::test_the_model_runs_the_shipped_skills_own_file_never_a_prompt_written_here,keep,The closest kept tests do not check this result.,
+24,config/test_config.py::test_an_operator_change_is_kept_and_a_removed_profile_stays_removed,keep,The closest kept tests do not check this result.,
+25,supervisor/test_goes_on.py::test_a_failure_on_muxxys_side_or_an_outside_systems_goes_on,keep,The closest kept tests do not check this result.,
+26,planner/test_updates.py::test_a_goal_that_has_had_its_updates_is_not_asked_for_one_on_every_read_of_its_page,keep,Holds a bug from December 2.,
+27,planner/test_repo_pick.py::test_the_pass_saves_the_picked_repos_before_it_plans_in_them,keep,The closest kept tests do not check this result.,
+28,run_service/test_activity_acting.py::test_arguments_that_name_another_task_come_before_the_workflows_own,keep,The closest kept tests do not check this result.,
+29,planner/test_plan_holds.py::test_restore_leaves_an_issue_that_changed_since_plan_again_lifted_its_hold,keep,The closest kept tests do not check this result.,
+30,planner/test_plans.py::test_a_wait_on_an_issue_of_any_tracker_outside_the_plan_is_no_problem,keep,The closest kept tests do not check this result.,
+31,planner/test_plan_answer.py::test_an_answer_to_a_gap_starts_a_planning_run_whose_note_names_the_item_and_the_answer,keep,The closest kept tests do not check this result.,
+32,planner/test_goal_changes_apply.py::test_a_change_to_an_active_goal_moves_it_to_planning_and_running_tasks_go_on,keep,The closest kept tests do not check this result.,
+33,planner/test_start_after_store.py::test_setting_the_pairs_a_goal_already_holds_changes_nothing,keep,The closest kept tests do not check this result.,
+34,supervisor/test_causes.py::test_a_cause_names_a_diagnosis_where_the_words_found_none,keep,The closest kept tests do not check this result.,
+35,tasks/test_task_sort.py::test_with_no_sort_the_order_is_priority_then_oldest_first,keep,The closest kept tests do not check this result.,
+36,test_shown.py::test_a_model_works_on_a_task_while_it_runs_and_holds_for_nothing,keep,The closest kept tests do not check this result.,
+37,planner/test_planning_prompt.py::test_the_planning_prompt_names_each_repos_own_checks_and_asks_for_checks_narrowed_to_the_task,keep,Partly pins wording. It also checks that each repo's own checks reach the prompt.,
+38,planner/test_goal_types_asked.py::test_a_goals_issues_come_in_by_a_watch_as_its_type_says,keep,The closest kept tests do not check this result.,
+39,tasks/test_task_service.py::test_the_list_gives_run_times_from_one_events_read,keep,The closest kept tests do not check this result.,
+40,supervisor/test_outside_cases.py::test_case_06_a_check_that_failed_with_no_output_asks_nobody_to_read_its_run,keep,Partly reads source text. It also checks who the failure waits on.,
+41,config/test_advanced_db.py::test_on_a_fresh_database_the_first_save_seeds_every_kind_without_waiting,keep,The closest kept tests do not check this result.,
+42,planner/test_split_parent.py::test_an_own_tracker_split_creates_its_parts_with_no_parent_as_before,fold,The twin runs the same split on another tracker. They are two rows of one test.,planner/test_split_parent.py::test_a_github_split_creates_its_parts_with_no_parent_as_before
+43,events/test_event_owners.py::test_a_notice_coming_due_is_told_to_its_person_alone,keep,A privacy check that the name filter missed.,
+44,supervisor/test_moves.py::test_a_task_out_of_turns_on_the_strongest_model_is_the_planners_to_split_while_it_may,keep,The closest kept tests do not check this result.,
+45,planner/test_label_watch.py::test_check_for_new_issues_now_reads_the_label_of_a_watching_goal,keep,The closest kept tests do not check this result.,
+46,planner/test_plain_words.py::test_a_running_review_is_said_with_no_model_id,fold,Checks one exact sentence for a state the twin already sets up.,planner/test_actions.py::test_a_running_review_offers_approve_now_as_a_link_and_no_button
+47,supervisor/test_retry_off.py::test_the_person_reads_why_and_what_to_do,remove,Pins one exact sentence. Its neighbors check the decision and part of the same words.,supervisor/test_retry_off.py::test_a_goal_that_asks_nobody_sets_it_aside_and_never_retries_it
+48,run_service/test_retry_keeps_work.py::test_a_retry_after_the_works_own_failure_keeps_nothing,keep,The closest kept tests do not check this result.,
+49,planner/test_naming.py::test_each_goals_unnamed_tasks_are_named_in_one_call_that_is_told_the_names_taken,keep,The closest kept tests do not check this result.,
+50,run_service/test_base_failures.py::test_a_failure_the_base_newest_commit_shares_is_the_bases_and_still_unfixed,fold,"The same call and the same three results as the twin, for one more base state. They are two rows of one test.",run_service/test_base_failures.py::test_a_failure_the_base_has_fixed_since_the_head_was_built_stays_the_bases
