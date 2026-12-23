@@ -1089,14 +1089,14 @@ async def test_a_merge_waits_until_the_bases_own_checks_have_passed(env):
     assert len(script.merge_requests) == 1, "it merged once, after the base was healthy"
 
 
-async def test_a_merge_waits_through_a_rerun_of_the_bases_checks_and_nobody_is_asked(env):
-    script = Script(
-        verdicts=[CLEAN], auto_merge=True, merge_wait_minutes=30, base=["rerunning", "rerunning", "healthy"]
-    )
+async def test_a_merge_waits_through_the_bases_checks_and_a_rerun_of_them_and_nobody_is_asked(env):
+    script = Script(verdicts=[CLEAN], auto_merge=True, merge_wait_minutes=30, base=["running", "rerunning", "healthy"])
 
     result = await _run(env, script, goal_id="g-1")
 
-    assert result.outcome == "merged" and len(script.base_asked) == 3 and len(script.merge_requests) == 1
+    assert result.outcome == "merged"
+    assert len(script.base_asked) == 3 and script.base_asked[0].base == "main"
+    assert len(script.merge_requests) == 1, "it merged once, after the base was healthy"
 
 
 async def test_a_base_that_reruns_did_not_repair_ends_the_wait_at_once(env):

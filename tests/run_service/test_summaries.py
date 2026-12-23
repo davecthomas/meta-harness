@@ -126,6 +126,8 @@ def test_a_text_of_only_narration_is_not_usable(text):
         "The `save` call stays within the task's paths again.",
         "Fixed the save path and changed only the required files.",
         "I updated the code to retry on timeout.",
+        "Fixed the save path; the tests pass.",
+        "Both checks `uv run pytest -q tests` pass after `save` takes the store's lock.",
     ],
 )
 def test_a_text_that_says_what_changed_beside_narration_is_usable(text):
