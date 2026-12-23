@@ -49,7 +49,7 @@ jobs:
   # (tests/test_deploy.py checks both). The planner's folder is cut by file name: the first part runs the files a
   # pattern matches, and the second runs the folder without them, so a new file is in one of the two without a
   # change here. The first part also runs the other two folders, since its planner files take less time. As one part
-  # those folders ran 11 to 14.5 minutes against a 15-minute limit. On Dec 22, 2026 the limit stopped the part four
+  # the three folders ran 11 to 14.5 minutes against a 15-minute limit. On Dec 22, 2026 the limit stopped the part four
   # times with no test failed, once on main, where it held a deploy back. The planner's folder is most of that time:
   # on the pull request that cut it, its tests took 12 minutes and the other two folders' took 73 seconds, so a cut
   # between folders would not have been enough.
