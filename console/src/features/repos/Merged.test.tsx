@@ -29,13 +29,13 @@ const MERGED: MergedPullRequests = {
 const json = (body: unknown, status = 200) =>
   Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 
-function show(answer: () => Promise<Response> = () => json(MERGED)) {
+function show(answer: () => Promise<Response> = () => json(MERGED), props: { mine?: boolean; everyone?: boolean } = {}) {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     asked.push(url);
     return answer();
   });
-  render(<MantineProvider theme={theme}><MemoryRouter><Merged /></MemoryRouter></MantineProvider>);
+  render(<MantineProvider theme={theme}><MemoryRouter><Merged {...props} /></MemoryRouter></MantineProvider>);
   return asked;
 }
 
@@ -145,4 +145,22 @@ test("an answer from a planner from before this read is a failed read, not an em
   show(() => json({ days: 334, year: 2026, total: 0, repos: [] }));
   expect((await screen.findByTestId("read-failed")).textContent).toContain("Muxxy is being updated");
   expect(screen.queryByTestId("none-merged")).toBeNull();
+});
+
+test("with mine on it asks for mine=true, says the total is of their goals, and an empty answer says so", async () => {
+  const asked = show(() => json(MERGED), { mine: true, everyone: true });
+  await screen.findByTestId("merged-chart");
+  expect(asked).toEqual([`/v1/activity/merged?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}&mine=true`]);
+  expect(screen.getByTestId("merged-total").textContent).toContain("Your goals, since Nov 28, 2026");
+});
+
+test("for a sysadmin with mine off the total is of all users", async () => {
+  show(() => json(MERGED), { everyone: true });
+  await screen.findByTestId("merged-chart");
+  expect(screen.getByTestId("merged-total").textContent).toContain("All users, since Nov 28, 2026");
+});
+
+test("with mine on and nothing merged it says none of their goals has a merged pull request", async () => {
+  show(() => json({ ...MERGED, total: 0, repos: [] }), { mine: true });
+  expect((await screen.findByTestId("none-merged")).textContent).toContain("None of your goals has a merged pull request yet");
 });
