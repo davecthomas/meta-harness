@@ -661,8 +661,10 @@ def test_an_unsent_invite_is_one_need_for_the_person():
 
 
 def _due(**fields) -> dict:
-    """A plan for 14 sandboxes on a VM that holds 12, as costs/sizing.py's due gives it."""
+    """A plan for 14 sandboxes on a VM that holds 12, as costs/sizing.py's due gives it. With no spare unless given."""
     return {
+        "spare_percent": 0,
+        "slots_with_spare": fields.get("slots_needed", 14),
         "machine_type": "n2-highmem-32",
         "slots": 28,
         "vm_slots": 12,
@@ -697,6 +699,8 @@ def test_a_size_limit_to_pick_again_is_one_need_that_opens_its_field():
         "machine_type": "n2-highmem-32",
         "slots": 28,
         "slots_needed": 30,
+        "spare_percent": 0,
+        "slots_with_spare": 30,
         "repeat_days": 2,
     }
     gone = {"field": "autoscale_floor", "machine_type": "e2-highmem-4", "slots": None}
@@ -714,6 +718,12 @@ def test_a_size_limit_to_pick_again_is_one_need_that_opens_its_field():
         "vm_ceiling_low:autoscale_floor",
     ]
     assert actions.for_size_limits([]) == []
+
+    spare = {**low, "slots": 12, "slots_needed": 11, "spare_percent": 15, "slots_with_spare": 13}
+    assert actions.size_limit_said(spare) == (
+        "Work wanted 11 sandboxes on 2 days. With 15% spare the VM needs room for 13, and the largest size Muxxy may "
+        "grow to holds 12."
+    )
 
 
 def test_a_move_no_deploy_could_make_is_one_need_with_the_deploys_to_read():
@@ -752,7 +762,7 @@ def test_the_resize_need_says_only_what_the_days_show():
     assert "Those days count as 2 days, since some are next to each other." in actions.resize_said(
         {**smaller, "days_above": 3, "counted_above": 2}
     )
-    none = {**smaller, "slots_needed": 0, "days": []}
+    none = {**smaller, "slots_needed": 0, "slots_with_spare": 0, "days": []}
     assert actions.resize_said(none).startswith(
         "Work wanted no sandbox for 10 minutes in a row and the VM holds 12. e2-highmem-8"
     )
@@ -765,6 +775,36 @@ def test_the_resize_need_says_only_what_the_days_show():
     assert actions.resize_said({**smaller, "more_per_month": Decimal("0.2")}).endswith("for the same cost per month.")
     one = _due(slots_needed=1, slots=1, vm_slots=0, repeat_days=1, more_per_month=None)
     assert actions.resize_said(one) == "Work wanted 1 sandbox on 1 day. n2-highmem-32 holds 1."
+
+
+def test_the_resize_need_says_the_spare_when_it_adds_a_sandbox():
+    larger = _due(slots_needed=11, spare_percent=15, slots_with_spare=13, more_per_month=Decimal("1001.76"))
+    assert actions.resize_said(larger) == (
+        "Work wanted 11 sandboxes on 2 days. With 15% spare the VM needs room for 13, and it holds 12. "
+        "n2-highmem-32 holds 28, for $1,002 more per month."
+    )
+    # What the VM holds is not known.
+    assert actions.resize_said({**larger, "vm_slots": None, "more_per_month": None}) == (
+        "Work wanted 11 sandboxes on 2 days. With 15% spare the VM needs room for 13. n2-highmem-32 holds 28."
+    )
+    # A smaller size: the days that count once are said before the spare.
+    smaller = _due(
+        machine_type="e2-highmem-8",
+        slots=4,
+        slots_needed=3,
+        spare_percent=15,
+        slots_with_spare=4,
+        days_above=2,
+        counted_above=1,
+        more_per_month=Decimal("-263.8"),
+    )
+    assert actions.resize_said(smaller) == (
+        "Work wanted more than 3 sandboxes on only 2 days. Those days count as 1 day, since they are next to each "
+        "other. With 15% spare the VM needs room for 4, and it holds 12. e2-highmem-8 holds 4, for $264 less per month."
+    )
+    # A spare that adds no sandbox is left out.
+    none = _due(slots_needed=0, spare_percent=15, slots_with_spare=0, days_above=0, counted_above=0)
+    assert actions.spare_said(none) == "" and "spare" not in actions.resize_said(none)
 
 
 def _all_done_plan(**fields) -> dict:

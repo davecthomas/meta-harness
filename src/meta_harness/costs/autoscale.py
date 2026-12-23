@@ -33,7 +33,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 
 from meta_harness import db, errors
-from meta_harness.costs import machine, restart, sizing
+from meta_harness.costs import machine, restart, scale, sizing
 from meta_harness.scheduler import slots
 from meta_harness.work import Work
 
@@ -49,7 +49,8 @@ GROW_WAITS = timedelta(hours=24)
 ONE_START_IN = timedelta(hours=24)
 
 # Why Muxxy has not moved the VM to the size the work needs. "" when the VM runs that size.
-# The largest size a sysadmin allows holds too few, and the VM runs it.
+# The largest size Muxxy may pick holds too few, and the VM runs it: the one a sysadmin set, or with none set the
+# largest in Machine prices.
 LARGEST = "largest"
 # A smaller size waits until every day the rule reads has a record.
 DAYS = "days"
@@ -93,7 +94,10 @@ def standing(
         return Standing(DAYS, plan.later_machine_type)
     if plan.machine_type == runs.machine_type:
         most = sizing.bounds(rule, sizes, runs).most
-        return Standing(LARGEST if most is not None and plan.slots_needed > most else "")
+        # With no largest size set, the top is the most any size in Machine prices holds, or what the VM holds when
+        # that is more: a VM that holds the work is not short of a larger size.
+        top = max(sizing.most_listed(sizes), runs.slots or 0) if most is None else most
+        return Standing(LARGEST if plan.slots_with_spare > top else "")
     size = plan.machine_type
     if not rule.on:
         return Standing(OFF, size)
@@ -131,8 +135,8 @@ def _next_start(conn: psycopg.Connection, asked: restart.Ask | None) -> datetime
 
 async def turn(events: Any, sized: asyncio.Future[Any] | None = None) -> sizing.Plan | None:
     """One turn of the pass: works out the plan and keeps it in place of the last, asks for the size picked when
-    auto-scaling is on and it may, and sends `vm_size_planned` when the pick, the slots needed or what the move waits
-    for changed. Returns the plan, None while no day of demand is recorded.
+    auto-scaling is on and it may, and sends `vm_size_planned` when the pick, the slots needed, the spare or what the
+    move waits for changed. Returns the plan, None while no day of demand is recorded.
 
     sized: the planner's record of the VM's size as it starts (api.record_size). A turn waits for it, or the first one
     after a resize would read the size from before and move the VM again."""
@@ -216,9 +220,9 @@ def _ask(
     return restart.mark_started(conn, mine, now, by_itself=True)
 
 
-def _decided(plan: sizing.Plan) -> tuple[str, str | None, int, str]:
+def _decided(plan: sizing.Plan) -> tuple[str, str | None, int, int, str]:
     """What a plan decides: one that differs only in the days it read, or in when it was worked out, is no change."""
-    return plan.machine_type, plan.later_machine_type, plan.slots_needed, plan.waits
+    return plan.machine_type, plan.later_machine_type, plan.slots_needed, plan.spare_percent, plan.waits
 
 
 def _payload(plan: sizing.Plan, runs: machine.Size | None, sizes: list[sizing.Priced]) -> dict[str, Any]:
@@ -258,7 +262,8 @@ def _read(conn: psycopg.Connection, now: datetime) -> _Now:
 
 
 def served(conn: psycopg.Connection, now: datetime) -> dict[str, Any]:
-    """Auto-scaling as the Scale and cost page shows it: its switch and sizes, and where the next move stands."""
+    """Auto-scaling as the Scale and cost page shows it: its switch and sizes, the sizes the VM stays between, and
+    where the next move stands."""
     found = _read(conn, now)
     stands = found.standing
 
@@ -269,11 +274,41 @@ def served(conn: psycopg.Connection, now: datetime) -> dict[str, Any]:
         "on": found.rule.on,
         "ceiling": found.rule.ceiling,
         "floor": found.rule.floor,
+        "between": _between(found),
         "waits": stands.waits,
         "machine_type": stands.machine_type,
         "tries": stands.tries,
         "not_before": said(stands.not_before),
         "by": said(stands.by),
+    }
+
+
+def _between(found: _Now) -> dict[str, Any] | None:
+    """The smallest and the largest size Muxxy may move the VM to (sizing.span), and the size it runs now, None when
+    that is not known: each with its slots and what the VM alone costs per month, None for a part that is not known.
+    None when no size may be picked. None too while a saved size that has left Machine prices stands for a VM whose
+    own size the list lacks: Muxxy then keeps the VM as it is, at a size `span` cannot name."""
+    ends = sizing.span(found.rule, found.sizes, found.runs)
+    if ends is None:
+        return None
+    prices = {size.machine_type: size.usd_per_hour for size in found.sizes}
+    left = any(name and name not in prices for name in (found.rule.ceiling, found.rule.floor))
+    if left and (found.runs is None or found.runs.machine_type not in prices):
+        return None
+
+    def said(size: sizing.Priced | machine.Size) -> dict[str, Any]:
+        price = prices.get(size.machine_type)
+        return {
+            "machine_type": size.machine_type,
+            "slots": size.slots,
+            "usd_per_month": None if price is None else round(float(scale.a_month(price)), 2),
+        }
+
+    smallest, largest = ends
+    return {
+        "smallest": said(smallest),
+        "largest": said(largest),
+        "now": said(found.runs) if found.runs else None,
     }
 
 
@@ -288,13 +323,15 @@ def needs(conn: psycopg.Connection, now: datetime) -> dict[str, Any]:
         for field, name in (("autoscale_ceiling", rule.ceiling), ("autoscale_floor", rule.floor))
         if name and name not in listed
     ]
-    if plan and rule.ceiling in listed and plan.slots_needed > listed[rule.ceiling]:
+    if plan and rule.ceiling in listed and plan.slots_with_spare > listed[rule.ceiling]:
         sizes.append(
             {
                 "field": "autoscale_ceiling",
                 "machine_type": rule.ceiling,
                 "slots": listed[rule.ceiling],
                 "slots_needed": plan.slots_needed,
+                "spare_percent": plan.spare_percent,
+                "slots_with_spare": plan.slots_with_spare,
                 "repeat_days": plan.repeat_days,
             }
         )
