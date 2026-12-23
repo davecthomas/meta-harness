@@ -453,6 +453,21 @@ def test_send_back_shows_its_comment_on_the_task_and_to_no_agent(api, world, eve
     assert world.merge(task, asked_for=True).state == "blocked" and world.host.merges == []
 
 
+def test_a_change_sent_back_keeps_the_commit_and_the_files_its_approver_read(api, world):  # noqa: F811
+    """A fix run pushed after the change began to wait, and the page the approver sent it back from showed that push.
+    While GitHub does not answer, the page shows the change as Muxxy last kept it."""
+    task = _waiting(world)
+    head = world.fix(task, {READ: "+one", PROTECTED: "+more"})
+    assert _press(api, task, "approval/send-back", ROOT_USER, head=head).status_code == 202
+
+    world.host.fails = "the pull request"
+    page = api.get(f"/v1/tasks/{task}/approval", headers=_by(PAT)).json()
+
+    assert (page["read_now"], page["sent_back"]["by"], page["head_sha"]) == (False, ROOT_USER, head)
+    assert [file["path"] for file in page["files"]] == [READ, PROTECTED]
+    assert page["protected_files"] == [PROTECTED]
+
+
 def _during_its_read(monkeypatch, press) -> None:
     """Makes this happen while the next press reads GitHub, between its checks and what it saves."""
     read, left = approval_api._read, [press]
