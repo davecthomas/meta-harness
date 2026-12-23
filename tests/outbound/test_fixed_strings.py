@@ -35,6 +35,8 @@ MODEL_NAME = re.compile(r"prompt|schema", re.IGNORECASE)
 MODEL_FACING: dict[str, set[str]] = {
     # The scripted model of the zero-cost end-to-end check.
     "run_service/fake_gateway.py": {"*"},
+    # What each path a sysadmin merges holds, for the security review's prompt and the planning run's.
+    "run_service/activities.py": {"HELD_PATHS"},
     # A shell script an image runs.
     "config/programs.py": {"LIST_SCRIPT"},
 }
@@ -95,13 +97,16 @@ QUOTED = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'|`((?:[^`\\]
 JSX_TEXT = re.compile(r">([^<>{}\n]+)<")
 
 
-def console_strings() -> list[tuple[str, int, str]]:
-    """(file, line, text) for each quoted string and each run of JSX text in the console's source."""
+def console_strings(leave_out: re.Pattern[str] | None = None) -> list[tuple[str, int, str]]:
+    """(file, line, text) for each quoted string and each run of JSX text in the console's source. leave_out: what to
+    read as blank, such as comments."""
     found = []
     for path in sorted([*CONSOLE.rglob("*.ts"), *CONSOLE.rglob("*.tsx")]):
         if ".test." in path.name:
             continue
         source = path.read_text(encoding="utf-8")
+        if leave_out:
+            source = leave_out.sub(lambda match: re.sub(r"[^\n]", " ", match.group()), source)
         name = f"console/src/{path.relative_to(CONSOLE).as_posix()}"
         for match in [*QUOTED.finditer(source), *JSX_TEXT.finditer(source)]:
             text = next(group for group in match.groups() if group is not None)
@@ -204,3 +209,80 @@ def test_the_scan_finds_a_planted_string_and_leaves_model_facing_text_and_names_
 
     assert all(prompts.source("goal-update")[:40] not in text for _, text in scanned)
     assert any("Try again" in text for _, text in scanned), "an error's remedy is a string for people"
+
+
+# The words a person reads for Muxxy's machine and for where it works on a task are "server" and "task sandbox"
+# (VL-16872). A path, a dotted name and a placeholder in braces are names in code, so they pass.
+OLD_WORDS = re.compile(r"\bVMs?\b|(?<![\w/.-])(?:[Ss]lots?|(?<!ask )[Ss]andbox(?:es)?)\b(?![\w/=-]|\.\w)")
+PLACEHOLDER = re.compile(r"\{[^{}]*\}")
+COMMENT = re.compile(r"/\*.*?\*/|(?<![:\"'`])//[^\n]*", re.DOTALL)
+LOGGED = {"debug", "info", "warning", "error", "exception", "critical", "log", "print"}
+# The calls whose first argument names a piece of work for the log (passes.py, work.py).
+NAMED_WORK = {"part", "once", "awaited", "when_due", "for_deployment"}
+# The other strings no page shows, by file. "*" is the whole file.
+NO_PAGE_SHOWS: dict[str, set[str]] = {
+    # The name of a request's field, in the answer to a call no page makes.
+    "src/meta_harness/costs/api.py": {"slots is a positive whole number."},
+    # The pattern that also reads a stop recorded before "task" was in its sentence.
+    "src/meta_harness/supervisor/failures.py": {r"\bits (?:task )?sandbox stopped working: "},
+    # What the egress check prints to the job that runs it.
+    "src/meta_harness/run_service/egress_check.py": {"*"},
+    # Why a read has a pace, for whoever reads the code.
+    "console/src/features/admin/api.ts": {"so an ask's progress shows as the deploy brings the VM to it"},
+}
+
+
+def _unshown_lines(path: Path) -> set[int]:
+    """The lines of each call that logs or prints, and of each name of a piece of work. A log line keeps its words
+    once merged, since System health knows a problem by them."""
+    found: set[int] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if not isinstance(node, ast.Call):
+            continue
+        called = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+        kept = node if called in LOGGED else node.args[0] if called in NAMED_WORK and node.args else None
+        if kept is not None:
+            found.update(range(kept.lineno, (kept.end_lineno or kept.lineno) + 1))
+    return found
+
+
+def old_words(strings: list[tuple[str, int, str]]) -> list[str]:
+    """Each string of two words or more that says "VM", "slot" or "sandbox" without "task", as a line naming its
+    file and the words."""
+    found: list[str] = []
+    unshown: dict[str, set[int]] = {}
+    for file, line, text in strings:
+        match = OLD_WORDS.search(PLACEHOLDER.sub(FILLED, text))
+        kept = NO_PAGE_SHOWS.get(file, set())
+        if not match or len(text.split()) < 2 or "*" in kept or text in kept:
+            continue
+        if file.endswith(".py"):
+            if file not in unshown:
+                unshown[file] = _unshown_lines(ROOT / file)
+            if line in unshown[file]:
+                continue
+        found.append(f'{file}:{line}: "{match.group(0)}" in "{" ".join(text.split())[:120]}"')
+    return found
+
+
+def test_every_text_for_people_says_server_and_task_sandbox():
+    found = old_words(python_strings()) + old_words(console_strings(COMMENT))
+    assert not found, 'Say "server" for "VM", and "task sandbox" for "sandbox" or "slot":\n' + "\n".join(found)
+
+
+@pytest.mark.parametrize(
+    ("text", "caught"),
+    [
+        ("Resize the VM now", True),
+        ("Slots on the server", True),
+        ("Waiting for a free sandbox", True),
+        ("Sandboxes in use", True),
+        ("All 12 task sandboxes are in use.", False),
+        ("Task sandboxes in use", False),
+        ("{sandboxes} in use.", False),
+        ("run deploy/vm/host-firewall.sh as root", False),
+        ("slot.given_at IS NULL", False),
+    ],
+)
+def test_the_old_words_are_caught_and_the_new_ones_and_names_in_code_pass(text: str, caught: bool):
+    assert bool(old_words([("a file", 1, text)])) is caught
