@@ -2,13 +2,13 @@
 
     GET /v1/sysadmin/users            each user with their sign-in, goals, tasks, spend, keys and GitHub
                                       connection, the sysadmin goals' own line (System), and how full the
-                                      deployment's sandboxes are
+                                      deployment's sandboxes are. Anyone but a sysadmin gets their own row
     GET /v1/sysadmin/users/activity   each user's and System's use over time: each figure per bucket, from the
                                       first record to today (user_activity.py)
 
-The sysadmin console is for the person who runs the deployment (docs/technical-design.md, "Users"). The edge lets only
-a sysadmin reach these paths, and this service holds the same rule. A user's goals and tasks are counted here
-and never listed: their statements, plans and events stay the user's own.
+The sysadmin console is for the person who runs the deployment (docs/technical-design.md, "Users"). The access table
+says who reaches each path, at the edge and here (access_levels.py). A user's goals and tasks are counted here and
+never listed: their statements, plans and events stay the user's own.
 
 Whose a goal's work is, is decided once (WHOSE), and every count here reads it: a user's line, System's line and
 the counts over time, so a goal, its tasks and its costs count for the same one everywhere.
@@ -187,13 +187,16 @@ ACTIVITY_SECONDS = 60.0
 
 
 def register(app: FastAPI, operator: Callable[..., str], events: EventReader) -> None:
-    """Adds the sysadmin routes, which only a sysadmin reaches (access_levels.USER_STATISTICS, USER_ACTIVITY)."""
+    """Adds the sysadmin routes, which the access table holds (access_levels.USER_STATISTICS, USER_ACTIVITY)."""
 
     @app.get("/v1/sysadmin/users")
     def user_statistics(who: str = Depends(operator)) -> dict:
         """Each user with their last sign-in, how many goals and tasks they have, what their work has spent,
         which providers they have a key for and their GitHub login. Counts only: nothing of a user's work. Read as
-        the deployment, past each user's row rules: a sysadmin counts every user's work, and reads none of it."""
+        the deployment, past each user's row rules: a sysadmin counts every user's work, and reads none of it.
+        A row shows a person, so whoever does not read the users (access_levels.USERS) gets their own row alone
+        (scope `own`), with the same totals."""
+        everyones = owners.reads_area(access_levels.USERS)
         with (
             Work.for_deployment("the sysadmin's counts of each user's work").run(),
             app.state.pool.connection() as conn,
@@ -203,9 +206,10 @@ def register(app: FastAPI, operator: Callable[..., str], events: EventReader) ->
             full = capacity(conn)
         active = [u for u in found if u["status"] != "deprovisioned"]
         return {
-            "users": found,
+            "scope": "all" if everyones else "own",
+            "users": found if everyones else [u for u in found if u["email"] == who.lower()],
             # Muxxy's own work on its problems, on a line of its own: it is no user's.
-            "system": own,
+            **({"system": own} if everyones else {}),
             "totals": {
                 "users": len(active),
                 "signed_in": sum(1 for u in active if u["last_sign_in_at"]),

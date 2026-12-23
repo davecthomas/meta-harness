@@ -266,7 +266,8 @@ const PUBLIC_PAGES = {
     { name: "terms", title: "Terms of service", path: "/terms", body: "# Terms of service\n\nYou are responsible for the repositories you connect and the work you merge.\n", shipped: false, saved_by: "operator@example.com", saved_at: NOW },
   ],
 };
-const DEPLOYED = { version: "1.0.0", commit: "abc1234def5678", revision: "mh-edge-00042-xyz", project: "example-project", region: "us-central1", zone: "us-central1-a" };
+const DEPLOYED = { version: "1.0.0", commit: "abc1234def5678", revision: "mh-edge-00042-xyz" };
+const CLOUD = { project: "example-project", region: "us-central1", zone: "us-central1-a" };
 const problem = (more: Record<string, unknown>) => ({
   signature: "sig-cap", service: "planner", logger: "meta_harness.planner", level: "ERROR", path: "src/meta_harness/planner/updates.py", line: 42,
   message: "goal g-1 reached its cap of 60 updates", kind: "defect", kind_chosen: false, priority: "high", state: "suggested", applies: true, applies_reason: "",
@@ -525,6 +526,7 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/admin/invite-email") return INVITE;
   if (path === "/v1/admin/pages") return PUBLIC_PAGES;
   if (path === "/v1/admin/deploys") return DEPLOYED;
+  if (path === "/v1/admin/cloud") return CLOUD;
   if (path === "/v1/admin/logs") return LOGS;
   if (path === "/v1/sysadmin/health") return HEALTH;
   if (path === "/v1/sysadmin/health/events") return HEALTH_EVENTS;

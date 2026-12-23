@@ -4,10 +4,8 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import pytest
-from fastapi import Depends, FastAPI
-from fastapi.testclient import TestClient
 
-from meta_harness import auth, db, migrations, said
+from meta_harness import db, migrations
 from meta_harness.costs import machine, scale, store
 
 
@@ -122,17 +120,3 @@ def test_the_price_list_is_checked_entry_by_entry():
         "machines.2.memory_gib needs the machine's memory in GiB, a whole number from 1 to 12000",
         "machines.2.usd_per_hour needs the machine's price per hour in dollars, above 0",
     ]
-
-
-def test_only_an_admin_sees_the_model(clean):
-    app = FastAPI(dependencies=[Depends(auth.held_to_table)])
-    said.install_scrubber(app)
-    scale.register(app, lambda: "dave@example.com", lambda first, last: 1)
-    with TestClient(app, raise_server_exceptions=False) as client:
-        for path in ("/v1/costs/scale", "/v1/costs/scale/now"):
-            assert client.get(path).status_code == 200
-            refused = client.get(path, headers={"X-MH-Role": "user", "X-MH-Actor": "pat@example.com"})
-            assert refused.status_code == 403
-            assert refused.json()["detail"] == (
-                "pat@example.com cannot see this. Only a sysadmin can see it. Ask a sysadmin."
-            )

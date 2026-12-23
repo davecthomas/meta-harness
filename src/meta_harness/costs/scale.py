@@ -3,9 +3,9 @@ run on, and how many runs each holds (docs/technical-design.md, Scale and cost).
 
     GET /v1/costs/scale       each machine type's run slots and cost, from the last 7 days' costs, with the size the
                               VM's demand calls for (sizing.py), where Muxxy's move to it stands (autoscale.py),
-                              the memory its runs used (vm_use.memory) and its resizes (resizes.py) (admins)
+                              the memory its runs used (vm_use.memory) and its resizes (resizes.py)
     GET /v1/costs/scale/now   what fills the VM now (vm_use.now), apart from the rest because it changes with every
-                              task, and the rest is slow to work out (admins)
+                              task, and the rest is slow to work out
 
 The machine types and their hourly prices are a Configuration kind (config/machine_prices.json), so an admin
 keeps the prices true and adds a type. Everything but the VM is taken as it was in the last 7 full days the bill
@@ -259,19 +259,23 @@ def register(
     def scale(who: str = Depends(operator)) -> dict:
         """Each machine type Muxxy may run on: its run slots, and what Muxxy would cost
         per day, per month and per task on it, from the last 7 days' costs. With them, the size its demand calls for
-        and its resizes (answer). Only a sysadmin sees it, since it counts every user's work and the cloud bill. Who
-        asked for a resize is a person, so only a reader of the users is told (resizes.unnamed)."""
+        and its resizes (answer). It counts every user's work and the cloud bill, in totals alone. Who asked for a
+        restart or a resize is a person, so only a reader of the users is told (resizes.unnamed)."""
         from meta_harness.costs import resizes
 
         names_people = owners.reads_area(access_levels.USERS)
-        with Work.for_deployment("an admin's model of each machine size").run(), db.session(autocommit=True) as conn:
+        with Work.for_deployment("the model of each machine size").run(), db.session(autocommit=True) as conn:
             found = answer(conn, datetime.now(UTC), delivered, events)
-        return found if names_people else {**found, "resizes": resizes.unnamed(found["resizes"])}
+        if names_people:
+            return found
+        ask = resizes.unnamed([found["ask"]])[0] if found["ask"] else None
+        return {**found, "ask": ask, "resizes": resizes.unnamed(found["resizes"])}
 
     @app.get("/v1/costs/scale/now")
     def scale_now(who: str = Depends(operator)) -> dict:
-        """What fills the VM now (vm_use.now), for the same sysadmins: it counts every user's work."""
+        """What fills the VM now (vm_use.now), in totals alone. A drain names who set it, as the kill switch's banner
+        already does for everyone (access_levels.KILL_SWITCH)."""
         from meta_harness.costs import vm_use
 
-        with Work.for_deployment("an admin's look at what fills the VM").run(), db.session(autocommit=True) as conn:
+        with Work.for_deployment("what fills the VM now").run(), db.session(autocommit=True) as conn:
             return vm_use.now(conn)
