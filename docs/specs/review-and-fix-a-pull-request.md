@@ -47,8 +47,8 @@ only this type has it. A goal that stops after it is in it (`goal_types.stage_fr
 - Each type serves its stages' names (`labels` on `GET /v1/goals/types`, `stage_labels` on a goal row), from
   `said.STAGE_LABELS` and `said.TYPE_STAGE_LABELS`. Stop after and the stage line read them.
 - On Muxxy's own repo the goal may not stop after Merge: a change there waits for the people who may approve it
-  (`change_gate.py`), and a pull request someone else wrote names none of them. It may stop after Review and comment,
-  or Review, comment, and fix.
+  (`change_gate.py`), and a pull request Muxxy did not open names none of them. It may stop after Review and comment,
+  or Review, comment, and fix. A new goal and an edit of one (`store.update`) are both held to this.
 
 ## What the planner does
 

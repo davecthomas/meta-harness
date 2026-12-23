@@ -6,7 +6,7 @@ import random
 
 import pytest
 
-from meta_harness import code_hosts, db
+from meta_harness import code_hosts, db, errors, work
 from meta_harness.code_hosts import OpenPull
 from meta_harness.planner import goal_moves, goal_types, plans, pull_request_goal, store
 from meta_harness.tasks import kinds
@@ -229,13 +229,34 @@ def test_a_pull_request_it_cannot_work_on_alone_is_refused_with_why(world, host,
     assert goal_types.adopts(first.json())
 
 
-def test_on_muxxys_own_repo_it_may_review_and_fix_but_never_merges(monkeypatch):
+@pytest.mark.parametrize(
+    ("role", "merges"),
+    [
+        ("admin", "When it's ready, you can merge it yourself."),
+        ("muxxy_dev", "When it's ready, Muxxy asks a sysadmin to merge it."),
+        ("user", "When it's ready, Muxxy asks a sysadmin to merge it."),
+    ],
+)
+@pytest.mark.parametrize(
+    ("made", "stops"),
+    [
+        (False, "Stop after Review, comment, and fix instead."),
+        (True, "This goal still stops after Review, comment, and fix."),
+    ],
+)
+def test_on_muxxys_own_repo_it_never_merges_and_says_who_can(monkeypatch, role, merges, made, stops):
     monkeypatch.setattr(pull_request_goal.muxxy_devs, "on_muxxy", lambda repos: True)
 
-    pull_request_goal.refuse_merge_on_own([REPO], "comment")
-    pull_request_goal.refuse_merge_on_own([REPO], "build")
-    with pytest.raises(Exception, match="does not merge a pull request it did not open on its own repo"):
-        pull_request_goal.refuse_merge_on_own([REPO], "merge")
+    with work.Work.as_user("pat@example.com", role).run():
+        pull_request_goal.refuse_merge_on_own([REPO], "comment", made)
+        pull_request_goal.refuse_merge_on_own([REPO], "build", made)
+        with pytest.raises(errors.YoursToFix) as refused:
+            pull_request_goal.refuse_merge_on_own([REPO], "merge", made)
+
+    assert str(refused.value) == (
+        "Sorry, Muxxy can't merge this pull request by itself, because Muxxy didn't open it and it changes Muxxy's own "
+        f"code. {stops} {merges}"
+    )
 
 
 @pytest.fixture
@@ -259,12 +280,41 @@ def test_a_pull_request_goal_on_muxxys_own_repo_is_made_only_with_a_stop_before_
     refused = _made(client, host, pr, stops_after="merge")
 
     assert refused.status_code == 422, refused.text
-    assert f"does not merge a pull request it did not open on its own repo, {REPO}" in refused.json()["detail"]
+    assert refused.json()["detail"].startswith("Sorry, Muxxy can't merge this pull request by itself")
     with db.connect() as conn:
         saved = conn.execute("SELECT id FROM planner.goal WHERE pull_request = %s", (pr,)).fetchall()
     assert saved == [], "a refused request saves no goal"
     made = _made(client, host, pr, stops_after="build")
     assert made.status_code == 201, made.text
+
+
+@pytest.mark.db
+def test_no_edit_turns_merging_on_for_a_pull_request_on_muxxys_own_repo(world, host, on_muxxys_own_repo):  # noqa: F811
+    client, *_ = world
+    goal = _made(client, host, stops_after="build").json()
+
+    refused = client.patch(f"/v1/goals/{goal['id']}", json={"auto_merge": True, "title": "New"}, headers=OPERATOR)
+
+    assert refused.status_code == 422, refused.text
+    assert "This goal still stops after Review, comment, and fix." in refused.json()["detail"]
+    with db.connect() as conn:
+        with pytest.raises(errors.YoursToFix):
+            store.update(conn, goal["id"], stops_after="merge")
+        # The pull request is still on Muxxy's own repo, whatever repos the goal names since.
+        conn.execute("UPDATE planner.goal SET repos = '{acme/other}' WHERE id = %s", (goal["id"],))
+        with pytest.raises(errors.YoursToFix):
+            store.update(conn, goal["id"], auto_merge=True)
+        conn.rollback()
+    now = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
+    assert (now["stop"], now["auto_merge"], now["title"]) == ("build", False, goal["title"]), "nothing of it is saved"
+    renamed = client.patch(f"/v1/goals/{goal['id']}", json={"auto_merge": False, "title": "New"}, headers=OPERATOR)
+    assert renamed.status_code == 200, "any other change is saved"
+    with db.connect() as conn:
+        conn.execute("UPDATE planner.goal SET auto_merge = true, stops_after = 'merge' WHERE id = %s", (goal["id"],))
+        kept, _ = store.update(conn, goal["id"], auto_merge=True, title="Newer")
+        assert kept["title"] == "Newer", "a save that turns nothing on is no request to merge"
+        off, _ = store.update(conn, goal["id"], auto_merge=False)
+        assert (off["stops_after"], off["auto_merge"]) == ("build", False), "merging can always be turned off"
 
 
 @pytest.mark.db
