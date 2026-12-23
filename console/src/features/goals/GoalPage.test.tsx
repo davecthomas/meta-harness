@@ -1007,7 +1007,8 @@ function watchScrolls() {
   return { scrolled, blocks, done: () => spy.mockRestore() };
 }
 
-// A tab with its mark. Chrome names it "Plan 1 needs you". jsdom lays nothing out, so it reads no space between the two.
+// A tab with its mark. Chrome names it "Plan 1 needs you". jsdom reports the tab's two spans as inline, so the name it
+// gives has no space between them.
 const marked = (tab: string, says: string) => new RegExp(`^${tab} ?${says}$`);
 
 test("a tab is marked with how many of the goal's needs are in it: Plan, Work and Spend", async () => {
