@@ -204,8 +204,10 @@ def test_a_summary_is_cut_at_a_sentence_or_a_word() -> None:
 def test_a_pass_writes_every_summary_due_and_a_day_writes_at_most_its_cap(conn, monkeypatch) -> None:
     _seed_both(conn)
     model = Model()
-    # Both defects are written in the pass that finds them.
-    assert len(_run(model)) == 2 and len(model.summaries()) == 2
+    # Both defects are written in the pass that finds them. The normal one needs no one to act, and still reads in
+    # plain words.
+    assert sorted(_run(model)) == ["sig-loud", "sig-quiet"] and len(model.summaries()) == 2
+    assert store.one(conn, "sig-quiet", NOW)["summary"] == SAID
     assert len(_run(model)) == 0
     # The day's cap counts every call, from the spend record, and the page says why summaries wait.
     conn.execute("UPDATE planner.health_problem SET summary = NULL")

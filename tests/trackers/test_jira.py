@@ -742,6 +742,8 @@ async def test_an_issue_created_under_a_parent_keeps_it_when_the_read_back_fails
     made = await tracker(jira).create_issue("o/r", "Split 1", "Body.", ["mh"], parent="jira:VL-100")
 
     assert (made.ref, made.parent) == ("jira:VL-9", "jira:VL-100"), "the parent Jira took is still reported"
+    assert (made.title, made.body, made.number) == ("Split 1", "Body.", 9)
+    assert made.labels == ["mh", "ai:muxxy"]
 
 
 async def test_a_created_epic_is_returned_when_the_read_back_fails(caplog):
