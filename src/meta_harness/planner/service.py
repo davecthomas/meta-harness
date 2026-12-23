@@ -1440,9 +1440,9 @@ def create_app(
         over, are handed on to turns of their own (passes.hand_on). So a goal's work is done in its own line of turns:
         it never waits while another goal's turn waits for a tracker or a model, and a goal is swept once for the
         events of however many goals that reach it. The turn of events that name no goal, such as a check of a repo's
-        base branch that no task asked for, only hands on. goal_met names the goal that ended and none that waits for
-        it, so every waiting goal is looked at, which reads only the database. A goal with a step to do again waits
-        for the timer (wakes.waits_for_timer)."""
+        base branch that no task asked for, only hands on. A goal with no step to do is not handed on (with_work).
+        goal_met names the goal that ended and none that waits for it, so every waiting goal is looked at, which reads
+        only the database. A goal with a step to do again waits for the timer (wakes.waits_for_timer)."""
 
         def due() -> list[dict]:
             return [goal for goal in waiting_goals_due() if not wakes.waits_for_timer(goal["id"])]
@@ -1451,9 +1451,17 @@ def create_app(
             with app.state.pool.connection() as conn:
                 return {goal_id for goal_id in wakes.goals_of(conn, woken) if not wakes.waits_for_timer(goal_id)}
 
+        def with_work(reached_goals: set[str]) -> set[str]:
+            """Those of these goals a step of the turn would take, as they are now. An event about a repo reaches
+            every goal that ever worked in it, and a turn for a goal that ended would read the database for nothing."""
+            listers = (swept_goals, reviewing_goals, planning_goals, paused_drafting)
+            return {goal["id"] for lister in listers for goal in lister() if goal["id"] in reached_goals}
+
         waiting = await listed(due, "release of waiting goals")
         goals = await asyncio.to_thread(reached)
-        others = (goals | {goal["id"] for goal in waiting}) - woken.goals
+        others = {goal["id"] for goal in waiting} - woken.goals
+        if beyond := goals - woken.goals:
+            others |= await asyncio.to_thread(with_work, beyond)
         if others and passes.hand_on(others):
             goals &= woken.goals
             waiting = [goal for goal in waiting if goal["id"] in woken.goals]

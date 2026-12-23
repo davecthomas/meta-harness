@@ -494,6 +494,20 @@ def test_a_goals_turn_hands_on_the_other_goals_its_events_reach(world, quiet):
     assert _turns(SWEEP)[0] == timers, "events alone"
 
 
+def test_a_goal_with_no_step_to_do_is_not_handed_a_turn(world, quiet):
+    """An event about a repo reaches every goal that ever worked in it. Only a goal a step would take has a turn."""
+    working, ended = world.goal(_label()), world.goal(_label())
+    assert world.client.post(f"/v1/goals/{ended['id']}/pause", headers=OPERATOR).status_code == 200
+    world.log.hears = True
+    world.tracker.listed.clear()
+    woken = _turns(SWEEP)[1]
+
+    world.says("base_check_ran", {"repo": REPO})
+
+    assert world.tracker.listed == [working["label"]]
+    assert _turns(SWEEP)[1] == woken + 2, "the turn of the check, which names no goal, and the working goal's own"
+
+
 @pytest.mark.parametrize("held_by", ["its own turn", "the timer's turn"])
 def test_a_step_that_fails_is_not_done_again_by_a_turn_that_waited_for_its_goal(world, quiet, held_by):
     """A step that could not finish is done again on the timer alone, since doing it again may be paid for. A turn

@@ -2747,7 +2747,8 @@ Between the timer's sweeps, an event starts a turn for the goals it reaches (`se
   goal's task ran names that goal and reaches every goal in the repo. A closed issue reaches each goal with an issue
   that waited on it. A goal that is met reaches the goals that wait for it. The turn gives each such goal a turn of its
   own, in that goal's line. So a goal is swept once for the events of however many goals that reach it, and no turn
-  waits for a goal another turn holds.
+  waits for a goal another turn holds. Only a goal with a step to do is handed on: an event about a repo reaches
+  every goal that ever worked in it.
 - **What a goal's turn records about another goal wakes that goal once the turn has ended**, and so does whatever else
   came for that goal meanwhile. A turn that changes another goal records the change before it has finished. A turn
   for that goal that began at once could read it half changed, find nothing to do and never be woken for the rest.
