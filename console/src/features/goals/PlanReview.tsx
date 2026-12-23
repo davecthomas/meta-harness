@@ -113,8 +113,9 @@ export function IssueDecisions(props: {
   onChange?: (items: PlanItem[]) => void;
   // Removes new tasks from the plan, with the decisions' links to them. Absent, no removal is offered.
   onRemoveDrafts?: (ids: string[], decided?: { ref: string; decision: PlanDecision }) => void;
-  // Where each issue stands now, for an approved plan (api.goalIssuesChecked). An issue with a task shows its
-  // state, its task and its pull request, and the planner's reason, true when it was written, moves under Details.
+  // Where each issue stands now, for an approved plan (api.goalIssuesChecked). An issue that has started or ended shows
+  // that state, its task and its pull request in place of the decision to run it, which is no longer to come, and the
+  // planner's reason, true when it was written, moves under Details.
   progress?: IssueProgress[];
 }) {
   const { issues, items, drafts, onChange, onRemoveDrafts, progress } = props;
@@ -125,6 +126,9 @@ export function IssueDecisions(props: {
   const byRef = new Map(items.map((i) => [i.ref, i]));
   const set = (ref: string, change: Partial<PlanItem>) => onChange?.(items.map((i) => (i.ref === ref ? { ...i, ...change } : i)));
   const newTasks = drafts.map((d) => ({ value: d.draft_id, label: `${d.draft_id}: ${d.title}` }));
+  // The names a read-only list shows, with each issue it is not given by its key.
+  const naming = (data: { value: string; label: string }[], refs: string[]) =>
+    onChange ? data : [...data, ...refs.filter((ref) => !data.some((d) => d.value === ref)).map((ref) => ({ value: ref, label: refLabel(ref) }))];
   return (
     <Stack gap="xs" data-testid="plan-issues">
       {issues.map((issue) => {
@@ -135,7 +139,7 @@ export function IssueDecisions(props: {
           ...newTasks,
         ];
         const now = !onChange && item.decision === "keep" ? nowOf.get(issue.ref) : undefined;
-        const tasked = now?.task_id ? now : null;
+        const begun = now && (now.task_id || now.shown === "closed") ? now : null;
         return (
           <Card key={issue.ref} withBorder padding="sm" data-testid={`plan-issue-${issue.ref}`} opacity={item.decision === "leave_out" ? 0.7 : 1}>
             <Stack gap="xs">
@@ -165,7 +169,7 @@ export function IssueDecisions(props: {
                       }
                     }}
                   />
-                ) : (
+                ) : begun ? null : (
                   <Badge variant="light" tt="none" color={item.decision === "keep" ? "teal" : item.decision === "split" ? "indigo" : "gray"}>
                     {DECISIONS.find((d) => d.value === item.decision)?.label ?? item.decision}
                   </Badge>
@@ -181,18 +185,18 @@ export function IssueDecisions(props: {
               {onChange ? (
                 <TextInput size="xs" label={opening(item) || undefined} aria-label={`Why, for ${refLabel(issue.ref)}`} placeholder="Why" value={item.reason} onChange={(e) => set(issue.ref, { reason: e.currentTarget.value })} />
               ) : (
-                reasonShown(item) && !tasked && <Text size="sm" c="dimmed"><Said raw={reasonShown(item)} /></Text>
+                reasonShown(item) && !begun && <Text size="sm" c="dimmed"><Said raw={reasonShown(item)} /></Text>
               )}
-              {tasked && (
+              {begun && (
                 <Stack gap={4} data-testid={`plan-now-${issue.ref}`}>
                   <Group gap="xs">
-                    {(tasked.shown || tasked.task_status) && <StatusBadge status={(tasked.shown ?? tasked.task_status)!} />}
-                    <Anchor component={Link} to={`/tasks/${tasked.task_id}`} size="xs">Open the task</Anchor>
-                    {tasked.pr_url && (
+                    {(begun.shown || begun.task_status) && <StatusBadge status={(begun.shown ?? begun.task_status)!} />}
+                    {begun.task_id && <Anchor component={Link} to={`/tasks/${begun.task_id}`} size="xs">Open the task</Anchor>}
+                    {begun.pr_url && (
                       <Group gap={4}>
                         <Text size="xs" c="dimmed">Pull request</Text>
-                        <PrLink url={tasked.pr_url} size="xs" />
-                        {tasked.pr_state && <Text size="xs" c="dimmed">{tasked.pr_state}</Text>}
+                        <PrLink url={begun.pr_url} size="xs" />
+                        {begun.pr_state && <Text size="xs" c="dimmed">{begun.pr_state}</Text>}
                       </Group>
                     )}
                   </Group>
@@ -210,7 +214,7 @@ export function IssueDecisions(props: {
                   label="Replaced by these new tasks"
                   aria-label={`New tasks that replace ${refLabel(issue.ref)}`}
                   placeholder={newTasks.length ? "Pick the new tasks" : "Add the new tasks below first"}
-                  data={newTasks}
+                  data={naming(newTasks, item.replaced_by)}
                   value={item.replaced_by}
                   readOnly={!onChange}
                   onChange={(replaced_by) => set(issue.ref, { replaced_by })}
@@ -231,7 +235,7 @@ export function IssueDecisions(props: {
                   label="Waits on"
                   aria-label={`What ${refLabel(issue.ref)} waits on`}
                   placeholder="Nothing: it can start at once"
-                  data={others}
+                  data={naming(others, item.depends_on)}
                   value={item.depends_on}
                   readOnly={!onChange}
                   onChange={(depends_on) => set(issue.ref, { depends_on })}

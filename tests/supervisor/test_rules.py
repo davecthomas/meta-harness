@@ -353,6 +353,9 @@ def test_a_canceled_goal_asks_nothing_of_the_operator_and_stops_what_still_runs(
     assert decide(Facts("canceled", pull="open", goal="canceled")).owner == "planner"
     # A task canceled by itself, in a goal still going, leaves its open pull request to the operator as before.
     assert decide(Facts("canceled", pull="open", goal="active")).owner == "operator"
+    # Whether it left one is not known until GitHub answers, and its goal waits for that (planner/aside.py).
+    assert decide(Facts("canceled", pull="unknown", goal="active")).facts == {"pull_unread": True}
+    assert not decide(Facts("canceled", pull="none", goal="active")).facts
     # A goal completed by hand lets its running tasks finish, as its own dialog says.
     assert decide(Facts("running", workflow="running", goal="met")).owner == "workflow"
 

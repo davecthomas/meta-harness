@@ -499,7 +499,7 @@ const HEALING = {
   label: "mh:health-label",
   audience: "sysadmin",
   max_usd: "50.00",
-  watch: { repos: ["o/a"], since: "2026-12-16T00:00:00Z", stopped_at: null, last: null },
+  watch: { repos: ["o/a"], since: "2026-12-16T00:00:00Z", stopped_at: null },
 };
 
 test("Change goal on the Self-healing system goal offers only its budget per month and its level", async () => {

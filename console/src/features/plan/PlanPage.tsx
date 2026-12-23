@@ -7,6 +7,7 @@ import { planApi } from "./api";
 import { covered } from "../../covered";
 import { ErrorAlert, PageHeader, SectionTitle, usePageTitle } from "../../components/ui";
 import { ApprovedPlan, GoalPlan, replanSaying, useTrackNewTasks } from "../goals/GoalPlan";
+import { PlannedEarlier } from "../goals/PlannedEarlier";
 import { APPROVE_PLAN, FixFacts, REPLAN } from "../goals/PlannerUpdates";
 import { EVENT_BY_DO } from "../goals/needActions";
 import { ChooseIssues } from "../goals/NotReady";
@@ -502,11 +503,14 @@ export function PlanBody({ goal, onApproved, onChanged }: { goal: Goal; onApprov
       {!read && !plan ? (
         <Group gap="xs" role="status"><Loader size="xs" /><Text size="sm">Reading the plan.</Text></Group>
       ) : planning ? (
-        <GoalPlan
-          goal={goal}
-          embedded
-          onApproved={onApproved}
-        />
+        <>
+          <GoalPlan
+            goal={goal}
+            embedded
+            onApproved={onApproved}
+          />
+          <PlannedEarlier goalId={goalId} />
+        </>
       ) : (
         <ApprovedPlan goal={goal} />
       )}

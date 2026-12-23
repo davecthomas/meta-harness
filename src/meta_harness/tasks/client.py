@@ -11,6 +11,7 @@ from typing import Any
 from meta_harness import owners
 from meta_harness import errors
 from meta_harness import environment, remote
+from meta_harness.supervisor.goals import GoalEnd
 
 DEFAULT_URL = "http://127.0.0.1:8302"
 # The most tasks one page of the Task API lists.
@@ -145,8 +146,17 @@ class TaskClient:
         params = {"has_it": owner, "limit": PAGE, "smoke": "true"}
         return self._every(lambda offset: self._call("GET", "/v1/tasks", params=params | {"offset": offset}))
 
-    def cancel(self, task_id: str, reason: str = "canceled through the Task API", actor: str | None = None) -> dict:
-        return self._call("POST", f"/v1/tasks/{task_id}/cancel", actor=actor, json={"reason": reason})
+    def cancel(
+        self,
+        task_id: str,
+        reason: str = "canceled through the Task API",
+        actor: str | None = None,
+        goal_ended: GoalEnd = "",
+    ) -> dict:
+        """Cancel a task, or ask its run to stop. goal_ended: how its goal ended, when that is why, which the task
+        keeps."""
+        body = {"reason": reason, "goal_ended": goal_ended}
+        return self._call("POST", f"/v1/tasks/{task_id}/cancel", actor=actor, json=body)
 
     def stopped_by_switch(self, task_id: str, retries: int) -> dict:
         """Record that the kill switch stopped this try of the task. The scheduler's."""

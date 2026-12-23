@@ -143,8 +143,9 @@ class _Tasks:
     def list(self, statuses: list[str] | None = None, goal_id: str | None = None, limit: int | None = 100) -> list:
         return [dict(task) for task in self.tasks.values() if statuses is None or task["status"] in statuses]
 
-    def cancel(self, task_id: str, reason: str = "", actor: str | None = None) -> dict:
+    def cancel(self, task_id: str, reason: str = "", actor: str | None = None, goal_ended: str = "") -> dict:
         task = self.tasks[task_id]
+        task["goal_ended"] = goal_ended
         if task["status"] in shown.LIVE:
             task["cancel_requested"] = True
         else:

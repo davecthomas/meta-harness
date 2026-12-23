@@ -37,6 +37,7 @@ from meta_harness import code_hosts
 from meta_harness.planner import trust
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import explain, failures, ledger, moves, pulls, rules, standing
+from meta_harness.supervisor.goals import GoalEnd
 from meta_harness.tasks import (
     approval_api,
     kinds,
@@ -112,6 +113,8 @@ class MessageIn(BaseModel):
 
 class CancelIn(BaseModel):
     reason: str = "canceled through the Task API"
+    # How its goal ended, when that is why the task is canceled: nobody decided about this task itself.
+    goal_ended: GoalEnd = ""
 
 
 class StatusIn(BaseModel):
@@ -840,11 +843,12 @@ def create_app(
 
     @app.post("/v1/tasks/{task_id}/cancel")
     def cancel(task_id: str, body: CancelIn | None = None, who: Caller = Depends(caller)) -> dict:
-        reason = (body or CancelIn()).reason
+        asked = body or CancelIn()
+        reason = asked.reason
         with app.state.pool.connection() as conn:
             visible(store.get_to_change(conn, task_id), who)
             with conn.transaction():
-                task, previous = store.request_cancel(conn, task_id, reason)
+                task, previous = store.request_cancel(conn, task_id, reason, asked.goal_ended)
                 added = approving.left(conn, task_id, who.actor)
         trust.tell(events, added)
         if task["status"] == "canceled":

@@ -1018,11 +1018,17 @@ def for_goal(
     ]
     # What the goal set aside is asked about only when it got nothing done (aside.py).
     asks_all = goal["status"] == "active" and aside.nothing_done(links)
+    # The issues whose task a person canceled, which nothing asks about again one by one.
+    canceled = []
     for link in links:
         if link.get("state") != "open" or splits.is_replaced(link):
             continue
         task = by_id.get(link.get("task_id") or "")
         if link.get("set_aside"):
+            if aside.canceled(task):
+                # Whoever canceled its task answered for it, so nothing asks about it again.
+                canceled.append(link["ref"])
+                continue
             if asks_all and task is not None:
                 wanted.append({"what": "", "ref": link["ref"], "action": "open_task"})
             elif asks_all or person_only_hold(goal, link, task, for_scope):
@@ -1093,6 +1099,10 @@ def for_goal(
     found += for_bases(bases or [])
     # A repo's time limit that is too low for a check, listed once for the repo (check_limits.py).
     found += limits or []
+    # Every task of the goal was canceled and none was done, so it neither ends nor moves: one question for them all. A
+    # goal that still watches its label waits for the next issue instead.
+    if asks_all and not goal_moves.watching(goal) and len(canceled) == sum(not splits.is_replaced(k) for k in links):
+        found.append(canceled_need(canceled))
     # Open issues that nothing moves on, in a goal that asks nothing: Muxxy has no next step for them.
     if stuck := stuck_issues(goal, links, tasks, found, plan, now or datetime.now(UTC)):
         found.append(stuck_need(stuck, tasks))
@@ -1307,6 +1317,16 @@ def stuck_need(stuck: list[dict], tasks: list[dict]) -> dict:
         "pr_url": "",
         "issues": [link["ref"] for link in stuck],
     }
+
+
+# The same need's sentence for a goal whose every task was canceled: a person did that, so it is no error of Muxxy's.
+ALL_CANCELED = "Every task in this goal was canceled, and none was finished. Run one again, or cancel the goal."
+
+
+def canceled_need(refs: list[str]) -> dict:
+    """The one need of a goal whose every task was canceled. Its button shows the goal's issues, where each offers to
+    run again."""
+    return {"what": ALL_CANCELED, "ref": "", "action": STUCK, "task_id": "", "pr_url": "", "issues": refs}
 
 
 def stuck_said(names: list[str]) -> str:

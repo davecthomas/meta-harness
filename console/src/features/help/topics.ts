@@ -446,7 +446,7 @@ export const TOPICS: Topic[] = [
         kind: "terms",
         items: [
           ["Overview", "What the goal is: its repos, where its issues come from, how much Muxxy does without asking, and its budget. When it started. Where it was planned, the Goal Planner's updates, the Narrative so far and What's left."],
-          ["Plan", "The plan. While the goal is Planning, you decide on the plan here. After you approve it, the tab shows the approved plan."],
+          ["Plan", "The plan. While the goal is Planning, you decide on the plan here. After you approve it, the tab shows the approved plan. Once work on an issue starts, its status takes the place of Run as it is. A goal that watches a label makes a new plan for each group of new issues. Planned earlier lists the issues from its older plans, newest first."],
           ["Work", "What is stuck, failed or set aside, how far the goal has come, and its issues as a Board, Graph or Table."],
           ["Spend", "The goal's budget and what its runs have spent."],
           ["Settings", "How the goal runs: who its issues are assigned to, GitHub access, priority, parallel tasks and its dates."],

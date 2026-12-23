@@ -1309,6 +1309,14 @@ def test_a_split_issue_is_never_asked_about_and_counts_done_once_its_parts_are()
     assert updates.actionable(needs, {"status": "active"}, links, []) == []
     assert "Nothing is needed from the operator" in updates.stage(links[0], None, False)
     assert not sweep.issues_done(links)
+    # A part the goal goes on without leaves the split nothing to do, once another part is done.
+    aside = {**links[2], "set_aside": "its task was canceled"}
+    assert sweep.issues_done([links[0], links[1], aside])
+    assert not sweep.issues_done([links[0], {**aside, "ref": "jira:VL-2"}, aside]), "nothing of it was done"
+    # So does a part that was split again, once its own parts are.
+    again = {**links[2], "split_into": ["jira:VL-4"], "run_anyway": None}
+    assert not sweep.issues_done([links[0], links[1], again, {**aside, "ref": "jira:VL-4", "set_aside": None}])
+    assert sweep.issues_done([links[0], links[1], again, {**aside, "ref": "jira:VL-4"}])
     links[2]["state"] = "closed"
     assert sweep.issues_done(links), "a split issue whose parts are done counts as done, whatever its tracker says"
     assert splits.short("github:o/r#12") == "#12" and splits.short("jira:VL-1") == "VL-1"

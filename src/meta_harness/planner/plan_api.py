@@ -2,6 +2,7 @@
 
     GET  /v1/goals/{id}/plan      the newest plan version, and the planning task in flight if there is one;
                                   `planning_usd` is one planning run's limit, null when none is set
+    GET  /v1/goals/{id}/plan/earlier   every issue the plans before the newest decided on (plan_view.earlier)
     PUT  /v1/goals/{id}/plan      save edited drafts as the next version, and cancel a running review
     POST /v1/goals/{id}/replan    start a new planning task, with a note; a running review goes on
     POST /v1/goals/{id}/approve   cancel a running review, create the plan's issues and make the goal active
@@ -368,6 +369,14 @@ def register(
         goal = load(goal_id)
         with db.session(autocommit=True) as conn:
             return owners.spend_shown(goal, {"goal_id": goal["id"], "versions": plan_view.versions(conn, goal["id"])})
+
+    @app.get("/v1/goals/{goal_id}/plan/earlier")
+    def planned_earlier(goal_id: str, who: str = Depends(operator)) -> dict:
+        """The issues the goal's plans before the newest decided on, the newest plan's first, each once with the last
+        decision on it (plan_view.earlier). The goal's plan and these together are every issue it has planned."""
+        goal = load(goal_id)
+        with db.session(autocommit=True) as conn:
+            return {"goal_id": goal["id"], "issues": plan_view.earlier(conn, goal["id"])}
 
     @app.get("/v1/goals/{goal_id}/plan/versions/{version}")
     def plan_version(goal_id: str, version: int, who: str = Depends(operator)) -> dict:

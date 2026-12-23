@@ -223,10 +223,14 @@ def _time(value: Any) -> datetime:
     return found if found.tzinfo else found.replace(tzinfo=UTC)
 
 
-def served(goal: dict[str, Any], read: Callable[..., dict[str, Any]], held: int | None = None) -> dict[str, Any] | None:
-    """The goal's watch as its page shows it, with `last`; None for a goal that watches nothing. held: how many
-    issues the goal holds, counted where its board counts them, so the line and the board agree. Events that
-    cannot be read leave `last` null and `unread` true, and the goal is still shown."""
+def took_in(
+    goal: dict[str, Any], read: Callable[..., dict[str, Any]], held: Callable[[], int]
+) -> dict[str, Any] | None:
+    """What a watching goal took in, as its page shows it: `last`, `held` and `unread`; None for a goal that watches
+    nothing. It is a key of its own, never part of the goal's `watch`: every list serves `watch` too, and the console
+    puts a list's row over the page's read key by key, which would lose it. held: counts the issues the goal holds,
+    where its board counts them, so the line and the board agree. Events that cannot be read leave `last`
+    null and `unread` true, and the goal is still shown."""
     if not goal.get("watch"):
         return None
     try:
@@ -236,7 +240,7 @@ def served(goal: dict[str, Any], read: Callable[..., dict[str, Any]], held: int 
         last, unread = None, True
     else:
         unread = False
-    return {**goal["watch"], "read_at": goal["watch"].get("read_at"), "last": last, "held": held, "unread": unread}
+    return {"last": last, "held": held(), "unread": unread}
 
 
 def register(

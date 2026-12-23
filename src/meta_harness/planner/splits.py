@@ -19,6 +19,7 @@ import asyncio
 import json
 import logging
 import re
+from collections.abc import Callable
 from functools import partial
 from typing import Any
 
@@ -292,6 +293,21 @@ def is_replaced(link: dict) -> bool:
 def replaced_done(link: dict, by_ref: dict[str, dict]) -> bool:
     """Whether a split issue's parts are all closed, so the issue is done whatever the tracker says of it."""
     return is_replaced(link) and all((by_ref.get(p) or {}).get("state") == "closed" for p in link["split_into"])
+
+
+def settled(
+    link: dict, by_ref: dict[str, dict], without: Callable[[dict], bool], path: frozenset[str] = frozenset()
+) -> bool:
+    """Whether a split issue has no part left for its goal to do: each is closed, was itself split and is settled, or is
+    one the goal goes on without (without). Its tracker closes the issue only once every part is (replaced_done)."""
+    if not is_replaced(link) or link["ref"] in path:
+        return False
+    parts = [by_ref.get(ref) for ref in link["split_into"]]
+    return all(
+        part is not None
+        and (part.get("state") == "closed" or without(part) or settled(part, by_ref, without, path | {link["ref"]}))
+        for part in parts
+    )
 
 
 def part_stands(part: dict) -> str:

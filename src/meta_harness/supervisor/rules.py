@@ -845,7 +845,14 @@ def _decide(facts: Facts) -> Decision:
                 kind="canceled_with_pull_request",
                 facts=_named(facts),
             )
-        return Decision("planner", "canceled", "the task was canceled: nothing is left to do for it", kind="canceled")
+        return Decision(
+            "planner",
+            "canceled",
+            "the task was canceled: nothing is left to do for it",
+            kind="canceled",
+            # Whether its pull request is open is not known, so its goal does not go on without it yet (aside.py).
+            facts={"pull_unread": True} if facts.pull == "unknown" else {},
+        )
     raise ValueError(f"no rule for a {status} task")
 
 

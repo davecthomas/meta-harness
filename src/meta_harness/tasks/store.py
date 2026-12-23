@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import access_levels, auth, code_hosts, owners, said, shown, sorting
 from meta_harness.supervisor import failures
+from meta_harness.supervisor.goals import GoalEnd
 from meta_harness.tasks import kinds
 from meta_harness import display
 from meta_harness import errors
@@ -58,7 +59,8 @@ COLUMNS = (
     "acceptance_checks, paths, complexity, max_tier, max_usd, pin, status, status_reason, cancel_requested, owner, "
     "pr_url, head_sha, created_at, updated_at, attempts, waiting_on, retries, resume, review_claimed_by, "
     "status_changed_at, recoveries, spent_carried_usd, drives, name, resume_by, "
-    "stopped_by_switch, restart_retries, reason_kind, reason_facts, reads, reason_author, work_began_at, waits_on, "
+    "stopped_by_switch, goal_ended, restart_retries, reason_kind, reason_facts, reads, reason_author, "
+    "work_began_at, waits_on, "
     "kind"
 )
 # A task's short name: at most this many words and characters, so it fits where an id did.
@@ -351,7 +353,8 @@ def _remake(
         "UPDATE tasks.task SET status = %s, status_reason = %s, reason_kind = NULL, reason_facts = NULL, "
         f"reason_author = NULL, resume = %s, resume_by = NULL, {carries}"
         "retries = retries + 1, person_retries = person_retries + 1, cancel_requested = false, "
-        "stopped_by_switch = false, waiting_on = NULL, updated_at = now(), status_changed_at = now(), "
+        "stopped_by_switch = false, goal_ended = '', waiting_on = NULL, updated_at = now(), "
+        "status_changed_at = now(), "
         "spent_carried_usd = 0, drives = 0, restart_retries = 0, security_fixes = 0, security_fix_subject = NULL, "
         "title = %s, description = %s, acceptance_checks = %s, paths = %s, goal_id = %s, repo = %s, task_type = %s, "
         "priority = %s, complexity = coalesce(%s, complexity), max_usd = coalesce(%s, max_usd), depends_on = %s, "
@@ -737,7 +740,10 @@ def set_status(
     (scheduler/admission.py has_open_pull_request). Only this update sees both URLs."""
     if status not in TRANSITIONS:
         raise TaskError(f"unknown status {status!r}")
-    allowed = {"pr_url", "head_sha", "owner", "waiting_on", "reason_kind", "reason_facts", "reason_author"}
+    allowed = {
+        *("pr_url", "head_sha", "owner", "waiting_on"),
+        *("reason_kind", "reason_facts", "reason_author", "goal_ended"),
+    }
     if set(fields) - allowed:
         raise TaskError(f"set_status takes only {sorted(allowed)}")
     if fields.get("waiting_on") and fields["waiting_on"] not in WAITING_ON:
@@ -772,6 +778,9 @@ def set_status(
         if status not in ("running", "canceled"):
             # It ended another way before the kill switch's stop reached it.
             sets.append("stopped_by_switch = false")
+        if status not in (*shown.LIVE, "canceled"):
+            # Likewise its goal's cancel.
+            sets.append("goal_ended = ''")
         if status != previous and status in ("failed", "review_unresolved"):
             # What an earlier wait or stop of the task waited for is not what this stop does (set_waits_on).
             sets.append("waits_on = NULL")
@@ -786,10 +795,11 @@ def set_status(
         return _jsonable(cur.fetchone()), previous
 
 
-def request_cancel(conn: psycopg.Connection, task_id: str, reason: str) -> tuple[dict, str]:
+def request_cancel(conn: psycopg.Connection, task_id: str, reason: str, goal_ended: GoalEnd = "") -> tuple[dict, str]:
     """Cancel a task whose workflow does not run, or flag one whose workflow runs (shown.LIVE) for the scheduler to
     stop. It decides on the status read under the row's lock, so a task that starts meanwhile is flagged, not
-    marked canceled while its workflow goes on."""
+    marked canceled while its workflow goes on. goal_ended: how its goal ended, when that is why it is
+    canceled. The task keeps it, so nobody reads it as a decision about this task."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute("SELECT status FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
         row = cur.fetchone()
@@ -799,10 +809,11 @@ def request_cancel(conn: psycopg.Connection, task_id: str, reason: str) -> tuple
         if status not in shown.CANCELABLE:
             raise TaskError(f"the task is already {status}. Reload the page to see it")
         if status not in shown.LIVE:
-            return set_status(conn, task_id, "canceled", reason, reason_author="person")
+            return set_status(conn, task_id, "canceled", reason, reason_author="person", goal_ended=goal_ended)
         cur.execute(
-            f"UPDATE tasks.task SET cancel_requested = true, updated_at = now() WHERE id = %s RETURNING {COLUMNS}",
-            (task_id,),
+            "UPDATE tasks.task SET cancel_requested = true, goal_ended = %s, updated_at = now() "
+            f"WHERE id = %s RETURNING {COLUMNS}",
+            (goal_ended, task_id),
         )
         return _jsonable(cur.fetchone()), status
 
@@ -971,7 +982,7 @@ def requeue(
             "UPDATE tasks.task SET status = 'queued', status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = %s, resume_by = 'operator', "
             f"{carries}"
             "retries = retries + 1, person_retries = person_retries + 1, stopped_by_switch = false, "
-            "cancel_requested = false, waiting_on = NULL, max_usd = coalesce(%s, max_usd), updated_at = now(), "
+            "goal_ended = '', cancel_requested = false, waiting_on = NULL, max_usd = coalesce(%s, max_usd), updated_at = now(), "
             "status_changed_at = now(), spent_carried_usd = 0, drives = 0, restart_retries = 0, security_fixes = 0, security_fix_subject = NULL, complexity = coalesce(%s, complexity) "
             f"WHERE id = %s RETURNING {COLUMNS}",
             (f"{actor} {what}", resume, max_usd, complexity, task_id),

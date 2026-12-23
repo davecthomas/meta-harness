@@ -22,6 +22,56 @@ def test_a_task_out_of_tries_and_an_issue_held_for_a_person_are_set_aside_with_w
     assert aside.why(_link(refused_reason="no checks"), None, goal) == "no checks"
 
 
+CANCELED = {
+    "id": "t-1",
+    "status": "canceled",
+    "status_reason": "canceled from the console",
+    "goal_ended": "",
+    "standing": {"owner": "planner", "situation": "canceled", "reason": "the task was canceled"},
+}
+
+
+@pytest.mark.parametrize("level", ["ask", "standard", "full", "yolo"])
+def test_an_issue_whose_task_was_canceled_is_gone_on_without_at_every_level(level):
+    assert aside.why(_link(task_id="t-1"), CANCELED, {"autonomy": level}) == "its task was canceled"
+    closed = {**CANCELED, "status_reason": "its pull request was closed without merging"}
+    assert aside.why(_link(task_id="t-1"), closed, {"autonomy": level}) == "its task was canceled"
+
+
+@pytest.mark.parametrize(
+    "task",
+    [
+        {**CANCELED, "standing": {"owner": "operator", "situation": "stopped_by_switch"}},
+        {**CANCELED, "standing": {"owner": "operator", "situation": "canceled_with_pull_request"}},
+        {**CANCELED, "standing": None},
+        {**CANCELED, "standing": {**CANCELED["standing"], "pull_unread": True}},
+        {**CANCELED, "goal_ended": "canceled"},
+        {**CANCELED, "goal_ended": "met"},
+        {key: value for key, value in CANCELED.items() if key != "goal_ended"},
+        {**CANCELED, "status": "queued"},
+        {
+            **CANCELED,
+            "status_changed_at": "2026-12-10T10:00:00+00:00",
+            "standing": {**CANCELED["standing"], "checked_at": "2026-12-10T09:00:00+00:00"},
+        },
+    ],
+    ids=[
+        *("kill_switch", "open_pull_request", "not_looked_at", "pull_request_unread", "goals_cancel"),
+        *("goal_completed", "task_service_of_before", "back_at_work", "changed_since_read"),
+    ],
+)
+def test_a_canceled_task_somebody_still_has_to_answer_for_is_not_gone_on_without(task):
+    assert aside.why(_link(task_id="t-1"), task, {"autonomy": "standard"}) is None
+
+
+def test_a_goals_tasks_are_read_only_when_something_may_be_set_aside():
+    standard = {"autonomy": "standard"}
+    assert not aside.may_note(standard, [_link(), {**_link(task_id="t-1"), "state": "closed"}])
+    assert aside.may_note(standard, [_link(task_id="t-1")])
+    assert aside.may_note(standard, [_link(set_aside="every try failed")])
+    assert aside.may_note(YOLO, [])
+
+
 def test_nothing_is_set_aside_where_a_person_is_asked_or_the_work_goes_on():
     for level in ("ask", "standard"):
         assert aside.why(_link(task_id="t-1"), STUCK, {"autonomy": level}) is None

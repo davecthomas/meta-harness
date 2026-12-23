@@ -238,6 +238,41 @@ def test_cancel_ends_a_queued_task_and_flags_a_running_one(api, events):
     assert again["cancel_requested"] is True
 
 
+def test_a_task_its_goals_cancel_ended_says_so_until_it_goes_back_to_work(api):
+    """2026-12-23: a run its goal's cancel stopped gives the same reason as one a person canceled, so only a fact of
+    its own tells the two apart (planner/aside.py)."""
+
+    def make(ref: str, key: str = CALLER_KEY) -> dict:
+        return api.post("/v1/tasks", json={**_task(), "external_ref": ref}, headers=_as(key)).json()
+
+    def cancel(task_id: str, **body) -> dict:
+        return api.post(f"/v1/tasks/{task_id}/cancel", json=body, headers=_as(SERVICE_KEY)).json()
+
+    def to(task_id: str, status: str) -> dict:
+        url = f"/v1/tasks/{task_id}/status"
+        return api.post(
+            url, json={"status": status, "reason": "the task was canceled"}, headers=_as(SERVICE_KEY)
+        ).json()
+
+    queued = make("github:o/r#901", SERVICE_KEY)["id"]
+    running, own, merged = (make(f"github:o/r#{n}")["id"] for n in (902, 903, 904))
+    assert cancel(queued, reason="its goal was canceled", goal_ended="canceled")["goal_ended"] == "canceled"
+    for task_id in (running, own, merged):
+        to(task_id, "running")
+    cancel(running, reason="its goal was canceled", goal_ended="canceled")
+    assert to(running, "canceled")["goal_ended"] == "canceled", "its run ends later, and it still says so"
+    cancel(own, reason="not needed")
+    assert to(own, "canceled")["goal_ended"] == ""
+    # One that ended another way before the cancel reached it was not ended by it.
+    cancel(merged, goal_ended="canceled")
+    assert to(merged, "closed")["goal_ended"] == ""
+
+    again = api.post(f"/v1/tasks/{running}/retry", headers=_as(CALLER_KEY)).json()
+    assert (again["status"], again["goal_ended"]) == ("queued", "")
+    renewed = make("github:o/r#901", SERVICE_KEY)
+    assert (renewed["id"], renewed["status"], renewed["goal_ended"]) == (queued, "queued", "")
+
+
 def test_cancel_ends_a_failed_task_and_refuses_a_closed_or_canceled_one(api):
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     for status in ("running", "failed"):

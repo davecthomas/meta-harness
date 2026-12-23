@@ -7,16 +7,21 @@ with why. Nothing is lost: the issue stays open, and a person can act on it at a
 
 Access only a person can give is never set aside. They are told at once.
 
-A goal that got nothing done is not met, whatever it set aside: it stays open, and its owner is asked.
+At every level, a goal goes on without an issue whose task was canceled (`canceled`). Whoever canceled the task, or
+closed its pull request without merging it, answered for that issue, so nothing more is asked about it.
+
+A goal that got nothing done is not met, whatever it set aside: it stays open, and its owner is asked about what
+Muxxy set aside. When every task of it was canceled, that is one question about the goal, and none for a goal that
+still watches its label (actions.canceled_need).
 """
 
 from typing import Any
 
-from meta_harness import db
+from meta_harness import db, said
 from meta_harness.planner import splits
 from meta_harness.planner.store import MERGES_ITSELF, autonomy_of
-from meta_harness.supervisor import failures
-from meta_harness.supervisor.rules import SET_ASIDE
+from meta_harness.supervisor import failures, moves
+from meta_harness.supervisor.rules import SET_ASIDE, over
 
 # Part of the reason of each hold that only access lifts (sweep.py). It is asked for at once, at every level.
 ACCESS = "Muxxy may not change a workflow file"
@@ -31,9 +36,35 @@ def asks_nobody(goal: dict[str, Any]) -> bool:
     return autonomy_of(goal) in MERGES_ITSELF
 
 
+def canceled(task: dict[str, Any] | None) -> bool:
+    """Whether the task was canceled and nothing is left to do for it, as the Task Manager found (rules.over) and the
+    task's page says. Not one the kill switch stopped, or one whose pull request is still open or could not be read: a
+    person is asked about those. Nor one its goal's end took along (`goal_ended`): a goal that is active again was
+    reopened or resumed, and nobody answered for that issue. A task that does not say, from a task service of before
+    that was kept, is not gone on without either."""
+    if task is None or task.get("status") != "canceled" or task.get("goal_ended") != "":
+        return False
+    standing = task.get("standing") or {}
+    if standing.get("pull_unread"):
+        return False
+    return over(standing.get("owner") or "", standing.get("situation") or "") and not moves.behind(standing, task)
+
+
+def may_note(goal: dict[str, Any], links: list[dict[str, Any]]) -> bool:
+    """Whether `note` could change any of the goal's issues, so its tasks are worth reading: the goal asks nobody,
+    an issue is set aside now, or an open issue has a task, which may have been canceled."""
+    return asks_nobody(goal) or any(
+        link.get("set_aside") or (link.get("task_id") and link["state"] == "open") for link in links
+    )
+
+
 def why(link: dict[str, Any], task: dict[str, Any] | None, goal: dict[str, Any]) -> str | None:
     """Why the goal goes on without the issue; None when it does not. task: the issue's, when it has one."""
-    if not asks_nobody(goal) or link["state"] != "open" or link.get("dropped") or splits.is_replaced(link):
+    if link["state"] != "open" or link.get("dropped") or splits.is_replaced(link):
+        return None
+    if link.get("task_id") and canceled(task):
+        return said.TASK_CANCELED
+    if not asks_nobody(goal):
         return None
     if link.get("task_id"):
         standing = (task or {}).get("standing") or {}

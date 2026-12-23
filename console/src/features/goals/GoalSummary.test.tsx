@@ -81,7 +81,7 @@ test("a label with no watch says what it does; a watching goal and no label do n
   );
   expect(screen.getByText(line)).toBeTruthy();
   unmount();
-  show(goal({ watch: { repos: [], since: "2026-11-08T20:41:00Z", stopped_at: null, last: null } }));
+  show(goal({ watch: { repos: [], since: "2026-11-08T20:41:00Z", stopped_at: null } }));
   expect(screen.queryByText(line)).toBeNull();
   document.body.innerHTML = "";
   show(goal({ label: null }));
