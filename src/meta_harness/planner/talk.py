@@ -200,7 +200,10 @@ async def _from_person(held: _Held, first: str | bytes | None = None) -> None:
 
 
 async def _understood(held: _Held, line: talk_lines.Line, call: str = "") -> None:
-    """Shows the person what Muxxy understood (the `understood` frame). call: the tool call's id, when it was one."""
+    """Keeps the line of what Muxxy understood, then shows it to the person (the `understood` frame). Kept first, since
+    the end of a conversation stops what is still under way: a line the person saw is in their log. call: the tool
+    call's id, when it was one."""
+    await talk_lines.keep(held.work, line)
     await held.person.send(json.dumps(line.frame(call)))
 
 
@@ -213,20 +216,16 @@ async def _answered(
     failed: bool,
     took: talk_tools.Took,
 ) -> None:
-    """Shows the person what Muxxy understood of a tool call, gives the model its result and the console what
-    the person can say next, then keeps the line, whatever became of the model's side. A call made before the
-    person has spoken, as Muxxy opens the conversation, has no line."""
+    """Keeps and shows the person what Muxxy understood of a tool call, then gives the model its result and the console
+    what the person can say next. A call made before the person has spoken, as Muxxy opens the conversation, has no
+    line."""
     line = talk_lines.called(held.conversation, name, result, failed, took) if held.talked else None
     if line is not None:
         await _understood(held, line, str(call.get("tool_call_id") or ""))
-    try:
-        await talk.send(
-            {"type": "tool_result", "tool_call_id": call.get("tool_call_id"), "result": result, "is_error": failed}
-        )
-        await _to(held.person, "suggest", say=talk_tools.said_next(held.session, name, result, failed))
-    finally:
-        if line is not None:
-            await talk_lines.keep(held.work, line)
+    await talk.send(
+        {"type": "tool_result", "tool_call_id": call.get("tool_call_id"), "result": result, "is_error": failed}
+    )
+    await _to(held.person, "suggest", say=talk_tools.said_next(held.session, name, result, failed))
 
 
 async def _does(held: _Held, talk: ai.Conversation, call: dict[str, Any]) -> None:
@@ -293,7 +292,6 @@ async def _from_model(held: _Held, talk: ai.Conversation) -> None:
                     held.heard = False
                     line = talk_lines.replied(held.conversation)
                     await _understood(held, line)
-                    await talk_lines.keep(held.work, line)
             if kind == "transcript" and frame.get("final") and frame.get("role") == "user":
                 # An answer's words, which the planner reads for itself before a question's command runs.
                 held.console.hears(str(frame.get("text") or ""))

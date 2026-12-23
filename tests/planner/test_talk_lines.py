@@ -2,6 +2,7 @@
 the words, shown to the console as it happens and served to the person who talked, and to nobody else. A
 scripted wire stands in for the HTTP Gateway's socket."""
 
+import asyncio
 import dataclasses
 import json
 import uuid
@@ -176,6 +177,35 @@ def test_a_reply_with_no_tool_call_writes_a_line_that_names_no_command(served, t
     # Each comes before the end of Muxxy's turn, as the gateway's speech ended frame and the typed words led to it.
     assert _understood(typed) == [lines[0].frame()] and _understood(spoken) == [lines[1].frame()]
     assert typed[-2:] == [lines[0].frame(), {"type": "turn_end"}]
+
+
+@pytest.mark.parametrize("calls", [[("run", CHANGE)], []], ids=["a command", "a reply with no tool call"])
+def test_a_line_the_person_saw_is_kept_when_they_end_the_conversation_at_once(
+    served,  # noqa: F811
+    talk_lines_in_memory,
+    monkeypatch,
+    calls: list[tuple[str, dict]],
+) -> None:
+    """The end of a conversation stops what is still under way, a line's write that has not begun included. The write
+    is held back here before it begins: held in its thread, it would finish whatever the conversation did."""
+    keep = talk_lines.keep
+
+    async def late(work: Work, line: talk_lines.Line) -> None:
+        await asyncio.sleep(0.2)
+        await keep(work, line)
+
+    monkeypatch.setattr(talk_lines, "keep", late)
+    with served(Saying([], calls), tasks=Tasks(), reads=_reads()).websocket_connect("/v1/me/talk", headers=ANA) as ws:
+        ws.send_json(SENT)
+        assert ws.receive_json()["type"] == "started"
+        _turn(ws)
+        ws.send_json({"type": "text", "text": "Change the slow one."})
+        while (shown := ws.receive_json())["type"] != "understood":
+            pass
+        ws.send_json({"type": "end"})
+        while ws.receive_json()["type"] != "ended":
+            pass
+    assert [line.says for _, line in talk_lines_in_memory] == [shown["says"]]
 
 
 def test_a_line_that_cannot_be_kept_leaves_the_conversation_running(served, monkeypatch, caplog):  # noqa: F811
