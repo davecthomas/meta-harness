@@ -276,7 +276,7 @@ test("with every day recorded nothing is shaded, and with no slot needed no line
   const chart = screen.getByTestId("scale-demand-chart");
   expect(chart.querySelector("[data-missing]")).toBeNull();
   expect(chart.querySelector("[data-guide]")).toBeNull();
-  expect(screen.getByTestId("scale-demand-legend").textContent).toBe("RunningWaitingTask sandboxes the server can run");
+  expect(screen.getByTestId("scale-demand-legend").textContent).toBe("Running: NoneWaiting: NoneTask sandboxes the server can run");
 });
 
 // Sandbox memory

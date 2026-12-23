@@ -107,14 +107,14 @@ test("Trend only draws the trend, the median and the average and none of the dat
   expect(drawn()).toEqual(new Set(["o/web"]));
 });
 
-test("the chart's numbers are a table too, a row for each day", async () => {
+test("the chart's numbers are a table too, a row for each repo on each day it had a merge", async () => {
   show();
   await screen.findByTestId("merged-chart");
   fireEvent.click(screen.getByRole("radio", { name: "By repo" }));
   fireEvent.click(screen.getByRole("button", { name: "Show as a table" }));
   const table = screen.getByRole("table", { name: "Pull requests merged per day" });
-  expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Day", "o/web", "o/api", "Total"]);
-  expect(within(table).getAllByRole("row").map((r) => r.textContent)).toEqual(["Dayo/webo/apiTotal", "Nov 28303", "Nov 29000", "Nov 30033"]);
+  expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Day", "Repo", "Pull requests merged", "Total that day"]);
+  expect(within(table).getAllByRole("row").map((r) => r.textContent).slice(1)).toEqual(["Nov 30o/api33", "Nov 28o/web33"]);
 });
 
 test("with no merge yet it says so, and draws no chart", async () => {
