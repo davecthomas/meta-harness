@@ -2729,14 +2729,19 @@ Between the timer's sweeps, an event starts a turn for the goals it reaches (`se
   goals' updates, runs on the timer's turn alone.
 - **A goal whose last turn could not finish a step waits for the timer** (`wakes.tries_again`), since doing a step
   again may pay for another model call. So a goal that keeps failing costs the same however many events name it.
+  Events leave it alone while the timer's turn that does the step again runs, too (`wakes.timer_turn_ended`): an
+  event's turn beside that turn could reach the goal first.
 - **An event's turn runs beside the timer's turn** (`beside_timer`). The timer's turn sweeps every goal, a few seconds
   each, then writes the goals' updates. A goal that changes meanwhile has its turn at once.
 - **Each goal has one step at a time** (`service.goal_turn`). A step of either turn holds its goal and reads it again
   before it acts (`service.each`). A goal that is no longer one of the step's, such as one paused since the turn
   listed it, is left alone: the change that moved it wakes its next turn. A request that starts a goal's plan or its
   review holds the goal the same way (`plan_asked`, `review_asked`). So a Start and the turn it wakes start one
-  planning run between them, and a goal with nothing to plan is paused once. The hold is one copy's own and never
-  waits for the lead. So in a deploy's few seconds, a request the other copy serves may still meet the pass's step.
+  planning run between them, and a goal with nothing to plan is paused once. Whoever waited plans the goal as it
+  is now, so a model is not paid to pick its repos twice. Both are in the copy that leads: the pass runs only
+  there, and a request that changes something waits for the lead before its route runs.
+- **Two whole turns never run at once** (`whole_turn`). An event that names nothing asks for the whole turn, as the
+  timer does. It waits for a whole turn that runs, since each writes the goals' updates.
 
 ### Ending a goal
 
