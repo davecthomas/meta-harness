@@ -97,17 +97,20 @@ def _task_stopped(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str,
 
 
 def _vm_resized(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str, Any] | None:
-    """Auto-scaling asked for another machine type (costs/autoscale.py), and the VM now runs on it: both sizes, and how
-    much more or less the VM costs per month. It links to Scale and cost, and shows as a notification on every open
+    """Auto-scaling asked for another machine type (costs/autoscale.py), and the VM now runs on it: how many task
+    sandboxes it ran and runs, and how much more or less it costs per month. The machine types stand for the numbers
+    when one is not known or both are the same. It links to Scale and cost, and shows as a notification on every open
     console. The ask is auto-scaling's too when a sysadmin pressed Move now or Try again for the size it picked, so
     the title names auto-scaling and never says nobody pressed anything. A resize a person asked for, one nobody asked
     for and a change of run slots alone inform nobody."""
     size, before = payload.get("machine_type"), payload.get("from_machine_type")
     if payload.get("asked_by") != machine.AUTO or not size or not before or size == before:
         return None
+    slots, had = payload.get("slots"), payload.get("from_slots")
+    told = f"{machine.task_sandboxes(had)} to {display.number(slots)}" if slots and had and slots != had else ""
     return {
         "kind": "vm_resized",
-        "title": f"Auto-scaling resized the VM from {before} to {size}.",
+        "title": f"Auto-scaling resized the server from {told or f'{before} to {size}'}.",
         "what": _cost_change(payload.get("usd_per_month"), payload.get("from_usd_per_month")),
         "to": SCALE_PAGE,
         "notify": True,
@@ -123,7 +126,7 @@ def _cost_change(now: float | None, before: float | None) -> str:
     amount = display.money_whole(abs(more))
     if amount == display.money_whole(0):
         return ""
-    return f"The VM now costs about {amount} {'more' if more > 0 else 'less'} per month."
+    return f"The server now costs about {amount} {'more' if more > 0 else 'less'} per month."
 
 
 # Each kind of item, by the event that records what happened.

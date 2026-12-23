@@ -18,7 +18,7 @@ export function ScaleResizes({ resizes }: { resizes: VmResize[] }) {
               <Text size="sm" c="dimmed">{dateTimeWithZone(resize.at)}</Text>
               <Text size="sm" c="dimmed">{askedSaid(resize.asked_by)}</Text>
               {resize.outcome === "failed" ? <StateLabel state="attention">{wentSaid(resize)}</StateLabel> : <Text size="sm" c="dimmed">{wentSaid(resize)}</Text>}
-              {resize.stopped_seconds !== null && <Text size="sm" c="dimmed">No sandbox could start for {duration(resize.stopped_seconds * 1000)}</Text>}
+              {resize.stopped_seconds !== null && <Text size="sm" c="dimmed">No task sandbox could start for {duration(resize.stopped_seconds * 1000)}</Text>}
             </Group>
           </li>
         ))}

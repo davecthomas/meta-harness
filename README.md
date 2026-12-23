@@ -246,7 +246,7 @@ the plan or raising the budget.
   on. For each one it shows how many runs fit at once and its cost per month and per task.
   Above them it shows the sandboxes in use, how many work wanted on each of the last 28 days,
   and the size that calls for, with 15% spare room. Sysadmins are told when that is another size
-  than the VM runs. With **Resize the VM by itself** on, Muxxy moves the VM to that size when no
+  than the VM runs. With **Auto-scaling** on, Muxxy moves the VM to that size when no
   sandbox is alive. A sysadmin can set the smallest and largest size it may use. **Restart with
   new settings** moves the VM to the size picked and turns that off. The cost charts mark each
   change of the VM's size.

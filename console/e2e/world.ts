@@ -180,9 +180,9 @@ const KINDS: [string, string, string][] = [
   ["system_health", "System health", "How Muxxy files and fixes its own defects, and what those fixes may spend."],
   ["trust", "Trust", "When a Muxxy dev's changes to Muxxy's own repo merge with no second person."],
   ["other_harnesses", "Other harnesses", "The coding harnesses the Costs page compares Muxxy with: the model each one runs and what its seats cost."],
-  ["machine_prices", "Machine prices", "The machine types Muxxy's VM can run on and what each costs per hour, for the Scale and cost page."],
+  ["machine_prices", "Machine prices", "The servers Muxxy can run on and what each costs per hour, for the Scale and cost page."],
 ];
-// The Advanced settings saved: Muxxy resizes its VM by itself, between two of the sizes in Machine prices.
+// The Advanced settings saved: auto-scaling is on, between two of the sizes in Machine prices.
 const ADVANCED = { autoscale: true, autoscale_ceiling: "e2-standard-32", autoscale_floor: "e2-highmem-8" };
 const DOCUMENTS: Record<string, Record<string, unknown>> = { ai_models: AI_MODELS, profiles: PROFILES, skills: SKILLS, advanced: ADVANCED };
 // A kind's versions, newest first: the AI models have an edit over the seed, every other kind only its seed.
@@ -375,11 +375,11 @@ const scaleDays = Array.from({ length: 28 }, (_, n) => {
 });
 const cameFrom = scaleDays.filter((d) => d.demand === 14).map((d) => ({ day: d.day, demand: d.demand }));
 const GB = 1024 ** 3;
-const SCALE_NOW = { sandboxes: 3, limit: 8, waiting: 2, longest_wait_since: new Date(Date.now() - 245_000).toISOString(), tasks_in_flight: 9, drain: { by: "deploy", why: "a deploy replaces the VM", since: "2026-12-01T15:00:00Z", until: null } };
+const SCALE_NOW = { sandboxes: 3, limit: 8, waiting: 2, longest_wait_since: new Date(Date.now() - 245_000).toISOString(), tasks_in_flight: 9, drain: { by: "deploy", why: "a deploy replaces the server", since: "2026-12-01T15:00:00Z", until: null } };
 const SCALE = {
   demand: {
     days: scaleDays, slots_needed: 14, spare_percent: 15, slots_with_spare: 17, came_from: cameFrom.map((d) => d.day), minutes: 10, repeat_days: 2, days_read: 28, days_recorded: 23,
-    marks: [{ at: "2026-11-16T17:37:00Z", machine_type: "e2-highmem-16", slots: 8, from: "n2-standard-48", from_slots: 12, label: "e2-highmem-16, 8 slots", change: "n2-standard-48, 12 slots to e2-highmem-16, 8 slots" }],
+    marks: [{ at: "2026-11-16T17:37:00Z", machine_type: "e2-highmem-16", slots: 8, from: "n2-standard-48", from_slots: 12, label: "e2-highmem-16, 8 task sandboxes", change: "n2-standard-48, 12 task sandboxes to e2-highmem-16, 8 task sandboxes" }],
   },
   plan: {
     machine_type: "e2-standard-32", later_machine_type: null, slots_needed: 14, spare_percent: 15, slots_with_spare: 17, days: cameFrom, days_above: 0, counted_above: 0, days_read: 28, days_recorded: 23, minutes: 10, repeat_days: 2,
@@ -515,8 +515,9 @@ export function answer(world: World, url: URL): unknown {
       const [active] = configVersions(kind);
       return { kind, title, description, version: active.version, edited_by: active.edited_by, created_at: active.created_at };
     });
-    const size = { type: "choice", section: "runs", default: null, choices: SCALE.sizes.map((s) => s.machine_type) };
-    const advanced = { autoscale: { type: "switch", section: "runs", default: false }, autoscale_ceiling: size, autoscale_floor: size };
+    const servers = SCALE.sizes.map((s) => ({ machine_type: s.machine_type, slots: s.slots, usd_per_month: Math.round(s.usd_per_hour * 24 * 30.4 * 100) / 100 }));
+    const size = { type: "choice", section: "runs", default: null, choices: servers.map((s) => s.machine_type), servers };
+    const advanced = { autoscale: { type: "switch", section: "runs", default: false }, autoscale_ceiling: { ...size, automatic: servers[servers.length - 1] }, autoscale_floor: { ...size, automatic: servers[0] } };
     return { source: "db", max_sandboxes: 8, autoscale: true, advanced, kinds };
   }
   if (path === "/v1/config/models") return { models: [OPUS, SONNET, HAIKU].map((name) => ({ name, engine: name.split(":")[0], model: name.split(":")[1], status: "priced" })) };

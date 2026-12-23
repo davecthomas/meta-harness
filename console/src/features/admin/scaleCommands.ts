@@ -8,11 +8,11 @@ const size = (given: Given) => taken(given, "machine_type");
 
 export const SCALE = {
   move_now: {
-    ...sending("scale.move_now", { label: "Move the VM now", short: "Move now" }, "Moves the VM to the size Muxxy picked, once running tasks finish.", ["machine_type"], sends("scaleMoveNow", (given) => [size(given)])),
+    ...sending("scale.move_now", { label: "Resize the server now", short: "Move now" }, "Moves Muxxy to the size of server it picked, once running tasks finish.", ["machine_type"], sends("scaleMoveNow", (given) => [size(given)])),
     area: "scale",
   },
   try_again: {
-    ...sending("scale.try_again", { label: "Try the VM's move again", short: "Try again" }, "Asks again for the size of VM Muxxy could not move to.", ["machine_type"], sends("scaleTryAgain", (given) => [size(given)])),
+    ...sending("scale.try_again", { label: "Try the server resize again", short: "Try again" }, "Asks again for the size of server Muxxy could not move to.", ["machine_type"], sends("scaleTryAgain", (given) => [size(given)])),
     area: "scale",
   },
 };

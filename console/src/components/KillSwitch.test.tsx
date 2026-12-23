@@ -103,7 +103,7 @@ test("someone who is not an admin sees the banner, with who can lift it, and no 
 });
 
 test("a drain shows its own banner, and ending it by hand says to check for a running deploy first", async () => {
-  const posted = fakeSwitch({ draining: true, changed_by: "deploy", reason: "replacing the VM" });
+  const posted = fakeSwitch({ draining: true, changed_by: "deploy", reason: "replacing the server" });
   show(true);
 
   expect((await screen.findByTestId("kill-switch-banner")).textContent).toContain("A deploy is in progress");

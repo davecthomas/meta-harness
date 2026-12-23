@@ -21,7 +21,7 @@ from typing import Any
 import httpx
 import psycopg
 
-from meta_harness import remote, retrying
+from meta_harness import display, remote, retrying
 from meta_harness.config import kinds
 from meta_harness.events.client import stable_event_id
 
@@ -39,6 +39,17 @@ AUTO = "auto-scaling"
 MACHINE_TYPE = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)+")
 
 
+def task_sandboxes(count: int) -> str:
+    """A number of run slots as people read it: "12 task sandboxes"."""
+    return f"{display.number(count)} task sandbox{'' if count == 1 else 'es'}"
+
+
+def server_said(machine_type: str, slots: int | None) -> str:
+    """A size in a sentence: "a server for 28 task sandboxes (n2-highmem-32)", or its machine type alone when its run
+    slots are not known."""
+    return machine_type if slots is None else f"a server for {task_sandboxes(slots)} ({machine_type})"
+
+
 @dataclass(frozen=True)
 class Size:
     """A machine type and its run slots, None when the machine sets no ceiling."""
@@ -47,10 +58,10 @@ class Size:
     slots: int | None
 
     def said(self) -> str:
-        """The size as a chart's line names it: "e2-highmem-16, 12 slots"."""
+        """The size as a chart's line names it: "e2-highmem-16, 12 task sandboxes"."""
         if self.slots is None:
             return self.machine_type
-        return f"{self.machine_type}, {self.slots} slot{'' if self.slots == 1 else 's'}"
+        return f"{self.machine_type}, {task_sandboxes(self.slots)}"
 
 
 @dataclass(frozen=True)

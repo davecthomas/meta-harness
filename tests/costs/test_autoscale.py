@@ -560,6 +560,7 @@ def test_the_needs_say_the_size_with_the_switch_off_and_a_failure_with_it_on(con
     assert needs["due"] is None and needs["sizes"] == []
     assert needs["failed"] == {
         "machine_type": "n2-highmem-32",
+        "slots": 28,
         "tries": 3,
         "link": "https://github.com/octo/muxxy/actions/workflows/deploy.yml",
     }

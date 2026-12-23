@@ -710,7 +710,7 @@ def test_auto_scaling_turns_on_with_no_size_set_and_a_smallest_size_holds_no_mor
     assert refused(autoscale=True, autoscale_ceiling="n2-highmem-32") == []
     sizes = {"autoscale_ceiling": "e2-highmem-16", "autoscale_floor": "n2-highmem-32"}
     for on in (True, False):
-        assert refused(autoscale=on, **sizes) == ["Pick a smallest size that holds no more than the largest."]
+        assert refused(autoscale=on, **sizes) == ["Fewest task sandboxes at once must be no more than the most."]
     # The same size as both keeps the VM at it.
     assert refused(autoscale=True, autoscale_ceiling="n2-highmem-32", autoscale_floor="n2-highmem-32") == []
 
@@ -728,6 +728,26 @@ def test_the_sizes_are_picked_from_machine_prices_and_one_it_no_longer_lists_nev
     for key, name in gone.items():
         [reason] = advanced.check({"autoscale": True, key: name}, PRICED)
         assert reason.startswith(f"{key} must be a value from its list on the Advanced tab")
+
+
+def test_the_two_limits_serve_what_each_size_runs_and_costs_and_the_size_that_stands_for_an_empty_one():
+    small = {"machine_type": "e2-highmem-8", "slots": 4, "usd_per_month": 262.66}
+    middle = {"machine_type": "e2-highmem-16", "slots": 12, "usd_per_month": 525.31}
+    large = {"machine_type": "n2-highmem-32", "slots": 28, "usd_per_month": 1532.16}
+    served = advanced.served({}, PRICED)
+    ceiling, floor = served["autoscale_ceiling"], served["autoscale_floor"]
+    assert ceiling["servers"] == floor["servers"] == [small, middle, large]
+    assert (ceiling["automatic"], floor["automatic"]) == (large, small)
+    # Only these two pick a size of server.
+    assert [key for key, entry in served.items() if "servers" in entry] == ["autoscale_ceiling", "autoscale_floor"]
+    # A saved limit leaves its own empty field as it was, and a size it rules out never stands for the other.
+    saved = advanced.served({"autoscale_ceiling": "e2-highmem-16"}, PRICED)
+    assert (saved["autoscale_ceiling"]["automatic"], saved["autoscale_floor"]["automatic"]) == (large, small)
+    dear = {**PRICES, "machines": [{**m, "usd_per_hour": "9"} for m in PRICES["machines"][:2]] + PRICES["machines"][2:]}
+    kept = advanced.served({"autoscale_ceiling": "e2-highmem-16"}, {**PRICED, "machine_prices": dear})
+    assert kept["autoscale_floor"]["automatic"]["machine_type"] == "e2-highmem-16"
+    none = advanced.served({}, {**PRICED, "machine_prices": {"machines": []}})["autoscale_floor"]
+    assert (none["servers"], none["automatic"]) == ([], None)
 
 
 def test_the_spare_room_is_15_percent_until_a_sysadmin_changes_it(monkeypatch):
