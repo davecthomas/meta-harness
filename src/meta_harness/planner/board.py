@@ -38,7 +38,6 @@ from meta_harness.planner import needs as all_needs
 from meta_harness.planner import goal_moves, splits
 from meta_harness.run_service.shared import ALREADY_DONE_REASON
 from meta_harness.supervisor import failures, moves
-from meta_harness.supervisor.goals import GOAL_CANCELED_REASON
 from meta_harness.tasks import kinds as task_kinds
 
 # The Board's columns: a task's stage (shown.STAGES), and Needs attention for what the list of needs asks about.
@@ -123,7 +122,7 @@ def finished(row: dict) -> bool:
     closed its issue); one with no task once it is closed or merged."""
     if row.get("task_id") or row.get("task_status"):
         status = row.get("task_status")
-        if status == "canceled" and GOAL_CANCELED_REASON in str(row.get("task_status_reason") or ""):
+        if status == "canceled" and row.get("task_ended_with_goal"):
             return False
         return status == "closed" or (status == "canceled" and row.get("state") == "closed")
     return row.get("state") == "closed" or row.get("pr_state") == "merged"

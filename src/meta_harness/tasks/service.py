@@ -112,6 +112,8 @@ class MessageIn(BaseModel):
 
 class CancelIn(BaseModel):
     reason: str = "canceled through the Task API"
+    # Its goal ends and takes the task along: nobody decided about this task itself (the planner's, for each of them).
+    with_goal: bool = False
 
 
 class StatusIn(BaseModel):
@@ -840,11 +842,12 @@ def create_app(
 
     @app.post("/v1/tasks/{task_id}/cancel")
     def cancel(task_id: str, body: CancelIn | None = None, who: Caller = Depends(caller)) -> dict:
-        reason = (body or CancelIn()).reason
+        asked = body or CancelIn()
+        reason = asked.reason
         with app.state.pool.connection() as conn:
             visible(store.get_to_change(conn, task_id), who)
             with conn.transaction():
-                task, previous = store.request_cancel(conn, task_id, reason)
+                task, previous = store.request_cancel(conn, task_id, reason, asked.with_goal)
                 added = approving.left(conn, task_id, who.actor)
         trust.tell(events, added)
         if task["status"] == "canceled":

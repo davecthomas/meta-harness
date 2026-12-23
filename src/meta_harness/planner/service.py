@@ -3661,10 +3661,11 @@ def create_app(
     def took_in(goal: dict) -> dict | None:
         """What a watching goal took in, with how many issues it holds, counted as its board counts them
         (store.links)."""
-        if not goal.get("watch"):
-            return None
-        with app.state.pool.connection() as conn:
-            held = len(store.links(conn, goal["id"]))
+
+        def held() -> int:
+            with app.state.pool.connection() as conn:
+                return len(store.links(conn, goal["id"]))
+
         return watch.took_in(goal, events.read, held)  # pyright: ignore[reportAttributeAccessIssue]
 
     def issues_view(goal_id: str, goal: dict | None = None) -> tuple[list[dict], list[dict]]:

@@ -145,8 +145,17 @@ class TaskClient:
         params = {"has_it": owner, "limit": PAGE, "smoke": "true"}
         return self._every(lambda offset: self._call("GET", "/v1/tasks", params=params | {"offset": offset}))
 
-    def cancel(self, task_id: str, reason: str = "canceled through the Task API", actor: str | None = None) -> dict:
-        return self._call("POST", f"/v1/tasks/{task_id}/cancel", actor=actor, json={"reason": reason})
+    def cancel(
+        self,
+        task_id: str,
+        reason: str = "canceled through the Task API",
+        actor: str | None = None,
+        with_goal: bool = False,
+    ) -> dict:
+        """Cancel a task, or ask its run to stop. with_goal: its goal ends and takes it along, which the task keeps
+        (ended_with_goal)."""
+        body = {"reason": reason, "with_goal": with_goal}
+        return self._call("POST", f"/v1/tasks/{task_id}/cancel", actor=actor, json=body)
 
     def stopped_by_switch(self, task_id: str, retries: int) -> dict:
         """Record that the kill switch stopped this try of the task. The scheduler's."""

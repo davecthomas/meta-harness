@@ -43,7 +43,7 @@ def test_an_issue_whose_task_was_canceled_is_gone_on_without_at_every_level(leve
         {**CANCELED, "standing": {"owner": "operator", "situation": "stopped_by_switch"}},
         {**CANCELED, "standing": {"owner": "operator", "situation": "canceled_with_pull_request"}},
         {**CANCELED, "standing": None},
-        {**CANCELED, "status_reason": "its goal was canceled"},
+        {**CANCELED, "ended_with_goal": True},
         {**CANCELED, "status": "queued"},
         {
             **CANCELED,

@@ -36,9 +36,10 @@ class Tasks(FakeTasks):
         super().__init__()
         self.cancels: list[tuple[str, str, str | None]] = []
 
-    def cancel(self, task_id, reason="", actor=None):
+    def cancel(self, task_id, reason="", actor=None, with_goal=False):
         self.cancels.append((task_id, reason, actor))
         task = self.tasks[task_id]
+        task["ended_with_goal"] = with_goal
         if task["status"] == "running":
             task["cancel_requested"] = True
         else:
@@ -124,6 +125,8 @@ def test_canceling_a_goal_cancels_its_unstarted_tasks_and_leaves_one_with_a_pull
     assert canceled["tasks"]["left"] == [by_ref[ready]["id"]]
     assert canceled["tasks"]["errors"] == []
     assert {(reason, actor) for _, reason, actor in tasks.cancels} == {("its goal was canceled", "dave")}
+    # Each keeps that its goal took it along, a running one too: nobody decided about that task (aside.canceled).
+    assert all(by_ref[ref]["ended_with_goal"] for ref in (queued, blocked, running, published))
 
 
 def test_a_running_task_with_a_pull_request_is_stopped_and_its_issue_stays_open(api, parts):

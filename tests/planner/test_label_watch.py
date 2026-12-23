@@ -658,7 +658,7 @@ def test_a_look_records_when_it_read_the_label_and_a_failed_read_records_nothing
     tracker.unreadable = True
     goal = _made(api, _label(), repos=[REPO])
     assert "read_at" not in _goal(goal["id"])["watch"]
-    assert api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["watch"]["read_at"] is None
+    assert "read_at" not in api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["watch"]
 
     events, _, _ = parts
     tracker.unreadable = False

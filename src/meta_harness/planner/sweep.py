@@ -148,7 +148,6 @@ from meta_harness.run_service import base_failures
 from meta_harness.run_service.events import CHECKS_VERSION, checks_id, checks_payload
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
 from meta_harness.supervisor import failures, pulls
-from meta_harness.supervisor.goals import GOAL_CANCELED_REASON
 from meta_harness.tasks import kinds
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import shown, work
@@ -449,6 +448,8 @@ async def _closed(link: dict, events: Events) -> bool:
 # Why a task ended when a person closed its pull request: a task with this reason is not taken up again. One
 # definition, with how a merge ends a task (supervisor/pulls.py end_of).
 PULL_REQUEST_CLOSED_REASON = pulls.CLOSED_REASON
+# What a task's page says when its goal's Cancel ended it. Code asks the task's ended_with_goal, never these words.
+GOAL_CANCELED_REASON = "its goal was canceled"
 # A task that ended with its pull request possibly still open: its end is recorded when a person merges or
 # closes it. A task parked with one (admission.AT_PULL_REQUEST) is watched by an active goal's sweep, and by the
 # follow-up of a goal no sweep covers.
@@ -466,7 +467,8 @@ async def cancel_goal_tasks(
     that has not started, and ask each running one to stop, as a task cancel does, whether it has a pull request
     or not. A task that holds a pull request and does not run is left as it is: the pull request stays open on
     the code host. Returns the task ids by what was done: canceled, stopping, left (a pull request open), and
-    errors for those the task service refused. reason: why each task says it ended. fates: another rule for what
+    errors for those the task service refused. Each task keeps that its goal's end took it along (ended_with_goal).
+    reason: why each task says it ended. fates: another rule for what
     happens to each, such as a sysadmin's cancel of the goal's tasks (goal_moves.on_stop)."""
     done: dict[str, list[str]] = {"canceled": [], "stopping": [], "left": [], "errors": []}
     try:
@@ -487,7 +489,7 @@ async def cancel_goal_tasks(
             done["stopping"].append(task["id"])
             continue
         try:
-            ended = await asyncio.to_thread(tasks.cancel, task["id"], reason, who)
+            ended = await asyncio.to_thread(tasks.cancel, task["id"], reason, who, True)
         except TaskApiError as err:
             done["errors"].append(f"{task['id']}: {err}")
             continue

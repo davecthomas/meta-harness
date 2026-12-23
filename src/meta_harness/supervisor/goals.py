@@ -16,6 +16,3 @@ COUNTS_AS = {
 }
 # Tasks that are finished for the goal's purposes, whoever has them.
 FINISHED = ("closed", "canceled")
-# Why a task ended when its goal was canceled: each such task's status carries it. The goal's end took the task with
-# it, so nobody answered for the task's issue itself.
-GOAL_CANCELED_REASON = "its goal was canceled"

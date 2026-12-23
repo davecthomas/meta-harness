@@ -480,7 +480,7 @@ def test_a_failed_read_of_what_a_goal_took_in_is_said_and_the_held_count_is_give
         raise RuntimeError("down")
 
     goal = {"id": "g-1", "watch": {"repos": [], "since": "x", "stopped_at": None}}
-    assert watch.took_in(goal, broken, 3) == {"last": None, "held": 3, "unread": True}
+    assert watch.took_in(goal, broken, lambda: 3) == {"last": None, "held": 3, "unread": True}
 
 
 def test_goal_watch_set_is_a_registered_schema():

@@ -20,7 +20,6 @@ from meta_harness import db, said
 from meta_harness.planner import splits
 from meta_harness.planner.store import MERGES_ITSELF, autonomy_of
 from meta_harness.supervisor import failures, moves
-from meta_harness.supervisor.goals import GOAL_CANCELED_REASON
 from meta_harness.supervisor.rules import SET_ASIDE, over
 
 # Part of the reason of each hold that only access lifts (sweep.py). It is asked for at once, at every level.
@@ -39,9 +38,9 @@ def asks_nobody(goal: dict[str, Any]) -> bool:
 def canceled(task: dict[str, Any] | None) -> bool:
     """Whether the task was canceled and nothing is left to do for it, as the Task Manager found (rules.over) and the
     task's page says. Not one the kill switch stopped or one whose pull request is still open: a person is asked about
-    those. Nor one its goal's Cancel ended: a goal that is active again was reopened, and nobody answered for that
-    issue."""
-    if task is None or task.get("status") != "canceled" or GOAL_CANCELED_REASON in str(task.get("status_reason") or ""):
+    those. Nor one a cancel of its whole goal ended: a goal that is active again was reopened or resumed, and nobody
+    answered for that issue."""
+    if task is None or task.get("status") != "canceled" or task.get("ended_with_goal"):
         return False
     standing = task.get("standing") or {}
     return over(standing.get("owner") or "", standing.get("situation") or "") and not moves.behind(standing, task)
