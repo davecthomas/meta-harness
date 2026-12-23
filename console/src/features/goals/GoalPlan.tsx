@@ -11,7 +11,7 @@ import { api, type Goal, type GoalPlan as Plan, type PlanDecision, type PlanDraf
 import { ApiError, refusedAs } from "../../client";
 import { OWN, goalSource, refLabel, trackerTitle } from "../trackers/refs";
 import { SIGNED_ISSUES } from "./provenance";
-import { IssueDecisions, LeftOut, Names, OrderOfWork, planSentence, tasksOf } from "./PlanReview";
+import { Became, IssueDecisions, LeftOut, Names, OrderOfWork, planSentence, standings, tasksOf } from "./PlanReview";
 import { PlannedEarlier } from "./PlannedEarlier";
 import { APPROVE_PLAN, FixFacts, REPLAN } from "./PlannerUpdates";
 import { offeredByNeed } from "./needOwners";
@@ -116,7 +116,9 @@ export function splitBody(body: string): { text: string; checks: string | null }
   return { text: body.slice(0, found.index).trim(), checks: body.slice(found.index + found[0].length).trim() };
 }
 
-function DraftCard({ draft, index, onEdit, onRemove, picked, onPick }: { draft: PlanDraft; index: number; onEdit?: () => void; onRemove?: () => void; picked?: boolean; onPick?: (on: boolean) => void }) {
+// stands: where each task of an approved plan stands (standings). A task that has started shows that in place of "new".
+function DraftCard({ draft, index, onEdit, onRemove, picked, onPick, stands }: { draft: PlanDraft; index: number; onEdit?: () => void; onRemove?: () => void; picked?: boolean; onPick?: (on: boolean) => void; stands: ReturnType<typeof standings> }) {
+  const status = stands.statuses.get(draft.draft_id);
   const { text, checks } = splitBody(draft.body);
   // The body is written for the agent that does the task. It stays folded so the plan reads as a short list;
   // one click shows it.
@@ -129,7 +131,7 @@ function DraftCard({ draft, index, onEdit, onRemove, picked, onPick }: { draft: 
             {onPick && <Checkbox checked={!!picked} onChange={(e) => onPick(e.currentTarget.checked)} aria-label={`Select ${draft.draft_id}`} />}
             <Badge variant="light" radius="sm">{index + 1}</Badge>
             <Text fw={650}>{draft.title || "(no title)"}</Text>
-            <Badge size="xs" variant="light" color="indigo" tt="none">new</Badge>
+            {!status && <Badge size="xs" variant="light" color="indigo" tt="none">new</Badge>}
           </Group>
           <Group gap="xs" wrap="wrap" justify="flex-end">
             <Code>{draft.draft_id}</Code>
@@ -138,6 +140,7 @@ function DraftCard({ draft, index, onEdit, onRemove, picked, onPick }: { draft: 
             {onRemove && <Button size="compact-xs" variant="subtle" color="red" leftSection={<IconTrash size={14} />} onClick={onRemove} aria-label={`Remove ${draft.draft_id}`}>Remove</Button>}
           </Group>
         </Group>
+        <Became issues={stands.became.get(draft.draft_id) ?? []} />
         <Group>
           <Anchor component="button" type="button" size="sm" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} the details of ${draft.draft_id}`} onClick={() => setOpen((v) => !v)}>
             {open ? "Hide details" : "Show details"}
@@ -155,7 +158,7 @@ function DraftCard({ draft, index, onEdit, onRemove, picked, onPick }: { draft: 
         )}
         {(draft.depends_on.length > 0 || draft.labels.length > 0) && (
           <Group gap="xs">
-            <Names label="Waits on" names={draft.depends_on} />
+            <Names label={status === "closed" ? "Waited on" : "Waits on"} names={draft.depends_on} />
             {draft.labels.map((label) => <Badge key={label} size="sm" variant="outline" color="gray" tt="none">{label}</Badge>)}
           </Group>
         )}
@@ -479,6 +482,9 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   const issues = plan?.issues ?? [];
   const items = editedItems ?? plan?.items ?? [];
   const tasks = tasksOf(base, items, issues);
+  // Only an approved version's tasks have started: progress is where they stand now.
+  const progress = plan && approvedHere(shown, plan.version) ? nowRead : undefined;
+  const stands = standings(plan?.created, tasks, progress);
   // A goal with no tracker keeps every task in the meta-harness: there is nowhere else to put them.
   const untracked = (goal.tracker ?? "github") === OWN;
   const tracker = trackerTitle(goal.tracker ?? "github");
@@ -603,13 +609,13 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           {tasks.length > 1 && !embedded && (
             <div>
               <SubTitle>The order of work</SubTitle>
-              <OrderOfWork tasks={tasks} />
+              <OrderOfWork tasks={tasks} statuses={stands.statuses} />
             </div>
           )}
           {issues.length > 0 && (
             <div>
               <SubTitle>The goal's issues</SubTitle>
-              <IssueDecisions issues={issues} items={items} drafts={base} progress={approvedHere(shown, plan.version) ? nowRead : undefined} onChange={locked ? undefined : setEditedItems} onRemoveDrafts={locked ? undefined : removeDrafts} />
+              <IssueDecisions issues={issues} items={items} drafts={base} progress={progress} onChange={locked ? undefined : setEditedItems} onRemoveDrafts={locked ? undefined : removeDrafts} />
             </div>
           )}
           {(drafts.length > 0 || issues.length > 0) && !plan.already_done && (
@@ -641,6 +647,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
                   key={draft.draft_id}
                   draft={draft}
                   index={index}
+                  stands={stands}
                   onEdit={locked ? undefined : () => setEditing({ draft, isNew: false })}
                   onRemove={locked ? undefined : () => change(base.filter((d) => d.draft_id !== draft.draft_id))}
                   picked={picks.includes(draft.draft_id)}
@@ -655,6 +662,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
                 key={draft.draft_id}
                 draft={draft}
                 index={index}
+                stands={stands}
                 onEdit={locked ? undefined : () => setEditing({ draft, isNew: false })}
                 onRemove={locked ? undefined : () => change(base.filter((d) => d.draft_id !== draft.draft_id))}
                   picked={picks.includes(draft.draft_id)}
@@ -800,6 +808,8 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
   const items = plan.items ?? [];
   const issues = plan.issues ?? [];
   const kept = plan.tracked === false || (goal.tracker ?? "github") === OWN;
+  const tasks = tasksOf(drafts, items, issues);
+  const stands = standings(plan.created, tasks, approved ? progress : undefined);
   return (
     <Stack gap="sm" mb="md" data-testid="approved-plan">
       <Group gap="sm">
@@ -829,9 +839,9 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
       </Modal>
       {open && (
         <Stack gap="md">
-          {tasksOf(drafts, items, issues).length > 1 && <OrderOfWork tasks={tasksOf(drafts, items, issues)} />}
+          {tasks.length > 1 && <OrderOfWork tasks={tasks} statuses={stands.statuses} />}
           <IssueDecisions issues={issues} items={items} drafts={drafts} progress={approved ? progress : undefined} />
-          {drafts.map((draft, index) => <DraftCard key={draft.draft_id} draft={draft} index={index} />)}
+          {drafts.map((draft, index) => <DraftCard key={draft.draft_id} draft={draft} index={index} stands={stands} />)}
         </Stack>
       )}
       <PlannedEarlier goalId={goal.id} />

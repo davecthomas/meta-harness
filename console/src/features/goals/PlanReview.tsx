@@ -54,15 +54,83 @@ export function tasksOf(drafts: PlanDraft[], items: PlanItem[], issues: PlanIssu
 // A task's name as people read it: an issue by its key, a new task by its id.
 export const taskName = (task: { key: string; kind: "issue" | "new" }) => (task.kind === "issue" ? refLabel(task.key) : task.key);
 
-// The order of work: each task with what it waits on, and how many can start at once.
-export function OrderOfWork({ tasks }: { tasks: PlanTask[] }) {
+// The issues a plan's new task became once the plan was approved, in order: its one issue, or its parts, when it was too
+// large for one run (planner/plans.py made_of, whose keys these are). None before then.
+function madeOf(created: Record<string, string>, draftId: string): string[] {
+  const parts: string[] = [];
+  for (let ref = created[`${draftId}:part 1`]; ref; ref = created[`${draftId}:part ${parts.length + 1}`]) parts.push(ref);
+  return parts.length ? parts : created[draftId] ? [created[draftId]] : [];
+}
+
+// An issue whose work has started or ended, so what the plan said would come of it no longer holds. Null for any other.
+const begunOf = (now: IssueProgress | undefined): IssueProgress | null => (now && (now.task_id || now.shown === "closed") ? now : null);
+
+// The one status of a plan's task, from every issue it became: done once each is, else that of the first still going.
+// Null while none has started.
+function statusOf(issues: (IssueProgress | undefined)[]): string | null {
+  const begun = issues.map(begunOf);
+  if (issues.length > 0 && begun.every((now) => now?.shown === "closed")) return "closed";
+  const going = begun.find((now) => now && now.shown !== "closed");
+  return going?.shown ?? going?.task_status ?? null;
+}
+
+// Where each task of an approved plan stands: its one status by its key, and, for a new task, the issues it became.
+// progress: where each of the goal's issues stands now, given only for an approved plan.
+export function standings(created: Record<string, string> | undefined, tasks: PlanTask[], progress: IssueProgress[] | undefined): { statuses: Map<string, string | null>; became: Map<string, IssueProgress[]> } {
+  const nowOf = new Map((progress ?? []).map((now) => [now.ref, now]));
+  const statuses = new Map<string, string | null>();
+  const became = new Map<string, IssueProgress[]>();
+  for (const task of tasks) {
+    const refs = task.kind === "issue" ? [task.key] : madeOf(created ?? {}, task.key);
+    const issues = refs.map((ref) => nowOf.get(ref));
+    statuses.set(task.key, statusOf(issues));
+    if (task.kind === "new") became.set(task.key, issues.filter((now) => now !== undefined));
+  }
+  return { statuses, became };
+}
+
+// The issues a new task became, each with where its work stands once it has started or ended.
+export function Became({ issues }: { issues: IssueProgress[] }) {
+  return issues.map((now) => (
+    <Group key={now.ref} gap="xs" data-testid={`plan-now-${now.ref}`}>
+      <IssueLink issueRef={now.ref} mono size="sm" />
+      {begunOf(now) && <Standing now={now} />}
+    </Group>
+  ));
+}
+
+// Where an issue's work stands: its status, its task and its pull request.
+function Standing({ now }: { now: IssueProgress }) {
+  const status = now.shown ?? now.task_status;
+  return (
+    <Group gap="xs">
+      {status && <StatusBadge status={status} />}
+      {now.task_id && <Anchor component={Link} to={`/tasks/${now.task_id}`} size="xs">Open the task</Anchor>}
+      {now.pr_url && (
+        <Group gap={4}>
+          <Text size="xs" c="dimmed">Pull request</Text>
+          <PrLink url={now.pr_url} size="xs" />
+          {now.pr_state && <Text size="xs" c="dimmed">{now.pr_state}</Text>}
+        </Group>
+      )}
+    </Group>
+  );
+}
+
+// The order of work: each task with what it waits on, and how many can start at once. statuses: where each task of an
+// approved plan stands, by its key. Once one has started, the line counts what is done, since what could start first is past.
+export function OrderOfWork({ tasks, statuses }: { tasks: PlanTask[]; statuses?: Map<string, string | null> }) {
   const keys = new Set(tasks.map((t) => t.key));
   const kinds = new Map(tasks.map((t) => [t.key, t.kind]));
   const first = tasks.filter((t) => !t.depends_on.some((dep) => keys.has(dep))).length;
+  const done = tasks.filter((t) => statuses?.get(t.key) === "closed").length;
+  const said = tasks.some((t) => statuses?.get(t.key))
+    ? `${done === tasks.length ? "All are done." : done ? `${done} done.` : "None is done yet."}${first === tasks.length ? "" : ` An arrow points to the task that ${done === tasks.length ? "waited" : "waits"}.`}`
+    : first === tasks.length ? "None waits on another." : `${first} can start at once. Each of the rest waits on the tasks shown before its arrow.`;
   return (
     <Stack gap={4} data-testid="plan-order">
       <Text size="sm" c="dimmed">
-        {tasks.length} {tasks.length === 1 ? "task" : "tasks"}. {first === tasks.length ? "None waits on another." : `${first} can start at once. Each of the rest waits on the tasks shown before its arrow.`}
+        {tasks.length} {tasks.length === 1 ? "task" : "tasks"}. {said}
       </Text>
       {tasks.map((task, i) => {
         const after = task.depends_on.filter((dep) => keys.has(dep));
@@ -77,7 +145,7 @@ export function OrderOfWork({ tasks }: { tasks: PlanTask[] }) {
             ))}
             <Code fw={700}>{taskName(task)}</Code>
             <Text size="xs" lineClamp={1}>{task.title}</Text>
-            {task.kind === "new" && <Badge size="xs" variant="light" color="indigo" tt="none">new</Badge>}
+            {statuses?.get(task.key) ? <StatusBadge status={statuses.get(task.key)!} /> : task.kind === "new" && <Badge size="xs" variant="light" color="indigo" tt="none">new</Badge>}
           </Group>
         );
       })}
@@ -150,7 +218,7 @@ export function IssueDecisions(props: {
           ...newTasks,
         ];
         const now = !onChange && item.decision === "keep" ? nowOf.get(issue.ref) : undefined;
-        const begun = now && (now.task_id || now.shown === "closed") ? now : null;
+        const begun = begunOf(now);
         return (
           <Card key={issue.ref} withBorder padding="sm" data-testid={`plan-issue-${issue.ref}`} opacity={item.decision === "leave_out" ? 0.7 : 1}>
             <Stack gap="xs">
@@ -200,17 +268,7 @@ export function IssueDecisions(props: {
               )}
               {begun && (
                 <Stack gap={4} data-testid={`plan-now-${issue.ref}`}>
-                  <Group gap="xs">
-                    {(begun.shown || begun.task_status) && <StatusBadge status={(begun.shown ?? begun.task_status)!} />}
-                    {begun.task_id && <Anchor component={Link} to={`/tasks/${begun.task_id}`} size="xs">Open the task</Anchor>}
-                    {begun.pr_url && (
-                      <Group gap={4}>
-                        <Text size="xs" c="dimmed">Pull request</Text>
-                        <PrLink url={begun.pr_url} size="xs" />
-                        {begun.pr_state && <Text size="xs" c="dimmed">{begun.pr_state}</Text>}
-                      </Group>
-                    )}
-                  </Group>
+                  <Standing now={begun} />
                   {reasonShown(item) && (
                     <details data-testid={`plan-details-${issue.ref}`}>
                       <summary style={{ cursor: "pointer", fontSize: "var(--mantine-font-size-xs)" }}>Details</summary>
