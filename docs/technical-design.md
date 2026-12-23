@@ -5698,12 +5698,17 @@ both raises an error.
   and when it took effect (`costs/machine.py`). A resize stops and starts the VM, so as the planner starts it reads
   the machine type from the metadata server and the run slots from `MH_MAX_SANDBOXES`, and records a size that
   differs from the last, with a `machine_size_changed` event. The event says who asked for the machine type: a person,
-  `auto-scaling` for Muxxy, or nobody. That is the newest ask, open or failed, when it is for the machine type the VM now
-  runs on (`restart.brought`), read before the ask is settled. The event also has what the VM alone costs per month at
-  the old and the new machine type (`scale.vm_per_month`), from Machine prices at that moment. Off the VM the metadata
-  server does not answer, and nothing is recorded. An admin records a change from before this record began with
-  `POST /v1/costs/sizes`, with its time from Google Cloud's audit log. `GET /v1/costs` and `GET /v1/costs/harnesses`
-  give the changes in their days as `marks`.
+  `auto-scaling`, or nobody. That is the ask whose deploy brought the VM there (`restart.brought`): the newest ask for
+  the machine type the VM now runs on that no earlier start marked done, among those a deploy was started for, or
+  took, in the last 320 minutes, the longest a deploy runs. An ask canceled, replaced or failed after a deploy took it
+  counts, since that deploy moves the VM all the same. An ask no deploy took does not, so a size a person gives a
+  deploy by hand is nobody's ask. It is read before the newest ask is settled. A change of run slots alone is nobody's
+  ask. The event also has what the VM alone costs per month at the old and the new machine type
+  (`scale.vm_per_month`), from Machine prices at that moment. When Machine prices cannot be read, the change is
+  recorded all the same with no costs, and a warning is logged. Off the VM the metadata server does not answer, and
+  nothing is recorded. An admin records a change from before this record began with `POST /v1/costs/sizes`, with its
+  time from Google Cloud's audit log. `GET /v1/costs` and `GET /v1/costs/harnesses` give the changes in their days as
+  `marks`.
 - **Scale and cost:** the sysadmin's Scale and cost page (`console/src/features/admin/ScalePage.tsx`) models what
   Muxxy would cost on each machine type its VM can run on (`GET /v1/costs/scale`, `costs/scale.py`, admin only).
   The machine types, their CPUs, memory and hourly prices are a Configuration kind, `machine_prices`
@@ -5766,7 +5771,7 @@ both raises an error.
   - **Needs**, for every sysadmin: `vm_resize_due` with auto-scaling off, while the VM runs another size than the one
     picked, with the sandboxes work wanted and what the size costs more or less per month. `vm_ceiling_low` when the
     work needs more than the largest size holds, or a saved size has left Machine prices. `vm_resize_failed` when no
-    deploy could make Muxxy's move. Once the VM has moved, every sysadmin's Inbox tells of it (Needs and reports).
+    deploy could make Muxxy's move. Once a deploy has made it, every sysadmin's Inbox tells of it (Needs and reports).
 
   One lock (`restart.deciding`) covers the pass and each button, so two never decide on the VM's size at once.
 - **Restart with new settings:** the Scale and cost page's button asks the VM to run at the size picked

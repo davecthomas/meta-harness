@@ -566,8 +566,8 @@ REGISTRY: list[EventType] = [
         ),
     ),
     # v2: who asked for the machine type, and what the VM alone costs per month at the new and the old one. asked_by: the
-    # person's name as the ask holds it (costs/restart.py), auto-scaling when Muxxy asked by itself, "" when no ask
-    # brought the change. The prices are the machine price list's when the change is recorded, null for a machine type
+    # person's name as the ask holds it (costs/restart.py), auto-scaling for an ask of auto-scaling's, "" when no ask's
+    # deploy brought the change. The prices are the machine price list's when the change is recorded, null for a machine type
     # the list lacks. Every sysadmin's Inbox tells of a resize auto-scaling asked for (planner/informs.py).
     EventType(
         "machine_size_changed",

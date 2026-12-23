@@ -3,10 +3,12 @@
 The metadata server is a fake transport and the event service a list: no Google Cloud.
 """
 
+import logging
 from datetime import UTC, date, datetime
 
 import httpx
 import jsonschema
+import psycopg
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
@@ -122,6 +124,14 @@ def _said(events: Events) -> dict:
     return {name: payload[name] for name in ("asked_by", "usd_per_month", "from_usd_per_month")}
 
 
+def _a_deploy_takes(machine_type: str, asked_by: str) -> None:
+    """An ask for a machine type, and a deploy that reads it from the VM before it plans the VM (restart.for_deploy)."""
+    now = datetime.now(UTC)
+    with db.connect(autocommit=True) as conn:
+        restart.ask(conn, machine_type, asked_by, now)
+        assert restart.for_deploy(conn, now) == machine_type
+
+
 # What the VM alone costs per month on two sizes, from the prices as shipped: a price per hour for 24 hours, 30.4 days.
 COSTS = {"e2-highmem-16": 527.57, "n2-highmem-32": 1529.39}
 
@@ -130,8 +140,7 @@ COSTS = {"e2-highmem-16": 527.57, "n2-highmem-32": 1529.39}
 def test_a_resize_says_who_asked_for_it_and_what_the_vm_costs_and_settles_the_ask(clean, monkeypatch, asked_by):
     events = Events()
     _planner_starts(monkeypatch, events, "e2-highmem-16")
-    with db.connect(autocommit=True) as conn:
-        restart.ask(conn, "n2-highmem-32", asked_by, datetime.now(UTC))
+    _a_deploy_takes("n2-highmem-32", asked_by)
     _planner_starts(monkeypatch, events, "n2-highmem-32", 24)
 
     assert len(events.emitted) == 1
@@ -151,9 +160,8 @@ def test_a_resize_nobody_asked_for_says_so_and_so_does_a_change_of_slots_alone(c
     _planner_starts(monkeypatch, events, "n2-highmem-32", 24)
     assert _said(events)["asked_by"] == ""
 
-    # An ask for the size the VM runs already did not bring its new run slots.
-    with db.connect(autocommit=True) as conn:
-        restart.ask(conn, "n2-highmem-32", restart.AUTO, datetime.now(UTC))
+    # An ask for the size the VM runs already did not bring its new run slots, though a deploy took it.
+    _a_deploy_takes("n2-highmem-32", restart.AUTO)
     _planner_starts(monkeypatch, events, "n2-highmem-32", 20)
     assert len(events.emitted) == 2
     assert _said(events) == {
@@ -161,6 +169,49 @@ def test_a_resize_nobody_asked_for_says_so_and_so_does_a_change_of_slots_alone(c
         "usd_per_month": COSTS["n2-highmem-32"],
         "from_usd_per_month": COSTS["n2-highmem-32"],
     }
+
+
+def test_a_resize_says_auto_scaling_asked_when_its_ask_was_canceled_after_a_deploy_took_it(clean, monkeypatch):
+    """A sysadmin turns auto-scaling off while the deploy that took its ask waits for the sandboxes alive: the VM
+    moves all the same, and the event says whose ask moved it."""
+    events = Events()
+    _planner_starts(monkeypatch, events, "e2-highmem-16")
+    _a_deploy_takes("n2-highmem-32", restart.AUTO)
+    with db.connect(autocommit=True) as conn:
+        restart.cancel(conn, datetime.now(UTC))
+    _planner_starts(monkeypatch, events, "n2-highmem-32", 24)
+    assert _said(events)["asked_by"] == restart.AUTO
+
+
+def test_a_resize_by_hand_to_the_size_of_an_ask_no_deploy_took_is_nobodys(clean, monkeypatch):
+    """Auto-scaling's ask waits for a quiet moment, and a person gives a deploy the same size by hand. That deploy
+    never reads the ask, so auto-scaling did not resize the VM."""
+    events = Events()
+    _planner_starts(monkeypatch, events, "e2-highmem-16")
+    with db.connect(autocommit=True) as conn:
+        restart.ask(conn, "n2-highmem-32", restart.AUTO, datetime.now(UTC), when_quiet=True)
+    _planner_starts(monkeypatch, events, "n2-highmem-32", 24)
+    assert _said(events)["asked_by"] == ""
+
+
+def test_a_price_list_that_cannot_be_read_does_not_keep_the_change_from_being_recorded(clean, monkeypatch, caplog):
+    events = Events()
+    _planner_starts(monkeypatch, events, "e2-highmem-16")
+    _a_deploy_takes("n2-highmem-32", restart.AUTO)
+
+    def unread(machine_type: str) -> float:
+        raise psycopg.OperationalError("the database is away")
+
+    monkeypatch.setattr(costs_api.scale, "vm_per_month", unread)
+    with caplog.at_level(logging.WARNING, logger="meta_harness.costs"):
+        _planner_starts(monkeypatch, events, "n2-highmem-32", 24)
+    assert _said(events) == {"asked_by": restart.AUTO, "usd_per_month": None, "from_usd_per_month": None}
+    assert [row[0] for row in _rows()] == ["e2-highmem-16", "n2-highmem-32"]
+    with db.connect(autocommit=True) as conn:
+        assert conn.execute("SELECT outcome FROM costs.size_ask").fetchall() == [("done",)]
+    said = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert said == ["the machine prices could not be read for a change of the VM's size: the database is away"] * 2
+    assert {getattr(r, "problem", None) for r in caplog.records if r.levelno == logging.WARNING} == {"work"}
 
 
 def test_a_machine_type_the_price_list_lacks_has_no_cost(clean, monkeypatch):

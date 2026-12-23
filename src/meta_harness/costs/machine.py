@@ -31,8 +31,9 @@ METADATA_MACHINE_TYPE = "http://metadata.google.internal/computeMetadata/v1/inst
 EVENT = "machine_size_changed"
 # Version 2 says who asked for the machine type and what the VM costs per month (events/types.py).
 EVENT_VERSION = 2
-# Who asked, for a size Muxxy asked for by itself (restart.py). It is here because the event says it too, and what
-# reads the event needs none of the asks.
+# Who asked, for a size auto-scaling asked for (restart.py): Muxxy by itself, or a sysadmin who pressed Move now or
+# Try again for the size it picked. It is here because the event says it too, and what reads the event needs none of
+# the asks.
 AUTO = "auto-scaling"
 # A Compute Engine machine type's name, such as e2-highmem-16 or n2-standard-48.
 MACHINE_TYPE = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)+")
@@ -55,8 +56,8 @@ class Size:
 @dataclass(frozen=True)
 class Facts:
     """What the event of a change of size says beside the two sizes. asked_by: who asked for the new machine type, AUTO
-    when Muxxy did by itself, "" when no ask brought the change. usd_per_month, from_usd_per_month: what the VM alone
-    costs per month at the new and the old machine type, None when it is not known."""
+    for an ask of auto-scaling's, "" when no ask brought the change. usd_per_month, from_usd_per_month: what the VM
+    alone costs per month at the new and the old machine type, None when it is not known."""
 
     asked_by: str = ""
     usd_per_month: float | None = None

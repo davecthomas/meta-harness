@@ -234,30 +234,34 @@ def _fail(conn: psycopg.Connection, found: Ask, now: datetime) -> None:
     )
 
 
-def _newest(conn: psycopg.Connection) -> Ask | None:
-    """The newest ask ever made, settled or not."""
-    return latest(conn, datetime.min.replace(tzinfo=UTC))
-
-
-def brought(conn: psycopg.Connection, runs: str) -> Ask | None:
-    """The ask that brought the VM to the machine type it runs on: the newest one, when it is for that machine type and
-    is open or failed. A failed one counts, since a deploy that read it may still apply it. None when nobody's ask did.
-    `settle` marks this ask done, so it is read before that."""
-    newest = _newest(conn)
-    return newest if newest and newest.machine_type == runs and newest.outcome in (OPEN, FAILED) else None
+def brought(conn: psycopg.Connection, runs: str, now: datetime) -> Ask | None:
+    """The ask whose deploy brought the VM to the machine type it runs on, for the planner as it starts there: the
+    newest ask for that machine type that no earlier start marked done, among those a deploy was started for, or took,
+    so lately that the deploy may be the one that moved the VM (`deploy_at`, DEPLOY_MOST). An ask canceled, replaced
+    or failed after a deploy took it counts, since that deploy moves the VM all the same. An ask no deploy took does
+    not: a size a person gives a deploy by hand is nobody's ask. None when no ask did. `settle` marks the newest ask
+    done, so this is read before it."""
+    return _ask(
+        conn.execute(
+            f"SELECT {COLUMNS} FROM costs.size_ask WHERE machine_type = %s AND outcome IS DISTINCT FROM %s "
+            "AND deploy_at > %s ORDER BY asked_at DESC LIMIT 1",
+            (runs, DONE, now - DEPLOY_MOST),
+        ).fetchone()
+    )
 
 
 def settle(conn: psycopg.Connection, runs: str, now: datetime) -> None:
     """Settles the newest ask as the planner starts on a machine type: done when it is the asked one, even after
-    a deploy failed it (`brought`); failed when it is another and every try is spent."""
-    if asked := brought(conn, runs):
-        conn.execute(
-            "UPDATE costs.size_ask SET settled_at = %s, outcome = %s WHERE asked_at = %s", (now, DONE, asked.asked_at)
-        )
-        log.info("the VM runs at %s, as %s asked", runs, asked.asked_by if asked.muxxys else "an admin")
+    a deploy failed it; failed when it is another and every try is spent."""
+    newest = latest(conn, datetime.min.replace(tzinfo=UTC))
+    if newest is None or newest.outcome not in (OPEN, FAILED):
         return
-    newest = _newest(conn)
-    if newest and newest.outcome is OPEN and newest.tries >= MAX_TRIES:
+    if newest.machine_type == runs:
+        conn.execute(
+            "UPDATE costs.size_ask SET settled_at = %s, outcome = %s WHERE asked_at = %s", (now, DONE, newest.asked_at)
+        )
+        log.info("the VM runs at %s, as %s asked", runs, newest.asked_by if newest.muxxys else "an admin")
+    elif newest.outcome is OPEN and newest.tries >= MAX_TRIES:
         _fail(conn, newest, now)
 
 

@@ -47,6 +47,7 @@ from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Callable, Sequence, TypeVar
 
+import psycopg
 from fastapi import Depends, FastAPI, Query
 from pydantic import BaseModel
 
@@ -313,13 +314,25 @@ class SizeChange(BaseModel):
     from_slots: int | None = None
 
 
+def _vm_cost(machine_type: str) -> float | None:
+    """What the VM alone costs per month at a machine type (scale.py). None when the price list cannot be read now,
+    which is logged for System health: the change of size is recorded all the same, and says no cost."""
+    try:
+        return scale.vm_per_month(machine_type)
+    except psycopg.Error as err:
+        log.warning(
+            "the machine prices could not be read for a change of the VM's size: %s", err, extra={"problem": "work"}
+        )
+        return None
+
+
 def _size_facts(size: machine.Size, before: machine.Size, asked: restart.Ask | None = None) -> machine.Facts:
     """The facts of a change of size (machine.py): who asked for it, and what the VM costs per month at both machine
     types, from the price list as it is now."""
     return machine.Facts(
         asked_by=asked.asked_by if asked else "",
-        usd_per_month=scale.vm_per_month(size.machine_type),
-        from_usd_per_month=scale.vm_per_month(before.machine_type),
+        usd_per_month=_vm_cost(size.machine_type),
+        from_usd_per_month=_vm_cost(before.machine_type),
     )
 
 
@@ -327,14 +340,14 @@ def record_size(events: Any) -> None:
     """Records the VM's size as the planner starts, when it differs from the last recorded (machine.py), with who asked
     for it, and settles the size an admin or Muxxy asked for (restart.py)."""
     with Work.for_deployment("the VM's size").run(), db.session(autocommit=True) as conn:
+        now = datetime.now(UTC)
 
         def facts(size: machine.Size, before: machine.Size) -> machine.Facts:
             """An ask names a machine type, so a change of run slots alone is nobody's ask."""
             moved = size.machine_type != before.machine_type
-            return _size_facts(size, before, restart.brought(conn, size.machine_type) if moved else None)
+            return _size_facts(size, before, restart.brought(conn, size.machine_type, now) if moved else None)
 
-        now = datetime.now(UTC)
-        # The ask that brought the change is read here, before settle marks it done.
+        # The ask whose deploy brought the change is read here, before settle marks the newest ask done.
         machine.record(conn, events, now, facts=facts)
         if runs := machine.last(conn):
             restart.settle(conn, runs.machine_type, now)
