@@ -623,6 +623,11 @@ def update(
                 fields["auto_merge"] = False
             elif "auto_merge" in fields:
                 fields["stops_after"] = MERGE_STOP if fields["auto_merge"] else BUILD_STOP
+            if fields.get("auto_merge") and not row["auto_merge"]:
+                # pull_request_goal imports this module: it is imported where it is used.
+                from meta_harness.planner import pull_request_goal
+
+                pull_request_goal.refuse_merging(row)
         elif "autonomy" in fields:
             fields["auto_merge"] = fields["autonomy"] in MERGES_ITSELF
         elif "auto_merge" in fields:

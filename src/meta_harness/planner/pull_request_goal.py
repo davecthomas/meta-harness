@@ -24,7 +24,7 @@ from typing import Any
 import psycopg
 from fastapi import Depends, FastAPI
 
-from meta_harness import code_hosts, db, errors, local_repos, owners, work
+from meta_harness import access_levels, code_hosts, db, errors, local_repos, owners, work
 from meta_harness.planner import goal_types, muxxy_devs, plans, store
 from meta_harness.tasks import kinds
 
@@ -35,6 +35,13 @@ NOT_INTO_DEFAULT = "It merges into {base}. Muxxy reviews only pull requests into
 HEAD_IS_DEFAULT = "Its branch is the default branch, and Muxxy never pushes fixes there."
 STACKED = "Another open pull request merges into its branch, so a fix here would change that one too."
 PROTECTED = "Its branch is protected, so Muxxy cannot push fixes to it."
+# What a person who asks for a merge on Muxxy's own repo is told (refuse_merge_on_own): why not, then where the goal
+# stops, for a new goal or one made already, then who merges it, for a sysadmin or a Muxxy dev.
+NOT_BY_ITSELF = "Sorry, Muxxy can't merge this pull request by itself, because Muxxy didn't open it and it changes Muxxy's own code."
+PICK_ANOTHER_STOP = "Stop after Review, comment, and fix instead."
+KEEPS_ITS_STOP = "This goal still stops after Review, comment, and fix."
+MERGE_IT_YOURSELF = "When it's ready, you can merge it yourself."
+SYSADMIN_APPROVES = "When it's ready, press Merge. A sysadmin has to approve it before it goes in."
 # What the goal's statement is when the person wrote nothing: the console sends it, so the request always has one.
 REVIEW_AND_FIX = "Review and fix pull request #{number}."
 # The same, for a goal that stops after comment.
@@ -145,15 +152,27 @@ async def checked(pull_request: str) -> tuple[str, int, str]:
     return found.url, number, found.title
 
 
-def refuse_merge_on_own(repos: list[str], stop: str) -> None:
+def refuse_merge_on_own(repos: list[str], stop: str, made: bool = False) -> None:
     """Refuses a pull request goal on Muxxy's own repo that would merge: a change there waits for the people who may
-    approve it (change_gate.py), and a pull request someone else wrote names none of them. It may review, and review
-    and fix, and a person merges it."""
-    if stop == goal_types.MERGE and muxxy_devs.on_muxxy(repos):
-        raise errors.YoursToFix(
-            f"Muxxy does not merge a pull request it did not open on its own repo, {muxxy_devs.own_repo()}. Stop after "
-            "Review, comment, and fix, and merge it yourself"
-        )
+    approve it (change_gate.py), and a pull request Muxxy did not open names none of them. It may review, and review
+    and fix, and a person merges it. The refusal says what the person who asks can do: a sysadmin merges it, and a
+    Muxxy dev, trusted or not, needs a sysadmin's approval, since its commits came from outside Muxxy
+    (change_gate.need_of).
+
+    made: whether the goal is made already and is being changed, so it keeps the stop it has."""
+    if stop != goal_types.MERGE or not muxxy_devs.on_muxxy(repos):
+        return
+    stops = KEEPS_ITS_STOP if made else PICK_ANOTHER_STOP
+    merges = SYSADMIN_APPROVES if owners.asking_role() == access_levels.MUXXY_DEV else MERGE_IT_YOURSELF
+    raise errors.YoursToFix(f"{NOT_BY_ITSELF} {stops} {merges}")
+
+
+def refuse_merging(goal: dict[str, Any]) -> None:
+    """Refuses to turn merging on for a goal made already (store.update), by the repo its pull request is in: the
+    goal's own list of repos can change in the same save."""
+    pull = goal.get("pull_request")
+    repos = [code_hosts.pr_number(str(pull))[0]] if pull else list(goal.get("repos") or [])
+    refuse_merge_on_own(repos, goal_types.MERGE, made=True)
 
 
 # The unique index that holds a pull request to one open goal (planner migration 0132).

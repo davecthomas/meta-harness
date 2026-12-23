@@ -6249,6 +6249,9 @@ database. Nothing the workflow or a request says counts as an approval. When any
 fails and is tried again, and nothing merges. The workflow asks the same gate once a review passed (`approval_due`,
 patch `own-repo-approval`), so a change that waits says so before a merge is tried.
 
+Muxxy never merges a pull request it did not open here by itself. A goal on one stops after its review or its fixes,
+when it is made and at every edit (`pull_request_goal.refuse_merge_on_own`), and a person presses Merge.
+
 **An approval** is a row of `tasks.approval` (`tasks/approvals.py`): who gave it, the commit, its files and a hash of
 the issue's words. It holds through Muxxy's own updates, such as the base brought in or a failed check fixed, while
 they stay inside those files and touch no held path. A YOLO holds through every update Muxxy makes. Either one ends,
