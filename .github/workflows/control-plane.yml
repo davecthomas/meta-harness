@@ -44,10 +44,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 deploy/checks_scope.py "$GITHUB_EVENT_NAME" "$GITHUB_SHA" >>"$GITHUB_OUTPUT"
 
-  # In parts, side by side, as the sandbox check's Python parts split them (tests/test_deploy.py checks both): as one
-  # job the suite took about seven minutes. On a pull request each part also records which lines its tests ran, for
-  # the report below. Coverage's sys.monitoring core adds almost nothing to the run (a walk of the Task Manager's
-  # facts took 20 s with it, 46 s with the old core and 21 s with none), so the suite runs once for both.
+  # In parts, side by side: as one job the suite took about seven minutes. The first two parts run, between them, the
+  # folders the sandbox check's first Python part names, and the last part ignores exactly those
+  # (tests/test_deploy.py checks both). The planner's folder is cut by file name: the first part runs the files a
+  # pattern matches, and the second runs the folders without them, so a new file is in one of the two without a
+  # change here. As one part those folders ran 11 to 14.5 minutes against a 15-minute limit. On Dec 22, 2026 the
+  # limit stopped the part four times with no test failed, once on main, where it held a deploy back. The planner's
+  # folder is most of that time: on the pull request that cut it, its tests took 12 minutes and the other two
+  # folders' took 73 seconds, so a cut between folders would not have been enough.
+  #
+  # On a pull request each part also records which lines its tests ran, for the report below. Coverage's
+  # sys.monitoring core adds almost nothing to the run (a walk of the Task Manager's facts took 20 s with it, 46 s
+  # with the old core and 21 s with none), so the suite runs once for both.
   test-parts:
     name: control plane tests part (${{ matrix.part }})
     needs: scope
@@ -55,15 +63,20 @@ jobs:
     # A console-only change runs the tests that read the console in the console's own job.
     if: ${{ !cancelled() && !contains(fromJSON(needs.scope.outputs.skip || '[]'), 'control plane tests') }}
     runs-on: ubuntu-24.04
-    # The planner part takes close to 10 minutes with coverage on a pull request, and a slow runner went over.
-    timeout-minutes: 15
+    # The limit only stops a stuck job, so it is twice the longest a part has taken: 9 minutes 35 seconds, for the
+    # rest, whose time runs from 5 minutes to that with the runner it gets. Twice its usual time is the room Muxxy
+    # asks of any repo's check (supervisor/failures.py, ROOM).
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
-          - part: planner, runs and events
-            tests: tests/planner tests/run_service tests/events
+          - part: planner 1 of 2
+            tests: tests/planner/test_[a-i]*.py
             data: planner
+          - part: planner 2 of 2, runs and events
+            tests: tests/planner tests/run_service tests/events --ignore-glob=tests/planner/test_[a-i]*.py
+            data: runs
           - part: the rest
             tests: --ignore=tests/planner --ignore=tests/run_service --ignore=tests/events
             data: rest
