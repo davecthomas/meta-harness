@@ -6310,7 +6310,10 @@ one may have failed. If any of this is in doubt, the merge deploys. A deploy sta
    failed apply isn't rolled back. Add any new Google Cloud role the deploy needs in an earlier pull request.
 3. **Build the edge image and move the VM.** The first apply changes only the VM (`-target`), and the update
    runs on it. The edge and the console move once the VM runs the commit, so the console never calls a route the
-   running services lack. A VM that rolled back leaves both on the old commit.
+   running services lack. A VM that rolled back leaves both on the old commit. A deploy that starts the VM again
+   waits first, for up to 5 minutes, for the VM to say its new boot began (`vm_await_change`). A restart at a new
+   size alone deploys the commit the VM already ran, and until the startup script writes `running` the VM's report
+   is still the last boot's. A report that never changes goes to the smoke task with a warning.
 4. **Run the smoke task** with a $0.25 limit per try and at most two tries (`smoke.py`). A failure fails the deploy,
    which puts the VM back on the last commit whose smoke task passed. The task is skipped while the kill switch is on
    or the scheduler is draining. After a VM boot, a deploy's own drain that is still on fails the deploy. A person's
