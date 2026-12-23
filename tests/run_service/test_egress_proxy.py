@@ -1,7 +1,9 @@
 """The egress proxy, run as its container runs it: a retired proxy takes no new egress connection and keeps the
-ones it has open, so a replacement beside it cuts no sandbox's work (stack.sh start_egress)."""
+ones it has open, so a replacement beside it cuts no sandbox's work (stack.sh start_egress). And its control
+listener binds its address on the ordinary network, whatever its hostname resolves to."""
 
 import http.server
+import importlib.util
 import os
 import signal
 import socket
@@ -9,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -93,3 +96,55 @@ def test_a_retired_proxy_refuses_new_egress_and_finishes_what_it_has_open(proxy,
     assert b"200" in _ask(held, upstream), "a connection open before it retired goes on"
     assert b"200" in _ask(_connect(control), upstream), "the worker still reaches sandboxes through it"
     assert process.poll() is None, "it runs on until the deploy removes it"
+
+
+def _proxy_with(monkeypatch, *, leaves_by: str | None, hostname_is: str):
+    """The proxy's module on a machine whose route out leaves by one address (None: it has no route out) and whose
+    hostname resolves to another. Only the module's own view of `socket` changes."""
+    spec = importlib.util.spec_from_file_location("egress_proxy_under_test", PROXY)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    asked = []
+
+    class Datagram:
+        def __init__(self, family, kind) -> None:
+            assert (family, kind) == (socket.AF_INET, socket.SOCK_DGRAM), "a datagram socket sends nothing to connect"
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc) -> None:
+            pass
+
+        def connect(self, address) -> None:
+            asked.append(address)
+            if leaves_by is None:
+                raise OSError(101, "Network is unreachable")
+
+        def getsockname(self):
+            return (leaves_by, 40000)
+
+    fake = types.SimpleNamespace(
+        socket=Datagram,
+        AF_INET=socket.AF_INET,
+        SOCK_DGRAM=socket.SOCK_DGRAM,
+        gethostname=lambda: "7753c3fc5ed7",
+        gethostbyname=lambda name: hostname_is,
+    )
+    monkeypatch.setattr(module, "socket", fake)
+    return module, asked
+
+
+def test_the_control_listener_binds_the_address_the_route_out_leaves_by(monkeypatch):
+    """Docker started the proxy again with the VM, on its ordinary network and on three runs' networks. Its
+    hostname was its address on a run's network, the listener bound there, and the worker reached no sandbox:
+    every run stopped with "the harness server was not ready within 1 min"."""
+    module, asked = _proxy_with(monkeypatch, leaves_by="172.18.0.2", hostname_is="172.24.0.2")
+    assert module.ordinary_address() == "172.18.0.2"
+    assert asked == [module.ROUTE_OUT]
+
+
+def test_a_proxy_with_no_route_out_binds_its_hostnames_address_and_says_so(monkeypatch, capsys):
+    module, _asked = _proxy_with(monkeypatch, leaves_by=None, hostname_is="172.18.0.2")
+    assert module.ordinary_address() == "172.18.0.2"
+    assert "no route out" in capsys.readouterr().out
