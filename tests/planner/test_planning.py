@@ -586,6 +586,18 @@ def test_a_feature_goal_saved_without_starting_plans_when_it_is_first_resumed(wo
     assert [t["task_type"] for t in tasks.tasks.values()] == ["plan"]
 
 
+def test_a_goal_canceled_before_it_was_planned_is_planned_as_it_is_reopened(world):
+    client, _, _, tasks = world
+    goal = _feature(client, start=False)
+    assert client.post(f"/v1/goals/{goal['id']}/cancel", headers=OPERATOR).json()["status"] == "canceled"
+    assert not tasks.tasks
+
+    reopened = client.post(f"/v1/goals/{goal['id']}/reopen", headers=OPERATOR).json()
+
+    assert reopened["status"] == "planning"
+    assert [(t["task_type"], t["goal_id"]) for t in tasks.tasks.values()] == [("plan", goal["id"])]
+
+
 def test_a_fix_goal_needs_a_label_or_issues_and_waits_with_none_open(world, real_plans):
     client, _, _, tasks = world
     bare = client.post("/v1/goals", json={"statement": "Fix bugs", "repos": [REPO]}, headers=OPERATOR)

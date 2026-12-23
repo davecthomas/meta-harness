@@ -13,6 +13,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness import errors, outbound, prompts
@@ -881,6 +882,51 @@ def _remedies(seen: dict) -> list[dict]:
 async def _wait(head: str = "abc1234", pr_url: str = "") -> object:
     request = ChecksRequest(repo="o/r", head_sha=head, task_id="t-1", pr_url=pr_url)
     return await ActivityEnvironment().run(activities.wait_checks, request)
+
+
+@pytest.mark.parametrize(
+    ("answers", "look", "host"),
+    [
+        pytest.param([[RUNNING], [PASS]], 1, {}, id="a check still runs"),
+        pytest.param([[FAIL], [PASS]], 1, {}, id="a failed check was just run again"),
+        pytest.param([[FAIL], [FAIL], [PASS]], 2, {}, id="its new run does not show yet"),
+        pytest.param([[PASS]], 1, {"pending_suites": 1}, id="a workflow has yet to start its jobs"),
+        pytest.param([[PASS]], 1, {"required_checks": ["build"]}, id="a check the base requires has no run"),
+    ],
+)
+async def test_a_wait_for_checks_with_more_to_wait_for_ends_there_once_its_worker_stops(
+    monkeypatch, answers: list[list[CheckRun]], look: int, host: dict[str, object]
+):
+    """A deploy stops the worker as the wait reads the checks, at the read LOOK counts. The wait does not hold the
+    worker for as long as the checks take: its next attempt goes on from what its last heartbeat says it waited."""
+    seen = _checks(monkeypatch, answers, {7: 1})
+    env = ActivityEnvironment()
+    waited: list[int] = []
+    env.on_heartbeat = waited.append
+    read = code_hosts.of().check_runs
+
+    async def read_as_the_worker_stops(repo: str, sha: str) -> list[CheckRun]:
+        found = await read(repo, sha)
+        if seen["reads"] == look:
+            env.worker_shutdown()
+        return found
+
+    def answers_with(answer: object) -> staticmethod:
+        async def answered(repo: str, of: str) -> object:
+            return answer
+
+        return staticmethod(answered)
+
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(read_as_the_worker_stops))
+    for name, answer in {"pending_suites": 0, "required_checks": [], **host}.items():
+        monkeypatch.setattr(code_hosts.GitHub, name, answers_with(answer))
+
+    with pytest.raises(ApplicationError) as stopped:
+        await env.run(activities.wait_checks, ChecksRequest(repo="o/r", head_sha="abc1234", task_id="t-1", base="main"))
+
+    assert stopped.value.type == "WorkerShutdown" and not stopped.value.non_retryable
+    assert seen["reads"] == look, "it reads the checks no more on the worker that stops"
+    assert waited[-1] == (look - 1) * activities.CHECKS_POLL_SECONDS
 
 
 async def test_a_stopped_check_is_started_again_and_a_pass_after_counts(monkeypatch):

@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
 import meta_harness
@@ -376,6 +377,35 @@ async def test_a_check_a_later_merge_canceled_is_judged_by_the_same_check_on_the
     runs["m2"] = [CheckRun("deploy", "completed", FAILED, "apply failed")]
     result = await ActivityEnvironment().run(activities.wait_merge_checks, request)
     assert result.state == "failed" and [f.name for f in result.failed] == ["deploy"]
+
+
+async def test_a_wait_for_a_merges_checks_ends_there_once_its_worker_stops(monkeypatch):
+    """A deploy stops the worker while a merge's checks run. The wait does not hold the worker until they end: its
+    next attempt goes on from what its last heartbeat says it waited."""
+    from meta_harness.code_hosts import CheckRun
+    from meta_harness.run_service.shared import MergeChecksRequest
+
+    env = ActivityEnvironment()
+    waited: list[int] = []
+    env.on_heartbeat = waited.append
+    reads: list[str] = []
+
+    async def check_runs(repo: str, sha: str) -> list[CheckRun]:
+        reads.append(sha)
+        env.worker_shutdown()
+        return [CheckRun("deploy", *(("in_progress", None) if len(reads) == 1 else ("completed", PASSED)), "")]
+
+    async def no_wait(seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(check_runs))
+    monkeypatch.setattr(activities.asyncio, "sleep", no_wait)
+
+    with pytest.raises(ApplicationError) as stopped:
+        await env.run(activities.wait_merge_checks, MergeChecksRequest(repo="o/r", merge_sha="m1", base="main"))
+
+    assert stopped.value.type == "WorkerShutdown" and not stopped.value.non_retryable
+    assert (reads, waited) == (["m1"], [0]), "it reads the checks no more on the worker that stops"
 
 
 def _compares(monkeypatch, diffs: dict[str, list[dict] | None]):

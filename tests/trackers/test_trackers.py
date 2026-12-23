@@ -44,7 +44,7 @@ async def test_the_github_adapter_comments_on_an_issue_and_says_where():
     ]
 
 
-async def test_an_issue_the_github_adapter_creates_or_closes_carries_the_meta_harness_label():
+async def test_an_issue_the_github_adapter_creates_closes_or_rewrites_carries_muxxys_label():
     apps = Apps({("POST", "/repos/o/r/issues"): ISSUE, ("GET", "/repos/o/r/issues/8"): {**ISSUE, "number": 8}})
     tracker = GitHubTracker(apps, label=lambda: "bot")
 
@@ -55,6 +55,12 @@ async def test_an_issue_the_github_adapter_creates_or_closes_carries_the_meta_ha
 
     assert await tracker.set_status("github:o/r#8", DONE) is True
     assert [call[2] for call in apps.calls[-2:]] == ["/repos/o/r/issues/8/labels", "/repos/o/r/issues/8"]
+
+    await tracker.rewrite("github:o/r#9", "Fix it all", "New body.")
+    assert [call[1:] for call in apps.calls[-2:]] == [
+        ("POST", "/repos/o/r/issues/9/labels", {"labels": ["bot"]}),
+        ("PATCH", "/repos/o/r/issues/9", {"title": "Fix it all", "body": "New body."}),
+    ]
 
 
 async def test_the_github_adapter_creates_the_same_issue_when_given_a_parent():
