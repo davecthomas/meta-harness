@@ -3666,7 +3666,7 @@ HELD_PATHS: dict[str, str] = {
     "src/meta_harness/tasks/pushes.py": "which commits on such a change are Muxxy's own",
     "src/meta_harness/run_service/change_gate.py": "the gate that holds such a change until a person approves it",
     "src/meta_harness/run_service/change_facts.py": "what the gate reads of a pull request",
-    "src/meta_harness/run_service/sandbox.py": "the task sandbox a run is kept in",
+    "src/meta_harness/run_service/sandbox.py": "the sandbox a run is kept in",
     "src/meta_harness/run_service/workflows.py": "when a task's change is reviewed, held, pushed and merged",
     "src/meta_harness/tasks/service.py": "who may retry, merge, approve or raise the spend limit of a task",
     "src/meta_harness/owners.py": "whose tasks and goals a request may read and change",

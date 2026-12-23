@@ -233,8 +233,8 @@ KINDS: dict[str, Kind] = {
     ),
     "needs_sandbox_change": Kind(
         "The task's run stopped: {what}",
-        "It needs {needs}. Edit the issue to do without it, or ask a sysadmin to allow it in the task sandbox. Then "
-        "retry the task.",
+        "It needs {needs}, so edit the issue to do without it, or ask a sysadmin to allow it in the task sandbox, then "
+        "retry.",
     ),
     "canceled_pull_open": Kind(
         "The task and its goal were canceled.", "{Pr} stays open on GitHub, and Muxxy does nothing more for it."
