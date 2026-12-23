@@ -125,16 +125,64 @@ test("the figure picked is what the chart draws, as dollars for spend and once a
   show();
   await screen.findByTestId("activity-chart");
   fireEvent.change(screen.getByLabelText("Show"), { target: { value: "spend" } });
-  fireEvent.click(screen.getByRole("button", { name: "Show as a table" }));
-  const spend = screen.getByRole("table", { name: "Spend per day" });
-  expect(within(spend).getAllByRole("row").map((r) => r.textContent)).toEqual(["DayAll users", "Nov 28$2.50", "Nov 29$0.50", "Nov 30$1.25"]);
+  expect(chart().getAttribute("aria-label")).toBe("Spend per day from Nov 28, 2026 to Nov 30, 2026, $4.25 in all");
 
   fireEvent.change(screen.getByLabelText("Show"), { target: { value: "active_users" } });
   fireEvent.click(screen.getByRole("radio", { name: "By user" }));
-  const active = screen.getByRole("table", { name: "Active users per day" });
-  // System is never an active user, so it draws no series of its own.
-  expect(within(active).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Day", "ana@example.com", "bo@example.com", "Total"]);
-  expect(within(active).getAllByRole("row").map((r) => r.textContent).slice(1)).toEqual(["Nov 28101", "Nov 29000", "Nov 30011"]);
+  expect(chart().getAttribute("aria-label")).toBe("Active users per day from Nov 28, 2026 to Nov 30, 2026, 2 in all");
+  // System is never an active user, so the legend does not name it.
+  expect(names()).toEqual(["ana@example.com", "bo@example.com"]);
+});
+
+// The table's rows, each cell apart.
+const rows = () => within(screen.getByRole("table", { name: "Activity per day" })).getAllByRole("row").map((r) => [...r.children].map((c) => c.textContent).join(" | "));
+const names = () => within(legend()).getAllByRole("button").map((b) => b.textContent);
+
+test("the table has a row for each user on each day they did something, with every figure, and sorts by any", async () => {
+  show();
+  await screen.findByTestId("activity-chart");
+  fireEvent.click(screen.getByRole("radio", { name: "By user" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show as a table" }));
+  // A user is a row, never a column, so another user makes the table longer and no wider.
+  expect(rows()).toEqual([
+    "Day | User | Pull requests merged | Goals started | Documents reviewed | Goals met | Tasks run | Spend",
+    "Nov 30 | bo@example.com | 3 | 2 | 1 | 0 | 0 | $1.25",
+    "Nov 29 | System | 1 | 0 | 0 | 0 | 0 | $0.50",
+    "Nov 28 | ana@example.com | 3 | 1 | 0 | 0 | 2 | $2.50",
+  ]);
+  const by = (heading: string) => {
+    fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: heading }));
+    return rows().slice(1).map((r) => r.split(" | ")[1]);
+  };
+  expect(by("Spend")).toEqual(["ana@example.com", "bo@example.com", "System"]);
+  expect(by("User")).toEqual(["System", "ana@example.com", "bo@example.com"]);
+
+  // A user hidden from the chart leaves the table too.
+  fireEvent.click(within(legend()).getByRole("button", { name: "System" }));
+  expect(rows().slice(1).map((r) => r.split(" | ")[1])).toEqual(["ana@example.com", "bo@example.com"]);
+});
+
+test("the table of all users has a row for every day", async () => {
+  show();
+  await screen.findByTestId("activity-chart");
+  fireEvent.click(screen.getByRole("button", { name: "Show as a table" }));
+  expect(rows()).toEqual([
+    "Day | Pull requests merged | Goals started | Documents reviewed | Goals met | Tasks run | Spend | Active users",
+    "Nov 30 | 3 | 2 | 1 | 0 | 0 | $1.25 | 1",
+    "Nov 29 | 1 | 0 | 0 | 0 | 0 | $0.50 | 0",
+    "Nov 28 | 3 | 1 | 0 | 0 | 2 | $2.50 | 1",
+  ]);
+});
+
+// The User activity tab left out a user whose pull requests had all closed without merging, beside their tasks and spend.
+test("a user with none of the figure picked is named with None, and their other work is in the table", async () => {
+  const cy = { user: "cy@example.com", values: { ...none, tasks_run: [0, 5, 0], spend: [0, 4, 0], active_users: [0, 1, 0] }, by_type: { goals_started: {} } };
+  show(() => json({ ...ACTIVITY, users: [...ACTIVITY.users.slice(0, 2), cy, ACTIVITY.users[2]] }));
+  await screen.findByTestId("activity-chart");
+  fireEvent.click(screen.getByRole("radio", { name: "By user" }));
+  expect(names()).toEqual(["ana@example.com", "bo@example.com", "cy@example.com: None", "System"]);
+  fireEvent.click(screen.getByRole("button", { name: "Show as a table" }));
+  expect(rows()).toContain("Nov 29 | cy@example.com | 0 | 0 | 0 | 0 | 5 | $4.00");
 });
 
 test("goals started is drawn by goal type too, and hiding a type takes it out of its tile", async () => {
@@ -185,11 +233,16 @@ test("Trust score draws a line per Muxxy dev who has one, and one at the score t
   expect(Number(guide.getAttribute("y1"))).toBeCloseTo(low + (high - low) * 0.75, 1);
   expect(guide.getAttribute("y2")).toBe(guide.getAttribute("y1"));
   expect(screen.getByTestId("trust-legend").textContent).toContain("Trusted at 75%");
-  // Scores do not add up: the table gives each one, and no total.
+  // Scores do not add up: the table gives each one, and no total. Ana has no score on the first day, so no row.
   fireEvent.click(screen.getByRole("button", { name: "Show as a table" }));
-  const table = within(screen.getByRole("table"));
-  expect(table.getAllByRole("columnheader").map((head) => head.textContent)).toEqual(["Day", "ana@example.com", "dee@example.com"]);
-  expect(table.getAllByRole("cell").map((cell) => cell.textContent)).toEqual(expect.arrayContaining(["No score yet", "67%", "80%", "50%"]));
+  expect(within(screen.getByRole("table")).getAllByRole("row").map((row) => row.textContent)).toEqual([
+    "DayMuxxy devTrust score",
+    "Nov 30ana@example.com80%",
+    "Nov 30dee@example.com60%",
+    "Nov 29ana@example.com67%",
+    "Nov 29dee@example.com60%",
+    "Nov 28dee@example.com50%",
+  ]);
 
   fireEvent.click(within(screen.getByTestId("trust-legend")).getByRole("button", { name: "dee@example.com" }));
   expect(lines()).toEqual(new Set(["ana@example.com"]));

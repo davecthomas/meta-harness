@@ -1,6 +1,6 @@
 // Created by Muxxy in run t-8f97769a8e61:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import type { ComponentProps, ReactNode } from "react";
+import type { CSSProperties, ComponentProps, ReactNode } from "react";
 import { ActionIcon, Group, NativeSelect, Table } from "@mantine/core";
 import { IconArrowsSort } from "@tabler/icons-react";
 import { RowCards } from "./RowCards";
@@ -20,8 +20,8 @@ export type Column<R> = {
   first?: Direction;
   // The column that names the row: it fills the card's top and has the name cell's room.
   name?: boolean;
-  // Room for the cell and a test id for it.
-  cellProps?: { maw?: number; "data-testid"?: string };
+  // Room for the cell and a test id for it. style: for a column that does not name the row.
+  cellProps?: { maw?: number; "data-testid"?: string; style?: CSSProperties };
 };
 
 // The sort a list shows: the column and direction, and what a press and the phone's menu do.
@@ -47,6 +47,12 @@ export function ColumnTable<R>(props: {
   cardActions?: (row: R) => ReactNode;
   rowProps?: (row: R, index: number) => ComponentProps<typeof Table.Tr>;
   picked?: number;
+  // What the table is, for one with no heading of its own over it.
+  caption?: string;
+  // The least width the table takes before it scrolls sideways, and the height it scrolls within, its headings
+  // staying in view.
+  minWidth?: number;
+  maxHeight?: number;
 }) {
   const { columns, sort } = props;
   const sortable = columns.filter((c) => c.value);
@@ -95,14 +101,15 @@ export function ColumnTable<R>(props: {
   return (
     <RowCards
       before={menu || undefined}
+      maxHeight={props.maxHeight}
       table={
-        <DataTable head={head} sorted={marks} presses={presses}>
+        <DataTable head={head} sorted={marks} presses={presses} caption={props.caption} minWidth={props.minWidth} maxHeight={props.maxHeight}>
           {props.rows.map((r, i) => (
             <Table.Tr key={props.rowKey(r)} {...props.rowProps?.(r, i)}>
               {props.lead && <Table.Td w={36}>{props.lead(r)}</Table.Td>}
               {columns.map((c) =>
                 c.name ? (
-                  <NameCell key={c.key} {...c.cellProps}>{c.cell(r)}</NameCell>
+                  <NameCell key={c.key} maw={c.cellProps?.maw} data-testid={c.cellProps?.["data-testid"]}>{c.cell(r)}</NameCell>
                 ) : (
                   <Table.Td key={c.key} {...c.cellProps}>{c.cell(r)}</Table.Td>
                 ),

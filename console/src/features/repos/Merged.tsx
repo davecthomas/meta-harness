@@ -68,6 +68,7 @@ export function Merged() {
               views={{ label: "Repos", value: view, data: VIEWS, onChange: setView }}
               trendOnly={{ on: trendOnly, onChange: setTrendOnly }}
               nothing="None merged"
+              numbers={{ each: "Repo", figure: "Pull requests merged" }}
               testId="merged-chart"
               legendTestId="merged-legend"
             />

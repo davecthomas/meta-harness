@@ -132,7 +132,7 @@ test("an admin sees the AI costs' totals, the chart with its trend, where the mo
   expect(screen.getByTestId("cost-chart").querySelectorAll("path[data-series]").length).toBe(3);
   fireEvent.click(screen.getByRole("radio", { name: "Table" }));
   expect(screen.queryByTestId("cost-chart")).toBeNull();
-  expect(screen.getByTestId("chart-table").textContent).toContain("Total");
+  expect(within(screen.getByTestId("chart-table")).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Day", "Model", "Cost", "Total that day"]);
   expect(window.localStorage.getItem("mh:cost-chart-view")).toBe("table");
   fireEvent.click(screen.getByRole("radio", { name: "Area" }));
   expect(screen.getByTestId("cost-legend").textContent).toBe("AICloudTrend");

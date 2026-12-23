@@ -425,7 +425,7 @@ export function CostExplorer({ fixed, between, beside, after, byUser = false }: 
 
           <FoldSection id="cost-chart" title={`${category === "cloud" ? "Cloud cost" : category === "ai" ? "AI cost" : "Cost"} per ${per}, by ${breakdown.label.toLowerCase()}${byUser && !own && category === "ai" ? `, for ${whose(users, people.data ?? undefined)}` : ""}`}>
           <Paper p="md" mb="lg" withBorder>
-            {costs.total > 0 ? <CostChart costs={costs} order={order} label={label} hide={hide} /> : <Empty>Nothing was spent in this range{Object.keys(filters).length ? " with these filters" : ""}.</Empty>}
+            {costs.total > 0 ? <CostChart costs={costs} order={order} each={breakdown.label} label={label} hide={hide} /> : <Empty>Nothing was spent in this range{Object.keys(filters).length ? " with these filters" : ""}.</Empty>}
           </Paper>
           </FoldSection>
 

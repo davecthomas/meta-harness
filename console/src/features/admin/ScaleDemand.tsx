@@ -1,5 +1,6 @@
 import { Paper, Text } from "@mantine/core";
 import type { SlotsNeeded, VmDemand, VmDemandDay } from "../../api";
+import { cell, timeCell, type Cell } from "../../components/ChartTable";
 import { SeriesChart, bucketLabel, countText } from "../../components/SeriesChart";
 import { LabelTip } from "../../components/ui";
 import { counted, number, percent } from "../../display";
@@ -27,6 +28,9 @@ export const withSpare = (sized: SlotsNeeded): number => sized.slots_with_spare 
 
 // "15% spare", or nothing when the spare adds no sandbox.
 export const spareSaid = (sized: SlotsNeeded): string => (withSpare(sized) > sized.slots_needed ? `${percent(sized.spare_percent)} spare` : "");
+
+// A count in the table, or a dash where there is none.
+const counts = (n: number | null): Cell => (n === null ? cell("–", null) : cell(number(n), n));
 
 export function ScaleDemand({ demand }: { demand: VmDemand }) {
   const days = demand.days;
@@ -59,13 +63,15 @@ export function ScaleDemand({ demand }: { demand: VmDemand }) {
         missing={MISSING}
         nothing="None wanted"
         tip={(i) => <DayTip day={days[i]} minutes={minutes} />}
-        table={{
+        numbers={{
           columns: ["Day", "Wanted", NAMES[ALIVE], NAMES[WAITING], SLOTS, "Minutes work waited"],
           rows: days.map((day) => [
-            bucketLabel(day.day, "day"),
-            ...(day.recorded ? [day.demand, day.alive, day.waiting].map((n) => number(n)) : [MISSING, "–", "–"]),
-            day.slots === null ? "–" : number(day.slots),
-            day.recorded ? number(day.waited_minutes) : "–",
+            timeCell(bucketLabel(day.day, "day"), day.day),
+            day.recorded ? counts(day.demand) : cell(MISSING, null),
+            counts(day.recorded ? day.alive : null),
+            counts(day.recorded ? day.waiting : null),
+            counts(day.slots),
+            counts(day.recorded ? day.waited_minutes : null),
           ]),
         }}
         overlay={(at, plot) => (
