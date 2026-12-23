@@ -40,6 +40,8 @@
  "fix-check-limit": ["limit", "name", "step", "usual"],
  "fix-check-limit-no-step": ["limit", "name", "usual"],
  "fix-check": ["name", "summary"],
+ "first-change": [],
+ "first-change-input": ["given"],
  "fix-conflict": ["base"],
  "fix-failed": [],
  "fix-findings-summary": ["summary"],

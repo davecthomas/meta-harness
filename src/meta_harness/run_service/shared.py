@@ -572,6 +572,25 @@ def needs_person(text: str | None) -> bool:
     return (text or "").strip().lower().startswith(NEEDS_PERSON_REASON.lower())
 
 
+# How a review, or a check of the base branch, says that the work is safe or possible only after another change has
+# merged by itself: its finding starts with this and goes on to say what that change is. A coding or fix run says the
+# same with its needs_work tool. Each ends the task's work with the one cause needs_work, which Muxxy waits out
+# (supervisor/failures.py), since no fix run can put two pull requests' work in one.
+NEEDS_CHANGE_REASON = "Needs another change first:"
+# How much of what a model says that change is a task's record keeps.
+CHANGE_CHARS = 500
+
+
+def needs_change(findings: list[dict[str, Any]]) -> str:
+    """The change that must merge first, in the words of the first of these findings that blocks and says so
+    (NEEDS_CHANGE_REASON), however it cased them. "" when none does."""
+    for finding in findings:
+        body = str(finding.get("body") or "").strip()
+        if finding.get("blocking") is not False and body.lower().startswith(NEEDS_CHANGE_REASON.lower()):
+            return body[len(NEEDS_CHANGE_REASON) :].strip()[:CHANGE_CHARS]
+    return ""
+
+
 # What a fix round was asked to fix: failed checks, a review's findings, a security review's findings, or a conflict
 # with the base. The record of a round that changed nothing names it with these, and said.py ASKED_FOR words each. A
 # fix round's summary records it too (pull_request_summary v3, whose schema lists ASKS), so a fix run is told every

@@ -39,6 +39,27 @@ from meta_harness import ai, work
 
 log = logging.getLogger("meta_harness.planner")
 
+# What a drafted issue says, whoever asked for it: a part of a split, or the change another issue needs first
+# (first_changes.py). `compose` writes its body.
+ISSUE_FIELDS: dict[str, Any] = {
+    "title": {"type": "string", "description": "What the issue changes, under 80 characters."},
+    "what": {"type": "string", "description": "What to change and why, in two to five plain sentences."},
+    "outcome": {
+        "type": "string",
+        "description": "The result a reviewer can see or run when the issue is done, in one sentence.",
+    },
+    "paths": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "The files or directories this issue changes, from the original's.",
+    },
+    "checks": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "Shell commands that pass only when the issue is done, such as its tests.",
+    },
+}
+
 DRAFT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -48,25 +69,7 @@ DRAFT_SCHEMA = {
             "items": {
                 "type": "object",
                 "properties": {
-                    "title": {"type": "string", "description": "What the part changes, under 80 characters."},
-                    "what": {
-                        "type": "string",
-                        "description": "What to change and why, in two to five plain sentences.",
-                    },
-                    "outcome": {
-                        "type": "string",
-                        "description": "The result a reviewer can see or run when the part is done, in one sentence.",
-                    },
-                    "paths": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "The files or directories this part changes, from the original's.",
-                    },
-                    "checks": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Shell commands that pass only when the part is done, such as its tests.",
-                    },
+                    **ISSUE_FIELDS,
                     "needs": {
                         "type": "array",
                         "items": {"type": "integer"},
@@ -79,7 +82,7 @@ DRAFT_SCHEMA = {
                         "needs none of their changes, even where it changes the same files.",
                     },
                 },
-                "required": ["title", "what", "outcome", "paths", "checks", "needs", "stands_alone"],
+                "required": [*ISSUE_FIELDS, "needs", "stands_alone"],
                 "additionalProperties": False,
             },
         }
@@ -448,12 +451,19 @@ async def close_done(tracker: Tracker, links: list[dict], goal: dict | None = No
     return closed
 
 
-async def draft(
-    issue: Issue, titles: list[str], transport: httpx.AsyncBaseTransport | None = None, origin: str = ""
-) -> tuple[list[dict[str, str]], str, str]:
-    """One model call that drafts a held issue's parts, each a complete issue body. Returns the drafts as
-    {title, body}, the model and what it cost. ORIGIN: each part's `Split from` line for an issue not filed yet
-    (`origin_line`), as the issue builder splits a draft; by default the line names the issue's ref."""
+async def write(
+    told: prompts.Prompt,
+    given: prompts.Prompt,
+    schema: dict[str, Any],
+    transport: httpx.AsyncBaseTransport | None = None,
+    again: str = "Try Split again",
+) -> tuple[dict[str, Any], str, str]:
+    """One call to the model that writes issues. Returns what it wrote, the model and what it cost. again: what a
+    person does when it did not finish.
+
+    Raises:
+        SplitError: The model could not be asked, or did not finish.
+    """
     # Here, not at the top: updates reads this module to tell a split issue apart.
     from meta_harness.planner import updates
 
@@ -463,21 +473,14 @@ async def draft(
     # deployment that reads files uses the status update model.
     model = ai_models.first_model("write") or updates.settings()["model"]
     engine, _, name = model.partition(":")
-    shown = {
-        "title": issue.title,
-        "body": issue.body[:20000],
-        "paths": issue.paths,
-        "checks": issue.checks,
-        "suggested_titles": titles,
-    }
     try:
         answer = await ai.ask(
             work.current(),
             "write",
             f"{engine}:{name}",
-            writing_rules.after(charter.after(draft_prompt())),
-            prompts.render("split-issue-input", issue=json.dumps(shown, indent=1)),
-            DRAFT_SCHEMA,
+            writing_rules.after(charter.after(told)),
+            given,
+            schema,
             max_tokens=4000,
             transport=transport,
             timeout=120,
@@ -487,7 +490,41 @@ async def draft(
     result = answer.raw
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
-        raise SplitError(f"the model did not finish ({result.get('finish_reason')}).", "Try Split again")
+        raise SplitError(f"the model did not finish ({result.get('finish_reason')}).", again)
+    return data, model, str(result.get("usd_cost") or "0")
+
+
+async def plain(parts: list[dict[str, Any]]) -> list[tuple[str, str, str]]:
+    """Each drafted issue's title, what and outcome after the writing pass, since a person reads them. What `compose`
+    puts around them (paths, checks, the origin) is fixed and stays exact."""
+    titles, whats, outcomes = await asyncio.gather(
+        outbound.plain([" ".join(str(p.get("title") or "").split())[:200] for p in parts], outbound.TITLE),
+        outbound.plain([str(p.get("what") or "") for p in parts], outbound.BODY, outbound.ENGINEER),
+        outbound.plain([str(p.get("outcome") or "") for p in parts], outbound.BODY, outbound.ENGINEER),
+    )
+    return [(str(t).strip(), str(w).strip(), str(o).strip()) for t, w, o in zip(titles, whats, outcomes, strict=True)]
+
+
+def named(part: dict[str, Any], field: str, otherwise: list[str]) -> list[str]:
+    """A drafted issue's paths or checks, less the empty ones, or the original's when it names none."""
+    return [str(each).strip() for each in part.get(field) or [] if str(each).strip()] or otherwise
+
+
+async def draft(
+    issue: Issue, titles: list[str], transport: httpx.AsyncBaseTransport | None = None, origin: str = ""
+) -> tuple[list[dict[str, str]], str, str]:
+    """One model call that drafts a held issue's parts, each a complete issue body. Returns the drafts as
+    {title, body}, the model and what it cost. ORIGIN: each part's `Split from` line for an issue not filed yet
+    (`origin_line`), as the issue builder splits a draft; by default the line names the issue's ref."""
+    shown = {
+        "title": issue.title,
+        "body": issue.body[:20000],
+        "paths": issue.paths,
+        "checks": issue.checks,
+        "suggested_titles": titles,
+    }
+    given = prompts.render("split-issue-input", issue=json.dumps(shown, indent=1))
+    data, model, cost = await write(draft_prompt(), given, DRAFT_SCHEMA, transport)
     drafts = []
     drafted = data.get("parts") or []
     if len(drafted) > (most := split_rule.max_parts()):
@@ -495,22 +532,18 @@ async def draft(
             f"the model drafted {len(drafted)} parts, more than the {most} one issue may become.",
             "Try Split again, or raise the planner's Most tasks from one issue setting",
         )
-    paths_of = [[str(p).strip() for p in part.get("paths") or [] if str(p).strip()] or issue.paths for part in drafted]
+    paths_of = [named(part, "paths", issue.paths) for part in drafted]
     waits = order(drafted, paths_of)
     kept = [place for place, part in enumerate(drafted) if " ".join(str(part.get("title") or "").split())]
     parts = [drafted[place] for place in kept]
     after = _kept_waits(waits, kept)
-    # The operator reads the parts before they are filed: each title and each part's own words go through the
-    # writing pass here. The lines composed around them (paths, checks, Split from) are fixed and stay exact.
-    titles, whats, outcomes = await asyncio.gather(
-        outbound.plain([" ".join(str(p.get("title") or "").split())[:200] for p in parts], outbound.TITLE),
-        outbound.plain([str(p.get("what") or "") for p in parts], outbound.BODY, outbound.ENGINEER),
-        outbound.plain([str(p.get("outcome") or "") for p in parts], outbound.BODY, outbound.ENGINEER),
-    )
-    for place, part, title, what, outcome, waits_for in zip(kept, parts, titles, whats, outcomes, after, strict=True):
-        checks = [str(c).strip() for c in part.get("checks") or [] if str(c).strip()] or issue.checks
-        text = compose(str(what).strip(), str(outcome).strip(), paths_of[place], checks, issue.ref, waits_for, origin)
-        drafts.append({"title": str(title).strip(), "body": text})
+    # The operator reads the parts before they are filed.
+    words = await plain(parts)
+    for place, part, (title, what, outcome), waits_for in zip(kept, parts, words, after, strict=True):
+        checks = named(part, "checks", issue.checks)
+        drafts.append(
+            {"title": title, "body": compose(what, outcome, paths_of[place], checks, issue.ref, waits_for, origin)}
+        )
     if not drafts:
         raise SplitError("the model drafted no parts.", "Try Split again, or run the issue as one")
-    return drafts, model, str(result.get("usd_cost") or "0")
+    return drafts, model, cost

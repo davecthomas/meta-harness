@@ -6,17 +6,19 @@ loop.WAIT_LONGEST and asks a person, naming what it waited for: one rule (rules.
 other waits end by themselves (rules.ENDS_ITSELF)."""
 
 import dataclasses
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from meta_harness import db, migrations, said
-from meta_harness.planner import actions
+from meta_harness.passes import Woken
+from meta_harness.planner import actions, store as goal_store
 from meta_harness.supervisor import explain, failures, loop, rules
 from meta_harness.supervisor.loop import WAIT_LONGEST, Supervisor
 from meta_harness.supervisor.rules import Facts, decide
 
-from .test_loop import Events, Host, Tasks, Workflows, _standing
+from .test_loop import Events, Host, Tasks, Workflows, _goal, _standing
 
 CHANGE = "the pagination API that issue 412 adds"
 WAITS = Facts(
@@ -39,7 +41,7 @@ def test_a_task_whose_run_needs_a_change_waits_for_the_base_to_move_and_names_th
     assert decision.facts == {"change": CHANGE}
     text = said.say(decision.reason, {"detail": "low"}, decision.kind, decision.facts).text
     assert text == (
-        f"The task needs another change merged first: {CHANGE}. Muxxy runs it again once the default branch changes."
+        f"The task needs another change merged first: {CHANGE}. Muxxy goes on with it once the default branch changes."
     )
 
 
@@ -118,6 +120,53 @@ def test_a_stale_wait_asks_the_person_in_their_needs_and_a_live_one_does_not():
     stale = {**task, "standing": {"owner": "operator", "situation": "waits_for_work_stale"}}
     assert not actions.waits_on_operator(waiting) and actions.after_failure(waiting) == ""
     assert actions.waits_on_operator(stale) and actions.after_failure(stale) == "retry"
+
+
+NAMED = dataclasses.replace(WAITS, change_issue="o/r#8", base_moved=True)
+
+
+@pytest.mark.parametrize("status", ["failed", "review_unresolved"])
+@pytest.mark.parametrize("level", LEVELS)
+def test_a_task_waits_for_the_issue_that_makes_its_change_and_no_other_merge_runs_it_again(level: str, status: str):
+    facts = dataclasses.replace(NAMED, status=status, pull="open", number=7, autonomy=level, stale=True)
+
+    decision = decide(facts)
+
+    assert (decision.owner, decision.action, decision.kind) == ("supervisor", "wait", "waits_for_issue")
+    assert decision.facts == {"change": CHANGE, "key": "o/r#8"}
+    text = said.say(decision.reason, {"detail": "low"}, decision.kind, decision.facts).text
+    assert text == (
+        "The task needs another change merged first, and o/r#8 makes it. Muxxy goes on with the task once o/r#8 closes."
+    )
+
+
+@pytest.mark.parametrize("status", ["failed", "review_unresolved"])
+def test_an_issue_that_makes_the_change_and_that_nothing_works_on_is_asked_about(status: str):
+    facts = dataclasses.replace(NAMED, status=status, pull="open", blocker="o/r#8")
+
+    stuck = decide(dataclasses.replace(facts, dependency="stuck"))
+    unheld = decide(dataclasses.replace(facts, dependency="unheld"))
+    down = decide(dataclasses.replace(facts, blocked_by="github_actions"))
+
+    assert (stuck.owner, stuck.kind) == ("operator", "blocked_on_stuck")
+    assert (unheld.owner, unheld.kind) == ("operator", "blocked_on_unheld")
+    assert (down.owner, down.kind) == ("outside", "blocked_on_outside")
+
+
+def test_while_the_planner_finds_the_issue_no_merge_runs_the_task_again_and_that_wait_goes_stale():
+    facts = dataclasses.replace(WAITS, change_due=True, base_moved=True)
+    decision = decide(facts)
+    assert (decision.owner, decision.action, decision.kind) == ("supervisor", "wait", "waits_for_work_named")
+    assert decide(dataclasses.replace(facts, stale=True)).kind == "waits_for_work_stale"
+
+
+def test_a_stopped_review_goes_back_to_review_once_the_change_may_be_there():
+    parked = dataclasses.replace(WAITS, status="review_unresolved", pull="open", number=7)
+
+    assert decide(parked).kind == "waits_for_work"
+    back = decide(dataclasses.replace(parked, base_moved=True, retry_left=False))
+    assert (back.owner, back.action, back.kind) == ("supervisor", "review", "waits_for_work_review")
+    assert decide(dataclasses.replace(parked, base_moved=True, drives_left=False)).kind == "waits_for_work_stale"
 
 
 def test_every_wait_no_outside_system_ends_goes_stale_by_one_rule():
@@ -267,3 +316,33 @@ async def test_with_the_retry_remedy_off_a_moved_base_starts_nothing_and_a_perso
     await supervisor.pass_once(start + WAIT_LONGEST + timedelta(minutes=1))
 
     assert _standing(task["id"])["situation"] == "waits_for_work_stale" and tasks.driven == []
+
+
+@pytest.mark.db
+@pytest.mark.usefixtures("database")
+async def test_a_task_that_waits_for_an_issue_goes_on_when_it_closes_and_the_events_turn_does_it():
+    """The issue's close wakes the Task Manager, which goes on with the task in that turn. A merge of anything else
+    before then starts no run."""
+    tasks, events, workflows = Tasks(), Events(), Workflows()
+    goal_id, first = _goal("active"), f"github:o/r#{uuid.uuid4().int % 10**12}"
+    task = _waiting(tasks, events, "a" * 40)
+    task.update(goal_id=goal_id, external_ref=f"{first}1", waits_on=[first])
+    with db.connect(autocommit=True) as conn:
+        goal_store.save_link(conn, first, goal_id, "o/r", "open", [], None)
+        goal_store.save_link(conn, task["external_ref"], goal_id, "o/r", "open", [], task["id"])
+    supervisor = Supervisor(tasks, events, workflows, BaseHost("b" * 40))
+    start = datetime.now(UTC)
+    await supervisor.pass_once(start)
+
+    found = _standing(task["id"])
+    assert (found["owner"], found["situation"]) == ("supervisor", "waits_for_issue")
+    assert first.removeprefix("github:") in found["said"]["text"]
+    await supervisor.pass_once(start + WAIT_LONGEST + timedelta(hours=1))
+    assert _standing(task["id"])["situation"] == "waits_for_issue" and tasks.driven == []
+
+    with db.connect(autocommit=True) as conn:
+        goal_store.save_link(conn, first, goal_id, "o/r", "closed", [], None)
+    closed = Woken.by({"event_type": "issue_closed", "goal_id": None, "payload": {"ref": first}})
+    result = await supervisor.pass_once(start + WAIT_LONGEST + timedelta(hours=2), closed)
+
+    assert result.driven == [task["id"]] and tasks.driven[0][1] == "retry"

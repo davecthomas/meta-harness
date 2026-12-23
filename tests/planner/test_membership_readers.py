@@ -12,7 +12,7 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[2] / "src" / "meta_harness"
 # The readers of every task a goal made, by file and function: spend, history, and the goal's own lifecycle.
 EVERY_TASK = {
-    ("planner/auto_split.py", "_too_large_for_a_run"): "joins each task to the goal's held links itself",
+    ("planner/auto_split.py", "stopped"): "joins each task to the goal's held links itself",
     ("planner/budget_api.py", "figures"): "spend: the goal's budget counts every task it paid for",
     ("planner/budget_api.py", "changed"): "spend: the goal's budget counts every task it paid for",
     ("planner/cancel_issues.py", "with_open_pull_request"): "the goal's lifecycle: an ended goal's open pull requests",

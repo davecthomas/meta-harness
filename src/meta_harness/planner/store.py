@@ -1602,6 +1602,15 @@ def waits_of(named: list[str], link: dict[str, Any] | None) -> list[str]:
     return [ref for ref in dict.fromkeys(every) if ref not in without]
 
 
+def add_plan_wait(conn: psycopg.Connection, goal_id: str, ref: str, waits_for: str) -> None:
+    """The goal's issue also waits for this one from now on, beside what its text and its plan name (waits_of)."""
+    conn.execute(
+        "UPDATE planner.issue_link SET plan_depends_on = array_append(coalesce(plan_depends_on, '{}'), %(on)s) "
+        "WHERE ref = %(ref)s AND goal_id = %(goal)s AND NOT %(on)s = ANY(coalesce(plan_depends_on, '{}'))",
+        {"on": waits_for, "ref": ref, "goal": goal_id},
+    )
+
+
 def plan_keep(
     conn: psycopg.Connection,
     goal_id: str,

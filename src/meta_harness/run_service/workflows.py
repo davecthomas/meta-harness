@@ -175,6 +175,7 @@ with workflow.unsafe.imports_passed_through():
         ASKED_SECURITY,
         ALREADY_DONE_REASON,
         NEEDS_PERSON,
+        needs_change,
         needs_person,
         Attempt,
         BaseHealthRequest,
@@ -1433,8 +1434,7 @@ class RunTask:
         if harness.end_reason == "needs_work" and workflow.patched("needs-work-cause"):
             change = str((harness.needs_work or {}).get("what") or "")
             self._because("needs_work", run=attempt, change=change)
-            said = f"run {attempt} needs work that is not on the base branch yet" + (f": {change}" if change else "")
-            raise _failed(said[:500], attempts)
+            raise _failed(_needs_work_said(f"run {attempt}", change), attempts)
         published = None
         if prepared.repo:
             # What a fix run needs, should a security review not pass a workflow change of this run: the task's
@@ -1469,7 +1469,13 @@ class RunTask:
             # Behind a patch, as every change to what a workflow runs is.
             if request.review and workflow.patched("nothing-changed-check"):
                 loop = _Loop(request, prepared, candidate, published, limit, spent, attempts, None)
-                done, said, step = await self._already_done(loop, harness)
+                done, said, step, change = await self._already_done(loop, harness)
+                # The check found that the work waits for another change to merge: the task records that cause, as it
+                # does when its run says so (above), and never that the run changed nothing. Data only: the same
+                # failure is raised, so a recorded history replays as it ran.
+                if change:
+                    self._because("needs_work", run=attempt, change=change)
+                    raise _failed(_needs_work_said(f"run {attempt}", change), attempts)
                 # The check found that no change to the repository can do the work: a person takes a step, and the
                 # task closes with no pull request, its issue held for them. Behind a patch: it ends a workflow
                 # that failed, or closed as already done, before it.
@@ -2532,6 +2538,15 @@ class RunTask:
                             clean_blocked = clean
                             fix = loop.prompt_request("fix", conflict=True)
                     else:
+                        # A finding says the work is safe only once another change has merged by itself. No fix run can
+                        # settle that, and one that cut the pull request down to that change would leave out its task.
+                        # So the loop stops here with that cause, its findings on the pull request, and Muxxy waits for
+                        # the change (supervisor/rules.py _waits_for_work). Behind a patch, asked for only here, so a
+                        # workflow that never meets such a finding replays as it ran.
+                        change = "" if loop.merge_fix else needs_change(findings)
+                        if change and workflow.patched("review-needs-work"):
+                            self._because("needs_work", round=reviews, change=change)
+                            return "review_unresolved", _needs_work_said(f"review round {reviews}", change)
                         clean_blocked = ""
                         previous = {**review, "findings": findings}
                         fix = loop.prompt_request(
@@ -3250,7 +3265,15 @@ class RunTask:
             else "a fix for what the checks and the review found"
         )
         harness, detail = await self._loop_run(
-            loop, prompt, loop.author, "fix", thinking=loop.thinking, merge_base=merge_base, purpose=purpose
+            loop,
+            prompt,
+            loop.author,
+            "fix",
+            thinking=loop.thinking,
+            merge_base=merge_base,
+            purpose=purpose,
+            # A conflict's fix changes none of the work, and a merge's own fix loop ends as before.
+            may_need_work=not fix.conflict and not loop.merge_fix,
         )
         if said and harness is not None and harness.status == "FINISHED":
             resolved = f"its conflict with {loop.published.base} is resolved, and its checks and a review come next"
@@ -3258,6 +3281,12 @@ class RunTask:
         if harness is None or harness.status != "FINISHED":
             self._because("fix_unfinished", round=round_no, cause=self._stopped_by(harness))
             return f"fix round {round_no} on {loop.author.label} did not finish: {detail}"
+        # The fix run said that what it was asked for needs another change merged first: nothing it did is published,
+        # and the loop stops with that cause, as it does when a review says so. Behind a patch, asked for only here.
+        if harness.end_reason == "needs_work" and workflow.patched("fix-needs-work"):
+            change = str((harness.needs_work or {}).get("what") or "")
+            self._because("needs_work", round=round_no, change=change)
+            return _needs_work_said(f"fix round {round_no}", change)
         checks = [check.name for check in fix.failed_checks] if asked == ASKED_CHECKS else []
         republished = await self._publish(
             loop.prepared,
@@ -3294,15 +3323,27 @@ class RunTask:
         from_run: str = "",
         of_pr: bool = True,
         purpose: str = "",
+        may_need_work: bool = False,
     ) -> tuple[HarnessResult | None, str]:
         """A review or fix run on the pull request's branch, or on branch when given ("": the repo's default
         branch), recorded as the task's next attempt. template: the prompt's, when it is not its kind's own.
         from_run: the run whose unpushed commit it goes on from. of_pr: False for a review-tier run that is not
         a review of the pull request, which then takes no review round number. purpose: what the run is for, in
-        words, which a budget hold names."""
+        words, which a budget hold names. may_need_work: the caller reads the end needs_work (_try)."""
         while True:
             harness, detail = await self._one_loop_run(
-                loop, prompt, candidate, kind, thinking, merge_base, branch, template, from_run, of_pr, purpose
+                loop,
+                prompt,
+                candidate,
+                kind,
+                thinking,
+                merge_base,
+                branch,
+                template,
+                from_run,
+                of_pr,
+                purpose,
+                may_need_work,
             )
             last = loop.attempts[-1] if loop.attempts else None
             if last is not None and last.decision == "paused":
@@ -3330,6 +3371,7 @@ class RunTask:
         from_run: str = "",
         of_pr: bool = True,
         purpose: str = "",
+        may_need_work: bool = False,
     ) -> tuple[HarnessResult | None, str]:
         """One review or fix run, once the task and its goal have the budget for it."""
         info = workflow.info()
@@ -3358,6 +3400,7 @@ class RunTask:
             follows=loop.attempts[-1].run_id if loop.attempts else "",
             from_run=from_run,
             attempt=attempt,
+            may_need_work=may_need_work,
         )
         loop.spent += run_spent
         loop.attempts.append(
@@ -3407,19 +3450,20 @@ class RunTask:
             )
         return harness, detail
 
-    async def _already_done(self, loop: "_Loop", harness: HarnessResult) -> tuple[bool, str, str]:
+    async def _already_done(self, loop: "_Loop", harness: HarnessResult) -> tuple[bool, str, str, str]:
         """Whether the base branch already has the work of a task whose run changed nothing, as another model
         that read it says, with what that model found, and the step a person takes when that model found no change
         to the repository can do the work: every blocking finding is such a step, or a clean verdict's summary is
-        one, which is never taken as done. (False, "", "") when no other model could be asked: the task then fails
-        as one that changed nothing always has."""
+        one, which is never taken as done. Last, the change that must merge before the work can be done, when that
+        model found the work waits for one (needs_change). (False, "", "", "") when no other model could be asked: the
+        task then fails as one that changed nothing always has."""
         policy = await self._review_policy(loop)
         if not policy.reviewers:
-            return False, "", ""
+            return False, "", "", ""
         prompt = await self._loop_prompt(loop.prompt_request("already_done", answer=harness.answer or ""))
         for reviewer in policy.reviewers:
             if loop.left() <= 0 and not self._holds():
-                return False, "", ""
+                return False, "", "", ""
             # On the base branch itself: the run's own branch holds nothing the base does not.
             checked, _ = await self._loop_run(
                 loop,
@@ -3436,9 +3480,9 @@ class RunTask:
                 review = checked.review
                 summary = str(review.get("summary") or "").strip()
                 if review.get("verdict") == "clean" and needs_person(summary):
-                    return False, summary[:ALREADY_DONE_CHARS], summary[:ALREADY_DONE_CHARS]
+                    return False, summary[:ALREADY_DONE_CHARS], summary[:ALREADY_DONE_CHARS], ""
                 if review.get("verdict") == "clean":
-                    return True, summary[:ALREADY_DONE_CHARS], ""
+                    return True, summary[:ALREADY_DONE_CHARS], "", ""
                 bodies = [str(f.get("body") or "").strip() for f in review.get("findings") or []]
                 blocking = [
                     str(f.get("body") or "").strip() for f in review.get("findings") or [] if f.get("blocking", True)
@@ -3446,8 +3490,9 @@ class RunTask:
                 missing = "; ".join(bodies)
                 # A step only when every part the check found missing is a person's: code work is never dropped.
                 step = "; ".join(blocking) if blocking and all(needs_person(b) for b in blocking) else ""
-                return False, (missing or summary).strip()[:ALREADY_DONE_CHARS], step[:ALREADY_DONE_CHARS]
-        return False, "", ""
+                change = needs_change(review.get("findings") or [])
+                return False, (missing or summary).strip()[:ALREADY_DONE_CHARS], step[:ALREADY_DONE_CHARS], change
+        return False, "", "", ""
 
     async def _activity(self, fn: Any, *args: Any, **options: Any) -> Any:
         """An activity's result, as workflow.execute_activity gives it. A deploy restarts the worker on every merge,
@@ -3499,9 +3544,11 @@ class RunTask:
         from_run: str = "",
         attempt: int = 0,
         step_up: bool = False,
+        may_need_work: bool | None = None,
     ) -> tuple[HarnessResult | None, str, str, Decimal]:
         """One run on one candidate. Returns the result, the decision, why, and what the run spent. step_up: the run
-        may stop at its turn checkpoint (_may_step_up), and then its decision is STEP_UP.
+        may stop at its turn checkpoint (_may_step_up), and then its decision is STEP_UP. may_need_work: the caller
+        reads the end needs_work, so the run is offered that tool; by default a coding run's does.
 
         A Task API task's run first records its prompt as run_prompt, so an operator sees what the run was given,
         and its provenance as run_provenance: the task it came from and the run it follows (follows).
@@ -3573,8 +3620,10 @@ class RunTask:
                         guidance=gets_guidance(repo, template),
                         adds_guidance=adds_guidance(repo, run_kind, template),
                         reads=self._reads,
-                        # A coding task's run may end needs_work: _finish reads that end before it publishes.
-                        needs_work=run_kind == "task" and self._task_type not in ("plan", "smoke"),
+                        # A coding task's run may end needs_work, and so may a fix run of its review loop: _finish and
+                        # _fix read that end before they publish.
+                        needs_work=(run_kind == "task" if may_need_work is None else may_need_work)
+                        and self._task_type not in ("plan", "smoke"),
                         step_up=step_up,
                         task_type=self._task_type,
                         task_kind=self._task_kind,
@@ -4226,6 +4275,12 @@ def run_timeout(profile: dict[str, Any]) -> timedelta:
 def _hints(request: RunTaskInput) -> str:
     hints = [f"floor {request.floor}" if request.floor else "", f"ceiling {request.ceiling}" if request.ceiling else ""]
     return "routed by the ai-api-unified router" + "".join(f", {hint}" for hint in hints if hint)
+
+
+def _needs_work_said(who: str, change: str) -> str:
+    """The one wording of a stop that waits for another change to merge, whoever found it (who): a run, a review round
+    or a fix round. failures.from_words reads it."""
+    return (f"{who} needs work that is not on the base branch yet" + (f": {change}" if change else ""))[:500]
 
 
 def _failed(message: str, attempts: list[Attempt]) -> ApplicationError:

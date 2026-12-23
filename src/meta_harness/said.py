@@ -284,10 +284,24 @@ KINDS: dict[str, Kind] = {
         "Muxxy retries it at {at}.",
         "Nothing is needed from you.",
     ),
+    "waits_for_issue": Kind(
+        "The task needs another change merged first, and {key} makes it.",
+        "Muxxy goes on with the task once {key} closes.",
+        "The change it needs: {change}",
+    ),
     "waits_for_work": Kind(
         "The task needs another change merged first: {change}",
-        "Muxxy runs it again once the default branch changes.",
+        "Muxxy goes on with it once the default branch changes.",
         "You do not need to do anything.",
+    ),
+    "waits_for_work_named": Kind(
+        "The task needs another change merged first: {change}",
+        "Muxxy finds the issue that makes that change, or files one.",
+        "You do not need to do anything.",
+    ),
+    "waits_for_work_review": Kind(
+        "The change the task needs may be on the default branch now.",
+        "Muxxy brings the default branch into {pr} and reviews it again.",
     ),
     "waits_for_work_rerun": Kind(
         "The default branch changed since the task's run started, so the change it needs may be there now.",
@@ -372,7 +386,7 @@ KINDS: dict[str, Kind] = {
     "queued": Kind("The task is queued.", "Muxxy starts it as soon as there is room."),
     "blocked_on_stuck": Kind(
         "The task waits on {key}, whose task has stopped.",
-        "Retry or fix that task from the goal's page, and this one is queued once {key} closes.",
+        "Retry or fix that task from the goal's page, and this one goes on once {key} closes.",
     ),
     "blocked_on_outside": Kind(
         "The task waits on {key}, whose task waits on {system_name}.",

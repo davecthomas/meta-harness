@@ -317,6 +317,8 @@ REMEDY_TRIES = {
     "fix_again": 1,
     "raise_limit": 1,
     "auto_split": 1,
+    # Finding or filing the change a stopped task needs merged first (planner/first_changes.py).
+    "first_change": 1,
     "rerun_checks": 1,
     "start_over": 1,
     # Closing and reopening a pull request to start its checks again, once per head commit: the Task Manager's when

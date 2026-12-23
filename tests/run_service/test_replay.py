@@ -56,7 +56,7 @@ from meta_harness.run_service.shared import (
 )
 from meta_harness.run_service.workflows import RunTask
 
-from .test_review_loop import CHANGES, CLEAN, LIMIT_LOW, QUEUE, REPO, Script, env  # noqa: F401 - env is a fixture
+from .test_review_loop import CHANGES, CLEAN, LIMIT_LOW, NEEDS_FIRST, QUEUE, REPO, Script, env  # noqa: F401 - env is a fixture
 from .waits import beating
 
 HISTORIES = Path(__file__).with_name("histories")
@@ -307,6 +307,16 @@ SCENARIOS = {
             }
         ],
         "goal_id": "g-1",
+    },
+    # After the review-needs-work patch: the review says that another change must ship first, so the loop stops with
+    # that cause and no fix run starts.
+    "patched-review-needs-work": {"verdicts": [NEEDS_FIRST], "goal_id": "g-1", "auto_merge": True},
+    # After the fix-needs-work patch: a fix run says the same with its needs_work tool, and nothing it did is pushed.
+    "patched-fix-needs-work": {
+        "verdicts": [CHANGES],
+        "fix_needs_work": {"what": "the reader of the new format"},
+        "goal_id": "g-1",
+        "auto_merge": True,
     },
     # After the sandbox-blocked patch: the run ends `blocked` and changed nothing, so the task records its cause
     # and fails with no already-done check, no stronger model and no split.

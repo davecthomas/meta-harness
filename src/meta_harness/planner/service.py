@@ -121,6 +121,7 @@ from meta_harness.planner import (
     stages,
     base_fix,
     check_limits,
+    first_changes,
     follow_ups,
     former_devs,
     budget_api,
@@ -602,6 +603,19 @@ def create_app(
                 # auto_split handles the task service's and a tracker's failures itself: what reaches here is unexpected.
                 log.error(
                     "goal %s: the planner could not split its held issues: %s: %s",
+                    goal["id"],
+                    type(err).__name__,
+                    err,
+                    extra={"problem": "defect"},
+                )
+            # A stopped task that needs another change merged first waits on the issue that makes it: one the goal has,
+            # or one filed here, once.
+            try:
+                await first_changes.look(goal, tracker, events, tasks)
+            except Exception as err:  # noqa: BLE001 - logged; the next sweep looks again
+                # first_changes handles the task service's, a tracker's and the model's failures itself.
+                log.error(
+                    "goal %s: the changes its stopped tasks need first could not be looked for: %s: %s",
                     goal["id"],
                     type(err).__name__,
                     err,

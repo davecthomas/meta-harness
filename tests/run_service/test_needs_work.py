@@ -3,6 +3,7 @@ task fails with a cause of its own, which Muxxy waits out and asks nobody about,
 published. A run that ends blocked records the cause of the wall its blocked tool says it met: sandbox_blocked for a
 sandbox that refused what the work needs, sandbox_broke for one that stopped working."""
 
+import contextlib
 import uuid
 
 import pytest
@@ -16,16 +17,32 @@ from meta_harness import said
 from meta_harness.planner import actions
 from meta_harness.run_service.shared import RunTaskInput, TaskStatusRequest
 from meta_harness.run_service.workflows import RunTask
-from meta_harness.supervisor import failures, moves, rules
+from meta_harness.supervisor import explain, failures, moves, rules
 
 from .test_replay import _task_activities
-from .test_review_loop import ALREADY, CLEAN, QUEUE, Script, _run, env  # noqa: F401 - env is a fixture
+from .test_review_loop import (  # noqa: F401 - env is a fixture
+    ALREADY,
+    CHANGES,
+    CLEAN,
+    NEEDS_FIRST,
+    QUEUE,
+    READER_FIRST,
+    Script,
+    _run,
+    env,
+)
 
 CHANGE = "the tasks client that another task adds"
 
 
 async def _failed_task(env: WorkflowEnvironment, script: Script) -> dict:  # noqa: F811 - env is the fixture imported above
     """Runs a Task API task of a goal to its failure, and returns the task as the task service then holds it."""
+    return await _stopped_task(env, script, fails=True)
+
+
+async def _stopped_task(env: WorkflowEnvironment, script: Script, fails: bool = False) -> dict:  # noqa: F811
+    """Runs a Task API task of a goal to its end, a failure or a review loop that stopped, and returns the task as the
+    task service then holds it."""
     statuses: list[TaskStatusRequest] = []
 
     @activity.defn(name="set_task_status")
@@ -39,7 +56,7 @@ async def _failed_task(env: WorkflowEnvironment, script: Script) -> dict:  # noq
         if _Definition.from_callable(a).name != "set_task_status"
     ]
     async with Worker(env.client, task_queue=QUEUE, workflows=[RunTask], activities=[*activities, set_task_status]):
-        with pytest.raises(WorkflowFailureError):
+        with pytest.raises(WorkflowFailureError) if fails else contextlib.nullcontext():
             await env.client.execute_workflow(
                 RunTask.run,
                 RunTaskInput(task="", repo="", task_id="t-1"),
@@ -151,9 +168,76 @@ async def test_a_run_from_a_harness_that_names_no_wall_is_read_by_the_model(env)
     assert not failures.of(task).known
 
 
-async def test_only_the_coding_run_is_offered_needs_work(env):  # noqa: F811 - env is the fixture imported above
-    script = Script(verdicts=[CLEAN])
+async def test_a_coding_run_and_a_fix_run_are_offered_needs_work_and_a_review_run_is_not(env):  # noqa: F811
+    script = Script(verdicts=[CHANGES, CLEAN], fix_commits=["c1"])
 
     await _run(env, script)
 
-    assert [run.needs_work for run in script.runs] == [True, False], "the review run is never offered it"
+    assert [(run.prompt, run.needs_work) for run in script.runs] == [
+        ("task", True),
+        ("review", False),
+        ("fix", True),
+        ("review", False),
+    ]
+
+
+async def test_the_fix_run_of_a_conflict_is_not_offered_needs_work(env):  # noqa: F811
+    script = Script(verdicts=[CLEAN], fix_commits=["c1"], bases=["conflict"])
+
+    await _run(env, script)
+
+    assert [run.needs_work for run in script.runs if run.prompt == "fix"] == [False]
+
+
+def _waits_for(task: dict, change: str) -> None:
+    """Asserts the task's record says the one cause that Muxxy waits out, and names the change."""
+    assert (task["reason_kind"], task["reason_facts"]["change"]) == ("needs_work", change)
+    read = failures.of(task)
+    assert (read.cause, read.lift, read.unmerged) == ("needs_work", failures.WAIT, True)
+    assert failures.from_words(task["status_reason"]).unmerged, "its words alone say the same"
+    assert not failures.left_findings(task), "no fix round is asked for what no fix round can settle"
+
+
+async def test_a_review_that_says_another_change_must_ship_first_ends_the_loop_with_no_fix_run(env):  # noqa: F811
+    """A fix run could only cut the pull request down to that change, and the next review would then find the task's
+    own work missing."""
+    script = Script(verdicts=[NEEDS_FIRST])
+
+    task = await _stopped_task(env, script)
+
+    assert task["status"] == "review_unresolved"
+    _waits_for(task, READER_FIRST)
+    assert task["reason_facts"]["round"] == 1
+    assert [run.prompt for run in script.runs] == ["task", "review"]
+    assert [p.round_no for p in script.posted] == [1], "the finding is still posted on the pull request"
+
+
+async def test_a_follow_up_that_names_another_change_holds_nothing(env):  # noqa: F811
+    [first] = NEEDS_FIRST["findings"]
+    script = Script(verdicts=[{**CLEAN, "findings": [{**first, "blocking": False}]}])
+
+    result = await _run(env, script)
+
+    assert result.outcome == "clean"
+
+
+async def test_a_fix_run_that_needs_another_change_first_ends_the_loop_and_pushes_nothing(env):  # noqa: F811
+    script = Script(verdicts=[CHANGES], fix_needs_work={"what": CHANGE})
+
+    task = await _stopped_task(env, script)
+
+    assert task["status"] == "review_unresolved"
+    _waits_for(task, CHANGE)
+    assert [run.prompt for run in script.runs] == ["task", "review", "fix"]
+    assert len(script.publish_requests) == 1, "only the task's own work was pushed"
+
+
+async def test_a_run_that_changed_nothing_since_another_change_must_come_first_says_that(env):  # noqa: F811
+    """The card said the run changed no files, when the check of the base branch had found why."""
+    script = Script(run_changes_nothing=True, verdicts=[NEEDS_FIRST])
+
+    task = await _failed_task(env, script)
+
+    assert task["status"] == "failed"
+    _waits_for(task, READER_FIRST)
+    assert READER_FIRST in explain.diagnose(task)["cause"]

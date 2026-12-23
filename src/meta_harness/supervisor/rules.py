@@ -148,6 +148,8 @@ STALE_ASKS = {
 # ends when that system is back. tests/test_principles.py fails a wait that is in neither list.
 ENDS_ITSELF = {
     "retry_waiting": "its wait before the next retry (RETRY_WAITS), the longest of which is 2 hours",
+    "waits_for_issue": "the close of the issue that makes the change. When that issue's task stops for a person, this "
+    "wait asks one too (_on_an_issue)",
     "checks_missing_waiting": "loop.CHECKS_MISSING_SECONDS: then the checks are restarted once, and after another "
     "such wait a person is asked",
     "failure_unread": "the model that reads failures, asked again each pass; while the model gateway is down the task "
@@ -280,13 +282,19 @@ class Facts:
     # The outside system this task's stop is caused by, when that system is down now (outside.IDS): the task
     # waits for it. Empty when none is, or the stop is not that system's doing.
     outside: str = ""
-    # For a failed task: its run needs a change that has not merged yet (failures.Read.unmerged). A new run would
-    # stop the same way and a person has nothing to give, so Muxxy waits for that change.
+    # For a failed or unresolved task: its work needs a change that has not merged yet (failures.Read.unmerged). A new
+    # run or review would stop the same way and a person has nothing to give, so Muxxy waits for that change.
     unmerged: bool = False
-    # For such a task: the default branch has moved since the commit its run started from, so the change may be on
-    # it now. Any task, goal or person may have merged it, so the move is the test, not which paths changed.
+    # For such a task: the open issue that makes the change, which the planner found or filed (first_changes.py) or a
+    # person named in the issue. The task waits for that issue alone, and no other merge ends its wait. `dependency`,
+    # `blocker` and `blocked_by` say how that issue stands, as for a blocked task.
+    change_issue: str = ""
+    # For one with no such issue yet: the planner still finds or files it (first_change.due).
+    change_due: bool = False
+    # For one with neither: the change may be on the default branch now. The issue it waited for closed, or the branch
+    # moved since the commit its run started from: any task, goal or person may have merged the change.
     base_moved: bool = False
-    # That change, in the run's own words (the needs_work tool's), for the sentence a person reads.
+    # That change, in the words of the run or the review that needs it, for the sentence a person reads.
     change: str = ""
     # The systems a run needs that are down now (outside.RUN_NEEDS), whatever stopped this task: nothing that
     # spends is started into one.
@@ -1037,13 +1045,46 @@ def _why_stopped(facts: Facts) -> dict[str, str]:
 
 
 def _waits_for_work(facts: Facts) -> Decision:
-    """A failed task whose run needs a change that is not on the default branch yet. Whoever merges that change,
-    the default branch moves: once it has moved past the commit the run started from, the Task Manager runs the
-    task again from the new base, as one of its tries. Until then it waits, and that wait goes stale (_went_stale).
-    With no tries left, or with the task policy's retry remedy off, the wait has nothing to end it, so a person is
-    asked at once."""
+    """A stopped task whose work needs a change that is not on the default branch yet: a failed one, or one whose
+    review loop stopped on it.
+
+    An open issue that makes the change is what it waits for, and nothing else: no other merge runs it again, since each
+    such run would stop the same way. While the planner still finds or files that issue (first_change.due), it waits for
+    that. Without one, whoever merges the change moves the default branch. So once the issue closed or the branch moved,
+    the Task Manager runs a failed task again from the new base, and sends one with a pull request back to review, which
+    brings the base in first. Either is one of its tries. Until then it waits, and that wait goes stale (_went_stale).
+    With no tries left, or for a failed task with the task policy's retry remedy off, the wait has nothing to end it, so
+    a person is asked at once."""
     named = {"change": facts.change} if facts.change else {}
-    if facts.base_moved and facts.drives_left and facts.retry_left and facts.goal in RUNNABLE:
+    if facts.change_issue:
+        return _on_an_issue(facts) or Decision(
+            "supervisor",
+            "waits_for_issue",
+            f"it needs another change merged first, and {facts.change_issue} makes it",
+            action="wait",
+            kind="waits_for_issue",
+            facts={**named, "key": facts.change_issue},
+        )
+    if facts.change_due:
+        return Decision(
+            "supervisor",
+            "waits_for_work",
+            "it needs another change merged first, and the Goal Planner finds the issue that makes it, or files one",
+            action="wait",
+            kind="waits_for_work_named",
+            facts=named,
+        )
+    parked = facts.status == "review_unresolved"
+    if facts.base_moved and facts.drives_left and parked and facts.goal in SWEPT:
+        return Decision(
+            "supervisor",
+            "waits_for_work_rerun",
+            "the default branch moved, so the change its work needs may be there now",
+            action="review",
+            kind="waits_for_work_review",
+            facts={**named, **_named(facts)},
+        )
+    if facts.base_moved and facts.drives_left and facts.retry_left and not parked and facts.goal in RUNNABLE:
         return Decision(
             "supervisor",
             "waits_for_work_rerun",
@@ -1055,14 +1096,14 @@ def _waits_for_work(facts: Facts) -> Decision:
     wait = Decision(
         "supervisor",
         "waits_for_work",
-        "its run needs another change merged first, so the Task Manager waits for it",
+        "it needs another change merged first, so the Task Manager waits for it",
         action="wait",
         kind="waits_for_work",
         facts=named,
     )
     if not facts.drives_left:
         return _stale(wait, facts, "it has no tries left")
-    if not facts.retry_left:
+    if not facts.retry_left and not parked:
         return _stale(wait, facts, "the task policy turns off the Task Manager's retries")
     return wait
 
@@ -1264,6 +1305,43 @@ def _queued(facts: Facts) -> Decision:
     return Decision("scheduler", "queued", "it is queued: the scheduler starts it, or says why it waits", kind="queued")
 
 
+def _on_an_issue(facts: Facts) -> Decision | None:
+    """The decision for a task that waits on an issue nothing brings to a close by itself: its task has stopped for a
+    person, an outage holds it, or no goal has it. None while that issue is worked on, or will be. One rule for a
+    blocked task and for a stopped one that needs that issue's change first (_waits_for_work)."""
+    if facts.dependency == "stuck":
+        return Decision(
+            "operator",
+            "blocked_on_stuck",
+            f"it waits on {facts.blocker or 'an issue'}, whose task has stopped",
+            ask=f"Retry or fix the task of {facts.blocker or 'that issue'} from the goal's page: this one goes on "
+            "once that issue closes.",
+            kind="blocked_on_stuck",
+            facts={"key": facts.blocker},
+        )
+    holder = outside.BY_ID.get(facts.blocked_by)
+    # An issue an outage holds holds this task too: it waits with it, and nobody is asked.
+    if holder is not None:
+        return Decision(
+            "outside",
+            "blocked_on_outside",
+            f"it waits on {facts.blocker or 'an issue'}, whose task waits on {holder.name}",
+            action="wait",
+            system=holder.id,
+            kind="blocked_on_outside",
+            facts={"key": facts.blocker or "an issue", "system_name": holder.name},
+        )
+    if facts.dependency == "unheld":
+        return Decision(
+            "operator",
+            "blocked_on_unheld",
+            f"it waits on {facts.blocker or 'an issue'}, which is in no goal, so nothing is working on it",
+            kind="blocked_on_unheld",
+            facts={"key": facts.blocker},
+        )
+    return None
+
+
 def _blocked(facts: Facts) -> Decision:
     if facts.goal in ENDED:
         ended = ENDED[facts.goal]
@@ -1275,36 +1353,8 @@ def _blocked(facts: Facts) -> Decision:
             kind="goal_ended_not_started",
             facts={"ended": ended},
         )
-    if facts.goal in SWEPT and facts.dependency == "stuck":
-        return Decision(
-            "operator",
-            "blocked_on_stuck",
-            f"it waits on {facts.blocker or 'an issue'}, whose task has stopped",
-            ask=f"Retry or fix the task of {facts.blocker or 'that issue'} from the goal's page: this one is queued "
-            "once that issue closes.",
-            kind="blocked_on_stuck",
-            facts={"key": facts.blocker},
-        )
-    holder = outside.BY_ID.get(facts.blocked_by)
-    # An issue an outage holds holds this task too: it waits with it, and nobody is asked.
-    if facts.goal in SWEPT and holder is not None:
-        return Decision(
-            "outside",
-            "blocked_on_outside",
-            f"it waits on {facts.blocker or 'an issue'}, whose task waits on {holder.name}",
-            action="wait",
-            system=holder.id,
-            kind="blocked_on_outside",
-            facts={"key": facts.blocker or "an issue", "system_name": holder.name},
-        )
-    if facts.goal in SWEPT and facts.dependency == "unheld":
-        return Decision(
-            "operator",
-            "blocked_on_unheld",
-            f"it waits on {facts.blocker or 'an issue'}, which is in no goal, so nothing is working on it",
-            kind="blocked_on_unheld",
-            facts={"key": facts.blocker},
-        )
+    if facts.goal in SWEPT and (in_the_way := _on_an_issue(facts)):
+        return in_the_way
     if facts.goal in SWEPT:
         return Decision(
             "planner",
@@ -1389,6 +1439,8 @@ def _parked(facts: Facts) -> Decision:
         return _merge_held(facts)
     if facts.status == "review_unresolved" and facts.permission in PERMISSIONS:
         return _permission(facts)
+    if facts.status == "review_unresolved" and facts.unmerged:
+        return _waits_for_work(facts)
     if facts.status == "review_unresolved" and facts.after_outside and facts.goal in SWEPT:
         return Decision(
             "supervisor",
@@ -2019,7 +2071,10 @@ RULES: dict[str, Rule] = {
     "canceled_open_sysadmin": Rule(("canceled_open_sysadmin",), _OP),
     "canceled": Rule(("canceled",), _PLAN),
     "failed_goal_ended": Rule(("failed_goal_ended",), _PLAN),
+    "waits_for_issue": Rule(("waits_for_issue",), _SUP),
     "waits_for_work": Rule(("waits_for_work",), _SUP),
+    "waits_for_work_named": Rule(("waits_for_work",), _SUP),
+    "waits_for_work_review": Rule(("waits_for_work_rerun",), _SUP, "system_retry", "drives_left"),
     "waits_for_work_rerun": Rule(("waits_for_work_rerun",), _SUP, "system_retry", "drives_left"),
     "waits_for_work_stale": Rule(("waits_for_work_stale",), _OP),
     "retry_after_outside": Rule(("retry_after_outside",), _SUP, "system_retry", "after_outside"),

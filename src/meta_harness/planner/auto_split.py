@@ -66,23 +66,37 @@ def offers_split(links: list[dict], tasks: list[dict], events: Any) -> set[str]:
     }
 
 
+def stopped(goal_id: str, tasks: Any, statuses: list[str]) -> list[tuple[dict, dict]]:
+    """Each open issue of the goal that no one has split and whose task is in one of these statuses, with the task."""
+    with db.session(autocommit=True) as conn:
+        links = {link["task_id"]: link for link in store.links(conn, goal_id) if link.get("task_id")}
+    return [
+        (links[task["id"]], task)
+        for task in tasks.list(statuses, goal_id, None)
+        if task["id"] in links and _unsplit(links[task["id"]], task)
+    ]
+
+
+async def as_approved(goal: dict, link: dict, source: Any) -> Any | None:
+    """The issue as its tracker (source, the goal's) has it now, or None when an operator let an outsider's issue run
+    and its text changed since: the sweep holds it to be read again, and nothing is drafted from the new text."""
+    issue = await source.read(link["ref"])
+    # Who wrote it is asked only of an issue an operator let run: no other was approved by its text.
+    approved = link.get("run_anyway") or link.get("picked")
+    if approved and not await still_as_read(issue, link, await muxxy_devs.outsider(issue, goal, source=source)):
+        return None
+    return issue
+
+
 def _too_large_for_a_run(goal_id: str, tasks: Any, events: Any) -> list[tuple[dict, str]]:
     """Each open issue of the goal whose failed task is too large for one run (supervisor.too_large),
     and that no one has split. With the task's id."""
-    with db.session(autocommit=True) as conn:
-        links = {link["task_id"]: link for link in store.links(conn, goal_id) if link.get("task_id")}
-    found = []
-    for task in tasks.list(["failed"], goal_id, None):
-        link = links.get(task["id"])
-        if (
-            link
-            and _unsplit(link, task)
-            # A person undid its split: it runs as one, and Muxxy does not split it again by itself.
-            and link.get("split_undone") is None
-            and too_large(task, events, link["ref"])
-        ):
-            found.append((link, task["id"]))
-    return found
+    return [
+        (link, task["id"])
+        for link, task in stopped(goal_id, tasks, ["failed"])
+        # A person undid its split: it runs as one, and Muxxy does not split it again by itself.
+        if link.get("split_undone") is None and too_large(task, events, link["ref"])
+    ]
 
 
 @spend.records("split_drafted")
@@ -117,14 +131,8 @@ async def run(goal: dict, tracker: Any, events: Any, tasks: Any = None) -> list[
             "because": "its task ran out of turns or time, so the issue is split into smaller ones",
         }
         try:
-            issue = await goal_tracker(tracker, goal).read(link["ref"])
-            # Who wrote it is asked only of an issue an operator let run: no other was approved by its text.
-            approved = link.get("run_anyway") or link.get("picked")
-            if approved and not await still_as_read(
-                issue, link, await muxxy_devs.outsider(issue, goal, source=goal_tracker(tracker, goal))
-            ):
-                # An outsider changed it after an operator read it: the sweep holds it to be read again, and
-                # nothing is drafted from the new text.
+            issue = await as_approved(goal, link, goal_tracker(tracker, goal))
+            if issue is None:
                 continue
             drafts, model, cost = await splits.draft(issue, list((link.get("sizing") or {}).get("split") or []))
             events.emit(

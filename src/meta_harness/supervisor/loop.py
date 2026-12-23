@@ -51,7 +51,19 @@ from meta_harness import acting, db, errors, fallback, outside, owners, said, sh
 from meta_harness.planner import check_limits, cost_facts, membership, store as goal_store
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError
-from meta_harness.supervisor import diagnose, explain, failures, ledger, pulls, remedies, standing, stops, too_large
+from meta_harness import waits
+from meta_harness.supervisor import (
+    diagnose,
+    explain,
+    failures,
+    first_change,
+    ledger,
+    pulls,
+    remedies,
+    standing,
+    stops,
+    too_large,
+)
 from meta_harness.supervisor.remedies import registry
 from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS, Retry
 from meta_harness.supervisor.remedies.raise_limit import for_task, over_ceiling, will_raise
@@ -273,7 +285,7 @@ class Supervisor:
                     or (earlier.situation in GOES_STALE and now - earlier.since >= WAIT_LONGEST)
                 )
                 facts, pull = await self._facts(task, goal, task["id"] in admitted, stale, now, earlier)
-                if task["status"] == "blocked" and facts.goal in SWEPT:
+                if (task["status"] == "blocked" or facts.change_issue) and facts.goal in SWEPT:
                     how, blocker = await asyncio.to_thread(dependency, task, by_id, before)
                     # An issue an outage holds: this task waits with it ("name|system", dependency).
                     if how == "outside":
@@ -484,9 +496,10 @@ class Supervisor:
         # A task that has used more turns than its size allows is not converging: the Task Manager's own
         # send-backs stop, and the task's next step is a person's or it is set aside.
         past_turns = (stopped or status == "ready") and await asyncio.to_thread(over_turns, self.events, task)
-        # Its run needs a change that is not on the default branch yet (rules._waits_for_work). Its rerun is the retry
-        # remedy's, so with that remedy off (retry_left) a person is asked at once.
-        unmerged = status == "failed" and failures.of(task).unmerged
+        # Its work needs a change that is not on the default branch yet (rules._waits_for_work). A failed task's rerun is
+        # the retry remedy's, so with that remedy off (retry_left) a person is asked at once.
+        unmerged = stopped and failures.of(task).unmerged
+        change = await self._change_facts(task, goal, earlier) if unmerged else {}
         if missing.get("actions_down") and not waits_on:
             waits_on = "github_actions"
         # What stopped it, as its card says it: a stop said.py has no sentence for is said in the card's words.
@@ -522,8 +535,7 @@ class Supervisor:
                 failure=failure,
                 outside=waits_on,
                 unmerged=unmerged,
-                base_moved=unmerged and await self._base_moved(task),
-                change=str((task.get("reason_facts") or {}).get("change") or "") if unmerged else "",
+                **change,
                 needs_down=needs,
                 after_outside=after_outside,
                 permission=permission or "",
@@ -770,6 +782,19 @@ class Supervisor:
             return (kept[1] if kept is not None and kept[0] == head else None), False
         self._reviews[task["id"]] = (head, need)
         return need, True
+
+    async def _change_facts(self, task: dict, goal: dict | None, earlier: standing.Standing | None) -> dict[str, Any]:
+        """For a stopped task that needs another change first: that change, the open issue that makes it, whether the
+        planner still finds or files that issue, and whether the change may be on the default branch now. The issue it
+        waited for closing says so, though the branch did not move, as when that change was another repo's."""
+        issue = await asyncio.to_thread(first_open, task.get("waits_on") or [])
+        closed = earlier is not None and earlier.situation in ("waits_for_issue", "waits_for_work_rerun")
+        return {
+            "change": first_change.change_of(task),
+            "change_issue": issue,
+            "change_due": not issue and not closed and await asyncio.to_thread(first_change.due, goal, task),
+            "base_moved": not issue and (closed or await self._base_moved(task)),
+        }
 
     async def _base_moved(self, task: dict) -> bool:
         """Whether the task's repo's default branch has moved since the commit its last run started from (that
@@ -1036,14 +1061,17 @@ class _Mergeable:
 
 def left_to_timer(earlier: standing.Standing | None) -> bool:
     """Whether events leave a task where it stands for the timer's turn: one whose wait ends by itself (rules.
-    ENDS_ITSELF), which each look asks about again, a model for one of them, and one whose last action failed, which is
-    tried again after a wait."""
-    return earlier is not None and (earlier.situation in ENDS_ITSELF or bool(earlier.last_error))
+    ENDS_ITSELF) and that no event ends (waits.py), which each look asks about again, a model for one of them, and one
+    whose last action failed, which is tried again after a wait."""
+    if earlier is None:
+        return False
+    asked_again = earlier.situation in ENDS_ITSELF and not waits.TASK_MANAGERS[earlier.situation].events
+    return asked_again or bool(earlier.last_error)
 
 
 def reached(woken: Woken, found: list[dict]) -> set[str]:
     """The ids of the open tasks an event's turn looks at: each task the events name, the task of an issue they name
-    and each blocked task that waits on one of these issues, every task in a repo they name, and every task of a goal
+    and each task that waits on one of these issues (`_waits_on`), every task in a repo they name, and every task of a goal
     whose status changed. An event about one task names its goal too, and reaches none of the goal's other tasks by
     that. Events that name nothing reach every task."""
     if woken.everything:
@@ -1057,18 +1085,22 @@ def reached(woken: Woken, found: list[dict]) -> set[str]:
         or str(task.get("repo")).lower() in repos
         or task.get("goal_id") in goals
     }
-    blocked = [task for task in found if task["status"] == "blocked" and task["id"] not in ids]
-    if not blocked:
+    waiting = [
+        task
+        for task in found
+        if task["id"] not in ids and (task["status"] == "blocked" or (task.get("waits_on") and _needs_change(task)))
+    ]
+    if not waiting:
         return ids
     with db.session(autocommit=True) as conn:
         rows = conn.execute(
             "SELECT ref, depends_on, task_id FROM planner.issue_link WHERE ref = ANY(%s) OR task_id = ANY(%s)",
-            ([task["external_ref"] for task in blocked if task.get("external_ref")], list(woken.tasks)),
+            ([task["external_ref"] for task in waiting if task.get("external_ref")], list(woken.tasks)),
         ).fetchall()
     # A task that closed is not among the open ones, so its issue is read from its link.
     refs = woken.issues | {ref for ref, _, task_id in rows if task_id in woken.tasks}
     named = {ref: depends_on for ref, depends_on, _ in rows}
-    return ids | {task["id"] for task in blocked if refs & set(_waits_on(task, named.get(task.get("external_ref"))))}
+    return ids | {task["id"] for task in waiting if refs & set(_waits_on(task, named.get(task.get("external_ref"))))}
 
 
 def _lowered(repos: Iterable[str]) -> set[str]:
@@ -1077,15 +1109,38 @@ def _lowered(repos: Iterable[str]) -> set[str]:
 
 
 def _waits_on(task: dict, named: list[str] | None) -> list[str]:
-    """The issues a blocked task waits on: those its own issue names now (its link's `depends_on`), else those the task
-    was made with."""
+    """The issues a task waits on. A blocked one: those its own issue names now (its link's `depends_on`), else those
+    the task was made with. One that stopped for a change it needs first: those the planner wrote on it
+    (planner/first_changes.py)."""
+    if task["status"] != "blocked":
+        return task.get("waits_on") or []
     return named or task.get("depends_on") or []
 
 
-def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.Standing]) -> tuple[str, str]:
-    """Where the issues a blocked task waits on stand (rules.DEPENDENCIES), and the first one in the way.
+def _needs_change(task: dict) -> bool:
+    """Whether the task stopped because its work needs another change first (failures.Read.unmerged)."""
+    return task["status"] in ("failed", "review_unresolved") and failures.of(task).unmerged
 
-    A blocked task is queued when every issue it depends on closes, which needs each to be worked on. One
+
+def first_open(refs: list[str]) -> str:
+    """The first of these issues that is still open, by the name a person writes, or empty when none is. One that no
+    goal has is open as far as the records say: the planner's sweep reads it in its tracker, and takes it off the task
+    once it closed."""
+    if not refs:
+        return ""
+    with db.session(autocommit=True) as conn:
+        for ref in refs:
+            link = goal_store.link(conn, ref)
+            if link is None or link["state"] != "closed":
+                return ref.removeprefix("github:")
+    return ""
+
+
+def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.Standing]) -> tuple[str, str]:
+    """Where the issues a task waits on stand (rules.DEPENDENCIES), and the first one in the way: a blocked task, or one
+    that stopped for a change one of them makes.
+
+    It goes on when every issue it depends on closes, which needs each to be worked on. One
     is in the way when its task ended without closing it and waits on an operator (stuck), when it is the
     task's own issue, or when no goal holds it, so no task will ever close it (unheld). An issue whose task
     waits on an outside system's outage holds this one too, and nobody is asked (outside). An issue whose task
