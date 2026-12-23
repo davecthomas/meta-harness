@@ -4,7 +4,7 @@ import functools
 
 import pytest
 
-from meta_harness import code_hosts
+from meta_harness import code_hosts, db, migrations
 
 # The code host's own read, kept for the test of it: the fixture below replaces it everywhere else.
 _PENDING_SUITES = code_hosts.GitHub.pending_suites
@@ -13,6 +13,16 @@ _PENDING_SUITES = code_hosts.GitHub.pending_suites
 @pytest.fixture
 def pending_suites():
     return functools.partial(_PENDING_SUITES, code_hosts.of())
+
+
+@pytest.fixture
+def store():
+    """The run service's store, on the test Postgres. Without one, a test that uses it skips."""
+    try:
+        with db.connect() as conn:
+            migrations.apply(conn)
+    except Exception as err:  # noqa: BLE001 - no Postgres: these tests skip
+        pytest.skip(f"no Postgres at {db.database_url()}: {err}")
 
 
 @pytest.fixture(autouse=True)
