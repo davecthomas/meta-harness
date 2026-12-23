@@ -148,6 +148,7 @@ def _served_failed(task: dict, facts: Facts) -> dict:
 def test_a_failed_task_offers_no_retry_while_the_task_manager_is_retrying_it(autonomy):
     facts = Facts("failed", failure="transient", retry_due=True, autonomy=autonomy)
     served = _served_failed(_failed(rules.RETRY_WAITS[0] + timedelta(minutes=1)), facts)
+    assert served["owner"] == "supervisor" and served["situation"] == "retry_due"
     assert served["retry"]["coming"] is True
     assert served["moves"] == ["cancel"] and served["recommended"] is None
 
@@ -169,13 +170,6 @@ def test_a_retry_3_minutes_late_is_a_persons_with_the_claims_sentence(autonomy):
     assert served["reason"] == rules.NOT_RETRIED
     assert served["said"]["text"] == served["panel"]["said"]["text"] == rules.NOT_RETRIED
     assert served["panel"]["opening"] == said.PANEL_OPENS["operator"]
-
-
-@pytest.mark.parametrize("autonomy", ("standard", "full", "yolo"))
-def test_a_failed_task_stays_the_task_managers_while_it_is_retrying_it(autonomy):
-    facts = Facts("failed", failure="transient", retry_due=True, autonomy=autonomy)
-    served = _served_failed(_failed(rules.RETRY_WAITS[0] + timedelta(minutes=1)), facts)
-    assert served["owner"] == "supervisor" and served["situation"] == "retry_due"
 
 
 def test_a_claim_that_ran_out_is_read_from_the_task_as_it_stands_when_the_record_is_a_pass_behind():
