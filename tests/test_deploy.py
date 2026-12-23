@@ -1292,18 +1292,19 @@ def test_the_control_plane_tests_split_the_suite_where_the_sandbox_check_does():
     names, and the last ignores exactly those, so a new folder runs in it without a change here.
 
     The planner's folder is most of what those folders take, so it is cut by file name: the first part runs the files
-    a pattern matches, and the second runs the folders without them. Every file is in one of the two, a new one
-    included. As one part the folders ran up to a 15-minute limit, which stopped the part four times on Dec 22, 2026
-    with no test failed."""
+    a pattern matches, with the other folders, and the second runs the planner's folder without them. Every file is
+    in one of the two, a new one included. As one part the folders ran up to a 15-minute limit, which stopped the part
+    four times on Dec 22, 2026 with no test failed."""
     import fnmatch
 
     sandbox = dict(re.findall(r"- part: (\S+)\n\s+checks: (.+)", (WORKFLOWS / "e2e.yml").read_text()))
     named = sandbox["python-a"].split("uv run pytest -q -n auto ", 1)[1].split()
     first, second, rest = _matrix("control-plane.yml", "test-parts")
-    # The same pattern, run by the first part and left out by the second, which names every folder.
-    pattern = first["tests"]
-    assert pattern.startswith("tests/planner/test_") and " " not in pattern and "tests/planner" in named
-    assert second["tests"] == f"{' '.join(named)} --ignore-glob={pattern}"
+    # The same pattern, run by the first part and left out by the second. The first part names every other folder.
+    *others, pattern = first["tests"].split()
+    assert pattern.startswith("tests/planner/test_")
+    assert sorted([*others, "tests/planner"]) == sorted(named)
+    assert second["tests"] == f"tests/planner --ignore-glob={pattern}"
     files = [f"tests/planner/{path.name}" for path in (ROOT / "tests/planner").glob("test_*.py")]
     matched = [name for name in files if fnmatch.fnmatchcase(name, pattern)]
     assert matched and len(matched) < len(files), "each part runs some of the planner's test files"
@@ -1311,7 +1312,7 @@ def test_the_control_plane_tests_split_the_suite_where_the_sandbox_check_does():
     assert all(name == name.lower() for name in files), "a planner test file's name is lowercase"
     assert rest["tests"] == " ".join(f"--ignore={folder}" for folder in named)
     # Each part keeps the lines its tests ran under a name of its own. One part runs the lint and the version check.
-    assert [part["data"] for part in (first, second, rest)] == ["planner", "runs", "rest"]
+    assert [part["data"] for part in (first, second, rest)] == ["planner", "planner-2", "rest"]
     job = (WORKFLOWS / "control-plane.yml").read_text().split("  test-parts:", 1)[1].split("\n  test:", 1)[0]
     assert job.count("matrix.data == 'planner'") == 2
     # The step runs the tests unquoted, so the shell turns the first part's pattern into its files.
@@ -2229,8 +2230,9 @@ def _run_step(
     """Runs the step NAME from a folder laid out as the checkout, with stand-ins on PATH: gcloud, whose reads of the
     VM's report fail the first time and then answer REPORTS in turn (the last one again and again), whose SSH login
     works when LOGIN, whose other commands over SSH print SAYS and drop the connection, and whose metadata change
-    fails FAILS times; git, which fetches nothing and shows a startup script; and a sleep and a timeout that do not
-    wait. Returns the run and gcloud's calls; the step's outputs are in tmp_path/outputs."""
+    fails FAILS times; git, which fetches nothing and shows a startup script; a timeout that does not wait; and a
+    clock that only sleep moves, so a deadline passes after the same reads on any machine. Returns the run and
+    gcloud's calls; the step's outputs are in tmp_path/outputs."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     calls, reads, changes = tmp_path / "gcloud-calls", tmp_path / "reads", tmp_path / "changes"
@@ -2257,7 +2259,10 @@ esac
 """
     )
     (bin_dir / "git").write_text('#!/bin/bash\n[ "$1" = show ] && echo "the startup script of ${2%%:*}"\nexit 0\n')
-    (bin_dir / "sleep").write_text("#!/bin/sh\nexit 0\n")
+    clock = tmp_path / "clock"
+    clock.write_text("1000\n")
+    (bin_dir / "sleep").write_text(f"#!/bin/sh\necho $(($(cat {clock}) + $1)) >{clock}\n")
+    (bin_dir / "date").write_text(f'#!/bin/sh\n[ "$*" = +%s ] && exec cat {clock}\nexec /bin/date "$@"\n')
     (bin_dir / "timeout").write_text('#!/bin/sh\nshift\nexec "$@"\n')
     for stub in bin_dir.iterdir():
         stub.chmod(0o755)
@@ -2323,7 +2328,7 @@ def test_a_restart_whose_boot_fails_is_read_from_the_new_boot(tmp_path: Path):
 def test_a_report_that_never_changes_is_left_to_the_smoke_task(tmp_path: Path):
     """The boot ended before the first read, or never began. The report cannot tell which, so the step fails
     neither: it warns, and the smoke task runs."""
-    run, _calls = _run_step(tmp_path, WAIT, {"BOOTED": "true", "VM_BOOT_BEGINS_SECONDS": "1"}, [f"ok {B}"])
+    run, _calls = _run_step(tmp_path, WAIT, {"BOOTED": "true", "VM_BOOT_BEGINS_SECONDS": "10"}, [f"ok {B}"])
     assert run.returncode == 0, run.stdout + run.stderr
     assert f"::warning::The VM's report still reads 'ok {B}' 5 minutes after the VM started again." in run.stdout
     assert (tmp_path / "outputs").read_text() == f"result=ok {B}\n"

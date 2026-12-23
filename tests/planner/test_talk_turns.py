@@ -118,6 +118,7 @@ def test_a_yes_said_while_muxxy_is_still_asking_runs_the_command(served):  # noq
         ws.send_json(SENT)
         ws.send_json({"type": "text", "text": "Cancel the export button goal."})
         [_, ask] = _until(ws, "ask")
+        _told(ws)
         ws.send_json({"type": "text", "text": "Yes"})
         # The question ends as its command runs, and is not asked again.
         answered, run = _until(ws, "run", "ask")
@@ -135,6 +136,7 @@ def test_a_no_said_while_muxxy_is_still_asking_takes_the_question_away_once_muxx
         ws.send_json(SENT)
         ws.send_json({"type": "text", "text": "Cancel the export button goal."})
         [_, ask] = _until(ws, "ask")
+        _told(ws)
         ws.send_json({"type": "text", "text": "No"})
         assert _until(ws, "answered") == [{"type": "answered", "id": ask["id"]}]
         ws.send_json({"type": "end"})
@@ -147,8 +149,10 @@ def test_a_no_the_model_takes_for_a_yes_runs_nothing(served):  # noqa: F811
         ws.send_json(SENT)
         ws.send_json({"type": "text", "text": "Cancel the export button goal."})
         [_, ask] = _until(ws, "ask")
+        _told(ws)
         ws.send_json({"type": "text", "text": "No"})
         assert _until(ws, "answered", "run") == [{"type": "answered", "id": ask["id"]}]
+        _told(ws)
         ws.send_json({"type": "end"})
         assert [frame["type"] for frame in _until(ws, "ended")] == ["ended"]
     assert gateway.results[-1] == {"tell": talk_commands.SAID_NO}

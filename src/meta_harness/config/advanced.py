@@ -525,7 +525,7 @@ SETTINGS: dict[str, Setting] = {
             source="environment",
             read_from=environment.MH_SANDBOX_SERVICES.name,
         ),
-        # The three numbers of the VM's size (costs/sizing.py).
+        # How the VM's size is worked out from demand (costs/sizing.py).
         Setting(
             key="autoscale_minutes",
             section="runs",
@@ -558,7 +558,18 @@ SETTINGS: dict[str, Setting] = {
             most=_at_most(90),
             rule=_whole_days_rule,
         ),
-        # Whether Muxxy resizes its VM by itself, and between which two sizes (costs/autoscale.py).
+        Setting(
+            key="autoscale_spare_percent",
+            section="runs",
+            type=PERCENT,
+            label="Spare room on the VM",
+            default=_constant(15),
+            source="constant",
+            least=Decimal(0),
+            most=_at_most(100),
+        ),
+        # Whether Muxxy resizes its VM by itself, and the two sizes it stays between, with Machine prices as the only
+        # limit where one is empty (costs/autoscale.py).
         Setting(
             key="autoscale",
             section="runs",
@@ -847,9 +858,8 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]] | None = N
     return reasons or _autoscale_problems(document, others)
 
 
-# What a save says when the three settings that let Muxxy resize its VM do not fit each other. The console shows each
-# at the size it is about (advanced.ts `refused`).
-PICK_CEILING = "Pick the largest size Muxxy may grow to."
+# What a save says when the two sizes Muxxy keeps its VM between do not fit each other. The console shows it at the size
+# it is about (advanced.ts `refused`).
 PICK_FLOOR = "Pick a smallest size that holds no more than the largest."
 
 
@@ -857,8 +867,6 @@ def _autoscale_problems(document: dict[str, Any], others: dict[str, dict[str, An
     """Why a document whose settings are each fine is refused for what the three autoscale ones say together. A size
     that has left Machine prices is refused only with auto-scaling on, so a save can always turn it off."""
     on, sizes = document.get("autoscale") is True, ("autoscale_ceiling", "autoscale_floor")
-    if on and not document.get("autoscale_ceiling"):
-        return [PICK_CEILING]
     if on:
         gone = [r for key in sizes if key in document for r in _choice(SETTINGS[key], document[key], others, False)]
         if gone:
@@ -1046,22 +1054,50 @@ def value(key: str, *, settled: bool = False) -> Any:
 
     setting = SETTINGS[key]
     read = store.settled_document if settled else store.current_document
-    try:
-        default, held_from = default_of(setting)
-    except Exception:  # noqa: BLE001 - a default read from a document that cannot be read answers the shipped one
-        default, held_from = setting.default(), None
+    default, held_from = _default(setting)
     try:
         document = read(KIND)
         others = {kind: read(kind) for kind in setting.reads}
     except Exception:  # noqa: BLE001 - an unreadable document answers the default, as a setting left out does
         return default
+    return _taken(setting, document, others, default, held_from)
+
+
+def values(*keys: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Several settings from one read of the documents, each as `value` gives it, and the Advanced document they were
+    read from. A reader that takes settings together uses it: with a read for each, one that failed would leave it
+    some settings as saved and the rest at their defaults, such as auto-scaling on with its largest size gone. When
+    a document cannot be read, every setting is its default and the document is None."""
+    from meta_harness.config import store
+
+    settings = [SETTINGS[key] for key in keys]
+    try:
+        document = store.current_document(KIND)
+        others = {kind: store.current_document(kind) for kind in {kind for s in settings for kind in s.reads}}
+    except Exception:  # noqa: BLE001 - unreadable documents answer every default together, never a part of them
+        return {setting.key: _default(setting)[0] for setting in settings}, None
+    return {setting.key: _taken(setting, document, others, *_default(setting)) for setting in settings}, document
+
+
+def _default(setting: Setting) -> tuple[Any, Any]:
+    """A setting's default as a reader uses it and the value it was held from (default_of), or the shipped default
+    when the document that default is read from cannot be read."""
+    try:
+        return default_of(setting)
+    except Exception:  # noqa: BLE001 - a default read from a document that cannot be read answers the shipped one
+        return setting.default(), None
+
+
+def _taken(setting: Setting, document: Any, others: dict[str, dict[str, Any]], default: Any, held_from: Any) -> Any:
+    """A setting's value in the documents read, with what `value` records of it: a stored value the check refuses, a
+    default held to the range, or neither."""
     found, reasons = resolved(setting, document, others)
     if reasons:
-        _fell_back(setting, document[key], default, reasons)
-    elif held_from is not None and key not in document:
+        _fell_back(setting, document[setting.key], default, reasons)
+    elif held_from is not None and setting.key not in document:
         _held(setting, held_from, default)
     else:
-        fallback.clear(f"{KIND}.{key}")
+        fallback.clear(f"{KIND}.{setting.key}")
     return found
 
 

@@ -10,7 +10,7 @@ import { Refreshing } from "../../components/Refreshing";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { StepSlider } from "../../components/StepSlider";
 import { bucketLabel } from "../../components/SeriesChart";
-import { counted, cssPercent, money, moneyWhole, number } from "../../display";
+import { counted, cssPercent, money, moneyWhole, number, percent } from "../../display";
 import { ScaleAutoscale } from "./ScaleAutoscale";
 import { ScaleDemand, nextDays } from "./ScaleDemand";
 import { ScaleMemory } from "./ScaleMemory";
@@ -43,6 +43,7 @@ function waits(size: ScaleSize, needed: number): string {
 
 function DemandTile({ demand, size, now }: { demand: VmDemand; size: ScaleSize; now: ScaleSize | null }) {
   const needed = demand.slots_needed;
+  const spare = demand.spare_percent ? ` Muxxy sizes the VM for that plus ${percent(demand.spare_percent)} spare.` : "";
   return (
     <StatTile
       label="At the demand Muxxy sizes for"
@@ -55,7 +56,7 @@ function DemandTile({ demand, size, now }: { demand: VmDemand; size: ScaleSize; 
             ? undefined
             : "No day's demand is recorded yet."
       }
-      info={`The most sandboxes work wanted for ${counted(demand.minutes, "minute")} in a row on ${number(demand.repeat_days)} of the last ${counted(demand.days_read, "day")}, against this size's slots.${nextDays(demand)}`}
+      info={`The most sandboxes work wanted for ${counted(demand.minutes, "minute")} in a row on ${number(demand.repeat_days)} of the last ${counted(demand.days_read, "day")}, against this size's slots.${nextDays(demand)}${spare}`}
     />
   );
 }

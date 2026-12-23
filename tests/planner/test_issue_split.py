@@ -142,6 +142,28 @@ def test_a_retry_after_the_tracker_refused_a_part_files_the_rest_and_pays_for_no
     assert (sizes.sized, sizes.splits) == paid, "the split and the parts' sizings are kept"
 
 
+def test_a_planner_stopped_as_it_sized_a_part_pays_for_no_second_split(sizes, monkeypatch):
+    """A deploy restarts the planner after it paid for the split and the first part's sizing."""
+    tracker, events, draft = WritingTracker(), Events(), _draft()
+
+    async def stopped_at_the_last_part(issue: Issue, transport: Any = None, **how: Any) -> sizing.Sized:
+        if issue.title == TWO[1]:
+            raise asyncio.CancelledError
+        return await sizes.size_issue(issue, transport, **how)
+
+    with monkeypatch.context() as stopping:
+        stopping.setattr(sizing, "size_issue", stopped_at_the_last_part)
+        with pytest.raises(asyncio.CancelledError):
+            _write(draft, tracker, events)
+    whole, first, last = (f"draft:{draft.key}", *(f"draft:{issue_builder.part_key(draft.key, n)}" for n in (0, 1)))
+    assert (sizes.sized, sizes.splits, tracker.created) == ([whole, first], [TWO], [])
+
+    written = _write(draft, tracker, events)
+
+    assert [issue.title for issue in written.issues] == TWO
+    assert sizes.splits == [TWO] and sizes.sized == [whole, first, last], "only the last part's sizing is left to pay"
+
+
 def test_a_part_an_earlier_try_filed_and_that_closed_since_is_not_filed_again(sizes):
     tracker, events, draft = WritingTracker(), Events(), _draft()
     tracker.refuse_at = 2

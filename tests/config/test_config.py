@@ -679,15 +679,12 @@ def test_with_auto_scaling_on_the_limit_is_the_vms_slots_and_every_reader_says_t
     monkeypatch.setattr(fallback, "_resend", lambda: None)
     policy = {**client.get("/v1/config/task_policy").json()["document"], "max_parallel": 10}
     assert client.put("/v1/config/task_policy", json={"document": policy}).status_code == 200
-    listed = client.get("/v1/config/machine_prices").json()["document"]["machines"]
-    largest = max(listed, key=lambda m: m["memory_gib"])["machine_type"]
     advanced = client.get("/v1/config/advanced").json()["document"]
     assert client.get("/v1/config").json()["autoscale"] is False and store.max_parallel() == 10
 
-    refused = client.put("/v1/config/advanced", json={"document": {**advanced, "autoscale": True}})
-    assert refused.status_code == 422
-    assert refused.json()["detail"]["reasons"] == ["Pick the largest size Muxxy may grow to."]
-    on = {**advanced, "autoscale": True, "autoscale_ceiling": largest}
+    # The switch is all it takes: no size is picked first.
+    on = {**advanced, "autoscale": True}
+    assert "autoscale_ceiling" not in on
     assert client.put("/v1/config/advanced", json={"document": on}).status_code == 200
 
     assert client.get("/v1/config").json()["autoscale"] is True

@@ -5740,23 +5740,33 @@ both raises an error.
     minute whose slots were sandboxes is read (`by_sandbox`), and a day with none has no record.
   - The slots needed are the highest level reached on 2 of the last 28 days, no two of them next to each other. One
     burst can run past midnight, so it counts once wherever the day ends: of days in a row that reached a level, the
-    first, the third and so on count. A day with no record joins no days. The three numbers are Advanced settings under
-    Tasks and runs: `autoscale_minutes`, `autoscale_repeat_days` and `autoscale_days`.
-  - The size picked is the cheapest machine type in Machine prices with that many run slots, and at least one, or the
-    one with the most when none has. It has fewer slots than the VM only once every day read has a record.
+    first, the third and so on count. A day with no record joins no days.
+  - The VM is sized for the slots needed and 15% spare room, rounded up to a whole sandbox (`sizing.with_spare`): 11
+    slots needed make 13. So the VM grows before work has to wait for a sandbox. These numbers are Advanced settings
+    under Tasks and runs: `autoscale_minutes`, `autoscale_repeat_days`, `autoscale_days` and `autoscale_spare_percent`.
+  - The size picked is the cheapest machine type in Machine prices that holds the slots needed with their spare, and at
+    least one, or the one with the most slots when none does. It has fewer slots than the VM only once every day read
+    has a record.
   - It holds at least as many as the smallest size a sysadmin set (`autoscale_floor`) and at most as many as the largest
-    (`autoscale_ceiling`), whether auto-scaling is on or off. When the work needs more than the largest holds, the pick
-    is the cheapest that holds as many. A saved size that has left Machine prices stands for the VM's own size: without
-    the largest Muxxy does not grow, and without the smallest it does not shrink (`sizing.bounds`).
+    (`autoscale_ceiling`), whether auto-scaling is on or off. With no smallest size set, the VM may shrink to the
+    smallest size in Machine prices. With no largest size set, it may grow to the largest there. When a largest size is
+    set and holds too few, the pick is the cheapest that holds as many as that size. A saved size that has left Machine
+    prices stands for the VM's own size. While the largest has left, Muxxy does not grow the VM, and while the smallest
+    has, it does not shrink it (`sizing.bounds`). A stored size that a save would refuse stands for the VM's own too.
+  - The rule's settings are read together, in one read (`sizing.rule`, `advanced.values`). When they cannot be read,
+    each is its default, so auto-scaling is off for that read. A read for each setting could fail for the largest size
+    alone and leave auto-scaling on with no limit.
 
   The planner's `VM size plan` pass (`costs/autoscale.py`) works this out every 5 minutes and keeps it in the one row
-  of `costs.size_plan`. A saved setting wakes it too. It sends `vm_size_planned` when the size picked, the slots needed
-  or what the move waits for (`waits`) changes. The page names the size in its row, and draws each day's demand against
-  the slots the VM had (`ScaleDemand.tsx`), with a day that has no record shaded. A tile says how that demand would go
-  at the size picked.
+  of `costs.size_plan`, with the spare it was worked out with (`spare_percent`). A saved setting wakes it too. It sends
+  `vm_size_planned` when the size picked, the slots needed, the spare or what the move waits for (`waits`) changes. The
+  event's `slots_needed` has no spare in it. The page names the size in its row, and draws each day's demand against the
+  slots the VM had (`ScaleDemand.tsx`), with a line at the slots needed with their spare and a day that has no record
+  shaded. A tile says how that demand would go at the size picked.
 - **Auto-scaling:** with the Advanced setting Resize the VM by itself (`autoscale`, off as shipped), the same pass moves
-  the VM to the size picked. It asks as the Restart button does, and a deploy applies the ask. A save
-  refuses to turn it on without a largest size, and refuses a smallest size that holds more than the largest.
+  the VM to the size picked. It asks as the Restart button does, and a deploy applies the ask. The switch is all it
+  needs: with no size set, Machine prices alone limits the size. A save refuses a smallest size that holds more than
+  the largest and, with the switch on, a size Machine prices does not list.
   - **When:** the pass asks at a turn that finds no sandbox alive. Its ask waits for a quiet moment, and it starts a
     deploy with no size, so the deploy reads the ask and looks again. A larger size that has waited 24 hours
     (`size_plan.grow_since`) no longer waits for one: its deploy waits for the sandboxes alive. A smaller size always
@@ -5767,13 +5777,19 @@ both raises an error.
   - **Ends:** Muxxy cancels its own ask once the pick is another size or auto-scaling goes off. Three deploys that
     could not apply it fail it, and Muxxy does not ask for that size again until a sysadmin presses Try again.
   - **The page:** the Auto-scaling box (`ScaleAutoscale.tsx`) has the switch and the two sizes, saved as Advanced
-    settings, and one sentence on where the next move stands (`autoscale.standing`, served as `autoscale`). A move that
-    waits has Move now (`POST /v1/costs/scale/move-now`), which starts a deploy whatever runs, and Stay, which cancels
-    the ask and turns auto-scaling off. A failed one has Try again (`POST /v1/costs/scale/try-again`).
+    settings. A size not set reads Automatic, with the machine type that stands for it. One line under them says between
+    how many sandboxes Muxxy keeps the VM, what the VM costs per month at each end, and the same of the size it runs
+    now. It comes from `autoscale.between`: the smallest and the largest size the rule may pick (`sizing.span`) and the
+    VM's own. The line is left out while a saved size that has left Machine prices stands for a VM whose own size the
+    list lacks. Then one sentence says where the next move stands (`autoscale.standing`, served as `autoscale`). It also
+    says when no size Muxxy may pick holds what the work needs. A move that waits has Move now
+    (`POST /v1/costs/scale/move-now`), which starts a deploy whatever runs, and Stay, which cancels the ask and turns
+    auto-scaling off. A failed one has Try again (`POST /v1/costs/scale/try-again`).
   - **Needs**, for every sysadmin: `vm_resize_due` with auto-scaling off, while the VM runs another size than the one
-    picked, with the sandboxes work wanted and what the size costs more or less per month. `vm_ceiling_low` when the
-    work needs more than the largest size holds, or a saved size has left Machine prices. `vm_resize_failed` when no
-    deploy could make Muxxy's move. Once a deploy has made it, every sysadmin's Inbox tells of it (Needs and reports).
+    picked, with the sandboxes work wanted, the room the VM needs with the spare and what the size costs more or less
+    per month. `vm_ceiling_low` when a largest size is set and holds fewer than the work needs with the spare, or a
+    saved size has left Machine prices. `vm_resize_failed` when no deploy could make Muxxy's move. Once a deploy has
+    made it, every sysadmin's Inbox tells of it (Needs and reports).
 
   One lock (`restart.deciding`) covers the pass and each button, so two never decide on the VM's size at once.
 - **Restart with new settings:** the Scale and cost page's button asks the VM to run at the size picked

@@ -378,11 +378,11 @@ const GB = 1024 ** 3;
 const SCALE_NOW = { sandboxes: 3, limit: 8, waiting: 2, longest_wait_since: new Date(Date.now() - 245_000).toISOString(), tasks_in_flight: 9, drain: { by: "deploy", why: "a deploy replaces the VM", since: "2026-12-01T15:00:00Z", until: null } };
 const SCALE = {
   demand: {
-    days: scaleDays, slots_needed: 14, came_from: cameFrom.map((d) => d.day), minutes: 10, repeat_days: 2, days_read: 28, days_recorded: 23,
+    days: scaleDays, slots_needed: 14, spare_percent: 15, slots_with_spare: 17, came_from: cameFrom.map((d) => d.day), minutes: 10, repeat_days: 2, days_read: 28, days_recorded: 23,
     marks: [{ at: "2026-11-16T17:37:00Z", machine_type: "e2-highmem-16", slots: 8, from: "n2-standard-48", from_slots: 12, label: "e2-highmem-16, 8 slots", change: "n2-standard-48, 12 slots to e2-highmem-16, 8 slots" }],
   },
   plan: {
-    machine_type: "e2-standard-32", later_machine_type: null, slots_needed: 14, days: cameFrom, days_above: 0, counted_above: 0, days_read: 28, days_recorded: 23, minutes: 10, repeat_days: 2,
+    machine_type: "e2-standard-32", later_machine_type: null, slots_needed: 14, spare_percent: 15, slots_with_spare: 17, days: cameFrom, days_above: 0, counted_above: 0, days_read: 28, days_recorded: 23, minutes: 10, repeat_days: 2,
     worked_out_at: "2026-12-01T17:55:00Z", runs: { machine_type: "e2-highmem-16", slots: 8 }, case: "larger",
   },
   memory: { runs: 2400, most_bytes: 2.9 * GB, kept_bytes: 8 * GB, at_limit: 3 },
@@ -394,7 +394,13 @@ const SCALE = {
   busiest: { at: "2026-11-29T15:00:00Z", tasks: 7 }, current: { machine_type: "e2-highmem-16", slots: 8 }, region: "us-central1",
   ask: null, max_tries: 3, deploys_url: "https://github.com/o/r/actions/workflows/deploy.yml",
   // Auto-scaling is on, and its move to the larger size waits for a moment with no sandbox alive.
-  autoscale: { on: true, ceiling: "e2-standard-32", floor: "e2-highmem-8", waits: "quiet", machine_type: "e2-standard-32", tries: 0, not_before: null, by: "2026-12-02T17:55:00Z" },
+  autoscale: {
+    on: true, ceiling: "e2-standard-32", floor: "e2-highmem-8", waits: "quiet", machine_type: "e2-standard-32", tries: 0, not_before: null, by: "2026-12-02T17:55:00Z",
+    between: {
+      smallest: { machine_type: "e2-highmem-8", slots: 4, usd_per_month: 263.82 }, largest: { machine_type: "e2-standard-32", slots: 14, usd_per_month: 782.13 },
+      now: { machine_type: "e2-highmem-16", slots: 8, usd_per_month: 527.57 },
+    },
+  },
   sizes: [scaleSize("e2-highmem-8", 8, 64, 0.3616, 4, 3), scaleSize("e2-highmem-16", 16, 128, 0.7231, 8, 0, true), scaleSize("e2-standard-32", 32, 128, 1.072, 14, 0)],
 };
 

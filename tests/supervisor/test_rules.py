@@ -6,7 +6,7 @@ from collections.abc import Iterator
 import pytest
 
 from meta_harness import outside, said
-from meta_harness.supervisor import failures, pulls, rules
+from meta_harness.supervisor import failures, moves, pulls, rules
 from meta_harness.supervisor.rules import (
     ACTIONS,
     ON_THE_PAGE,
@@ -53,8 +53,8 @@ def _base(goal: str) -> Iterator[Facts]:
 def _every(goal: str) -> Iterator[Facts]:
     """Every combination of facts for a goal that stands this way, one at a time. Built as one list they held
     millions, 4 GB for each test that read it: two such tests on parallel workers in a 6 GB sandbox were killed
-    (2026-11-29). Each test walks one goal's, since a walk of every goal's took 28 seconds alone and passed the
-    two-minute limit on a busy runner (2026-12-21)."""
+    (2026-11-29). One test walks them, once for each goal, since a walk of every goal's took 28 seconds alone and
+    passed the two-minute limit on a busy runner (2026-12-21)."""
     flags = (False, True)
     yield from _base(goal)
     # Whether a failure was the system's, and when, is read only for a failed or unresolved task.
@@ -125,24 +125,48 @@ def _driven(facts: Facts, decision) -> None:
 def _asked_with_a_button(decision) -> None:
     """A person is asked only for a decision that is theirs, and each ask comes with the button that acts on it:
     reading is never the action (docs/technical-design.md, How Muxxy decides)."""
-    from meta_harness.supervisor import moves
-
     if decision.owner != "operator":
         return
     assert decision.moves or decision.situation in ON_THE_PAGE, f"{decision.situation}: an ask with no button"
-    assert set(decision.moves) <= set(moves.MOVES), decision.moves
     assert not decision.ask.startswith("Open"), f"{decision.situation}: {decision.ask}"
+
+
+def _offered_rightly(facts: Facts, decision: rules.Decision) -> None:
+    """Every move offered is a known one, only an operator is offered any, and none is a merge that cannot be done."""
+    assert set(decision.moves) <= set(moves.MOVES), f"{facts}: {decision.moves}"
+    if decision.owner != "operator":
+        assert decision.moves == (), f"{facts}: moves offered to {decision.owner}"
+    assert "merge_as_is" not in decision.moves or facts.mergeable != "conflict", (
+        f"{facts}: a pull request that conflicts cannot merge as it is"
+    )
+
+
+def _step_owned_rightly(facts: Facts, decision: rules.Decision, seen: set[tuple[str, str]]) -> None:
+    """The step a task's page names is owned by whoever the rules gave the task to. The step is worked out from the
+    owner and the situation alone, so each pair is served once: `seen` holds the pairs the walk has checked."""
+    if (decision.owner, decision.situation) in seen:
+        return
+    seen.add((decision.owner, decision.situation))
+    standing = {"owner": decision.owner, "situation": decision.situation, "moves": list(decision.moves)}
+    served = moves.served(standing, {"status": facts.status, "waiting_on": facts.waiting_on})
+    assert served is not None, decision.situation
+    assert served["step"]["owner"] == decision.owner, decision.situation
+    assert served["step"]["name"], decision.situation
 
 
 @pytest.mark.parametrize("goal", GOALS)
 def test_every_combination_of_facts_has_an_owner_a_driver_and_for_a_person_a_button(goal):
-    """One walk over every combination of facts, with each check on each decision: three walks of the same
-    millions of decisions took three times as long, and pushed the coverage check past its limit (2026-12-02)."""
+    """The one walk over every combination of facts, with each check on each decision. Three walks of the same
+    millions of decisions took three times as long, and pushed the coverage check past its limit (2026-12-02). So a
+    new check of every decision is a function called here, and no test walks them again."""
+    seen: set[tuple[str, str]] = set()
     for facts in _every(goal):
         decision = decide(facts)
         _owned_rightly(facts, decision)
         _driven(facts, decision)
         _asked_with_a_button(decision)
+        _offered_rightly(facts, decision)
+        _step_owned_rightly(facts, decision, seen)
 
 
 def test_a_run_that_waits_for_a_free_sandbox_is_the_workflows_and_asks_nobody():
@@ -239,8 +263,6 @@ def test_a_ready_task_held_for_an_operator_is_a_persons_where_a_person_merges():
         held = decide(_with(_ready(how, held=failures.HELD_OPERATOR), auto_merge=False))
         assert (held.owner, held.situation, held.action) == ("operator", "merge_held", "")
         assert "Merge on the task's page" in held.ask
-    from meta_harness.supervisor import moves
-
     assert moves.ranked("merge_held", _ready("clean", held=failures.HELD_OPERATOR)) == ("merge", "open_pull_request")
 
 
@@ -249,7 +271,6 @@ def test_a_merge_a_security_review_refused_twice_is_a_persons_at_every_level(aut
     """Sent back, it is refused again: one task was, through 13 runs. Nothing retries it, starts it over or sets
     it aside, and reading the change comes before Merge, so Unstick leaves it."""
     from meta_harness.planner import unstick_api
-    from meta_harness.supervisor import moves
 
     for how in ("clean", "conflict", "checks_failed"):
         facts = _with(_ready(how, security_refused=True), auto_merge=True, autonomy=autonomy)
@@ -265,8 +286,6 @@ def test_a_merge_a_security_review_refused_twice_is_a_persons_at_every_level(aut
 def test_a_ready_task_no_model_reviewed_is_a_persons_to_merge_at_every_level(autonomy, how):
     """It once merged by itself: every ready task was taken to have passed its review. A pull request that waits for a
     reviewer on GitHub waits for them first (tests/supervisor/test_waits_for_review.py)."""
-    from meta_harness.supervisor import moves
-
     auto = autonomy in ("full", "yolo")
     facts = _with(_ready(how, unreviewed=True, autonomy=autonomy), auto_merge=auto)
     waits = decide(facts)
@@ -281,8 +300,6 @@ def test_a_clean_pull_request_is_merged_whatever_the_tries_and_once_per_commit()
     assert merged.reason.endswith("at 95e21b3cb083"), "the commit is in the reason, so the ledger knows it was asked"
     refused = decide(_ready("clean", head="95e21b3cb083aaaa", merge_refused_at_head=True))
     assert (refused.owner, refused.situation) == ("operator", "merge_refused")
-    from meta_harness.supervisor import failures, moves
-
     assert moves.ranked("merge_refused", _ready("clean")) == ("merge", "open_pull_request")
     assert failures.from_words(
         '405: {"message":"Required status check \\"zero-cost\\" is in progress."}'
