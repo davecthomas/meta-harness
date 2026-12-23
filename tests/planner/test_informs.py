@@ -73,7 +73,9 @@ def _filed(events: Events, signature: str, **more: Any) -> None:
     _event(events, "health_issue_filed", {"signature": signature, "ref": "VL-1", "by": "automatic", **more})
 
 
-def test_an_issue_filed_on_its_own_informs_a_sysadmin_with_its_link_and_is_no_need(world: World) -> None:
+def test_an_issue_filed_on_its_own_informs_a_sysadmin_with_its_link_and_is_no_notification_and_no_need(
+    world: World,
+) -> None:
     http, events, signature = world
     _filed(events, signature)
     # One a sysadmin filed by the button is theirs already: it informs nobody.
@@ -82,7 +84,8 @@ def test_an_issue_filed_on_its_own_informs_a_sysadmin_with_its_link_and_is_no_ne
     assert [(i["kind"], i["title"], i["href"], i["to"]) for i in served["informs"]] == [
         ("issue_filed", "could not write the update", ISSUE, "")
     ]
-    # Never counted, never a need.
+    # Never a notification, never counted, never a need.
+    assert [i["notify"] for i in served["informs"]] == [False]
     assert served["count"] == len(served["needs"])
     assert not {i["key"] for i in served["informs"]} & {n["key"] for n in served["needs"]}
 
@@ -264,12 +267,6 @@ def test_many_stopped_tasks_do_not_hide_an_issue_filed(world: World) -> None:
     for n in range(informs.NEWEST):
         _stopped(events, "system", f"Muxxys own {n}")
     assert [i["kind"] for i in _served(http, ROOT)["informs"]] == ["issue_filed"]
-
-
-def test_an_issue_filed_is_no_notification(world: World) -> None:
-    http, events, signature = world
-    _filed(events, signature)
-    assert [i["notify"] for i in _served(http, ROOT)["informs"]] == [False]
 
 
 def test_a_goal_system_health_started_before_the_self_healing_goal_informs_nobody(world: World) -> None:

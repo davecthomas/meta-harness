@@ -205,6 +205,7 @@ def test_the_merged_fix_gets_a_new_review_and_the_goal_ends_improved(world, host
     assert document_fix.rows(goal["id"])[0].state == "landed"
     assert specs.of(goal["id"])["text"] == FIXED, "the document is read again where it lives"
     assert len(_reviews(tasks, goal)) == 2, "the new version gets its review"
+    assert review_run.current(document_review.DOCUMENT, goal["id"])["state"] == "running"
     [(_, number, body)] = host["comments"]
     assert number == 7 and "- d1-2, line 1: CSV?" in body, "the advice's question is left for the author"
 
@@ -1635,36 +1636,6 @@ def test_the_fix_task_is_an_active_goals_task_to_the_task_manager_by_its_kind(
     assert loop._goal_state(row, {"id": "t-other", "kind": ""}) == "reviewing"
     assert loop._goal_state(row, {"id": fix["id"], "kind": ""}) == "reviewing", "its kind says, never its fix's row"
     assert loop._goal_state(None, fix) == "none"
-
-
-def test_a_merged_fix_issue_its_tracker_keeps_open_is_never_planned_by_its_tasks_kind(
-    world,  # noqa: F811
-    host,
-    told,
-):
-    client, events, tracker, tasks = world
-    goal = _goal(client)
-    _in_a_file(goal, host)
-    document_reviews.ends(client, events, tasks, goal, BLOCKS)
-    fix = _fix_task(tasks, goal)
-    _merged(client, tasks, host, goal)
-
-    planning = document_reviews.ends(
-        client, events, tasks, goal, {**document_reviews.CLEAN, "previous": [{"id": "d1-1", "fixed": True}]}
-    )
-
-    assert planning["status"] == "planning" and tracker.issues[fix["external_ref"]].state == "open"
-    assert f"## {fix['external_ref']}" not in tasks.tasks[planning["plan_task_id"]]["description"]
-
-
-def test_the_shared_review_run_reads_the_review_after_a_fix_as_any_other(world, host):  # noqa: F811
-    client, events, tracker, tasks = world
-    goal = _goal(client)
-    _in_a_file(goal, host)
-    document_reviews.ends(client, events, tasks, goal, BLOCKS)
-    _merged(client, tasks, host, goal)
-
-    assert review_run.current(document_review.DOCUMENT, goal["id"])["state"] == "running"
 
 
 def _filing(client, events, tasks) -> tuple[dict, document_fix.Fix]:

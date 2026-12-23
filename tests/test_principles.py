@@ -22,9 +22,12 @@ from meta_harness.planner import actions
 from meta_harness.supervisor import failures, moves, rules
 from meta_harness.supervisor.rules import Facts, decide
 
-# The walk (_walk) takes about 45s on a free core, and the first test in each worker pays for it. Under
+# The walk (_walk) takes about 45s on a free core, and the first test that reads it pays for it. Under
 # `pytest -n auto` on a busy runner it passed the 120s limit in pyproject.toml; the job's own limit still holds.
 pytestmark = pytest.mark.timeout(360)
+# Every test that reads the walk has this mark, so a parallel run gives them all to one worker, which walks once
+# (`--dist loadgroup` in pyproject.toml). One without it can start the same walk again in a second worker.
+reads_the_walk = pytest.mark.xdist_group("principles-walk")
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / "src/meta_harness/run_service/workflows.py"
@@ -152,7 +155,7 @@ def _with(facts: Facts, name: str, value: object) -> Facts:
 
 @functools.cache
 def _walk() -> tuple[tuple[Facts, rules.Decision], ...]:
-    """Every distinct decision, with facts that reach it."""
+    """Every distinct decision, with facts that reach it. A test that reads it has the `reads_the_walk` mark."""
     seen: dict[tuple, Facts] = {}
     found: list[tuple[Facts, rules.Decision]] = []
     todo: list[Facts] = []
@@ -280,6 +283,7 @@ def test_a_record_with_no_kind_is_still_cleaned():
 # --- P1: every situation has an owner and a next step ---
 
 
+@reads_the_walk
 def test_p1_every_situation_has_an_owner_and_a_next_step():
     reached: set[str] = set()
     for facts, decision in _walk():
@@ -297,6 +301,7 @@ def test_p1_every_situation_has_an_owner_and_a_next_step():
     assert set(rules.RULES) - reached == set(), "kinds in rules.RULES that no facts reach"
 
 
+@reads_the_walk
 def test_p1_every_wait_of_the_task_managers_has_an_end():
     """A wait that nothing ends is a stop with no owner. One no outside system ends goes stale and asks a person
     (rules.GOES_STALE), and every other one ends by itself (rules.ENDS_ITSELF)."""
@@ -309,6 +314,7 @@ def test_p1_every_wait_of_the_task_managers_has_an_end():
             assert stale.owner != "supervisor" or stale.action != "wait", f"{decision.kind}: stale and still a wait"
 
 
+@reads_the_walk
 def test_p1_with_the_retry_remedy_off_no_retry_of_the_tasks_own_is_left_to_the_task_manager():
     """The task policy's `remedies.retry` at 0 turns the retry remedy off. A retry the Task Manager decided anyway
     would do nothing, and the task would sit with nobody. Only a try that is none of the task's own runs: after the
@@ -375,6 +381,7 @@ def _obvious(facts: Facts) -> str:
     return ""
 
 
+@reads_the_walk
 def test_p4_the_obvious_step_is_muxxys_at_every_level_that_does_not_ask():
     for facts, decision in _walk():
         step = _obvious(facts)
@@ -395,6 +402,7 @@ def test_p4_each_obvious_step_principle_4_names_has_a_rule_that_takes_it():
 # --- P5: a failing step is not repeated without limit ---
 
 
+@reads_the_walk
 def test_p5_every_step_that_repeats_has_a_limit_and_stops_at_it():
     for facts, decision in _walked("supervisor"):
         if decision.action not in rules.REPEATS:
@@ -413,6 +421,7 @@ def test_p5_every_step_that_repeats_has_a_limit_and_stops_at_it():
 READING = ("Open", "Read", "Look", "Check the")
 
 
+@reads_the_walk
 def test_p6_every_ask_is_a_persons_with_a_button_and_never_reading():
     for facts, decision in _walked("operator"):
         assert not decision.ask.startswith(READING), f"{decision.kind}: {decision.ask}"
@@ -432,6 +441,7 @@ def test_p6_every_need_has_a_button():
 # --- P9: a spend limit is never passed ---
 
 
+@reads_the_walk
 def test_p9_no_step_spends_past_a_limit_and_a_budget_goes_to_its_owner():
     for facts, decision in _walk():
         if facts.waiting_on != "budget" or facts.status not in ("running", "taken_over"):
@@ -451,6 +461,7 @@ def test_p9_no_step_spends_past_a_limit_and_a_budget_goes_to_its_owner():
 # --- P10: two sentences at most ---
 
 
+@reads_the_walk
 def test_p10_what_every_decision_says_fits_two_sentences():
     for _, decision in _walk():
         text = said.say(decision.reason, {"detail": "low"}, decision.kind, decision.facts).text
@@ -461,6 +472,7 @@ def test_p10_what_every_decision_says_fits_two_sentences():
 # --- P12: a stop an outside system caused waits for it ---
 
 
+@reads_the_walk
 def test_p12_a_stop_an_outside_system_caused_waits_for_it_asks_nobody_and_spends_nothing():
     for facts, decision in _walk():
         if decision.owner == "outside":
@@ -475,6 +487,7 @@ def test_p12_a_stop_an_outside_system_caused_waits_for_it_asks_nobody_and_spends
         assert False, f"{before.kind}: caused by {facts.outside}, which is down, and not left to wait for it"
 
 
+@reads_the_walk
 def test_p12_nothing_that_spends_starts_while_a_system_a_run_needs_is_down():
     for facts, decision in _walk():
         if facts.needs_down and decision.owner == "supervisor":
@@ -675,6 +688,7 @@ def _channel_breaks() -> dict[tuple[str, str], str]:
     return found
 
 
+@reads_the_walk
 @pytest.mark.parametrize("channel", sorted(CHANNELS))
 def test_every_channel_serves_text_and_none_breaks_the_rule(channel: str):
     """What Muxxy says: a sentence a person reads leaks nothing, predicts no outcome and promises no time
@@ -684,6 +698,7 @@ def test_every_channel_serves_text_and_none_breaks_the_rule(channel: str):
     assert new == {}, "a text that breaks the rule; fix its words, do not list it"
 
 
+@reads_the_walk
 def test_a_text_that_no_longer_breaks_the_rule_leaves_the_list():
     gone = BREAKS_TODAY - set(_channel_breaks())
     assert gone == set(), "fixed, so delete its line from BREAKS_TODAY"
