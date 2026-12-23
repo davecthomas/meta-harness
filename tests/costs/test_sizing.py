@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from meta_harness import db, migrations
+from meta_harness import db, fallback, migrations
 from meta_harness.costs import autoscale, machine, scale, sizing
 from meta_harness.events import types
 
@@ -533,7 +533,10 @@ def _reads(monkeypatch, documents: dict[str, dict], fails: str = "") -> list[str
             raise RuntimeError("the database cannot be reached")
         return documents.get(kind, {})
 
+    # A stored value the reader leaves out is recorded for the whole process: keep the record to this test.
     monkeypatch.setattr(sizing.advanced, "_LEFT_OUT", set())
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "_resend", None)
     monkeypatch.setattr("meta_harness.config.store.current_document", current)
     return read
 
