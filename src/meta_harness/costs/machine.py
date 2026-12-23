@@ -3,7 +3,8 @@ draw a line at each change (docs/technical-design.md, Costs).
 
 A resize always stops and starts the VM, so the planner looks once as it starts (`record`). It reads the
 machine type from the metadata server and the run slots from MH_MAX_SANDBOXES, and records a change, with a
-`machine_size_changed` event, when either differs from the last size recorded. Off the VM the metadata server
+`machine_size_changed` event, when either differs from the last size recorded. The event also says who asked for the
+machine type and what the VM costs per month at the old and the new one (`Facts`). Off the VM the metadata server
 does not answer, and nothing is recorded. An admin gives a change from before this record began through
 POST /v1/costs/sizes (`add`).
 """
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -27,6 +29,11 @@ log = logging.getLogger("meta_harness.costs")
 
 METADATA_MACHINE_TYPE = "http://metadata.google.internal/computeMetadata/v1/instance/machine-type"
 EVENT = "machine_size_changed"
+# Version 2 says who asked for the machine type and what the VM costs per month (events/types.py).
+EVENT_VERSION = 2
+# Who asked, for a size Muxxy asked for by itself (restart.py). It is here because the event says it too, and what
+# reads the event needs none of the asks.
+AUTO = "auto-scaling"
 # A Compute Engine machine type's name, such as e2-highmem-16 or n2-standard-48.
 MACHINE_TYPE = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)+")
 
@@ -43,6 +50,17 @@ class Size:
         if self.slots is None:
             return self.machine_type
         return f"{self.machine_type}, {self.slots} slot{'' if self.slots == 1 else 's'}"
+
+
+@dataclass(frozen=True)
+class Facts:
+    """What the event of a change of size says beside the two sizes. asked_by: who asked for the new machine type, AUTO
+    when Muxxy did by itself, "" when no ask brought the change. usd_per_month, from_usd_per_month: what the VM alone
+    costs per month at the new and the old machine type, None when it is not known."""
+
+    asked_by: str = ""
+    usd_per_month: float | None = None
+    from_usd_per_month: float | None = None
 
 
 def current(transport: httpx.BaseTransport | None = None) -> Size | None:
@@ -68,9 +86,17 @@ def last(conn: psycopg.Connection) -> Size | None:
     return Size(row[0], row[1]) if row else None
 
 
-def add(conn: psycopg.Connection, events: Any, size: Size, at: datetime, before: Size | None, by: str) -> bool:
-    """Records that the VM took a size at a time, after the size before it, and announces a change of size.
-    Returns False, changing nothing, when a size is already recorded at that time."""
+def add(
+    conn: psycopg.Connection,
+    events: Any,
+    size: Size,
+    at: datetime,
+    before: Size | None,
+    by: str,
+    facts: Facts = Facts(),
+) -> bool:
+    """Records that the VM took a size at a time, after the size before it, and announces a change of size with the
+    facts of it. Returns False, changing nothing, when a size is already recorded at that time."""
     with conn.transaction():
         added = conn.execute(
             "INSERT INTO costs.machine_size (changed_at, machine_type, slots, from_machine_type, from_slots, "
@@ -95,25 +121,37 @@ def add(conn: psycopg.Connection, events: Any, size: Size, at: datetime, before:
                 "slots": size.slots,
                 "from_machine_type": before.machine_type,
                 "from_slots": before.slots,
+                "asked_by": facts.asked_by,
+                "usd_per_month": facts.usd_per_month,
+                "from_usd_per_month": facts.from_usd_per_month,
             },
             actor=by,
+            schema_version=EVENT_VERSION,
             event_id=stable_event_id(EVENT, at.isoformat()),
         )
     return True
 
 
 def record(
-    conn: psycopg.Connection, events: Any, now: datetime, transport: httpx.BaseTransport | None = None
+    conn: psycopg.Connection,
+    events: Any,
+    now: datetime,
+    transport: httpx.BaseTransport | None = None,
+    facts: Callable[[Size, Size], Facts] | None = None,
 ) -> Size | None:
     """Records the VM's size when it differs from the last recorded, as the planner starts. Returns the size
-    recorded, or None when it is the same, or when this is not the VM."""
+    recorded, or None when it is the same, or when this is not the VM.
+
+    facts: gives the facts of a change from the new size and the old one, which only this finds. It is asked before
+    the change is recorded, so when it fails the next start records the change."""
     size = current(transport)
     if size is None:
         return None
     before = last(conn)
     if before == size:
         return None
-    if add(conn, events, size, now, before, "planner"):
+    found = facts(size, before) if facts and before else Facts()
+    if add(conn, events, size, now, before, "planner", found):
         log.info("the VM's size is %s, recorded", size.said())
     return size
 

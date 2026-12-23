@@ -313,12 +313,29 @@ class SizeChange(BaseModel):
     from_slots: int | None = None
 
 
+def _size_facts(size: machine.Size, before: machine.Size, asked: restart.Ask | None = None) -> machine.Facts:
+    """The facts of a change of size (machine.py): who asked for it, and what the VM costs per month at both machine
+    types, from the price list as it is now."""
+    return machine.Facts(
+        asked_by=asked.asked_by if asked else "",
+        usd_per_month=scale.vm_per_month(size.machine_type),
+        from_usd_per_month=scale.vm_per_month(before.machine_type),
+    )
+
+
 def record_size(events: Any) -> None:
-    """Records the VM's size as the planner starts, when it differs from the last recorded (machine.py), and
-    settles the size an admin asked for (restart.py)."""
+    """Records the VM's size as the planner starts, when it differs from the last recorded (machine.py), with who asked
+    for it, and settles the size an admin or Muxxy asked for (restart.py)."""
     with Work.for_deployment("the VM's size").run(), db.session(autocommit=True) as conn:
+
+        def facts(size: machine.Size, before: machine.Size) -> machine.Facts:
+            """An ask names a machine type, so a change of run slots alone is nobody's ask."""
+            moved = size.machine_type != before.machine_type
+            return _size_facts(size, before, restart.brought(conn, size.machine_type) if moved else None)
+
         now = datetime.now(UTC)
-        machine.record(conn, events, now)
+        # The ask that brought the change is read here, before settle marks it done.
+        machine.record(conn, events, now, facts=facts)
         if runs := machine.last(conn):
             restart.settle(conn, runs.machine_type, now)
 
@@ -410,7 +427,7 @@ def register(
         if any(size.slots is not None and size.slots < 1 for size in sizes):
             raise errors.YoursToFix("slots is a positive whole number.", "Give the run slots each size had")
         with Work.for_deployment("an admin's record of the VM's size").run(), db.session(autocommit=True) as conn:
-            recorded = machine.add(conn, events, sizes[0], at, sizes[1], who)
+            recorded = machine.add(conn, events, sizes[0], at, sizes[1], who, _size_facts(sizes[0], sizes[1]))
             found = machine.marks(conn, at.date(), at.date())
         answers.clear()
         return {"recorded": recorded, "marks": found}

@@ -70,6 +70,30 @@ def test_the_planner_settles_the_ask_by_the_size_it_starts_on(conn):
     assert restart.latest(conn, T0).outcome == "done"
 
 
+def test_the_ask_that_brought_the_vm_to_its_size_is_the_newest_one_open_or_failed_for_it(conn):
+    assert restart.brought(conn, "e2-highmem-8") is None, "nobody asked"
+    restart.ask(conn, "e2-highmem-8", "ada", T0)
+    assert restart.brought(conn, "e2-highmem-8").asked_by == "ada"
+    assert restart.brought(conn, "e2-highmem-16") is None, "the VM runs another machine type than the one asked for"
+
+    # One that failed counts: a deploy that read it may still apply it.
+    for _ in range(restart.MAX_TRIES + 1):
+        restart.for_deploy(conn, T0)
+    assert restart.brought(conn, "e2-highmem-8").outcome == "failed"
+    restart.settle(conn, "e2-highmem-8", T0 + timedelta(minutes=1))
+    assert restart.latest(conn, T0).outcome == "done"
+    assert restart.brought(conn, "e2-highmem-8") is None, "a done ask brought an earlier change"
+
+    # A canceled ask, and one a newer ask replaced, brought nothing.
+    restart.ask(conn, "e2-highmem-8", "ada", T0 + timedelta(hours=1))
+    restart.cancel(conn, T0 + timedelta(hours=2))
+    assert restart.brought(conn, "e2-highmem-8") is None
+    restart.ask(conn, "e2-highmem-8", "ada", T0 + timedelta(hours=3))
+    restart.ask(conn, "n2-highmem-32", restart.AUTO, T0 + timedelta(hours=4))
+    assert restart.brought(conn, "e2-highmem-8") is None
+    assert restart.brought(conn, "n2-highmem-32").muxxys
+
+
 # A regular user, as the edge names one: the access table refuses them every area of these routes.
 USER = {"X-MH-Role": "user", "X-MH-Actor": "pat@example.com"}
 

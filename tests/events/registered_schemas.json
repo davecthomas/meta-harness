@@ -4520,6 +4520,56 @@
     ],
     "additionalProperties": true
   },
+  "machine_size_changed v2": {
+    "type": "object",
+    "properties": {
+      "changed_at": {
+        "type": "string"
+      },
+      "machine_type": {
+        "type": "string"
+      },
+      "slots": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "from_machine_type": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "from_slots": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "asked_by": {
+        "type": "string"
+      },
+      "usd_per_month": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "from_usd_per_month": {
+        "type": [
+          "number",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "changed_at",
+      "machine_type",
+      "asked_by"
+    ],
+    "additionalProperties": true
+  },
   "vm_size_planned v1": {
     "type": "object",
     "properties": {

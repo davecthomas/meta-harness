@@ -370,7 +370,7 @@ def due(conn: psycopg.Connection) -> dict[str, Any] | None:
         "counted_above": plan.counted_above,
         "minutes": plan.minutes,
         "repeat_days": plan.repeat_days,
-        "more_per_month": (picked.usd_per_hour - now.usd_per_hour) * 24 * scale.DAYS_A_MONTH if now else None,
+        "more_per_month": scale.a_month(picked.usd_per_hour - now.usd_per_hour) if now else None,
     }
 
 

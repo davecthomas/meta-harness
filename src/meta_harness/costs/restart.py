@@ -44,7 +44,7 @@ BRANCH = "main"
 OPEN, DONE, FAILED, REPLACED, CANCELED = None, "done", "failed", "replaced", "canceled"
 COLUMNS = "asked_at, machine_type, asked_by, tries, settled_at, outcome, when_quiet, deploy_at"
 # Who asked, for an ask Muxxy made by itself.
-AUTO = "auto-scaling"
+AUTO = machine.AUTO
 # The longest a deploy runs, as deploy.yml's `timeout-minutes` ends it: one started before that is over.
 DEPLOY_MOST = timedelta(minutes=320)
 TURNED_OFF = "a person chose the VM's size on Scale and cost"
@@ -234,18 +234,30 @@ def _fail(conn: psycopg.Connection, found: Ask, now: datetime) -> None:
     )
 
 
+def _newest(conn: psycopg.Connection) -> Ask | None:
+    """The newest ask ever made, settled or not."""
+    return latest(conn, datetime.min.replace(tzinfo=UTC))
+
+
+def brought(conn: psycopg.Connection, runs: str) -> Ask | None:
+    """The ask that brought the VM to the machine type it runs on: the newest one, when it is for that machine type and
+    is open or failed. A failed one counts, since a deploy that read it may still apply it. None when nobody's ask did.
+    `settle` marks this ask done, so it is read before that."""
+    newest = _newest(conn)
+    return newest if newest and newest.machine_type == runs and newest.outcome in (OPEN, FAILED) else None
+
+
 def settle(conn: psycopg.Connection, runs: str, now: datetime) -> None:
     """Settles the newest ask as the planner starts on a machine type: done when it is the asked one, even after
-    a deploy failed it; failed when it is another and every try is spent."""
-    newest = latest(conn, datetime.min.replace(tzinfo=UTC))
-    if newest is None or newest.outcome not in (OPEN, FAILED):
-        return
-    if newest.machine_type == runs:
+    a deploy failed it (`brought`); failed when it is another and every try is spent."""
+    if asked := brought(conn, runs):
         conn.execute(
-            "UPDATE costs.size_ask SET settled_at = %s, outcome = %s WHERE asked_at = %s", (now, DONE, newest.asked_at)
+            "UPDATE costs.size_ask SET settled_at = %s, outcome = %s WHERE asked_at = %s", (now, DONE, asked.asked_at)
         )
-        log.info("the VM runs at %s, as %s asked", runs, newest.asked_by if newest.muxxys else "an admin")
-    elif newest.outcome is OPEN and newest.tries >= MAX_TRIES:
+        log.info("the VM runs at %s, as %s asked", runs, asked.asked_by if asked.muxxys else "an admin")
+        return
+    newest = _newest(conn)
+    if newest and newest.outcome is OPEN and newest.tries >= MAX_TRIES:
         _fail(conn, newest, now)
 
 

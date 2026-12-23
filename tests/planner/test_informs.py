@@ -177,6 +177,68 @@ def test_a_task_that_stops_in_another_users_goal_informs_each_sysadmin_but_the_g
     assert other == {"ana@example.com's task stopped: Fix the login page", "root@example.com's task stopped: Mine"}
 
 
+def _resized(events: Events, asked_by: str = "auto-scaling", **more: Any) -> None:
+    """A change of the VM's size as the planner records it (costs/machine.py)."""
+    sizes = {"machine_type": "n2-highmem-32", "slots": 24, "from_machine_type": "e2-highmem-16", "from_slots": 12}
+    costs = {"usd_per_month": 1529.39, "from_usd_per_month": 527.57}
+    payload = {"changed_at": datetime.now(UTC).isoformat(), **sizes, **costs, "asked_by": asked_by, **more}
+    _event(events, "machine_size_changed", payload)
+
+
+def test_a_resize_muxxy_made_by_itself_informs_each_sysadmin_with_both_sizes_and_what_it_costs(world: World) -> None:
+    http, events, _ = world
+    before = _served(http, ROOT)
+    assert before["informs"] == []
+    _resized(events)
+    served = _served(http, ROOT)
+    [item] = served["informs"]
+    assert (item["kind"], item["title"], item["what"], item["to"], item["href"], item["notify"]) == (
+        "vm_resized",
+        "Muxxy resized the VM by itself, from e2-highmem-16 to n2-highmem-32.",
+        "The VM now costs about $1,002 more per month.",
+        "/sysadmin/scale",
+        "",
+        True,
+    )
+    assert served["needs"] == before["needs"], "it asks nothing of the sysadmin"
+    assert [i["key"] for i in _served(http, _as("ops@example.com", "admin"))["informs"]] == [item["key"]]
+    assert _served(http, ANA)["informs"] == [], "a user who is not a sysadmin never gets it"
+
+
+@pytest.mark.parametrize(
+    ("now", "before", "what"),
+    [
+        (527.57, 1529.39, "The VM now costs about $1,002 less per month."),
+        (528.07, 527.57, "The VM now costs about $1 more per month."),
+        # The same to the dollar, either way.
+        (528.06, 527.57, ""),
+        (527.57, 528.06, ""),
+        (527.57, 527.57, ""),
+        # A size Machine prices lacks.
+        (None, 527.57, ""),
+        (527.57, None, ""),
+    ],
+)
+def test_a_resize_says_how_much_more_or_less_the_vm_costs_when_that_is_known(
+    world: World, now: float | None, before: float | None, what: str
+) -> None:
+    http, events, _ = world
+    _resized(events, usd_per_month=now, from_usd_per_month=before)
+    assert [i["what"] for i in _served(http, ROOT)["informs"]] == [what]
+
+
+def test_a_change_of_size_muxxy_did_not_ask_for_or_of_run_slots_alone_informs_nobody(world: World) -> None:
+    http, events, _ = world
+    _resized(events, asked_by="ada@example.com")
+    _resized(events, asked_by="")
+    _resized(events, machine_type="e2-highmem-16", slots=14)
+    _resized(events, from_machine_type=None)
+    # Version 1 of the event does not say who asked.
+    sizes = {"machine_type": "n2-highmem-32", "slots": 24, "from_machine_type": "e2-highmem-16", "from_slots": 12}
+    _event(events, "machine_size_changed", {"changed_at": datetime.now(UTC).isoformat(), **sizes})
+    assert _served(http, ROOT)["informs"] == []
+
+
 def test_many_stopped_tasks_do_not_hide_an_issue_filed(world: World) -> None:
     http, events, signature = world
     _filed(events, signature)

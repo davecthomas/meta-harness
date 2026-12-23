@@ -1,5 +1,6 @@
 """The Inbox's items that inform: what happened that a sysadmin should know, asking nothing, such as an issue
-System health filed on its own, a user's first sign-in or a task that stopped in another user's goal.
+System health filed on its own, a user's first sign-in, a task that stopped in another user's goal or a VM Muxxy
+resized by itself.
 
     POST /v1/sysadmin/informs/read    marks items read for the sysadmin asking, so they leave their Inbox
 
@@ -14,9 +15,11 @@ Each kind of item is one entry in BUILDERS, by the event that records it.
 import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
-from meta_harness import db, kept, owners
+from meta_harness import db, display, kept, owners
+from meta_harness.costs import machine
 from meta_harness.events.types import CHANGES
 
 log = logging.getLogger("meta_harness.planner")
@@ -32,6 +35,8 @@ FILED_ON_ITS_OWN = "automatic"
 HEALTH_PAGE = "/sysadmin/health"
 # The Users page, where a user's first sign-in goes.
 USERS_PAGE = "/sysadmin/users"
+# The Scale and cost page, where a resize of the VM goes.
+SCALE_PAGE = "/sysadmin/scale"
 TITLE_CHARS = 120
 # Whose work an item is about. That person has it in what needs them, so `gather` leaves it out of their own Inbox.
 # No console is served this field.
@@ -91,11 +96,41 @@ def _task_stopped(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str,
     }
 
 
+def _vm_resized(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str, Any] | None:
+    """Muxxy asked for another machine type with auto-scaling on (costs/autoscale.py), and the VM now runs on it: both
+    sizes, and how much more or less the VM costs per month. It links to Scale and cost, and shows as a notification on
+    every open console. A resize a person asked for, one nobody asked for and a change of run slots alone inform
+    nobody."""
+    size, before = payload.get("machine_type"), payload.get("from_machine_type")
+    if payload.get("asked_by") != machine.AUTO or not size or not before or size == before:
+        return None
+    return {
+        "kind": "vm_resized",
+        "title": f"Muxxy resized the VM by itself, from {before} to {size}.",
+        "what": _cost_change(payload.get("usd_per_month"), payload.get("from_usd_per_month")),
+        "to": SCALE_PAGE,
+        "notify": True,
+    }
+
+
+def _cost_change(now: float | None, before: float | None) -> str:
+    """How much more or less the VM costs per month than before, in whole dollars. "" when either cost is not known, or
+    when they are the same to the dollar."""
+    if now is None or before is None:
+        return ""
+    more = Decimal(str(now)) - Decimal(str(before))
+    amount = display.money_whole(abs(more))
+    if amount == display.money_whole(0):
+        return ""
+    return f"The VM now costs about {amount} {'more' if more > 0 else 'less'} per month."
+
+
 # Each kind of item, by the event that records what happened.
 BUILDERS: dict[str, Callable[[dict[str, Any], dict[str, Any]], dict[str, Any] | None]] = {
     "health_issue_filed": _issue_filed,
     "user_first_sign_in": _first_sign_in,
     "task_stopped": _task_stopped,
+    "machine_size_changed": _vm_resized,
 }
 # The kinds of change that drop the items worked out: those of the events they are made from (events/types.py).
 KINDS = tuple(sorted({kind for event_type in BUILDERS for kind in CHANGES[event_type]}))

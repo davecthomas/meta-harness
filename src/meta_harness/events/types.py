@@ -565,6 +565,27 @@ REGISTRY: list[EventType] = [
             ["changed_at", "machine_type"],
         ),
     ),
+    # v2: who asked for the machine type, and what the VM alone costs per month at the new and the old one. asked_by: the
+    # person's name as the ask holds it (costs/restart.py), auto-scaling when Muxxy asked by itself, "" when no ask
+    # brought the change. The prices are the machine price list's when the change is recorded, null for a machine type
+    # the list lacks. Every sysadmin's Inbox tells of a resize Muxxy asked for (planner/informs.py).
+    EventType(
+        "machine_size_changed",
+        2,
+        _object(
+            {
+                "changed_at": {"type": "string"},
+                "machine_type": {"type": "string"},
+                "slots": {"type": ["integer", "null"]},
+                "from_machine_type": {"type": ["string", "null"]},
+                "from_slots": {"type": ["integer", "null"]},
+                "asked_by": {"type": "string"},
+                "usd_per_month": {"type": ["number", "null"]},
+                "from_usd_per_month": {"type": ["number", "null"]},
+            },
+            ["changed_at", "machine_type", "asked_by"],
+        ),
+    ),
     # The size of VM the work's demand calls for changed (costs/autoscale.py): the slots needed, and the days they came
     # from, each with its demand. The rule it was worked out by: the days read, how many had a record, and the minutes
     # and days a level must hold. The size picked with its run slots, and the size the VM runs (from_*, null when not
@@ -2517,7 +2538,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "security_alert_filed": (),
     "security_reviewed": ("task",),
     "deploy_window": ("health",),
-    # A need for another size goes once the VM runs that size (actions.for_resize).
+    # A need for another size goes once the VM runs that size (actions.for_resize), and every sysadmin's Inbox tells of
+    # a resize Muxxy asked for by itself (planner/informs.py).
     "machine_size_changed": ("config", "needs"),
     "vm_size_planned": ("config", "needs"),
     "service_problem": ("health", "needs"),

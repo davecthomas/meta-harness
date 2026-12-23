@@ -117,6 +117,18 @@ def machines(document: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     return found
 
 
+def a_month(usd_per_hour: Decimal) -> Decimal:
+    """An hourly price of the VM, or the difference between two, as a cost per month."""
+    return usd_per_hour * 24 * DAYS_A_MONTH
+
+
+def vm_per_month(machine_type: str) -> float | None:
+    """What the VM alone costs per month at a machine type, in dollars and cents, from the price list. None for a
+    machine type the list lacks."""
+    price = next((m["usd_per_hour"] for m in machines() if m["machine_type"] == machine_type), None)
+    return None if price is None else round(float(a_month(price)), 2)
+
+
 def _profiles() -> dict[str, Any]:
     from meta_harness.run_service import routing
 
