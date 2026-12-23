@@ -44,7 +44,7 @@ BRANCH = "main"
 OPEN, DONE, FAILED, REPLACED, CANCELED = None, "done", "failed", "replaced", "canceled"
 COLUMNS = "asked_at, machine_type, asked_by, tries, settled_at, outcome, when_quiet, deploy_at"
 # Who asked, for an ask Muxxy made by itself.
-AUTO = "auto-scaling"
+AUTO = machine.AUTO
 # The longest a deploy runs, as deploy.yml's `timeout-minutes` ends it: one started before that is over.
 DEPLOY_MOST = timedelta(minutes=320)
 TURNED_OFF = "a person chose the VM's size on Scale and cost"
@@ -231,6 +231,22 @@ def _fail(conn: psycopg.Connection, found: Ask, now: datetime) -> None:
         found.tries,
         found.machine_type,
         extra={"problem": "outside"},
+    )
+
+
+def brought(conn: psycopg.Connection, runs: str, now: datetime) -> Ask | None:
+    """The ask whose deploy brought the VM to the machine type it runs on, for the planner as it starts there: the
+    newest ask for that machine type that no earlier start marked done, among those a deploy was started for, or took,
+    so lately that the deploy may be the one that moved the VM (`deploy_at`, DEPLOY_MOST). An ask canceled, replaced
+    or failed after a deploy took it counts, since that deploy moves the VM all the same. An ask no deploy took does
+    not: a size a person gives a deploy by hand is nobody's ask. None when no ask did. `settle` marks the newest ask
+    done, so this is read before it."""
+    return _ask(
+        conn.execute(
+            f"SELECT {COLUMNS} FROM costs.size_ask WHERE machine_type = %s AND outcome IS DISTINCT FROM %s "
+            "AND deploy_at > %s ORDER BY asked_at DESC LIMIT 1",
+            (runs, DONE, now - DEPLOY_MOST),
+        ).fetchone()
     )
 
 

@@ -70,6 +70,53 @@ def test_the_planner_settles_the_ask_by_the_size_it_starts_on(conn):
     assert restart.latest(conn, T0).outcome == "done"
 
 
+def test_the_ask_that_brought_the_vm_to_its_size_is_the_newest_for_it_that_a_deploy_took_lately(conn):
+    soon = T0 + timedelta(minutes=20)
+    assert restart.brought(conn, "e2-highmem-8", soon) is None, "nobody asked"
+    asked = restart.ask(conn, "e2-highmem-8", "ada", T0)
+    assert restart.brought(conn, "e2-highmem-8", soon) is None, (
+        "no deploy took it: a size given by hand is nobody's ask"
+    )
+    restart.mark_started(conn, asked, T0)
+    assert restart.brought(conn, "e2-highmem-8", soon).asked_by == "ada"
+    assert restart.brought(conn, "e2-highmem-16", soon) is None, (
+        "the VM runs another machine type than the one asked for"
+    )
+    assert restart.brought(conn, "e2-highmem-8", T0 + restart.DEPLOY_MOST) is None, "that deploy ended long before"
+
+    # One that failed counts: a deploy that took it may still move the VM.
+    for _ in range(restart.MAX_TRIES + 1):
+        restart.for_deploy(conn, T0)
+    assert restart.brought(conn, "e2-highmem-8", soon).outcome == "failed"
+    restart.settle(conn, "e2-highmem-8", soon)
+    assert restart.latest(conn, T0).outcome == "done"
+    assert restart.brought(conn, "e2-highmem-8", soon) is None, "a done ask brought an earlier change"
+
+
+def test_an_ask_canceled_or_replaced_after_a_deploy_took_it_still_brought_the_vm_to_its_size(conn):
+    """Auto-scaling cancels its ask when its pick changes or it is turned off, and a person's ask replaces it. The
+    deploy that took the ask moves the VM all the same."""
+    soon = T0 + timedelta(minutes=20)
+    restart.ask(conn, "e2-highmem-8", restart.AUTO, T0)
+    assert restart.for_deploy(conn, T0) == "e2-highmem-8"
+    assert restart.cancel(conn, T0 + timedelta(minutes=5)).outcome is None
+    assert restart.latest(conn, T0).outcome == "canceled"
+    assert restart.brought(conn, "e2-highmem-8", soon).muxxys
+
+    # Auto-scaling asks for the size again, and no deploy has taken that ask: the first one's deploy moved the VM.
+    again = restart.ask(conn, "e2-highmem-8", restart.AUTO, T0 + timedelta(minutes=6), when_quiet=True)
+    assert restart.brought(conn, "e2-highmem-8", soon).asked_at == T0
+    assert restart.for_deploy(conn, T0 + timedelta(minutes=7), lambda: True) == "e2-highmem-8"
+    assert restart.brought(conn, "e2-highmem-8", soon).asked_at == again.asked_at, "the newest one a deploy took"
+
+    # A person's ask for another size replaces it. Each size was brought by its own ask's deploy.
+    theirs = restart.ask(conn, "n2-highmem-32", "ada", T0 + timedelta(minutes=8))
+    assert restart.brought(conn, "n2-highmem-32", soon) is None, "its deploy has not started"
+    restart.mark_started(conn, theirs, T0 + timedelta(minutes=8))
+    assert restart.brought(conn, "e2-highmem-8", soon).muxxys
+    assert restart.brought(conn, "n2-highmem-32", soon).asked_by == "ada"
+
+
 # A regular user, as the edge names one: the access table refuses them every area of these routes.
 USER = {"X-MH-Role": "user", "X-MH-Actor": "pat@example.com"}
 
