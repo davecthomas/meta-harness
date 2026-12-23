@@ -1,12 +1,14 @@
 """What an event's turn of the planner's sweep pass works on: the goals the event is about, and which of them wait for
 the timer's turn.
 
-The timer's turn goes over every goal. An event's turn takes only the goals its events reach (`goals_of`), through the
-same steps (service.sweep_turn). An event says where to look, and each step decides from the records, as on the timer.
+The timer's turn goes over every goal. An event's turn takes the goal its events named through the same steps, and
+gives each other goal they reach (`goals_of`) a turn of its own (service.woken_sweep). An event says where to look,
+and each step decides from the records, as on the timer.
 
 A step that could not finish is done again at the goal's next turn, and what it does again may be paid for, such as a
 model's pick of a goal's repos. So a goal with one is left to the timer, however many events name it (`tries_again`,
-`waits_for_timer`): a goal that keeps failing costs what it costs on the timer alone.
+`waits_for_timer`): a goal that keeps failing costs what it costs on the timer alone. An event's turn asks before it
+lists the goal and again once it holds it, since the step may have failed while the turn waited for the goal.
 """
 
 from typing import Any
