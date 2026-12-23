@@ -155,6 +155,7 @@ def test_a_days_entry_is_the_demand_the_rule_reads(conn):
         "slots": None,
         "waited_minutes": 0,
     }
+    assert (demand["spare_percent"], demand["slots_with_spare"]) == (0, 14)
     assert demand["slots_needed"] == 14 and demand["came_from"] == ["2026-12-04", "2026-12-10"]
     assert (demand["minutes"], demand["repeat_days"]) == (10, 2)
 

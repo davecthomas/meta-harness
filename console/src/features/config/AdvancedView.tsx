@@ -10,7 +10,7 @@ import { api } from "../../api";
 import { Details } from "../../components/Said";
 import { useData } from "../../data";
 import type { IssueSource } from "../trackers/api";
-import { ADVANCED_SECTIONS, ISSUE_SIZES, advancedRowId, type AdvancedSetting, type AdvancedType } from "./advanced";
+import { ADVANCED_SECTIONS, ISSUE_SIZES, advancedRowId, emptiedHint, type AdvancedSetting, type AdvancedType } from "./advanced";
 import type { AdvancedServed } from "./api";
 import { changed, type Staging } from "./ConfigViews";
 
@@ -290,16 +290,14 @@ export const CHOICES_UNLISTED = "Muxxy did not send the list, so type the value 
 // default applies.
 function choiceField(s: Staging, setting: AdvancedSetting, known: AdvancedServed | undefined, open: boolean): ReactNode {
   const set = s.document[setting.key];
-  // Served with no default: an empty field sets none.
-  const none = known?.default === null;
   return (
     <PickedName
       label={setting.label}
       what={setting.what ?? "value"}
       where={setting.where ?? "Muxxy"}
       value={typeof set === "string" ? set : ""}
-      empty={none ? "None" : typeof known?.default === "string" ? `${known.default}, the default` : "The default"}
-      emptied={none ? " for none" : undefined}
+      empty={setting.empty ?? (typeof known?.default === "string" ? `${known.default}, the default` : "The default")}
+      emptied={emptiedHint(setting)}
       known={known?.choices ?? null}
       unreadable={known && !known.choices ? CHOICES_UNLISTED : null}
       strict

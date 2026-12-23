@@ -396,18 +396,28 @@ export interface Scale {
 // Auto-scaling (costs/autoscale.py): whether it is on, the largest and smallest sizes set, and why Muxxy has not moved
 // the VM: "" with nothing to do, "off", "days" for a smaller size that waits for a record of every day, "quiet" for a
 // moment with no sandbox alive, "next_deploy", "deploy" while one moves it, "failed", or "largest" when the largest
-// size holds too few. machine_type: the size it moves to, or would, null when it keeps its size. tries: how many
-// deploys tried a failed move. not_before: until when Muxxy starts no deploy by itself, null when it may now. by: when
-// it moves the VM whatever runs, null when it waits for a quiet moment.
+// size it may pick holds too few. machine_type: the size it moves to, or would, null when it keeps its size. tries: how
+// many deploys tried a failed move. not_before: until when Muxxy starts no deploy by itself, null when it may now. by:
+// when it moves the VM whatever runs, null when it waits for a quiet moment. between: the smallest and the largest size
+// it may move the VM to, and the size the VM runs, null when not known. Null when no size may be picked, and absent
+// from a planner that has yet to restart on the version that serves it.
 export interface AutoscaleStanding {
   on: boolean;
   ceiling: string | null;
   floor: string | null;
+  between?: { smallest: VmSizeCost; largest: VmSizeCost; now: { machine_type: string; slots: number | null; usd_per_month: number | null } | null } | null;
   waits: string;
   machine_type: string | null;
   tries: number;
   not_before: string | null;
   by: string | null;
+}
+
+// A size in Machine prices, with its slots and what the VM alone costs per month at it.
+export interface VmSizeCost {
+  machine_type: string;
+  slots: number;
+  usd_per_month: number;
 }
 
 // Who asked, for an ask Muxxy made by itself (costs/restart.py AUTO).
@@ -437,11 +447,18 @@ export interface VmDemandDay {
   waited_minutes: number;
 }
 
+// The slots work needs, and the ones the VM is sized for: with that many percent more, rounded up to a whole sandbox.
+// The spare is absent from a planner that has yet to restart on the version that serves it (withSpare).
+export interface SlotsNeeded {
+  slots_needed: number;
+  spare_percent?: number;
+  slots_with_spare?: number;
+}
+
 // The days the size is worked out from, oldest first, the slots they need, the days those came from, and the rule: a
 // level counts once it holds for `minutes` minutes on `repeat_days` days, no two of them next to each other.
-export interface VmDemand {
+export interface VmDemand extends SlotsNeeded {
   days: VmDemandDay[];
-  slots_needed: number;
   came_from: string[];
   minutes: number;
   repeat_days: number;
@@ -455,10 +472,9 @@ export interface VmDemand {
 // not known or Machine prices no longer lists the size picked. days: the days the slots needed came from. days_above:
 // the days that wanted more than slots_needed. counted_above: how many of those count, fewer when some are next to
 // each other.
-export interface VmPlan {
+export interface VmPlan extends SlotsNeeded {
   machine_type: string;
   later_machine_type: string | null;
-  slots_needed: number;
   days: { day: string; demand: number }[];
   days_above: number;
   counted_above: number;

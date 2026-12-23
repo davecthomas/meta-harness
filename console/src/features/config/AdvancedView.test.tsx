@@ -519,13 +519,13 @@ test("a link to a choice opens its field", () => {
   expect(screen.getByRole("combobox", { name: "Number and date format" })).toBeTruthy();
 });
 
-test("a choice with no default reads None, takes a value from its list, and names whose list it is", async () => {
+test("a choice with no default says what its empty field means, takes a value from its list, and names whose list it is", async () => {
   show(<Staged start={{}} />);
   const row = rowOf("autoscale_ceiling");
-  expect(row.getByText("None")).toBeTruthy();
+  expect(row.getByText("Automatic")).toBeTruthy();
   fireEvent.click(row.getByRole("button", { name: "Edit Largest size Muxxy may grow to" }));
   choose("Largest size Muxxy may grow to", "z9-huge-1");
-  expect(await screen.findByText("Machine prices has no machine type named z9-huge-1: pick one from the list, or leave it empty for none")).toBeTruthy();
+  expect(await screen.findByText("Machine prices has no machine type named z9-huge-1: pick one from the list, or leave it empty for automatic")).toBeTruthy();
   choose("Largest size Muxxy may grow to", "n2-highmem-32");
   await waitFor(() => expect(staged().autoscale_ceiling).toBe("n2-highmem-32"));
 });
