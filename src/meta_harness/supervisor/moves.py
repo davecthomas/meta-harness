@@ -225,7 +225,7 @@ def ranked(situation: str, facts: "Facts") -> tuple[str, ...]:
         return ("reopen_pull_request", "cancel")
     if situation == "parked_no_pull_request":
         return ("start_over", "cancel")
-    if situation in ("blocked_on_stuck", "blocked_on_unheld"):
+    if situation in ("blocked_on_stuck", "blocked_on_aside", "blocked_on_circle", "blocked_on_unheld"):
         return ("open_goal", "cancel")
     if situation == "blocked_no_goal":
         return ("cancel",)
@@ -441,6 +441,7 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
         task,
         "review_clean_conflict" if standing.get("review_passed") else situation,
         bool(standing.get("review_conflicts")),
+        standing,
     )
     standing = {**standing, "step": step_of(owner, situation)}
     if owner == "outside" or (status == "queued" and (task.get("held") or {}).get("kind") == "outside"):

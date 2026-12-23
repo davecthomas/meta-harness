@@ -64,6 +64,8 @@ FLIPS: dict[str, tuple] = {
     # For one whose check's time limit is too low: the open issue that raises the repo's limit, and the default
     # branch's workflow commits its pull request does not stand on.
     "limit_issue": ("", "o/r#9"),
+    # For one whose work needs another change first: the open issue that makes it, and how that issue stands.
+    "change_issue": ("", "o/r#8"),
     "workflows_behind": ("", "0123abc"),
     # Who a merge Muxxy held waits on: nobody, an operator, or the owner of the document a fix changes.
     "held": ("", *failures.HELD_KINDS),
@@ -82,6 +84,7 @@ FLIPS: dict[str, tuple] = {
             "stale",
             "after_outside",
             "unmerged",
+            "change_due",
             "base_moved",
             "retry_due",
             "failed_long_ago",
@@ -227,6 +230,8 @@ def test_every_kind_recorded_has_its_sentence_and_every_sentence_is_recorded():
         *rules.GOES_STALE.values(),
         *failures.CHECKS_WAIT_CAUSES,
         *(kind for kind, _, _ in rules._HELD.values()),
+        # An issue the task waits on is in the way.
+        *(f"blocked_on_{dependency}" for dependency in rules.IN_THE_WAY),
         # A pull request that waits for a reviewer on GitHub (failures.REVIEW_KINDS).
         failures.REVIEW_WAIT,
         failures.CHANGES_ASKED,
@@ -330,7 +335,8 @@ def _obvious(facts: Facts) -> str:
     # A review loop that ended on a check that stopped, or on a cause only a person lifts, is decided by its cause
     # before a conflict (rules._parked): no model is sent for a failure that is not the work's, nor a run that would
     # stop the same way.
-    by_cause = facts.cause in (*failures.CHECK_CAUSES, *failures.PERSON_LIFTS)
+    # Nor for one that waits for another change to merge: a conflict resolved now would be reviewed without it.
+    by_cause = facts.unmerged or facts.cause in (*failures.CHECK_CAUSES, *failures.PERSON_LIFTS)
     parked = parked and not (facts.status == "review_unresolved" and by_cause)
     clear = not (facts.permission or facts.held or facts.unreviewed or facts.security_refused)
     if parked and clear and facts.goal in rules.SWEPT and facts.drives_left:
@@ -348,7 +354,10 @@ def _obvious(facts: Facts) -> str:
     # The task policy may turn the task's own retries off. One after Muxxy's own restart is none of its tries.
     retries = facts.retry_left or facts.restarted
     if failed and facts.unmerged:
-        # A run that needs a change not merged yet: a new run stops the same way until the default branch moves.
+        # A run that needs a change not merged yet: a new run stops the same way until that change's issue closes, or,
+        # with no issue to wait for, until the default branch moves.
+        if facts.change_issue or facts.change_due:
+            return ""
         return "system_retry" if facts.base_moved and facts.drives_left and facts.retry_left else ""
     if failed and facts.after_outside:
         return "system_retry"

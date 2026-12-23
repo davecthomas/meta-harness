@@ -1577,10 +1577,14 @@ def after_failure(task: dict) -> str:
     (REOPEN), for a task with a pull request. The task's page when another person's step comes first: its moves offer
     that step, and Retry after it.
     Empty for a cause Muxxy still waits out, which asks nothing. Once what it waits for is back, the Task Manager runs
-    the task again, and asks a person to retry it only when its own tries are used."""
+    the task again, and asks a person to retry it only when its own tries are used. When it asks one for another step,
+    such as the task of the issue this one waits on, no retry can pass: its need is the task's page, which offers it."""
     lift = failures.of(task).lift
     if lift == failures.WAIT:
-        return "retry" if task.get("standing") and waits_on_operator(task) else ""
+        standing = task.get("standing")
+        if not standing or not waits_on_operator(task):
+            return ""
+        return "retry" if "retry" in (standing.get("moves") or ["retry"]) else "open_task"
     if lift == REOPEN and task.get("pr_url"):
         return REOPEN
     return "retry" if lift == failures.RUN else "open_task"

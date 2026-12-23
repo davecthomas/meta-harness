@@ -100,7 +100,11 @@ log = logging.getLogger(__name__)
 SCHEME = "jira"
 REF = re.compile(r"^jira:(?P<key>[A-Z][A-Z0-9_]+-\d+)$")
 PROJECT = re.compile(r"^[A-Z][A-Z0-9_]+$")
-FIELDS = ["summary", "description", "labels", "status", "updated", "reporter", "issuelinks", "parent"]
+# statuscategorychangedate: when the issue last moved between to do, in progress and done, so when a done one was done.
+FIELDS = [
+    *("summary", "description", "labels", "status", "statuscategorychangedate", "updated"),
+    *("reporter", "issuelinks", "parent"),
+]
 # The fields of an issue's history whose change says who else shaped its words (JiraTracker.editors), and the most
 # pages of its history read, each of 100 changes.
 WORDS_FIELDS = {"summary", "description", "reporter"}
@@ -599,6 +603,11 @@ def markdown(text: str) -> str:
     return re.sub(r"\{(?:code|noformat)(?::[^}]*)?\}", "```", text)
 
 
+def refs_in(text: str) -> list[str]:
+    """The issues a sentence names by their keys, as refs. A word shaped like a key, such as UTF-8, is among them."""
+    return [ref_for(key) for key in dict.fromkeys(DEPENDS_KEY.findall(text))]
+
+
 def depends_on(issue: dict[str, Any], body: str) -> list[str]:
     """The issues that block this one: its "is blocked by" links, and the keys its `Depends on:` lines name."""
     keys = [
@@ -900,6 +909,7 @@ class JiraTracker:
             awaits_status=_awaits(wanted, status) if not done else "",
             # A done status with a name for work that will not be done (WONT_DO) was closed undone.
             closed_as=(CLOSED_WONT_DO if status.strip().lower() in WONT_DO else CLOSED_DONE) if done else "",
+            closed_at=(fields.get("statuscategorychangedate") or "") if done else "",
         )
 
     async def list_labeled(self, label: str, repos: Sequence[str]) -> list[Issue]:

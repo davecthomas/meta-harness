@@ -86,6 +86,19 @@ set `blocking` to false. A follow-up does not hold the pull request.
   follow-up, and do not hold the pull request for it.
 - A weakness in code the change does not edit is a follow-up for other work.
 
+## When another change must ship first
+
+Some work is safe only as two changes, one after the other. During a deploy the old code runs beside the new, so code
+that reads a new value must be live before any code writes it. Other work needs a change that has not merged yet.
+
+When the pull request cannot be made safe or complete until another change has merged by itself, record that as a
+blocking finding. Its body starts "Needs another change first:". Name the issue that makes that change next, when you
+know one. Then say what the change is, in enough detail to build it, and the evidence. Muxxy keeps the first 500
+characters, waits for that change, and sends no fix run.
+
+Do not ask the pull request to cut itself down to that first change. The rest of its task would then be missing, and
+the next round would have to reject it. If a fix run can make the pull request safe as it is, ask for that fix.
+
 ## Recording the review
 
 The `submit_review` fields, for a pull request:

@@ -1602,6 +1602,48 @@ def waits_of(named: list[str], link: dict[str, Any] | None) -> list[str]:
     return [ref for ref in dict.fromkeys(every) if ref not in without]
 
 
+def waits_for(conn: psycopg.Connection, ref: str, other: str) -> bool:
+    """Whether the open issue waits for the other one, by every goal's record: the goals may be different people's. It
+    does by itself or through others, or when its goal starts only once the other one's goal ends. A task that waited
+    for it would then wait for itself."""
+    left, seen = [ref], set()
+    with db.step_as(conn, HOLDS):
+        last = link(conn, other)
+        while left:
+            each = left.pop()
+            found = None if each in seen else link(conn, each)
+            seen.add(each)
+            if found is None or found["state"] == "closed":
+                continue
+            waits = waits_of(found.get("depends_on") or [], found)
+            if other in waits or (last and _starts_after(conn, found["goal_id"], last["goal_id"])):
+                return True
+            left += waits
+    return False
+
+
+def _starts_after(conn: psycopg.Connection, goal_id: str, other: str) -> bool:
+    """Whether the goal has not started and waits for the other goal to end (start_after.py), itself or through
+    others."""
+    row = conn.execute(
+        "WITH RECURSIVE awaited(id) AS ("
+        "SELECT unnest(start_after) FROM planner.goal WHERE id = %s AND status = 'paused' "
+        "UNION SELECT unnest(g.start_after) FROM planner.goal g JOIN awaited a ON g.id = a.id WHERE g.status = 'paused') "
+        "SELECT 1 FROM awaited WHERE id = %s LIMIT 1",
+        (goal_id, other),
+    ).fetchone()
+    return row is not None
+
+
+def add_plan_wait(conn: psycopg.Connection, goal_id: str, ref: str, waits_for: str) -> None:
+    """The goal's issue also waits for this one from now on, beside what its text and its plan name (waits_of)."""
+    conn.execute(
+        "UPDATE planner.issue_link SET plan_depends_on = array_append(coalesce(plan_depends_on, '{}'), %(on)s) "
+        "WHERE ref = %(ref)s AND goal_id = %(goal)s AND NOT %(on)s = ANY(coalesce(plan_depends_on, '{}'))",
+        {"on": waits_for, "ref": ref, "goal": goal_id},
+    )
+
+
 def plan_keep(
     conn: psycopg.Connection,
     goal_id: str,

@@ -98,6 +98,9 @@ _A_DAY = "24 hours, and then a person is asked"
 TASK_MANAGERS = {
     "merge_waiting": Ends(after=_A_DAY, asked="whether GitHub can merge the pull request"),
     "merge_waits_for_base": Ends(events=("base_check_ran",), after=_A_DAY, asked="the base branch's checks"),
+    "waits_for_issue": Ends(
+        events=("issue_closed",), asked="whether the issue closed, and whether its task has stopped for a person"
+    ),
     "waits_for_work": Ends(
         events=("pull_request_merged",), after=_A_DAY, asked="whether the default branch has moved since the run"
     ),

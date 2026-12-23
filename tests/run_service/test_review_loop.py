@@ -86,6 +86,12 @@ CHANGES = {
     "summary": "One bug.",
     "findings": [{"path": "app.py", "line": 3, "body": "Off by one."}],
 }
+READER_FIRST = "a release that reads the new format, live before anything writes it"
+NEEDS_FIRST = {
+    "verdict": "changes",
+    "summary": "It is not safe to release as one change.",
+    "findings": [{"path": None, "line": None, "body": f"Needs another change first: {READER_FIRST}"}],
+}
 
 
 @dataclass
@@ -187,6 +193,8 @@ class Script:
     run_blocked: dict | None = None
     # What the agent's needs_work tool reported: the first run ends `needs_work` with it, after changing a file.
     run_needs_work: dict | None = None
+    # The same from a fix run: the first fix run ends `needs_work` with it.
+    fix_needs_work: dict | None = None
     runs: list[HarnessRequest] = field(default_factory=list)
     prompts: list[LoopPromptRequest] = field(default_factory=list)
     waited_on: list[str] = field(default_factory=list)
@@ -285,7 +293,8 @@ class Script:
                     grant_spent_usd=self.run_cost,
                     blocked=self.run_blocked,
                 )
-            if self.run_needs_work is not None and request.prompt == "task":
+            needs_work = {"task": self.run_needs_work, "fix": self.fix_needs_work}.get(request.prompt)
+            if needs_work is not None:
                 return HarnessResult(
                     attempt=1,
                     run_id=request.run_id,
@@ -301,7 +310,7 @@ class Script:
                     answer=None,
                     spend_limit_usd=request.spend_limit_usd,
                     grant_spent_usd=self.run_cost,
-                    needs_work=self.run_needs_work,
+                    needs_work=needs_work,
                 )
             if request.prompt in ("review", "already_done"):
                 review = self.verdicts.pop(0)

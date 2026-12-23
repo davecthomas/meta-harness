@@ -961,7 +961,7 @@ async def _take_in_one(
     max_usd = sizing.issue_limit(issue.body) or await asyncio.to_thread(config_store.max_usd_for_size, size)
     # What it waits on: what its own text names, and what its goal's plan says.
     waits = store.waits_of(issue.depends_on, existing)
-    open_deps = [ref for ref in waits if await _is_open(ref, tracker)]
+    open_deps = [ref for ref in waits if await is_open(ref, tracker)]
     # The link was read before the sizer's call: an operator may have split or removed the issue since, or another
     # goal taken it. Look again under the row's lock, so the original makes no task beside its smaller issues and
     # keeps the reason its split recorded, and a removed issue or another goal's makes none for this goal.
@@ -1335,7 +1335,7 @@ async def _release_unblocked(goal: dict, tracker: Tracker, tasks: TaskClient, ev
             continue
         if task["status"] != "blocked":
             continue
-        still_open = [ref for ref in link["depends_on"] if await _is_open(ref, tracker)]
+        still_open = [ref for ref in link["depends_on"] if await is_open(ref, tracker)]
         if still_open:
             # Record what it still waits for, so a closed issue stops being counted. Only a change is written.
             known = task.get("waits_on") if task.get("waits_on") is not None else link["depends_on"]
@@ -1549,7 +1549,8 @@ def goal_tracker(tracker: Tracker, goal: dict) -> Tracker:
     return tracker.for_goal(goal) if hasattr(tracker, "for_goal") else tracker
 
 
-async def _is_open(ref: str, tracker: Tracker) -> bool:
+async def is_open(ref: str, tracker: Tracker) -> bool:
+    """Whether the issue is still open: by the goal's own record once it closed, else as its tracker says now."""
     known = await asyncio.to_thread(_link, ref)
     if known and known["state"] == "closed":
         return False

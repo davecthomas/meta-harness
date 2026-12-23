@@ -284,10 +284,24 @@ KINDS: dict[str, Kind] = {
         "Muxxy retries it at {at}.",
         "Nothing is needed from you.",
     ),
+    "waits_for_issue": Kind(
+        "The task needs another change merged first, and {key} makes it.",
+        "Muxxy goes on with the task once {key} closes.",
+        "The change it needs: {change}",
+    ),
     "waits_for_work": Kind(
         "The task needs another change merged first: {change}",
-        "Muxxy runs it again once the default branch changes.",
+        "Muxxy goes on with it once the default branch changes.",
         "You do not need to do anything.",
+    ),
+    "waits_for_work_named": Kind(
+        "The task needs another change merged first: {change}",
+        "Muxxy finds the issue that makes that change, or files one.",
+        "You do not need to do anything.",
+    ),
+    "waits_for_work_review": Kind(
+        "The change the task needs may be on the default branch now.",
+        "Muxxy brings the default branch into {pr} and reviews it again.",
     ),
     "waits_for_work_rerun": Kind(
         "The default branch changed since the task's run started, so the change it needs may be there now.",
@@ -372,14 +386,22 @@ KINDS: dict[str, Kind] = {
     "queued": Kind("The task is queued.", "Muxxy starts it as soon as there is room."),
     "blocked_on_stuck": Kind(
         "The task waits on {key}, whose task has stopped.",
-        "Retry or fix that task from the goal's page, and this one is queued once {key} closes.",
+        "Retry or fix the task of {key} from the goal's page, and this one goes on once {key} closes.",
+    ),
+    "blocked_on_aside": Kind(
+        "The task waits on {key}, which its goal set aside before it started.",
+        "Run {key} from the goal's page, or close it, and this task goes on once {key} closes.",
+    ),
+    "blocked_on_circle": Kind(
+        "The task waits on {key}, which waits on this task.",
+        "Edit one of the two issues to do without the other, or cancel one of their tasks.",
     ),
     "blocked_on_outside": Kind(
         "The task waits on {key}, whose task waits on {system_name}.",
         "Both go on when it recovers, with nothing needed from you.",
     ),
     "blocked_on_unheld": Kind(
-        "The task waits on {key}, which is in no goal, so nothing is working on it.",
+        "The task waits on {key}, which is in no open goal, so nothing is working on it.",
         "Add {key} to a goal, or close it if it is done.",
     ),
     "blocked": Kind("The task waits on other issues.", "Muxxy queues it once they close."),
@@ -1228,14 +1250,11 @@ CAUSES: dict[str, tuple[str, str]] = {
         "The pull request's checks did not appear, even after Muxxy restarted them.",
         "Retry the task, or check the repository's workflows.",
     ),
-    "blocked_on_stuck": (
-        "The task waits on another task that is stuck.",
-        "Fix the other task, or retry this one.",
-    ),
-    "blocked_on_unheld": (
-        "The task waits on another task that is not running.",
-        "Retry the other task, or retry this one.",
-    ),
+    # An issue the task waits on is in the way: the same words as when a person is asked about it.
+    **{
+        kind: (KINDS[kind].what, KINDS[kind].next)
+        for kind in ("blocked_on_stuck", "blocked_on_aside", "blocked_on_circle", "blocked_on_unheld")
+    },
 }
 
 

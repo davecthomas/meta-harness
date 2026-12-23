@@ -264,8 +264,11 @@ def unnamed(conn: psycopg.Connection, limit: int = 60) -> tuple[list[dict], dict
     return found, taken
 
 
-def set_waits_on(conn: psycopg.Connection, task_id: str, refs: list[str]) -> dict:
-    """Record the issues a blocked task still waits for. `depends_on` keeps every issue it waited for."""
+def set_waits_on(conn: psycopg.Connection, task_id: str, refs: list[str] | None) -> dict:
+    """Record the issues a blocked task still waits for (`depends_on` keeps every issue it waited for), or those a
+    stopped one waits for because they make a change its work needs first (planner/first_changes.py). For a stopped one,
+    an empty list says every issue it waited for closed, and null that this stop waits on none. set_status clears it
+    when a task stops, so it always speaks of the stop the task is in."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(f"UPDATE tasks.task SET waits_on = %s WHERE id = %s RETURNING {COLUMNS}", (refs, task_id))
         row = cur.fetchone()
@@ -769,6 +772,9 @@ def set_status(
         if status not in ("running", "canceled"):
             # It ended another way before the kill switch's stop reached it.
             sets.append("stopped_by_switch = false")
+        if status != previous and status in ("failed", "review_unresolved"):
+            # What an earlier wait or stop of the task waited for is not what this stop does (set_waits_on).
+            sets.append("waits_on = NULL")
         params: list[Any] = [status, reason]
         for name, value in fields.items():
             sets.append(f"{name} = %s")

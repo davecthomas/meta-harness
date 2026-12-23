@@ -237,9 +237,6 @@ RETRY = "Retry the task."
 # What to do when only a person's step lifts the cause, and neither said.py STOPS has a sentence for its diagnosis nor
 # said.py KINDS one for the cause.
 PERSONS_STEP = "Fix what stopped it, then retry the task."
-# What to do about a review loop whose fix run needs a change that is not on the default branch yet. The Task Manager
-# sends it back to review with its retry waits, and asks a person once those are used (rules._parked).
-UNMERGED_REVIEW = "Retry the task once the work it needs is on the default branch."
 
 
 def _unmatched(
@@ -264,7 +261,7 @@ def _unmatched(
     if findings:
         fix = "Read the last review on the task's page, then merge, retry or fix it yourself."
     else:
-        fix = _lifted(read, unresolved)
+        fix = _lifted(read)
     issue = not findings and read.lift == "edit_issue"
     return {
         "kind": read.cause or failures.cause_of(kind, facts) or f"other:{detail}",
@@ -295,18 +292,17 @@ def _permission(read: "Read", detail: str, kind: str | None, facts: dict[str, An
     }
 
 
-def _lifted(read: "Read", unresolved: bool = False) -> str:
-    """What to do about a failed task, or a review loop that stopped on a cause that left no review's findings
-    (unresolved), from what lifts its cause (failures.Read.lift): retry it now; retry it once the outside system it
-    waits for answers; nothing, while Muxxy waits for a change a failed task's run needs to merge; take the person's
-    step the move names, then retry; or, for a step no button does, the step said.py STOPS gives for its diagnosis."""
+def _lifted(read: "Read") -> str:
+    """What to do about a failed task, or a review loop that stopped on a cause that left no review's findings, from what
+    lifts its cause (failures.Read.lift): retry it now; retry it once the outside system it waits for answers; nothing,
+    while Muxxy waits for a change the task needs to merge; take the person's step the move names, then retry; or, for a
+    step no button does, the step said.py STOPS gives for its diagnosis."""
     from meta_harness import outside, said
     from meta_harness.supervisor import failures, moves
 
     if read.lift == failures.WAIT and read.unmerged:
-        # The Task Manager's own words for that wait (rules.py waits_for_work), so the card and the standing agree. It
-        # waits so for a failed task only: a review loop goes back to review with its retry waits.
-        return UNMERGED_REVIEW if unresolved else said.KINDS["waits_for_work"].next
+        # The Task Manager's own words for that wait (rules.py waits_for_work), so the card and the standing agree.
+        return said.KINDS["waits_for_work"].next
     if read.lift == failures.WAIT:
         system = outside.get(read.outside)
         if system is None:
@@ -360,13 +356,14 @@ def refused(reason: str) -> Diagnosis:
     }
 
 
-def diagnose(task: dict, situation: str = "", conflict: bool = True) -> Diagnosis | None:
+def diagnose(task: dict, situation: str = "", conflict: bool = True, standing: dict | None = None) -> Diagnosis | None:
     """What went wrong with the task, or None when nothing did: a task that failed or ended its review
     unresolved, or a running task held for budget. situation: the supervisor's, whose finding that the review
     passed (review_clean_conflict) is said as that, and whose wait for a change that went stale
     (waits_for_work_stale) gives the person's step. conflict: for a review that passed, whether the Task Manager
     found the pull request conflicting with its base (failures.review_conflicts); a card speaks of a conflict only
-    then."""
+    then. standing: the task's, as standing.for_tasks serves it; the task's own by default. For a task that needs
+    another change first it says what ends the wait, so the card gives that step and no other."""
     status = str(task.get("status") or "")
     reason = task.get("status_reason")
     if status == "running" and task.get("waiting_on") == "budget":
@@ -393,11 +390,16 @@ def diagnose(task: dict, situation: str = "", conflict: bool = True) -> Diagnosi
 
             clean["cause"] = f"{said.stop(found)[0]} The review itself passed."
         return clean
-    if situation == "waits_for_work_stale":
+    if failures.of(task).unmerged:
         from meta_harness import said
+        from meta_harness.supervisor import moves
 
-        # The Task Manager no longer waits for the change, and asks a person: the card says the same step.
-        return {**found, "fix": said.KINDS[situation].next}
+        # The Task Manager says what the wait ends with: an issue's close, the default branch, or a person's step.
+        held = standing or task.get("standing") or {}
+        step = str(held.get("next") or "") if held and not moves.behind(held, task) else ""
+        if not step and situation == "waits_for_work_stale":
+            step = said.KINDS[situation].next
+        return {**found, "fix": step} if step else found
     return found
 
 

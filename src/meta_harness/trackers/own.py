@@ -64,6 +64,11 @@ def parse_ref(ref: str) -> str:
     return match["id"]
 
 
+def refs_in(text: str) -> list[str]:
+    """The tasks kept in Muxxy that a sentence names, as refs."""
+    return list(dict.fromkeys(DEPENDS_ITEM.findall(text)))
+
+
 def _issue(row: dict[str, Any]) -> Issue:
     body = row["body"] or ""
     depends: list[str] = []
@@ -85,6 +90,8 @@ def _issue(row: dict[str, Any]) -> Issue:
         # The planner wrote it, or an operator did in the plan: never an outsider's.
         author="meta-harness",
         author_association="OWNER",
+        # No time of the close is kept: the last change to a closed one is the nearest.
+        closed_at=row["updated_at"].isoformat() if row["state"] == "closed" and row["updated_at"] else "",
     )
 
 
