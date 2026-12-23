@@ -112,7 +112,7 @@ jobs:
         run: make lint
       - run: uv run mh migrate
       - name: make test, with every database test required to run
-        # The replay test's recording runs only when asked (MH_RECORD_HISTORIES); every other skip fails the job.
+        # Any skipped test fails the job.
         # Across the runner's cores, each worker on a database of its own (tests/conftest.py).
         # pipefail: without it the step ends with tee's status, and a failed test passed this check.
         env:
@@ -121,7 +121,7 @@ jobs:
         run: |
           set -o pipefail
           uv run pytest -q -rs -n auto $COVER $TESTS | tee pytest.out
-          if grep "SKIPPED" pytest.out | grep -v "records histories only when asked"; then
+          if grep "SKIPPED" pytest.out; then
             echo "::error::A test was skipped that must run here. Read the SKIPPED lines above: give the test what it needs in this job, or fix its skip condition."
             exit 1
           fi
