@@ -1072,7 +1072,7 @@ function approvedServing(top: Partial<Plan>, issues: object[]) {
   return approved;
 }
 
-const MERGED = { ref: "jira:VL-1", repo: "o/a", state: "closed", depends_on: [], refused_reason: null, task_id: "t-9", task_status: "closed", shown: "done", task_status_reason: null, pr_url: "https://github.com/o/a/pull/1822", pr_state: "merged" };
+const MERGED = { ref: "jira:VL-1", repo: "o/a", state: "closed", depends_on: [], refused_reason: null, task_id: "t-9", task_status: "closed", shown: "closed", task_status_reason: null, pr_url: "https://github.com/o/a/pull/1822", pr_state: "merged" };
 
 test("an approved version's line says who approved it and when, and a version not approved keeps its line", async () => {
   approvedServing({ approved_by: "Muxxy", approved_version: 1 }, []);
@@ -1156,12 +1156,13 @@ test("the plan lists every issue the goal planned earlier, in the order served, 
   await waitFor(() => expect(within(done).getByText("Done")).toBeTruthy());
   expect(done.textContent).not.toContain("Run as it is");
   expect(within(section).getByTestId("plan-issue-jira:VL-8").textContent).toContain("Run as it is");
-  // An issue named here that this list holds no choice for shows its key, never the ref Muxxy keeps it by.
-  expect(done.textContent).toContain("VL-7");
-  expect(within(section).getByTestId("plan-issue-jira:VL-7").textContent).toContain("VL-6");
+  // An issue named here shows its key, never the ref Muxxy keeps it by, and finished work waits on nothing now.
+  expect(done.textContent).toContain("Waited onVL-7");
+  expect(within(section).getByTestId("plan-issue-jira:VL-7").textContent).toContain("Replaced byVL-6");
   expect(section.textContent).not.toContain("jira:");
-  // Read only.
+  // Read only: no control, and no pick box whose hint says a finished issue can start.
   expect(within(section).queryByRole("radio")).toBeNull();
+  expect(section.querySelectorAll("input")).toHaveLength(0);
 });
 
 test("a goal with one plan has no list of earlier ones, and a list that could not be read says so", async () => {

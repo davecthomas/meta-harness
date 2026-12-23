@@ -104,6 +104,18 @@ export function LeftOut({ issues, items }: { issues: PlanIssue[]; items: PlanIte
   );
 }
 
+// Names a plan gives and nobody changes here, each as a tag: what a task waits on, or what replaced an issue. A pick
+// box that takes no pick would still say what to pick.
+export function Names({ label, names }: { label: string; names: string[] }) {
+  if (!names.length) return null;
+  return (
+    <Group gap="xs">
+      <Text size="xs" c="dimmed">{label}</Text>
+      {names.map((name) => <Badge key={name} size="sm" variant="dot" tt="none">{name}</Badge>)}
+    </Group>
+  );
+}
+
 // The plan's decision on each issue the goal already had: run it as it is, split it into new tasks, or leave it
 // out, with the planner's reason. onChange: an operator changes one; absent, the decisions are only read.
 export function IssueDecisions(props: {
@@ -126,9 +138,8 @@ export function IssueDecisions(props: {
   const byRef = new Map(items.map((i) => [i.ref, i]));
   const set = (ref: string, change: Partial<PlanItem>) => onChange?.(items.map((i) => (i.ref === ref ? { ...i, ...change } : i)));
   const newTasks = drafts.map((d) => ({ value: d.draft_id, label: `${d.draft_id}: ${d.title}` }));
-  // The names a read-only list shows, with each issue it is not given by its key.
-  const naming = (data: { value: string; label: string }[], refs: string[]) =>
-    onChange ? data : [...data, ...refs.filter((ref) => !data.some((d) => d.value === ref)).map((ref) => ({ value: ref, label: refLabel(ref) }))];
+  // Each of these as it reads: a new task by its id and title, an issue by its key.
+  const named = (keys: string[]) => keys.map((key) => newTasks.find((t) => t.value === key)?.label ?? refLabel(key));
   return (
     <Stack gap="xs" data-testid="plan-issues">
       {issues.map((issue) => {
@@ -208,15 +219,15 @@ export function IssueDecisions(props: {
                   )}
                 </Stack>
               )}
-              {item.decision === "split" && (
+              {item.decision === "split" && !onChange && <Names label="Replaced by" names={named(item.replaced_by)} />}
+              {item.decision === "split" && onChange && (
                 <MultiSelect
                   size="xs"
                   label="Replaced by these new tasks"
                   aria-label={`New tasks that replace ${refLabel(issue.ref)}`}
                   placeholder={newTasks.length ? "Pick the new tasks" : "Add the new tasks below first"}
-                  data={naming(newTasks, item.replaced_by)}
+                  data={newTasks}
                   value={item.replaced_by}
-                  readOnly={!onChange}
                   onChange={(replaced_by) => set(issue.ref, { replaced_by })}
                 />
               )}
@@ -229,15 +240,15 @@ export function IssueDecisions(props: {
                   {(item.paths?.length ?? 0) > 0 && <Text size="xs" c="dimmed">Paths: {item.paths?.join(", ")}</Text>}
                 </Stack>
               )}
-              {item.decision === "keep" && (onChange || item.depends_on.length > 0) && (
+              {item.decision === "keep" && !onChange && <Names label={now?.state === "closed" ? "Waited on" : "Waits on"} names={named(item.depends_on)} />}
+              {item.decision === "keep" && onChange && (
                 <MultiSelect
                   size="xs"
                   label="Waits on"
                   aria-label={`What ${refLabel(issue.ref)} waits on`}
                   placeholder="Nothing: it can start at once"
-                  data={naming(others, item.depends_on)}
+                  data={others}
                   value={item.depends_on}
-                  readOnly={!onChange}
                   onChange={(depends_on) => set(issue.ref, { depends_on })}
                 />
               )}
