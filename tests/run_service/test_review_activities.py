@@ -96,9 +96,11 @@ async def test_a_model_that_committed_a_fix_reviews_nothing_of_the_task(tmp_path
 
 @pytest.mark.db
 async def test_a_model_whose_run_handed_the_work_on_reviews_nothing_of_the_task(store, tmp_path, monkeypatch):  # noqa: F811
-    """A run that steps up at its turn checkpoint leaves its commits for the stronger model's run, so both wrote it."""
+    """A run that steps up at its turn checkpoint leaves its commits for the stronger model's run, so both wrote it.
+    The model of an earlier try, whose work the task started over from, wrote none of it."""
     task_id = f"t-{uuid.uuid4().hex[:12]}"
     runs = [
+        ("standard", "harness:pi-lean/claude:claude-opus-5-5", "finished"),
         ("standard", "harness:pi-lean/claude:claude-sonnet-5", "step_up"),
         ("strong", "harness:pi-careful/openai-responses:gpt-6-sol", "finished"),
     ]

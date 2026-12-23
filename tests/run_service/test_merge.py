@@ -16,6 +16,8 @@ from meta_harness.code_hosts import CANCELED, FAILED, PASSED, STOPPED, CodeHostE
 from meta_harness.run_service.provenance import COMMIT, Provenance
 from meta_harness.run_service.shared import MergeRequest
 
+from .test_guidance_writer import store  # noqa: F401 - store is a fixture
+
 
 def _git(*args: str, cwd: Path) -> str:
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
@@ -164,7 +166,8 @@ async def test_any_other_merge_error_is_raised(monkeypatch):
         await code_hosts.of().merge_pull_request("o/r", 7, "abc")
 
 
-async def test_a_merge_records_the_merged_event(monkeypatch):
+@pytest.mark.db
+async def test_a_merge_records_the_merged_event(store, monkeypatch):  # noqa: F811
     _github(monkeypatch, None, {})
     emitted = []
     ids = []
@@ -198,7 +201,8 @@ async def test_a_merge_records_the_merged_event(monkeypatch):
     assert ids == [activities.events.stable_id("t-1", "pull_request_merged", "https://github.com/o/r/pull/7")]
 
 
-async def test_a_merge_the_code_host_refuses_records_no_merged_event(monkeypatch):
+@pytest.mark.db
+async def test_a_merge_the_code_host_refuses_records_no_merged_event(store, monkeypatch):  # noqa: F811
     async def merge_pull_request(repo, number, head_sha, base, kind="", provenance=None):
         return "blocked", "", head_sha, "405: At least 1 approving review is required"
 

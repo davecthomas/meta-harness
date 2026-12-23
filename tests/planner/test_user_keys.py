@@ -266,12 +266,17 @@ def test_with_users_keys_off_nothing_is_stored_and_the_refusal_names_the_setting
         assert refused.status_code == 409 and user_keys.SETTING in refused.json()["detail"]
 
 
-# A store Muxxy does not have, and each store it has with no place named.
+# A word that is no value, a store Muxxy does not have, and each store it has with no place named.
 @pytest.mark.parametrize("value", ["yes", "vault:x", "gcp:", "file:"])
 def test_a_setting_that_is_none_of_its_values_stops_the_service(monkeypatch, value: str):
     monkeypatch.setenv(user_keys.SETTING, value)
     with pytest.raises(RuntimeError, match="Set it to off, gcp:<project> or file:<directory>"):
         user_keys.backend()
+    with pytest.raises(RuntimeError, match="Set it to off, gcp:<project> or file:<directory>"):
+        create_app(
+            Events(), FakeTracker(), FakeTasks(), operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0,
+            titler=_no_title,
+        )  # fmt: skip
 
 
 def test_a_key_goes_to_secret_manager_as_a_secret_named_for_the_gateway_to_read(monkeypatch):

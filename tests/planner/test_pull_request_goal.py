@@ -248,7 +248,9 @@ def on_muxxys_own_repo(monkeypatch):
 
 
 @pytest.mark.db
-def test_a_goal_on_muxxys_own_repo_is_made_only_with_a_stop_before_the_merge(world, host, on_muxxys_own_repo):  # noqa: F811
+def test_a_pull_request_goal_on_muxxys_own_repo_is_made_only_with_a_stop_before_the_merge(
+    world, host, on_muxxys_own_repo
+):  # noqa: F811
     client, *_ = world
     pr = _fresh(host)
 
