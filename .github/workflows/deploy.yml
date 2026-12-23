@@ -442,9 +442,24 @@ jobs:
       - name: wait for the VM to boot the commit
         id: wait
         timeout-minutes: 35
+        env:
+          BOOTED: ${{ steps.release_plan.outputs.boots }}
         run: |
           source deploy/vm_ssh.sh
-          result=$(vm_await 1800 "ok $GITHUB_SHA" "failed $GITHUB_SHA*") || true
+          left=1800
+          if [ "$BOOTED" = true ]; then
+            # The VM started again. Until its startup script's first line writes "running", its report is the one
+            # of the boot before. A restart at a new size alone deploys the commit the VM already ran, so that old
+            # report reads "ok" for this commit, and the smoke task would run one second into the boot. So this
+            # step first waits for the VM to say something else: 14 seconds on the first such restart, and up to
+            # 5 minutes here. A report that never changes is a boot that ended before the first read, or one that
+            # never began, and the smoke task tells which.
+            since=$(date +%s)
+            began=$(vm_await_change "${VM_BOOT_BEGINS_SECONDS:-300}" "ok $GITHUB_SHA") ||
+              echo "::warning::The VM's report still reads '${began:-nothing}' 5 minutes after the VM started again. Its boot ended before this step first read it, or never began: the smoke task tells which."
+            left=$((1800 - $(date +%s) + since))
+          fi
+          result=$(vm_await "$left" "ok $GITHUB_SHA" "failed $GITHUB_SHA*") || true
           echo "result=$result" >>"$GITHUB_OUTPUT"
           case "$result" in
             "ok $GITHUB_SHA") echo "the VM runs $GITHUB_SHA" ;;

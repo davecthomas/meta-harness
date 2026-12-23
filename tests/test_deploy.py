@@ -125,7 +125,7 @@ def test_the_startup_script_reports_the_commit_the_deploy_waits_for():
     assert _startup_result(3, A, previous=B) == f"failed {A}: rolled back to {B}"
     assert "guest-attributes/mh/boot" in startup and 'report "$(result "$status")"' in startup
     assert "--query-path mh/boot" in VM_SSH.read_text() and "result=$(vm_read)" in deploy
-    assert 'vm_await 1800 "ok $GITHUB_SHA" "failed $GITHUB_SHA*"' in deploy
+    assert 'vm_await "$left" "ok $GITHUB_SHA" "failed $GITHUB_SHA*"' in deploy
 
 
 def test_a_rollback_after_a_failed_smoke_task_names_the_failed_commit_and_ends_rolled_back_only_when_back():
@@ -2276,6 +2276,56 @@ def test_going_back_waits_through_a_failed_read_and_a_dropped_connection_for_the
     assert f"--setenv=MH_ROLLBACK_TO={A}" in started[0] and "--setenv=MH_ROLLBACK_FOR=smoke" in started[0]
     assert sum("get-guest-attributes" in call for call in calls) == 4, "a failed read, an old report, running, done"
     assert not (tmp_path / "rollback.txt").exists()
+
+
+WAIT = "wait for the VM to boot the commit"
+
+
+def test_a_restart_on_the_commit_the_vm_ran_waits_for_its_new_boot(tmp_path: Path):
+    """The first Restart with new settings on production moved the VM and ended red. The report of the boot before
+    read "ok" for the commit, so the wait passed at once, and the smoke task ran one second into the boot."""
+    reports = [f"ok {B}", f"ok {B}", "running", "running", f"ok {B}"]
+    run, calls = _run_step(tmp_path, WAIT, {"BOOTED": "true"}, reports)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert f"the VM runs {B}" in run.stdout
+    assert (tmp_path / "outputs").read_text() == f"result=ok {B}\n"
+    # A read that failed and the old report twice are no new boot. Then running, read once by each wait, and done.
+    assert sum("get-guest-attributes" in call for call in calls) == 6
+
+
+def test_a_restart_whose_boot_fails_is_read_from_the_new_boot(tmp_path: Path):
+    run, _calls = _run_step(tmp_path, WAIT, {"BOOTED": "true"}, [f"ok {B}", "running", f"failed {B}"])
+    assert run.returncode == 1
+    assert f"the VM's boot failed (failed {B})" in run.stdout
+    assert (tmp_path / "outputs").read_text() == f"result=failed {B}\n"
+
+
+def test_a_report_that_never_changes_is_left_to_the_smoke_task(tmp_path: Path):
+    """The boot ended before the first read, or never began. The report cannot tell which, so the step fails
+    neither: it warns, and the smoke task runs."""
+    run, _calls = _run_step(tmp_path, WAIT, {"BOOTED": "true", "VM_BOOT_BEGINS_SECONDS": "1"}, [f"ok {B}"])
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert f"::warning::The VM's report still reads 'ok {B}' 5 minutes after the VM started again." in run.stdout
+    assert (tmp_path / "outputs").read_text() == f"result=ok {B}\n"
+
+
+@pytest.mark.parametrize(
+    ("booted", "reports", "reads"),
+    [
+        # Another commit ran before, so its report is already another one.
+        ("true", [f"ok {A}", "running", f"ok {B}"], 4),
+        # A replaced VM has no report until its startup script writes one.
+        ("true", ["running", f"ok {B}"], 3),
+        # An update in place starts no boot.
+        ("false", [f"ok {B}"], 2),
+    ],
+)
+def test_a_deploy_of_another_commit_and_an_update_in_place_read_the_report_no_more_often(
+    tmp_path: Path, booted: str, reports: list[str], reads: int
+):
+    run, calls = _run_step(tmp_path, WAIT, {"BOOTED": booted}, reports)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert sum("get-guest-attributes" in call for call in calls) == reads
 
 
 def test_going_back_that_did_not_finish_says_the_vm_still_runs_the_commit_that_failed(tmp_path: Path):

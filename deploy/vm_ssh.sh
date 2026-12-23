@@ -54,6 +54,28 @@ vm_read() {
   echo "$report"
 }
 
+# vm_await_change SECONDS REPORT: reads the VM's report every 5 seconds until it reads something other than REPORT,
+# for up to SECONDS, and prints the last one read on one line. A read that gives nothing is read again: it is no
+# report. Fails when the report did not change in time. A deploy that starts the VM again calls it before vm_await.
+# The report of the boot before stays until the startup script's first line writes "running", and for a restart on
+# the commit the VM already ran, that report reads the same as this boot's.
+vm_await_change() {
+  local until=$(($(date +%s) + $1)) report
+  while :; do
+    report=$(vm_report)
+    report=${report//$'\n'/ }
+    if [ -n "$report" ] && [ "$report" != "$2" ]; then
+      echo "$report"
+      return 0
+    fi
+    if [ "$(date +%s)" -ge "$until" ]; then
+      echo "$report"
+      return 1
+    fi
+    sleep 5
+  done
+}
+
 # vm_await SECONDS PATTERN...: reads the VM's report every 15 seconds until it matches one of the glob PATTERNs, for
 # up to SECONDS, and prints the last one read on one line. A read that fails, "running" and every other report are
 # read again: one failed read is no result. Fails when none matched in time.
