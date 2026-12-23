@@ -11,7 +11,7 @@ import { api, type Goal, type GoalPlan as Plan, type PlanDecision, type PlanDraf
 import { ApiError, refusedAs } from "../../client";
 import { OWN, goalSource, refLabel, trackerTitle } from "../trackers/refs";
 import { SIGNED_ISSUES } from "./provenance";
-import { IssueDecisions, LeftOut, OrderOfWork, planSentence, tasksOf } from "./PlanReview";
+import { IssueDecisions, LeftOut, Names, OrderOfWork, planSentence, tasksOf } from "./PlanReview";
 import { PlannedEarlier } from "./PlannedEarlier";
 import { APPROVE_PLAN, FixFacts, REPLAN } from "./PlannerUpdates";
 import { offeredByNeed } from "./needOwners";
@@ -155,8 +155,7 @@ function DraftCard({ draft, index, onEdit, onRemove, picked, onPick }: { draft: 
         )}
         {(draft.depends_on.length > 0 || draft.labels.length > 0) && (
           <Group gap="xs">
-            {draft.depends_on.length > 0 && <Text size="xs" c="dimmed">Waits on</Text>}
-            {draft.depends_on.map((dep) => <Badge key={dep} size="sm" variant="dot" tt="none">{dep}</Badge>)}
+            <Names label="Waits on" names={draft.depends_on} />
             {draft.labels.map((label) => <Badge key={label} size="sm" variant="outline" color="gray" tt="none">{label}</Badge>)}
           </Group>
         )}
