@@ -565,6 +565,7 @@ STUCK = (
     Facts("failed", goal="active", failure="transient", drives_left=False),
     Facts("failed", goal="active", failure="transient", failed_long_ago=True),
     Facts("review_unresolved", pull="open", goal="active"),
+    Facts("review_unresolved", "ended", "open", "active", number=1323, findings_open=1),
     Facts("review_unresolved", pull="open", goal="active", mergeable="conflict", drives_left=False),
     Facts("ready", pull="open", goal="active", auto_merge=True, mergeable="conflict", drives_left=False),
     Facts("ready", pull="open", goal="active", auto_merge=True, mergeable="clean", merge_refused_at_head=True),
@@ -577,6 +578,7 @@ STUCK = (
 def test_a_stuck_task_is_set_aside_where_nobody_is_asked_and_a_persons_where_one_is(facts):
     aside = decide(_with(facts, autonomy="full"))
     assert (aside.owner, aside.situation, aside.ask, aside.action) == ("planner", "set_aside", "", "")
+    assert aside.kind == "set_aside"
     asked = decide(_with(facts, autonomy="standard"))
     assert asked.owner == "operator" and asked.ask
     assert (aside.reason, aside.moves) == (asked.reason, asked.moves), "it says why, and its owner may still act"
@@ -749,6 +751,11 @@ def test_a_paused_goals_task_that_muxxy_moves_itself_once_it_runs_asks_nothing_b
     assert decision.kind == rules.PAUSED_WAITS and decision.situation == "goal_not_active"
     assert decision.owner == "operator" and decision.action == ""
     assert decide(_with(unresolved, goal="active")).owner == "supervisor"
+    # The same with only the review's own retry left, which a YOLO goal takes once it resumes.
+    paused = _with(UNSETTLED, goal="paused")
+    assert decide(paused).kind == rules.PAUSED_WAITS
+    resumed = decide(_with(paused, goal="active"))
+    assert (resumed.owner, resumed.action, resumed.kind) == ("supervisor", "review", "yolo_first_move")
 
     # A decision that is a person's while the goal runs is still asked while it is paused.
     used_up = _with(unresolved, fix_again_left=False, start_over_left=False, autonomy="standard")

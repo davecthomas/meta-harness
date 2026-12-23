@@ -84,7 +84,15 @@ class _Tasks:
 
 
 @pytest.mark.parametrize(
-    "need", [ReviewNeed("REVIEW_REQUIRED", ("sarath-cat",), blocked=True), ReviewNeed("APPROVED"), None]
+    "need",
+    [
+        ReviewNeed("REVIEW_REQUIRED", ("sarath-cat",), blocked=True),
+        ReviewNeed("APPROVED"),
+        None,
+        # GitHub has not worked out yet whether its rules block the merge.
+        ReviewNeed("REVIEW_REQUIRED", unknown=True),
+        ReviewNeed("REVIEW_REQUIRED", unknown=True, bypass=True),
+    ],
 )
 async def test_a_ready_status_says_how_the_pull_request_stands_on_github(monkeypatch, need):
     tasks = _Tasks()
@@ -100,9 +108,10 @@ async def test_a_ready_status_says_how_the_pull_request_stands_on_github(monkeyp
     await task_activities.set_task_status(request)
     [(status, reason, fields)] = tasks.set
     assert status == "ready"
-    if need is None:
+    if need is None or need.unknown:
         assert fields["reason_kind"] == "merge_review_unread", "GitHub did not say: never said to be ready"
-        assert "ready to merge" not in reason
+        assert "ready to merge" not in reason.lower()
+        assert need is None or not need.required, "GitHub settles it at the merge"
     elif need.required:
         assert fields["reason_kind"] == "merge_waits_for_review"
         assert fields["reason_facts"] == {"number": 135, "reviewers": ["sarath-cat"]}

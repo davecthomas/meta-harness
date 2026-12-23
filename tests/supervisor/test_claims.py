@@ -148,6 +148,7 @@ def _served_failed(task: dict, facts: Facts) -> dict:
 def test_a_failed_task_offers_no_retry_while_the_task_manager_is_retrying_it(autonomy):
     facts = Facts("failed", failure="transient", retry_due=True, autonomy=autonomy)
     served = _served_failed(_failed(rules.RETRY_WAITS[0] + timedelta(minutes=1)), facts)
+    assert served["owner"] == "supervisor" and served["situation"] == "retry_due"
     assert served["retry"]["coming"] is True
     assert served["moves"] == ["cancel"] and served["recommended"] is None
 
