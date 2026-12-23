@@ -491,11 +491,11 @@ async def cancel_goal_tasks(
             done["stopping"].append(task["id"])
             continue
         try:
-            ended = await asyncio.to_thread(tasks.cancel, task["id"], reason, who, ended)
+            answer = await asyncio.to_thread(tasks.cancel, task["id"], reason, who, ended)
         except TaskApiError as err:
             done["errors"].append(f"{task['id']}: {err}")
             continue
-        done["canceled" if ended["status"] == "canceled" else "stopping"].append(task["id"])
+        done["canceled" if answer["status"] == "canceled" else "stopping"].append(task["id"])
     return done
 
 
