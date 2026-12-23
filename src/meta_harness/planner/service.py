@@ -3444,8 +3444,8 @@ def create_app(
         # The row every list shows for the goal: how it stands, what it has cost, what a person may do to it. It is
         # given here (goal_types.give), after the last question of its type.
         await asyncio.to_thread(rows, [goal])
-        # What the goal watches, with when it last took issues in, and which.
-        goal["watch"] = await asyncio.to_thread(watch_of, goal)
+        # What a watching goal holds, and when it last took issues in, and which.
+        goal["took_in"] = await asyncio.to_thread(took_in, goal)
         if owners.for_sysadmin(goal):
             # The problem a sysadmin goal fixes, shown above its board so its reason is in view.
             def problem() -> dict | None:
@@ -3658,13 +3658,14 @@ def create_app(
         with app.state.pool.connection() as conn:
             store.set_link_title(conn, ref, title)
 
-    def watch_of(goal: dict) -> dict | None:
-        """The goal's watch with how many issues it holds, counted as its board counts them (store.links)."""
+    def took_in(goal: dict) -> dict | None:
+        """What a watching goal took in, with how many issues it holds, counted as its board counts them
+        (store.links)."""
         if not goal.get("watch"):
             return None
         with app.state.pool.connection() as conn:
             held = len(store.links(conn, goal["id"]))
-        return watch.served(goal, events.read, held)  # pyright: ignore[reportAttributeAccessIssue]
+        return watch.took_in(goal, events.read, held)  # pyright: ignore[reportAttributeAccessIssue]
 
     def issues_view(goal_id: str, goal: dict | None = None) -> tuple[list[dict], list[dict]]:
         """The goal's issues with their tasks' facts and, given the goal, where each stands on its Board and

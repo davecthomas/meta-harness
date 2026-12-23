@@ -557,6 +557,21 @@ test("a yolo plan that holds nothing for its owner draws no decision box, and on
   expect((await screen.findByTestId("plan-decision-says")).textContent).toContain("only you can raise it");
 });
 
+test("while a goal plans its next issues, what it planned earlier shows under the plan it is deciding", async () => {
+  const { forgetNeeds } = await import("../overview/needsYou");
+  const { PlanBody } = await import("./PlanPage");
+  serve([]);
+  const others = globalThis.fetch as unknown as (url: string, init?: RequestInit) => Promise<Response>;
+  const issues = [{ ref: "jira:VL-7", decision: "keep", reason: "One fix.", depends_on: [], replaced_by: [], repo: "o/r", title: "Sort the goals table", version: 1 }];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url.endsWith("/plan/earlier") ? Promise.resolve(new Response(JSON.stringify({ goal_id: "g-1", issues }), { status: 200 })) : others(url, init),
+  );
+  forgetNeeds();
+  shown(<PlanBody goal={GOAL} onApproved={() => undefined} onChanged={() => undefined} />);
+  expect((await screen.findByTestId("planned-earlier")).textContent).toContain("Sort the goals table");
+  await screen.findByTestId("plan-version-line");
+});
+
 // A goal canceled while it planned: its plan was never approved. The plan showed nothing under its decision, and
 // the goal's Plan tab said the goal had no plan.
 test("a plan nobody approved shows its tasks under the decision's sentence, with nothing to press", async () => {

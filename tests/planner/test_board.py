@@ -646,17 +646,19 @@ def test_the_issues_route_serves_changed_at(world):  # noqa: F811
     assert again[started]["changed_at"] == "2024-05-06T07:08:09+00:00"
 
 
-def test_a_canceled_task_is_in_canceled_and_a_failed_or_set_aside_one_is_in_stopped():
+def test_a_canceled_task_is_in_canceled_set_aside_or_not_and_a_failed_or_set_aside_one_is_in_stopped():
     canceled = _row("github:o/r#1", task_id="t1", task_status="canceled", task_status_reason="a person canceled it")
     failed = _row("github:o/r#2", task_id="t2", task_status="failed")
-    aside = _row("github:o/r#3", task_id="t3", task_status="canceled", set_aside="it failed twice")
+    aside = _row("github:o/r#3", task_id="t3", task_status="failed", set_aside="it failed twice")
+    without = _row("github:o/r#5", task_id="t5", task_status="canceled", set_aside="its task was canceled")
     unplanned = _row("github:o/r#4", set_aside="it has gaps")
     found = _place(
-        [canceled, failed, aside, unplanned],
-        [_task("t1", "canceled"), _task("t2", "failed"), _task("t3", "canceled")],
+        [canceled, failed, aside, unplanned, without],
+        [_task("t1", "canceled"), _task("t2", "failed"), _task("t3", "failed"), _task("t5", "canceled")],
     )
     assert board.COLUMNS[-2:] == ("stopped", "canceled")
-    assert (found["github:o/r#1"]["column"], found["github:o/r#1"]["says"]) == ("canceled", "Canceled")
+    for n in (1, 5):
+        assert (found[f"github:o/r#{n}"]["column"], found[f"github:o/r#{n}"]["says"]) == ("canceled", "Canceled")
     assert [found[f"github:o/r#{n}"]["column"] for n in (2, 3, 4)] == ["stopped"] * 3
 
 

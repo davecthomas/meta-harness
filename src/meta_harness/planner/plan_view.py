@@ -39,6 +39,58 @@ def versions(conn: psycopg.Connection, goal_id: str) -> list[dict[str, Any]]:
     return rows
 
 
+def earlier(conn: psycopg.Connection, goal_id: str) -> list[dict[str, Any]]:
+    """Every issue the goal's plans before the newest one decided on and the newest does not, the newest plan's first,
+    each once with the last decision on it, as a plan's `items` hold it, and the `version` that made it. A goal that
+    watches its label writes a plan for each batch of issues it takes in, so its newest plan is only its last batch.
+
+    A task a plan wrote is listed as the issue it became, kept as it is. Only what an approved plan decided is here:
+    the issue's link says one did (`planned_at`). One a person removed from the goal is not: it is the goal's no
+    longer."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT ref, repo, title, dropped FROM planner.issue_link WHERE goal_id = %s AND planned_at IS NOT NULL",
+            (goal_id,),
+        )
+        links = {row["ref"]: row for row in cur.fetchall()}
+        cur.execute(
+            "SELECT version, items, issues, drafts, created FROM planner.plan WHERE goal_id = %s ORDER BY version DESC",
+            (goal_id,),
+        )
+        saved = cur.fetchall()
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for n, plan in enumerate(saved):
+        titles = {str(issue.get("ref")): str(issue.get("title") or "") for issue in plan["issues"] or []}
+        for item in _decided(plan):
+            link = links.get(item["ref"])
+            if item["ref"] in seen:
+                continue
+            seen.add(item["ref"])
+            if n == 0 or link is None or link["dropped"] != (item["decision"] == plans.LEAVE_OUT):
+                continue
+            title = link["title"] or titles.get(item["ref"]) or item["ref"]
+            found.append({**item, "repo": link["repo"], "title": title, "version": plan["version"]})
+    return found
+
+
+def _decided(plan: dict[str, Any]) -> list[dict[str, Any]]:
+    """A saved plan's decision on each issue: the ones the goal had, then the ones its new tasks became, kept as they
+    are. A wait on a new task, and an issue one replaced, name the issue that task became."""
+    created = plan["created"] or {}
+
+    def refs(names: list[str]) -> list[str]:
+        return [ref for name in names for ref in plans.made_of(created, name) or [name]]
+
+    items = [plans.clean_item(item) for item in plan["items"] or []]
+    for draft in plan["drafts"] or []:
+        for ref in plans.made_of(created, str(draft.get("draft_id") or "")):
+            items.append(plans.clean_item({"ref": ref, "decision": plans.KEEP, "depends_on": draft.get("depends_on")}))
+    return [
+        {**item, "depends_on": refs(item["depends_on"]), "replaced_by": refs(item["replaced_by"])} for item in items
+    ]
+
+
 def baseline(history: list[dict[str, Any]]) -> int | None:
     """The version the latest one is compared with: the last an operator made, else the first of the planner's
     own run of versions. None when the latest is itself the baseline, so there is nothing to compare.

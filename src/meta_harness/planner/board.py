@@ -38,6 +38,7 @@ from meta_harness.planner import needs as all_needs
 from meta_harness.planner import goal_moves, splits
 from meta_harness.run_service.shared import ALREADY_DONE_REASON
 from meta_harness.supervisor import failures, moves
+from meta_harness.supervisor.goals import GOAL_CANCELED_REASON
 from meta_harness.tasks import kinds as task_kinds
 
 # The Board's columns: a task's stage (shown.STAGES), and Needs attention for what the list of needs asks about.
@@ -114,10 +115,6 @@ def row_stage(row: dict, task: dict | None = None) -> str:
 def pull_request_open(row: dict) -> bool:
     """Whether the issue's pull request is open: neither closed nor merged."""
     return bool(row.get("pr_url")) and row.get("pr_state") not in ("closed", "merged")
-
-
-# The reason the goal's Cancel gives each task it ends (sweep.cancel_goal_tasks).
-GOAL_CANCELED_REASON = "its goal was canceled"
 
 
 def finished(row: dict) -> bool:
@@ -236,7 +233,7 @@ def column(
     stage = row_stage(row)
     watched = bool(held) or waits
     if not watched and (stage == shown.STOPPED or row.get("refused_reason") or _set_aside(row)):
-        canceled = row.get("task_status") == CANCELED and not (row.get("refused_reason") or _set_aside(row))
+        canceled = row.get("task_status") == CANCELED and not row.get("refused_reason")
         return CANCELED if canceled else "stopped"
     # A task an outside system or Muxxy holds may have stopped while its pull request is still open: it is in review.
     if stage == shown.REVIEW or (watched and pull_request_open(row)):

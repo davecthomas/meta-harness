@@ -115,7 +115,6 @@ from meta_harness.health import store as health_store
 from meta_harness.planner import (
     person_steps,
     aside,
-    board,
     budget_api,
     copies,
     cost_facts,
@@ -149,6 +148,7 @@ from meta_harness.run_service import base_failures
 from meta_harness.run_service.events import CHECKS_VERSION, checks_id, checks_payload
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
 from meta_harness.supervisor import failures, pulls
+from meta_harness.supervisor.goals import GOAL_CANCELED_REASON
 from meta_harness.tasks import kinds
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import shown, work
@@ -449,8 +449,6 @@ async def _closed(link: dict, events: Events) -> bool:
 # Why a task ended when a person closed its pull request: a task with this reason is not taken up again. One
 # definition, with how a merge ends a task (supervisor/pulls.py end_of).
 PULL_REQUEST_CLOSED_REASON = pulls.CLOSED_REASON
-# Why a task ended when its goal was canceled: each task's task_status_changed carries it.
-GOAL_CANCELED_REASON = board.GOAL_CANCELED_REASON
 # A task that ended with its pull request possibly still open: its end is recorded when a person merges or
 # closes it. A task parked with one (admission.AT_PULL_REQUEST) is watched by an active goal's sweep, and by the
 # follow-up of a goal no sweep covers.
@@ -508,9 +506,10 @@ def issues_done(links: list[dict], goal: dict | None = None) -> bool:
 
 
 async def _note_set_aside(goal: dict, tasks: TaskClient, events: Events, result: SweepResult) -> None:
-    """Keep what the goal goes on without, as its tasks and its holds stand now (aside.py)."""
+    """Keep what the goal goes on without, as its tasks and its holds stand now (aside.py). The tasks are read only
+    when something may be set aside, or taken back."""
     links = await asyncio.to_thread(_links, goal["id"])
-    if goal["status"] != "active" or not (aside.asks_nobody(goal) or any(k.get("set_aside") for k in links)):
+    if goal["status"] != "active" or not aside.may_note(goal, links):
         return
     try:
         found = await asyncio.to_thread(tasks.list, None, goal["id"], None)

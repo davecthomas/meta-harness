@@ -1021,6 +1021,9 @@ def for_goal(
             continue
         task = by_id.get(link.get("task_id") or "")
         if link.get("set_aside"):
+            if aside.canceled(task):
+                # Whoever canceled its task answered for it, so nothing asks about it again.
+                continue
             if asks_all and task is not None:
                 wanted.append({"what": "", "ref": link["ref"], "action": "open_task"})
             elif asks_all or person_only_hold(goal, link, task, for_scope):

@@ -1110,6 +1110,10 @@ test("a kept issue whose task merged shows its state now and links to its task a
   const details = within(card).getByTestId("plan-details-jira:VL-1");
   expect(details.querySelector("summary")?.textContent).toBe("Details");
   expect(details.textContent).toContain(DECIDED.find((i) => i.ref === "jira:VL-1")!.reason);
+  // The decision to run it is behind it: its status stands where that was. One not started keeps its decision.
+  expect(within(now).getByText("Done")).toBeTruthy();
+  expect(card.textContent).not.toContain("Run as it is");
+  expect(screen.getByTestId("plan-issue-jira:VL-2").textContent).toContain("Split");
   // Outside Details, the card shows the reason nowhere.
   expect(card.textContent!.replace(details.textContent!, "")).not.toContain(DECIDED.find((i) => i.ref === "jira:VL-1")!.reason);
 });
@@ -1121,6 +1125,63 @@ test("an issue with no task shows its reason as before", async () => {
   await waitFor(() => expect(screen.getByTestId("plan-issue-jira:VL-1").textContent).toContain(DECIDED.find((i) => i.ref === "jira:VL-1")!.reason));
   expect(screen.queryByTestId("plan-now-jira:VL-1")).toBeNull();
   expect(screen.queryByText("Details")).toBeNull();
+  expect(screen.getByTestId("plan-issue-jira:VL-1").textContent).toContain("Run as it is");
+});
+
+test("an issue closed with no task shows that it is done, and no longer that it is to run", async () => {
+  approvedServing({ approved_by: "Muxxy", approved_version: 1 }, [{ ...MERGED, task_id: null, task_status: null, shown: "closed", pr_url: null, pr_state: null }]);
+  render(<MantineProvider theme={theme}><MemoryRouter><ApprovedPlan goal={{ ...JIRA_GOAL, status: "active" } as Goal} /></MemoryRouter></MantineProvider>);
+  const now = await screen.findByTestId("plan-now-jira:VL-1");
+  expect(within(now).queryByRole("link", { name: "Open the task" })).toBeNull();
+  expect(within(now).getByText("Done")).toBeTruthy();
+  expect(screen.getByTestId("plan-issue-jira:VL-1").textContent).not.toContain("Run as it is");
+});
+
+// 2026-12-23: a goal that watched a label had planned 83 issues, and its Plan tab listed one, the last batch's.
+test("the plan lists every issue the goal planned earlier, in the order served, each with where it stands now", async () => {
+  const approved = { ...OVER_ISSUES(), status: "active", approved_at: "2026-11-19T10:00:00Z" };
+  const older = [
+    { ...item("jira:VL-9", "keep", { depends_on: ["jira:VL-7"] }), repo: "o/a", title: "Sort the goals table", version: 3 },
+    { ...item("jira:VL-8", "keep"), repo: "o/a", title: "Not begun", version: 2 },
+    { ...item("jira:VL-7", "split", { replaced_by: ["jira:VL-6"] }), repo: "o/a", title: "Too much for one", version: 1 },
+  ];
+  const now = [{ ...MERGED, ref: "jira:VL-9" }, { ...MERGED, ref: "jira:VL-8", state: "open", task_id: null, task_status: null, shown: null, pr_url: null, pr_state: null }];
+  vi.stubGlobal("fetch", (url: string) => answer(url.endsWith("/plan/earlier") ? { goal_id: "g-1", issues: older } : url.endsWith("/issues") ? { goal_id: "g-1", issues: now } : served(approved)));
+  render(<MantineProvider theme={theme}><MemoryRouter><ApprovedPlan goal={{ ...JIRA_GOAL, status: "active" } as Goal} /></MemoryRouter></MantineProvider>);
+
+  const section = await screen.findByTestId("planned-earlier");
+  expect(within(section).getByRole("heading", { name: "Planned earlier (3)" })).toBeTruthy();
+  expect([...section.querySelectorAll("[data-testid^='plan-issue-']")].map((card) => card.getAttribute("data-testid"))).toEqual(["plan-issue-jira:VL-9", "plan-issue-jira:VL-8", "plan-issue-jira:VL-7"]);
+  const done = within(section).getByTestId("plan-issue-jira:VL-9");
+  await waitFor(() => expect(within(done).getByText("Done")).toBeTruthy());
+  expect(done.textContent).not.toContain("Run as it is");
+  expect(within(section).getByTestId("plan-issue-jira:VL-8").textContent).toContain("Run as it is");
+  // An issue named here that this list holds no choice for shows its key, never the ref Muxxy keeps it by.
+  expect(done.textContent).toContain("VL-7");
+  expect(within(section).getByTestId("plan-issue-jira:VL-7").textContent).toContain("VL-6");
+  expect(section.textContent).not.toContain("jira:");
+  // Read only.
+  expect(within(section).queryByRole("radio")).toBeNull();
+});
+
+test("a goal with one plan has no list of earlier ones, and a list that could not be read says so", async () => {
+  const approved = { ...OVER_ISSUES(), status: "active", approved_at: "2026-11-19T10:00:00Z" };
+  const page = () => render(<MantineProvider theme={theme}><MemoryRouter><ApprovedPlan goal={{ ...JIRA_GOAL, status: "active" } as Goal} /></MemoryRouter></MantineProvider>);
+  let read = 0;
+  vi.stubGlobal("fetch", (url: string) => {
+    if (!url.endsWith("/plan/earlier")) return answer(url.endsWith("/issues") ? { goal_id: "g-1", issues: [] } : served(approved));
+    read += 1;
+    return answer({ goal_id: "g-1", issues: [] });
+  });
+  const { unmount } = page();
+  await waitFor(() => expect(read).toBe(1));
+  await screen.findByTestId("approved-plan");
+  expect(screen.queryByText(/Planned earlier/)).toBeNull();
+  unmount();
+
+  vi.stubGlobal("fetch", (url: string) => (url.endsWith("/plan/earlier") ? answer({ detail: "Not yours." }, 403) : answer(url.endsWith("/issues") ? { goal_id: "g-1", issues: [] } : served(approved))));
+  page();
+  expect((await screen.findByTestId("read-failed")).textContent).toContain("Could not read what this goal planned earlier: Not yours.");
 });
 
 test("the plan shown while the planner drafts the next version shows each issue's state now", async () => {

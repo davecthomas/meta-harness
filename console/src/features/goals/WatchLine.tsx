@@ -18,19 +18,23 @@ export function WatchLine({ goal, changes, onChanged }: { goal: Goal; changes: b
   if (!watch) return null;
   const stopped = !!watch.stopped_at;
   const label = goal.label ?? "its label";
-  const count = watch.last?.refs.length ?? 0;
-  const held = watch.held ?? 0;
+  const took = goal.took_in;
+  const count = took?.last?.refs.length ?? 0;
+  const held = took?.held ?? 0;
   const holds = `It holds ${held} ${held === 1 ? "issue" : "issues"}.`;
-  // The line counts what the board holds. When the goal holds issues it never says it took in none.
-  const taken = watch.last
-    ? ` Took in ${count} ${count === 1 ? "issue" : "issues"} on ${dateTimeWithZone(watch.last.at)}.${held ? ` ${holds}` : ""}`
-    : watch.unread
-      ? ` Could not read what it took in.${held ? ` ${holds}` : ""}`
-      : held
-        ? ` ${holds}`
-        : labelRead(goal)
-          ? " It has taken in no issues yet."
-          : " It is reading the label's issues.";
+  // The line counts what the board holds. When the goal holds issues it never says it took in none, nor before the
+  // page has read what it took in.
+  const taken = !took
+    ? ""
+    : took.last
+      ? ` Took in ${count} ${count === 1 ? "issue" : "issues"} on ${dateTimeWithZone(took.last.at)}.${held ? ` ${holds}` : ""}`
+      : took.unread
+        ? ` Could not read what it took in.${held ? ` ${holds}` : ""}`
+        : held
+          ? ` ${holds}`
+          : labelRead(goal)
+            ? " It has taken in no issues yet."
+            : " It is reading the label's issues.";
   // The send names what it changes (goal, needs), so the store reads both again before the button is free.
   const given = { goal: goal.id };
   return (
