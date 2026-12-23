@@ -94,7 +94,9 @@ def standing(
         return Standing(DAYS, plan.later_machine_type)
     if plan.machine_type == runs.machine_type:
         most = sizing.bounds(rule, sizes, runs).most
-        top = sizing.most_listed(sizes) if most is None else most
+        # With no largest size set, the top is the most any size in Machine prices holds, or what the VM holds when
+        # that is more: a VM that holds the work is not short of a larger size.
+        top = max(sizing.most_listed(sizes), runs.slots or 0) if most is None else most
         return Standing(LARGEST if plan.slots_with_spare > top else "")
     size = plan.machine_type
     if not rule.on:

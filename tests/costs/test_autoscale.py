@@ -525,6 +525,9 @@ def test_the_page_is_served_the_sizes_muxxy_keeps_the_vm_between(conn, planner, 
         (None, machine.Size("n2-highmem-48", 43), 37, ""),
         (None, VM, 10, ""),
         (None, VM, 11, "quiet"),
+        # A VM that holds more than any size in Machine prices is short of a larger one only past what it holds.
+        (None, machine.Size("n2-highmem-64", 60), 52, ""),
+        (None, machine.Size("n2-highmem-64", 60), 53, "largest"),
     ],
 )
 def test_the_page_says_when_no_size_muxxy_may_pick_holds_the_demand_and_its_spare(
