@@ -26,7 +26,14 @@ def _ids(client, mine: set[str], **params) -> list[str]:
 
 
 @pytest.fixture
-def goals(world):  # noqa: F811
+def no_goals(migrated) -> None:  # noqa: F811
+    """No goal another test left: each list here is read whole, many times, so each one left costs every test."""
+    with db.connect(autocommit=True) as conn:
+        conn.execute("TRUNCATE planner.goal CASCADE")
+
+
+@pytest.fixture
+def goals(no_goals, world):  # noqa: F811
     """Four goals, created oldest first: d, c, b, a hold the names they sort by, and the last has nothing to sort by."""
     client, events, tracker, tasks = world
     made = [_goal(client, tracker, issues=1) for _ in range(4)]
@@ -67,9 +74,12 @@ def test_each_name_sorts_in_both_directions_with_a_blank_last(goals):
 def test_the_user_sorts_by_the_name_the_page_shows(goals):
     client, made = goals
     mine = {goal["id"] for goal in made}
+    # In neither the order they were created nor its reverse. The other two are the sysadmin's.
+    _set(made[0]["id"], owner="zoe@example.com")
+    _set(made[2]["id"], owner="amy@example.com")
     found = client.get("/v1/goals", params={"limit": 1000, "sort": "user"}, headers=OPERATOR).json()["goals"]
     names = [goal["owner_name"] for goal in found]
-    assert names == sorted(names)
+    assert names == sorted(names) and len(set(names)) == 3
     assert _ids(client, mine, sort="user") == [goal["id"] for goal in found if goal["id"] in mine]
 
 
