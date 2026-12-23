@@ -1233,7 +1233,7 @@ class RunTask:
                     follows=attempts[-1].run_id if attempts else "",
                     attempt=attempt,
                     step_up=self._may_step_up(request, prepared, route_result, candidate),
-                    **({"from_run": from_run} if from_run else {}),
+                    from_run=from_run,
                 )
                 go_on = None
                 spent += run_spent
