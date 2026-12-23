@@ -80,22 +80,20 @@ def test_checks_the_issue_has_that_the_model_calls_missing_are_a_doubt_with_its_
     assert (outcome.missing, outcome.doubts) == (["testable_outcome"], [])
 
 
-def test_an_issue_with_no_checks_section_is_missing_them_whatever_the_model_says():
-    issue = _issue("Fix it.\n\nPaths: src", paths=("src",))
-    for said in ([], ["acceptance_checks"], ["paths"]):
-        data = {"size": "small", "reasons": [], "missing": said, "missing_reason": "none listed", "split": []}
-        sized = sizing.parse(data, issue, "m", "0")
-        assert sized.missing == ["acceptance_checks"], said
-        assert [d["part"] for d in sized.doubts] == (["paths"] if "paths" in said else []), said
-
-
-def test_an_issue_with_no_paths_line_is_missing_it_whatever_the_model_says():
-    issue = _issue(f"Fix it.\n\n{CHECKS}", checks=("make test",))
-    for said in ([], ["paths"], ["acceptance_checks"], ["acceptance_checks", "paths"]):
+@pytest.mark.parametrize(
+    ("issue", "lacks", "has"),
+    [
+        (_issue("Fix it.\n\nPaths: src", paths=("src",)), "acceptance_checks", "paths"),
+        (_issue(f"Fix it.\n\n{CHECKS}", checks=("make test",)), "paths", "acceptance_checks"),
+    ],
+    ids=["no checks section", "no paths line"],
+)
+def test_an_issue_is_missing_the_part_it_lacks_whatever_the_model_says(issue, lacks, has):
+    for said in ([], [lacks], [has], [has, lacks]):
         data = {"size": "small", "reasons": [], "missing": said, "missing_reason": "checks look thin", "split": []}
         sized = sizing.parse(data, issue, "m", "0")
-        assert sized.missing == ["paths"], said
-        assert [d["part"] for d in sized.doubts] == (["acceptance_checks"] if "acceptance_checks" in said else []), said
+        assert sized.missing == [lacks], said
+        assert [d["part"] for d in sized.doubts] == ([has] if has in said else []), said
 
 
 def test_a_sizing_stored_before_doubts_still_reads():
@@ -328,26 +326,6 @@ def test_an_issue_with_a_gap_runs_with_the_gap_shown_and_its_size_sets_the_spend
     assert _task(tasks, own)["max_usd"] == "1.50", "the issue's own limit comes first"
     assert _shown(client, goal)[gap]["missing"] == ["paths"]
     assert _shown(client, goal)[own]["missing"] == []
-
-
-def test_a_strict_goal_runs_an_issue_the_model_doubts_and_its_card_shows_the_doubt(world):
-    client, events, tracker, tasks, sizer = world
-    goal = _goal(client, strict_issues=True)
-    ref = tracker.add(REPO, _number(), body=f"Fix it.\n\nPaths: docs\n\n{CHECKS}", labels=[goal["label"]])
-    reason = "make test does not cover the parser"
-    sizer.answers[ref] = {
-        "size": "small",
-        "reasons": [],
-        "missing": ["acceptance_checks"],
-        "missing_reason": reason,
-        "split": [],
-    }
-
-    _sweep(client, goal)
-
-    card = _shown(client, goal)[ref]
-    assert card["missing"] == [] and card["held_reason"] is None and _task(tasks, ref) is not None
-    assert card["doubts"] == [{"part": "acceptance_checks", "reason": reason}]
 
 
 def test_a_strict_goal_runs_an_issue_whose_checks_the_model_doubts_with_the_doubt_on_its_card(world):
@@ -648,7 +626,8 @@ def test_an_issue_with_no_checks_anywhere_is_sized_and_runs_with_the_gap_shown(w
 
     assert swept["refused"] == [] and swept["joined"] == [ref]
     assert [p["ref"] for p in _payloads(events, "issue_sized")] == [ref]
-    assert _task(tasks, ref)["acceptance_checks"] == [], "it runs with no checks"
+    task = _task(tasks, ref)
+    assert (task["status"], task["acceptance_checks"]) == ("queued", []), "it runs with no checks"
     card = _shown(client, goal)[ref]
     assert card["missing"] == ["acceptance_checks"] and card["refused_reason"] is None
 
@@ -864,16 +843,6 @@ def test_an_issue_removed_from_its_goal_while_its_task_is_made_has_its_task_canc
     with db.connect(autocommit=True) as conn:
         link = store.link(conn, ref)
     assert link["dropped"] and link["task_id"] is None, "it stays removed, with no task recorded"
-
-
-def test_an_issue_the_goal_still_covers_is_joined_with_its_task_as_before(world):
-    client, events, tracker, tasks, sizer = world
-    goal = _goal(client)
-    ref = tracker.add(REPO, _number(), body=f"Fix it.\n\nPaths: docs\n\n{CHECKS}", labels=[goal["label"]])
-
-    swept = _sweep(client, goal)
-
-    assert swept["joined"] == [ref] and _task(tasks, ref)["status"] == "queued"
 
 
 def test_an_open_issue_whose_task_was_canceled_goes_back_to_work(world):

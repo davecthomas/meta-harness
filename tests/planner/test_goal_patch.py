@@ -189,18 +189,19 @@ async def test_a_sweep_reads_each_added_issue_as_its_tracker_gives_it(monkeypatc
 
 
 @pytest.mark.parametrize(
-    "body",
+    ("body", "names"),
     [
-        {"repos": []},
-        {"repos": [REPO, "o/unknown"]},
-        {"label": ""},
-        {"max_usd": "0"},
-        {"max_parallel": 0},
+        ({"repos": []}, "repo"),
+        ({"repos": [REPO, "o/unknown"]}, "o/unknown"),
+        ({"label": ""}, "label"),
+        ({"max_usd": "0"}, "max_usd"),
+        ({"max_parallel": 0}, "max_parallel"),
     ],
 )
-def test_a_patch_the_planner_refuses_reaches_no_store(patched, body):
+def test_a_patch_the_planner_refuses_reaches_no_store(patched, body, names):
     client, sent, _ = patched
-    assert client.patch("/v1/goals/g-1", json=body, headers=OPERATOR).status_code == 422
+    refused = client.patch("/v1/goals/g-1", json=body, headers=OPERATOR)
+    assert refused.status_code == 422 and names in str(refused.json()["detail"])
     assert sent == []
 
 
