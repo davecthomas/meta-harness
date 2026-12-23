@@ -5,12 +5,12 @@ import { SeriesChart, bucketLabel, seriesColor } from "../../components/SeriesCh
 import { Empty } from "../../components/ui";
 import { date, percent } from "../../display";
 
-const BUCKET_COLUMN = { day: "Day", week: "Week from", month: "Month" };
 const NONE_YET = "No score yet";
 
 // Each Muxxy dev's trust score over the span of the User activity tab (planner/trust_over_time.py): a line per dev,
 // with a chip that hides it, and a line at the score that makes a dev trusted, both as served. A dev has a point from
-// the day they have a score. Scores do not add up, so the popup and the table give each one and no total.
+// the day they have a score. Scores do not add up, so the popup and the table give each one and no total, and the table has
+// a row for each dev who has a score that day.
 // order: every name the tab colors, so a person keeps one color in each of its charts.
 export function TrustChart({ found, trust, order }: { found: UserActivityAnswer; trust: NonNullable<UserActivityAnswer["trust"]>; order: string[] }) {
   const [hidden, setHidden] = useState<string[]>([]);
@@ -48,7 +48,7 @@ export function TrustChart({ found, trust, order }: { found: UserActivityAnswer;
           ))}
         </>
       )}
-      table={{ columns: [BUCKET_COLUMN[bucket], ...shown.map((dev) => dev.user)], rows: buckets.map((at, i) => [bucketLabel(at, bucket), ...shown.map((dev) => text(dev.shares[i]))]) }}
+      numbers={{ each: "Muxxy dev", figure: "Trust score" }}
       testId="trust-chart"
       legendTestId="trust-legend"
     />

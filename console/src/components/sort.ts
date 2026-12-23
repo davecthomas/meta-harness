@@ -1,5 +1,6 @@
 // Created by Muxxy in run t-8f97769a8e61:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
+import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { withParam } from "./withParam";
 
@@ -23,6 +24,18 @@ export function sortRows<R>(rows: readonly R[], value: (row: R) => SortValue, di
     .map((k) => k.row);
 }
 
+// What pressing a heading sorts by: the sorted column reversed, or any other in the direction its first press takes.
+const pressed = (now: SortState, key: string, first: Direction): SortState =>
+  key === now.column ? { column: key, direction: now.direction === 1 ? -1 : 1 } : { column: key, direction: first };
+
+// The sorted column of a table that is not its page's own list, such as a chart's numbers: kept while the table
+// shows and never in the address, whose sort is the list's. A column the table no longer has gives start.
+export function useOwnSort(columns: readonly string[], start: SortState) {
+  const [picked, set] = useState<SortState>(start);
+  const state = columns.includes(picked.column) ? picked : start;
+  return { ...state, set, press: (key: string, first: Direction) => set(pressed(state, key, first)) };
+}
+
 // The sorted column and its direction, held in the address (?sort=name&dir=desc) so Back and Reload keep them and
 // the rest of the address stays. columns: the keys that may sort here; an address that names another gives start.
 export function useSort(columns: readonly string[], start: SortState) {
@@ -33,7 +46,5 @@ export function useSort(columns: readonly string[], start: SortState) {
   const state: SortState = { column, direction };
   const set = (to: SortState) =>
     setParams((was) => withParam(withParam(was, "sort", to.column), "dir", to.direction === 1 ? "asc" : "desc"));
-  // Pressing the sorted column reverses it; any other sorts in the direction its first press takes.
-  const press = (key: string, first: Direction) => set(key === column ? { column, direction: direction === 1 ? -1 : 1 } : { column: key, direction: first });
-  return { ...state, set, press };
+  return { ...state, set, press: (key: string, first: Direction) => set(pressed(state, key, first)) };
 }

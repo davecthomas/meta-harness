@@ -15,15 +15,15 @@ export type RowCard = {
 };
 
 // A table's rows as cards on a phone: the table shows from the sm breakpoint up, the cards below it.
-// Both are views of the same rows.
-export function RowCards(props: { table: ReactNode; cards: RowCard[]; before?: ReactNode }) {
+// Both are views of the same rows. maxHeight: the cards scroll within it, as the table does within its own.
+export function RowCards(props: { table: ReactNode; cards: RowCard[]; before?: ReactNode; maxHeight?: number }) {
   return (
     <>
       <Box visibleFrom="sm" data-testid="rows-table">{props.table}</Box>
-      <Stack hiddenFrom="sm" gap="sm" data-testid="rows-cards">
+      <Stack hiddenFrom="sm" gap="sm" data-testid="rows-cards" mah={props.maxHeight} style={props.maxHeight === undefined ? undefined : { overflowY: "auto" }}>
         {props.before}
         {props.cards.map((c) => (
-          <Card key={c.key} withBorder padding="sm" data-testid={`card-${c.key}`} data-picked={c.picked || undefined}>
+          <Card key={c.key} withBorder padding="sm" style={{ flexShrink: 0 }} data-testid={`card-${c.key}`} data-picked={c.picked || undefined}>
             <Stack gap="xs">
               <div>{c.name}</div>
               {c.fields.map(([label, value]) => (

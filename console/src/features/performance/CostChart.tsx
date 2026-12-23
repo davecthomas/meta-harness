@@ -7,13 +7,13 @@ import { dateRange, money, moneyTick } from "../../display";
 // table, picked by the buttons under it, and the browser keeps the pick. The legend's chips hide a series, and the
 // trend line follows the series shown. The Day view's areas follow the server's hourly line where it gives one: at
 // each hour, what the 24 hours up to it cost, so the line moves through the day and still meets each day's figure at
-// the day's column. A line marks each change of the VM's size.
+// the day's column. A line marks each change of the VM's size. each: what the cost is broken down by, such as Model.
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 const VIEW_KEY = "mh:cost-chart-view";
 
-export function CostChart({ costs, order, label, hide }: { costs: Costs; order: string[]; label: (key: string) => string; hide: { hidden: string[]; onChange: (hidden: string[]) => void } }) {
+export function CostChart({ costs, order, each, label, hide }: { costs: Costs; order: string[]; each: string; label: (key: string) => string; hide: { hidden: string[]; onChange: (hidden: string[]) => void } }) {
   const line = costs.bucket === "day" ? costs.hourly : null;
   const startMs = Date.parse(`${costs.from}T00:00:00Z`);
   // Where an hour of the line falls, in days from the first day's left edge: its end, less half a day, so the last
@@ -46,6 +46,7 @@ export function CostChart({ costs, order, label, hide }: { costs: Costs; order: 
       hide={hide}
       detail={detail}
       nothing="Nothing spent"
+      numbers={{ each, figure: "Cost" }}
       overlay={(at, plot) => (
         <SizeMarks
           marks={costs.marks ?? []}

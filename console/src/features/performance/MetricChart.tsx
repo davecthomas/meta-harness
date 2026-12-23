@@ -1,7 +1,8 @@
 import { Center, Loader, Modal, Text } from "@mantine/core";
 import { api } from "../../api";
 import { ErrorAlert } from "../../components/ui";
-import { SeriesChart, bucketLabel, type ChartSeries } from "../../components/SeriesChart";
+import { BUCKET_COLUMN, SeriesChart, bucketLabel, type ChartSeries } from "../../components/SeriesChart";
+import { cell, timeCell } from "../../components/ChartTable";
 import type { MetricSeries } from "./api";
 import { useData } from "../../data";
 
@@ -34,12 +35,13 @@ export function MetricLines({ series, metric, show, bucket, buckets, label }: { 
   const lines: ChartSeries[] = [{ key: "value", values }, ...(medians.some((v) => v !== null) ? [{ key: "median", values: medians }] : [])];
   const names: Record<string, string> = { value: `Each ${unit}`, median: `Median each ${unit}` };
   const trend = series.trend ? { start: series.trend.intercept, end: series.trend.intercept + series.trend.slope * (n - 1) } : null;
-  const tableRows = values.map((v, i) => {
-    const row = [bucketLabel(buckets[i] ?? "", "day"), v === null ? "No task" : show(v)];
-    if (!rate) row.push(medians[i] === null || medians[i] === undefined ? "No task" : show(medians[i]));
-    row.push(String(series.count[i] ?? 0));
-    return row;
-  });
+  const figure = (v: number | null | undefined) => (v === null || v === undefined ? cell("No task", null) : cell(show(v), v));
+  const tableRows = values.map((v, i) => [
+    timeCell(bucketLabel(buckets[i] ?? "", "day"), buckets[i] ?? ""),
+    figure(v),
+    ...(rate ? [] : [figure(medians[i])]),
+    cell(String(series.count[i] ?? 0), series.count[i] ?? 0),
+  ]);
   return (
     <SeriesChart
       buckets={buckets}
@@ -65,7 +67,7 @@ export function MetricLines({ series, metric, show, bucket, buckets, label }: { 
           <Text size="xs" c="dimmed">{series.count[i]} {series.count[i] === 1 ? "task" : "tasks"}</Text>
         </>
       )}
-      table={{ columns: [unit === "week" ? "Week from" : "Day", rate ? "Share" : "Average", ...(rate ? [] : ["Median"]), "Tasks"], rows: tableRows }}
+      numbers={{ columns: [BUCKET_COLUMN[unit], rate ? "Share" : "Average", ...(rate ? [] : ["Median"]), "Tasks"], rows: tableRows }}
       testId="metric-chart"
       legendTestId="metric-legend"
     />

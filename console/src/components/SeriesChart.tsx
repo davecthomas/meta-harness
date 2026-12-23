@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Button, Group, SegmentedControl, Switch, Text, UnstyledButton } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
-import { ChartTable, NumbersTable } from "./ChartTable";
+import { ChartTable, NumbersTable, cell, timeCell, type Numbers } from "./ChartTable";
 import { Empty } from "./ui";
 import { dayHour, decimal, hour, month, monthDay, number } from "../display";
 
@@ -217,8 +217,10 @@ const MISSING_OPACITY = 0.18;
 const HEIGHT = 300;
 const PAD = { top: 12, right: 12, bottom: 28, left: 52 };
 const GAP = 2;
+const NOTHING = "None";
 const LOOK_NAMES: Record<Look, string> = { area: "Area", bar: "Bars", line: "Lines", table: "Table" };
-const BUCKET_COLUMN: Record<Bucket, string> = { hour: "Hour", day: "Day", week: "Week from", month: "Month" };
+// What the column of buckets is called, in every table of figures over time.
+export const BUCKET_COLUMN: Record<Bucket, string> = { hour: "Hour", day: "Day", week: "Week from", month: "Month" };
 
 // The plot's edges, for what a page draws over it.
 export interface Plot {
@@ -267,8 +269,9 @@ export interface SeriesChartProps {
   nothing?: string;
   // A bucket's popup, in place of its series and their total.
   tip?: (i: number) => ReactNode;
-  // The table, in place of a column for each series and their total.
-  table?: { columns: string[]; rows: string[][] };
+  // What the table's columns are called: what each series is, such as User, and what its values are, such as Pull
+  // requests merged. Or the columns and rows of a table of the page's own.
+  numbers: { each: string; figure: string } | Omit<Numbers, "caption">;
   // What a page draws over the plot, given where a place in buckets falls (0 is the first bucket's left edge).
   overlay?: (x: (place: number) => number, plot: Plot) => ReactNode;
   testId?: string;
@@ -278,6 +281,31 @@ export interface SeriesChartProps {
 function keptLook(looks: SeriesChartProps["looks"], fallback: Look): Look {
   const kept = looks ? window.localStorage.getItem(looks.key) : null;
   return looks?.offered.find((l) => l === kept) ?? fallback;
+}
+
+// The chart's numbers: a row for each bucket of each series that had something in it, and what every series shown
+// had in that bucket. One series alone takes a row for every bucket and needs no column to name it. A line's values,
+// such as scores, do not add up, so they have no total, and a zero among them is a value like any other.
+function numbersOf(props: SeriesChartProps, shown: ChartSeries[], totals: number[], lines: boolean): Numbers {
+  const { buckets, bucket, label, show, caption, numbers, nothing = NOTHING } = props;
+  if ("columns" in numbers) return { caption, ...numbers };
+  const valueOf = (v: number | null | undefined) => (v === null || v === undefined ? nothing : show(v));
+  const time = (i: number) => timeCell(bucketLabel(buckets[i], bucket), buckets[i]);
+  if (shown.length < 2) {
+    const values = shown[0]?.values ?? [];
+    return { caption, columns: [BUCKET_COLUMN[bucket], numbers.figure], rows: buckets.map((_, i) => [time(i), cell(valueOf(values[i]), values[i] ?? null)]) };
+  }
+  const had = (v: number | null | undefined) => (lines ? v !== null && v !== undefined : (v ?? 0) > 0);
+  return {
+    caption,
+    columns: [BUCKET_COLUMN[bucket], numbers.each, numbers.figure, ...(lines ? [] : [`Total that ${bucket}`])],
+    named: 1,
+    rows: buckets.flatMap((_, i) =>
+      shown
+        .filter((s) => had(s.values[i]))
+        .map((s) => [time(i), cell(label(s.key)), cell(valueOf(s.values[i]), s.values[i]), ...(lines ? [] : [cell(show(totals[i]), totals[i])])]),
+    ),
+  };
 }
 
 export function SeriesChart(props: SeriesChartProps) {
@@ -293,7 +321,7 @@ export function SeriesChart(props: SeriesChartProps) {
   const hidden = props.hide?.hidden ?? [];
   const shown = props.series.filter((s) => !hidden.includes(s.key));
   const only = props.trendOnly?.on ?? false;
-  const nothing = props.nothing ?? "None";
+  const nothing = props.nothing ?? NOTHING;
   const n = buckets.length;
   const totals = buckets.map((_, i) => round(sum(shown.map((s) => s.values[i] ?? 0))));
   const guides = drawnGuides(props.guides, totals);
@@ -335,10 +363,12 @@ export function SeriesChart(props: SeriesChartProps) {
   const level = (i: number) => (steps && (steps.values[i] ?? null) !== null ? `, ${steps.label} ${show(steps.values[i] ?? 0)}` : "");
   const point = (i: number) => `${bucketLabel(buckets[i], bucket)}: ${figures(i)}${level(i)}`;
   const several = shown.length > 1;
-  const columns = props.table?.columns ?? [BUCKET_COLUMN[bucket], ...shown.map((s) => label(s.key)), ...(several ? ["Total"] : [])];
-  const rows =
-    props.table?.rows ??
-    buckets.map((b, i) => [bucketLabel(b, bucket), ...shown.map((s) => valueOf(s.values[i])), ...(several ? [show(totals[i])] : [])]);
+  // Drawn once for what the page gave, so moving over the chart does not draw a long table again.
+  const table = useMemo(() => {
+    const numbers = numbersOf(props, shown, totals, lines);
+    return look === "table" ? <NumbersTable {...numbers} /> : <ChartTable {...numbers} />;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- all it reads comes from props and the look
+  }, [props, look]);
   const tipLeft = hover === null ? 0 : Math.min(Math.max(x(hover) + 12, 0), Math.max(width - 230, 0));
 
   const swatch = (key: string, off = false) =>
@@ -366,11 +396,14 @@ export function SeriesChart(props: SeriesChartProps) {
       {pickers}
       <Group gap="md" wrap="wrap" data-testid={props.legendTestId}>
         {props.series.map((s) => {
+          // One that is zero over the whole span draws nothing, so its name says so. One with no record is no zero.
+          const found = known(s.values);
+          const name = !lines && found.length > 0 && found.every((v) => v === 0) ? `${label(s.key)}: ${NOTHING}` : label(s.key);
           if (!hide) {
             return (
               <Group key={s.key} gap={6} wrap="nowrap">
                 {swatch(s.key)}
-                <Text size="xs">{label(s.key)}</Text>
+                <Text size="xs">{name}</Text>
               </Group>
             );
           }
@@ -385,7 +418,7 @@ export function SeriesChart(props: SeriesChartProps) {
               style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "2px 10px", borderRadius: 999, border: "1px solid var(--mantine-color-default-border)", opacity: off ? 0.5 : 1 }}
             >
               {swatch(s.key, off)}
-              <Text size="xs" td={off ? "line-through" : undefined}>{label(s.key)}</Text>
+              <Text size="xs" td={off ? "line-through" : undefined}>{name}</Text>
             </UnstyledButton>
           );
         })}
@@ -431,7 +464,7 @@ export function SeriesChart(props: SeriesChartProps) {
     return (
       <div>
         {legend}
-        <NumbersTable caption={props.caption} columns={columns} rows={rows} />
+        {table}
         {looks}
       </div>
     );
@@ -590,7 +623,7 @@ export function SeriesChart(props: SeriesChartProps) {
           </div>
         )}
       </div>
-      {props.looks?.offered.includes("table") ? null : <ChartTable caption={props.caption} columns={columns} rows={rows} />}
+      {props.looks?.offered.includes("table") ? null : table}
       {looks}
     </div>
   );
