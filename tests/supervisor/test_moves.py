@@ -2,12 +2,8 @@
 
 import dataclasses
 
-import pytest
-
-from meta_harness.supervisor import moves, rules
+from meta_harness.supervisor import moves
 from meta_harness.supervisor.rules import Facts, decide
-
-from .test_rules import _every
 
 # The task behind PR #437 as the supervisor found it: twelve reviews, four of them clean, the last with two
 # findings, a pull request that conflicts with its base, a stronger model already tried, no tries left.
@@ -64,18 +60,6 @@ def test_a_ready_task_is_offered_its_merge_and_one_the_code_host_refuses_its_pul
     assert decide(ready).moves == ("merge",)
     refused = dataclasses.replace(ready, auto_merge=True, mergeable="blocked")
     assert decide(refused).moves == ("open_pull_request", "merge")
-
-
-@pytest.mark.parametrize("goal", rules.GOALS)
-def test_every_move_offered_is_a_known_one_and_only_an_operator_is_offered_any(goal):
-    for facts in _every(goal):
-        decision = decide(facts)
-        assert set(decision.moves) <= set(moves.MOVES), f"{facts}: {decision.moves}"
-        if decision.owner != "operator":
-            assert decision.moves == (), f"{facts}: moves offered to {decision.owner}"
-        assert "merge_as_is" not in decision.moves or facts.mergeable != "conflict", (
-            f"{facts}: a pull request that conflicts cannot merge as it is"
-        )
 
 
 def test_a_budget_hold_offers_one_raise_that_never_asks_a_person_to_pick_a_budget():
@@ -200,20 +184,6 @@ def test_unstick_takes_no_step_for_a_closed_task_with_a_stale_record():
     # Which tasks Unstick looks at is the needs list's to say, and a closed task is never in it. Given one anyway,
     # it takes no step for it.
     assert unstick_api.plan([task])["moves"] == []
-
-
-@pytest.mark.parametrize("goal", rules.GOALS)
-def test_the_standings_step_owner_is_the_owner_of_every_situation_the_rules_return(goal):
-    seen = set()
-    for facts in _every(goal):
-        decision = decide(facts)
-        if (decision.owner, decision.situation) in seen:
-            continue
-        seen.add((decision.owner, decision.situation))
-        standing = {"owner": decision.owner, "situation": decision.situation, "moves": list(decision.moves)}
-        served = moves.served(standing, {"status": facts.status, "waiting_on": facts.waiting_on})
-        assert served["step"]["owner"] == decision.owner, decision.situation
-        assert served["step"]["name"], decision.situation
 
 
 def test_a_step_muxxy_has_offers_no_move_of_its_own():

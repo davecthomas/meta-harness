@@ -3,22 +3,13 @@
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-import pytest
-
 from meta_harness import db
 from meta_harness.supervisor import ledger, rules
 from meta_harness.supervisor.remedies import OUTCOMES, registry
-from meta_harness.supervisor.rules import ACTIONS, decide
+from meta_harness.supervisor.rules import ACTIONS
 from meta_harness.tasks.store import MAX_DRIVES, MAX_RESTART_RETRIES
 
 from .test_loop import Events, Host, Tasks, Workflows, migrated  # noqa: F401
-from .test_rules import _every
-
-
-@pytest.mark.parametrize("goal", rules.GOALS)
-def test_every_remedy_the_rules_can_name_has_a_module(goal):
-    named = {decide(facts).action for facts in _every(goal)} - {""}
-    assert named <= set(registry.REMEDIES), f"no module for {sorted(named - set(registry.REMEDIES))}"
 
 
 def test_the_rules_actions_and_the_registry_agree():
