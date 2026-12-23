@@ -9,6 +9,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from meta_harness import db
+from meta_harness.events import store as event_store
 from meta_harness.planner import store
 
 from .test_goal_save import OPERATOR
@@ -137,10 +138,7 @@ def test_the_backfill_adds_a_row_from_an_issue_joined_event(conn, real_plans) ->
     old, new, ref, same = _goal(conn), _goal(conn), _ref(), _ref()
     _held(conn, new, ref, title="Now new's")
     _held(conn, new, same)
-    conn.execute(
-        "INSERT INTO events.event_type (name, schema_version, json_schema, retention_class) "
-        "VALUES ('issue_joined', 1, '{}', 'long') ON CONFLICT DO NOTHING"
-    )
+    event_store.sync_registry(conn)
     for goal, held in ((old, ref), (new, same)):
         conn.execute(
             "INSERT INTO events.event (event_id, event_type, schema_version, time_utc, source, payload) "
