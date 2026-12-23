@@ -3390,12 +3390,14 @@ runs under that person's own `Work`, so their key pays and each tool reads only 
   also holds one sentence for the person, `says`, such as "Understood: Approve the plan, 'Speed up the build'.
   Done." The planner makes it once and keeps it.
 
-  The planner sends the console each line in an `understood` frame, with the conversation's id, the tool call's
-  id (as in the call's `ask` and `run` frames) and the line's fields, before it gives the model the call's result. It then keeps the line under the person, in
-  `planner.talk_line`. The table's row rule (`row_rules.BY_OWNER`) lets each person read and write only their
-  own lines. A write runs in a thread, and one that fails is logged under its own name while the conversation
-  goes on. `GET /v1/me/talk/log` (`planner/talk_api.py`) serves the caller's newest 50 conversations, newest
-  first, each with its lines in order: `{"conversations": [{"conversation", "lines"}]}`.
+  The planner keeps each line under the person, in `planner.talk_line`, and then sends it to the console in an
+  `understood` frame. The frame has the conversation's id, the tool call's id (as in the call's `ask` and `run`
+  frames) and the line's fields. The model gets the call's result after that. A line is kept before it is shown
+  because the end of a conversation stops what is still under way: a line the person saw is in their log. The
+  table's row rule (`row_rules.BY_OWNER`) lets each person read and write only their own lines. A write runs in a
+  thread. One that fails is logged under its own name, the line still shows and the conversation goes on.
+  `GET /v1/me/talk/log` (`planner/talk_api.py`) serves the caller's newest 50 conversations, newest first, each with
+  its lines in order: `{"conversations": [{"conversation", "lines"}]}`.
 
   A line holds no words. It has no sound, nothing the person or Muxxy said, and no amount or words given to a
   command. Nor does it hold the name the model called a goal or a task by.
