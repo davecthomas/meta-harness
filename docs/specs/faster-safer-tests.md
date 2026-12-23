@@ -28,8 +28,9 @@ The number of tests is not a goal. No part of this work removes a test to lower 
 
 ## The work
 
-Each part below is one pull request, except part 6, which is one for each folder. Do them in this order. Parts 1 to 5
-do not depend on each other. Part 6 needs part 2.
+Each part below is one pull request, except part 6, which is one for each folder. Build them in this order: 3, 4, 1,
+8, 5, 2, 7, 6. Parts 3 and 4 go first because they take the most time off a run. Parts 1 to 5 do not depend on each
+other. Part 6 needs part 2.
 
 ### 1. Test the five safeguards
 
@@ -262,8 +263,8 @@ Paths: tests
 ## Done when
 
 - Each of the five bugs in part 1, put back alone, fails a test. So does each connection in part 8.
-- The slowest CI test part takes under 7 minutes on ten runs in a row on main. If it does not after parts 3 and 4, say
-  which tests take the time now. Do not add more CI parts.
+- The slowest CI test part takes under 7 minutes on ten runs in a row, pull requests and main both counted. If it does
+  not after parts 3 and 4, say which tests take the time now. Do not add more CI parts.
 - No removed test was the only one to notice a break.
 - `AGENTS.md` and the review skill hold the rule.
 
