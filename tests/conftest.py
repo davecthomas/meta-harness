@@ -7,9 +7,11 @@ another test database; each worker of a `-n` run adds its name to it.
 """
 
 import hashlib
+import importlib
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Annotated, Any, get_args, get_origin
 from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
@@ -22,6 +24,44 @@ import settling
 
 # Every test client's request ends once the work behind it has ended (tests/settling.py).
 settling.install()
+
+
+def _reuse_field_checkers() -> None:
+    """Gives a field the checker the first app made for it, since building them is most of an app's setup.
+
+    A checker is reused only for a field of the same type with the same limits and settings, as each prints. How a
+    default is made does not print in full, so two fields may share a checker and differ in that: FastAPI fills a
+    default in itself, from the field and never from the checker (tests/test_field_checkers.py)."""
+    try:
+        fields = importlib.import_module("fastapi._compat.v2")
+        build = fields.TypeAdapter
+    except (ImportError, AttributeError):
+        return  # FastAPI moved its private part: the tests run as before, only slower.
+    made: dict[tuple[Any, ...], tuple[Any, Any]] = {}
+
+    def reuse(annotated: Any, **settings: Any) -> Any:
+        # A name the type mentions is looked up where FastAPI asked, never among this file's own names.
+        settings["_parent_depth"] = 3
+        if get_origin(annotated) is not Annotated:
+            return build(annotated, **settings)
+        kind, *rest = get_args(annotated)
+        # The type is also there as it prints: `int | str` equals `str | int`, and their messages differ in order.
+        # And a class that checks a value prints like any other class of its name.
+        checks = tuple(id(getattr(one, "func", None)) for one in rest)
+        key = (kind, repr(kind), repr(rest), checks, repr(settings))
+        try:
+            found = made.get(key)
+        except TypeError:  # A type that cannot be a key.
+            return build(annotated, **settings)
+        if found is None:
+            # The type is kept too, so no later one can take its address and its repr.
+            found = made[key] = (build(annotated, **settings), annotated)
+        return found[0]
+
+    setattr(fields, "TypeAdapter", reuse)
+
+
+_reuse_field_checkers()
 
 
 # The checkout these tests are in.
