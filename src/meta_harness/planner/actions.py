@@ -1753,11 +1753,13 @@ _SIZE_LIMITS = {
 
 def size_limit_said(limit: dict) -> str:
     """Why a saved largest or smallest size is to be picked again: it has left Machine prices, or it holds fewer
-    sandboxes than the work wanted."""
+    sandboxes than the work wanted and the spare."""
     name = _SIZE_LIMITS[limit["field"]]
     if limit["slots"] is None:
         return f"{limit['machine_type']}, {name}, is no longer in Machine prices. Pick another."
     wanted = f"Work wanted {_sandboxes(limit['slots_needed'])} on {_days(limit['repeat_days'])}"
+    if spare := spare_said(limit):
+        wanted = f"{wanted}. {spare}"
     return f"{wanted}, and {name} holds {display.number(limit['slots'])}."
 
 
@@ -1791,10 +1793,13 @@ def failed_resize_said(failed: dict) -> str:
 
 
 def resize_said(due: dict) -> str:
-    """How many sandboxes the work wanted beside how many the VM holds, then the size picked, how many it holds and
-    what it costs more or less per month."""
-    holds = f" and the VM holds {display.number(due['vm_slots'])}" if due["vm_slots"] else ""
-    wanted = f"{demand_said(due)}{holds}.{next_days_said(due)}"
+    """How many sandboxes the work wanted and how many the VM needs room for with the spare, beside how many it holds,
+    then the size picked, how many it holds and what it costs more or less per month."""
+    held = display.number(due["vm_slots"]) if due["vm_slots"] else ""
+    if spare := spare_said(due):
+        wanted = f"{demand_said(due)}.{next_days_said(due)} {spare}{f', and it holds {held}' if held else ''}."
+    else:
+        wanted = f"{demand_said(due)}{f' and the VM holds {held}' if held else ''}.{next_days_said(due)}"
     size = f"{due['machine_type']} holds {display.number(due['slots'])}"
     more = due["more_per_month"]
     if more is None:
@@ -1807,9 +1812,10 @@ def resize_said(due: dict) -> str:
 
 def demand_said(due: dict) -> str:
     """The sandboxes the work wanted, as the size rule reads them (costs/sizing.py): a level the VM cannot hold with
-    its days, else the most it wanted. When some days wanted more, too few of them for the rule, it says how many."""
+    the spare, with its days, else the most it wanted. When some days wanted more, too few of them for the rule, it
+    says how many."""
     needed, above = due["slots_needed"], due["days_above"]
-    if needed > (due["vm_slots"] or 0):
+    if _too_many(due):
         return f"Work wanted {_sandboxes(needed)} on {_days(due['repeat_days'])}"
     if not needed:
         held = f"for {display.number(due['minutes'])} minute{'' if due['minutes'] == 1 else 's'} in a row"
@@ -1823,9 +1829,23 @@ def next_days_said(due: dict) -> str:
     """The sentence after demand_said's when the days it counts are more than the rule counts, since some are next to
     each other (costs/sizing.py counted): two days in a row may be one burst. Empty when there are none."""
     above, counted = due["days_above"], due["counted_above"]
-    if due["slots_needed"] > (due["vm_slots"] or 0) or above == counted:
+    if _too_many(due) or above == counted:
         return ""
     return f" Those days count as {_days(counted)}, since {'they' if above == 2 else 'some'} are next to each other."
+
+
+def _too_many(due: dict) -> bool:
+    """Whether the slots the VM is sized for, the spare among them, are more than it holds."""
+    return due["slots_with_spare"] > (due["vm_slots"] or 0)
+
+
+def spare_said(sized: dict) -> str:
+    """The room the VM needs once Muxxy adds the spare to the sandboxes the work wanted (costs/sizing.py with_spare),
+    for its caller to end the sentence. Empty when the spare adds no sandbox."""
+    if sized["slots_with_spare"] == sized["slots_needed"]:
+        return ""
+    spare, room = display.percent(sized["spare_percent"]), display.number(sized["slots_with_spare"])
+    return f"With {spare} spare the VM needs room for {room}"
 
 
 def _sandboxes(count: int) -> str:

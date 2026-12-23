@@ -525,7 +525,7 @@ SETTINGS: dict[str, Setting] = {
             source="environment",
             read_from=environment.MH_SANDBOX_SERVICES.name,
         ),
-        # The three numbers of the VM's size (costs/sizing.py).
+        # How the VM's size is worked out from demand (costs/sizing.py).
         Setting(
             key="autoscale_minutes",
             section="runs",
@@ -558,7 +558,18 @@ SETTINGS: dict[str, Setting] = {
             most=_at_most(90),
             rule=_whole_days_rule,
         ),
-        # Whether Muxxy resizes its VM by itself, and between which two sizes (costs/autoscale.py).
+        Setting(
+            key="autoscale_spare_percent",
+            section="runs",
+            type=PERCENT,
+            label="Spare room on the VM",
+            default=_constant(15),
+            source="constant",
+            least=Decimal(0),
+            most=_at_most(100),
+        ),
+        # Whether Muxxy resizes its VM by itself, and the two sizes it stays between, with Machine prices as the only
+        # limit where one is empty (costs/autoscale.py).
         Setting(
             key="autoscale",
             section="runs",
@@ -847,9 +858,8 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]] | None = N
     return reasons or _autoscale_problems(document, others)
 
 
-# What a save says when the three settings that let Muxxy resize its VM do not fit each other. The console shows each
-# at the size it is about (advanced.ts `refused`).
-PICK_CEILING = "Pick the largest size Muxxy may grow to."
+# What a save says when the two sizes Muxxy keeps its VM between do not fit each other. The console shows it at the size
+# it is about (advanced.ts `refused`).
 PICK_FLOOR = "Pick a smallest size that holds no more than the largest."
 
 
@@ -857,8 +867,6 @@ def _autoscale_problems(document: dict[str, Any], others: dict[str, dict[str, An
     """Why a document whose settings are each fine is refused for what the three autoscale ones say together. A size
     that has left Machine prices is refused only with auto-scaling on, so a save can always turn it off."""
     on, sizes = document.get("autoscale") is True, ("autoscale_ceiling", "autoscale_floor")
-    if on and not document.get("autoscale_ceiling"):
-        return [PICK_CEILING]
     if on:
         gone = [r for key in sizes if key in document for r in _choice(SETTINGS[key], document[key], others, False)]
         if gone:

@@ -1,14 +1,14 @@
 import { Paper, Text } from "@mantine/core";
-import type { VmDemand, VmDemandDay } from "../../api";
+import type { SlotsNeeded, VmDemand, VmDemandDay } from "../../api";
 import { SeriesChart, bucketLabel, countText } from "../../components/SeriesChart";
 import { LabelTip } from "../../components/ui";
-import { counted, number } from "../../display";
+import { counted, number, percent } from "../../display";
 import { SizeMarks, markPlace } from "../performance/SizeMarks";
 
 // Each day's demand for sandboxes against the slots the VM had, drawn by the console's one chart (SeriesChart): a bar
-// for a day's demand in its two parts, the slots the VM had as steps, the slots needed as a flat line, and a line at
-// each change of the VM's size. The days the size is worked out from have their figure over them. A day with no
-// record is shaded, so it never reads as a day that wanted nothing.
+// for a day's demand in its two parts, the slots the VM had as steps, the slots Muxxy sizes the VM for as a flat line,
+// and a line at each change of the VM's size. The days the size is worked out from have their figure over them. A day
+// with no record is shaded, so it never reads as a day that wanted nothing.
 
 const ALIVE = "alive";
 const WAITING = "waiting";
@@ -21,16 +21,23 @@ const SLOTS = "Slots on the VM";
 // enough.
 export const nextDays = (demand: VmDemand): string => (demand.repeat_days > 1 ? " Two days next to each other count once." : "");
 
+// The slots Muxxy sizes the VM for: the ones needed and the spare. A planner from before the spare serves none.
+export const withSpare = (sized: SlotsNeeded): number => sized.slots_with_spare ?? sized.slots_needed;
+
+// "15% spare", or nothing when the spare adds no sandbox.
+export const spareSaid = (sized: SlotsNeeded): string => (withSpare(sized) > sized.slots_needed ? `${percent(sized.spare_percent)} spare` : "");
+
 export function ScaleDemand({ demand }: { demand: VmDemand }) {
   const days = demand.days;
   const recorded = (value: (day: VmDemandDay) => number) => days.map((day) => (day.recorded ? value(day) : null));
   const buckets = days.map((day) => day.day);
   const minutes = counted(demand.minutes, "minute");
   const held = days.filter((day) => day.recorded);
+  const spare = spareSaid(demand);
   return (
     <Paper withBorder p="md" data-testid="scale-demand">
       <Text fw={650} component="div" mb="xs">
-        <LabelTip label="Demand per day" named="About Demand per day" info={`The most sandboxes work wanted for ${minutes} in a row that day, running and waiting. A day runs from midnight to midnight UTC. Slots needed is the most wanted on ${counted(demand.repeat_days, "day")}.${nextDays(demand)}`} />
+        <LabelTip label="Demand per day" named="About Demand per day" info={`The most sandboxes work wanted for ${minutes} in a row that day, running and waiting. A day runs from midnight to midnight UTC. Slots needed is the most wanted on ${counted(demand.repeat_days, "day")}.${nextDays(demand)}${spare && ` The line adds ${spare}.`}`} />
       </Text>
       <SeriesChart
         buckets={buckets}
@@ -46,7 +53,7 @@ export function ScaleDemand({ demand }: { demand: VmDemand }) {
         title={() => `Sandboxes work wanted per day, ${bucketLabel(buckets[0], "day")} to ${bucketLabel(buckets[buckets.length - 1], "day")}, at most ${number(Math.max(0, ...held.map((day) => day.demand)))}. ${number(demand.days_recorded)} of ${counted(days.length, "day")} recorded.`}
         caption="Sandboxes work wanted per day"
         steps={{ label: SLOTS, values: days.map((day) => day.slots) }}
-        guides={{ average: { label: "Slots needed", value: demand.slots_needed || null } }}
+        guides={{ average: { label: spare ? "Slots needed with spare" : "Slots needed", value: withSpare(demand) || null } }}
         named={Object.fromEntries(days.flatMap((day, i) => (demand.came_from.includes(day.day) ? [[i, `${bucketLabel(day.day, "day")}: ${number(day.demand)}`]] : [])))}
         missing={MISSING}
         nothing="None wanted"
