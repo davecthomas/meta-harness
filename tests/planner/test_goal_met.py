@@ -67,6 +67,9 @@ def store(monkeypatch):
     # on the same worker had migrated it, so the sandbox's order failed it.
     monkeypatch.setattr(sweep.epics, "close", close)
     monkeypatch.setattr(sweep.epics, "without", without)
+    # So does the look for later work in the goal's newest plan. No goal here has a plan, so none names any. Left
+    # as it was, it failed in CI on a worker whose first tests were these (tests/planner/test_aside.py, Dec 23, 2026).
+    monkeypatch.setattr(sweep.later_work, "waits", lambda goal: False)
     # The hourly look of a goal that ended in the last week files its follow-ups, which reads the closed links from
     # the database too. No link here waits for its follow-ups: test_follow_ups.py and test_follow_ups_hourly.py
     # file them.
