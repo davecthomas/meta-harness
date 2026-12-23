@@ -22,6 +22,7 @@ import { useSort, type Direction } from "../../components/sort";
 import { dateTimeWithZone, money } from "../../display";
 import { may } from "./moves";
 import { Empty, ErrorAlert, PageHeader, StatusBadge, TitleLink, usePageTitle } from "../../components/ui";
+import { OnlyMine, useOnlyMine } from "../../components/OnlyMine";
 import { useAccess } from "../../access";
 
 const FILTERS: Record<string, { label: string; statuses: string[] }> = {
@@ -103,7 +104,7 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
   // the ones they read.
   const access = useAccess();
   const others = !system && (access.reads("others_goal") || access.reads("team_goal"));
-  const onlyMine = params.get("mine") === "1";
+  const onlyMine = useOnlyMine();
   const mine = system ? access.changes("system_goal") : !others || onlyMine;
   const keys = COLUMNS.filter((c) => others || c.key !== "user");
   const sort = useSort(keys.map((c) => c.key), NEWEST);
@@ -159,7 +160,7 @@ export function GoalsPage({ system = false }: { system?: boolean }) {
           data={Object.entries(FILTERS).map(([value, f]) => ({ value, label: f.label }))}
         />
         <Group gap="sm">
-          {others && <Checkbox label="Only mine" checked={onlyMine} onChange={(e) => choose("mine", e.currentTarget.checked ? "1" : null)} />}
+          {others && <OnlyMine />}
           {pickable && (
             <Checkbox
               aria-label="Select all"

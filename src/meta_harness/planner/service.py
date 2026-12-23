@@ -3782,10 +3782,23 @@ def create_app(
 
     activity_answers = kept.Answers()
 
+    def activity_tasks(mine: bool, who: str) -> list[dict]:
+        """Every task the activity answers count: all the asker may read, which for a sysadmin is every user's and
+        Muxxy's own work (inbound.lists_every_goal), or with mine only those of the goals they own."""
+        found = cost_facts.every_task(tasks)
+        return owners.owned_tasks(found, who) if mine else found
+
+    def activity_key(mine: bool, who: str) -> tuple[bool, str]:
+        """The part of a kept activity answer's key that mine adds: with it on, the asker too, so one sysadmin is
+        never served another's Only mine."""
+        return mine, who.strip().lower() if mine else ""
+
     @app.get("/v1/activity")
+    @inbound.lists_every_goal
     def pull_request_activity(
         year: int | None = None,
         tz: str | None = None,
+        mine: bool = False,
         who: str = Depends(operator),
     ) -> dict:
         """The repos with activity on the meta-harness's pull requests in one calendar year (2000 to this year, this
@@ -3793,7 +3806,8 @@ def create_app(
         Activity tab. Every repo a task opened a pull request in can show. Each repo has its days of activity and
         its pull request count. A console from before the year sends days, which is not read: it gets this year,
         whose days field it draws as its window. The answer is kept by year, zone and who may see it: this year's
-        until a task or goal changes, an earlier year's for an hour, since only a late event changes its counts."""
+        until a task or goal changes, an earlier year's for an hour, since only a late event changes its counts. A sysadmin's read holds every
+        user's goals and Muxxy's own work; mine keeps only the goals they own (Only mine)."""
         zone = activity.zone_of(tz)
         year = datetime.now(zone).year if year is None else year
         activity.check_year(year, zone)
@@ -3802,11 +3816,11 @@ def create_app(
             with inbound.reading("the tasks", "Reload the page to try again"):
                 # Every repo a task opened a pull request in, whether or not it is in the registry (Repos,
                 # Settings): a user may have reached it with their own GitHub connection.
-                return activity.activity(cost_facts.every_task(tasks), events, tz=tz, year=year), True
+                return activity.activity(activity_tasks(mine, who), events, tz=tz, year=year), True
 
         current = year == datetime.now(zone).year
         return activity_answers.answer(
-            (year, tz or ""),
+            (year, tz or "", *activity_key(mine, who)),
             kept.audience(owners.asking_role(), who),
             build,
             kinds=("task", "goal") if current else (),
@@ -3816,20 +3830,25 @@ def create_app(
     merged_answers = kept.Answers()
 
     @app.get("/v1/activity/merged")
-    def merged_pull_requests(tz: str | None = None, who: str = Depends(operator)) -> dict:
+    @inbound.lists_every_goal
+    def merged_pull_requests(tz: str | None = None, mine: bool = False, who: str = Depends(operator)) -> dict:
         """The pull requests Muxxy has merged, in every repo and all time, for the chart on the Repos page's Activity
         tab: the total, and each repo's count per bucket from the first merge to today, dated in the time zone tz
         names (activity.merged). Every repo a task opened a pull request in can show, as on GET /v1/activity. The
-        answer is kept by zone, day and who may see it until a task changes, since a merge is a task's event."""
+        answer is kept by zone, day and who may see it until a task changes, since a merge is a task's event. A
+        sysadmin's read holds every user's goals and Muxxy's own work; mine keeps only the goals they own."""
         zone = activity.zone_of(tz)
 
         def build() -> tuple[dict, bool]:
             with inbound.reading("the tasks", "Reload the page to try again"):
-                return activity.merged(cost_facts.every_task(tasks), events, tz=tz), True
+                return activity.merged(activity_tasks(mine, who), events, tz=tz), True
 
         today = datetime.now(zone).date().isoformat()
         return merged_answers.answer(
-            (tz or "", today), kept.audience(owners.asking_role(), who), build, kinds=("task",)
+            (tz or "", today, *activity_key(mine, who)),
+            kept.audience(owners.asking_role(), who),
+            build,
+            kinds=("task",),
         )
 
     @app.patch("/v1/goals/{goal_id}")

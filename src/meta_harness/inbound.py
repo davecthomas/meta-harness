@@ -127,9 +127,9 @@ def lists_every_goal(route: Callable[..., Any]) -> Callable[..., Any]:
 
 def reads_every_goal(connection: HTTPConnection) -> bool:
     """Whether a sysadmin's request reads every user's goal: it only reads, and it is about one goal or task (its
-    path or query names one, NAMES_ONE) or its route lists every goal (lists_every_goal). Every other read holds
-    to their own work, so a list outside one goal's page, such as the Tasks page, Activity or Search, shows what
-    is theirs (Work.reading)."""
+    path or query names one, NAMES_ONE) or its route lists every goal (lists_every_goal: the Goals page and the
+    Repos page's Activity tab). Every other read holds to their own work, so a list outside one goal's page, such
+    as the Tasks page or Search, shows what is theirs (Work.reading)."""
     if not only_reads(connection):
         return False
     named = any(connection.path_params.get(name) or connection.query_params.get(name) for name in NAMES_ONE)

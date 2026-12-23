@@ -1,6 +1,7 @@
 """A console user sees and acts on their own goals only (docs/technical-design.md, "Users", src/meta_harness/owners.py)."""
 
 import re
+from datetime import datetime, timezone
 import uuid
 from pathlib import Path
 
@@ -269,9 +270,8 @@ def test_a_user_reads_a_repo_with_their_own_github_access_and_the_registry_alone
 
 def test_activity_reads_tasks_as_an_admin_for_a_sysadmin_and_as_the_user_for_anyone_else():
     """The task service lets an admin see tasks that belong to no goal, and only when the planner says the reader
-    is one (X-MH-For-Admin): the edge's role reaches the planner's own reads of tasks. Activity is no one goal's
-    page, so it holds the reader's own work and says nothing of reading widely (X-MH-For-Reading,
-    inbound.reads_every_goal)."""
+    is one (X-MH-For-Admin): the edge's role reaches the planner's own reads of tasks. Activity lists every goal, so a
+    sysadmin's read says it reads widely (X-MH-For-Reading, inbound.lists_every_goal) and a user's does not."""
     seen: list[dict] = []
 
     class Spy(FakeTasks):
@@ -298,8 +298,10 @@ def test_activity_reads_tasks_as_an_admin_for_a_sysadmin_and_as_the_user_for_any
             ).status_code
             == 200
         )
-    assert admin_seen and all(h == {"X-MH-For": "root@example.com", "X-MH-For-Admin": "1"} for h in admin_seen)
-    assert seen and all(h == {"X-MH-For": "ana@example.com"} for h in seen)
+    assert admin_seen and all(
+        h == {"X-MH-For": "root@example.com", "X-MH-For-Admin": "1", "X-MH-For-Reading": "1"} for h in admin_seen
+    )
+    assert seen and all(h == {"X-MH-For": "ana@example.com", "X-MH-For-Reading": "1"} for h in seen)
 
 
 def _task(goal_id: str | None) -> dict:
@@ -325,3 +327,72 @@ def test_owned_tasks_drops_muxxy_goals_goals_with_no_owner_and_tasks_of_no_goal(
         kept = goal_rows.insert(conn, me)
     tasks = [_task(muxxy), _task(system), _task(ownerless), _task(None), _task(kept)]
     assert owners.owned_tasks(tasks, me) == [tasks[4]]
+
+
+def _activity_app(task_rows: list[dict]):
+    """The planner over a Task API that serves what the asker's work reads: every task while it reads widely, and
+    otherwise only the tasks of the asker's own goals, as the real one does."""
+
+    class Served(FakeTasks):
+        def page(self, *args, **kwargs):
+            page = super().page(*args, **kwargs)
+            asker = owners.asking()
+            if asker is None or owners.reads_every_goal():
+                return page
+            return {**page, "tasks": owners.owned_tasks(page["tasks"], asker)}
+
+    fake = Served()
+    for row in task_rows:
+        fake.tasks[row["id"]] = row
+    app = create_app(
+        Events(), FakeTracker(), fake, operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0,
+        titler=_no_title,
+    )  # fmt: skip
+    return TestClient(app)
+
+
+def _with_pr(goal_id: str | None, repo: str) -> dict:
+    task_id = f"t-{uuid.uuid4().hex[:8]}"
+    return {
+        "id": task_id, "goal_id": goal_id, "repo": repo, "title": "Work", "status": "ready",
+        "created_at": datetime.now(timezone.utc).isoformat(), "pr_url": f"https://github.com/{repo}/pull/1",
+    }  # fmt: skip
+
+
+def _repos_in(client: TestClient, user: str, role: str, path: str = "/v1/activity", **params) -> set[str]:
+    headers = {"Authorization": "Bearer svc", "X-MH-Actor": user, "X-MH-Role": role}
+    found = client.get(path, params={"tz": "UTC", **params}, headers=headers)
+    assert found.status_code == 200, found.text
+    return {r["repo"] for r in found.json()["repos"]}
+
+
+def test_activity_reads_every_users_goals_for_a_sysadmin_and_only_theirs_with_mine(migrated):  # noqa: F811
+    root, ana = _user("root"), _user("ana")
+    with db.connect(autocommit=True) as conn:
+        mine, theirs = goal_rows.insert(conn, root), goal_rows.insert(conn, ana)
+        muxxy = goal_rows.insert(conn, root, audience="sysadmin")
+    rows = [
+        _with_pr(mine, "o/mine"),
+        _with_pr(theirs, "o/theirs"),
+        _with_pr(muxxy, "o/muxxy"),
+        _with_pr(None, "o/none"),
+    ]
+    with _activity_app(rows) as client:
+        # `mine=false` is the default: the sysadmin's read holds another user's task and Muxxy's own work.
+        everything = {"o/mine", "o/theirs", "o/muxxy", "o/none"}
+        assert _repos_in(client, root, "admin") == everything
+        assert _repos_in(client, root, "admin", mine="true") == {"o/mine"}
+        # A regular user sees only their own, with or without mine.
+        assert _repos_in(client, ana, "user") == {"o/theirs"}
+        assert _repos_in(client, ana, "user", mine="true") == {"o/theirs"}
+
+
+def test_activity_serves_each_sysadmin_their_own_only_mine(migrated):  # noqa: F811
+    one, two = _user("root"), _user("boss")
+    with db.connect(autocommit=True) as conn:
+        first, second = goal_rows.insert(conn, one), goal_rows.insert(conn, two)
+    rows = [_with_pr(first, "o/first"), _with_pr(second, "o/second")]
+    with _activity_app(rows) as client:
+        for _ in range(2):
+            assert _repos_in(client, one, "admin", mine="true") == {"o/first"}
+            assert _repos_in(client, two, "admin", mine="true") == {"o/second"}
