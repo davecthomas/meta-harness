@@ -12,7 +12,7 @@ from meta_harness import db, fallback, passes, work
 from meta_harness.config import store as config_store
 from meta_harness.planner import label_watch, reach, repo_pick, store, watch
 from meta_harness.planner.service import create_app
-from meta_harness.planner.sweep import SweepResult
+from meta_harness.planner.sweep import SweepResult, is_swept
 from meta_harness.planner.tracker import Issue
 from meta_harness.trackers import jira
 from meta_harness.trackers.base import TrackerError
@@ -635,7 +635,7 @@ def _minute_sweep(app, goal, errors=()):
     async def one(goal):
         return SweepResult(goal["id"], errors=list(errors))
 
-    asyncio.run(app.state.each([goal], one, "sweep"))
+    asyncio.run(app.state.each([goal], one, "sweep", is_swept))
 
 
 def test_a_read_error_goes_once_a_read_succeeds_with_nothing_to_take_in(api, app, parts, swept):

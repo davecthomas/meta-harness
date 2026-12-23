@@ -1748,14 +1748,24 @@ def followed_up_goals() -> list[dict]:
     """The goals a follow-up covers: those no timed sweep does, and the watching ones, whose sweep leaves out
     the closed issues whose task ended."""
     with db.session(autocommit=True) as conn:
-        watching = [g for g in store.list_goals(conn, ["active", "budget_exhausted"]) if watch.watching(g)]
+        watching = [g for g in store.list_goals(conn, list(SWEPT_WATCHING_STATUSES)) if watch.watching(g)]
         return [*store.list_goals(conn, FOLLOWED_UP_STATUSES), *watching]
+
+
+def is_followed_up(goal: dict) -> bool:
+    """Whether a follow-up covers the goal as it is now, by the rule followed_up_goals lists them with."""
+    return goal["status"] in FOLLOWED_UP_STATUSES or (is_swept(goal) and watch.watching(goal))
 
 
 def swept_goals() -> list[dict]:
     """The goals a timed sweep covers: the active ones, and those stopped by their budget."""
     with db.session(autocommit=True) as conn:
-        return store.list_goals(conn, ["active", "budget_exhausted"])
+        return store.list_goals(conn, list(SWEPT_WATCHING_STATUSES))
+
+
+def is_swept(goal: dict) -> bool:
+    """Whether a timed sweep covers the goal as it is now, by the rule swept_goals lists them with."""
+    return goal["status"] in SWEPT_WATCHING_STATUSES
 
 
 async def sweep_active(

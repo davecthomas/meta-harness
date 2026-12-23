@@ -19,6 +19,10 @@ from meta_harness.planner.plan_holds import HELD_WAIT
 # The goals with a step to do again, since the timer's last turn began. Kept in memory: a planner that restarts starts
 # with the timer's turn.
 _unfinished: set[str] = set()
+# Those the timer's turn that runs now took over when it began, until it ends. An event's turn runs beside it
+# (passes.every, beside_timer) and may reach such a goal before the timer's turn does: it leaves the goal to that turn,
+# or the step would be done again twice in one turn of the timer.
+_retrying: set[str] = set()
 
 
 def status_changed(event: dict[str, Any]) -> bool:
@@ -53,10 +57,19 @@ def tries_again(goal_id: str) -> None:
 
 
 def waits_for_timer(goal_id: str) -> bool:
-    """Whether events leave the goal to the timer's next turn (`tries_again`)."""
-    return goal_id in _unfinished
+    """Whether events leave the goal to the timer: to its next turn (`tries_again`), or to the one that runs now and
+    began with the goal's step to do again."""
+    return goal_id in _unfinished or goal_id in _retrying
 
 
 def timer_turn() -> None:
-    """The timer's turn begins: it goes over every goal, and each one that fails again notes it again."""
+    """The timer's turn begins: it goes over every goal, and each one that fails again notes it again. Events still
+    leave the goals it began with to it, until it ends (`timer_turn_ended`)."""
+    _retrying.clear()
+    _retrying.update(_unfinished)
     _unfinished.clear()
+
+
+def timer_turn_ended() -> None:
+    """The timer's turn ended: it has been over every goal, so only those that failed again are left to the next."""
+    _retrying.clear()

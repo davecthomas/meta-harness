@@ -11,7 +11,7 @@ from meta_harness.planner.store import Load
 @dataclass(frozen=True)
 class Deps:
     """What a goal's stage needs from the planner. tracker(goal): the goal's tracker. load(goal_id): the goal's row.
-    planned(goal, who): starts the first planning run of a goal that just moved to its plan (service.plan_one).
+    planned(goal, who): starts the first planning run of a goal that just moved to its plan (service.plan_asked).
     served(goal_id): the goal as its own read serves it, so a page shows the answer at once in every list. failures:
     what each goal's stage last could not do, so the same failure is logged once."""
 
