@@ -724,8 +724,8 @@ No test calls a model, a tracker or GitHub.
   it that waits on another person, issue, repo or goal. The event alone, with the timer an hour away, moves the first
   and leaves the second as it was. A condition whose event cannot name what it waits on fails. So does a rule under
   Before any step that names neither an event nor the timer.
-- **Pages hear of new steps.** Each change that alters the steps records one `task_standing`. One that alters nothing records
-  none.
+- **Pages hear of new steps.** Each change that alters the steps records one `task_standing`. One that alters nothing
+  records none.
 - **The change it needs first.** An unrelated merge starts nothing while an issue makes the change. That issue's close
   starts the task once. With no issue, a merge in its repo does, and a merge in another repo does not.
 - **Told once.** A stop a sysadmin has gives each sysadmin a need and no Inbox item. One the owner has gives an item.
