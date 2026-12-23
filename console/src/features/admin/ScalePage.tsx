@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Anchor, Center, Group, Loader, Paper, Slider, Stack, Text, UnstyledButton } from "@mantine/core";
+import { Anchor, Center, Group, Loader, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
 import { api, type Scale, type ScaleSize, type SizeRestart } from "../../api";
 import { useData } from "../../data";
 import { ActionButton } from "../../components/ActionButton";
 import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
 import { Refreshing } from "../../components/Refreshing";
 import { StatGrid, StatTile } from "../../components/StatTile";
+import { StepSlider } from "../../components/StepSlider";
 import { bucketLabel } from "../../components/SeriesChart";
 import { cssPercent, dateTimeWithZone, money, moneyWhole } from "../../display";
 
@@ -70,22 +71,16 @@ export function ScalePage() {
         <Stack gap="md">
           <Paper withBorder p="md" data-testid="scale-slider">
             <Group justify="space-between" wrap="wrap" gap="xs" mb="sm">
-              <Text fw={600} id="run-slots">Run slots</Text>
+              <Text fw={600}>Run slots</Text>
               <Text fw={600} data-testid="scale-pick">
                 {size.slots} on {size.machine_type}
               </Text>
             </Group>
-            <Slider
-              thumbProps={{ "aria-labelledby": "run-slots" }}
-              min={0}
-              max={Math.max(counts.length - 1, 1)}
-              step={1}
-              value={counts.indexOf(size?.slots ?? counts[0])}
+            <StepSlider
+              name="Run slots"
+              steps={counts.map((count) => ({ key: String(count), label: `${count}${now?.slots === count ? " now" : ""}` }))}
+              value={counts.indexOf(size.slots)}
               onChange={step}
-              label={null}
-              restrictToMarks
-              marks={counts.map((count, i) => ({ value: i, label: `${count}${now?.slots === count ? " now" : ""}` }))}
-              mb="lg"
             />
           </Paper>
 
