@@ -300,3 +300,28 @@ def test_activity_reads_tasks_as_an_admin_for_a_sysadmin_and_as_the_user_for_any
         )
     assert admin_seen and all(h == {"X-MH-For": "root@example.com", "X-MH-For-Admin": "1"} for h in admin_seen)
     assert seen and all(h == {"X-MH-For": "ana@example.com"} for h in seen)
+
+
+def _task(goal_id: str | None) -> dict:
+    return {"id": f"t-{uuid.uuid4().hex[:8]}", "goal_id": goal_id, "mine": True}
+
+
+def test_owned_tasks_keeps_only_the_asking_sysadmins_own_goals_tasks(migrated):  # noqa: F811
+    me, other = _user("root"), _user("ana")
+    with db.connect(autocommit=True) as conn:
+        mine, theirs = goal_rows.insert(conn, me), goal_rows.insert(conn, other)
+    tasks = [_task(mine), _task(theirs)]
+    with work.Work.as_user(me, role="admin").run():
+        assert owners.owned_tasks(tasks, me) == [tasks[0]]
+    assert owners.owned_tasks(tasks, other.upper()) == [tasks[1]]
+
+
+def test_owned_tasks_drops_muxxy_goals_goals_with_no_owner_and_tasks_of_no_goal(migrated):  # noqa: F811
+    me = _user("root")
+    with db.connect(autocommit=True) as conn:
+        muxxy = goal_rows.insert(conn, me, audience="sysadmin")
+        system = goal_rows.insert(conn, "system", audience="sysadmin", owner="system")
+        ownerless = goal_rows.insert(conn, "planner", owner=None)
+        kept = goal_rows.insert(conn, me)
+    tasks = [_task(muxxy), _task(system), _task(ownerless), _task(None), _task(kept)]
+    assert owners.owned_tasks(tasks, me) == [tasks[4]]
