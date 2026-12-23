@@ -203,8 +203,8 @@ class FakeTasks:
         self.tasks[task_id]["waits_on"] = None if refs is None else list(refs)
         return self.tasks[task_id]
 
-    def cancel(self, task_id, reason="", actor=None, with_goal=False):
-        self.tasks[task_id].update(status="canceled", ended_with_goal=with_goal)
+    def cancel(self, task_id, reason="", actor=None, goal_ended=""):
+        self.tasks[task_id].update(status="canceled", goal_ended=goal_ended)
         return self.tasks[task_id]
 
     def retry(self, task_id, max_usd=None, actor=None, complexity=None):

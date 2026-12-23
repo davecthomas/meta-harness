@@ -414,6 +414,7 @@ def test_an_issue_the_goal_signed_counts_as_its_own_though_no_plan_recorded_it(w
 
 
 def test_an_issue_left_open_says_why_and_closing_fits_work_that_will_not_be_done():
+    from meta_harness import said
     from meta_harness.planner import cancel_issues
 
     link = {"ref": "jira:VL-1", "state": "open", "content_hash": "same"}
@@ -424,6 +425,9 @@ def test_an_issue_left_open_says_why_and_closing_fits_work_that_will_not_be_done
     why, suggested = cancel_issues.left_why(aside, [aside])
     assert suggested == "close" and why["raw"] == aside["set_aside"]
     assert why["text"] == "Muxxy set it aside before any task took it, and the goal went on without it."
+    canceled = {"ref": "jira:VL-3", "state": "open", "task_id": "t-1", "set_aside": said.TASK_CANCELED}
+    why, suggested = cancel_issues.left_why(canceled, [canceled])
+    assert (why["text"], suggested) == ("Its task was canceled, and the goal went on without it.", None)
     # Work another goal could still take suggests nothing.
     for other in ({"task_id": "t-1"}, {"held_reason": "sized large"}, {}, {"task_id": "t-1", "set_aside": "review"}):
         assert cancel_issues.left_why({"ref": "jira:VL-4", "state": "open", **other}, [])[1] is None

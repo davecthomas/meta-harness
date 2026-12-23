@@ -604,9 +604,9 @@ def test_a_queued_issue_with_no_task_opens_why_it_waits():
 
 
 def test_a_task_the_goals_cancel_ended_is_not_done_even_when_cancel_closed_its_issue():
-    ended = {"task_status": "canceled", "state": "closed", "task_ended_with_goal": True}
+    ended = {"task_status": "canceled", "state": "closed", "task_goal_ended": "canceled"}
     assert _column(_merged(pr_url=None, pr_state=None, **ended)) == "canceled"
-    elsewhere = {"task_status": "canceled", "state": "closed", "task_ended_with_goal": False}
+    elsewhere = {"task_status": "canceled", "state": "closed", "task_goal_ended": ""}
     assert _column(_merged(pr_url=None, pr_state=None, **elsewhere)) == "done"
 
 
@@ -668,7 +668,7 @@ def test_a_task_the_goals_cancel_ended_is_canceled_and_one_canceled_for_a_closed
         state="closed",
         task_id="t1",
         task_status="canceled",
-        task_ended_with_goal=True,
+        task_goal_ended="canceled",
     )
     elsewhere = _row(
         "github:o/r#2", state="closed", task_id="t2", task_status="canceled", task_status_reason="its issue closed"

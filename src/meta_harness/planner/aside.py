@@ -11,7 +11,8 @@ At every level, a goal goes on without an issue whose task was canceled (`cancel
 closed its pull request without merging it, answered for that issue, so nothing more is asked about it.
 
 A goal that got nothing done is not met, whatever it set aside: it stays open, and its owner is asked about what
-Muxxy set aside.
+Muxxy set aside. When every task of it was canceled, that is one question about the goal, and none for a goal that
+still watches its label (actions.canceled_need).
 """
 
 from typing import Any
@@ -37,12 +38,15 @@ def asks_nobody(goal: dict[str, Any]) -> bool:
 
 def canceled(task: dict[str, Any] | None) -> bool:
     """Whether the task was canceled and nothing is left to do for it, as the Task Manager found (rules.over) and the
-    task's page says. Not one the kill switch stopped or one whose pull request is still open: a person is asked about
-    those. Nor one a cancel of its whole goal ended: a goal that is active again was reopened or resumed, and nobody
-    answered for that issue."""
-    if task is None or task.get("status") != "canceled" or task.get("ended_with_goal"):
+    task's page says. Not one the kill switch stopped, or one whose pull request is still open or could not be read: a
+    person is asked about those. Nor one its goal's end took along (`goal_ended`): a goal that is active again was
+    reopened or resumed, and nobody answered for that issue. A task that does not say, from a task service of before
+    that was kept, is not gone on without either."""
+    if task is None or task.get("status") != "canceled" or task.get("goal_ended") != "":
         return False
     standing = task.get("standing") or {}
+    if standing.get("pull_unread"):
+        return False
     return over(standing.get("owner") or "", standing.get("situation") or "") and not moves.behind(standing, task)
 
 

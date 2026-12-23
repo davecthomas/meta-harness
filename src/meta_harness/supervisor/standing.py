@@ -141,6 +141,8 @@ def for_tasks(conn: psycopg.Connection, task_ids: list[str], autonomy: dict[str,
             "outside": (row["system"] or None) if row["owner"] == "outside" else None,
             "review_passed": review_passed(row["situation"], row["facts"]),
             "review_conflicts": review_conflicts(row["situation"], row["facts"]),
+            # The task was canceled, and whether its pull request is still open could not be read (rules._decide).
+            "pull_unread": bool((row["facts"] or {}).get("pull_unread")),
             # What a person reads for the standing, at every voice (said.py `served`): the decision's sentence, or
             # for a row from before kinds, its reason cleaned.
             # autonomy: each task's goal's level, at which Assertive and YOLO read one sentence.

@@ -531,7 +531,7 @@ def test_a_watching_goal_goes_on_without_an_issue_whose_task_a_person_canceled(c
     [done, canceled] = _planned_batch(client, parts, goal, label, ["Fix this", "Fix that"])
     by_ref = {t["external_ref"]: t for t in tasks.tasks.values()}
     by_ref[done]["status"] = tracker.issues[done].state = "closed"
-    by_ref[canceled].update(status="canceled", status_reason="canceled from the console", standing=CANCELED)
+    by_ref[canceled].update(status="canceled", goal_ended="", standing=CANCELED)
 
     _sweep(client, goal)
 

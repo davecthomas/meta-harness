@@ -89,9 +89,9 @@ class Tasks:
         self.tasks[task_id].update(waiting_on=None, max_usd=max_usd)
         return self.tasks[task_id]
 
-    def cancel(self, task_id, reason="", actor=None):
+    def cancel(self, task_id, reason="", actor=None, goal_ended=""):
         self.canceled.append((task_id, reason))
-        self.tasks[task_id]["status"] = "canceled"
+        self.tasks[task_id].update(status="canceled", goal_ended=goal_ended)
         return self.tasks[task_id]
 
     def set_status(self, task_id, status, reason=None, **fields):
@@ -322,6 +322,8 @@ async def test_tasks_of_an_ended_goal_that_have_not_started_are_canceled(world):
         queued["id"]: "its goal was canceled, so it will never start",
         blocked["id"]: "its goal was completed, so it will never start",
     }
+    # Each keeps how its goal ended, so a goal reopened later does not go on without it (planner/aside.py).
+    assert (queued["goal_ended"], blocked["goal_ended"]) == ("canceled", "met")
     assert kept["status"] == "blocked" and _standing(kept["id"])["owner"] == "planner"
 
 

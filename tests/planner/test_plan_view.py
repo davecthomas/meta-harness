@@ -1,6 +1,9 @@
 """The plan as a person deciding on it needs it: its state, its one decision, a few figures, and its versions."""
 
-from meta_harness.planner import actions, plan_view
+from psycopg.types.json import Jsonb
+
+from meta_harness import db
+from meta_harness.planner import actions, plan_view, store
 
 from .test_planner import OPERATOR, migrated, registry  # noqa: F401
 from .test_planning import REPO, _feature, _planned, draft
@@ -150,6 +153,48 @@ def test_the_plan_api_gives_the_decision_the_figures_the_changes_and_the_version
     assert second["changes"]["diff"]["added"] == [{"id": "tests", "title": "Build tests"}]
     history = client.get(f"/v1/goals/{goal['id']}/plan/versions", headers=OPERATOR).json()["versions"]
     assert [(v["version"], v["source"], v["tasks"]) for v in history] == [(1, "planned", 2), (2, "planned", 3)]
+
+
+def _saved(conn, goal_id: str, version: int, items: list[dict], **more) -> None:
+    conn.execute(
+        "INSERT INTO planner.plan (goal_id, version, drafts, invalid, source, created_by, items, issues, created) "
+        "VALUES (%s, %s, %s, '[]', 'planned', 'planner', %s, '[]', %s)",
+        (goal_id, version, Jsonb(more.get("drafts", [])), Jsonb(items), Jsonb(more.get("created", {}))),
+    )
+
+
+def test_the_earlier_list_holds_what_approved_plans_decided_as_it_stands_for_each_issue(world):  # noqa: F811
+    client, *_ = world
+    goal = _feature(client)["id"]
+    person, kept, removed, made = (f"github:{REPO}#{n}-{goal}" for n in range(4))
+
+    def item(ref: str, decision: str = "keep", **more) -> dict:
+        return {"ref": ref, "decision": decision, "reason": "Why.", **more}
+
+    with db.session(autocommit=True) as conn:
+        _saved(
+            conn,
+            goal,
+            100,
+            [item(person, "leave_out", kind="person"), item(kept), item(removed)],
+            drafts=[draft("store"), draft("api", ("store",))],
+            created={"store": kept, "api": made},
+        )
+        # Nobody approved this one, which would have left an issue out, and a later plan took its place.
+        _saved(conn, goal, 101, [item(kept, "leave_out")])
+        _saved(conn, goal, 102, [])
+        store.plan_for_person(conn, goal, person, REPO, "Needs a person: turn it on", None)
+        for ref in (kept, removed, made):
+            store.plan_keep(conn, goal, ref, REPO, [])
+        store.drop_ref(conn, goal, removed)
+        found = {i["ref"]: i for i in plan_view.earlier(conn, goal)}
+
+    # What a plan leaves for a person is the goal's still, and someone has to do it. One a person removed is not.
+    assert set(found) == {person, kept, made}
+    assert (found[person]["decision"], found[person]["kind"]) == ("leave_out", "person")
+    assert (found[kept]["decision"], found[kept]["version"]) == ("keep", 100)
+    # A task the plan wrote is listed as the issue it became, and what it waits on by the issue that became.
+    assert (found[made]["decision"], found[made]["depends_on"]) == ("keep", [kept])
 
 
 def _kept(*refs: str) -> dict:

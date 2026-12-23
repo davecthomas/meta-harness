@@ -122,7 +122,7 @@ def finished(row: dict) -> bool:
     closed its issue); one with no task once it is closed or merged."""
     if row.get("task_id") or row.get("task_status"):
         status = row.get("task_status")
-        if status == "canceled" and row.get("task_ended_with_goal"):
+        if status == "canceled" and row.get("task_goal_ended") == "canceled":
             return False
         return status == "closed" or (status == "canceled" and row.get("state") == "closed")
     return row.get("state") == "closed" or row.get("pr_state") == "merged"

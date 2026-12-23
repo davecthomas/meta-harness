@@ -106,6 +106,33 @@ def test_a_recent_change_is_not_standing_still():
     assert _stuck(LINKS, TASKS, {**GOAL, "updated_at": just}) == [], "the goal was resumed just now"
 
 
+# What the Task Manager and the sweep say of a task a person canceled (planner/aside.py).
+GIVEN_UP = {"goal_ended": "", "standing": {"owner": "planner", "situation": "canceled", "reason": "it was canceled"}}
+
+
+def test_a_goal_whose_every_task_was_canceled_asks_one_question_and_logs_no_error(caplog: pytest.LogCaptureFixture):
+    """It cannot end, since it got nothing done, and nothing in it moves. A person canceled its tasks, so it is not stuck
+    by any fault of Muxxy's, and what to do with the goal is asked once, not for each task."""
+    caplog.set_level(logging.ERROR, logger="meta_harness.planner")
+    links = [_issue(f"jira:VL-{n}", f"Fix {n}", f"t-{n}", set_aside="its task was canceled") for n in (1, 2)]
+    tasks = [_task(f"t-{n}", "canceled", **GIVEN_UP) for n in (1, 2)]
+
+    [need] = actions.for_goal(GOAL, links, tasks, now=READ)
+
+    assert (need["action"], need["issues"]) == (actions.STUCK, ["jira:VL-1", "jira:VL-2"])
+    assert need["what"] == actions.ALL_CANCELED
+    assert [n["what"] for n in actions.for_goal(GOAL, links, tasks, now=LATER)] == [actions.ALL_CANCELED]
+    assert _errors(caplog) == []
+    # A goal that still watches its label waits for the next issue. One that stopped watching asks as any other does.
+    watching = {**GOAL, "watch": {"stopped_at": None}}
+    assert actions.for_goal(watching, links, tasks, now=LATER) == []
+    stopped = {**GOAL, "watch": {"stopped_at": "2026-12-10T09:00:00+00:00"}}
+    assert [n["what"] for n in actions.for_goal(stopped, links, tasks, now=LATER)] == [actions.ALL_CANCELED]
+    # With one done, the goal ends, and nothing is asked.
+    done = [_issue("jira:VL-1", "Fix 1", "t-1", state="closed"), links[1]]
+    assert actions.for_goal(GOAL, done, [_task("t-1", "closed"), tasks[1]], now=LATER) == []
+
+
 def test_a_goal_with_no_recorded_time_is_never_stuck():
     plain = {key: value for key, value in GOAL.items() if key != "updated_at"}
     links = [{key: value for key, value in link.items() if key != "first_seen_at"} for link in LINKS]

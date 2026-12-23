@@ -55,7 +55,7 @@ def register(
         # Another person's tasks: read and canceled as the deployment's own work, as the goal was paused.
         with goal_moves.FOR_OWNER.run():
             async with lock(goal_id):
-                done = await sweep.cancel_goal_tasks(goal, tasks, who, CANCELED, goal_moves.on_stop)
+                done = await sweep.cancel_goal_tasks(goal, tasks, who, CANCELED, goal_moves.on_stop, "paused")
         if done["errors"]:
             raise NotAllCanceled(
                 f"the goal is stopped, and not every task could be canceled ({'; '.join(done['errors'])}).",

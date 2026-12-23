@@ -59,15 +59,21 @@ def earlier(conn: psycopg.Connection, goal_id: str) -> list[dict[str, Any]]:
         )
         saved = cur.fetchall()
     found: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for n, plan in enumerate(saved):
+    seen = {item["ref"] for plan in saved[:1] for item in _decided(plan)}
+    for plan in saved[1:]:
         titles = {str(issue.get("ref")): str(issue.get("title") or "") for issue in plan["issues"] or []}
         for item in _decided(plan):
             link = links.get(item["ref"])
-            if item["ref"] in seen:
+            if link is None or item["ref"] in seen:
+                continue
+            # An issue a plan leaves for a person stays the goal's, held. One it leaves out for good does not.
+            leaves = item["decision"] == plans.LEAVE_OUT and not plans.left_for_person(item)
+            if leaves and not link["dropped"]:
+                # The goal still has it, so nobody approved this plan: the one before it holds.
                 continue
             seen.add(item["ref"])
-            if n == 0 or link is None or link["dropped"] != (item["decision"] == plans.LEAVE_OUT):
+            if link["dropped"] and not leaves:
+                # A person removed it since.
                 continue
             title = link["title"] or titles.get(item["ref"]) or item["ref"]
             found.append({**item, "repo": link["repo"], "title": title, "version": plan["version"]})
