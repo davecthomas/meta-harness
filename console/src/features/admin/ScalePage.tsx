@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Anchor, Box, Center, Group, Loader, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
-import { api, type Scale, type ScaleSize, type SizeRestart, type VmDemand } from "../../api";
+import { api, AUTO_SCALING, type Scale, type ScaleSize, type SizeRestart, type VmDemand } from "../../api";
 import { useData } from "../../data";
 import { ActionButton } from "../../components/ActionButton";
 import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
@@ -10,17 +10,17 @@ import { StatGrid, StatTile } from "../../components/StatTile";
 import { StepSlider } from "../../components/StepSlider";
 import { bucketLabel } from "../../components/SeriesChart";
 import { counted, cssPercent, money, moneyWhole, number } from "../../display";
+import { ScaleAutoscale } from "./ScaleAutoscale";
 import { ScaleDemand, nextDays } from "./ScaleDemand";
 import { ScaleMemory } from "./ScaleMemory";
 import { ScaleNow } from "./ScaleNow";
-import { ScalePlan } from "./ScalePlan";
 import { ScaleResizes } from "./ScaleResizes";
-import { SIZE_PARAM } from "./scaleLink";
+import { FIELD_PARAM, SIZE_PARAM } from "./scaleLink";
 
-// Scale and cost: what fills the VM now, the size its demand calls for (ScalePlan, ScaleDemand), then what Muxxy
-// would cost per month and per task on each machine type its VM can run on, and how many runs each holds
+// Scale and cost: what fills the VM now, how Muxxy resizes it (ScaleAutoscale), its demand (ScaleDemand), then what
+// Muxxy would cost per month and per task on each machine type its VM can run on, and how many runs each holds
 // (GET /v1/costs/scale, costs/scale.py). The slider and the rows pick a size to model, which the address keeps, and
-// only the Restart button changes the VM (costs/restart.py). The machine types and their prices are a Configuration
+// the Restart button moves the VM to it (costs/restart.py). The machine types and their prices are a Configuration
 // kind.
 
 const VM_COLOR = "var(--series-1)";
@@ -106,7 +106,17 @@ export function ScalePage() {
         <ScaleNow />
         {found.demand && (
           <>
-            <ScalePlan plan={found.plan ?? null} demand={found.demand} onPick={size && pickBelow} />
+            {found.autoscale && (
+              <ScaleAutoscale
+                autoscale={found.autoscale}
+                plan={found.plan ?? null}
+                demand={found.demand}
+                listed={sizes.map((s) => s.machine_type)}
+                deploysUrl={found.deploys_url}
+                field={address.get(FIELD_PARAM)}
+                onPick={size && pickBelow}
+              />
+            )}
             {found.demand.days_recorded > 0 && <ScaleDemand demand={found.demand} />}
             {found.memory && <ScaleMemory memory={found.memory} days={found.demand.days_read} />}
           </>
@@ -219,12 +229,13 @@ export function ScalePage() {
   );
 }
 
-// The Restart button and what it says about the size picked: what a restart there does, an ask that waits for a
-// deploy, or one whose deploys did not bring the VM to it.
+// The Restart button and what it says about the size picked: what a restart there does, a person's ask that waits for
+// a deploy, or one whose deploys did not bring the VM to it. Muxxy's own ask is in the Auto-scaling box.
 function RestartBox({ found, size, now }: { found: Scale; size: ScaleSize; now: ScaleSize | null }) {
   const [answer, setAnswer] = useState<SizeRestart | null>(null);
-  const waiting = found.ask?.outcome === null ? found.ask : null;
-  const gaveUp = found.ask?.outcome === "failed" ? found.ask : null;
+  const ask = found.ask?.asked_by === AUTO_SCALING ? null : found.ask;
+  const waiting = ask?.outcome === null ? ask : null;
+  const gaveUp = ask?.outcome === "failed" ? ask : null;
   const isNow = now?.machine_type === size.machine_type;
   const isAsked = waiting?.machine_type === size.machine_type;
   const notStarted = isAsked && answer?.ask?.machine_type === size.machine_type && !answer.started ? answer.why : "";
@@ -246,6 +257,7 @@ function RestartBox({ found, size, now }: { found: Scale; size: ScaleSize; now: 
     note = "Muxxy runs on this size now. Pick another size to model it.";
     off = true;
   }
+  if (found.autoscale?.on && !off) note = `${note} This turns auto-scaling off.`;
   const deploys = found.deploys_url && (
     <Anchor href={found.deploys_url} target="_blank" rel="noreferrer" size="sm">Deploys on GitHub</Anchor>
   );

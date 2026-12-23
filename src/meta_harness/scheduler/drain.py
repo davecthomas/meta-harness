@@ -23,6 +23,8 @@ log = logging.getLogger("meta_harness.scheduler")
 
 # Who the switch says changed it, for a drain a deploy started or ended.
 DEPLOY = "deploy"
+# Who changed it, for a drain an admission pass ended at its end time.
+LATE = "scheduler"
 # A drain on now that is a deploy's. Only a deploy gives a drain an end time, so one whose switch a person has turned
 # on meanwhile, which names them in changed_by, is still the deploy's to end.
 _A_DEPLOYS = f"draining AND (changed_by = '{DEPLOY}' OR drain_until IS NOT NULL)"
@@ -64,14 +66,14 @@ def end(events: Any, reason: str) -> bool:
 async def end_late(events: Any) -> None:
     """Ends a drain past its end time. Each admission pass calls it before it reads the switch."""
     reason = "the drain reached its end time"
-    if not await asyncio.to_thread(change, False, "scheduler", reason, only="draining AND drain_until < now()"):
+    if not await asyncio.to_thread(change, False, LATE, reason, only="draining AND drain_until < now()"):
         return
     log.error(
         "the drain ended by itself at its end time: the deploy that started it did not end it. Open that deploy's run "
         "on GitHub, under Actions, to see where it stopped",
         extra={"problem": "outside"},
     )
-    await asyncio.to_thread(tell, events, reason, "scheduler")
+    await asyncio.to_thread(tell, events, reason, LATE)
 
 
 def quiet(conn: psycopg.Connection, events: Any, minutes: int) -> bool:
@@ -85,6 +87,17 @@ def quiet(conn: psycopg.Connection, events: Any, minutes: int) -> bool:
         return True
     end(events, "a sandbox started first, so the VM keeps its size")
     return False
+
+
+def ended_since(conn: psycopg.Connection, at: datetime) -> bool:
+    """Whether a deploy's drain has ended since a time, by the deploy, the VM's boot or its end time, with no drain
+    after it."""
+    row = conn.execute(
+        "SELECT 1 FROM scheduler.kill_switch WHERE id = 1 AND NOT draining AND changed_by IN (%s, %s) "
+        "AND changed_at > %s",
+        (DEPLOY, LATE, at),
+    ).fetchone()
+    return row is not None
 
 
 def a_persons() -> bool:

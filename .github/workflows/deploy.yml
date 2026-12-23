@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       machine_type:
-        description: "The VM's machine type, such as e2-highmem-16. Leave it empty to keep the size the VM runs, or the one an admin asked for on the Scale and cost page."
+        description: "The VM's machine type, such as e2-highmem-16. Leave it empty to keep the size the VM runs, or the one asked for on the Scale and cost page. A size given here is not an ask: with auto-scaling on, Muxxy's next pick moves the VM again."
         required: false
         default: ""
         type: string

@@ -6,6 +6,7 @@ import type { Command, Given } from "../../commands";
 import { forget } from "../../data";
 import { theme } from "../../theme";
 import { HEALTH } from "../admin/healthCommands";
+import { SCALE } from "../admin/scaleCommands";
 import { needsYouItems, type ServerNeed } from "../overview/needsYou";
 import { TASK } from "../tasks/taskCommands";
 import { AwayNeedButton, type NeedAction } from "./needActions";
@@ -81,6 +82,8 @@ const CASES: Record<NeedAction, { needs: Asked[]; byHand?: true }> = {
   move_filed_issue: { needs: [about("move_filed_issue")] },
   send_invite: { needs: [about("send_invite", { email: "pat@example.com" })] },
   vm_resize_due: { needs: [about("vm_resize_due", { machine_type: "n2-highmem-32" }), about("vm_resize_due")] },
+  vm_ceiling_low: { needs: [about("vm_ceiling_low", { fix_field: "autoscale_ceiling" }), about("vm_ceiling_low")] },
+  vm_resize_failed: { needs: [about("vm_resize_failed", { machine_type: "n2-highmem-32", link: "https://github.com/o/r/actions/workflows/deploy.yml" })] },
   choose_pickup: { needs: [about("choose_pickup"), about("choose_pickup", { goal_id: "" })] },
   check_events: { needs: [about("check_events", { search: "could not read" }), about("check_events")] },
   fix_problem: { needs: [about("fix_problem", { search: "could not read" })] },
@@ -155,7 +158,7 @@ test.each(all)("the command for $name is NeedButton's first button", async ({ ne
   expect(command.changes).toBe(true);
 });
 
-// A first button that runs a task's or a System health problem's command is that command (forTask, forProblem):
+// A first button that runs a task's, a System health problem's or the VM's command is that command (asNeed):
 // the same send, question and optional arguments, for what the need is about.
 test("a need's button that runs a task's or a problem's command is that command, for the need's task or problem", () => {
   const sent = (command: Command, given: Given) => {
@@ -170,6 +173,7 @@ test("a need's button that runs a task's or a problem's command is that command,
     [ofTask("retry"), TASK.retry, { task: "t-1", amount: 5 }],
     [about("file_health_issue", { signature: "s-1" }), HEALTH.file_issue, { problem: "s-1" }],
     [about("send_to_self_healing", { signature: "s-1" }), HEALTH.send, { problem: "s-1" }],
+    [about("vm_resize_failed", { machine_type: "n2-highmem-32" }), SCALE.try_again, { machine_type: "n2-highmem-32" }],
   ];
   for (const [need, command, given] of pairs) {
     const found = firstButton(need)?.command;

@@ -12,6 +12,9 @@ waiting for one:
   in a row that reached a level, the first, the third and so on count (`counted`). A day with no record joins none.
 - The size picked is the cheapest machine type in Machine prices with that many run slots, or the one with the most
   when none has. A size that holds no run is never picked.
+- It holds at least as many as the smallest size a sysadmin set (`autoscale_floor`), and at most as many as the
+  largest (`autoscale_ceiling`). A saved size that has left Machine prices stands for the VM's own: Muxxy does not
+  grow without the largest, or shrink without the smallest (`bounds`).
 - It picks fewer slots than the VM runs only once each of those days has a record.
 
 Only a minute whose slots were sandboxes is read (`by_sandbox`), since a task in flight is no sandbox.
@@ -42,11 +45,15 @@ KEEP, LARGER, SMALLER, LATER = "keep", "larger", "smaller", "later"
 
 @dataclass(frozen=True)
 class Rule:
-    """The three Advanced settings the rule takes."""
+    """The Advanced settings the rule takes: its three numbers, whether Muxxy resizes the VM by itself, and the
+    largest and the smallest size it may pick, None when none is set."""
 
     minutes: int
     repeat_days: int
     days: int
+    on: bool = False
+    ceiling: str | None = None
+    floor: str | None = None
 
 
 def rule() -> Rule:
@@ -55,6 +62,9 @@ def rule() -> Rule:
         minutes=int(advanced.value("autoscale_minutes")),
         repeat_days=int(advanced.value("autoscale_repeat_days")),
         days=int(advanced.value("autoscale_days")),
+        on=bool(advanced.value("autoscale")),
+        ceiling=advanced.value("autoscale_ceiling"),
+        floor=advanced.value("autoscale_floor"),
     )
 
 
@@ -152,15 +162,42 @@ def priced() -> list[Priced]:
     return [Priced(m["machine_type"], scale.slots_of(m, sandbox), m["usd_per_hour"]) for m in scale.machines()]
 
 
-def pick(needed: int, sizes: Sequence[Priced], runs: machine.Size | None, recorded: bool) -> tuple[str, str | None]:
+@dataclass(frozen=True)
+class Bounds:
+    """The fewest and the most run slots a size picked may hold. most: None when nothing limits it."""
+
+    least: int = 0
+    most: int | None = None
+
+
+def bounds(by: Rule, sizes: Sequence[Priced], runs: machine.Size | None) -> Bounds:
+    """What the smallest and largest sizes a sysadmin set allow. One that has left Machine prices, and a largest size
+    that is not set with auto-scaling on, stands for the size the VM runs, so Muxxy does not move past it."""
+    vm = (runs.slots or 0) if runs else None
+    ceiling, floor = _of(sizes, by.ceiling), _of(sizes, by.floor)
+    most = ceiling.slots if ceiling else vm if by.ceiling or by.on else None
+    return Bounds(least=floor.slots if floor else (vm or 0) if by.floor else 0, most=most)
+
+
+def pick(
+    needed: int, sizes: Sequence[Priced], runs: machine.Size | None, recorded: bool, within: Bounds = Bounds()
+) -> tuple[str, str | None] | None:
     """The machine type picked, and the smaller one that waits until every day is recorded, None when none waits.
-    sizes: what it is picked from, one of which holds a run. A size that holds none is left out, even with no slot
-    needed. runs: the size the VM runs, None when it is not known. recorded: whether every day read has a record."""
-    holds = [size for size in sizes if size.slots >= max(needed, 1)]
-    most = max(size.slots for size in sizes)
+    sizes: what it is picked from. A size that holds no run is left out, even with no slot needed. runs: the size the
+    VM runs, None when it is not known. recorded: whether every day read has a record. within: the slots a size may
+    hold. No size at all fits them: the VM's own, or None when that is not known."""
+    allowed = [size for size in sizes if size.slots and (within.most is None or size.slots <= within.most)]
+    if not allowed:
+        return (runs.machine_type, None) if runs else None
+    wanted = max(needed, within.least, 1)
+    wanted = wanted if within.most is None else min(wanted, within.most)
+    holds = [size for size in allowed if size.slots >= wanted]
+    most = max(size.slots for size in allowed)
+    vm = runs.machine_type if runs else None
     choice = min(
-        holds or [size for size in sizes if size.slots == most],
-        key=lambda size: (size.usd_per_hour, -size.slots, size.machine_type),
+        holds or [size for size in allowed if size.slots == most],
+        # For the same price the VM keeps its size: a move that saves nothing would stop Muxxy for nothing.
+        key=lambda size: (size.usd_per_hour, size.machine_type != vm, -size.slots, size.machine_type),
     )
     if runs is None or runs.machine_type == choice.machine_type:
         return choice.machine_type, None
@@ -189,6 +226,10 @@ class Plan:
     minutes: int
     repeat_days: int
     worked_out_at: datetime
+    # What the pass adds (autoscale.py): why Muxxy has not moved the VM to the size picked, as the last event said it,
+    # and since when the pick has called for a larger VM with auto-scaling on.
+    waits: str = ""
+    grow_since: datetime | None = None
 
     def case(self, runs: machine.Size | None, sizes: Sequence[Priced]) -> str | None:
         """What the plan means for the VM: KEEP its size, a LARGER one, a SMALLER one (or one with as many slots for
@@ -206,11 +247,11 @@ class Plan:
 
 COLUMNS = (
     "machine_type, later_machine_type, slots_needed, days, days_above, counted_above, days_read, days_recorded, "
-    "minutes, repeat_days, worked_out_at"
+    "minutes, repeat_days, worked_out_at, waits, grow_since"
 )
 
 
-def _of(sizes: Sequence[Priced], machine_type: str) -> Priced | None:
+def _of(sizes: Sequence[Priced], machine_type: str | None) -> Priced | None:
     return next((size for size in sizes if size.machine_type == machine_type), None)
 
 
@@ -249,17 +290,22 @@ def with_slots(runs: machine.Size | None, sizes: Sequence[Priced]) -> machine.Si
     return machine.Size(runs.machine_type, listed.slots if listed else None)
 
 
-def work_out(conn: psycopg.Connection, now: datetime) -> tuple[Plan | None, machine.Size | None, list[Priced]]:
+def work_out(
+    conn: psycopg.Connection, now: datetime, by: Rule | None = None
+) -> tuple[Plan | None, machine.Size | None, list[Priced]]:
     """The size the demand calls for now, the size the VM runs, and the sizes it was picked from. No plan while no day
-    has a record, or when Machine prices lists no size that holds a run."""
-    by, sizes = rule(), priced()
+    has a record, or when Machine prices lists no size that holds a run. by: the rule's settings, read when None."""
+    by, sizes = by or rule(), priced()
     runs = with_slots(machine.last(conn), sizes)
     days = read_days(conn, by, now.date())
     recorded = sum(day.recorded for day in days)
     if not recorded or not any(size.slots for size in sizes):
         return None, runs, sizes
     needed, came_from = slots_needed(days, by.repeat_days)
-    picked, later = pick(needed, sizes, runs, recorded == len(days))
+    found = pick(needed, sizes, runs, recorded == len(days), bounds(by, sizes, runs))
+    if found is None:
+        return None, runs, sizes
+    picked, later = found
     return (
         Plan(
             machine_type=picked,

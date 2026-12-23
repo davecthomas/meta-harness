@@ -3,15 +3,15 @@ import type { ReactNode } from "react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { VmDemand, VmDemandDay, VmNow, VmPlan, VmResize } from "../../api";
+import type { AutoscaleStanding, VmDemand, VmDemandDay, VmNow, VmPlan, VmResize } from "../../api";
 import { forget } from "../../data";
-import { time } from "../../display";
+import { monthDay, time } from "../../display";
 import { fakeTime, pass } from "../../testClock";
 import { theme } from "../../theme";
+import { autoscaleSaid } from "./ScaleAutoscale";
 import { ScaleDemand } from "./ScaleDemand";
 import { ScaleMemory } from "./ScaleMemory";
 import { ScaleNow } from "./ScaleNow";
-import { planSaid } from "./ScalePlan";
 import { ScaleResizes } from "./ScaleResizes";
 
 afterEach(() => {
@@ -73,7 +73,7 @@ test("a read of Now that fails says so in its place", async () => {
   expect(screen.queryByTestId("scale-now")).toBeNull();
 });
 
-// What Muxxy would do
+// Auto-scaling
 
 const PLAN: VmPlan = {
   machine_type: "e2-highmem-16", later_machine_type: null, slots_needed: 9, days: [{ day: "2026-12-04", demand: 9 }, { day: "2026-12-10", demand: 9 }],
@@ -82,70 +82,89 @@ const PLAN: VmPlan = {
 };
 const day = (demand: number, date = "2026-12-04") => ({ day: date, demand });
 
+const RECORDED: VmDemand = { days: [], slots_needed: 9, came_from: [], minutes: 10, repeat_days: 2, days_read: 28, days_recorded: 28, marks: [] };
+const ON: AutoscaleStanding = { on: true, ceiling: "n2-highmem-32", floor: null, waits: "", machine_type: null, tries: 0, not_before: null, by: null };
+const LISTED = ["e2-highmem-8", "e2-highmem-16", "n2-highmem-32"];
+const said = (standing: Partial<AutoscaleStanding>, plan: Partial<VmPlan> = {}) => autoscaleSaid({ ...ON, ...standing }, { ...PLAN, ...plan }, RECORDED, LISTED);
+
 test.each<[string, Partial<VmPlan>, string]>([
-  ["the VM's size fits", {}, "Work wanted at most 9 sandboxes on 2 days of the last 28. The VM holds 12. Muxxy would keep e2-highmem-16."],
-  [
-    "a larger size",
-    { case: "larger", machine_type: "n2-highmem-32", slots_needed: 14, days: [day(14), day(14, "2026-12-10")] },
-    "Work wanted 14 sandboxes for 10 minutes on Dec 4 and Dec 10. The VM holds 12. Muxxy would move it to n2-highmem-32.",
-  ],
-  [
-    "a smaller size",
-    { case: "smaller", machine_type: "e2-highmem-8", slots_needed: 3, days: [day(3), day(3, "2026-12-10")] },
-    "Work wanted at most 3 sandboxes on 2 days of the last 28. The VM holds 12. Muxxy would move it to e2-highmem-8.",
-  ],
-  [
-    "a smaller size that waits for a record of every day",
-    { case: "later", later_machine_type: "e2-highmem-8", slots_needed: 3, days: [day(3), day(3, "2026-12-10")], days_recorded: 19 },
-    "Work wanted at most 3 sandboxes. Muxxy would move the VM to e2-highmem-8 once it has 28 days of records. It has 19.",
-  ],
+  ["the VM's size fits", {}, "Work wanted at most 9 sandboxes on 2 days of the last 28. The VM holds 12."],
   [
     "one day above the level that counts",
     { days: [day(33), day(9, "2026-12-10")], days_above: 1, counted_above: 1 },
-    "Work wanted more than 9 sandboxes on only 1 day of the last 28. The VM holds 12. Muxxy would keep e2-highmem-16.",
+    "Work wanted more than 9 sandboxes on only 1 day of the last 28. The VM holds 12.",
   ],
   [
     "two days next to each other above it, which count once",
     { days: [day(33), day(9, "2026-12-10")], days_above: 2, counted_above: 1 },
-    "Work wanted more than 9 sandboxes on only 2 days of the last 28. Those days count as 1 day, since they are next to each other. The VM holds 12. Muxxy would keep e2-highmem-16.",
+    "Work wanted more than 9 sandboxes on only 2 days of the last 28. Those days count as 1 day, since they are next to each other. The VM holds 12.",
   ],
   [
     "three days in a row above it, which count as two",
     { days: [day(33), day(33, "2026-12-06"), day(9, "2026-12-10")], repeat_days: 3, days_above: 3, counted_above: 2 },
-    "Work wanted more than 9 sandboxes on only 3 days of the last 28. Those days count as 2 days, since some are next to each other. The VM holds 12. Muxxy would keep e2-highmem-16.",
-  ],
-  [
-    "a smaller size that waits, with two days next to each other above the level",
-    { case: "later", later_machine_type: "e2-highmem-8", slots_needed: 3, days: [day(3), day(3, "2026-12-10")], days_above: 2, counted_above: 1, days_recorded: 19 },
-    "Work wanted more than 3 sandboxes on only 2 days. Those days count as 1 day, since they are next to each other. Muxxy would move the VM to e2-highmem-8 once it has 28 days of records. It has 19.",
+    "Work wanted more than 9 sandboxes on only 3 days of the last 28. Those days count as 2 days, since some are next to each other. The VM holds 12.",
   ],
   [
     "one day above it, with some days not recorded",
     { days: [day(33), day(9, "2026-12-10")], days_above: 1, counted_above: 1, days_recorded: 19 },
-    "Work wanted more than 9 sandboxes on only 1 day of the 19 recorded. The VM holds 12. Muxxy would keep e2-highmem-16.",
+    "Work wanted more than 9 sandboxes on only 1 day of the 19 recorded. The VM holds 12.",
   ],
   [
     "a level reached on too few days, two of them next to each other",
     { slots_needed: 0, days: [], days_above: 2, counted_above: 1 },
-    "Work wanted a sandbox for 10 minutes in a row on only 2 days of the last 28. Those days count as 1 day, since they are next to each other. The VM holds 12. Muxxy would keep e2-highmem-16.",
+    "Work wanted a sandbox for 10 minutes in a row on only 2 days of the last 28. Those days count as 1 day, since they are next to each other. The VM holds 12.",
   ],
-  [
-    "no level held",
-    { slots_needed: 0, days: [] },
-    "Work wanted no sandbox for 10 minutes in a row in the last 28 days. The VM holds 12. Muxxy would keep e2-highmem-16.",
-  ],
-  [
-    "more than any size holds",
-    { slots_needed: 60, days: [day(60), day(61, "2026-12-10")] },
-    "Work wanted 60 sandboxes for 10 minutes on Dec 4 and Dec 10. The VM holds 12. No size in Machine prices holds more, so Muxxy would keep e2-highmem-16.",
-  ],
+  ["no level held", { slots_needed: 0, days: [] }, "Work wanted no sandbox for 10 minutes in a row in the last 28 days. The VM holds 12."],
   [
     "a VM whose size is not known",
     { case: null, runs: null, days: [day(9), day(9, "2026-12-08"), day(9, "2026-12-10")], repeat_days: 3 },
-    "Work wanted 9 sandboxes for 10 minutes on Dec 4, Dec 8 and Dec 10. Muxxy would pick e2-highmem-16.",
+    "Work wanted 9 sandboxes for 10 minutes on Dec 4, Dec 8 and Dec 10.",
   ],
-])("the plan's sentence: %s", (_, change, said) => {
-  expect(planSaid({ ...PLAN, ...change })).toBe(said);
+])("with nothing to do, the box says what the work wanted: %s", (_, change, sentence) => {
+  expect(said({}, change)).toBe(sentence);
+});
+
+const LARGER: Partial<VmPlan> = { case: "larger", machine_type: "n2-highmem-32", slots_needed: 14, days: [day(14), day(14, "2026-12-10")] };
+const SMALLER: Partial<VmPlan> = { case: "smaller", machine_type: "e2-highmem-8", slots_needed: 3, days: [day(3), day(3, "2026-12-10")] };
+const LATER: Partial<VmPlan> = { ...SMALLER, case: "later", machine_type: "e2-highmem-16", later_machine_type: "e2-highmem-8", days_recorded: 19 };
+const AT = "2026-12-23T22:10:00+00:00";
+const at = `${monthDay(AT)} at ${time(AT)}`;
+const FIRST = "2026-12-22T22:10:00+00:00";
+const WANTED = "Work wanted 14 sandboxes for 10 minutes on Dec 4 and Dec 10. The VM holds 12.";
+const FEW = "Work wanted at most 3 sandboxes on 2 days of the last 28. The VM holds 12.";
+
+test.each<[string, Partial<AutoscaleStanding>, Partial<VmPlan>, string]>([
+  ["a larger size that waits for a quiet moment", { waits: "quiet", machine_type: "n2-highmem-32", by: AT }, LARGER, `${WANTED} Muxxy moves it to n2-highmem-32 when no sandbox is alive, or on ${at}.`],
+  [
+    "one within a day of Muxxy's last deploy",
+    { waits: "quiet", machine_type: "n2-highmem-32", not_before: FIRST, by: AT },
+    LARGER,
+    `${WANTED} Muxxy moves it to n2-highmem-32 when no sandbox is alive after ${monthDay(FIRST)} at ${time(FIRST)}, or on ${at}.`,
+  ],
+  ["one that moves as soon as Muxxy may deploy again", { waits: "quiet", machine_type: "n2-highmem-32", not_before: AT, by: AT }, LARGER, `${WANTED} Muxxy moves it to n2-highmem-32 on ${at}.`],
+  ["one that waits for no quiet moment", { waits: "next_deploy", machine_type: "n2-highmem-32", not_before: AT, by: AT }, LARGER, `${WANTED} Muxxy moves it to n2-highmem-32 at the next deploy, or on ${at}.`],
+  ["a smaller size, which has no time by which it moves", { waits: "quiet", machine_type: "e2-highmem-8" }, SMALLER, `${FEW} Muxxy moves it to e2-highmem-8 when no sandbox is alive.`],
+  ["a smaller size that waits for its days", { waits: "days", machine_type: "e2-highmem-8" }, LATER, "Muxxy shrinks the VM to e2-highmem-8 once it has 28 days of records. It has 19."],
+  ["a deploy under way", { waits: "deploy", machine_type: "n2-highmem-32" }, LARGER, "A deploy is moving the VM to n2-highmem-32."],
+  ["a move no deploy could make", { waits: "failed", machine_type: "n2-highmem-32", tries: 3 }, LARGER, "Muxxy could not move the VM to n2-highmem-32 in 3 deploys."],
+  [
+    "more than the largest size holds",
+    { waits: "largest", ceiling: "e2-highmem-16" },
+    { slots_needed: 14, days: LARGER.days },
+    `${WANTED} The largest size Muxxy may grow to holds no more.`,
+  ],
+  [
+    "a largest size that has left the list",
+    { waits: "largest", ceiling: "n2-highmem-64" },
+    { slots_needed: 14, days: LARGER.days },
+    `${WANTED} Muxxy grows once you pick a largest size that is in Machine prices.`,
+  ],
+  ["off, with another size to move to", { on: false, waits: "off", machine_type: "n2-highmem-32" }, LARGER, "Auto-scaling is off. Muxxy would move the VM to n2-highmem-32."],
+  ["off, with nothing to do", { on: false }, {}, "Auto-scaling is off. Muxxy would keep e2-highmem-16."],
+  ["off, with a smaller size that waits for its days", { on: false, waits: "days", machine_type: "e2-highmem-8" }, LATER, "Auto-scaling is off. Muxxy would move the VM to e2-highmem-8 once it has 28 days of records. It has 19."],
+  ["off, on a VM whose size is not known", { on: false }, { case: null, runs: null }, "Auto-scaling is off. Muxxy would pick e2-highmem-16."],
+])("the box says where the next move stands: %s", (_, standing, plan, sentence) => {
+  expect(said(standing, plan)).toBe(sentence);
 });
 
 // Demand
@@ -234,18 +253,20 @@ test("the resizes say from which size to which, who asked, how it went and how l
         { ...RESIZE, at: "2026-12-06T12:00:00+00:00", outcome: "replaced", stopped_seconds: null },
         { ...RESIZE, at: "2026-12-05T12:00:00+00:00", outcome: "canceled", stopped_seconds: null },
         { ...RESIZE, at: "2026-12-04T12:00:00+00:00", asked_by: null, tries: null, stopped_seconds: null },
+        { ...RESIZE, at: "2026-12-03T12:00:00+00:00", asked_by: "auto-scaling", outcome: null, when_quiet: true, stopped_seconds: null },
         // What a viewer who reads no other user is served: a person asked, and their name is left out.
-        { ...RESIZE, at: "2026-12-03T12:00:00+00:00", asked_by: undefined, stopped_seconds: null },
+        { ...RESIZE, at: "2026-12-02T12:00:00+00:00", asked_by: undefined, stopped_seconds: null },
       ]}
     />,
   );
   const rows = within(screen.getByTestId("scale-resizes")).getAllByRole("listitem").map((row) => row.textContent ?? "");
-  expect(rows).toHaveLength(7);
+  expect(rows).toHaveLength(8);
   expect(rows[0]).toContain("Waits for a deploy");
   expect(rows[1]).toMatch(/^e2-standard-32 to e2-highmem-16Dec 8, 2026, .*Asked for by adaDoneNo sandbox could start for 4 min$/);
   expect(rows[2]).toContain("Failed in 3 deploys");
   expect(rows[3]).toContain("Replaced by a later size");
   expect(rows[4]).toContain("Canceled");
   expect(rows[5]).toMatch(/Not asked for on this pageDone$/);
-  expect(rows[6]).toMatch(/Asked for by a sysadminDone$/);
+  expect(rows[6]).toMatch(/Auto-scalingWaits for a quiet moment$/);
+  expect(rows[7]).toMatch(/Asked for by a sysadminDone$/);
 });

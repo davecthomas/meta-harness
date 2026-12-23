@@ -290,13 +290,16 @@ export const CHOICES_UNLISTED = "Muxxy did not send the list, so type the value 
 // default applies.
 function choiceField(s: Staging, setting: AdvancedSetting, known: AdvancedServed | undefined, open: boolean): ReactNode {
   const set = s.document[setting.key];
+  // Served with no default: an empty field sets none.
+  const none = known?.default === null;
   return (
     <PickedName
       label={setting.label}
       what={setting.what ?? "value"}
-      where="Muxxy"
+      where={setting.where ?? "Muxxy"}
       value={typeof set === "string" ? set : ""}
-      empty={typeof known?.default === "string" ? `${known.default}, the default` : "The default"}
+      empty={none ? "None" : typeof known?.default === "string" ? `${known.default}, the default` : "The default"}
+      emptied={none ? " for none" : undefined}
       known={known?.choices ?? null}
       unreadable={known && !known.choices ? CHOICES_UNLISTED : null}
       strict

@@ -33,6 +33,10 @@ export interface AdvancedSetting {
   zero?: string;
   // For a choice: what one value is, which a name off the list is said to be no such of ("time zone").
   what?: string;
+  // For a choice: whose list it is, such as "Machine prices". Muxxy's own when left out.
+  where?: string;
+  // How a refused save starts a reason about this setting that does not name its key (advanced.py PICK_CEILING).
+  refused?: string;
 }
 
 export interface AdvancedSection {
@@ -79,6 +83,9 @@ export const ADVANCED_SECTIONS: AdvancedSection[] = [
       { key: "autoscale_minutes", label: "Minutes work must want a sandbox to count", type: "whole_number", per: "minutes", tip: "How many minutes in a row work must want a number of sandboxes before Muxxy counts it toward the VM's size. Scale and cost shows the size that gives." },
       { key: "autoscale_repeat_days", label: "Days a level must be reached", type: "whole_number", per: "days", tip: "On how many days work must want that many sandboxes. Two days next to each other count once. At 1, one busy day is enough." },
       { key: "autoscale_days", label: "Days of demand Muxxy reads", type: "days", tip: "How many days back Muxxy reads, today included. It picks a smaller size only when it has a record of each of them." },
+      { key: "autoscale", label: "Resize the VM by itself", type: "switch", tip: "Whether Muxxy moves its VM to the size its work needs. It moves when no sandbox is alive, or after 24 hours for a larger size. Muxxy stops for a few minutes while the VM moves. While this is on, the VM's slots are the most sandboxes at once." },
+      { key: "autoscale_ceiling", label: "Largest size Muxxy may grow to", type: "choice", what: "machine type", where: "Machine prices", refused: "Pick the largest size", tip: "The largest size Muxxy may move its VM to by itself, from Machine prices. Muxxy needs one to resize the VM." },
+      { key: "autoscale_floor", label: "Smallest size Muxxy may shrink to", type: "choice", what: "machine type", where: "Machine prices", refused: "Pick a smallest size", tip: "The smallest size Muxxy may move its VM to by itself, from Machine prices. Set it to keep room for work you know is coming." },
     ],
   },
   {
@@ -113,4 +120,11 @@ export const ISSUE_SIZES = ["small", "medium", "large"];
 // Where `/config?kind=advanced&field=<key>` lands: the setting's row.
 export function advancedRowId(key: string): string {
   return `advanced-${key}`;
+}
+
+// One setting, by its key, for a page that shows its field away from the Advanced tab.
+export function advancedSetting(key: string): AdvancedSetting {
+  const found = ADVANCED_SECTIONS.flatMap((section) => section.settings).find((setting) => setting.key === key);
+  if (!found) throw new Error(`The Advanced tab has no setting ${key}.`);
+  return found;
 }

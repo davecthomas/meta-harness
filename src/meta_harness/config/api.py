@@ -5,7 +5,8 @@
                                           advanced, each Advanced setting's default and range, by key;
                                           as_deployment, what a harness profile or a repo that leaves its own
                                           setting out gets: Database beside every run, and each repo's File
-                                          headers and theme labels
+                                          headers and theme labels; autoscale, whether Muxxy resizes its VM by
+                                          itself, so the VM's slots are the most sandboxes at once
     GET  /v1/display                      how numbers, money, dates and times read: the locale and the time zone
                                           the services write in, defaults included, for every signed-in person
     GET  /v1/config/models                the models a tier candidate can name, for the tier form
@@ -110,17 +111,7 @@ def router(
         return kind
 
     def changed(kind: str, saved: dict[str, Any], who: str) -> None:
-        events.emit(
-            "config_changed",
-            {
-                "kind": kind,
-                "version": saved["version"],
-                "origin": saved["origin"],
-                "note": saved["note"],
-                "rolled_back_from": saved["rolled_back_from"],
-            },
-            actor=who,
-        )
+        store.announce(events, saved, who)
         if on_change:
             on_change(kind, saved["document"])
 
@@ -149,6 +140,7 @@ def router(
             # in force, and the range their check holds a value to.
             tuned = store.active(conn, advanced.KIND)["document"]
             settings = advanced.served(tuned, {kind: store.active(conn, kind)["document"] for kind in advanced.READS})
+            scales = bool(advanced.resolved(advanced.SETTINGS["autoscale"], tuned, {})[0])
             # What a profile or a repo whose entry leaves its own setting out gets: "as the deployment".
             listed = (store.active(conn, "repos")["document"].get("repos") or {}).keys()
             deployment = {
@@ -166,6 +158,7 @@ def router(
             "spend_ceilings": spend_ceilings(),
             "advanced": settings,
             "as_deployment": deployment,
+            "autoscale": scales,
         }
 
     @api.get("/v1/display")
