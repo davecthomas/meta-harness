@@ -3,7 +3,8 @@
 import { useNeededTasks } from "../../tasks/shownStatus";
 import { TaskList, type TaskRow } from "../../tasks/TaskList";
 import { withTasks } from "../issueTasks";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo } from "react";
+import { useChosenOnce } from "../chosenOnce";
 import { Link } from "react-router-dom";
 import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Table, Text } from "@mantine/core";
 import { needsOfGoal, useNeedsYou } from "../../overview/needsYou";
@@ -59,9 +60,9 @@ export function WorkTab(props: GoalTabProps) {
   // The goal's needs, from the one list every page reads: what puts an issue in Needs attention.
   const { items: needItems, error: needsError, reload: readNeedsAgain } = useNeedsYou();
   const goalNeeds = useMemo(() => needsOfGoal(needItems, goal.id), [needItems, goal.id]);
-  const [view, setView] = useState<"board" | "graph" | "table" | null>(null);
-  // An active goal opens on its board; any other on the table, until the operator picks a view.
-  const shownView = view ?? (goal.status === "active" ? "board" : "table");
+  // An active goal opens on its board; any other on the table. Chosen once per goal, until the operator picks a view.
+  const [chosenView, setView] = useChosenOnce<"board" | "graph" | "table">(goal.id, goal.status === "active" ? "board" : "table");
+  const shownView = chosenView ?? "table";
   // The issues the goal works on: one that is not ready is listed apart, and is not counted as left to do.
   const working = useMemo(() => (progress ?? []).filter((i) => !i.waits_for_status && !i.set_aside), [progress]);
   // The Board and the Graph also show what the goal set aside, in Stopped; the progress counts do not.
