@@ -65,28 +65,26 @@ function madeOf(created: Record<string, string>, draftId: string): string[] {
 // An issue whose work has started or ended, so what the plan said would come of it no longer holds. Null for any other.
 const begunOf = (now: IssueProgress | undefined): IssueProgress | null => (now && (now.task_id || now.shown === "closed") ? now : null);
 
-// The one status of a plan's task, from every issue it became: done once each is, else that of the first still going.
-// Null while none has started.
-function statusOf(issues: (IssueProgress | undefined)[]): string | null {
-  const begun = issues.map(begunOf);
-  if (issues.length > 0 && begun.every((now) => now?.shown === "closed")) return "closed";
-  const going = begun.find((now) => now && now.shown !== "closed");
-  return going?.shown ?? going?.task_status ?? null;
+// Where one of a plan's tasks stands now. status: the one status it shows, null while nothing has started: done once each
+// issue it became is, else that of the first still going. issues: the ones a new task became; none for a kept issue.
+export interface Stand {
+  status: string | null;
+  done: boolean;
+  issues: IssueProgress[];
 }
 
-// Where each task of an approved plan stands: its one status by its key, and, for a new task, the issues it became.
-// progress: where each of the goal's issues stands now, given only for an approved plan.
-export function standings(created: Record<string, string> | undefined, tasks: PlanTask[], progress: IssueProgress[] | undefined): { statuses: Map<string, string | null>; became: Map<string, IssueProgress[]> } {
+// Where each task of an approved plan stands, by its key. created: the issue each new task became, as the plan names
+// it. progress: where each of the goal's issues stands now, given only for an approved plan.
+export function standings(created: Record<string, string> | undefined, tasks: PlanTask[], progress: IssueProgress[] | undefined): Map<string, Stand> {
   const nowOf = new Map((progress ?? []).map((now) => [now.ref, now]));
-  const statuses = new Map<string, string | null>();
-  const became = new Map<string, IssueProgress[]>();
-  for (const task of tasks) {
+  return new Map(tasks.map((task) => {
     const refs = task.kind === "issue" ? [task.key] : madeOf(created ?? {}, task.key);
     const issues = refs.map((ref) => nowOf.get(ref));
-    statuses.set(task.key, statusOf(issues));
-    if (task.kind === "new") became.set(task.key, issues.filter((now) => now !== undefined));
-  }
-  return { statuses, became };
+    const done = issues.length > 0 && issues.every((now) => now?.shown === "closed");
+    const going = issues.map(begunOf).find((now) => now && now.shown !== "closed");
+    const status = done ? "closed" : going?.shown ?? going?.task_status ?? null;
+    return [task.key, { status, done, issues: task.kind === "new" ? issues.filter((now) => now !== undefined) : [] }];
+  }));
 }
 
 // The issues a new task became, each with where its work stands once it has started or ended.
@@ -117,14 +115,14 @@ function Standing({ now }: { now: IssueProgress }) {
   );
 }
 
-// The order of work: each task with what it waits on, and how many can start at once. statuses: where each task of an
-// approved plan stands, by its key. Once one has started, the line counts what is done, since what could start first is past.
-export function OrderOfWork({ tasks, statuses }: { tasks: PlanTask[]; statuses?: Map<string, string | null> }) {
+// The order of work: each task with what it waits on, and how many can start at once. stands: where each task of an
+// approved plan stands (standings). Once one has started, the line counts what is done, since what could start first is past.
+export function OrderOfWork({ tasks, stands }: { tasks: PlanTask[]; stands: Map<string, Stand> }) {
   const keys = new Set(tasks.map((t) => t.key));
   const kinds = new Map(tasks.map((t) => [t.key, t.kind]));
   const first = tasks.filter((t) => !t.depends_on.some((dep) => keys.has(dep))).length;
-  const done = tasks.filter((t) => statuses?.get(t.key) === "closed").length;
-  const said = tasks.some((t) => statuses?.get(t.key))
+  const done = tasks.filter((t) => stands.get(t.key)?.done).length;
+  const said = tasks.some((t) => stands.get(t.key)?.status)
     ? `${done === tasks.length ? "All are done." : done ? `${done} done.` : "None is done yet."}${first === tasks.length ? "" : ` An arrow points to the task that ${done === tasks.length ? "waited" : "waits"}.`}`
     : first === tasks.length ? "None waits on another." : `${first} can start at once. Each of the rest waits on the tasks shown before its arrow.`;
   return (
@@ -145,7 +143,7 @@ export function OrderOfWork({ tasks, statuses }: { tasks: PlanTask[]; statuses?:
             ))}
             <Code fw={700}>{taskName(task)}</Code>
             <Text size="xs" lineClamp={1}>{task.title}</Text>
-            {statuses?.get(task.key) ? <StatusBadge status={statuses.get(task.key)!} /> : task.kind === "new" && <Badge size="xs" variant="light" color="indigo" tt="none">new</Badge>}
+            {stands.get(task.key)?.status ? <StatusBadge status={stands.get(task.key)!.status!} /> : task.kind === "new" && <Badge size="xs" variant="light" color="indigo" tt="none">new</Badge>}
           </Group>
         );
       })}

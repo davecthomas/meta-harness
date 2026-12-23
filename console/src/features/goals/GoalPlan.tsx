@@ -11,7 +11,7 @@ import { api, type Goal, type GoalPlan as Plan, type PlanDecision, type PlanDraf
 import { ApiError, refusedAs } from "../../client";
 import { OWN, goalSource, refLabel, trackerTitle } from "../trackers/refs";
 import { SIGNED_ISSUES } from "./provenance";
-import { Became, IssueDecisions, LeftOut, Names, OrderOfWork, planSentence, standings, tasksOf } from "./PlanReview";
+import { Became, IssueDecisions, LeftOut, Names, OrderOfWork, planSentence, standings, tasksOf, type Stand } from "./PlanReview";
 import { PlannedEarlier } from "./PlannedEarlier";
 import { APPROVE_PLAN, FixFacts, REPLAN } from "./PlannerUpdates";
 import { offeredByNeed } from "./needOwners";
@@ -116,9 +116,8 @@ export function splitBody(body: string): { text: string; checks: string | null }
   return { text: body.slice(0, found.index).trim(), checks: body.slice(found.index + found[0].length).trim() };
 }
 
-// stands: where each task of an approved plan stands (standings). A task that has started shows that in place of "new".
-function DraftCard({ draft, index, onEdit, onRemove, picked, onPick, stands }: { draft: PlanDraft; index: number; onEdit?: () => void; onRemove?: () => void; picked?: boolean; onPick?: (on: boolean) => void; stands: ReturnType<typeof standings> }) {
-  const status = stands.statuses.get(draft.draft_id);
+// stand: where the task stands, for an approved plan (standings). One that has started shows that in place of "new".
+function DraftCard({ draft, index, onEdit, onRemove, picked, onPick, stand }: { draft: PlanDraft; index: number; onEdit?: () => void; onRemove?: () => void; picked?: boolean; onPick?: (on: boolean) => void; stand?: Stand }) {
   const { text, checks } = splitBody(draft.body);
   // The body is written for the agent that does the task. It stays folded so the plan reads as a short list;
   // one click shows it.
@@ -131,7 +130,7 @@ function DraftCard({ draft, index, onEdit, onRemove, picked, onPick, stands }: {
             {onPick && <Checkbox checked={!!picked} onChange={(e) => onPick(e.currentTarget.checked)} aria-label={`Select ${draft.draft_id}`} />}
             <Badge variant="light" radius="sm">{index + 1}</Badge>
             <Text fw={650}>{draft.title || "(no title)"}</Text>
-            {!status && <Badge size="xs" variant="light" color="indigo" tt="none">new</Badge>}
+            {!stand?.status && <Badge size="xs" variant="light" color="indigo" tt="none">new</Badge>}
           </Group>
           <Group gap="xs" wrap="wrap" justify="flex-end">
             <Code>{draft.draft_id}</Code>
@@ -140,7 +139,7 @@ function DraftCard({ draft, index, onEdit, onRemove, picked, onPick, stands }: {
             {onRemove && <Button size="compact-xs" variant="subtle" color="red" leftSection={<IconTrash size={14} />} onClick={onRemove} aria-label={`Remove ${draft.draft_id}`}>Remove</Button>}
           </Group>
         </Group>
-        <Became issues={stands.became.get(draft.draft_id) ?? []} />
+        <Became issues={stand?.issues ?? []} />
         <Group>
           <Anchor component="button" type="button" size="sm" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} the details of ${draft.draft_id}`} onClick={() => setOpen((v) => !v)}>
             {open ? "Hide details" : "Show details"}
@@ -158,7 +157,7 @@ function DraftCard({ draft, index, onEdit, onRemove, picked, onPick, stands }: {
         )}
         {(draft.depends_on.length > 0 || draft.labels.length > 0) && (
           <Group gap="xs">
-            <Names label={status === "closed" ? "Waited on" : "Waits on"} names={draft.depends_on} />
+            <Names label={stand?.done ? "Waited on" : "Waits on"} names={draft.depends_on} />
             {draft.labels.map((label) => <Badge key={label} size="sm" variant="outline" color="gray" tt="none">{label}</Badge>)}
           </Group>
         )}
@@ -609,7 +608,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           {tasks.length > 1 && !embedded && (
             <div>
               <SubTitle>The order of work</SubTitle>
-              <OrderOfWork tasks={tasks} statuses={stands.statuses} />
+              <OrderOfWork tasks={tasks} stands={stands} />
             </div>
           )}
           {issues.length > 0 && (
@@ -647,7 +646,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
                   key={draft.draft_id}
                   draft={draft}
                   index={index}
-                  stands={stands}
+                  stand={stands.get(draft.draft_id)}
                   onEdit={locked ? undefined : () => setEditing({ draft, isNew: false })}
                   onRemove={locked ? undefined : () => change(base.filter((d) => d.draft_id !== draft.draft_id))}
                   picked={picks.includes(draft.draft_id)}
@@ -662,7 +661,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
                 key={draft.draft_id}
                 draft={draft}
                 index={index}
-                stands={stands}
+                stand={stands.get(draft.draft_id)}
                 onEdit={locked ? undefined : () => setEditing({ draft, isNew: false })}
                 onRemove={locked ? undefined : () => change(base.filter((d) => d.draft_id !== draft.draft_id))}
                   picked={picks.includes(draft.draft_id)}
@@ -839,9 +838,9 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
       </Modal>
       {open && (
         <Stack gap="md">
-          {tasks.length > 1 && <OrderOfWork tasks={tasks} statuses={stands.statuses} />}
+          {tasks.length > 1 && <OrderOfWork tasks={tasks} stands={stands} />}
           <IssueDecisions issues={issues} items={items} drafts={drafts} progress={approved ? progress : undefined} />
-          {drafts.map((draft, index) => <DraftCard key={draft.draft_id} draft={draft} index={index} stands={stands} />)}
+          {drafts.map((draft, index) => <DraftCard key={draft.draft_id} draft={draft} index={index} stand={stands.get(draft.draft_id)} />)}
         </Stack>
       )}
       <PlannedEarlier goalId={goal.id} />
