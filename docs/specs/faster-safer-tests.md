@@ -89,20 +89,28 @@ seconds of processor time. In a trial, one walk that makes the same checks passe
 `tests/test_principles.py` has a different walk, `_walk`, which takes about 45 seconds. It is cached in each worker,
 so with four workers it runs four times. The whole file takes 322 seconds of processor time.
 
-- Mark the tests that call `_walk` or `_walked` with `pytest.mark.xdist_group("principles-walk")`, and no others.
+- Raise `pytest-xdist` to 3.9.0 in `pyproject.toml` and run `uv lock`. With pytest 9.2.0, version 3.8.0 ignores the
+  group mark and gives no error. PR #1897 makes the same upgrade, so skip this step if it has merged.
+- Mark the tests that call `_walk` or `_walked` with `pytest.mark.xdist_group("principles-walk")`. Mark the two that
+  reach the walk through `CHANNELS` as well, and no others:
+  - `test_every_channel_serves_text_and_none_breaks_the_rule`
+  - `test_a_text_that_no_longer_breaks_the_rule_leaves_the_list`
 - Add `--dist loadgroup` to pytest's `addopts` in `pyproject.toml`, so every parallel run keeps the group on one
   worker. A run without `-n` must still work.
 - Do not join this walk to the first one. They vary different facts.
 
-The group has not been timed. If the part does not get faster, leave the group out and say so in the pull request.
+In a trial with four workers on a busy Mac, the file fell from 507 to 135 seconds of processor time. Without the two
+channel tests in the group it took 502, since every worker still walked. The group has not been timed in CI. If the
+part does not get faster there, leave the group out and say so in the pull request.
 
-Paths: tests/supervisor, tests/test_principles.py, pyproject.toml
+Paths: tests/supervisor, tests/test_principles.py, pyproject.toml, uv.lock
 
 ### 4. Make the planner tests' setup cheaper
 
 **Reuse FastAPI's field checkers.** FastAPI builds a checker for every field of every route each time a test makes an
 app. In a trial on 1,187 planner tests, reusing them passed every test. Setup fell from 438 to 203 seconds, and
-processor time from 377 to 251. Add this to `tests/conftest.py`, and call it once when the file loads:
+processor time from 377 to 251. In a second trial, on 228 of them, every reused checker matched a new one. Add this to
+`tests/conftest.py`, and call it once when the file loads:
 
 ```python
 def _reuse_field_checkers() -> None:
@@ -134,8 +142,8 @@ Add type hints as `AGENTS.md` asks. This is test code only. Nothing in `src` cha
 
 **Start `tests/planner/test_goal_sort.py` with no goals.** Its tests page through every goal other tests left behind.
 The file takes 81 seconds in a full run and 14.6 on an empty database. Add a fixture that runs
-`TRUNCATE planner.goal CASCADE`, and have the file's `goals` fixture ask for it before `world`. Each worker has its own
-database, so this is safe.
+`TRUNCATE planner.goal CASCADE` on `db.connect`, as `tests/planner/test_woken_goals.py` does. Have the file's `goals`
+fixture ask for it before `world`. Each worker has its own database, so this is safe.
 
 Before merging, run the planner tests three ways: in parallel, in random order, and each file alone. All must pass.
 Fix a file that fails alone, since it relies on another file's setup. The random order needs a plugin; run it with
@@ -153,24 +161,29 @@ In 400 CI runs, seven Python test jobs failed and then passed on the same commit
 
 The likely cause is in Muxxy. `_answered` in `planner/talk.py` shows the person the line, answers the model, and only
 then keeps the line. When the person ends the conversation, `_run` stops every command still under way, so a line
-the person saw may never be kept. This comes from reading the code. It has not been reproduced.
+the person saw may never be kept. A trial made this happen. With `talk_lines.keep` held for 0.3 seconds before its
+write started, the person saw three lines and none was kept. With each line kept before it was shown, all three were.
 
-1. Reproduce it first. Add a test that holds the write back, ends the conversation, and finds the line missing.
+1. Add the failing test first. Replace `talk_lines.keep` with one that waits before it writes, end the conversation,
+   and find the line missing. Holding `_write` back does not show the bug: it runs in a thread, and a write that has
+   started finishes.
 2. Keep each line before showing it, in `_answered` and in `_from_model` where a reply has no tool call. A write that
    fails still shows the line, as `test_a_line_that_cannot_be_kept_leaves_the_conversation_running` checks.
-3. If step 1 shows another cause, fix that one and correct this section.
+3. Correct the two places that say a line is kept after it is shown: the docstring of `_answered`, and What Muxxy
+   understood in `docs/technical-design.md`.
 
 Part 3 should fix two more of the seven, which were Task Manager walks that reached their time limit. The last one
 seems to be `test_every_channel_serves_text_and_none_breaks_the_rule` in `tests/test_principles.py`. Its cause is not
 known, so do not change it until it fails again.
 
-Paths: src/meta_harness/planner/talk.py, tests/planner/test_talk_lines.py
+Paths: src/meta_harness/planner/talk.py, tests/planner/test_talk_lines.py, docs/technical-design.md
 
 ### 6. Remove repeats, one folder at a time
 
 `faster-safer-tests/candidates.csv` lists the 1,289 test functions to read. They are candidates only because other
 tests run the same lines. About four in five check something of their own and stay.
-`faster-safer-tests/sample-reads.csv` has the 50 already read, with a verdict and a reason for each.
+`faster-safer-tests/sample-reads.csv` has the 50 already read, with a verdict and a reason for each. Skip a listed test
+that has since been renamed or removed.
 
 A test goes only when both of these hold:
 
@@ -212,12 +225,15 @@ Paths: tests, scripts
 
 ### 7. Move the history recorders out of the suite
 
-Eleven test functions record workflow histories. They count as 62 tests and are skipped on every run. Move them from
+Eleven test functions record workflow histories, and all are skipped on every run. Move them from
 `test_replay.py`, `test_resume.py`, `test_retry_keeps_work.py` and `test_fix_again_stronger.py` to
 `tests/run_service/record_histories.py`. pytest does not collect that name by itself, so they run only when named:
-`uv run pytest -q tests/run_service/record_histories.py`. Remove `MH_RECORD_HISTORIES`, and the exception for these
+`uv run pytest -q tests/run_service/record_histories.py`. Remove their skip conditions, and the exception for these
 skips in `.github/workflows/control-plane.yml`, so any skipped test fails the job. Update the docstring of
 `test_replay.py`. No recorded history changes.
+
+Keep `MH_RECORD_HISTORIES`. Fifteen places in nine files read it inside tests that run every time, and write a history
+that has no file yet when it is set. `test_replay.py` has two of them.
 
 Paths: tests/run_service, .github/workflows/control-plane.yml
 
@@ -233,11 +249,11 @@ check it as in part 1.
 | `trackers/github.py` `rewrite`, `self.mark` | Muxxy's label on a rewritten issue |
 | `tasks/approvals.py` `send_back`, `_show` | Which files and commit the approver saw |
 | `planner/close_removed.py` `_closed`, `link_changes.record` | The event for a closed issue |
-| `planner/service.py` `reopen`, `plan_one` | The plan of a reopened goal that needs one |
+| `planner/service.py` `reopen`, `plan_asked` | The plan of a reopened goal that needs one |
 | `planner/service.py` `reopen`, `sweep_one` | The sweep of a reopened goal at once |
 | `planner/issue_builder.py` `_split`, the last `kept.keep` | A finished split, so a retry pays for the model again |
 | `tasks/run_times.py`, `seen.for_user` in the cache key | Separate answers for each person who asks |
-| `planner/splits.py` and `config/prompts/split-issue.txt` | The question of which part needs which (PR #1357) |
+| `planner/splits.py` `DRAFT_SCHEMA`, the `needs` field | The answer that says which part needs which (PR #1357) |
 | `health/store.py`, `windows` where one problem is judged again | The comparison with deploys |
 | `run_service/activities.py`, `_poll_pause` in the waits for checks | The wait ends when its worker stops |
 
@@ -263,5 +279,6 @@ Paths: tests
 
 Commit `c48de7a0`, December 22, 2026, except these from December 23: the times in part 3, on `ec437d45` with four or
 five workers on a 10-core Mac, and the CI times, from the first five runs after PR #1998. One reader judged the 50
-candidates and the missed bugs, and nobody has checked those calls. The full evaluation is at
+candidates and the missed bugs. On December 23 the bugs in parts 1 and 8 were put back in, and the tests nearest the
+code all passed. Nobody has checked the calls on the 50. The full evaluation is at
 https://claude.ai/artifact/QgTy49r3Py8gXYzDynCL3S.
