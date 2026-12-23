@@ -119,7 +119,7 @@ async def test_wait_checks_passes_a_head_whose_only_failure_fails_on_the_base_to
 
 
 async def test_wait_checks_still_fails_a_head_on_a_failure_of_its_own(monkeypatch):
-    host = Host({"h1": [_run("tests", FAILED), _run("lint", FAILED)], "b1": [_run("lint", FAILED)]})
+    host = Host({"h1": [_run("tests", FAILED), _run("lint", FAILED)], "b1": [_run("tests"), _run("lint", FAILED)]})
     _on_github(monkeypatch, host)
     monkeypatch.setattr(activities.events, "emit", lambda *a, **k: None)
 

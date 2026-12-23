@@ -484,7 +484,7 @@ async def test_a_review_is_told_which_checks_passed_and_not_to_run_them_again():
     assert "Run each acceptance check with the bash tool." in alone and "$" not in alone
 
 
-async def test_wait_checks_names_the_checks_that_passed(monkeypatch):
+async def test_wait_checks_names_the_checks_that_passed_and_each_failed_one_with_its_summary(monkeypatch):
     from meta_harness.code_hosts import CheckRun
     from meta_harness.run_service.shared import ChecksRequest
 
@@ -500,7 +500,7 @@ async def test_wait_checks_names_the_checks_that_passed(monkeypatch):
     result = await ActivityEnvironment().run(
         activities.wait_checks, ChecksRequest(repo="o/r", head_sha="abc", task_id="t-1")
     )
-    assert result.state == "failed" and [f.name for f in result.failed] == ["deploy"]
+    assert result.state == "failed" and [(f.name, f.summary) for f in result.failed] == [("deploy", "x")]
     assert "tests" in result.passed and "deploy" not in result.passed
 
 

@@ -111,12 +111,13 @@ async def test_text_with_findings_is_rewritten_once_and_the_clean_rewrite_is_kep
     assert "rich tapestry" in asked[0]["prompt"], "the model is told what the scanner found"
 
 
-async def test_plain_text_is_posted_as_it_is_with_no_model_call():
+@pytest.mark.parametrize("text", [PLAIN, "The meta-harness merged it."], ids=["plain", "names-the-product"])
+async def test_plain_text_is_posted_as_it_is_with_no_model_call(text):
     asked: list = []
 
-    outcome = await writing.check(PLAIN, _gateway(PLAIN, asked=asked))
+    outcome = await writing.check(text, _gateway("The tool merged it.", asked=asked))
 
-    assert outcome.text == PLAIN and outcome.findings == 0 and not outcome.rewritten and asked == []
+    assert outcome.text == text and outcome.findings == 0 and not outcome.rewritten and asked == []
 
 
 @pytest.mark.parametrize(
