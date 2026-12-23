@@ -230,29 +230,21 @@ def test_a_pull_request_it_cannot_work_on_alone_is_refused_with_why(world, host,
 
 
 @pytest.mark.parametrize(
-    ("role", "made", "says"),
+    ("role", "merges"),
     [
-        ("admin", False, "Stop after Review, comment, and fix instead. When it's ready, you can merge it yourself."),
-        (
-            "muxxy_dev",
-            False,
-            "Stop after Review, comment, and fix instead. When it's ready, press Merge. A sysadmin has to approve it "
-            "before it goes in.",
-        ),
-        (
-            "admin",
-            True,
-            "This goal still stops after Review, comment, and fix. When it's ready, you can merge it yourself.",
-        ),
-        (
-            "muxxy_dev",
-            True,
-            "This goal still stops after Review, comment, and fix. When it's ready, press Merge. A sysadmin has to "
-            "approve it before it goes in.",
-        ),
+        ("admin", "When it's ready, you can merge it yourself."),
+        ("muxxy_dev", "When it's ready, Muxxy asks a sysadmin to merge it."),
+        ("user", "When it's ready, Muxxy asks a sysadmin to merge it."),
     ],
 )
-def test_on_muxxys_own_repo_it_never_merges_and_says_who_can(monkeypatch, role, made, says):
+@pytest.mark.parametrize(
+    ("made", "stops"),
+    [
+        (False, "Stop after Review, comment, and fix instead."),
+        (True, "This goal still stops after Review, comment, and fix."),
+    ],
+)
+def test_on_muxxys_own_repo_it_never_merges_and_says_who_can(monkeypatch, role, merges, made, stops):
     monkeypatch.setattr(pull_request_goal.muxxy_devs, "on_muxxy", lambda repos: True)
 
     with work.Work.as_user("pat@example.com", role).run():
@@ -263,7 +255,7 @@ def test_on_muxxys_own_repo_it_never_merges_and_says_who_can(monkeypatch, role, 
 
     assert str(refused.value) == (
         "Sorry, Muxxy can't merge this pull request by itself, because Muxxy didn't open it and it changes Muxxy's own "
-        f"code. {says}"
+        f"code. {stops} {merges}"
     )
 
 
@@ -308,13 +300,21 @@ def test_no_edit_turns_merging_on_for_a_pull_request_on_muxxys_own_repo(world, h
     with db.connect() as conn:
         with pytest.raises(errors.YoursToFix):
             store.update(conn, goal["id"], stops_after="merge")
+        # The pull request is still on Muxxy's own repo, whatever repos the goal names since.
+        conn.execute("UPDATE planner.goal SET repos = '{acme/other}' WHERE id = %s", (goal["id"],))
         with pytest.raises(errors.YoursToFix):
-            # The pull request is still on Muxxy's own repo, whatever repos the same save gives the goal.
-            store.update(conn, goal["id"], repos=["acme/other"], auto_merge=True)
+            store.update(conn, goal["id"], auto_merge=True)
+        conn.rollback()
     now = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
     assert (now["stop"], now["auto_merge"], now["title"]) == ("build", False, goal["title"]), "nothing of it is saved"
     renamed = client.patch(f"/v1/goals/{goal['id']}", json={"auto_merge": False, "title": "New"}, headers=OPERATOR)
     assert renamed.status_code == 200, "any other change is saved"
+    with db.connect() as conn:
+        conn.execute("UPDATE planner.goal SET auto_merge = true, stops_after = 'merge' WHERE id = %s", (goal["id"],))
+        kept, _ = store.update(conn, goal["id"], auto_merge=True, title="Newer")
+        assert kept["title"] == "Newer", "a save that turns nothing on is no request to merge"
+        off, _ = store.update(conn, goal["id"], auto_merge=False)
+        assert (off["stops_after"], off["auto_merge"]) == ("build", False), "merging can always be turned off"
 
 
 @pytest.mark.db
