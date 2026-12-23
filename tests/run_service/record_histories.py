@@ -1,6 +1,6 @@
 """Records the workflow histories that test_replay.py replays against the current code (its docstring says why).
 
-pytest does not collect this file by its name, so no run of the suite records or skips anything. After a workflow
+pytest collects only `test_*.py` files by itself, so these recorders run only when this file is named. After a workflow
 change behind its patch, add a scenario or a recorder here and run:
 
     uv run pytest -q tests/run_service/record_histories.py

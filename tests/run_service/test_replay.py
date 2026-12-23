@@ -9,12 +9,12 @@ the histories under tests/run_service/histories against the code as it is.
 
 The histories are recorded from the review loop's scripted runs, on the
 time-skipping test server. To add one after a workflow change that is meant
-to be recorded (behind its patch), add its scenario to record_histories.py
-and run:
+to be recorded (behind its patch), add a scenario or a recorder to
+record_histories.py and run:
 
     uv run pytest -q tests/run_service/record_histories.py
 
-which records each scenario there that has no file yet. Some tests of this
+which records each history there that has no file yet. Some tests of this
 folder record the run they check themselves, when their file is missing and
 MH_RECORD_HISTORIES=1 is set. Recorded files are never rewritten: they are
 the workflows a deploy would find running.
@@ -55,7 +55,7 @@ from meta_harness.run_service.shared import (
 )
 from meta_harness.run_service.workflows import RunTask
 
-from .test_review_loop import CHANGES, CLEAN, LIMIT_LOW, NEEDS_FIRST, QUEUE, REPO, Script, env  # noqa: F401 - env is a fixture
+from .test_review_loop import CLEAN, QUEUE, REPO, Script, env  # noqa: F401 - env is a fixture
 from .waits import beating
 
 HISTORIES = Path(__file__).with_name("histories")
