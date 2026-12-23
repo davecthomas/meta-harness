@@ -5659,7 +5659,8 @@ both raises an error.
   sandboxes reached their own limit (`memory`, from `scheduler.sandbox_slot`). Resizes lists each size asked for with
   the Restart button and each change of size in the last 90 days, with who asked, how it went and how long no sandbox
   could start (`resizes`, `costs/resizes.py`). That time is the drain around the change, from the scheduler's
-  `kill_switch_changed` events.
+  `kill_switch_changed` events. Who asked is a person, so only a reader of the users is told the name
+  (`resizes.unnamed`), and the page then says a sysadmin asked.
 - **The size the demand calls for:** `costs/sizing.py` works it out from each minute's demand
   (`scheduler.demand_minute`), where demand is the sandboxes alive and the work waiting for one:
   - A day's demand is the most sandboxes wanted for 10 minutes in a row: the lowest minute of each such run of minutes,

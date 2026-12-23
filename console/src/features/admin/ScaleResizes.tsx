@@ -16,7 +16,7 @@ export function ScaleResizes({ resizes }: { resizes: VmResize[] }) {
             <Text fw={600}>{resize.from_machine_type ? `${resize.from_machine_type} to ` : ""}{resize.machine_type}</Text>
             <Group gap="0 var(--mantine-spacing-md)" wrap="wrap">
               <Text size="sm" c="dimmed">{dateTimeWithZone(resize.at)}</Text>
-              <Text size="sm" c="dimmed">{resize.asked_by ? `Asked for by ${resize.asked_by}` : "Not asked for on this page"}</Text>
+              <Text size="sm" c="dimmed">{askedSaid(resize.asked_by)}</Text>
               {resize.outcome === "failed" ? <StateLabel state="attention">{wentSaid(resize)}</StateLabel> : <Text size="sm" c="dimmed">{wentSaid(resize)}</Text>}
               {resize.stopped_seconds !== null && <Text size="sm" c="dimmed">No sandbox could start for {duration(resize.stopped_seconds * 1000)}</Text>}
             </Group>
@@ -25,6 +25,12 @@ export function ScaleResizes({ resizes }: { resizes: VmResize[] }) {
       </Stack>
     </Paper>
   );
+}
+
+// Who asked. The name is left out for a viewer who reads no other user, and null when nobody asked on this page.
+function askedSaid(by: string | null | undefined): string {
+  if (by === undefined) return "Asked for by a sysadmin";
+  return by ? `Asked for by ${by}` : "Not asked for on this page";
 }
 
 function wentSaid(resize: VmResize): string {

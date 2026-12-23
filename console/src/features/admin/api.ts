@@ -445,12 +445,13 @@ export interface VmMemory {
 }
 
 // One resize of the VM (costs/resizes.py). asked_by and tries are null for one nobody asked for with the Restart
-// button. stopped_seconds: how long no sandbox could start, null when it has no record.
+// button, and asked_by is absent for a viewer who reads no other user. stopped_seconds: how long no sandbox could
+// start, null when it has no record.
 export interface VmResize {
   at: string;
   machine_type: string;
   from_machine_type: string | null;
-  asked_by: string | null;
+  asked_by?: string | null;
   outcome: SizeAsk["outcome"];
   tries: number | null;
   stopped_seconds: number | null;

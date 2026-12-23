@@ -234,15 +234,18 @@ test("the resizes say from which size to which, who asked, how it went and how l
         { ...RESIZE, at: "2026-12-06T12:00:00+00:00", outcome: "replaced", stopped_seconds: null },
         { ...RESIZE, at: "2026-12-05T12:00:00+00:00", outcome: "canceled", stopped_seconds: null },
         { ...RESIZE, at: "2026-12-04T12:00:00+00:00", asked_by: null, tries: null, stopped_seconds: null },
+        // What a viewer who reads no other user is served: a person asked, and their name is left out.
+        { ...RESIZE, at: "2026-12-03T12:00:00+00:00", asked_by: undefined, stopped_seconds: null },
       ]}
     />,
   );
   const rows = within(screen.getByTestId("scale-resizes")).getAllByRole("listitem").map((row) => row.textContent ?? "");
-  expect(rows).toHaveLength(6);
+  expect(rows).toHaveLength(7);
   expect(rows[0]).toContain("Waits for a deploy");
   expect(rows[1]).toMatch(/^e2-standard-32 to e2-highmem-16Dec 8, 2026, .*Asked for by adaDoneNo sandbox could start for 4 min$/);
   expect(rows[2]).toContain("Failed in 3 deploys");
   expect(rows[3]).toContain("Replaced by a later size");
   expect(rows[4]).toContain("Canceled");
   expect(rows[5]).toMatch(/Not asked for on this pageDone$/);
+  expect(rows[6]).toMatch(/Asked for by a sysadminDone$/);
 });

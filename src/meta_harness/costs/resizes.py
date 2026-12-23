@@ -64,6 +64,16 @@ def recent(conn: psycopg.Connection, events: Any, now: datetime) -> list[dict[st
     ]
 
 
+def unnamed(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The entries for a viewer who reads no other user (access_levels.USERS). Who asked for a resize is a person, so
+    an entry a person asked for comes without `asked_by`. One nobody asked for keeps its None, so the page still tells
+    the two apart."""
+    return [
+        {name: value for name, value in entry.items() if name != "asked_by"} if entry["asked_by"] else entry
+        for entry in entries
+    ]
+
+
 def _made(ask: restart.Ask, changes: list[Change]) -> Change | None:
     """The change of size a done ask led to: the last to its size before the ask was settled."""
     if ask.outcome != restart.DONE or ask.settled_at is None:

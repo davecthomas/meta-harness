@@ -218,6 +218,33 @@ def test_an_ask_and_the_change_it_led_to_are_one_resize(conn):
     assert events.asked[0]["event_type"] == "kill_switch_changed"
 
 
+def test_who_asked_for_a_resize_is_told_only_to_a_reader_of_the_users(conn, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from meta_harness import access_levels, owners
+
+    vm, small = machine.Size("e2-highmem-16", 12), machine.Size("e2-highmem-8", 4)
+    now = datetime.now(UTC)
+    machine.add(conn, Events(), vm, now - timedelta(days=60), None, "x")
+    machine.add(conn, Events(), small, now - timedelta(days=3), vm, "a deploy")
+    restart.ask(conn, "e2-highmem-16", "ada@example.com", now - timedelta(hours=1))
+    app = FastAPI()
+    scale.register(app, lambda: "pat@example.com", lambda first, last: 1)
+    reads: dict[str, bool] = {}
+    monkeypatch.setattr(owners, "reads_area", lambda area: reads[area])
+    with TestClient(app) as client:
+        reads[access_levels.USERS] = True
+        told = client.get("/v1/costs/scale").json()["resizes"]
+        reads[access_levels.USERS] = False
+        untold = client.get("/v1/costs/scale").json()["resizes"]
+
+    assert [r.get("asked_by", "left out") for r in told] == ["ada@example.com", None]
+    # A person asked for the first, so their name is left out. Nobody asked for the second, and it still says so.
+    assert [r.get("asked_by", "left out") for r in untold] == ["left out", None]
+    assert [{**r, "asked_by": None} for r in untold] == [{**r, "asked_by": None} for r in told]
+
+
 def test_the_resizes_are_listed_while_the_event_service_does_not_answer(conn):
     class Down(Events):
         def read(self, *args: Any, **filters: Any) -> dict:

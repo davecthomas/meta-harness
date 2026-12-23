@@ -30,7 +30,7 @@ from typing import Any, Callable
 import psycopg
 from fastapi import Depends, FastAPI
 
-from meta_harness import capacity, db
+from meta_harness import access_levels, capacity, db, owners
 from meta_harness.costs import compare, machine
 from meta_harness.work import Work
 
@@ -257,9 +257,14 @@ def register(
     def scale(who: str = Depends(operator)) -> dict:
         """Each machine type Muxxy may run on: its run slots, and what Muxxy would cost
         per day, per month and per task on it, from the last 7 days' costs. With them, the size its demand calls for
-        and its resizes (answer). Only a sysadmin sees it, since it counts every user's work and the cloud bill."""
+        and its resizes (answer). Only a sysadmin sees it, since it counts every user's work and the cloud bill. Who
+        asked for a resize is a person, so only a reader of the users is told (resizes.unnamed)."""
+        from meta_harness.costs import resizes
+
+        names_people = owners.reads_area(access_levels.USERS)
         with Work.for_deployment("an admin's model of each machine size").run(), db.session(autocommit=True) as conn:
-            return answer(conn, datetime.now(UTC), delivered, events)
+            found = answer(conn, datetime.now(UTC), delivered, events)
+        return found if names_people else {**found, "resizes": resizes.unnamed(found["resizes"])}
 
     @app.get("/v1/costs/scale/now")
     def scale_now(who: str = Depends(operator)) -> dict:
