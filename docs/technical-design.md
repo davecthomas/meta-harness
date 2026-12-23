@@ -5301,9 +5301,9 @@ both raises an error.
   and repos the events named. `everything` is true for a timer's turn and for an event that names none of these.
   `by_timer` tells the two apart.
 - **Beside the timer's turn:** a pass that says `beside_timer` runs an event's turn while its timer's turn runs, so a
-  change never waits for a long timer's turn to end. Two timer's turns still never overlap, and neither do two
-  events' turns. The timer's turn then leaves a wake to the event's turn, and its next turn is due from when it
-  ended. The planner's sweep says so, and each of its steps holds the goal it works on.
+  change never waits for a long timer's turn to end. The timer's turn starts when it is due, whatever event's turn
+  runs. Two timer's turns still never overlap, and neither do two events' turns. The timer's turn then leaves a wake
+  to the event's turn, and its next turn is due from when it ended. The planner's sweep says so, and each of its steps holds the goal it works on.
 - **A turn for each goal:** a pass that says `per_goal` keeps a line of waiting events for each goal an event names,
   and one more for the events that name no goal. A line has one woken turn at a time, and its turns start at least 10
   seconds apart. The turns of up to four lines run at once (`WOKEN_AT_ONCE`), beside the timer's turn, and a line

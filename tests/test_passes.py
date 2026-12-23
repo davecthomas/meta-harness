@@ -1000,26 +1000,31 @@ async def test_what_a_goals_turn_records_about_another_goal_wakes_that_goal_once
     the same turn. What the timer's turn records starts the goal's turn at once: that turn comes back to every goal
     itself."""
     events = Records(monkeypatch)
-    recorded = asyncio.Event()
+    by_goal, by_timer = "o/r#2", "o/r#7"
 
     class Starts(Lines):
         async def does(self, woken: passes.Woken) -> None:
-            if "g-1" in woken.goals or (woken.by_timer and self.timers() > 1):
-                await events.record(goal="g-2", ref="o/r#2")
-                recorded.set()
+            if "g-1" in woken.goals:
+                await events.record(goal="g-2", ref=by_goal)
+            elif woken.by_timer and self.timers() > 1:
+                await events.record(goal="g-2", ref=by_timer)
             await super().does(woken)
 
-    def comes_back() -> None:
-        sent = events.sent[-1]
+    def recorded(ref: str) -> list[dict]:
+        return [sent for sent in list(events.sent) if sent["payload"]["ref"] == ref]
+
+    def comes_back(ref: str) -> None:
+        [sent] = recorded(ref)
         passes.hear({**sent, "goal_id": sent["tags"]["goal_id"]})
 
+    # The timer's second turn records its change whenever it comes, and runs on until the test ends.
     pass_ = Starts("issue_closed", seconds=0.3)
     try:
         await asyncio.wait_for(pass_.first.wait(), 5)
         pass_.timer_goes.clear()
         passes.hear(_event(goal="g-1"))
-        await asyncio.wait_for(recorded.wait(), 5)
-        comes_back()
+        await pass_.until(lambda: bool(recorded(by_goal)))
+        comes_back(by_goal)
         passes.hear(_event(goal="g-2", payload={"ref": "o/r#9"}))
         passes.hear(_event(goal="g-3"))
         await pass_.until(lambda: pass_.began == ["g-1", "g-3"])
@@ -1029,10 +1034,9 @@ async def test_what_a_goals_turn_records_about_another_goal_wakes_that_goal_once
         await pass_.until(lambda: not pass_.running[False])
         assert pass_.began == ["g-1", "g-3", "g-2"], "one turn for what the first turn recorded and what came with it"
 
-        # The timer's next turn records the same change, and runs on: the goal's turn starts beside it.
-        recorded.clear()
-        await asyncio.wait_for(recorded.wait(), 5)
-        comes_back()
+        # What the timer's turn records starts the goal's turn beside it.
+        await pass_.until(lambda: bool(recorded(by_timer)))
+        comes_back(by_timer)
         await pass_.until(lambda: pass_.began == ["g-1", "g-3", "g-2", "g-2"])
         assert pass_.running[True] == 1, "while the timer's turn that recorded it still runs"
     finally:
