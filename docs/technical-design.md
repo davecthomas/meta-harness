@@ -438,7 +438,9 @@ could try to mislead it. Neither can be trusted with credentials or the host.
   its lease, and keeps it (`sandbox.services_for`).
 
 **Connections.** The worker manages containers through Docker. It reaches the harness server through the proxy's
-control listener, which accepts connections only from the host.
+control listener, which accepts connections only from the host. The listener binds the proxy's address on its
+ordinary network: the one its route out leaves by (`ordinary_address`). The hostname is no guide, since Docker
+may start the proxy again on several runs' networks and point the hostname at one of those.
 
 **When they fail.** If a sandbox cannot start, Muxxy takes the same run up again ([Running a
 candidate](#running-a-candidate)). If its image isn't on the machine, Muxxy tries the next candidate. By default, the worker checks the proxy and test database every 15 seconds. If one
