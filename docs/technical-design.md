@@ -5834,8 +5834,11 @@ with one file, the tab's component, and one line in that list. `GoalPage.tsx` ho
 component takes `GoalTabProps`: the goal and what the page has read about it.
 
 - **URL:** the selected tab is the address's `?tab=<id>`, so a link, a reload, Back and Forward open it. An unknown
-  or missing value falls back to `openingTab(status)`: Plan while the goal is planning, Work while it is active,
-  otherwise Overview. The fallback writes nothing to the address. A `?do=` link opens the tab that holds its action.
+  or missing value falls back to `openingTab(status)`: Plan while the goal's status is `planning`, Work while it is
+  `active` (with an intake open or not), otherwise Overview. The opening tab is chosen once per goal, from the first
+  row the page shows for it, and stays until the person picks a tab or follows a link that names one (the shared hook
+  `chosenOnce.ts`, which the Work tab's Board or Table choice uses too). A new goal in the same mounted page chooses
+  again. The fallback writes nothing to the address. A `?do=` link opens the tab that holds its action.
 - **Hidden tabs:** every panel stays mounted and a hidden one is only `display: none`. Its effects, live updates and
   fetches keep running, so a tab shows current data when chosen. The page keeps each tab's scroll position.
 - **What the viewer may do:** the goal's row serves the moves its viewer may make now (`goal_moves.moves`): every move
