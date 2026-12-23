@@ -5255,7 +5255,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A goal starts or stops watching a label | `goal_watch_set` | The label watch looks for the label's new issues. | The goal's owner, in Needs you. |
 | A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
 | A change to Muxxy waits for approval, is approved or is sent back | `approval_waits`, `approval_given`, `approval_sent_back` | An answer moves the change in the same request. | Whoever may approve it, or its author once it is sent back, in Needs you. |
-| A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. | Nobody. |
+| A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The VM size plan looks again. | Nobody. |
 | A user's role changes, or their access ends | `user_role_changed`, `user_deprovisioned` | Muxxy ends what a former Muxxy dev has open on Muxxy's own repo. | Nobody. |
 | A user adds or removes a key or a GitHub connection | `user_key_set`, `user_key_removed`, `github_connected`, `github_disconnected` | Nothing. | The user, in Needs you. |
 | A user signs in for the first time | `user_first_sign_in` | Nothing. | Every sysadmin, in the Inbox. |
@@ -5264,7 +5264,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin, in Needs you. |
 | System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
 | A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
-| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: VM size plan, admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, shipped version. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, shipped version. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 
