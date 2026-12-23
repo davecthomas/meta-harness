@@ -188,11 +188,25 @@ class Priced:
     slots: int
     usd_per_hour: Decimal
 
+    def said(self) -> dict[str, Any]:
+        """What the console says of the size: its slots, and what the VM alone costs per month at it."""
+        return {
+            "machine_type": self.machine_type,
+            "slots": self.slots,
+            "usd_per_month": per_month(self.usd_per_hour),
+        }
 
-def priced() -> list[Priced]:
-    """Every machine type in Machine prices."""
-    sandbox = scale.sandbox_gb()
-    return [Priced(m["machine_type"], scale.slots_of(m, sandbox), m["usd_per_hour"]) for m in scale.machines()]
+
+def per_month(usd_per_hour: Decimal) -> float:
+    """An hourly price as a cost per month, to the cent."""
+    return round(float(scale.a_month(usd_per_hour)), 2)
+
+
+def priced(prices: dict[str, Any] | None = None, sandbox: float | None = None) -> list[Priced]:
+    """Every machine type in Machine prices. prices: that kind's document, and sandbox: the memory a run's sandbox may
+    use, each as saved when it is None."""
+    memory = scale.sandbox_gb() if sandbox is None else sandbox
+    return [Priced(m["machine_type"], scale.slots_of(m, memory), m["usd_per_hour"]) for m in scale.machines(prices)]
 
 
 @dataclass(frozen=True)

@@ -251,7 +251,7 @@ test("the switch and the two sizes save through the settings, each as a version 
   const field = screen.getByRole("combobox", { name: "Most task sandboxes at once" });
   fireEvent.change(field, { target: { value: "z9-huge-1" } });
   fireEvent.keyDown(field, { key: "Enter" });
-  expect(await screen.findByText("Machine prices has no machine type named z9-huge-1: pick one from the list, or leave it empty for automatic")).toBeTruthy();
+  expect(await screen.findByText("Machine prices has no size named z9-huge-1: pick one from the list, or leave it empty for automatic")).toBeTruthy();
   expect(sent).toEqual([]);
   fireEvent.change(field, { target: { value: "n2-standard-48" } });
   fireEvent.keyDown(field, { key: "Enter" });
@@ -340,10 +340,10 @@ test("an emptied size names none until the page has read the sizes with none set
 });
 
 test.each<[string, Partial<AutoscaleStanding>, string | null]>([
-  ["on", { on: true, between: BETWEEN }, "The server runs 12 task sandboxes at once now, for $528 per month."],
-  ["off", { on: false, between: BETWEEN }, "The server runs 12 task sandboxes at once now, for $528 per month."],
-  ["a VM of one slot", { on: true, between: { ...BETWEEN, now: { ...BETWEEN.now, slots: 1 } } }, "The server runs 1 task sandbox at once now, for $528 per month."],
-  ["a VM whose price is not known", { on: true, between: { ...BETWEEN, now: { ...BETWEEN.now, usd_per_month: null } } }, "The server runs 12 task sandboxes at once now."],
+  ["on", { on: true, between: BETWEEN }, "The server can run 12 task sandboxes at once now, for $528 per month."],
+  ["off", { on: false, between: BETWEEN }, "The server can run 12 task sandboxes at once now, for $528 per month."],
+  ["a VM of one slot", { on: true, between: { ...BETWEEN, now: { ...BETWEEN.now, slots: 1 } } }, "The server can run 1 task sandbox at once now, for $528 per month."],
+  ["a VM whose price is not known", { on: true, between: { ...BETWEEN, now: { ...BETWEEN.now, usd_per_month: null } } }, "The server can run 12 task sandboxes at once now."],
   ["a VM whose size is not known", { on: true, between: { ...BETWEEN, now: null } }, null],
   ["a VM whose slots are not known", { on: true, between: { ...BETWEEN, now: { ...BETWEEN.now, slots: null } } }, null],
   ["no size it may pick", { on: true, between: null }, null],
@@ -372,7 +372,7 @@ test("the tile's info says the spare Muxxy adds, and nothing of it when there is
 
 test("a saved size Machine prices no longer lists is marked, and a link opens its field", async () => {
   showScaling({ on: true, waits: "", machine_type: null }, { autoscale: true, autoscale_ceiling: "n2-highmem-64" }, "/sysadmin/scale?field=autoscale_ceiling");
-  expect((await screen.findByTestId("autoscale_ceiling-unlisted")).textContent).toBe("Machine prices has no machine type named n2-highmem-64");
+  expect((await screen.findByTestId("autoscale_ceiling-unlisted")).textContent).toBe("Machine prices has no size named n2-highmem-64");
   expect(screen.getByRole("combobox", { name: "Most task sandboxes at once" })).toBeTruthy();
   expect(screen.queryByRole("combobox", { name: "Fewest task sandboxes at once" })).toBeNull();
 });

@@ -33,7 +33,7 @@ BEGINS = "<!-- signals.table() begins: write it again with `uv run python -m met
 ENDS = "<!-- signals.table() ends -->"
 
 GOAL_TURN, TASK_MANAGER = "sweep", "supervisor"
-SIGN_IN, LABEL_WATCH, VM_SIZE = "tracker sign-in check", "label watch", "Server size plan"
+SIGN_IN, LABEL_WATCH, VM_SIZE = "tracker sign-in check", "label watch", "VM size plan"
 # How the table names the passes a reader knows by another name.
 CALLED = {**{name: f"the {called}" for name, called in event_checks.NAMES.items()}, former_devs.NAME: "Muxxy"}
 

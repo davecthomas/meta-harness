@@ -515,8 +515,9 @@ export function answer(world: World, url: URL): unknown {
       const [active] = configVersions(kind);
       return { kind, title, description, version: active.version, edited_by: active.edited_by, created_at: active.created_at };
     });
-    const size = { type: "choice", section: "runs", default: null, choices: SCALE.sizes.map((s) => s.machine_type) };
-    const advanced = { autoscale: { type: "switch", section: "runs", default: false }, autoscale_ceiling: size, autoscale_floor: size };
+    const servers = SCALE.sizes.map((s) => ({ machine_type: s.machine_type, slots: s.slots, usd_per_month: Math.round(s.usd_per_hour * 24 * 30.4 * 100) / 100 }));
+    const size = { type: "choice", section: "runs", default: null, choices: servers.map((s) => s.machine_type), servers };
+    const advanced = { autoscale: { type: "switch", section: "runs", default: false }, autoscale_ceiling: { ...size, automatic: servers[servers.length - 1] }, autoscale_floor: { ...size, automatic: servers[0] } };
     return { source: "db", max_sandboxes: 8, autoscale: true, advanced, kinds };
   }
   if (path === "/v1/config/models") return { models: [OPUS, SONNET, HAIKU].map((name) => ({ name, engine: name.split(":")[0], model: name.split(":")[1], status: "priced" })) };

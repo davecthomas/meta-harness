@@ -33,14 +33,14 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 
 from meta_harness import db, errors
-from meta_harness.costs import machine, restart, scale, sizing
+from meta_harness.costs import machine, restart, sizing
 from meta_harness.scheduler import slots
 from meta_harness.work import Work
 
 log = logging.getLogger("meta_harness.costs")
 
 # The pass, as passes.every names it.
-NAME = "Server size plan"
+NAME = "VM size plan"
 EVERY_SECONDS = 300.0
 EVENT = "vm_size_planned"
 # How long a larger size waits for a quiet moment.
@@ -300,20 +300,16 @@ def _between(found: _Now) -> dict[str, Any] | None:
     if left and (found.runs is None or found.runs.machine_type not in prices):
         return None
 
-    def said(size: sizing.Priced | machine.Size) -> dict[str, Any]:
-        price = prices.get(size.machine_type)
-        return {
-            "machine_type": size.machine_type,
-            "slots": size.slots,
-            "usd_per_month": None if price is None else round(float(scale.a_month(price)), 2),
-        }
-
     smallest, largest = ends
-    return {
-        "smallest": said(smallest),
-        "largest": said(largest),
-        "now": said(found.runs) if found.runs else None,
-    }
+    now = None
+    if found.runs:
+        price = prices.get(found.runs.machine_type)
+        now = {
+            "machine_type": found.runs.machine_type,
+            "slots": found.runs.slots,
+            "usd_per_month": None if price is None else sizing.per_month(price),
+        }
+    return {"smallest": smallest.said(), "largest": largest.said(), "now": now}
 
 
 def needs(conn: psycopg.Connection, now: datetime) -> dict[str, Any]:

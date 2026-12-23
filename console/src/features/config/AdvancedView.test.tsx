@@ -525,9 +525,33 @@ test("a choice with no default says what its empty field means, takes a value fr
   expect(row.getByText("Automatic")).toBeTruthy();
   fireEvent.click(row.getByRole("button", { name: "Edit Most task sandboxes at once" }));
   choose("Most task sandboxes at once", "z9-huge-1");
-  expect(await screen.findByText("Machine prices has no machine type named z9-huge-1: pick one from the list, or leave it empty for automatic")).toBeTruthy();
+  expect(await screen.findByText("Machine prices has no size named z9-huge-1: pick one from the list, or leave it empty for automatic")).toBeTruthy();
   choose("Most task sandboxes at once", "n2-highmem-32");
   await waitFor(() => expect(staged().autoscale_ceiling).toBe("n2-highmem-32"));
-  // This page reads no slots or costs, so a saved size shows its machine type.
+  // A service that does not serve what each size runs and costs leaves the machine type.
   expect(row.getByText("n2-highmem-32")).toBeTruthy();
+});
+
+test("a limit of auto-scaling reads as its task sandboxes and its cost per month, as on Scale and cost, and saves its machine type", async () => {
+  const small = { machine_type: "e2-highmem-16", slots: 12, usd_per_month: 527.57 };
+  const large = { machine_type: "n2-highmem-32", slots: 28, usd_per_month: 1529.39 };
+  const limit = { ...SERVED.autoscale_ceiling, servers: [small, large], automatic: large };
+  show(<Staged start={{}} served={{ ...SERVED, autoscale_ceiling: limit }} />);
+  const row = rowOf("autoscale_ceiling");
+  expect(row.getByText("Automatic (28, $1,529 per month)")).toBeTruthy();
+
+  fireEvent.click(row.getByRole("button", { name: "Edit Most task sandboxes at once" }));
+  fireEvent.focus(screen.getByRole("combobox", { name: "Most task sandboxes at once" }));
+  expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual(["12, $528 per month (e2-highmem-16)", "28, $1,529 per month (n2-highmem-32)"]);
+  choose("Most task sandboxes at once", "12, $528 per month (e2-highmem-16)");
+  await waitFor(() => expect(staged()).toEqual({ autoscale_ceiling: "e2-highmem-16" }));
+  expect(row.getByText("12, $528 per month")).toBeTruthy();
+});
+
+test("a saved limit that has left Machine prices is marked, and shows its machine type", () => {
+  const servers = [{ machine_type: "e2-highmem-16", slots: 12, usd_per_month: 527.57 }];
+  show(<Staged start={{ autoscale_ceiling: "n2-highmem-64" }} served={{ ...SERVED, autoscale_ceiling: { ...SERVED.autoscale_ceiling, servers, automatic: servers[0] } }} />);
+  const row = rowOf("autoscale_ceiling");
+  expect(row.getByText("n2-highmem-64")).toBeTruthy();
+  expect(row.getByText("Machine prices has no size named n2-highmem-64")).toBeTruthy();
 });

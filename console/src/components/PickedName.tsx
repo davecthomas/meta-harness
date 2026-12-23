@@ -15,7 +15,8 @@ export type PickedNameProps = {
   where: string;
   value: string;
   // How the value reads when it is not being edited, and how a name reads in the list to pick from. Left out: as the
-  // name itself. A name's own spelling is taken as well as the words the list shows for it.
+  // name itself. A name's own spelling is taken as well as the words the list shows for it, and so are words that end
+  // in "(<name>)", which the field may hold from before its words changed.
   shown?: string;
   said?: (name: string) => string;
   // Shown when there is no value.
@@ -46,7 +47,11 @@ export type PickedNameProps = {
 export function PickedName(props: PickedNameProps) {
   const { known, said = (name: string) => name } = props;
   // The name a draft stands for: one on the list by its words or its spelling, else what was typed.
-  const named = (draft: string) => (known ?? []).find((name) => said(name) === draft.trim()) ?? onList(known, draft) ?? draft.trim();
+  const named = (draft: string) => {
+    const typed = draft.trim();
+    const ending = props.said && /\(([^()]+)\)$/.exec(typed)?.[1];
+    return (known ?? []).find((name) => said(name) === typed) ?? onList(known, typed) ?? (ending ? onList(known, ending) : undefined) ?? typed;
+  };
   const listed = !!known?.length || (!!props.strict && known !== null && !props.unreadable);
   return (
     <div>
@@ -68,6 +73,7 @@ export function PickedName(props: PickedNameProps) {
             aria-label={props.label}
             size="xs"
             w={props.said ? 320 : 220}
+            maw="100%"
             placeholder={known === null && !props.unreadable ? "Loading…" : known?.length ? `Pick ${/^[aeiou]/i.test(props.what) ? "an" : "a"} ${props.what}` : listed ? `No ${props.what} to pick` : "Type its name"}
             value={draft.value}
             onChange={draft.onChange}

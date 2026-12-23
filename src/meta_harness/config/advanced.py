@@ -37,6 +37,7 @@ from meta_harness.config.kinds import (
 )
 
 if TYPE_CHECKING:
+    from meta_harness.costs import sizing
     import psycopg
 
 log = logging.getLogger("meta_harness.settings")
@@ -690,6 +691,8 @@ SETTINGS: dict[str, Setting] = {
 
 # The other kinds a setting's range reads.
 READS = tuple(sorted({kind for setting in SETTINGS.values() for kind in setting.reads}))
+# The other kinds `served` reads: a size's run slots come from the harness profiles' memory.
+SERVED_FROM = (*READS, "profiles")
 # The settings that moved here from another kind: the kind and the dotted path of the key there, which the seed
 # copies from.
 MOVED: dict[str, tuple[str, str]] = {
@@ -858,6 +861,8 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]] | None = N
     return reasons or _autoscale_problems(document, others)
 
 
+# The two sizes Muxxy keeps its VM between, the largest first.
+_LIMITS = ("autoscale_ceiling", "autoscale_floor")
 # What a save says when the two sizes Muxxy keeps its VM between do not fit each other. The console shows it at the size
 # it is about (advanced.ts `refused`).
 PICK_FLOOR = "Fewest task sandboxes at once must be no more than the most."
@@ -866,25 +871,34 @@ PICK_FLOOR = "Fewest task sandboxes at once must be no more than the most."
 def _autoscale_problems(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[str]:
     """Why a document whose settings are each fine is refused for what the three autoscale ones say together. A size
     that has left Machine prices is refused only with auto-scaling on, so a save can always turn it off."""
-    on, sizes = document.get("autoscale") is True, ("autoscale_ceiling", "autoscale_floor")
-    if on:
-        gone = [r for key in sizes if key in document for r in _choice(SETTINGS[key], document[key], others, False)]
+    if document.get("autoscale") is True:
+        gone = [r for key in _LIMITS if key in document for r in _choice(SETTINGS[key], document[key], others, False)]
         if gone:
             return gone
-    ceiling, floor = (document.get(key) for key in sizes)
+    ceiling, floor = (document.get(key) for key in _LIMITS)
     if not ceiling or not floor:
         return []
-    slots = _slots_of_machines(others)
+    slots = {size.machine_type: size.slots for size in _servers(others)}
     return [PICK_FLOOR] if ceiling in slots and slots.get(floor, 0) > slots[ceiling] else []
 
 
-def _slots_of_machines(others: dict[str, dict[str, Any]]) -> dict[str, int]:
-    """The run slots of each machine type in Machine prices, at the largest harness profile's memory."""
+def _servers(others: dict[str, dict[str, Any]]) -> "list[sizing.Priced]":
+    """Each machine type in Machine prices with its run slots, at the largest harness profile's memory."""
     from meta_harness import capacity
-    from meta_harness.costs import scale
+    from meta_harness.costs import sizing
 
     sandbox = capacity.largest_sandbox_gb(_document("profiles", others).get("profiles") or {})
-    return {m["machine_type"]: scale.slots_of(m, sandbox) for m in scale.machines(_document("machine_prices", others))}
+    return sizing.priced(_document("machine_prices", others), sandbox)
+
+
+def _automatic(key: str, document: dict[str, Any], sizes: "list[sizing.Priced]") -> dict[str, Any] | None:
+    """The size that stands for one of auto-scaling's two while its field is empty, given the other one saved. None
+    when Machine prices holds no size to pick."""
+    from meta_harness.costs import sizing
+
+    ceiling, floor = (None if limit == key else document.get(limit) for limit in _LIMITS)
+    ends = sizing.span(sizing.Rule(minutes=0, repeat_days=0, days=0, ceiling=ceiling, floor=floor), sizes, None)
+    return ends[1 if key == "autoscale_ceiling" else 0].said() if ends else None
 
 
 def turn_off_autoscale(conn: "psycopg.Connection", who: str, note: str) -> dict[str, Any] | None:
@@ -1137,8 +1151,11 @@ def served(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> dict[
     default, and least, above and most where its type has them, with or_zero when 0 is taken too and switch_on for a
     number the tab shows as a switch. A choice setting serves every value a save takes (choices). A size setting
     serves the default of each size, and the setting a size left out takes (falls_to). document: the active Advanced document, which a size's
-    default reads; others: the other kinds' active documents, which a range reads."""
+    default reads; others: the other kinds' active documents (SERVED_FROM). The two sizes of auto-scaling also serve
+    how many task sandboxes each size runs and what it costs (servers), and the size that stands for an empty field
+    (automatic), since their fields say both."""
     found: dict[str, dict[str, Any]] = {}
+    sizes = _servers(others)
     for setting in SETTINGS.values():
         kind = setting.each if setting.type == SIZES else setting.type
         most = setting.most(others)
@@ -1168,6 +1185,9 @@ def served(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> dict[
             entry["switch_on"] = setting.switch_on
         if setting.type == CHOICE:
             entry["choices"] = setting.choices(others)
+        if setting.key in _LIMITS:
+            entry["servers"] = [size.said() for size in sizes]
+            entry["automatic"] = _automatic(setting.key, document, sizes)
         found[setting.key] = entry
     return found
 

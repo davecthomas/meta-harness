@@ -11,11 +11,12 @@ import { ErrorAlert, Facts } from "../../components/ui";
 import { useData } from "../../data";
 import { counted, monthDay, moneyWhole, number, time } from "../../display";
 import { advancedSetting, emptiedHint } from "../config/advanced";
+import { limitWords } from "../config/limitWords";
 import { SCALE } from "./scaleCommands";
 import { spareSaid, withSpare } from "./ScaleDemand";
 
 // Auto-scaling: whether Muxxy moves the VM to the size its work needs, the most and the fewest task sandboxes it may
-// have and what each costs, what the VM runs now, and where the next move stands, with the button that state has. The sentences work nothing out: the plan says what the work
+// have and what each costs, what the VM can run now, and where the next move stands, with the button that state has. The sentences work nothing out: the plan says what the work
 // wanted (costs/sizing.py), and `autoscale` the sizes and why Muxxy has not moved (costs/autoscale.py). field: the
 // setting a link opened.
 
@@ -26,9 +27,6 @@ export const taskSandboxes = (count: number): string => counted(count, "task san
 // (n2-highmem-32)", or its machine type alone when its slots are not known.
 export const serverSaid = (machineType: string, slots: number | null | undefined): string =>
   slots == null ? machineType : `a server for ${taskSandboxes(slots)} (${machineType})`;
-
-// A size as a limit shows it: "28, $1,529 per month".
-const limitSaid = (size: VmSizeCost): string => `${number(size.slots)}, ${moneyWhole(size.usd_per_month)} per month`;
 
 export function ScaleAutoscale({ autoscale, plan, demand, listed, deploysUrl, field, onPick }: {
   autoscale: AutoscaleStanding;
@@ -102,11 +100,9 @@ function AutoscaleFields({ field, autoscale, listed }: { field: string | null; a
     ["autoscale_ceiling", ceiling ? undefined : between?.largest],
     ["autoscale_floor", floor ? undefined : between?.smallest],
   ];
-  const of = (name: unknown) => listed.find((size) => size.machine_type === name);
   const limits = ends.map(([key, standsIn]): [string, ReactNode, string] => {
     const setting = advancedSetting(key);
     const value = document[key];
-    const size = of(value);
     return [
       setting.label,
       <PickedName
@@ -115,12 +111,7 @@ function AutoscaleFields({ field, autoscale, listed }: { field: string | null; a
         what={setting.what ?? ""}
         where={setting.where ?? ""}
         value={typeof value === "string" ? value : ""}
-        shown={size && limitSaid(size)}
-        said={(name) => {
-          const named = of(name);
-          return named ? `${limitSaid(named)} (${name})` : name;
-        }}
-        empty={`${setting.empty}${standsIn ? ` (${limitSaid(standsIn)})` : ""}`}
+        {...limitWords(value, listed, setting.empty ?? "", standsIn)}
         emptied={emptiedHint(setting)}
         known={served?.[key]?.choices ?? null}
         unreadable={served?.[key]?.choices ? null : "the list was not sent"}
@@ -160,7 +151,7 @@ export function autoscaleSaid(autoscale: AutoscaleStanding, plan: VmPlan | null,
   }
   const spare = spareSaid(plan);
   const wanted = `${demandSaid(plan, runs)}.${nextDaysSaid(plan, runs)}${spare && ` With ${spare}, the server needs room for ${number(withSpare(plan))}.`}`;
-  const room = runs === null ? "" : spare ? ` It runs ${number(runs)}.` : ` The server can run ${number(runs)}.`;
+  const room = runs === null ? "" : spare ? ` It can run ${number(runs)}.` : ` The server can run ${number(runs)}.`;
   switch (waits) {
     case "days":
       return `Muxxy moves to ${to} ${records}`;
@@ -175,17 +166,17 @@ export function autoscaleSaid(autoscale: AutoscaleStanding, plan: VmPlan | null,
       if (!autoscale.ceiling) return `${wanted}${room} Machine prices lists no larger server.`;
       if (!listed.some((size) => size.machine_type === autoscale.ceiling))
         return `${wanted}${room} Muxxy moves to a larger server once you pick a size in Machine prices for ${advancedSetting("autoscale_ceiling").label}.`;
-      return `${wanted}${room} ${runs === null ? "The server runs" : "That is"} the most task sandboxes auto-scaling may use.`;
+      return `${wanted}${room} ${runs === null ? "The server can run" : "That is"} the most task sandboxes auto-scaling may use.`;
     default:
       return `${wanted}${room}`;
   }
 }
 
-// How many task sandboxes the VM runs at once now, and what it costs per month. Empty when that is not known.
+// How many task sandboxes the VM can run at once now, which the task policy may hold to fewer, and what it costs per month. Empty when that is not known.
 function nowSaid({ between }: AutoscaleStanding): string {
   const now = between?.now;
   if (!now || now.slots === null) return "";
-  return `The server runs ${taskSandboxes(now.slots)} at once now${now.usd_per_month === null ? "" : `, for ${moneyWhole(now.usd_per_month)} per month`}.`;
+  return `The server can run ${taskSandboxes(now.slots)} at once now${now.usd_per_month === null ? "" : `, for ${moneyWhole(now.usd_per_month)} per month`}.`;
 }
 
 // When a move happens: at the first quiet moment Muxxy may start a deploy in, or at a set time whatever runs. counts:

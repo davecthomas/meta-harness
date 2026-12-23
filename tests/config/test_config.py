@@ -92,6 +92,22 @@ def test_every_kind_is_seeded_from_its_file_on_first_read(client):
     assert client.get("/v1/config/profiles").json()["document"] == PROFILES
 
 
+def test_the_two_limits_of_auto_scaling_count_task_sandboxes_at_the_saved_harness_profiles(client):
+    """A profile that takes more memory leaves room for fewer on each size, and the Advanced tab says so."""
+
+    def most() -> int:
+        return client.get("/v1/config").json()["advanced"]["autoscale_ceiling"]["automatic"]["slots"]
+
+    before = most()
+    profiles = client.get("/v1/config/profiles").json()["document"]["profiles"]
+    larger = {
+        name: {**one, "resources": {**(one.get("resources") or {}), "memory_gb": 30}} for name, one in profiles.items()
+    }
+    saved = client.put("/v1/config/profiles", json={"document": {"profiles": larger}, "note": "more memory"})
+    assert saved.status_code == 200, saved.text
+    assert 0 < most() < before
+
+
 def test_the_planning_configuration_is_seeded_edited_and_checked_against_the_profiles(client):
     seeded = client.get("/v1/config/planning").json()
     assert seeded["version"] == 1 and seeded["document"]["goals"] == "all"

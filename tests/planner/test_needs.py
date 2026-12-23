@@ -793,7 +793,7 @@ def test_the_resize_need_says_only_what_the_days_show():
 def test_the_resize_need_says_the_spare_when_it_adds_a_sandbox():
     larger = _due(slots_needed=11, spare_percent=15, slots_with_spare=13, more_per_month=Decimal("1001.76"))
     assert actions.resize_said(larger) == (
-        "Work wanted 11 task sandboxes on 2 days. With 15% spare, the server needs room for 13, and it runs 12. "
+        "Work wanted 11 task sandboxes on 2 days. With 15% spare, the server needs room for 13, and it can run 12. "
         "A server for 28 task sandboxes (n2-highmem-32) costs $1,002 more per month."
     )
     # What the VM holds is not known.
@@ -814,7 +814,7 @@ def test_the_resize_need_says_the_spare_when_it_adds_a_sandbox():
     )
     assert actions.resize_said(smaller) == (
         "Work wanted more than 3 task sandboxes on only 2 days. Those days count as 1 day, since they are next to "
-        "each other. With 15% spare, the server needs room for 4, and it runs 12. "
+        "each other. With 15% spare, the server needs room for 4, and it can run 12. "
         "A server for 4 task sandboxes (e2-highmem-8) costs $264 less per month."
     )
     # A spare that adds no sandbox is left out.

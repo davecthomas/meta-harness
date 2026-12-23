@@ -174,19 +174,19 @@ test.each<[string, Partial<AutoscaleStanding>, Partial<VmPlan>, string]>([
     "a level the VM holds without its spare",
     { waits: "quiet", machine_type: "n2-highmem-32" },
     { ...LARGER, slots_needed: 11, spare_percent: 15, slots_with_spare: 13, days: [day(11), day(11, "2026-12-10")] },
-    "Work wanted 11 task sandboxes for 10 minutes on Dec 4 and Dec 10. With 15% spare, the server needs room for 13. It runs 12. Muxxy moves to a server for 28 task sandboxes (n2-highmem-32) when none is in use.",
+    "Work wanted 11 task sandboxes for 10 minutes on Dec 4 and Dec 10. With 15% spare, the server needs room for 13. It can run 12. Muxxy moves to a server for 28 task sandboxes (n2-highmem-32) when none is in use.",
   ],
   [
     "a level the VM holds with its spare, after two days next to each other above it",
     {},
     { spare_percent: 15, slots_with_spare: 11, days_above: 2, counted_above: 1 },
-    "Work wanted more than 9 task sandboxes on only 2 days of the last 28. Those days count as 1 day, since they are next to each other. With 15% spare, the server needs room for 11. It runs 12.",
+    "Work wanted more than 9 task sandboxes on only 2 days of the last 28. Those days count as 1 day, since they are next to each other. With 15% spare, the server needs room for 11. It can run 12.",
   ],
   [
     "a level the VM holds without its spare, with days above it that the rule does not count",
     { waits: "quiet", machine_type: "n2-highmem-32" },
     { ...LARGER, slots_needed: 11, spare_percent: 15, slots_with_spare: 13, days: [day(11), day(11, "2026-12-10")], days_above: 2, counted_above: 1 },
-    "Work wanted 11 task sandboxes for 10 minutes on Dec 4 and Dec 10. With 15% spare, the server needs room for 13. It runs 12. Muxxy moves to a server for 28 task sandboxes (n2-highmem-32) when none is in use.",
+    "Work wanted 11 task sandboxes for 10 minutes on Dec 4 and Dec 10. With 15% spare, the server needs room for 13. It can run 12. Muxxy moves to a server for 28 task sandboxes (n2-highmem-32) when none is in use.",
   ],
   ["a spare that adds no sandbox", {}, { slots_needed: 0, days: [], spare_percent: 15, slots_with_spare: 0 }, "Work wanted no task sandbox for 10 minutes in a row in the last 28 days. The server can run 12."],
   ["off, with another size to move to", { on: false, waits: "off", machine_type: "n2-highmem-32" }, LARGER, "Auto-scaling is off. Muxxy would move to a server for 28 task sandboxes (n2-highmem-32)."],
@@ -200,7 +200,7 @@ test.each<[string, Partial<AutoscaleStanding>, Partial<VmPlan>, string]>([
     "more than the largest size holds, on a VM whose slots are not known",
     { waits: "largest", ceiling: "e2-highmem-16" },
     { slots_needed: 14, days: LARGER.days, runs: { machine_type: "e2-highmem-16", slots: null } },
-    "Work wanted 14 task sandboxes for 10 minutes on Dec 4 and Dec 10. The server runs the most task sandboxes auto-scaling may use.",
+    "Work wanted 14 task sandboxes for 10 minutes on Dec 4 and Dec 10. The server can run the most task sandboxes auto-scaling may use.",
   ],
 ])("the box says where the next move stands: %s", (_, standing, plan, sentence) => {
   expect(said(standing, plan)).toBe(sentence);

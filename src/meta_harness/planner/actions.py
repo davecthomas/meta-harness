@@ -1792,7 +1792,7 @@ def resize_said(due: dict) -> str:
     run, then the size picked, how many it runs and what it costs more or less per month."""
     held = display.number(due["vm_slots"]) if due["vm_slots"] else ""
     if spare := spare_said(due):
-        wanted = f"{demand_said(due)}.{next_days_said(due)} {spare}{f', and it runs {held}' if held else ''}."
+        wanted = f"{demand_said(due)}.{next_days_said(due)} {spare}{f', and it can run {held}' if held else ''}."
     else:
         wanted = f"{demand_said(due)}{f' and the server can run {held}' if held else ''}.{next_days_said(due)}"
     size = machine.server_said(due["machine_type"], due["slots"])
