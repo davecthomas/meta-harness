@@ -1244,6 +1244,10 @@ async def _lease(
     except sandbox.SandboxError as err:
         outside.gave_up("sandbox_host", str(err))
         raise ApplicationError(str(err), type="SandboxUnavailable", non_retryable=True) from err
+    # The sandbox runs and its harness server answered through the egress proxy, so an outage of the task machine
+    # is over. Recorded here, the one place the control plane sees it: every task that waited on the machine is
+    # taken up at the Task Manager's next pass, where an outage nothing ended let one back per window.
+    await outside.answered("sandbox_host")
     if box.created:
         print(
             f"{tag} per-run sandbox {box.name} started from {image} on its own network "

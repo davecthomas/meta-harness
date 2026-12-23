@@ -20,7 +20,9 @@ How a system is known to be down:
   failure of Temporal or the sandbox the code reports here (`gave_up`), counts against its system. A system is
   down once GIVE_UPS of them fall within WINDOW_SECONDS with no success since, and it is up again at the first
   success (`worked`). When nothing has tried it for a whole window it reads as up once more, so one piece of
-  work tries it: a failure puts it straight back down, a success records the recovery.
+  work tries it: a failure puts it straight back down, a success records the recovery. Every system whose
+  give-ups are counted has a success that is counted too. One that only the worker sees, a sandbox that started
+  or a run whose model answered, is recorded with `answered`, which first reads what the other services saw.
 
 A service that calls `install` shares what it observes as `outside_observed` events, so the Task Manager, the
 planner and the scheduler agree, and the time a system recovered outlives a restart. Anything unknown or
@@ -69,6 +71,9 @@ GIVE_UPS = fallback.count("MH_OUTSIDE_GIVE_UPS", 3)
 WINDOW_SECONDS = fallback.seconds("MH_OUTSIDE_WINDOW_SECONDS", 300.0) or 300.0
 # How long one reading of the shared observations stands.
 FRESH_SECONDS = 15.0
+# How long a success that settles an outage waits for the shared observations before it is recorded on what this
+# process knows by itself (`answered`).
+ANSWERED_SECONDS = 10.0
 # How many of the newest shared observations are read: a day of outages is far fewer.
 READ = 500
 # The least time between two give-ups of one system this process shares: a system that is down fails every call.
@@ -557,6 +562,24 @@ def worked(system: "str | System | None", source: str = OBSERVED) -> None:
     if found is None or found.id not in _suspect:
         return
     _observe(found, True, "", source)
+
+
+async def answered(*systems: "str | System") -> None:
+    """Record that each of these systems answered, for a success that is rare and settles an outage: a sandbox
+    that started, a run whose model answered.
+
+    `worked` records a success only for a system this process knows gave up, and a process knows what it saw
+    itself and what it last read. A service that restarted during the outage knows of none, and neither does one
+    that never saw the give-ups another service recorded. On Dec 22, 2026 the worker restarted with the deploy
+    that ended an outage of the task machine. No sandbox it started after that counted, the machine stayed
+    unsettled, and the Task Manager let the waiting tasks back one every WINDOW_SECONDS. So this reads the shared
+    record first, off the event loop and for at most ANSWERED_SECONDS, and then records. Never raises."""
+    try:
+        await asyncio.wait_for(asyncio.to_thread(observed), timeout=ANSWERED_SECONDS)
+    except Exception as err:  # noqa: BLE001 - what this process knows by itself still counts
+        log.debug("the shared record of outside systems was not read before an answer was recorded: %s", err)
+    for system in systems:
+        worked(system)
 
 
 def observe_url(url: str, ok: bool, why: str = "") -> None:

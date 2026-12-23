@@ -363,18 +363,19 @@ async def record_attempt(record: AttemptRecord) -> None:
     # Only once the event is stored is the spend counted as spent, so the goal holds its grant back till then.
     await asyncio.to_thread(goal_grants.release, record.task_id)
     # Last, so a retry of this activity after a failure above counts the run once.
-    observe_models(record)
+    await observe_models(record)
 
 
 # The systems a run's model calls go through. They happen inside the run's sandbox, out of the control plane's sight.
 MODEL_SYSTEMS = ("model_gateway", "model_provider")
 
 
-def observe_models(record: AttemptRecord) -> None:
+async def observe_models(record: AttemptRecord) -> None:
     """What a run's record shows of the model gateway and the model provider (outside.py), the only place the
     control plane sees them. A run that ended on their failure counts as a give-up of the system its error names,
     so enough of them put it down: the scheduler starts no run into it, and a task it failed waits for it and runs
-    once more when it is back. A run whose model answered counts as both systems answering. A call the gateway
+    once more when it is back. A run whose model answered counts as both systems answering, whether or not this
+    worker saw them give up (outside.answered): one that restarted during the outage did not. A call the gateway
     refused for good names no system (outside.classify), so one task's own bad request puts nothing down."""
     harness = record.harness
     if harness is None:
@@ -385,8 +386,7 @@ def observe_models(record: AttemptRecord) -> None:
             outside.gave_up(system, harness.error or harness.end_reason)
         return
     if harness.tokens_out > 0:
-        for system in MODEL_SYSTEMS:
-            outside.worked(system)
+        await outside.answered(*MODEL_SYSTEMS)
 
 
 @activity.defn

@@ -4731,7 +4731,11 @@ task's own.
   (`task_activities.observe_models`): a run that ended `model_error` counts against the system its error names, the
   model gateway or the model provider, and a run whose model answered counts as both answering. `MH_OUTSIDE_GIVE_UPS`
   (3) give-ups within `MH_OUTSIDE_WINDOW_SECONDS` (300) with no success between put it down. The first success brings
-  it back. A down system nothing has tried for a whole window is tried by one task. Services share what they see as
+  it back, and every task that waited on it is taken up at the Task Manager's next pass. A sandbox that starts
+  counts as the task machine answering, and a read of the Task Manager's standing that works as the database
+  answering. The worker records a sandbox's start and a run's answer with `outside.answered`, which first reads what
+  the other services saw: a worker that restarted during the outage knows of no give-up, and its success still
+  counts. A down system nothing has tried for a whole window is tried by one task. Services share what they see as
   `outside_observed` events. Unknown or unreadable counts as up. A bad value for either setting falls back to its
   default (`fallback.py`).
 - **Waiting.** A failed or unresolved task whose reason names a down system waits on it. So does a merge waiting on

@@ -126,3 +126,29 @@ async def test_a_run_that_ended_another_way_says_nothing_of_a_model_it_never_hea
     # The sandbox failed before the first answer: no word of the gateway either way.
     await _run(_record(9, "harness_error", "the harness server stopped", tokens_out=0))
     assert outside.observed().is_down("model_gateway")
+
+
+async def test_a_worker_that_restarted_during_the_outage_still_records_the_run_whose_model_answered():
+    """A worker knows the give-ups it saw. One that restarted during the outage saw none, so the run that proved
+    the gateway was back did not count, and the tasks that waited came back one per window."""
+    sent: list[dict] = []
+
+    def emit(event_type: str, payload: dict | None = None, **fields: object) -> str:
+        sent.append({"payload": payload, "time_utc": datetime.now(UTC).isoformat()})
+        return "e"
+
+    def read(from_position: int = 0, limit: int = 500, **filters: object) -> dict:
+        return {"events": list(sent)}
+
+    at = datetime.now(UTC).isoformat()
+    sent.extend(
+        {"payload": {"system": "model_gateway", "ok": False, "source": "observed", "id": f"b-{n}"}, "time_utc": at}
+        for n in range(outside.GIVE_UPS)
+    )
+    # The worker after its restart: it has the shared record to read and nothing of its own.
+    outside.install(emit, read)
+
+    await _run(_record(9, "completed", None, tokens_out=40))
+
+    assert [(s["payload"]["system"], s["payload"]["ok"]) for s in sent[outside.GIVE_UPS :]] == [("model_gateway", True)]
+    assert not outside.observed().is_down("model_gateway")
