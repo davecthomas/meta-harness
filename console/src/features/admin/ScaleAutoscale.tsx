@@ -16,9 +16,9 @@ import { SCALE } from "./scaleCommands";
 import { spareSaid, withSpare } from "./ScaleDemand";
 
 // Auto-scaling: whether Muxxy moves the VM to the size its work needs, the most and the fewest task sandboxes it may
-// have and what each costs, what the VM can run now, and where the next move stands, with the button that state has. The sentences work nothing out: the plan says what the work
-// wanted (costs/sizing.py), and `autoscale` the sizes and why Muxxy has not moved (costs/autoscale.py). field: the
-// setting a link opened.
+// have and what each costs, what the VM can run now, and where the next move stands, with the button that state has.
+// The sentences work nothing out: the plan says what the work wanted (costs/sizing.py), and `autoscale` the sizes and
+// why Muxxy has not moved (costs/autoscale.py). field: the setting a link opened.
 
 // A number of task sandboxes in words: "28 task sandboxes".
 export const taskSandboxes = (count: number): string => counted(count, "task sandbox", "task sandboxes");
@@ -172,7 +172,8 @@ export function autoscaleSaid(autoscale: AutoscaleStanding, plan: VmPlan | null,
   }
 }
 
-// How many task sandboxes the VM can run at once now, which the task policy may hold to fewer, and what it costs per month. Empty when that is not known.
+// How many task sandboxes the VM can run at once now, which the task policy may hold to fewer, and what it costs per
+// month. Empty when that is not known.
 function nowSaid({ between }: AutoscaleStanding): string {
   const now = between?.now;
   if (!now || now.slots === null) return "";
