@@ -1,6 +1,6 @@
 """The Inbox's items that inform: what happened that a sysadmin should know, asking nothing, such as an issue
-System health filed on its own, a user's first sign-in, a task that stopped in another user's goal or a VM Muxxy
-resized by itself.
+System health filed on its own, a user's first sign-in, a task that stopped in another user's goal or a VM
+auto-scaling resized.
 
     POST /v1/sysadmin/informs/read    marks items read for the sysadmin asking, so they leave their Inbox
 
@@ -97,16 +97,17 @@ def _task_stopped(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str,
 
 
 def _vm_resized(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str, Any] | None:
-    """Muxxy asked for another machine type with auto-scaling on (costs/autoscale.py), and the VM now runs on it: both
-    sizes, and how much more or less the VM costs per month. It links to Scale and cost, and shows as a notification on
-    every open console. A resize a person asked for, one nobody asked for and a change of run slots alone inform
-    nobody."""
+    """Auto-scaling asked for another machine type (costs/autoscale.py), and the VM now runs on it: both sizes, and how
+    much more or less the VM costs per month. It links to Scale and cost, and shows as a notification on every open
+    console. The ask is auto-scaling's too when a sysadmin pressed Move now or Try again for the size it picked, so
+    the title names auto-scaling and never says nobody pressed anything. A resize a person asked for, one nobody asked
+    for and a change of run slots alone inform nobody."""
     size, before = payload.get("machine_type"), payload.get("from_machine_type")
     if payload.get("asked_by") != machine.AUTO or not size or not before or size == before:
         return None
     return {
         "kind": "vm_resized",
-        "title": f"Muxxy resized the VM by itself, from {before} to {size}.",
+        "title": f"Auto-scaling resized the VM from {before} to {size}.",
         "what": _cost_change(payload.get("usd_per_month"), payload.get("from_usd_per_month")),
         "to": SCALE_PAGE,
         "notify": True,

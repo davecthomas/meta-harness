@@ -3169,7 +3169,7 @@ id. It asks nothing and is not counted. `GET /v1/tasks?has_it=outside` lists the
 repo `held_by` and each of its goals `outside`, and its `failing` count leaves out a held base.
 
 `GET /v1/needs` also serves `informs` to a sysadmin: what happened that they should know, such as an issue System
-health filed, a user's first sign-in, a task that stopped in another user's goal or a VM Muxxy resized by itself.
+health filed, a user's first sign-in, a task that stopped in another user's goal or a VM auto-scaling resized.
 `planner/informs.py` decides each item from the event that records it. An item has a link and no action, is not
 counted, and leaves that sysadmin's Inbox once they open it or mark all read (`POST /v1/sysadmin/informs/read`, kept
 in `planner.inbox_read` for a week). The planner reads the last week's events by time (`GET /v1/events?since=`) once for every sysadmin and keeps the items
@@ -3190,12 +3190,13 @@ The item reads "<owner>'s task stopped: <task>", gives the reason, links to the 
 sysadmin gets no item for a goal of their own, since their Needs list has the task. A stopped task is never a problem
 on System health.
 
-A resize Muxxy asked for by itself, with auto-scaling on, is one as well. `machine_size_changed` says who asked for the
-machine type and what the VM costs per month at the old and the new one (VM size changes, under Errors and costs). The item reads
-"Muxxy resized the VM by itself, from <old size> to <new size>." and says how much more or less the VM costs per month,
-to the dollar. When Machine prices lacks either size, or the cost is the same to the dollar, it gives the two sizes
-alone. It links to Scale and cost and is marked `notify`. A resize a person asked for makes no item, and neither does a
-change of run slots alone.
+A resize auto-scaling asked for is one as well. `machine_size_changed` says who asked for the machine type and what the
+VM costs per month at the old and the new one (VM size changes, under Errors and costs). The item reads "Auto-scaling
+resized the VM from <old size> to <new size>." and says how much more or less the VM costs per month, to the dollar.
+When Machine prices lacks either size, or the cost is the same to the dollar, it gives the two sizes alone. It links to
+Scale and cost and is marked `notify`. The ask is auto-scaling's too when a sysadmin pressed Move now or Try again for
+the size it picked, so every other sysadmin hears of that resize as well. A resize a person asked for on Scale and
+cost makes no item, and neither does a change of run slots alone.
 
 ### Milestones and notices
 
@@ -5292,7 +5293,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A system outside Muxxy goes down or comes back | `outside_observed` | The Task Manager goes on with the tasks that waited on the system. The scheduler holds queued tasks while it is down. | Nobody. |
 | Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin, in Needs you. |
 | System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
-| The VM's size changes | `machine_size_changed` | At its next timer turn, the VM size plan checks whether the work needs another size. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy resized the VM by itself. |
+| The VM's size changes | `machine_size_changed` | At its next timer turn, the VM size plan checks whether the work needs another size. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when auto-scaling resized the VM. |
 | A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
 | Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, shipped version. | Whoever hears of the change it leads to. |
 

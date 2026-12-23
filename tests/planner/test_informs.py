@@ -185,7 +185,7 @@ def _resized(events: Events, asked_by: str = "auto-scaling", **more: Any) -> Non
     _event(events, "machine_size_changed", payload)
 
 
-def test_a_resize_muxxy_made_by_itself_informs_each_sysadmin_with_both_sizes_and_what_it_costs(world: World) -> None:
+def test_a_resize_auto_scaling_asked_for_informs_each_sysadmin_with_both_sizes_and_what_it_costs(world: World) -> None:
     http, events, _ = world
     before = _served(http, ROOT)
     assert before["informs"] == []
@@ -194,7 +194,7 @@ def test_a_resize_muxxy_made_by_itself_informs_each_sysadmin_with_both_sizes_and
     [item] = served["informs"]
     assert (item["kind"], item["title"], item["what"], item["to"], item["href"], item["notify"]) == (
         "vm_resized",
-        "Muxxy resized the VM by itself, from e2-highmem-16 to n2-highmem-32.",
+        "Auto-scaling resized the VM from e2-highmem-16 to n2-highmem-32.",
         "The VM now costs about $1,002 more per month.",
         "/sysadmin/scale",
         "",
