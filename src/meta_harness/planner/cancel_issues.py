@@ -138,6 +138,8 @@ def left_why(link: dict, links: list[dict]) -> tuple[dict[str, Any], str | None]
     if same := duplicate_of(link, links):
         return said.fixed(f"It is the same work as {same}, which the goal kept."), CLOSE
     if aside := link.get("set_aside"):
+        if aside == said.TASK_CANCELED:
+            return said.fixed("Its task was canceled, and the goal went on without it."), None
         if link.get("task_id"):
             return said.fixed("Muxxy set its task aside, and the goal went on without it.", aside), None
         return said.fixed("Muxxy set it aside before any task took it, and the goal went on without it.", aside), CLOSE

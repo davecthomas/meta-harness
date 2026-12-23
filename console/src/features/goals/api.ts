@@ -88,6 +88,14 @@ export interface PlanItem {
   paths?: string[];
 }
 
+// An issue one of the goal's earlier plans decided on: the last decision on it, its title and the plan's version
+// (planner/plan_view.py earlier).
+export interface PlannedIssue extends PlanItem {
+  repo: string;
+  title: string;
+  version: number;
+}
+
 // What a plan asks of the operator now: its state, a sentence or two, and its buttons. waiting: the planner task
 // has not started, and Muxxy is at work on it. stopped: YOLO stopped on the plan, which waits for its owner.
 export interface PlanAsk {
@@ -921,6 +929,9 @@ export const goalsApi = {
     send<GoalPlan & { said?: string[] }>(`/v1/goals/${id}/plan/waits/without`, { method: "POST", body: JSON.stringify({ ref }) }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
   dismissPlanFinding: (id: string, finding: string) => send<GoalPlan>(`/v1/goals/${id}/plan/review/findings/${encodeURIComponent(finding)}/dismiss`, { method: "POST" }, { shows: planShown(id), changes: [{ kinds: ["plan", "goal", "needs"], goal: id }] }),
   setPlanReview: (id: string, on: boolean) => send<Goal>(`/v1/goals/${id}/plan/review-setting`, { method: "PUT", body: JSON.stringify({ on }) }, { row: { kind: "goal", id }, changes: [{ kinds: ["goal", "plan"], goal: id }] }),
+  // The issues the goal's plans before its newest one decided on, newest first, each with the last decision on it. The
+  // list changes when a plan is approved, or when an issue leaves the goal or is planned again.
+  goalPlannedEarlier: (id: string) => read<{ issues: PlannedIssue[] }>(`/v1/goals/${id}/plan/earlier`, { on: ["plan", "issue"], goal: id }),
   planVersions: (id: string) => read<{ versions: PlanVersion[] }>(`/v1/goals/${id}/plan/versions`, { on: ["plan"], goal: id }),
   // The specification a goal was planned from: its name and text.
   // A repo's Markdown and text files, the likeliest specifications first. complete: false when there are more.

@@ -45,7 +45,7 @@ const ASK: Record<Change, { title: string; says: string; button: string; color: 
   },
   "end-drain": {
     title: "Let tasks start again?",
-    says: "While a deploy replaces the VM, no new task starts. The deploy lets tasks start again when it is done. Do this by hand only if no deploy is running. Sysadmin, Deploys links to the deploy runs.",
+    says: "While a deploy replaces the server, no new task starts. The deploy lets tasks start again when it is done. Do this by hand only if no deploy is running. Sysadmin, Deploys links to the deploy runs.",
     button: "Let tasks start again",
     color: "teal",
     fallback: "let tasks start again from the console",

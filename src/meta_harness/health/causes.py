@@ -138,7 +138,7 @@ def _system(system: outside.System, since: str = "", met: str = "") -> Cause:
         return Cause(
             f"system:{system.id}",
             f"{system.called} is not answering",
-            f"{told} It is Muxxy's own, so no status page reports it: check its service on the VM.",
+            f"{told} It is Muxxy's own, so no status page reports it: check its service on the server.",
         )
     return Cause(
         f"system:{system.id}",

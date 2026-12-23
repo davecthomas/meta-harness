@@ -121,7 +121,7 @@ async def _end_task(goal: dict, task: dict, pr_url: str, tasks: TaskClient, even
 
     async def cancel() -> None:
         if task["status"] in shown.CANCELABLE and not task.get("cancel_requested"):
-            await asyncio.to_thread(tasks.cancel, task["id"], TASK_WHY, who)
+            await asyncio.to_thread(tasks.cancel, task["id"], TASK_WHY, who, "paused")
 
     live = task["status"] in shown.LIVE
     if live:

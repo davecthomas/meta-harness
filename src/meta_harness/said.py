@@ -2381,6 +2381,9 @@ PANEL_OPENS = {
 PANEL_OVER = "Nothing for you to do: this task is over."
 # A set-aside task asks nobody: the goal goes on without it, and its button brings it back (first principle 5).
 PANEL_SET_ASIDE = "I set this one aside so the rest of the goal can go on."
+# Why a goal goes on without an issue whose task was canceled (planner/aside.py): part of a sentence, as each reason
+# an issue is set aside for is.
+TASK_CANCELED = "its task was canceled"
 # The fewest words the standing's own sentence keeps before the count of tries gives way to it.
 _PANEL_LEAST = 12
 

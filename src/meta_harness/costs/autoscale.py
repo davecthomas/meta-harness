@@ -1,5 +1,5 @@
 """The planner's pass that works out the size of VM the work needs (sizing.py) and keeps it, so the page and what needs
-the sysadmins can read it. With auto-scaling on (Resize the VM by itself) it also moves the VM there
+the sysadmins can read it. With auto-scaling on (the Auto-scaling switch) it also moves the VM there
 (docs/technical-design.md, Scale and cost).
 
     POST /v1/costs/scale/move-now    move the VM to the size Muxxy picked, with sandboxes alive too (admins)
@@ -33,7 +33,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 
 from meta_harness import db, errors
-from meta_harness.costs import machine, restart, scale, sizing
+from meta_harness.costs import machine, restart, sizing
 from meta_harness.scheduler import slots
 from meta_harness.work import Work
 
@@ -254,6 +254,10 @@ class _Now:
     sizes: list[sizing.Priced]
     standing: Standing
 
+    def named(self, machine_type: str) -> str:
+        """A size as a sentence names it (machine.server_said), with its slots from Machine prices."""
+        return machine.server_said(machine_type, {s.machine_type: s.slots for s in self.sizes}.get(machine_type))
+
 
 def _read(conn: psycopg.Connection, now: datetime) -> _Now:
     rule, plan, sizes = sizing.rule(), sizing.kept(conn), sizing.priced()
@@ -296,20 +300,16 @@ def _between(found: _Now) -> dict[str, Any] | None:
     if left and (found.runs is None or found.runs.machine_type not in prices):
         return None
 
-    def said(size: sizing.Priced | machine.Size) -> dict[str, Any]:
-        price = prices.get(size.machine_type)
-        return {
-            "machine_type": size.machine_type,
-            "slots": size.slots,
-            "usd_per_month": None if price is None else round(float(scale.a_month(price)), 2),
-        }
-
     smallest, largest = ends
-    return {
-        "smallest": said(smallest),
-        "largest": said(largest),
-        "now": said(found.runs) if found.runs else None,
-    }
+    now = None
+    if found.runs:
+        price = prices.get(found.runs.machine_type)
+        now = {
+            "machine_type": found.runs.machine_type,
+            "slots": found.runs.slots,
+            "usd_per_month": None if price is None else sizing.per_month(price),
+        }
+    return {"smallest": smallest.said(), "largest": largest.said(), "now": now}
 
 
 def needs(conn: psycopg.Connection, now: datetime) -> dict[str, Any]:
@@ -341,6 +341,7 @@ def needs(conn: psycopg.Connection, now: datetime) -> dict[str, Any]:
         "sizes": sizes,
         "failed": {
             "machine_type": failed.machine_type,
+            "slots": listed.get(failed.machine_type or ""),
             "tries": failed.tries,
             "link": restart.deploys_url(restart.own_repo()[0]),
         }
@@ -378,10 +379,11 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
         sandboxes alive. Muxxy's ask is made first when it has made none."""
 
         def change(conn: psycopg.Connection, now: datetime) -> restart.Ask:
-            stands = _read(conn, now).standing
+            found = _read(conn, now)
+            stands = found.standing
             if stands.machine_type != body.machine_type or stands.waits not in (QUIET, NEXT_DEPLOY):
                 raise errors.NotNow(
-                    f"Muxxy is not waiting to move the VM to {body.machine_type} now.",
+                    f"Muxxy is not waiting to move to {found.named(body.machine_type)} now.",
                     "Read Scale and cost again to see what it does next",
                 )
             asked = _open(conn, body.machine_type)
@@ -402,7 +404,7 @@ def register(app: FastAPI, operator: Callable[..., str]) -> None:
             found = _read(conn, now)
             if found.standing.waits != FAILED or found.standing.machine_type != body.machine_type:
                 raise errors.NotNow(
-                    f"Muxxy has no failed move of the VM to {body.machine_type}.",
+                    f"Muxxy has no failed move to {found.named(body.machine_type)}.",
                     "Read Scale and cost again to see what it does next",
                 )
             since = found.plan.grow_since if found.plan else None

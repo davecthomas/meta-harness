@@ -47,7 +47,7 @@ COLUMNS = "asked_at, machine_type, asked_by, tries, settled_at, outcome, when_qu
 AUTO = machine.AUTO
 # The longest a deploy runs, as deploy.yml's `timeout-minutes` ends it: one started before that is over.
 DEPLOY_MOST = timedelta(minutes=320)
-TURNED_OFF = "a person chose the VM's size on Scale and cost"
+TURNED_OFF = "a person chose the server's size on Scale and cost"
 
 
 @dataclass(frozen=True)

@@ -12,6 +12,7 @@ import { ApiError, refusedAs } from "../../client";
 import { OWN, goalSource, refLabel, trackerTitle } from "../trackers/refs";
 import { SIGNED_ISSUES } from "./provenance";
 import { IssueDecisions, LeftOut, OrderOfWork, planSentence, tasksOf } from "./PlanReview";
+import { PlannedEarlier } from "./PlannedEarlier";
 import { APPROVE_PLAN, FixFacts, REPLAN } from "./PlannerUpdates";
 import { offeredByNeed } from "./needOwners";
 import { ALL_DONE } from "./noTasks";
@@ -834,6 +835,7 @@ export function ApprovedPlan({ goal, onPlanAgain }: { goal: Goal; onPlanAgain?: 
           {drafts.map((draft, index) => <DraftCard key={draft.draft_id} draft={draft} index={index} />)}
         </Stack>
       )}
+      <PlannedEarlier goalId={goal.id} />
     </Stack>
   );
 }

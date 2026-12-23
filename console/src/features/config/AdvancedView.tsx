@@ -13,6 +13,7 @@ import type { IssueSource } from "../trackers/api";
 import { ADVANCED_SECTIONS, ISSUE_SIZES, advancedRowId, emptiedHint, type AdvancedSetting, type AdvancedType } from "./advanced";
 import type { AdvancedServed } from "./api";
 import { changed, type Staging } from "./ConfigViews";
+import { limitWords } from "./limitWords";
 
 // The Advanced settings: one row for each setting a sysadmin tunes, in sections (advanced.ts). Each value edits in
 // place and stages, as on every tab. A field shows the document's value, or "<value>, the default" from what the
@@ -297,6 +298,7 @@ function choiceField(s: Staging, setting: AdvancedSetting, known: AdvancedServed
       where={setting.where ?? "Muxxy"}
       value={typeof set === "string" ? set : ""}
       empty={setting.empty ?? (typeof known?.default === "string" ? `${known.default}, the default` : "The default")}
+      {...(known?.servers && limitWords(set, known.servers, setting.empty ?? "", known.automatic))}
       emptied={emptiedHint(setting)}
       known={known?.choices ?? null}
       unreadable={known && !known.choices ? CHOICES_UNLISTED : null}

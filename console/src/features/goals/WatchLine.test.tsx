@@ -1,10 +1,11 @@
 // Created by the meta-harness in run t-cef73ca97377:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { Goal } from "../../api";
+import { api, type Goal } from "../../api";
+import { putRow, useData } from "../../data";
 import { theme } from "../../theme";
 import { WatchLine } from "./WatchLine";
 
@@ -13,7 +14,8 @@ afterEach(() => vi.unstubAllGlobals());
 const watched = (watch: Partial<NonNullable<Goal["watch"]>> = {}, fields: Partial<Goal> = {}) =>
   ({
     id: "g-1", status: "active", label: "mh:fix", repos: [],
-    watch: { repos: [], since: "2026-11-01T10:00:00Z", stopped_at: null, read_at: "2026-11-01T10:00:10Z", last: null, ...watch },
+    watch: { repos: [], since: "2026-11-01T10:00:00Z", stopped_at: null, read_at: "2026-11-01T10:00:10Z", ...watch },
+    took_in: { last: null, held: 0, unread: false },
     ...fields,
   }) as Goal;
 
@@ -35,7 +37,7 @@ function show(goal: Goal, open = true) {
 }
 
 test("the line says what is watched, in every repo you can push to, and what it took in last", () => {
-  show(watched({ last: { at: "2026-11-09T10:00:00Z", refs: ["github:o/r#1", "github:o/r#2"] } }));
+  show(watched({}, { took_in: { last: { at: "2026-11-09T10:00:00Z", refs: ["github:o/r#1", "github:o/r#2"] } } }));
   const line = screen.getByTestId("watch-line").textContent ?? "";
   expect(line).toContain("Watching mh:fix.");
   expect(line).toContain("Every repo you can push to");
@@ -113,12 +115,41 @@ test("a failure of Stop watching shows beside the button", async () => {
 });
 
 test("a goal that holds issues never says it took in none, and one that could not read says so", () => {
-  show(watched({ held: 13 }));
+  show(watched({}, { took_in: { last: null, held: 13 } }));
   const line = screen.getByTestId("watch-line").textContent ?? "";
   expect(line).toContain("It holds 13 issues.");
   expect(line).not.toContain("no issues yet");
   cleanup();
-  show(watched({ unread: true, held: 0 }));
+  show(watched({}, { took_in: { last: null, unread: true, held: 0 } }));
   expect(screen.getByTestId("watch-line").textContent).toContain("Could not read what it took in.");
   expect(screen.getByTestId("watch-line").textContent).not.toContain("no issues yet");
+});
+
+test("a goal whose page has not read what it took in yet says nothing of it, and never that it took in none", () => {
+  show(watched({}, { took_in: undefined }));
+  const line = screen.getByTestId("watch-line").textContent ?? "";
+  expect(line).toContain("Watching mh:fix.");
+  expect(line).not.toContain("no issues yet");
+});
+
+test("a list's row for the goal, landing after its page's read, leaves what the page says it took in", async () => {
+  const page = watched({}, { took_in: { last: null, held: 83 } });
+  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify(page), { status: 200 })));
+  function Page() {
+    const goal = useData(api.goal("g-1")).data;
+    return goal && <><WatchLine goal={goal} changes={false} /><p>{goal.title}</p></>;
+  }
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <Page />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  await waitFor(() => expect(screen.getByTestId("watch-line").textContent).toContain("It holds 83 issues."));
+  // A list serves the row with its watch and without what only the page is served.
+  const { took_in: _page, ...row } = { ...page, title: "Renamed" };
+  await act(async () => putRow("goal", row));
+  await screen.findByText("Renamed");
+  expect(screen.getByTestId("watch-line").textContent).toContain("It holds 83 issues.");
 });

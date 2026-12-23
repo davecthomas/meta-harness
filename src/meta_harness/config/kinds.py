@@ -455,7 +455,7 @@ def check_task_policy(
     reasons = []
     parallel = document.get("max_parallel")
     if isinstance(parallel, bool) or not isinstance(parallel, int) or parallel < 1:
-        reasons.append("max_parallel must be a positive whole number: the most sandboxes at once")
+        reasons.append("max_parallel must be a positive whole number: the most task sandboxes at once")
     else:
         try:
             scales = (others or {}).get("advanced", {}).get("autoscale") is True
@@ -465,7 +465,7 @@ def check_task_policy(
             reasons += err.reasons
         if ceiling is not None and parallel > ceiling:
             reasons.append(
-                f"max_parallel {parallel} is more than the {ceiling} sandboxes this deployment's VM holds. Set it to "
+                f"max_parallel {parallel} is more than the {ceiling} task sandboxes the server can run. Set it to "
                 f"{ceiling} or fewer"
             )
     review = document.get("review")
@@ -821,7 +821,7 @@ KINDS: dict[str, Kind] = {
     "machine_prices": Kind(
         "machine_prices",
         "Machine prices",
-        "The machine types Muxxy's VM can run on and what each costs per hour, for the Scale and cost page.",
+        "The servers Muxxy can run on and what each costs per hour, for the Scale and cost page.",
         _seed_machine_prices,
         _check_machine_prices,
     ),

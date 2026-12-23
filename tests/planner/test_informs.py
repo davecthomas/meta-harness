@@ -197,8 +197,8 @@ def test_a_resize_auto_scaling_asked_for_informs_each_sysadmin_with_both_sizes_a
     [item] = served["informs"]
     assert (item["kind"], item["title"], item["what"], item["to"], item["href"], item["notify"]) == (
         "vm_resized",
-        "Auto-scaling resized the VM from e2-highmem-16 to n2-highmem-32.",
-        "The VM now costs about $1,002 more per month.",
+        "Auto-scaling resized the server from 12 task sandboxes to 24.",
+        "The server now costs about $1,002 more per month.",
         "/sysadmin/scale",
         "",
         True,
@@ -211,8 +211,8 @@ def test_a_resize_auto_scaling_asked_for_informs_each_sysadmin_with_both_sizes_a
 @pytest.mark.parametrize(
     ("now", "before", "what"),
     [
-        (527.57, 1529.39, "The VM now costs about $1,002 less per month."),
-        (528.07, 527.57, "The VM now costs about $1 more per month."),
+        (527.57, 1529.39, "The server now costs about $1,002 less per month."),
+        (528.07, 527.57, "The server now costs about $1 more per month."),
         # The same to the dollar, either way.
         (528.06, 527.57, ""),
         (527.57, 528.06, ""),
@@ -228,6 +228,25 @@ def test_a_resize_says_how_much_more_or_less_the_vm_costs_when_that_is_known(
     http, events, _ = world
     _resized(events, usd_per_month=now, from_usd_per_month=before)
     assert [i["what"] for i in _served(http, ROOT)["informs"]] == [what]
+
+
+@pytest.mark.parametrize(
+    ("before", "now", "sizes"),
+    [
+        (12, 4, "12 task sandboxes to 4"),
+        (1, 12, "1 task sandbox to 12"),
+        # Both machine types run as many, or a size has no number.
+        (12, 12, "e2-highmem-16 to n2-highmem-32"),
+        (None, 24, "e2-highmem-16 to n2-highmem-32"),
+        (12, None, "e2-highmem-16 to n2-highmem-32"),
+    ],
+)
+def test_a_resize_says_how_many_task_sandboxes_the_server_ran_and_runs_else_its_machine_types(
+    world: World, before: int | None, now: int | None, sizes: str
+) -> None:
+    http, events, _ = world
+    _resized(events, slots=now, from_slots=before)
+    assert [i["title"] for i in _served(http, ROOT)["informs"]] == [f"Auto-scaling resized the server from {sizes}."]
 
 
 def test_a_change_of_size_muxxy_did_not_ask_for_or_of_run_slots_alone_informs_nobody(world: World) -> None:

@@ -176,7 +176,7 @@ ROWS = (
     ),
     Row("System health files an issue", ("health_issue_filed",)),
     Row(
-        "The VM's size changes",
+        "The server's size changes",
         ("machine_size_changed",),
         {VM_SIZE: "checks whether the work needs another size"},
         owes="Every sysadmin",
@@ -193,7 +193,7 @@ ROWS = (
 INBOX = {
     "health_issue_filed": "Every sysadmin, in the Inbox, when nobody asked for the issue",
     "task_stopped": "Every sysadmin but the goal's owner, in the Inbox",
-    "machine_size_changed": "Every sysadmin, in the Inbox, when auto-scaling resized the VM",
+    "machine_size_changed": "Every sysadmin, in the Inbox, when auto-scaling resized the server",
 }
 # Who a notice tells and when, by its kind (notices.KINDS).
 NOTICES = {

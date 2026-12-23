@@ -109,7 +109,7 @@ export function ConfigPage() {
 }
 
 // asDeployment: what a profile or a repo that leaves its own setting out gets (GET /v1/config `as_deployment`).
-// autoscale: whether Muxxy resizes the VM by itself, which sets the task policy's Sandboxes at once.
+// autoscale: whether Muxxy resizes the VM by itself, which sets the task policy's Task sandboxes at once.
 export function KindPanel({ summary, maxSandboxes, autoscale = false, ceilings, advanced, field, asDeployment }: { summary: ConfigSummary; maxSandboxes: number | null; autoscale?: boolean; ceilings?: SpendCeilings | null; advanced?: Record<string, AdvancedServed> | null; field?: string | null; asDeployment?: AsDeployment | null }) {
   const { data: current, error: currentError } = useData(api.config(summary.kind));
   const { data: versions, error: versionsError } = useData(api.configVersions(summary.kind));

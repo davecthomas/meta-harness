@@ -143,6 +143,8 @@ def issues_progress(
                 "task_id": task_id,
                 "task_status": task["status"] if task else None,
                 "task_status_reason": task.get("status_reason") if task else None,
+                # How its goal ended, when that canceled the task (tasks/store.py request_cancel): board.finished.
+                "task_goal_ended": (task.get("goal_ended") or "") if task else "",
                 # The kind of the task's last status change (said.py): paused_with_goal while it holds for a pause.
                 "task_reason_kind": task.get("reason_kind") if task else None,
                 # What its running task waits on: "budget" while it is held for budget (tasks/store.py WAITING_ON).

@@ -100,8 +100,8 @@ export const NEED = {
   send_to_self_healing: forProblem("send_to_self_healing", HEALTH.send),
   open_trackers: forNeed("open_trackers", "Open Issue trackers", "Opens Issue trackers in Configuration, where you choose each project's pick-up status.", opens(() => "/config?kind=trackers")),
   email_invite: forNeed("email_invite", "Email invite", "Opens the invite email for this person on the Users page.", opens((given) => `/sysadmin/users?invite=${encodeURIComponent(need(given).email ?? "")}`)),
-  open_scale: forNeed("open_scale", "Open Scale and cost", "Opens Scale and cost at the size of VM the work calls for.", opens((given) => scaleAt(need(given).machine_type))),
-  pick_size: forNeed("pick_size", "Pick a size", "Opens the VM's largest or smallest size on Scale and cost, where you pick another.", opens((given) => scaleField(need(given).fix_field))),
+  open_scale: forNeed("open_scale", "Open Scale and cost", "Opens Scale and cost at the size of server the work calls for.", opens((given) => scaleAt(need(given).machine_type))),
+  pick_size: forNeed("pick_size", "Pick a size", "Opens the auto-scaling limit to change on Scale and cost, where you pick another size.", opens((given) => scaleField(need(given).fix_field))),
   try_resize_again: asNeed("try_resize_again", SCALE.try_again, (given) => ({ machine_type: need(given).machine_type ?? "" }), {}),
   open_issue: forNeed("open_issue", "Open the issue", "Opens the issue in its tracker.", opens((given) => issueUrl(need(given).ref) ?? `/goals/${goal(given)}?do=issues`)),
 } satisfies Record<string, Command>;

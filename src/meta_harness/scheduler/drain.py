@@ -82,10 +82,10 @@ def quiet(conn: psycopg.Connection, events: Any, minutes: int) -> bool:
     # Looked at first, so a deploy that finds work under way changes nothing.
     if slots.held(conn):
         return False
-    start(events, "a deploy moves the VM to another size", minutes)
+    start(events, "a deploy moves Muxxy to a server of another size", minutes)
     if not slots.held(conn):
         return True
-    end(events, "a sandbox started first, so the VM keeps its size")
+    end(events, "a task sandbox started first, so the server keeps its size")
     return False
 
 

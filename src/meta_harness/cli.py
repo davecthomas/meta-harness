@@ -180,7 +180,7 @@ def deploy() -> None:
 )
 def deploy_window(state: str, deploy_id: str, commit: str, outcome: str, since: str) -> None:
     """Tell System health an update started or ended, so a problem its restarts cause is the deploy's
-    (health/deploys.py). The VM's update sends both (deploy/vm/services.sh)."""
+    (health/deploys.py). The server's update sends both (deploy/vm/services.sh)."""
     from meta_harness.health import deploys
 
     deploys.send(clients.events("deploy"), state, deploy_id, commit, outcome, since)
@@ -194,10 +194,10 @@ def deploy_window(state: str, deploy_id: str, commit: str, outcome: str, since: 
     help="How long this deploy's drain may last. Without it, an ask that waits for a quiet moment goes on waiting.",
 )
 def deploy_size(minutes: int | None) -> None:
-    """Print the machine type an admin asked the VM to run at, and count the deploy's try (costs/restart.py).
+    """Print the machine type an admin asked the server to run at, and count the deploy's try (costs/restart.py).
     Prints nothing when no ask is open. For an ask that waits for a quiet moment, it prints the type only when no
-    sandbox is alive, and leaves the drain on so none starts before the VM moves. The deploy runs it over IAP SSH
-    before it plans the VM (deploy/vm/size.sh)."""
+    task sandbox is alive, and leaves the drain on so none starts before the server moves. The deploy runs it over IAP
+    SSH before it plans the server (deploy/vm/size.sh)."""
     from datetime import UTC, datetime
 
     from meta_harness import db
@@ -625,16 +625,17 @@ def _send_what_changed(events: Any) -> None:
     help="With on: when the drain ends by itself, in minutes from now. Without it, only off ends the drain.",
 )
 def scheduler_drain(state: str, reason: str | None, minutes: int | None) -> None:
-    """Start or end a deploy's drain: no new task starts, and the sandboxes alive finish. A deploy that replaces the VM
-    drains first (deploy/vm/drain.sh), and the new VM's boot ends it. A drain a person set is left as it is."""
+    """Start or end a deploy's drain: no new task starts, and the task sandboxes alive finish. A deploy that replaces
+    the server drains first (deploy/vm/drain.sh), and the new server's boot ends it. A drain a person set is left as it
+    is."""
     from meta_harness.scheduler import drain
     from meta_harness.scheduler.admission import kill_switch
 
     events = clients.events("scheduler")
     if state == "on":
-        drain.start(events, reason or "a deploy replaces the VM", minutes)
+        drain.start(events, reason or "a deploy replaces the server", minutes)
     else:
-        drain.end(events, reason or "the VM booted")
+        drain.end(events, reason or "the server started")
     click.echo(f"draining: {kill_switch()['draining']}")
     if drain.a_persons():
         # Never who: a deploy prints this in the public log of its run.
@@ -644,8 +645,8 @@ def scheduler_drain(state: str, reason: str | None, minutes: int | None) -> None
 
 @scheduler.command("sandboxes")
 def scheduler_sandboxes() -> None:
-    """Print the sandboxes alive, one line each with its run and its task. Prints nothing when none is alive. A deploy
-    waits for them before it stops the VM (deploy/vm/drain.sh)."""
+    """Print the task sandboxes alive, one line each with its run and its task. Prints nothing when none is alive. A
+    deploy waits for them before it stops the server (deploy/vm/drain.sh)."""
     from meta_harness.scheduler import slots
     from meta_harness.work import Work
 

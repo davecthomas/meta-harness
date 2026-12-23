@@ -660,7 +660,7 @@ def max_parallel(*, report: bool = False) -> int:
 
 
 def _follows_the_vm() -> bool:
-    """Whether auto-scaling is on (Resize the VM by itself), so the limit follows the VM."""
+    """Whether auto-scaling is on (the Auto-scaling switch), so the limit follows the VM."""
     from meta_harness.config import advanced
 
     return bool(advanced.value("autoscale"))
@@ -675,7 +675,7 @@ def _more_than_the_vm(asked: int, room: int) -> None:
     of numbers (fallback.note)."""
     from meta_harness import fallback
 
-    fix = f"Set Sandboxes at once in the task policy (Configuration) to {room} or fewer"
+    fix = f"Set Task sandboxes at once in the task policy (Configuration) to {room} or fewer"
     entry = {"setting": MORE_THAN_THE_VM, "value": str(asked), "default": str(room), "fix": fix}
     if not fallback.note(MORE_THAN_THE_VM, entry):
         return

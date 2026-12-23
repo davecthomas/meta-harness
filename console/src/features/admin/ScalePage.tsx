@@ -5,13 +5,14 @@ import { api, AUTO_SCALING, type Scale, type ScaleSize, type SizeRestart, type V
 import { useData } from "../../data";
 import { useMayChange } from "../../access";
 import { ActionButton } from "../../components/ActionButton";
-import { ErrorAlert, PageHeader, usePageTitle } from "../../components/ui";
+import { ErrorAlert, LabelTip, PageHeader, usePageTitle } from "../../components/ui";
 import { Refreshing } from "../../components/Refreshing";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { StepSlider } from "../../components/StepSlider";
 import { bucketLabel } from "../../components/SeriesChart";
+import { TASK_SANDBOX_INFO } from "../config/advanced";
 import { counted, cssPercent, money, moneyWhole, number, percent } from "../../display";
-import { ScaleAutoscale } from "./ScaleAutoscale";
+import { ScaleAutoscale, serverSaid, taskSandboxes } from "./ScaleAutoscale";
 import { ScaleDemand, nextDays } from "./ScaleDemand";
 import { ScaleMemory } from "./ScaleMemory";
 import { ScaleNow } from "./ScaleNow";
@@ -24,9 +25,14 @@ import { FIELD_PARAM, SIZE_PARAM } from "./scaleLink";
 // the Restart button moves the VM to it (costs/restart.py). The machine types and their prices are a Configuration
 // kind.
 
+// The name of the slider over the sizes.
+const AT_ONCE = "Task sandboxes at once";
 const VM_COLOR = "var(--series-1)";
 const OTHER_COLOR = "var(--series-2)";
 const MONTH = 30.4;
+
+// What the VM alone costs per month at a size, as the services work it out (costs/scale.py a_month).
+const vmPerMonth = (size: ScaleSize): number => size.usd_per_hour * 24 * MONTH;
 
 // The change from now, in words: "$833 less per month than now".
 function fromNow(picked: number, now: number, said: (n: number) => string, unit: string): string {
@@ -43,7 +49,7 @@ function waits(size: ScaleSize, needed: number): string {
 
 function DemandTile({ demand, size, now }: { demand: VmDemand; size: ScaleSize; now: ScaleSize | null }) {
   const needed = demand.slots_needed;
-  const spare = demand.spare_percent ? ` Muxxy sizes the VM for that plus ${percent(demand.spare_percent)} spare.` : "";
+  const spare = demand.spare_percent ? ` Muxxy sizes the server for that plus ${percent(demand.spare_percent)} spare.` : "";
   return (
     <StatTile
       label="At the demand Muxxy sizes for"
@@ -51,12 +57,12 @@ function DemandTile({ demand, size, now }: { demand: VmDemand; size: ScaleSize; 
       explains={!demand.days_recorded}
       note={
         needed
-          ? `${counted(needed, "sandbox", "sandboxes")} at once${now ? `. Now: ${waits(now, needed).toLowerCase()}` : ""}`
+          ? `${taskSandboxes(needed)} at once${now ? `. Now: ${waits(now, needed).toLowerCase()}` : ""}`
           : demand.days_recorded
             ? undefined
             : "No day's demand is recorded yet."
       }
-      info={`The most sandboxes work wanted for ${counted(demand.minutes, "minute")} in a row on ${number(demand.repeat_days)} of the last ${counted(demand.days_read, "day")}, against this size's slots.${nextDays(demand)}${spare}`}
+      info={`The most task sandboxes work wanted for ${counted(demand.minutes, "minute")} in a row on ${number(demand.repeat_days)} of the last ${counted(demand.days_read, "day")}, against how many this size can run.${nextDays(demand)}${spare}`}
     />
   );
 }
@@ -115,7 +121,7 @@ export function ScalePage() {
                 autoscale={found.autoscale}
                 plan={found.plan ?? null}
                 demand={found.demand}
-                listed={sizes.map((s) => s.machine_type)}
+                listed={sizes.map((s) => ({ machine_type: s.machine_type, slots: s.slots, usd_per_month: vmPerMonth(s) }))}
                 deploysUrl={found.deploys_url}
                 field={address.get(FIELD_PARAM)}
                 onPick={size && pickBelow}
@@ -132,13 +138,13 @@ export function ScalePage() {
         <Stack gap="md">
           <Paper withBorder p="md" ref={picker} data-testid="scale-slider">
             <Group justify="space-between" wrap="wrap" gap="xs" mb="sm">
-              <Text fw={600}>Run slots</Text>
+              <Text fw={600} component="div"><LabelTip label={AT_ONCE} named={`About ${AT_ONCE}`} info={TASK_SANDBOX_INFO} /></Text>
               <Text fw={600} data-testid="scale-pick">
                 {size.slots} on {size.machine_type}
               </Text>
             </Group>
             <StepSlider
-              name="Run slots"
+              name={AT_ONCE}
               steps={counts.map((count) => ({ key: String(count), label: `${count}${now?.slots === count ? " now" : ""}` }))}
               value={counts.indexOf(size.slots)}
               onChange={step}
@@ -172,7 +178,7 @@ export function ScalePage() {
             <Group justify="space-between" wrap="wrap" gap="xs" mb="sm">
               <Text fw={650}>Per month, by size</Text>
               <Group gap="md">
-                <Group gap={6}><Swatch color={VM_COLOR} /><Text size="sm" c="dimmed">VM</Text></Group>
+                <Group gap={6}><Swatch color={VM_COLOR} /><Text size="sm" c="dimmed">Server</Text></Group>
                 <Group gap={6}><Swatch color={OTHER_COLOR} /><Text size="sm" c="dimmed">AI and other cloud</Text></Group>
               </Group>
             </Group>
@@ -196,13 +202,13 @@ export function ScalePage() {
                   }}
                 >
                   <span>
-                    <Text fw={600} span>{s.slots} slots</Text>
+                    <Text fw={600} span>{taskSandboxes(s.slots)}</Text>
                     {s.current && <Text span>, now</Text>}
                     {s.machine_type === found.plan?.machine_type && <Text span>, Muxxy's pick</Text>}
                     <Text size="sm" c="dimmed">{s.machine_type}</Text>
                   </span>
                   <span style={{ display: "flex", gap: 2, height: 22 }}>
-                    <span title={`VM ${moneyWhole(s.vm_per_day * MONTH)} per month`} style={{ width: cssPercent(((s.vm_per_day * MONTH) / widest) * 100), background: VM_COLOR }} />
+                    <span title={`Server ${moneyWhole(vmPerMonth(s))} per month`} style={{ width: cssPercent((vmPerMonth(s) / widest) * 100), background: VM_COLOR }} />
                     <span title={`AI and other cloud ${moneyWhole(other)} per month`} style={{ width: cssPercent((other / widest) * 100), background: OTHER_COLOR, borderRadius: "0 4px 4px 0" }} />
                   </span>
                   <span style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
@@ -243,19 +249,21 @@ function RestartBox({ found, size, now }: { found: Scale; size: ScaleSize; now: 
   const isNow = now?.machine_type === size.machine_type;
   const isAsked = waiting?.machine_type === size.machine_type;
   const notStarted = isAsked && answer?.ask?.machine_type === size.machine_type && !answer.started ? answer.why : "";
-  const restarts = "Running tasks finish first, then Muxxy stops while the VM changes size.";
-  let note = `Moves Muxxy to ${size.machine_type} with ${size.slots} run slots. ${restarts}`;
+  const restarts = "Running tasks finish first, then Muxxy stops while the server changes size.";
+  const server = serverSaid(size.machine_type, size.slots);
+  const named = (machineType: string) => serverSaid(machineType, found.sizes.find((s) => s.machine_type === machineType)?.slots);
+  let note = `Moves Muxxy to ${server}. ${restarts}`;
   let label = "Restart with new settings";
   let off = false;
   if (notStarted) {
-    note = `GitHub did not start a deploy: ${notStarted}. The next deploy restarts Muxxy on ${size.machine_type}.`;
+    note = `GitHub did not start a deploy: ${notStarted}. The next deploy restarts Muxxy on ${server}.`;
     label = "Start the deploy again";
   } else if (isAsked) {
-    note = `Muxxy restarts on ${size.machine_type} at the next deploy. ${restarts}`;
+    note = `Muxxy restarts on ${server} at the next deploy. ${restarts}`;
     label = "Restart asked";
     off = true;
   } else if (isNow && waiting) {
-    note = `A restart on ${waiting.machine_type} waits for a deploy.`;
+    note = `A restart on ${named(waiting.machine_type)} waits for a deploy.`;
     label = `Stay on ${size.machine_type}`;
   } else if (isNow) {
     note = "Muxxy runs on this size now. Pick another size to model it.";
@@ -269,7 +277,7 @@ function RestartBox({ found, size, now }: { found: Scale; size: ScaleSize; now: 
     <Paper withBorder p="md" data-testid="scale-restart">
       {gaveUp && (
         <Text size="sm" c="red" mb="xs" data-testid="scale-restart-failed">
-          The restart on {gaveUp.machine_type} failed in {gaveUp.tries} deploys. {deploys}
+          The restart on {named(gaveUp.machine_type)} failed in {gaveUp.tries} deploys. {deploys}
         </Text>
       )}
       <Group justify="space-between" align="center" wrap="wrap" gap="md">

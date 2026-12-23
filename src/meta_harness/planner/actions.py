@@ -19,6 +19,8 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from meta_harness import acting, display, fallback, github_user, outside, owners, shown
 from meta_harness import said as plain_words
+from meta_harness.config import advanced
+from meta_harness.costs import machine
 from meta_harness.health import destination
 from meta_harness.health import store as health_store
 from meta_harness.planner import (
@@ -1016,11 +1018,17 @@ def for_goal(
     ]
     # What the goal set aside is asked about only when it got nothing done (aside.py).
     asks_all = goal["status"] == "active" and aside.nothing_done(links)
+    # The issues whose task a person canceled, which nothing asks about again one by one.
+    canceled = []
     for link in links:
         if link.get("state") != "open" or splits.is_replaced(link):
             continue
         task = by_id.get(link.get("task_id") or "")
         if link.get("set_aside"):
+            if aside.canceled(task):
+                # Whoever canceled its task answered for it, so nothing asks about it again.
+                canceled.append(link["ref"])
+                continue
             if asks_all and task is not None:
                 wanted.append({"what": "", "ref": link["ref"], "action": "open_task"})
             elif asks_all or person_only_hold(goal, link, task, for_scope):
@@ -1091,6 +1099,10 @@ def for_goal(
     found += for_bases(bases or [])
     # A repo's time limit that is too low for a check, listed once for the repo (check_limits.py).
     found += limits or []
+    # Every task of the goal was canceled and none was done, so it neither ends nor moves: one question for them all. A
+    # goal that still watches its label waits for the next issue instead.
+    if asks_all and not goal_moves.watching(goal) and len(canceled) == sum(not splits.is_replaced(k) for k in links):
+        found.append(canceled_need(canceled))
     # Open issues that nothing moves on, in a goal that asks nothing: Muxxy has no next step for them.
     if stuck := stuck_issues(goal, links, tasks, found, plan, now or datetime.now(UTC)):
         found.append(stuck_need(stuck, tasks))
@@ -1307,6 +1319,16 @@ def stuck_need(stuck: list[dict], tasks: list[dict]) -> dict:
     }
 
 
+# The same need's sentence for a goal whose every task was canceled: a person did that, so it is no error of Muxxy's.
+ALL_CANCELED = "Every task in this goal was canceled, and none was finished. Run one again, or cancel the goal."
+
+
+def canceled_need(refs: list[str]) -> dict:
+    """The one need of a goal whose every task was canceled. Its button shows the goal's issues, where each offers to
+    run again."""
+    return {"what": ALL_CANCELED, "ref": "", "action": STUCK, "task_id": "", "pr_url": "", "issues": refs}
+
+
 def stuck_said(names: list[str]) -> str:
     """The stuck goal's sentence, naming each stuck issue."""
     which = " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names) or "its open issues"
@@ -1453,7 +1475,7 @@ def base_said(base: dict) -> str:
             said_.append(f"Run {them} again.")
         return " ".join(said_)
     return (
-        f"{name}'s default branch fails {count} check{'' if count == 1 else 's'} in the sandbox, before any "
+        f"{name}'s default branch fails {count} check{'' if count == 1 else 's'} in the task sandbox, before any "
         "task changes it. Muxxy tells each task which checks fail, and you can start one task to fix them."
     )
 
@@ -1744,23 +1766,16 @@ def for_size_limits(limits: list[dict]) -> list[dict]:
     ]
 
 
-# What each size setting is, in a sentence that names its size.
-_SIZE_LIMITS = {
-    "autoscale_ceiling": "the largest size Muxxy may grow to",
-    "autoscale_floor": "the smallest size Muxxy may shrink to",
-}
-
-
 def size_limit_said(limit: dict) -> str:
     """Why a saved largest or smallest size is to be picked again: it has left Machine prices, or it holds fewer
     sandboxes than the work wanted and the spare."""
-    name = _SIZE_LIMITS[limit["field"]]
+    name = advanced.SETTINGS[limit["field"]].label
     if limit["slots"] is None:
-        return f"{limit['machine_type']}, {name}, is no longer in Machine prices. Pick another."
-    wanted = f"Work wanted {_sandboxes(limit['slots_needed'])} on {_days(limit['repeat_days'])}"
+        return f"{limit['machine_type']}, saved for {name}, is no longer in Machine prices. Pick another."
+    wanted = f"Work wanted {machine.task_sandboxes(limit['slots_needed'])} on {_days(limit['repeat_days'])}"
     if spare := spare_said(limit):
         wanted = f"{wanted}. {spare}"
-    return f"{wanted}, and {name} holds {display.number(limit['slots'])}."
+    return f"{wanted}, and {name} is {display.number(limit['slots'])}."
 
 
 def for_failed_resize(failed: dict | None) -> list[dict]:
@@ -1789,25 +1804,24 @@ def failed_resize_said(failed: dict) -> str:
     """The size Muxxy could not move the VM to, and how many deploys tried."""
     tries = failed["tries"]
     deploys = f"{display.number(tries)} deploy{'' if tries == 1 else 's'}"
-    return f"Muxxy could not move the VM to {failed['machine_type']} in {deploys}."
+    return f"Muxxy could not move to {machine.server_said(failed['machine_type'], failed['slots'])} in {deploys}."
 
 
 def resize_said(due: dict) -> str:
-    """How many sandboxes the work wanted and how many the VM needs room for with the spare, beside how many it holds,
-    then the size picked, how many it holds and what it costs more or less per month."""
+    """How many sandboxes the work wanted and how many the VM needs room for with the spare, beside how many it can
+    run, then the size picked, how many it runs and what it costs more or less per month."""
     held = display.number(due["vm_slots"]) if due["vm_slots"] else ""
     if spare := spare_said(due):
-        wanted = f"{demand_said(due)}.{next_days_said(due)} {spare}{f', and it holds {held}' if held else ''}."
+        wanted = f"{demand_said(due)}.{next_days_said(due)} {spare}{f', and it can run {held}' if held else ''}."
     else:
-        wanted = f"{demand_said(due)}{f' and the VM holds {held}' if held else ''}.{next_days_said(due)}"
-    size = f"{due['machine_type']} holds {display.number(due['slots'])}"
+        wanted = f"{demand_said(due)}{f' and the server can run {held}' if held else ''}.{next_days_said(due)}"
+    size = machine.server_said(due["machine_type"], due["slots"])
     more = due["more_per_month"]
     if more is None:
-        return f"{wanted} {size}."
+        return f"{wanted} That calls for {size}."
     amount = display.money_whole(abs(more))
-    if amount == display.money_whole(0):
-        return f"{wanted} {size}, for the same cost per month."
-    return f"{wanted} {size}, for {amount} {'more' if more > 0 else 'less'} per month."
+    costs = "the same" if amount == display.money_whole(0) else f"{amount} {'more' if more > 0 else 'less'}"
+    return f"{wanted} {size[0].upper()}{size[1:]} costs {costs} per month."
 
 
 def demand_said(due: dict) -> str:
@@ -1816,13 +1830,15 @@ def demand_said(due: dict) -> str:
     says how many."""
     needed, above = due["slots_needed"], due["days_above"]
     if _too_many(due):
-        return f"Work wanted {_sandboxes(needed)} on {_days(due['repeat_days'])}"
+        return f"Work wanted {machine.task_sandboxes(needed)} on {_days(due['repeat_days'])}"
     if not needed:
         held = f"for {display.number(due['minutes'])} minute{'' if due['minutes'] == 1 else 's'} in a row"
-        return f"Work wanted a sandbox {held} on only {_days(above)}" if above else f"Work wanted no sandbox {held}"
+        if above:
+            return f"Work wanted a task sandbox {held} on only {_days(above)}"
+        return f"Work wanted no task sandbox {held}"
     if above:
-        return f"Work wanted more than {_sandboxes(needed)} on only {_days(above)}"
-    return f"Work wanted at most {_sandboxes(needed)}"
+        return f"Work wanted more than {machine.task_sandboxes(needed)} on only {_days(above)}"
+    return f"Work wanted at most {machine.task_sandboxes(needed)}"
 
 
 def next_days_said(due: dict) -> str:
@@ -1845,11 +1861,7 @@ def spare_said(sized: dict) -> str:
     if sized["slots_with_spare"] == sized["slots_needed"]:
         return ""
     spare, room = display.percent(sized["spare_percent"]), display.number(sized["slots_with_spare"])
-    return f"With {spare} spare the VM needs room for {room}"
-
-
-def _sandboxes(count: int) -> str:
-    return f"{display.number(count)} sandbox{'' if count == 1 else 'es'}"
+    return f"With {spare} spare, the server needs room for {room}"
 
 
 def _days(count: int) -> str:
@@ -2194,10 +2206,10 @@ ASKS = {
     # An invite no one recorded sending a day after it was made, for every sysadmin (for_unsent_invites).
     SEND_INVITE: "Email the invite",
     # Another size of VM than the one Muxxy runs on, for every sysadmin (for_resize).
-    VM_RESIZE_DUE: "Decide on the VM's size",
+    VM_RESIZE_DUE: "Decide on the server's size",
     # A largest or smallest size to pick again (for_size_limits), and a move no deploy could make (for_failed_resize).
-    VM_CEILING_LOW: "Pick the VM's size limits",
-    VM_RESIZE_FAILED: "Try the VM's move again",
+    VM_CEILING_LOW: "Pick the auto-scaling limits",
+    VM_RESIZE_FAILED: "Try the server resize again",
     # System health's high problems, and problems with Muxxy's own systems, on the Health page (for_health).
     "check_health": "Decide on system problems",
     # A high defect System health suggests, filed by its button when file_issues is ask (for_health).
@@ -2356,11 +2368,11 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     if action == SEND_INVITE:
         return need.get("what") or "An invite email has not gone out yet."
     if action == VM_RESIZE_DUE:
-        return need.get("what") or "The work calls for another size of VM."
+        return need.get("what") or "The work calls for another size of server."
     if action == VM_CEILING_LOW:
-        return need.get("what") or "A size limit for the VM needs another pick."
+        return need.get("what") or "An auto-scaling limit needs another pick."
     if action == VM_RESIZE_FAILED:
-        return need.get("what") or "Muxxy could not move the VM to the size the work calls for."
+        return need.get("what") or "Muxxy could not move to the size of server the work calls for."
     if action == "resume":
         return need.get("what") or "This goal waits for a goal that has stopped. Start now ends the wait."
     if action == AWAITED:
@@ -2389,7 +2401,7 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
     if action == SEND_TO_SELF_HEALING:
         return need.get("what") or "A System health problem waits for you to send it to the self-healing goal."
     if action == "fix_base":
-        return need.get("what") or "The repo's default branch fails its checks in the sandbox."
+        return need.get("what") or "The repo's default branch fails its checks in the task sandbox."
     if action == check_limits.ACTION:
         # Worked out with the need (check_limits.said_of), from the same records every page reads.
         return need.get("what") or "A check's time limit is too low in one of this goal's repos."

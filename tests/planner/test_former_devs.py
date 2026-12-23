@@ -189,7 +189,7 @@ async def test_a_live_task_is_canceled_whatever_github_answers(world, hub, statu
     merged = _task(tasks, goal, "ready", hub.open(9, state="closed", merged=True))
     hub.down = True
     _role(client, PAT, "user")
-    assert tasks.get(live)["status"] == "canceled"
+    assert (tasks.get(live)["status"], tasks.get(live)["goal_ended"]) == ("canceled", "paused")
     assert tasks.get(ready)["status"] == "ready", "it may have merged, which GitHub alone can say"
     assert {hub.pulls[n]["state"] for n in (7, 8)} == {"open"}
 

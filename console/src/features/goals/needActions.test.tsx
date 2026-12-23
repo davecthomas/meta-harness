@@ -49,13 +49,13 @@ test("an unsent invite's need draws Email invite, which opens the Users page at 
 
 test("the need for another size of VM opens Scale and cost with that size picked", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } })));
-  show({ what: "Work wanted 14 sandboxes on 2 days and the VM holds 12.", ref: "", action: "vm_resize_due", machine_type: "n2-highmem-32" }, "", true);
+  show({ what: "Work wanted 14 task sandboxes on 2 days and the server can run 12.", ref: "", action: "vm_resize_due", machine_type: "n2-highmem-32" }, "", true);
   const link = await screen.findByRole("link", { name: "Open Scale and cost" });
   expect(link.getAttribute("href")).toBe("/sysadmin/scale?size=n2-highmem-32");
 });
 
 test("the need for another size limit opens that field on Scale and cost", async () => {
-  show({ what: "Work wanted 30 sandboxes on 2 days, and the largest size Muxxy may grow to holds 28.", ref: "", action: "vm_ceiling_low", machine_type: "n2-highmem-32", fix_field: "autoscale_ceiling" }, "", true);
+  show({ what: "Work wanted 30 task sandboxes on 2 days, and Most task sandboxes at once is 28.", ref: "", action: "vm_ceiling_low", machine_type: "n2-highmem-32", fix_field: "autoscale_ceiling" }, "", true);
   expect((await screen.findByRole("link", { name: "Pick a size" })).getAttribute("href")).toBe("/sysadmin/scale?field=autoscale_ceiling");
 });
 
@@ -66,7 +66,7 @@ test("the need for a move of the VM that failed asks again, and links the deploy
     return Promise.resolve(new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   const link = "https://github.com/octo/muxxy/actions/workflows/deploy.yml";
-  show({ what: "Muxxy could not move the VM to n2-highmem-32 in 3 deploys.", ref: "", action: "vm_resize_failed", machine_type: "n2-highmem-32", link }, "", true);
+  show({ what: "Muxxy could not move to a server for 28 task sandboxes (n2-highmem-32) in 3 deploys.", ref: "", action: "vm_resize_failed", machine_type: "n2-highmem-32", link }, "", true);
   expect((await screen.findByRole("link", { name: "Deploys on GitHub" })).getAttribute("href")).toBe(link);
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(sent).toEqual(['/v1/costs/scale/try-again {"machine_type":"n2-highmem-32"}']));

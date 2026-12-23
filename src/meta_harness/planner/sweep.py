@@ -115,7 +115,6 @@ from meta_harness.health import store as health_store
 from meta_harness.planner import (
     person_steps,
     aside,
-    board,
     budget_api,
     copies,
     cost_facts,
@@ -149,6 +148,7 @@ from meta_harness.run_service import base_failures
 from meta_harness.run_service.events import CHECKS_VERSION, checks_id, checks_payload
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
 from meta_harness.supervisor import failures, pulls
+from meta_harness.supervisor.goals import GoalEnd
 from meta_harness.tasks import kinds
 from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import shown, work
@@ -449,8 +449,8 @@ async def _closed(link: dict, events: Events) -> bool:
 # Why a task ended when a person closed its pull request: a task with this reason is not taken up again. One
 # definition, with how a merge ends a task (supervisor/pulls.py end_of).
 PULL_REQUEST_CLOSED_REASON = pulls.CLOSED_REASON
-# Why a task ended when its goal was canceled: each task's task_status_changed carries it.
-GOAL_CANCELED_REASON = board.GOAL_CANCELED_REASON
+# What a task's page says when its goal's Cancel ended it. Code asks the task's `goal_ended`, never these words.
+GOAL_CANCELED_REASON = "its goal was canceled"
 # A task that ended with its pull request possibly still open: its end is recorded when a person merges or
 # closes it. A task parked with one (admission.AT_PULL_REQUEST) is watched by an active goal's sweep, and by the
 # follow-up of a goal no sweep covers.
@@ -463,12 +463,14 @@ async def cancel_goal_tasks(
     who: str,
     reason: str = GOAL_CANCELED_REASON,
     fates: Callable[[dict], str | None] = goal_moves.on_cancel,
+    ended: GoalEnd = "canceled",
 ) -> dict[str, list[str]]:
     """End a canceled goal's work by the rule its cancel dialog counts (goal_moves.on_cancel): cancel each task
     that has not started, and ask each running one to stop, as a task cancel does, whether it has a pull request
     or not. A task that holds a pull request and does not run is left as it is: the pull request stays open on
     the code host. Returns the task ids by what was done: canceled, stopping, left (a pull request open), and
-    errors for those the task service refused. reason: why each task says it ended. fates: another rule for what
+    errors for those the task service refused. reason: why each task says it ended. ended: how
+    its goal ended, which each task keeps. fates: another rule for what
     happens to each, such as a sysadmin's cancel of the goal's tasks (goal_moves.on_stop)."""
     done: dict[str, list[str]] = {"canceled": [], "stopping": [], "left": [], "errors": []}
     try:
@@ -489,11 +491,11 @@ async def cancel_goal_tasks(
             done["stopping"].append(task["id"])
             continue
         try:
-            ended = await asyncio.to_thread(tasks.cancel, task["id"], reason, who)
+            answer = await asyncio.to_thread(tasks.cancel, task["id"], reason, who, ended)
         except TaskApiError as err:
             done["errors"].append(f"{task['id']}: {err}")
             continue
-        done["canceled" if ended["status"] == "canceled" else "stopping"].append(task["id"])
+        done["canceled" if answer["status"] == "canceled" else "stopping"].append(task["id"])
     return done
 
 
@@ -503,14 +505,23 @@ def issues_done(links: list[dict], goal: dict | None = None) -> bool:
     or set aside (aside.py). A goal that never held an issue it works on waits for its first one, and one that
     got nothing done is not done, whatever it set aside."""
     by_ref = {link["ref"]: link for link in links}
-    counted = [link for link in links if not ready.set_aside(link, goal or {}) and not link.get("set_aside")]
-    return bool(counted) and all(link["state"] == "closed" or splits.replaced_done(link, by_ref) for link in counted)
+    without = _without(goal or {})
+    counted = [link for link in links if not without(link)]
+    return any(link["state"] == "closed" for link in counted) and all(
+        link["state"] == "closed" or splits.settled(link, by_ref, without) for link in counted
+    )
+
+
+def _without(goal: dict) -> Callable[[dict], bool]:
+    """Whether the goal goes on without an issue: for its status (ready.set_aside), or set aside (aside.py)."""
+    return lambda link: ready.set_aside(link, goal) or bool(link.get("set_aside"))
 
 
 async def _note_set_aside(goal: dict, tasks: TaskClient, events: Events, result: SweepResult) -> None:
-    """Keep what the goal goes on without, as its tasks and its holds stand now (aside.py)."""
+    """Keep what the goal goes on without, as its tasks and its holds stand now (aside.py). The tasks are read only
+    when something may be set aside, or taken back."""
     links = await asyncio.to_thread(_links, goal["id"])
-    if goal["status"] != "active" or not (aside.asks_nobody(goal) or any(k.get("set_aside") for k in links)):
+    if goal["status"] != "active" or not aside.may_note(goal, links):
         return
     try:
         found = await asyncio.to_thread(tasks.list, None, goal["id"], None)
@@ -556,10 +567,10 @@ async def _complete_if_met(goal: dict, tracker: Tracker, tasks: TaskClient, even
         for issue in issues:
             existing = await asyncio.to_thread(_link, issue.ref)
             mine = existing is not None and existing["goal_id"] == goal["id"]
-            # A split issue whose parts are all closed is done, even if the tracker would not close it.
-            if mine and existing is not None and splits.replaced_done(existing, by_ref):
+            # A split issue with no part left to do is done, even if the tracker would not close it.
+            if mine and existing is not None and splits.settled(existing, by_ref, _without(goal)):
                 continue
-            if mine and existing is not None and (ready.set_aside(existing, goal) or existing.get("set_aside")):
+            if mine and existing is not None and _without(goal)(existing):
                 continue
             removed = existing is not None and bool(existing.get("dropped"))
             # An open issue this goal holds, or one it could take in, keeps it open. One an operator removed

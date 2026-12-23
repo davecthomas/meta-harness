@@ -102,7 +102,6 @@ def test_the_plans_from_text_guard_finds_each_way_of_working_it_out_by_hand():
 WATCH_STATE_FILES = ("planner/watch.py", "planner/label_watch.py")
 WATCH_STATE_FUNCTIONS = (
     ("planner/goal_moves.py", "watching"),
-    ("planner/service.py", "watch_of"),
     ("tasks/spend.py", "watching"),
 )
 

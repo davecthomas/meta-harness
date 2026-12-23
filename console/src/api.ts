@@ -140,8 +140,10 @@ export interface Goal {
   // Whether the goal is over (met or canceled), and whether it is being planned: which phase its page shows.
   ended?: boolean;
   planning?: boolean;
-  // What the goal watches, when it watches a label (planner/watch.py served); null for a goal that does not.
+  // What the goal watches, when it watches a label (planner/watch.py); null for a goal that does not.
   watch?: GoalWatch | null;
+  // What it took in. Absent on a list's row, so a row put over the page's read never replaces it.
+  took_in?: TookIn | null;
   // "month" when the budget counts one calendar month at a time, as for a watching goal.
   budget_period?: "month" | null;
   // What people asked to change on the goal, oldest first (planner/goal_changes.py). plan_version is null until a
@@ -264,13 +266,17 @@ export function goalLabel(goal: GoalShown, status: string = goalStatus(goal)): s
 }
 
 // A goal's label watch. repos is empty for every repo the owner can push to; stopped_at is set once it stopped.
-// last is what it took in last: when, and which issues.
 export interface GoalWatch {
   repos: string[];
   since: string;
   stopped_at: string | null;
   // When a look first read the label; empty until one has. A goal from before it has none.
   read_at?: string | null;
+}
+
+// What a watching goal took in, which only its own page is served (planner/watch.py took_in).
+export interface TookIn {
+  // What it took in last: when, and which issues.
   last: { at: string; refs: string[] } | null;
   // How many issues the goal holds, counted as its board counts them.
   held?: number | null;

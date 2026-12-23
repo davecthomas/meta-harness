@@ -139,7 +139,9 @@ def router(
             # What the Advanced tab shows beside each field: the default a save of the active documents leaves
             # in force, and the range their check holds a value to.
             tuned = store.active(conn, advanced.KIND)["document"]
-            settings = advanced.served(tuned, {kind: store.active(conn, kind)["document"] for kind in advanced.READS})
+            settings = advanced.served(
+                tuned, {kind: store.active(conn, kind)["document"] for kind in advanced.SERVED_FROM}
+            )
             scales = bool(advanced.resolved(advanced.SETTINGS["autoscale"], tuned, {})[0])
             # What a profile or a repo whose entry leaves its own setting out gets: "as the deployment".
             listed = (store.active(conn, "repos")["document"].get("repos") or {}).keys()
