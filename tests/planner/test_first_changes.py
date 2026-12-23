@@ -8,8 +8,8 @@ import dataclasses
 
 import pytest
 
-from meta_harness import db, issue_text
-from meta_harness.planner import first_changes, splits, store
+from meta_harness import db, issue_text, outbound
+from meta_harness.planner import first_changes, goal_issue, splits, store
 from meta_harness.supervisor import first_change, ledger
 
 from .test_fix_issue import world  # noqa: F401
@@ -165,3 +165,127 @@ def test_nothing_is_looked_for_when_the_goal_asks_first_or_the_setting_is_off(wo
     assert not first_change.due(active, task)
     _sweep(client, goal)
     assert model["asked"] == []
+
+
+def _close(tracker, tasks, ref: str) -> None:
+    """The issue's pull request merged: its task and the issue are closed."""
+    tracker.issues[ref] = dataclasses.replace(tracker.issues[ref], state="closed")
+    if done := _task(tasks, ref):
+        done["status"] = "closed"
+
+
+def _depends(tracker, ref: str, on: str | None) -> None:
+    """A person edits the issue so that it depends on this issue, or on none."""
+    issue = tracker.issues[ref]
+    body = issue.body.split("\n\nDepends on:")[0] + (f"\n\nDepends on: #{on.rsplit('#', 1)[-1]}\n" if on else "")
+    tracker.add(REPO, issue.number, body=body, labels=issue.labels, title=issue.title)
+
+
+def test_once_the_issue_a_person_named_closes_nothing_is_looked_for_or_filed(world, model):  # noqa: F811
+    client, tracker, tasks, goal, ref = _started(world)
+    reader = _issue(tracker, goal, "Read the new format.", "Read it")
+    _sweep(client, goal)
+    task = _stop(tasks, ref)
+    _depends(tracker, ref, reader)
+    _sweep(client, goal)
+    assert task["waits_on"] == [reader]
+
+    _close(tracker, tasks, reader)
+    _sweep(client, goal)
+    _sweep(client, goal)
+
+    assert task["waits_on"] == [], "the stop keeps that what it waited for closed"
+    assert model["asked"] == [] and _filed(tracker, ref) == [] and ledger.read(ref=ref) == []
+
+
+def test_a_wait_a_person_takes_away_is_no_close_so_the_change_is_looked_for(world, model):  # noqa: F811
+    client, tracker, tasks, goal, ref = _started(world)
+    other = _issue(tracker, goal, "Something else.", "Something else")
+    _sweep(client, goal)
+    task = _stop(tasks, ref)
+    _depends(tracker, ref, other)
+    _sweep(client, goal)
+    assert task["waits_on"] == [other]
+
+    _depends(tracker, ref, None)
+    model["answer"] = NOTHING
+    _sweep(client, goal)
+
+    assert task["waits_on"] is None and len(model["asked"]) == 1
+
+
+def test_an_issue_of_another_goal_that_the_change_names_is_waited_on(world, model):  # noqa: F811
+    """Another person's goal holds it. Its title comes from this goal's tracker, and no other issue of that goal is
+    shown to the model."""
+    client, tracker, tasks, goal, ref = _started(world)
+    other = _goal(client)
+    theirs = _issue(tracker, other, "Read the new format.", "Read it")
+    unnamed = _issue(tracker, other, "A private matter.", "A private matter")
+    _sweep(client, other)
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET owner = 'someone.else@example.com' WHERE id = %s", (other["id"],))
+    nobodys = tracker.add(REPO, _number(), body="In no goal.", labels=[], title="In no goal")
+    task = _stop(tasks, ref, change=f"{theirs.removeprefix('github:')} adds the reader, not #{nobodys.rsplit('#')[-1]}")
+    model["answer"] = {**NOTHING, "made_by": theirs}
+
+    _sweep(client, goal)
+
+    shown = model["asked"][0].split('"open_issues"')[1]
+    assert theirs in shown and "Read it" in shown
+    assert unnamed not in shown and "A private matter" not in shown and nobodys not in shown
+    assert task["waits_on"] == [theirs] and _filed(tracker, ref) == []
+
+
+def test_an_issue_nothing_will_close_is_not_offered_as_the_one_to_wait_on(world):  # noqa: F811
+    client, tracker, tasks, goal, ref = _started(world)
+    held = {
+        kind: _issue(tracker, goal, f"Read the new format, {kind}.", f"Read it, {kind}")
+        for kind in ("copy", "outsider", "size", "aside")
+    }
+    _sweep(client, goal)
+    with db.connect(autocommit=True) as conn:
+        for kind, each in held.items():
+            conn.execute(
+                "UPDATE planner.issue_link SET task_id = NULL, held_reason = 'it is held', held_kind = %s, "
+                "set_aside = %s WHERE ref = %s",
+                ("size", "it is held", each) if kind == "aside" else (kind, None, each),
+            )
+    offered = {each["ref"] for each in first_changes._others(goal["id"], ref)}
+    assert offered == {held["size"]}, "a person is asked about that one, so it goes on"
+
+
+def test_an_issue_filed_as_a_first_change_files_none_of_its_own(world, model):  # noqa: F811
+    client, tracker, tasks, goal, ref = _started(world)
+    _stop(tasks, ref)
+    _sweep(client, goal)
+    [first] = _filed(tracker, ref)
+    _sweep(client, goal)
+    stopped = _stop(tasks, first.ref, change="yet another release")
+
+    _sweep(client, goal)
+
+    assert _filed(tracker, first.ref) == [] and len(model["asked"]) == 1 and stopped.get("waits_on") is None
+    with db.connect(autocommit=True) as conn:
+        assert not first_change.due(store.get(conn, goal["id"]), stopped), "the Task Manager waits on no such issue"
+
+
+def test_a_filing_that_a_defect_stops_is_one_try_and_stops_no_other_task(world, model, monkeypatch):  # noqa: F811
+    client, tracker, tasks, goal, ref = _started(world)
+    reader = _issue(tracker, goal, "Read the new format.", "Read it")
+    second = _issue(tracker, goal, "Show the new format.", "Show it")
+    _sweep(client, goal)
+    _stop(tasks, ref)
+    after = _stop(tasks, second)
+    _depends(tracker, second, reader)
+
+    async def refuse(*args, **kwargs):
+        raise outbound.Blocked("the text could not be checked for credentials")
+
+    monkeypatch.setattr(goal_issue, "file", refuse)
+    for _ in range(3):
+        _sweep(client, goal)
+
+    assert len(model["asked"]) == 1, "no sweep pays for the same try again"
+    [record] = ledger.read(ref=ref)
+    assert record["outcome"] == "failed" and "credentials" in record["error"]
+    assert after["waits_on"] == [reader]

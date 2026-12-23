@@ -441,6 +441,7 @@ def _served(standing: dict | None, task: dict, autonomy: str | None = None) -> d
         task,
         "review_clean_conflict" if standing.get("review_passed") else situation,
         bool(standing.get("review_conflicts")),
+        standing,
     )
     standing = {**standing, "step": step_of(owner, situation)}
     if owner == "outside" or (status == "queued" and (task.get("held") or {}).get("kind") == "outside"):

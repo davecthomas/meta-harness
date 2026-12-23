@@ -1469,7 +1469,8 @@ class RunTask:
             # Behind a patch, as every change to what a workflow runs is.
             if request.review and workflow.patched("nothing-changed-check"):
                 loop = _Loop(request, prepared, candidate, published, limit, spent, attempts, None)
-                done, said, step, change = await self._already_done(loop, harness)
+                found = await self._already_done(loop, harness)
+                done, said, step, change = found.done, found.said, found.step, found.change
                 # The check found that the work waits for another change to merge: the task records that cause, as it
                 # does when its run says so (above), and never that the run changed nothing. Data only: the same
                 # failure is raised, so a recorded history replays as it ran.
@@ -3450,20 +3451,16 @@ class RunTask:
             )
         return harness, detail
 
-    async def _already_done(self, loop: "_Loop", harness: HarnessResult) -> tuple[bool, str, str, str]:
-        """Whether the base branch already has the work of a task whose run changed nothing, as another model
-        that read it says, with what that model found, and the step a person takes when that model found no change
-        to the repository can do the work: every blocking finding is such a step, or a clean verdict's summary is
-        one, which is never taken as done. Last, the change that must merge before the work can be done, when that
-        model found the work waits for one (needs_change). (False, "", "", "") when no other model could be asked: the
-        task then fails as one that changed nothing always has."""
+    async def _already_done(self, loop: "_Loop", harness: HarnessResult) -> "_BaseChecked":
+        """What another model that read the base branch says of a task whose run changed nothing (_BaseChecked). It says
+        nothing when no other model could be asked: the task then fails as one that changed nothing always has."""
         policy = await self._review_policy(loop)
         if not policy.reviewers:
-            return False, "", "", ""
+            return _BaseChecked()
         prompt = await self._loop_prompt(loop.prompt_request("already_done", answer=harness.answer or ""))
         for reviewer in policy.reviewers:
             if loop.left() <= 0 and not self._holds():
-                return False, "", "", ""
+                return _BaseChecked()
             # On the base branch itself: the run's own branch holds nothing the base does not.
             checked, _ = await self._loop_run(
                 loop,
@@ -3480,9 +3477,9 @@ class RunTask:
                 review = checked.review
                 summary = str(review.get("summary") or "").strip()
                 if review.get("verdict") == "clean" and needs_person(summary):
-                    return False, summary[:ALREADY_DONE_CHARS], summary[:ALREADY_DONE_CHARS], ""
+                    return _BaseChecked(said=summary[:ALREADY_DONE_CHARS], step=summary[:ALREADY_DONE_CHARS])
                 if review.get("verdict") == "clean":
-                    return True, summary[:ALREADY_DONE_CHARS], "", ""
+                    return _BaseChecked(done=True, said=summary[:ALREADY_DONE_CHARS])
                 bodies = [str(f.get("body") or "").strip() for f in review.get("findings") or []]
                 blocking = [
                     str(f.get("body") or "").strip() for f in review.get("findings") or [] if f.get("blocking", True)
@@ -3491,8 +3488,12 @@ class RunTask:
                 # A step only when every part the check found missing is a person's: code work is never dropped.
                 step = "; ".join(blocking) if blocking and all(needs_person(b) for b in blocking) else ""
                 change = needs_change(review.get("findings") or [])
-                return False, (missing or summary).strip()[:ALREADY_DONE_CHARS], step[:ALREADY_DONE_CHARS], change
-        return False, "", "", ""
+                return _BaseChecked(
+                    said=(missing or summary).strip()[:ALREADY_DONE_CHARS],
+                    step=step[:ALREADY_DONE_CHARS],
+                    change=change,
+                )
+        return _BaseChecked()
 
     async def _activity(self, fn: Any, *args: Any, **options: Any) -> Any:
         """An activity's result, as workflow.execute_activity gives it. A deploy restarts the worker on every merge,
@@ -4166,6 +4167,21 @@ def _earlier_rounds(attempts: list[Attempt]) -> int:
     """How many review rounds the task has had: its runs that reviewed the pull request and finished. A round whose first reviewer
     pair gave no verdict and whose next did counts twice, which skips a number but never repeats one."""
     return sum(1 for a in attempts if a.tier == "review" and a.decision == "finished" and a.pr_review)
+
+
+@dataclass(frozen=True)
+class _BaseChecked:
+    """What another model found when it read the base branch for a task whose run changed nothing (_already_done)."""
+
+    # Whether the base branch already has the task's work.
+    done: bool = False
+    # What it found, in its words.
+    said: str = ""
+    # The step a person takes, when no change to the repository can do the work: every blocking finding is such a step,
+    # or a clean verdict's summary is one, which is never taken as done.
+    step: str = ""
+    # The change that must merge before the work can be done (needs_change).
+    change: str = ""
 
 
 class _Loop:

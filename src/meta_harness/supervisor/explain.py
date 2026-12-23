@@ -356,13 +356,14 @@ def refused(reason: str) -> Diagnosis:
     }
 
 
-def diagnose(task: dict, situation: str = "", conflict: bool = True) -> Diagnosis | None:
+def diagnose(task: dict, situation: str = "", conflict: bool = True, standing: dict | None = None) -> Diagnosis | None:
     """What went wrong with the task, or None when nothing did: a task that failed or ended its review
     unresolved, or a running task held for budget. situation: the supervisor's, whose finding that the review
     passed (review_clean_conflict) is said as that, and whose wait for a change that went stale
     (waits_for_work_stale) gives the person's step. conflict: for a review that passed, whether the Task Manager
     found the pull request conflicting with its base (failures.review_conflicts); a card speaks of a conflict only
-    then."""
+    then. standing: the task's, as standing.for_tasks serves it; the task's own by default. For a task that needs
+    another change first it says what ends the wait, so the card gives that step and no other."""
     status = str(task.get("status") or "")
     reason = task.get("status_reason")
     if status == "running" and task.get("waiting_on") == "budget":
@@ -389,11 +390,16 @@ def diagnose(task: dict, situation: str = "", conflict: bool = True) -> Diagnosi
 
             clean["cause"] = f"{said.stop(found)[0]} The review itself passed."
         return clean
-    if situation == "waits_for_work_stale":
+    if failures.of(task).unmerged:
         from meta_harness import said
+        from meta_harness.supervisor import moves
 
-        # The Task Manager no longer waits for the change, and asks a person: the card says the same step.
-        return {**found, "fix": said.KINDS[situation].next}
+        # The Task Manager says what the wait ends with: an issue's close, the default branch, or a person's step.
+        held = standing or task.get("standing") or {}
+        step = str(held.get("next") or "") if held and not moves.behind(held, task) else ""
+        if not step and situation == "waits_for_work_stale":
+            step = said.KINDS[situation].next
+        return {**found, "fix": step} if step else found
     return found
 
 

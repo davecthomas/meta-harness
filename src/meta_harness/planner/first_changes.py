@@ -9,10 +9,11 @@ merge at all, and each such run stopped the same way.
 So after each sweep of an active goal, `look` takes each of its open issues whose task stopped that way
 (failures.Read.unmerged) and works out which open issues it waits on: those its own text names now, so a person's
 `Depends on:` line counts at once, and those its plan names (store.waits_of). When none is open, it asks a model once
-whether one of the goal's open issues makes the change. That issue is the wait, or the one drafted here is filed for the
-goal (goal_issue.py), as a failing base's fix is. What the task waits on is written on it (`waits_on`), as a blocked
-task's is, and the Task Manager waits for exactly that issue: its close wakes both (supervisor/rules.py
-_waits_for_work).
+whether an open issue makes the change: one of the goal's, or one of another open goal that the change's own words
+name. That issue is the wait, or the one drafted here is filed for the goal (goal_issue.py), as a failing base's fix
+is. What the task waits on is written on it (`waits_on`), as a blocked task's is, and the Task Manager waits for
+exactly that issue: its close wakes both (supervisor/rules.py _waits_for_work). Once each issue it waited for closed,
+the list is empty and stays so until the task stops again: the change is made, and nothing more is looked for.
 
 Every try is a remedy in the supervisor's ledger (too_large.recorded), at most the task policy's
 `remedies.first_change` for an issue (default 1, 0 turns it off). Whether one is left is decided in
@@ -25,7 +26,7 @@ import json
 import logging
 from typing import Any
 
-from meta_harness import db, errors, prompts, spend
+from meta_harness import db, errors, passes, prompts, spend
 from meta_harness.config.kinds import remedy_tries
 from meta_harness.planner import goal_issue, splits, store
 from meta_harness.planner.auto_split import as_approved, stopped
@@ -33,12 +34,19 @@ from meta_harness.planner.sweep import goal_tracker, is_open
 from meta_harness.run_service import routing
 from meta_harness.said import capped
 from meta_harness.supervisor import failures, ledger
-from meta_harness.supervisor.first_change import REMEDY, because, change_of, due
+from meta_harness.supervisor.first_change import FILED_AS, REMEDY, because, change_of, due
 from meta_harness.supervisor.too_large import recorded
 from meta_harness.tasks.client import TaskApiError
-from meta_harness.trackers.base import TrackerError
+from meta_harness.trackers import refs as tracker_refs
+from meta_harness.trackers.base import Issue, TrackerError
 
 log = logging.getLogger("meta_harness.planner")
+
+# The holds of an issue that is not to be waited on for its change: the same work as another issue, which is the one to
+# wait on, and one from a person outside the repo's team, whose words no model here reads before an operator does.
+NOT_WAITED_ON = ("copy", "outsider")
+# The most issues a change's words name that are read in the tracker.
+NAMED_MOST = 5
 
 SCHEMA = {
     "type": "object",
@@ -73,28 +81,48 @@ async def look(goal: dict, tracker: Any, events: Any, tasks: Any) -> list[str]:
         _could_not(goal, "read its stopped tasks to see what they wait on", err)
         return []
     for link, task in candidates:
-        if not failures.of(task).unmerged:
-            continue
-        try:
-            issue = await as_approved(goal, link, source)
-            if issue is None:
-                continue
-            named = [ref for ref in store.waits_of(issue.depends_on, link) if ref != link["ref"]]
-            waits = [ref for ref in named if await is_open(ref, source)]
-            if not waits and await asyncio.to_thread(due, goal, task):
-                made = await _find_or_file(goal, link, task, issue, tracker, events)
-                waits = [made] if made else []
-                found += waits
-            if waits != (task.get("waits_on") or []):
-                await asyncio.to_thread(tasks.set_waits_on, task["id"], waits)
-        except (TrackerError, TaskApiError) as err:
-            _could_not(goal, f"work out what {link['ref']} waits on", err)
+        if failures.of(task).unmerged:
+            # One task's failure stops none after it.
+            made = await passes.part(
+                "looking for the change a stopped task needs first",
+                lambda link=link, task=task: _look_at(goal, link, task, source, tracker, events, tasks),
+            )
+            found += [made] if made else []
     return found
 
 
-async def _find_or_file(goal: dict, link: dict, task: dict, issue: Any, tracker: Any, events: Any) -> str:
-    """The issue that makes the change the task needs first: one of the goal's open issues, or one filed now. Empty
-    when the try failed, which counts as a try, so the task's wait goes to a person when it goes stale."""
+async def _look_at(goal: dict, link: dict, task: dict, source: Any, tracker: Any, events: Any, tasks: Any) -> str:
+    """Works out what one stopped task waits on, and writes it on the task (tasks/store.py set_waits_on). Returns the
+    issue found or filed for it now, or ""."""
+    try:
+        issue = await as_approved(goal, link, source)
+        if issue is None:
+            return ""
+        before = task.get("waits_on")
+        named = [ref for ref in store.waits_of(issue.depends_on, link) if ref != link["ref"]]
+        waits: list[str] | None = [ref for ref in named if await is_open(ref, source)]
+        made = ""
+        if not waits:
+            # What it waited for closed, or is no longer named: only a close says the change is made.
+            closed = before is not None and all([not await is_open(ref, source) for ref in before])
+            waits = [] if closed else None
+            if await asyncio.to_thread(due, goal, {**task, "waits_on": waits}):
+                made = await _find_or_file(goal, link, task, issue, source, tracker, events)
+                waits = [made] if made else None
+        if waits != before:
+            await asyncio.to_thread(tasks.set_waits_on, task["id"], waits)
+        return made
+    except (TrackerError, TaskApiError) as err:
+        _could_not(goal, f"work out what {link['ref']} waits on", err)
+        return ""
+
+
+async def _find_or_file(
+    goal: dict, link: dict, task: dict, issue: Issue, source: Any, tracker: Any, events: Any
+) -> str:
+    """The issue that makes the change the task needs first: an open one, or one filed now. Empty when the try failed.
+    A try that fails counts as one, whatever failed it, so none is paid for each sweep, and the task's wait goes to a
+    person when it goes stale."""
     ref = link["ref"]
     tried = await asyncio.to_thread(ledger.tries_for_issue, ref, REMEDY)
     record: dict[str, Any] = {
@@ -110,16 +138,16 @@ async def _find_or_file(goal: dict, link: dict, task: dict, issue: Any, tracker:
     }
     try:
         others = await asyncio.to_thread(_others, goal["id"], ref)
+        others += await _named(goal["id"], ref, change_of(task), source)
         made, body, title = await _answer(goal, task, issue, others, events)
         filed = not made
         if filed:
             key = hashlib.sha256(change_of(task).encode()).hexdigest()[:12]
             made = await goal_issue.file(
-                goal, tracker, events, task["repo"], f"first:{goal['id']}:{ref}:{key}", title, body, "planner"
+                goal, tracker, events, task["repo"], f"{FILED_AS}{goal['id']}:{ref}:{key}", title, body, "planner"
             )
         await asyncio.to_thread(_waits_for, goal["id"], ref, made)
-    except (splits.SplitError, NotAnIssue, TrackerError, store.GoalError, ValueError) as err:
-        _could_not(goal, f"find or file the change {ref} needs first", err)
+    except Exception as err:
         await recorded(
             events,
             {
@@ -130,6 +158,9 @@ async def _find_or_file(goal: dict, link: dict, task: dict, issue: Any, tracker:
                 "error": capped(str(err)),
             },
         )
+        if not isinstance(err, (splits.SplitError, NotAnIssue, TrackerError, store.GoalError, ValueError)):
+            raise
+        _could_not(goal, f"find or file the change {ref} needs first", err)
         return ""
     name = splits.short(made)
     did = f"filed {name}, which makes that change" if filed else f"found that {name} makes that change"
@@ -176,8 +207,9 @@ def origin(ref: str) -> str:
 
 
 def _others(goal_id: str, ref: str) -> list[dict]:
-    """The goal's other open issues that may make the change: not one whose parts run in its place, and not one that
-    waits on this issue itself, through any others, which would leave each waiting for the other."""
+    """The goal's other open issues that may make the change: not one whose parts run in its place, not one held as a
+    copy or an outsider's (NOT_WAITED_ON), not one the goal set aside before it had a task, and not one that waits on
+    this issue itself, through any others, which would leave each waiting for the other."""
     with db.session(autocommit=True) as conn:
         links = store.links(conn, goal_id)
     waits = {link["ref"]: store.waits_of(link.get("depends_on") or [], link) for link in links}
@@ -188,8 +220,35 @@ def _others(goal_id: str, ref: str) -> list[dict]:
     return [
         link
         for link in links
-        if link["state"] == "open" and not splits.is_replaced(link) and not on_this(link["ref"], set())
+        if link["state"] == "open"
+        and not splits.is_replaced(link)
+        and failures.hold_of(link) not in NOT_WAITED_ON
+        and not (link.get("set_aside") and not link.get("task_id"))
+        and not on_this(link["ref"], set())
     ]
+
+
+async def _named(goal_id: str, ref: str, change: str, source: Any) -> list[dict]:
+    """The open issues of other open goals that the change's own words name, so work another goal has is waited on and
+    not filed again. Another person's goal may hold one, so only that it is held is read of the goal. The issue is read
+    in this goal's tracker, with its access: one it may not read is left out."""
+    named = tracker_refs.named_in(change, ref)[:NAMED_MOST]
+    held = await asyncio.to_thread(_held_elsewhere, goal_id, named)
+    found = []
+    for each in (name for name in named if name in held):
+        try:
+            issue = await source.read(each)
+        except (TrackerError, ValueError):
+            continue
+        if issue.state == "open" and ref not in issue.depends_on:
+            found.append({"ref": each, "title": issue.title})
+    return found
+
+
+def _held_elsewhere(goal_id: str, refs: list[str]) -> set[str]:
+    """Which of these issues another open goal holds."""
+    with db.session(autocommit=True) as conn:
+        return {ref for ref, goal in store.holders(conn, refs).items() if goal != goal_id}
 
 
 def _waits_for(goal_id: str, ref: str, made: str) -> None:

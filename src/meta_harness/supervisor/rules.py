@@ -199,9 +199,10 @@ ACTIONS = (
     "restart_checks",
 )
 # Where the issues a blocked task waits on stand. open: each is being worked, or will be. stuck: one's task
-# failed, was canceled or ended unresolved, and waits on an operator. unheld: one is in no goal, so nothing
+# failed, was canceled or ended unresolved, and waits on an operator. aside: one's
+# goal went on without it before it had a task. unheld: one is in no open goal, so nothing
 # is working on it.
-DEPENDENCIES = ("open", "stuck", "unheld")
+DEPENDENCIES = ("open", "stuck", "aside", "unheld")
 # Whether a failure was the system's or the task's (failures.kind).
 FAILURES = ("transient", "permanent")
 # The goals under which a task the supervisor retries would run: a task of any other goal would only be held.
@@ -1053,8 +1054,8 @@ def _waits_for_work(facts: Facts) -> Decision:
     that. Without one, whoever merges the change moves the default branch. So once the issue closed or the branch moved,
     the Task Manager runs a failed task again from the new base, and sends one with a pull request back to review, which
     brings the base in first. Either is one of its tries. Until then it waits, and that wait goes stale (_went_stale).
-    With no tries left, or for a failed task with the task policy's retry remedy off, the wait has nothing to end it, so
-    a person is asked at once."""
+    With no tries left, for a failed task with the task policy's retry remedy off, or for one with a pull request and no
+    goal to send it back to review, the wait has nothing to end it, so a person is asked at once."""
     named = {"change": facts.change} if facts.change else {}
     if facts.change_issue:
         return _on_an_issue(facts) or Decision(
@@ -1105,6 +1106,8 @@ def _waits_for_work(facts: Facts) -> Decision:
         return _stale(wait, facts, "it has no tries left")
     if not facts.retry_left and not parked:
         return _stale(wait, facts, "the task policy turns off the Task Manager's retries")
+    if parked and facts.goal == "none":
+        return _stale(wait, facts, "it has no goal to send its pull request back to review")
     return wait
 
 
@@ -1319,6 +1322,16 @@ def _on_an_issue(facts: Facts) -> Decision | None:
             kind="blocked_on_stuck",
             facts={"key": facts.blocker},
         )
+    if facts.dependency == "aside":
+        return Decision(
+            "operator",
+            "blocked_on_stuck",
+            f"it waits on {facts.blocker or 'an issue'}, which its goal set aside before it started",
+            ask=f"Run {facts.blocker or 'that issue'} from the goal's page, or close it: this one goes on once that issue "
+            "closes.",
+            kind="blocked_on_aside",
+            facts={"key": facts.blocker},
+        )
     holder = outside.BY_ID.get(facts.blocked_by)
     # An issue an outage holds holds this task too: it waits with it, and nobody is asked.
     if holder is not None:
@@ -1335,7 +1348,7 @@ def _on_an_issue(facts: Facts) -> Decision | None:
         return Decision(
             "operator",
             "blocked_on_unheld",
-            f"it waits on {facts.blocker or 'an issue'}, which is in no goal, so nothing is working on it",
+            f"it waits on {facts.blocker or 'an issue'}, which is in no open goal, so nothing is working on it",
             kind="blocked_on_unheld",
             facts={"key": facts.blocker},
         )
@@ -2114,6 +2127,7 @@ RULES: dict[str, Rule] = {
     PAUSED_WAITS: Rule(("goal_not_active",), _OP),
     "queued": Rule(("queued",), ("scheduler",)),
     "blocked_on_stuck": Rule(("blocked_on_stuck",), _OP),
+    "blocked_on_aside": Rule(("blocked_on_stuck",), _OP),
     "blocked_on_outside": Rule(("blocked_on_outside",), ("outside",)),
     "blocked_on_unheld": Rule(("blocked_on_unheld",), _OP),
     "blocked": Rule(("blocked",), _PLAN),

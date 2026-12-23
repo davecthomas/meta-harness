@@ -1,6 +1,7 @@
 # Created by Muxxy in run t-6b1864f2e8f2:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-"""Whether a ref names an issue in some tracker, read through each adapter's own `parse_ref`."""
+"""Whether a ref names an issue in some tracker, and the issues a sentence names, read through each adapter's own
+rules."""
 
 from collections.abc import Callable
 
@@ -21,6 +22,17 @@ def is_ref(ref: str) -> bool:
             continue
         return True
     return False
+
+
+def named_in(text: str, beside: str) -> list[str]:
+    """The issues a sentence about the issue `beside` names, as refs of its tracker, less that issue. A bare #12 is in
+    its repo."""
+    scheme = beside.partition(":")[0]
+    if scheme == github.SCHEME:
+        found = github.refs_in(github.parse_ref(beside)[0], text)
+    else:
+        found = jira.refs_in(text) if scheme == jira.SCHEME else own.refs_in(text)
+    return [ref for ref in found if ref != beside]
 
 
 def full(ref: str) -> str:

@@ -9,13 +9,15 @@ Task Manager never waits on the planner for an issue the planner leaves alone, a
 from typing import Any
 
 from meta_harness.config.kinds import remedy_tries
-from meta_harness.planner import goal_types
+from meta_harness.planner import filings, goal_types
 from meta_harness.run_service import routing
 from meta_harness.said import capped
 from meta_harness.supervisor import failures, ledger
 from meta_harness.tasks import kinds
 
 REMEDY = "first_change"
+# How the key of each issue filed as such a change starts (filings.once): the goal, the issue it is for and the change.
+FILED_AS = "first:"
 
 
 def change_of(task: dict[str, Any]) -> str:
@@ -30,13 +32,19 @@ def because(task: dict[str, Any]) -> str:
 
 def due(goal: dict[str, Any] | None, task: dict[str, Any]) -> bool:
     """Whether the planner finds or files the change this stopped task needs first: its goal runs and acts without
-    asking, the task is an issue's and named the change, no earlier try found it for this stop, and the task policy's
-    `remedies.first_change` tries for the issue are not used up. A pull request Muxxy did not open belongs to its
-    author, so what it needs first is theirs to say."""
+    asking, the task is an issue's and named the change, this stop has waited on no issue (tasks/store.py
+    set_waits_on), no earlier try found it for this stop, and the task policy's `remedies.first_change` tries for the
+    issue are not used up.
+
+    Two kinds of task are a person's to answer. A pull request Muxxy did not open belongs to its author, so what it
+    needs first is theirs to say. And an issue filed here as another task's first change asks for no first change of
+    its own: one stop files one issue, never a chain of them."""
     ref = str(task.get("external_ref") or "")
     if goal is None or goal.get("status") != "active" or goal.get("autonomy") == "ask" or not ref:
         return False
     if not failures.of(task).unmerged or not change_of(task) or goal_types.adopts(goal) or kinds.adopted(task):
+        return False
+    if task.get("waits_on") is not None or filings.filed_as(ref, FILED_AS):
         return False
     if ledger.tries_for_issue(ref, REMEDY) >= remedy_tries(routing.task_policy(), REMEDY):
         return False

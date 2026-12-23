@@ -386,14 +386,18 @@ KINDS: dict[str, Kind] = {
     "queued": Kind("The task is queued.", "Muxxy starts it as soon as there is room."),
     "blocked_on_stuck": Kind(
         "The task waits on {key}, whose task has stopped.",
-        "Retry or fix that task from the goal's page, and this one goes on once {key} closes.",
+        "Retry or fix the task of {key} from the goal's page, and this one goes on once {key} closes.",
+    ),
+    "blocked_on_aside": Kind(
+        "The task waits on {key}, which its goal set aside before it started.",
+        "Run {key} from the goal's page, or close it, and this task goes on once {key} closes.",
     ),
     "blocked_on_outside": Kind(
         "The task waits on {key}, whose task waits on {system_name}.",
         "Both go on when it recovers, with nothing needed from you.",
     ),
     "blocked_on_unheld": Kind(
-        "The task waits on {key}, which is in no goal, so nothing is working on it.",
+        "The task waits on {key}, which is in no open goal, so nothing is working on it.",
         "Add {key} to a goal, or close it if it is done.",
     ),
     "blocked": Kind("The task waits on other issues.", "Muxxy queues it once they close."),

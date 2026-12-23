@@ -27,3 +27,20 @@ def test_a_caller_cannot_set_waits_on(api):  # noqa: F811
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     refused = api.post(f"/v1/tasks/{task['id']}/waits_on", json={"refs": []}, headers=_as(CALLER_KEY))
     assert refused.status_code in (401, 403)
+
+
+@pytest.mark.parametrize("stop", ["failed", "review_unresolved"])
+def test_a_stop_starts_with_no_wait_and_keeps_that_what_it_waited_for_closed(api, stop):  # noqa: F811
+    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+
+    def post(route: str, body: dict) -> dict:
+        done = api.post(f"/v1/tasks/{task['id']}/{route}", json=body, headers=_as(SERVICE_KEY))
+        assert done.status_code == 200, done.text
+        return done.json()
+
+    post("waits_on", {"refs": ["x"]})
+    assert post("status", {"status": "running"})["waits_on"] == ["x"]
+    assert post("status", {"status": stop, "reason": "it needs another change"})["waits_on"] is None
+    assert post("waits_on", {"refs": []})["waits_on"] == []
+    assert post("status", {"status": stop, "reason": "said again"})["waits_on"] == [], "it is the same stop"
+    assert post("waits_on", {"refs": None})["waits_on"] is None

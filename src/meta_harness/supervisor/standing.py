@@ -142,6 +142,9 @@ def for_tasks(conn: psycopg.Connection, task_ids: list[str], autonomy: dict[str,
             # for a row from before kinds, its reason cleaned.
             # autonomy: each task's goal's level, at which Assertive and YOLO read one sentence.
             "said": said.served(row["reason"], row["kind"], row["facts"], (autonomy or {}).get(row["task_id"])),
+            # What happens next, alone: the step the card of a task that waits for another change gives
+            # (explain.diagnose).
+            "next": said.next_of(row["kind"], row["facts"]) if row["kind"] in said.KINDS else "",
         }
         for row in rows
     }

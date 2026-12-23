@@ -134,7 +134,8 @@ class NameIn(BaseModel):
 
 
 class WaitsOnIn(BaseModel):
-    refs: list[str] = Field(max_length=200)
+    # None: the task waits on no issue. Empty: every issue it waited for closed.
+    refs: list[str] | None = Field(max_length=200)
 
 
 class FindingIn(BaseModel):
@@ -1311,7 +1312,7 @@ def create_app(
 
     @app.post("/v1/tasks/{task_id}/waits_on")
     def set_waits_on(task_id: str, body: WaitsOnIn, who: Caller = Depends(service_only)) -> dict:
-        """Record the issues a blocked task still waits for: the planner's sweep writes it."""
+        """Record the issues a blocked or stopped task still waits for: the planner's sweep writes it."""
         with app.state.pool.connection() as conn:
             return store.set_waits_on(conn, task_id, body.refs)
 

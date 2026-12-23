@@ -599,6 +599,11 @@ def markdown(text: str) -> str:
     return re.sub(r"\{(?:code|noformat)(?::[^}]*)?\}", "```", text)
 
 
+def refs_in(text: str) -> list[str]:
+    """The issues a sentence names by their keys, as refs. A word shaped like a key, such as UTF-8, is among them."""
+    return [ref_for(key) for key in dict.fromkeys(DEPENDS_KEY.findall(text))]
+
+
 def depends_on(issue: dict[str, Any], body: str) -> list[str]:
     """The issues that block this one: its "is blocked by" links, and the keys its `Depends on:` lines name."""
     keys = [

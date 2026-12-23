@@ -107,8 +107,8 @@ class TaskClient:
     def set_name(self, task_id: str, name: str) -> dict:
         return self._call("POST", f"/v1/tasks/{task_id}/name", json={"name": name})
 
-    def set_waits_on(self, task_id: str, refs: list[str]) -> dict:
-        """Record the issues a blocked task still waits for."""
+    def set_waits_on(self, task_id: str, refs: list[str] | None) -> dict:
+        """Record the issues a blocked or stopped task still waits for (tasks/store.py set_waits_on)."""
         return self._call("POST", f"/v1/tasks/{task_id}/waits_on", json={"refs": refs})
 
     def message(self, task_id: str, when: str, text: str = "", actor: str | None = None) -> dict:

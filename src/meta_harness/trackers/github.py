@@ -56,6 +56,8 @@ REF = re.compile(r"^github:(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
 # "Depends on: #12, owner/repo#13" lines in an issue body.
 DEPENDS_LINE = re.compile(r"^\s*depends on:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 DEPENDS_ITEM = re.compile(r"(?:(?P<repo>[\w.-]+/[\w.-]+))?#(?P<number>\d+)")
+# An issue's address, as a sentence may give it.
+ISSUE_URL = re.compile(r"github\.com/(?P<repo>[\w.-]+/[\w.-]+)/issues/(?P<number>\d+)")
 REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
 # The setting an issue to plan a goal from is listed under, as Jira lists its epics, and the most offered.
 PARENT = "parent"
@@ -75,6 +77,12 @@ def parse_ref(ref: str) -> tuple[str, int]:
     if not match:
         raise ValueError(f"{ref!r} is not github:<owner>/<repo>#<number>")
     return match["repo"], int(match["number"])
+
+
+def refs_in(repo: str, text: str) -> list[str]:
+    """The issues a sentence names, as refs: #12 in the same repo, owner/repo#13, or an issue's address."""
+    items = [*DEPENDS_ITEM.finditer(text), *ISSUE_URL.finditer(text)]
+    return list(dict.fromkeys(ref_for(item["repo"] or repo, int(item["number"])) for item in items))
 
 
 def depends_on(repo: str, body: str) -> list[str]:
