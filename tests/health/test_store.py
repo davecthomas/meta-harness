@@ -712,6 +712,12 @@ def test_a_setup_problem_seen_only_inside_a_deploy_window_is_still_setup_and_nee
     assert store.attention({**found, "buttons": store.buttons(found)})
 
 
+def test_a_defect_seen_only_inside_a_deploy_window_is_still_the_deploys(conn):
+    found = _in_window(conn, "defect", "sig-defect")
+
+    assert found["kind"] == rules.DEPLOY
+
+
 def test_a_setup_problem_whose_cause_check_passes_no_longer_applies_and_needs_no_attention(conn):
     _in_window(conn, "setup", "sig-setup")
 

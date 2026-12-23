@@ -104,7 +104,7 @@ async def test_a_ready_status_says_how_the_pull_request_stands_on_github(monkeyp
         return need
 
     monkeypatch.setattr(code_hosts, "of", lambda *a, **k: SimpleNamespace(review_needed=review_needed))
-    request = TaskStatusRequest("t-1", "ready", "The review passed. It is ready to merge.", PR, "ready_for_merge")
+    request = TaskStatusRequest("t-1", "ready", "The review passed. Ready to merge.", PR, "ready_for_merge")
     await task_activities.set_task_status(request)
     [(status, reason, fields)] = tasks.set
     assert status == "ready"
@@ -115,7 +115,8 @@ async def test_a_ready_status_says_how_the_pull_request_stands_on_github(monkeyp
     elif need.required:
         assert fields["reason_kind"] == "merge_waits_for_review"
         assert fields["reason_facts"] == {"number": 135, "reviewers": ["sarath-cat"]}
-        assert reason.startswith("The review passed.") and "ready to merge" not in reason and "sarath-cat" in reason
+        assert reason.startswith("The review passed.") and "ready to merge" not in reason.lower()
+        assert "sarath-cat" in reason
     else:
         assert fields["reason_kind"] == "ready_for_merge", "an approved one is as the run said"
 

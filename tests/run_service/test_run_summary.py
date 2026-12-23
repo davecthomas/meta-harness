@@ -16,6 +16,10 @@ def test_closing_turn_text_is_the_summary():
     assert _feed(narration, closing) == "Fixed the newline."
 
 
+def test_narration_is_not_a_summary():
+    assert _feed({"text": "Now I will run the tests.", "tool_calls": 1}) is None
+
+
 def test_narration_after_a_summary_drops_it():
     assert _feed({"text": "Done.", "tool_calls": 0}, {"text": "One more check.", "tool_calls": 1}) is None
 

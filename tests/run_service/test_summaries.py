@@ -243,8 +243,8 @@ def test_a_record_with_only_a_plan_gives_no_fallback():
 
 
 def test_the_fallback_lists_the_files_checks_and_commands():
-    summary, source = summaries.choose(None, {**RECORD, "final_text": "Done."}, [])
-    assert source == "recorded"
+    summary, source = summaries.choose(None, {**RECORD, "final_text": "Fixed the save path in app.py."}, [])
+    assert source == "recorded", "a last message with no markers is no summary"
     assert summary == "\n".join(
         [
             summaries.FALLBACK_LEAD,
@@ -287,7 +287,8 @@ def test_a_fallback_for_a_run_given_no_checks_says_so():
 
 
 def test_the_fallback_is_one_publish_keeps_under_its_own_heading():
-    summary, source = summaries.choose(None, RECORD, [])
+    # The run's record has no last message, so an earlier turn's marked text is no summary either.
+    summary, source = summaries.choose(_marked("Fixed the save path."), RECORD, [])
     assert pr_summary.section(summary, [], source) == pr_summary.Section(pr_summary.FALLBACK_HEADING, summary, False)
 
 
