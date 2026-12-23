@@ -7,9 +7,6 @@ before. The workflow runs against the review loop's scripted activities, with st
 resume_state and for keep_paused_work. No model, gateway or GitHub is called.
 """
 
-import os
-
-import pytest
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
@@ -18,7 +15,6 @@ from meta_harness.run_service.shared import Attempt
 from meta_harness.run_service.workflows import RESUMED, RETRIED
 from meta_harness.supervisor import failures
 
-from .test_replay import HISTORIES
 from .test_resume import _resume
 from .test_review_loop import AUTHOR, CLEAN, Script, _pair, env  # noqa: F401 - env is a fixture
 
@@ -110,19 +106,3 @@ async def test_a_retry_after_the_works_own_failure_keeps_nothing(env):  # noqa: 
     await _resume(env, script, "", ResumeState(attempts=[FAILED]), extra=[keep])
 
     assert asked == [] and script.runs[0].from_run == "" and script.runs[0].candidate.label == AUTHOR.label
-
-
-@pytest.mark.skipif(not os.environ.get("MH_RECORD_HISTORIES"), reason="records histories only when asked")
-async def test_record_the_retry_keeps_work_history(env):  # noqa: F811
-    # After the retry-keeps-work patch: a task retried after a failure that was not the work's goes on from it.
-    if (HISTORIES / "patched-retry-keeps-work.json").exists():
-        pytest.skip("recorded already: an old history is what a deploy finds running, so it stays as it is")
-    keep, _ = _keeps(True)
-    await _resume(
-        env,
-        Script(verdicts=[CLEAN]),
-        failures.GOES_ON,
-        _failed_outside(),
-        record="patched-retry-keeps-work",
-        extra=[keep],
-    )
