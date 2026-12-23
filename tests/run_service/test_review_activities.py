@@ -898,7 +898,7 @@ async def test_a_wait_for_checks_with_more_to_wait_for_ends_there_once_its_worke
     monkeypatch, answers: list[list[CheckRun]], look: int, host: dict[str, object]
 ):
     """A deploy stops the worker as the wait reads the checks, at the read LOOK counts. The wait does not hold the
-    worker for as long as the checks take: its next attempt goes on from what its last heartbeat says it waited."""
+    worker for as long as the checks take: it sends how long it has waited and ends, for its next attempt."""
     seen = _checks(monkeypatch, answers, {7: 1})
     env = ActivityEnvironment()
     waited: list[int] = []

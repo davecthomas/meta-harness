@@ -480,7 +480,7 @@ async def test_a_restart_a_stopped_worker_left_unread_is_not_made_again_for_the_
 
 async def test_a_wait_for_what_a_reopen_starts_ends_there_once_its_worker_stops(monkeypatch):
     """A deploy stops the worker while GitHub does not show the reopen's runs yet. The wait does not hold the worker
-    until it does: its next attempt goes on from what its last heartbeat says it waited."""
+    until it does: it sends how long it has waited and ends, for its next attempt."""
     seen = _checks(monkeypatch, [[STOP], [PASS]], {7: 1})
     _behind(seen)
     env = ActivityEnvironment()

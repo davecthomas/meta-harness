@@ -380,8 +380,8 @@ async def test_a_check_a_later_merge_canceled_is_judged_by_the_same_check_on_the
 
 
 async def test_a_wait_for_a_merges_checks_ends_there_once_its_worker_stops(monkeypatch):
-    """A deploy stops the worker while a merge's checks run. The wait does not hold the worker until they end: its
-    next attempt goes on from what its last heartbeat says it waited."""
+    """A deploy stops the worker while a merge's checks run. The wait does not hold the worker until they end: it
+    sends how long it has waited and ends, for its next attempt."""
     from meta_harness.code_hosts import CheckRun
     from meta_harness.run_service.shared import MergeChecksRequest
 

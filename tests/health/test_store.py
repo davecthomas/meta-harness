@@ -498,7 +498,7 @@ def test_a_problem_seen_only_while_a_deploy_restarted_the_services_is_the_deploy
     assert "file_issue" not in store.buttons(cut) and "send" not in store.buttons(cut)
 
 
-def test_a_problem_only_deploys_caused_stays_the_deploys_as_a_sysadmin_takes_a_choice_back(conn):
+def test_a_problem_only_deploys_caused_is_the_deploys_again_once_a_sysadmin_takes_a_choice_back(conn):
     """The page works one problem out again at once, as the next sweep would."""
     events = Events(
         [problem(1, 2.95, "sig-cut", level="ERROR", count=40, mark="defect", named=[], logger="l", path="p", line=1)],
