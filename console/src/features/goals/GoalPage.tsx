@@ -39,6 +39,7 @@ import { useSent } from "./useSent";
 import { may } from "./moves";
 import { Holds, Offered } from "../../access";
 import { spendHidden } from "./goalCost";
+import { useChosenOnce } from "./chosenOnce";
 
 // How the note of a refresh that failed starts, so the next one that works can take it away.
 const REFRESH_FAILED = "The goal could not be refreshed";
@@ -185,6 +186,8 @@ export function GoalPage() {
   // person picks first takes ?do= off too (goTab), and the action is not done.
   const arrived = goal?.id === goalId;
   const planning = goal ? planningOf(goal) : false;
+  // The opening tab is chosen once per goal, from the first row shown for it, and never follows the row after that.
+  const [opening] = useChosenOnce(goalId, arrived && goal ? openingTab(goal.status) : undefined);
   // How many of the goal's needs are in each tab, for its mark; and a need's button opens its tab at it.
   const marks = useTabNeeds(goalId, goTab, arrived);
   // The goal's needs, from the one list every page reads (needsYou.ts).
@@ -252,7 +255,7 @@ export function GoalPage() {
   const status = goalStatus(goal);
   const editable = { goal, readOnly: !changes, save: saveField };
   const tabs = GOAL_TABS.filter((t) => t.id !== "spend" || !spendHidden(goal));
-  const active = picked && tabs.some((t) => t.id === picked) ? picked : openingTab(goal.status, planning);
+  const active = picked && tabs.some((t) => t.id === picked) ? picked : (opening ?? openingTab(goal.status));
   shown.current = active;
   const reload = () => void Promise.all([load(), loadProgress()]);
   const tabProps: GoalTabProps = {
