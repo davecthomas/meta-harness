@@ -199,9 +199,12 @@ def test_an_event_just_after_new_year_in_utc_is_in_the_year_before_in_a_zone_beh
     assert day_of(found)["2025-12-31"]["merged"] == 1
     assert activity.activity([pull], reader, NOW, tz=CHICAGO, year=2026)["total"] == 0
     assert set(day_of(activity.activity([pull], reader, NOW, year=2026))) == {"2026-01-01"}, "UTC with no zone"
+    # A merge's day is read apart from every other kind's.
+    opened = at_time(("t-1", "pull_request_opened", "2026-01-01T03:00:00+00:00"))
+    assert set(day_of(activity.activity([pull], opened, NOW, tz=CHICAGO, year=2025))) == {"2025-12-31"}
 
 
-def test_a_year_shows_only_pull_requests_with_a_contribution_in_it_and_first_year_is_the_oldest_task() -> None:
+def test_a_year_shows_only_pull_requests_with_a_contribution_in_it_and_first_year_is_the_oldest_ones() -> None:
     old = task("t-old", "o/old", 0, created_at="2024-05-01T10:00:00+00:00")
     new = task("t-new", "o/new", 5)
     found = activity.activity([old, new], at_time(), NOW, year=2026)

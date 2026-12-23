@@ -11,8 +11,8 @@ to remove, one `tests/file.py::test_name` per line. It exits 0 only when each of
 stays noticed every one of those too. The parts of a check can run at once, each in a worktree of its own.
 
 A pass is half of the rule. Someone also reads each test and names the kept test that checks the same result, since a
-break here is a coarse one: a wrong amount, a changed constant or a changed sentence is never tried, and nor is code
-that a test runs only in a process of its own.
+break here is a coarse one. It never tries a wrong amount, a changed constant, a changed sentence or one half of a
+condition left out, and it never breaks code that a test runs only in a process of its own.
 """
 
 import argparse

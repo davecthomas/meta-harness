@@ -473,6 +473,7 @@ async def test_the_sweep_records_what_checks_state_says_for_every_mix():
     host.runs["h7"] = [replaced, _run("web", ended=FAILED)]
     await _watch(tasks, host, events)
     assert events.events[-1]["payload"] == {"head_sha": "h7", "state": "failed", "failed": ["web"]}
+    assert code_hosts.checks_state(host.runs["h7"]).stopped == [], "the replaced run is no stop of its own"
     host.runs["h7"] = [replaced, _run("web"), _run("lint")]
     await _watch(tasks, host, events)
     assert events.events[-1]["payload"] == {"head_sha": "h7", "state": "passed", "failed": []}

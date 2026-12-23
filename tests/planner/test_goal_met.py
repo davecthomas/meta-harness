@@ -104,6 +104,12 @@ async def test_an_open_issue_keeps_the_goal_active(store):
     assert not result.met and store["updates"] == []
 
 
+async def test_a_task_with_work_left_keeps_the_goal_active(store):
+    store["links"] = [{"ref": "a", "state": "closed"}]
+    result, _ = await _check(_goal(), tasks=Tasks([{"id": "t-1", "status": "ready"}]))
+    assert not result.met and store["updates"] == []
+
+
 async def test_a_new_open_issue_under_the_label_keeps_the_goal_active(store):
     store["links"] = [{"ref": "a", "state": "closed"}]
     result, _ = await _check(_goal(), tracker=Tracker([_issue(5)]))
