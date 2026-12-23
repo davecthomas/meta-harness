@@ -456,6 +456,11 @@ def test_the_page_reads_where_the_move_stands(conn, planner, monkeypatch):
         "on": True,
         "ceiling": "n2-highmem-48",
         "floor": None,
+        "between": {
+            "smallest": {"machine_type": "e2-highmem-8", "slots": 4, "usd_per_month": 262.66},
+            "largest": {"machine_type": "n2-highmem-48", "slots": 43, "usd_per_month": 2290.94},
+            "now": {"machine_type": "e2-highmem-16", "slots": 12, "usd_per_month": 525.31},
+        },
         "waits": "quiet",
         "machine_type": "n2-highmem-32",
         "tries": 0,
@@ -474,6 +479,71 @@ def test_the_page_reads_where_the_move_stands(conn, planner, monkeypatch):
     stands = autoscale.served(conn, planner.now)
     after = (NOW + 25 * HOUR).isoformat()
     assert (stands["waits"], stands["not_before"], stands["by"]) == ("quiet", after, after)
+
+
+def _between(conn: Any, planner: Planner, **settings: Any) -> tuple[str, str, str | None] | None:
+    """The machine types of the smallest size, the largest and the VM's own, as the page is served them."""
+    planner.settings = {"on": True, **settings}
+    found = autoscale.served(conn, NOW)["between"]
+    if found is None:
+        return None
+    now = found["now"]
+    return found["smallest"]["machine_type"], found["largest"]["machine_type"], now and now["machine_type"]
+
+
+def test_the_page_is_served_the_sizes_muxxy_keeps_the_vm_between(conn, planner, monkeypatch):
+    # With no size recorded for the VM there is still a range.
+    assert _between(conn, planner) == ("e2-highmem-8", "n2-highmem-48", None)
+    _vm(conn, VM, NOW - timedelta(days=40))
+    own = "e2-highmem-16"
+    assert _between(conn, planner) == ("e2-highmem-8", "n2-highmem-48", own)
+    assert _between(conn, planner, floor=own, ceiling="n2-highmem-32") == (own, "n2-highmem-32", own)
+    assert _between(conn, planner, floor=own, ceiling=own) == (own, own, own)
+    # A largest size that has left Machine prices stands for the VM's own.
+    assert _between(conn, planner, ceiling="n2-highmem-64") == ("e2-highmem-8", own, own)
+
+    # What Machine prices does not say of the VM's own size is not known.
+    _vm(conn, machine.Size("n2-custom-4", None), NOW - timedelta(days=1))
+    assert _between(conn, planner) == ("e2-highmem-8", "n2-highmem-48", "n2-custom-4")
+    assert autoscale.served(conn, NOW)["between"]["now"] == {
+        "machine_type": "n2-custom-4",
+        "slots": None,
+        "usd_per_month": None,
+    }
+    monkeypatch.setattr(sizing, "priced", lambda: [])
+    assert _between(conn, planner) is None
+
+
+@pytest.mark.parametrize(
+    ("ceiling", "runs", "wants", "waits"),
+    [
+        # The largest size a sysadmin set holds the demand and not its spare.
+        ("e2-highmem-16", VM, 11, "largest"),
+        ("e2-highmem-16", VM, 10, ""),
+        # With none set, the largest in Machine prices is the most Muxxy may pick.
+        (None, machine.Size("n2-highmem-48", 43), 38, "largest"),
+        (None, machine.Size("n2-highmem-48", 43), 37, ""),
+        (None, VM, 10, ""),
+        (None, VM, 11, "quiet"),
+    ],
+)
+def test_the_page_says_when_no_size_muxxy_may_pick_holds_the_demand_and_its_spare(
+    conn, planner, ceiling, runs, wants, waits
+):
+    planner.settings = {"on": True, "ceiling": ceiling, "spare_percent": 15}
+    _vm(conn, runs, NOW - timedelta(days=40))
+    _wants(conn, wants)
+    _sandbox()
+    planner.turn()
+    assert autoscale.served(conn, NOW)["waits"] == waits
+
+
+def test_with_no_largest_size_set_muxxy_moves_the_vm_to_a_larger_one(conn, planner):
+    planner.settings = {"on": True, "ceiling": None, "spare_percent": 15}
+    _vm(conn, VM, NOW - timedelta(days=40))
+    _wants(conn, 11, days=7)
+    assert planner.turn() == "deploy"
+    assert _asks(conn) == [("n2-highmem-32", "auto-scaling", True, None)]
 
 
 def test_the_needs_say_the_size_with_the_switch_off_and_a_failure_with_it_on(conn, planner):
@@ -504,6 +574,8 @@ def test_the_needs_name_each_size_limit_to_pick_again(conn, planner):
         "machine_type": "n2-highmem-32",
         "slots": 28,
         "slots_needed": 30,
+        "spare_percent": 0,
+        "slots_with_spare": 30,
         "repeat_days": 2,
     }
     planner.settings.update(ceiling="n2-highmem-64", floor="e2-highmem-4")
@@ -511,3 +583,15 @@ def test_the_needs_name_each_size_limit_to_pick_again(conn, planner):
         ("autoscale_ceiling", None),
         ("autoscale_floor", None),
     ]
+
+
+def test_a_largest_size_that_holds_the_demand_and_not_its_spare_is_to_be_picked_again(conn, planner):
+    _vm(conn, LARGE, NOW - timedelta(days=40))
+    _wants(conn, 25)
+    planner.settings.update(ceiling="n2-highmem-32", spare_percent=15)
+    planner.turn()
+    [low] = autoscale.needs(conn, NOW)["sizes"]
+    assert (low["slots"], low["slots_needed"], low["spare_percent"], low["slots_with_spare"]) == (28, 25, 15, 29)
+    _wants(conn, 24)
+    planner.turn()
+    assert autoscale.needs(conn, NOW)["sizes"] == []

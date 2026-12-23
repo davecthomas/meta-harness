@@ -5777,8 +5777,8 @@ both raises an error.
     settings. A size not set reads Automatic, with the machine type that stands for it. One line under them says between
     how many sandboxes Muxxy keeps the VM, what the VM costs per month at each end, and the same of the size it runs
     now. It comes from `autoscale.between`: the smallest and the largest size the rule may pick (`sizing.span`) and the
-    VM's own. Then one sentence says where the next move stands (`autoscale.standing`, served as `autoscale`). It says so
-    too when no size Muxxy may pick holds what the work needs. A move that waits has Move now
+    VM's own. Then one sentence says where the next move stands (`autoscale.standing`, served as `autoscale`). It also
+    says when no size Muxxy may pick holds what the work needs. A move that waits has Move now
     (`POST /v1/costs/scale/move-now`), which starts a deploy whatever runs, and Stay, which cancels the ask and turns
     auto-scaling off. A failed one has Try again (`POST /v1/costs/scale/try-again`).
   - **Needs**, for every sysadmin: `vm_resize_due` with auto-scaling off, while the VM runs another size than the one

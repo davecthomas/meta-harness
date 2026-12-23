@@ -74,11 +74,17 @@ def test_the_console_lists_the_same_settings_with_the_same_names_and_sections():
     assert found == declared
 
 
-def test_the_console_knows_which_size_each_auto_scaling_reason_is_about():
-    """Those reasons name no setting's key, so the console finds the field by how the reason starts (`refused`)."""
-    starts = dict(re.findall(r'key: "(autoscale_\w+)".*refused: "([^"]+)"', CONSOLE_LIST.read_text(encoding="utf-8")))
-    assert advanced.PICK_CEILING.startswith(starts["autoscale_ceiling"])
-    assert advanced.PICK_FLOOR.startswith(starts["autoscale_floor"])
+def test_the_console_knows_which_size_the_auto_scaling_reason_is_about():
+    """That reason names no setting's key, so the console finds the field by how the reason starts (`refused`)."""
+    [(key, start)] = re.findall(r'key: "(\w+)".*refused: "([^"]+)"', CONSOLE_LIST.read_text(encoding="utf-8"))
+    assert key == "autoscale_floor" and advanced.PICK_FLOOR.startswith(start)
+
+
+def test_the_console_says_what_the_empty_field_of_a_choice_with_no_default_means():
+    """An empty choice reads as its default (`empty` in advanced.ts), so one with none needs a word of its own."""
+    words = dict(re.findall(r'key: "(\w+)".*empty: "([^"]+)"', CONSOLE_LIST.read_text(encoding="utf-8")))
+    choices = [setting for setting in advanced.SETTINGS.values() if setting.type == advanced.CHOICE]
+    assert set(words) == {setting.key for setting in choices if setting.default() is None}
 
 
 def test_a_reader_gets_the_documents_value_else_the_default(monkeypatch):
@@ -474,8 +480,8 @@ TAKEN = {
     "autoscale_minutes": (15, 15),
     "autoscale_repeat_days": (1, 1),
     "autoscale_days": (7, Decimal("7")),
-    # Turned on, it needs a largest size too (test_auto_scaling_on_needs_a_largest_size below).
-    "autoscale": (False, False),
+    "autoscale_spare_percent": (0, 0),
+    "autoscale": (True, True),
     "autoscale_ceiling": ("n2-highmem-32", "n2-highmem-32"),
     "autoscale_floor": ("e2-highmem-8", "e2-highmem-8"),
     "merge_wait_minutes": (0, 0),
@@ -511,6 +517,7 @@ REFUSED = {
     "autoscale_minutes": (0, 61, 2.5, "10"),
     "autoscale_repeat_days": (0, 8, 1.5),
     "autoscale_days": (6, 91, 28.5, None),
+    "autoscale_spare_percent": (-1, 101, 2.5, "15"),
     "autoscale": ("on", 1, None),
     "autoscale_ceiling": (32, "the big one", "", None),
     "autoscale_floor": (["e2-highmem-8"], "E2 highmem 8"),
@@ -671,12 +678,12 @@ PRICES = {
 PRICED = {"machine_prices": PRICES, "profiles": {"profiles": {"lean": {"resources": {"memory_gb": 6}}}}}
 
 
-def test_auto_scaling_on_needs_a_largest_size_and_a_smallest_that_holds_no_more():
+def test_auto_scaling_turns_on_with_no_size_set_and_a_smallest_size_holds_no_more_than_the_largest():
     def refused(**document: object) -> list[str]:
         return advanced.check(document, PRICED)
 
-    assert refused(autoscale=True) == ["Pick the largest size Muxxy may grow to."]
-    assert refused(autoscale=True, autoscale_floor="e2-highmem-8") == ["Pick the largest size Muxxy may grow to."]
+    assert refused(autoscale=True) == []
+    assert refused(autoscale=True, autoscale_floor="e2-highmem-8") == []
     assert refused(autoscale=True, autoscale_ceiling="n2-highmem-32") == []
     sizes = {"autoscale_ceiling": "e2-highmem-16", "autoscale_floor": "n2-highmem-32"}
     for on in (True, False):
@@ -695,6 +702,17 @@ def test_the_sizes_are_picked_from_machine_prices_and_one_it_no_longer_lists_nev
     gone = {"autoscale_ceiling": "n2-highmem-64", "autoscale_floor": "n2-highmem-48"}
     assert advanced.check({"autoscale": False, **gone}, PRICED) == []
     assert [reason.split(" ")[0] for reason in advanced.check({"autoscale": True, **gone}, PRICED)] == list(gone)
+    for key, name in gone.items():
+        [reason] = advanced.check({"autoscale": True, key: name}, PRICED)
+        assert reason.startswith(f"{key} must be a value from its list on the Advanced tab")
+
+
+def test_the_spare_room_is_15_percent_until_a_sysadmin_changes_it(monkeypatch):
+    _documents(monkeypatch, {"advanced": {}})
+    assert advanced.value("autoscale_spare_percent") == 15
+    served = advanced.served({}, {})["autoscale_spare_percent"]
+    assert (served["type"], served["default"], served["least"], served["most"]) == ("percent", 15, "0", "100")
+    assert advanced.check({"autoscale_spare_percent": 101}) == ["autoscale_spare_percent is 101%, above 100%. Lower it"]
 
 
 def test_a_saved_size_machine_prices_no_longer_lists_is_read_as_it_was_saved(monkeypatch):

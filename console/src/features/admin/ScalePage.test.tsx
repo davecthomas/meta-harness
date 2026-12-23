@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { AutoscaleStanding, Scale, ScaleSize, VmNow } from "../../api";
+import type { AutoscaleStanding, Scale, ScaleSize, VmDemand, VmNow } from "../../api";
 import { changed, forget } from "../../data";
 import { theme } from "../../theme";
 import { Holds, type Level } from "../../access";
@@ -243,7 +243,7 @@ test("the switch and the two sizes save through the settings, each as a version 
   const field = screen.getByRole("combobox", { name: "Largest size Muxxy may grow to" });
   fireEvent.change(field, { target: { value: "z9-huge-1" } });
   fireEvent.keyDown(field, { key: "Enter" });
-  expect(await screen.findByText("Machine prices has no machine type named z9-huge-1: pick one from the list, or leave it empty for none")).toBeTruthy();
+  expect(await screen.findByText("Machine prices has no machine type named z9-huge-1: pick one from the list, or leave it empty for automatic")).toBeTruthy();
   expect(sent).toEqual([]);
   fireEvent.change(field, { target: { value: "n2-standard-48" } });
   fireEvent.keyDown(field, { key: "Enter" });
@@ -257,9 +257,67 @@ test("the switch and the two sizes save through the settings, each as a version 
 });
 
 test("a save the service refuses says why under its field", async () => {
-  showScaling({}, {}, "/sysadmin/scale", "Pick the largest size Muxxy may grow to.");
+  const why = "autoscale_ceiling must be a value from its list on the Advanced tab";
+  showScaling({}, { autoscale_ceiling: "n2-highmem-64" }, "/sysadmin/scale", why);
   fireEvent.click(await screen.findByRole("switch", { name: "Resize the VM by itself" }));
-  expect(await screen.findByText("Pick the largest size Muxxy may grow to.")).toBeTruthy();
+  expect(await screen.findByText(why)).toBeTruthy();
+});
+
+const BETWEEN = {
+  smallest: { machine_type: "e2-highmem-8", slots: 4, usd_per_month: 263.82 },
+  largest: { machine_type: "n2-highmem-48", slots: 44, usd_per_month: 2294.08 },
+  now: { machine_type: "e2-highmem-16", slots: 12, usd_per_month: 527.57 },
+};
+
+test("one press turns auto-scaling on with no size picked, and an empty size reads Automatic with the size that stands for it", async () => {
+  const sent = showScaling({ between: BETWEEN });
+  await screen.findByRole("switch", { name: "Resize the VM by itself" });
+  const box = () => screen.getByTestId("scale-autoscale").textContent ?? "";
+  expect(box()).toContain("Automatic (n2-highmem-48)");
+  expect(box()).toContain("Automatic (e2-highmem-8)");
+  expect(box()).not.toContain("None");
+  fireEvent.click(screen.getByRole("switch", { name: "Resize the VM by itself" }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/config/advanced", body: { document: { autoscale: true }, note: "Changed on Scale and cost" } }]));
+});
+
+test("an emptied size names none until the page has read the sizes with none set there", async () => {
+  // The settings were just saved with no size, and the sizes are still the ones read with both set.
+  showScaling({ ceiling: "n2-standard-48", floor: "e2-highmem-16", between: { ...BETWEEN, smallest: BETWEEN.now, largest: { ...BETWEEN.largest, machine_type: "n2-standard-48" } } });
+  await screen.findByRole("switch", { name: "Resize the VM by itself" });
+  expect(screen.getAllByText("Automatic")).toHaveLength(2);
+});
+
+test.each<[string, Partial<AutoscaleStanding>, string | null]>([
+  ["on", { on: true, between: BETWEEN }, "Muxxy keeps the VM between 4 and 44 sandboxes, at $264 to $2,294 per month. It holds 12 now, at $528 per month."],
+  ["off", { on: false, between: BETWEEN }, "When on, Muxxy keeps the VM between 4 and 44 sandboxes, at $264 to $2,294 per month. It holds 12 now, at $528 per month."],
+  ["one size, which the VM runs", { on: true, between: { ...BETWEEN, smallest: BETWEEN.now, largest: BETWEEN.now } }, "Muxxy keeps the VM at 12 sandboxes, at $528 per month."],
+  ["one size, off", { on: false, between: { ...BETWEEN, smallest: BETWEEN.now, largest: BETWEEN.now } }, "When on, Muxxy keeps the VM at 12 sandboxes, at $528 per month."],
+  ["one size, which the VM does not run yet", { on: true, between: { ...BETWEEN, largest: BETWEEN.smallest } }, "Muxxy keeps the VM at 4 sandboxes, at $264 per month. It holds 12 now, at $528 per month."],
+  ["a VM whose size is not known", { on: true, between: { ...BETWEEN, now: null } }, "Muxxy keeps the VM between 4 and 44 sandboxes, at $264 to $2,294 per month."],
+  ["a VM whose slots are not known", { on: true, between: { ...BETWEEN, now: { ...BETWEEN.now, slots: null } } }, "Muxxy keeps the VM between 4 and 44 sandboxes, at $264 to $2,294 per month."],
+  ["a VM whose price is not known", { on: true, between: { ...BETWEEN, now: { ...BETWEEN.now, usd_per_month: null } } }, "Muxxy keeps the VM between 4 and 44 sandboxes, at $264 to $2,294 per month. It holds 12 now."],
+  ["no size it may pick", { on: true, between: null }, null],
+  ["a planner that serves no sizes yet", { on: true }, null],
+])("the box says between which sizes Muxxy keeps the VM and what each costs: %s", async (_, standing, line) => {
+  show({ ...SCALE, autoscale: { ...SCALE.autoscale!, ...standing } });
+  await screen.findByTestId("scale-autoscale-said");
+  expect(screen.queryByTestId("scale-autoscale-range")?.textContent ?? null).toBe(line);
+});
+
+test("the tile's info says the spare Muxxy adds, and nothing of it when there is none", async () => {
+  const info = async (spare: Partial<VmDemand>) => {
+    cleanup();
+    forget();
+    show({ ...SCALE, demand: { ...SCALE.demand!, ...spare } });
+    fireEvent.mouseEnter(await screen.findByRole("button", { name: "About At the demand Muxxy sizes for" }));
+    return (await screen.findByRole("tooltip")).textContent;
+  };
+  const demand = "The most sandboxes work wanted for 10 minutes in a row on 2 of the last 28 days, against this size's slots. Two days next to each other count once.";
+  expect(await info({ spare_percent: 15, slots_with_spare: 10 })).toBe(`${demand} Muxxy sizes the VM for that plus 15% spare.`);
+  expect(await info({ spare_percent: 0, slots_with_spare: 8 })).toBe(demand);
+  expect(await info({})).toBe(demand);
+  // The tile itself says how the demand goes, with no spare in it.
+  expect(screen.getByTestId("scale-figures").textContent).toContain("8 sandboxes at once");
 });
 
 test("a saved size Machine prices no longer lists is marked, and a link opens its field", async () => {

@@ -159,6 +159,31 @@ test.each<[string, Partial<AutoscaleStanding>, Partial<VmPlan>, string]>([
     { slots_needed: 14, days: LARGER.days },
     `${WANTED} Muxxy grows once you pick a largest size that is in Machine prices.`,
   ],
+  [
+    "more than any size in Machine prices holds, with no largest size set",
+    { waits: "largest", ceiling: null },
+    { slots_needed: 14, days: LARGER.days },
+    `${WANTED} Machine prices lists no larger size.`,
+  ],
+  [
+    "a level the VM holds without its spare",
+    { waits: "quiet", machine_type: "n2-highmem-32" },
+    { ...LARGER, slots_needed: 11, spare_percent: 15, slots_with_spare: 13, days: [day(11), day(11, "2026-12-10")] },
+    "Work wanted 11 sandboxes for 10 minutes on Dec 4 and Dec 10. With 15% spare the VM needs room for 13. The VM holds 12. Muxxy moves it to n2-highmem-32 when no sandbox is alive.",
+  ],
+  [
+    "a level the VM holds with its spare, after two days next to each other above it",
+    {},
+    { spare_percent: 15, slots_with_spare: 11, days_above: 2, counted_above: 1 },
+    "Work wanted more than 9 sandboxes on only 2 days of the last 28. Those days count as 1 day, since they are next to each other. With 15% spare the VM needs room for 11. The VM holds 12.",
+  ],
+  [
+    "a level the VM holds without its spare, with days above it that the rule does not count",
+    { waits: "quiet", machine_type: "n2-highmem-32" },
+    { ...LARGER, slots_needed: 11, spare_percent: 15, slots_with_spare: 13, days: [day(11), day(11, "2026-12-10")], days_above: 2, counted_above: 1 },
+    "Work wanted 11 sandboxes for 10 minutes on Dec 4 and Dec 10. With 15% spare the VM needs room for 13. The VM holds 12. Muxxy moves it to n2-highmem-32 when no sandbox is alive.",
+  ],
+  ["a spare that adds no sandbox", {}, { slots_needed: 0, days: [], spare_percent: 15, slots_with_spare: 0 }, "Work wanted no sandbox for 10 minutes in a row in the last 28 days. The VM holds 12."],
   ["off, with another size to move to", { on: false, waits: "off", machine_type: "n2-highmem-32" }, LARGER, "Auto-scaling is off. Muxxy would move the VM to n2-highmem-32."],
   ["off, with nothing to do", { on: false }, {}, "Auto-scaling is off. Muxxy would keep e2-highmem-16."],
   ["off, with a smaller size that waits for its days", { on: false, waits: "days", machine_type: "e2-highmem-8" }, LATER, "Auto-scaling is off. Muxxy would move the VM to e2-highmem-8 once it has 28 days of records. It has 19."],
@@ -210,6 +235,26 @@ test("the chart's info says the rule, and leaves out days next to each other whe
   const day = "The most sandboxes work wanted for 10 minutes in a row that day, running and waiting. A day runs from midnight to midnight UTC.";
   expect(await info(2)).toBe(`${day} Slots needed is the most wanted on 2 days. Two days next to each other count once.`);
   expect(await info(1)).toBe(`${day} Slots needed is the most wanted on 1 day.`);
+});
+
+test("the chart's line is at the slots needed with their spare, and says so only when the spare adds a sandbox", async () => {
+  // The line's height on the chart, its name in the legend and what the info says of it.
+  const line = async (more: Partial<VmDemand>) => {
+    cleanup();
+    draw(<ScaleDemand demand={{ ...DEMAND, ...more }} />);
+    const y = screen.getByTestId("scale-demand-chart").querySelector('[data-guide="average"]')?.getAttribute("y1");
+    fireEvent.mouseEnter(screen.getByRole("button", { name: "About Demand per day" }));
+    return { y, legend: screen.getByTestId("scale-demand-legend").textContent, info: (await screen.findByRole("tooltip")).textContent };
+  };
+  const needed = await line({});
+  const spare = await line({ spare_percent: 15, slots_with_spare: 17 });
+  expect(needed.y).toBeTruthy();
+  expect(spare.y).toBe((await line({ slots_needed: 17 })).y);
+  expect(spare.y).not.toBe(needed.y);
+  expect(spare.legend).toBe("RunningWaitingNot recordedSlots on the VMSlots needed with spare");
+  expect(spare.info).toMatch(/Two days next to each other count once\. The line adds 15% spare\.$/);
+  const none = await line({ spare_percent: 0, slots_with_spare: 14 });
+  expect(none).toEqual(needed);
 });
 
 test("with every day recorded nothing is shaded, and with no slot needed no line says one is", () => {

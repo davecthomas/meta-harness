@@ -179,8 +179,46 @@ def test_a_saved_size_no_longer_listed_stops_the_pick_at_the_vms_size():
     assert _bounded(3, ceiling="n2-highmem-64") == ("e2-highmem-8", None), "it still shrinks"
     assert _bounded(3, floor="e2-highmem-4") == ("e2-highmem-16", None), "it does not shrink"
     assert _bounded(14, floor="e2-highmem-4") == ("n2-highmem-32", None), "it still grows"
-    # On with no largest size, which no save allows, does not grow either.
-    assert _bounded(40, on=True) == ("e2-highmem-16", None)
+
+
+def test_with_no_largest_size_set_machine_prices_alone_limits_the_pick():
+    for on in (True, False):
+        assert sizing.bounds(sizing.Rule(10, 2, 28, on=on), SIZES, VM) == sizing.Bounds(least=0, most=None)
+        assert _bounded(40, on=on) == ("n2-highmem-48", None)
+    # A saved one that has left Machine prices still stands for the VM's own size.
+    gone = sizing.Rule(10, 2, 28, on=True, ceiling="n2-highmem-64")
+    assert sizing.bounds(gone, SIZES, VM) == sizing.Bounds(least=0, most=12)
+
+
+@pytest.mark.parametrize(
+    ("level", "slots"), [(0, 0), (3, 4), (4, 5), (10, 12), (11, 13), (20, 23), (24, 28), (25, 29), (100, 115)]
+)
+def test_the_spare_is_rounded_up_to_a_whole_sandbox(level, slots):
+    assert sizing.with_spare(level, 15) == slots
+    assert sizing.with_spare(level, 0) == level
+
+
+def _span(
+    runs: machine.Size | None = VM, sizes: list[sizing.Priced] = SIZES, **settings: Any
+) -> tuple[str, str] | None:
+    found = sizing.span(sizing.Rule(10, 2, 28, **settings), sizes, runs)
+    return (found[0].machine_type, found[1].machine_type) if found else None
+
+
+def test_the_span_is_the_smallest_and_the_largest_size_the_rule_may_pick():
+    assert _span() == _span(on=True) == _span(runs=None) == ("e2-highmem-8", "n2-highmem-48")
+    assert _span(floor="e2-highmem-16", ceiling="n2-highmem-32") == ("e2-highmem-16", "n2-highmem-32")
+    assert _span(floor="n2-highmem-32", ceiling="n2-highmem-32") == ("n2-highmem-32", "n2-highmem-32")
+    # A saved size that has left Machine prices stands for the VM's own.
+    assert _span(ceiling="n2-highmem-64") == ("e2-highmem-8", "e2-highmem-16")
+    assert _span(floor="e2-highmem-4") == ("e2-highmem-16", "n2-highmem-48")
+    # Of two sizes with as many slots it is the cheaper, as the pick is, and a size that holds no run is neither end.
+    dear, none = (
+        sizing.Priced("n2-standard-96", 43, Decimal("4.00")),
+        sizing.Priced("e2-highmem-2", 0, Decimal("0.09")),
+    )
+    assert _span(sizes=[none, *SIZES, dear]) == ("e2-highmem-8", "n2-highmem-48")
+    assert _span(sizes=[none]) is None and _span(sizes=[]) is None
 
 
 def test_a_size_of_the_same_price_never_moves_the_vm():
@@ -322,6 +360,71 @@ def test_the_pass_keeps_the_plan_and_sends_its_event_once_per_change(conn, monke
 
 
 @pytest.mark.db
+@pytest.mark.parametrize(
+    ("level", "runs", "picked"),
+    [
+        (10, VM, "e2-highmem-16"),
+        (11, VM, "n2-highmem-32"),
+        (25, machine.Size("n2-highmem-32", 28), "n2-highmem-48"),
+        (24, machine.Size("n2-highmem-32", 28), "n2-highmem-32"),
+        (3, VM, "e2-highmem-8"),
+        (4, VM, "e2-highmem-16"),
+    ],
+)
+def test_the_size_is_picked_for_the_level_and_its_spare(conn, monkeypatch, level, runs, picked):
+    sizes = [SMALL, RUNS, LARGE, sizing.Priced("n2-highmem-48", 44, Decimal("3.14"))]
+    monkeypatch.setattr(sizing, "priced", lambda: sizes)
+    _runs(conn, runs, NOW - timedelta(days=40))
+    # A record of every day, or a smaller size would wait for them.
+    for n in range(28):
+        record(conn, TODAY - timedelta(days=n), level)
+    plan = sizing.work_out(conn, NOW, sizing.Rule(10, 2, 28, spare_percent=15))[0]
+    assert plan is not None and (plan.machine_type, plan.later_machine_type) == (picked, None)
+    assert plan.slots_needed == level, "the level of demand, with no spare in it"
+    assert plan.slots_with_spare == sizing.with_spare(level, 15) and plan.days_above == 0
+
+
+@pytest.mark.db
+def test_the_plan_keeps_its_spare_and_every_reader_gives_it(conn):
+    _runs(conn, VM, NOW - timedelta(days=40))
+    for n in (0, 6):
+        record(conn, TODAY - timedelta(days=n), 11)
+    by = sizing.Rule(10, 2, 28, spare_percent=15)
+    plan = sizing.work_out(conn, NOW, by)[0]
+    sizing.keep(conn, plan)
+    assert plan is not None and plan.spare_percent == 15 and sizing.kept(conn) == plan
+    readers = (sizing.due(conn), sizing.served(conn), sizing.demand(conn, by, sizing.read_days(conn, by, TODAY)))
+    for given in readers:
+        assert given is not None
+        assert (given["slots_needed"], given["spare_percent"], given["slots_with_spare"]) == (11, 15, 13)
+
+
+@pytest.mark.db
+def test_a_plan_kept_by_the_code_before_the_spare_has_none(conn):
+    conn.execute(
+        "INSERT INTO costs.size_plan (machine_type, slots_needed, days, days_above, counted_above, days_read, "
+        "days_recorded, minutes, repeat_days, worked_out_at) VALUES ('e2-highmem-16', 11, '[]', 0, 0, 28, 28, 10, 2, now())"
+    )
+    plan = sizing.kept(conn)
+    assert plan is not None and (plan.spare_percent, plan.slots_with_spare) == (0, 11)
+
+
+@pytest.mark.db
+def test_a_change_of_the_spare_alone_is_told(conn, monkeypatch):
+    """The page's sentence says the spare, so it must read the plan again, though the size picked is the same."""
+    today = datetime.now(UTC).date()
+    _runs(conn, VM, datetime.now(UTC) - timedelta(days=40))
+    for n in range(28):
+        record(conn, today - timedelta(days=n), 6)
+    events = Events()
+    for percent in (0, 15, 15):
+        monkeypatch.setattr(sizing, "rule", lambda: sizing.Rule(10, 2, 28, spare_percent=percent))
+        _turn(events)
+    assert [payload["slots_needed"] for _, payload in events.sent] == [6, 6]
+    assert events.sent[0] == events.sent[1], "the event itself says nothing of the spare"
+
+
+@pytest.mark.db
 def test_the_plan_says_how_many_days_wanted_more_than_the_slots_needed_and_how_many_of_them_count(conn):
     _runs(conn, VM, NOW - timedelta(days=40))
     for n, alive in ((9, 33), (8, 28), (4, 9), (0, 9)):
@@ -412,6 +515,7 @@ def test_the_rule_reads_the_advanced_settings(monkeypatch):
         "autoscale": True,
         "autoscale_ceiling": "n2-highmem-32",
         "autoscale_floor": None,
+        "autoscale_spare_percent": 20,
     }
     monkeypatch.setattr(sizing.advanced, "value", values.__getitem__)
-    assert sizing.rule() == sizing.Rule(5, 1, 14, True, "n2-highmem-32", None)
+    assert sizing.rule() == sizing.Rule(5, 1, 14, True, "n2-highmem-32", None, 20)
