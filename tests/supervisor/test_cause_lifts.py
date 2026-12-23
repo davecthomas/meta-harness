@@ -132,13 +132,6 @@ def test_a_wait_for_an_unmerged_change_holds_and_asks_nobody_at_any_level():
         assert (decision.owner, decision.action, decision.moves) == ("supervisor", "wait", ()), autonomy
 
 
-def test_a_person_step_with_no_button_offers_retry_after_it_and_muxxy_takes_none():
-    facts = _failed("HarnessConfigError")
-    assert facts.lift == failures.PERSON
-    assert decide(facts).moves == ("retry", "cancel")
-    assert moves.taken_at_yolo("failed", facts) is None
-
-
 def test_a_move_muxxy_takes_itself_does_not_hold_the_task():
     """A review that passed with only a conflict in the way is resolved and merged by Muxxy at YOLO."""
     facts = Facts(

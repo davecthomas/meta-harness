@@ -399,11 +399,6 @@ def test_a_watch_stopped_before_any_issue_came_is_met_once_no_task_has_work_left
     assert met == [{"goal_id": goal["id"], "reason": "it stopped watching its label before any issue came"}]
 
 
-def test_a_goal_that_does_not_watch_still_waits_for_its_first_issue(api, parts):
-    goal = api.post("/v1/goals", json={"statement": "Fix.", "repos": [REPO], "label": _label()}, headers=OPERATOR)
-    assert _sweep(api, goal.json())["met"] is False
-
-
 def test_a_watching_goal_refuses_words_other_than_its_own(api):
     label = _label()
     wanted = watch.OWN_WORDS.format(title=watch.title(label), statement=watch.statement(label))

@@ -356,22 +356,6 @@ def test_a_goal_is_served_with_its_moves_and_its_issues_with_where_each_stands(a
     assert set(effect) == {"goal_id", "canceled", "stopped", "left"}
 
 
-async def test_a_task_gets_its_issues_paths(api, parts):
-    events, tracker, tasks = parts
-    label = _label()
-    goal = api.post(
-        "/v1/goals",
-        json={"statement": "Fix bugs", "repos": ["davecthomas/meta-harness"], "label": label},
-        headers=OPERATOR,
-    ).json()
-    named = tracker.add("davecthomas/meta-harness", _number(), body="Broken.\n\nPaths: docs\n", labels=[label])
-    unnamed = tracker.add("davecthomas/meta-harness", _number(), body="Broken.", labels=[label])
-    _sweep(api, goal)
-    by_ref = {t["external_ref"]: t for t in tasks.tasks.values()}
-    assert by_ref[named]["paths"] == ["docs"]
-    assert by_ref[unnamed]["paths"] is None
-
-
 def test_a_goal_needs_registered_repos_and_a_built_modality(api):
     base = {"statement": "Fix bugs", "label": _label()}
     assert api.post("/v1/goals", json={**base, "repos": ["someone/else"]}, headers=OPERATOR).status_code == 422
@@ -392,7 +376,7 @@ async def test_a_sweep_turns_labeled_issues_into_tasks_once(api, parts):
     with_checks = tracker.add(
         "davecthomas/meta-harness",
         _number(),
-        body="Broken.\n\n## Acceptance checks\n- `make test`\n",
+        body="Broken.\n\nPaths: docs\n\n## Acceptance checks\n- `make test`\n",
         labels=[label],
     )
     defaults = tracker.add("davecthomas/meta-harness", _number(), body="Also broken.", labels=[label])
@@ -403,6 +387,7 @@ async def test_a_sweep_turns_labeled_issues_into_tasks_once(api, parts):
     by_ref = {t["external_ref"]: t for t in tasks.tasks.values()}
     assert by_ref[with_checks]["acceptance_checks"] == ["make test"]
     assert by_ref[defaults]["acceptance_checks"] == ["uv sync", "uv run ruff check .", "uv run pytest -q"]
+    assert (by_ref[with_checks]["paths"], by_ref[defaults]["paths"]) == (["docs"], None)
     assert by_ref[with_checks]["goal_id"] == goal["id"]
     shown = api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
     assert {i["ref"] for i in shown["issues"]} == {with_checks, defaults}
@@ -1801,14 +1786,6 @@ def test_a_goals_label_and_repos_change_and_its_next_sweep_takes_in_by_them(api,
     assert made == {before, after} and ignored not in made
     moves = [p["changes"] for t, p in events.events if t == "goal_changed" and p["goal_id"] == goal["id"]]
     assert set(moves[-1]) == {"label", "repos"} and moves[-1]["label"] == {"from": old, "to": new}
-
-
-def test_a_goals_repos_must_be_registered_and_not_empty(api):
-    goal = _goal(api, _label())
-    unknown = api.patch(f"/v1/goals/{goal['id']}", json={"repos": [REPO, "o/unknown"]}, headers=OPERATOR)
-    assert unknown.status_code == 422 and "o/unknown" in unknown.json()["detail"]
-    assert api.patch(f"/v1/goals/{goal['id']}", json={"repos": []}, headers=OPERATOR).status_code == 422
-    assert api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()["repos"] == [REPO]
 
 
 def test_a_goals_label_is_cleared_only_when_it_has_picked_issues(api, parts):

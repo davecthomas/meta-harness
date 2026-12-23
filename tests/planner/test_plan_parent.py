@@ -151,9 +151,10 @@ async def test_a_goal_that_names_no_parent_creates_its_issues_with_none(approve)
     jira = MockJira()
     the_goal = goal()
 
-    await approve(the_goal, [draft("store")], jira_for(the_goal, jira))
+    _, events = await approve(the_goal, [draft("store")], jira_for(the_goal, jira))
 
     assert ["parent" in f for f in jira.created] == [False]
+    assert "issue_parent_refused" not in events.types()
 
 
 class Writer:

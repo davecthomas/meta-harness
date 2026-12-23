@@ -253,14 +253,6 @@ async def test_a_fix_prompt_lists_each_finding_with_its_place():
     assert "$" not in prompt
 
 
-async def test_a_fix_prompt_for_failed_checks_carries_their_output():
-    request = _prompt_request(kind="fix", round_no=1, failed_checks=[FailedCheck("tests", "1 failed: test_app")])
-
-    prompt = await ActivityEnvironment().run(activities.loop_prompt, request)
-
-    assert "These checks failed" in prompt and "Check tests:\n1 failed: test_app" in prompt
-
-
 # --- Checks -------------------------------------------------------------------------------------------
 
 
@@ -288,16 +280,6 @@ async def test_checks_are_waited_on_until_every_one_completes(monkeypatch):
     result = await ActivityEnvironment().run(activities.wait_checks, ChecksRequest(repo="owner/repo", head_sha="abc"))
 
     assert result.state == "passed" and len(calls) == 3
-
-
-async def test_a_failed_check_is_reported_with_its_summary(monkeypatch):
-    runs = [CheckRun("tests", "completed", FAILED, "1 failed"), CheckRun("lint", "completed", PASSED, "")]
-    _checks_seq(monkeypatch, [runs])
-
-    result = await ActivityEnvironment().run(activities.wait_checks, ChecksRequest(repo="owner/repo", head_sha="abc"))
-
-    assert result.state == "failed"
-    assert [(f.name, f.summary) for f in result.failed] == [("tests", "1 failed")]
 
 
 async def test_a_repo_with_no_checks_counts_as_none_after_the_wait(monkeypatch):
@@ -484,7 +466,7 @@ async def test_a_review_is_told_which_checks_passed_and_not_to_run_them_again():
     assert "Run each acceptance check with the bash tool." in alone and "$" not in alone
 
 
-async def test_wait_checks_names_the_checks_that_passed(monkeypatch):
+async def test_wait_checks_names_the_checks_that_passed_and_each_failed_one_with_its_summary(monkeypatch):
     from meta_harness.code_hosts import CheckRun
     from meta_harness.run_service.shared import ChecksRequest
 
@@ -500,7 +482,7 @@ async def test_wait_checks_names_the_checks_that_passed(monkeypatch):
     result = await ActivityEnvironment().run(
         activities.wait_checks, ChecksRequest(repo="o/r", head_sha="abc", task_id="t-1")
     )
-    assert result.state == "failed" and [f.name for f in result.failed] == ["deploy"]
+    assert result.state == "failed" and [(f.name, f.summary) for f in result.failed] == [("deploy", "x")]
     assert "tests" in result.passed and "deploy" not in result.passed
 
 

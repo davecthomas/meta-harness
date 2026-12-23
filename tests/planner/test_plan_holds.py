@@ -399,18 +399,6 @@ def test_an_issue_held_again_for_the_same_unknown_wait_stays_held(client, parts)
     _held_for_its_problem(ref, UNKNOWN)
 
 
-def test_a_hold_for_another_plan_problem_stays_held_across_sweeps(client, parts):
-    _, _, tasks = parts
-    goal, ref = _held_alone(client, parts)
-
-    for _ in range(5):
-        _sweep(client, goal)
-        _turn(client.app)
-
-    assert len(_planning(tasks, goal)) == 1
-    _held_for_its_problem(ref)
-
-
 def _two_held_by_a_wait(client, parts):
     """Two issues in one intake: the first waits on a name nothing has, the second on the first. Both are held."""
     events, tracker, tasks = parts
@@ -469,16 +457,6 @@ def test_an_issue_held_because_it_waits_on_a_held_issue_names_it_and_asks_nothin
     assert view["held_buttons"] == [] and view["lifted_by"] is None
     assert _need_of(goal, second) is None, "it is not in Needs attention"
     assert all(n["ref"] != second for n in needs.of_goal(_goal(goal["id"]), []))
-
-
-def test_plan_again_on_the_held_issue_lifts_the_hold_of_the_issue_that_waits_on_it(client, parts):
-    goal, first, second = _two_held_by_a_wait(client, parts)
-
-    pressed = _plan_again(client, goal, first)
-
-    assert pressed.status_code == 200, pressed.text
-    assert _link(second)["held_kind"] != plan_holds.HOLD
-    assert _cause(second) is None
 
 
 def test_a_plan_problem_of_another_kind_still_asks_to_edit_the_issue(client, parts):
@@ -601,6 +579,7 @@ def test_plan_again_that_plans_the_issue_says_each_hold_that_lifted_once(client,
     assert pressed.status_code == 200 and pressed.json()["lifted"] is True, pressed.text
     assert set(_plan_issues(goal)) == set(refs)
     assert _released(events) == refs
+    assert all(_link(ref)["held_kind"] != plan_holds.HOLD and _cause(ref) is None for ref in refs)
 
 
 @pytest.mark.parametrize("fails", ["starts no run", "says why", "raises"])

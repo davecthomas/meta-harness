@@ -960,8 +960,11 @@ def test_an_open_document_fix_says_where_to_merge_and_what_follows(monkeypatch):
     assert "merge_on" not in updates.document_outcome(goal)
 
 
-async def test_the_update_prompt_names_a_page_and_a_finish_only_from_a_fact(monkeypatch):
-    """write_update renders goal-update-v4, which forbids an invented page and an invented finish."""
+async def test_the_update_prompt_says_the_goals_stage_and_stop_and_names_a_page_and_a_finish_only_from_a_fact(
+    monkeypatch,
+):
+    """write_update renders goal-update-v4, which forbids an invented page and an invented finish. A Document goal
+    that stops after its review makes no plan, so its update is told where it stops."""
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "k")
     seen = []
@@ -975,6 +978,8 @@ async def test_the_update_prompt_names_a_page_and_a_finish_only_from_a_fact(monk
     await updates.write_update(updates.facts(goal, [], [], None), None, httpx.MockTransport(handler))
 
     told = seen[0]["system_prompt"]
+    assert "in its review stage and stops after its review stage" in told
+    assert "Then say nothing of a plan, issues or approval" in told
     assert "never name a page that no fact names" in told
     assert "only when goal.done is true: this holds for the body and for next" in told
     assert "the owner merges it on the goal's page" in told

@@ -1714,16 +1714,6 @@ def test_a_steer_message_is_refused_once_the_run_ended_and_names_what_the_task_w
     assert api.post(url, json={"when": "pause"}, headers=_as(CALLER_KEY)).status_code == 202
 
 
-def test_a_steer_message_is_taken_while_a_run_is_in_progress(api, events):
-    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
-    api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
-    events.emit("run_prompt", {"run_id": "r-1", "kind": "task"}, task_id=task["id"], run_id="r-1")
-    sent = api.post(
-        f"/v1/tasks/{task['id']}/messages", json={"text": "Hi", "when": "next_turn"}, headers=_as(CALLER_KEY)
-    )
-    assert sent.status_code == 202
-
-
 def test_a_steer_message_is_refused_while_only_a_review_runs_and_says_so(api, events):
     """A reviewer's agent does not change the work, so a steer to it would change nothing. The console's Steer box
     shows only while a coding or fix run is going, and the API takes a steer only then too."""

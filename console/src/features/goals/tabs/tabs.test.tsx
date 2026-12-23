@@ -203,13 +203,18 @@ test("a decision with no steps and no plan still says the goal has no plan", asy
   expect(await screen.findByText("This goal has no plan.")).toBeTruthy();
 });
 
-test("an active goal whose planning flag is true opens on its plan, which asks, and shows no narrative", async () => {
+test("an active goal whose planning flag is true opens on its work, and Overview shows no narrative", async () => {
   renderPage(goal("active", { plan_approved_at: "2026-11-08T21:00:00Z", planned: true, planning: true }));
-  await screen.findByRole("tab", { name: "Plan" });
-  expect(screen.getByRole("tab", { name: "Plan" }).getAttribute("aria-selected")).toBe("true");
-  await screen.findByTestId("part-PlanBody");
+  await screen.findByRole("tab", { name: "Work" });
+  expect(screen.getByRole("tab", { name: "Work" }).getAttribute("aria-selected")).toBe("true");
   fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
   expect(screen.queryByTestId("part-Narrative")).toBeNull();
+});
+
+test("a goal in status planning opens on its plan", async () => {
+  renderPage(goal("planning"));
+  await screen.findByTestId("part-PlanBody");
+  expect(screen.getByRole("tab", { name: "Plan" }).getAttribute("aria-selected")).toBe("true");
 });
 
 test("the goal is read again once the plan its Plan tab shows moves from planning to approved", async () => {

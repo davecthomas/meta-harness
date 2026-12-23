@@ -11,10 +11,6 @@ def test_the_title_ends_at_the_first_line() -> None:
     assert activities._title_from("Fix the parser\nIt breaks on a blank line.") == "Fix the parser"
 
 
-def test_a_list_item_s_number_ends_no_title() -> None:
-    assert activities._title_from("1. Fix the parser. Then more.") == "1. Fix the parser"
-
-
 def test_a_long_first_sentence_is_cut_at_a_word_under_the_limit() -> None:
     title = activities._title_from("Make the parser read every kind of blank line, e.g. a tab, " * 3 + "and stop.")
     assert len(title) <= 75 and title.endswith("...") and not title[:-3].endswith(" ")

@@ -28,13 +28,6 @@ def test_a_goal_with_start_after_refs_reads_back_its_pairs(conn, real_plans) -> 
 
 
 @pytest.mark.db
-def test_a_goal_made_without_either_reads_empty_lists(conn, real_plans) -> None:
-    goal = store.create(conn, "ana", _new())
-    assert goal["status"] == "planning"
-    assert goal["start_after"] == [] and goal["start_after_refs"] == []
-
-
-@pytest.mark.db
 def test_update_clears_both(conn, real_plans) -> None:
     goal = store.create(conn, "ana", _new(start_after=["g-aaaaaaaaaaaa"], start_after_refs=[("o/r#1", "o/r")]))
     cleared, changed = store.update(conn, goal["id"], start_after=None, start_after_refs=None)
@@ -46,6 +39,7 @@ def test_update_clears_both(conn, real_plans) -> None:
 @pytest.mark.db
 def test_clearing_lists_a_goal_never_had_changes_nothing(conn, real_plans) -> None:
     goal = store.create(conn, "ana", _new())
+    assert (goal["status"], goal["start_after"], goal["start_after_refs"]) == ("planning", [], [])
     for cleared in (None, []):
         _, changed = store.update(conn, goal["id"], start_after=cleared, start_after_refs=cleared)
         assert changed == {}

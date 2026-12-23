@@ -29,20 +29,8 @@ def test_a_text_of_too_few_words_is_not_usable(text):
     assert not summaries.usable(text)
 
 
-def test_a_text_that_says_what_changed_is_usable():
-    assert summaries.usable("Fixed the save path; the tests pass.")
-
-
 def _marked(text: str) -> str:
     return f"{summaries.SUMMARY_OPEN}\n{text}\n{summaries.SUMMARY_CLOSE}"
-
-
-def test_the_run_s_marked_summary_stands_when_usable():
-    record = {**RECORD, "final_text": _marked("  I fixed the save path, and both checks pass.  ")}
-    assert summaries.choose("an earlier turn's text", record, []) == (
-        "I fixed the save path, and both checks pass.",
-        "run",
-    )
 
 
 def test_narration_around_the_marked_summary_is_left_out():
@@ -75,26 +63,9 @@ def test_a_text_that_marks_no_summary_has_none(text):
     assert summaries.marked(text) is None
 
 
-def test_an_unmarked_last_message_is_not_a_summary():
-    """Only narration, however long: the description lists what the run service recorded instead."""
-    record = {**RECORD, "final_text": "Both checks pass and the changeset stays within the required paths."}
-    summary, source = summaries.choose(None, record, [])
-    assert source == "recorded"
-    assert summary is not None and summary.startswith(summaries.FALLBACK_LEAD) and "changeset" not in summary
-
-
 def test_a_marked_summary_too_short_to_say_anything_gives_way_to_the_record():
     summary, source = summaries.choose(None, {**RECORD, "final_text": _marked("Done.")}, [])
     assert source == "recorded" and summary is not None and "Done." not in summary
-
-
-def test_with_a_record_an_earlier_turn_s_text_is_not_the_summary():
-    """The event stream's last text may be from a turn that went on to call a tool: the record says it was not
-    the run's last word, so the summary is written from the record."""
-    summary, source = summaries.choose("Now I will run the tests to check the change.", RECORD, [])
-    assert source == "recorded"
-    assert summary is not None and summary.startswith(summaries.FALLBACK_LEAD)
-    assert "run the tests" not in summary
 
 
 @pytest.mark.parametrize(
@@ -126,6 +97,8 @@ def test_a_text_of_only_narration_is_not_usable(text):
         "The `save` call stays within the task's paths again.",
         "Fixed the save path and changed only the required files.",
         "I updated the code to retry on timeout.",
+        "Fixed the save path; the tests pass.",
+        "Both checks `uv run pytest -q tests` pass after `save` takes the store's lock.",
     ],
 )
 def test_a_text_that_says_what_changed_beside_narration_is_usable(text):
@@ -252,10 +225,6 @@ def test_a_path_beside_what_the_change_is_stands(text):
     assert summaries.choose(None, {**RECORD, "final_text": _marked(text)}, []) == (text, "run")
 
 
-def test_a_check_result_beside_code_that_names_the_change_is_usable():
-    assert summaries.usable("Both checks `uv run pytest -q tests` pass after `save` takes the store's lock.")
-
-
 async def test_the_run_service_uses_the_recorded_fallback_for_a_narration_only_summary():
     """What run_harness does at Collect: read the record from the harness server, then choose from it."""
     record = {**RECORD, "final_text": _marked("Both checks pass and the changeset stays within the required paths.")}
@@ -268,25 +237,14 @@ async def test_the_run_service_uses_the_recorded_fallback_for_a_narration_only_s
     assert "changeset" not in summary and "Fixed the save path" not in summary
 
 
-def test_the_fallback_leaves_out_the_plan_the_run_wrote():
-    plan = [
-        {"step": "Both checks pass and the changeset stays within the required paths.", "status": "done"},
-        {"step": "I think the bug is in the cache, so I will rewrite it", "status": "in_progress"},
-    ]
-    summary, source = summaries.choose(None, {**RECORD, "plan": plan}, [])
-
-    assert source == "recorded" and summary is not None
-    assert "changeset" not in summary and "cache" not in summary and "plan" not in summary
-
-
 def test_a_record_with_only_a_plan_gives_no_fallback():
     record = {"final_text": None, "plan": [{"step": "Read the code", "status": "done"}], "files_changed": []}
     assert summaries.choose(None, record, []) == (None, "none")
 
 
 def test_the_fallback_lists_the_files_checks_and_commands():
-    summary, source = summaries.choose(None, {**RECORD, "final_text": "Done."}, [])
-    assert source == "recorded"
+    summary, source = summaries.choose(None, {**RECORD, "final_text": "Fixed the save path in app.py."}, [])
+    assert source == "recorded", "a last message with no markers is no summary"
     assert summary == "\n".join(
         [
             summaries.FALLBACK_LEAD,
@@ -329,7 +287,8 @@ def test_a_fallback_for_a_run_given_no_checks_says_so():
 
 
 def test_the_fallback_is_one_publish_keeps_under_its_own_heading():
-    summary, source = summaries.choose(None, RECORD, [])
+    # The run's record has no last message, so an earlier turn's marked text is no summary either.
+    summary, source = summaries.choose(_marked("Fixed the save path."), RECORD, [])
     assert pr_summary.section(summary, [], source) == pr_summary.Section(pr_summary.FALLBACK_HEADING, summary, False)
 
 

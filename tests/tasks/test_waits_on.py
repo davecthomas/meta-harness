@@ -9,14 +9,11 @@ from .test_task_service import CALLER_KEY, SERVICE_KEY, _as, _task, api, events,
 pytestmark = pytest.mark.db
 
 
-def test_a_task_row_with_no_waits_on_reads_back_as_null(api):  # noqa: F811
-    task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
-    assert api.get(f"/v1/tasks/{task['id']}", headers=_as(SERVICE_KEY)).json()["waits_on"] is None
-
-
 def test_the_sweep_sets_waits_on_and_the_row_keeps_depends_on(api):  # noqa: F811
     first = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     blocked = api.post("/v1/tasks", json=_task(depends_on=[first["id"], "x"]), headers=_as(CALLER_KEY)).json()
+    unset = api.get(f"/v1/tasks/{first['id']}", headers=_as(SERVICE_KEY)).json()
+    assert unset["waits_on"] is None, "null until the sweep sets it"
     done = api.post(f"/v1/tasks/{blocked['id']}/waits_on", json={"refs": ["x"]}, headers=_as(SERVICE_KEY))
     assert done.status_code == 200, done.text
     row = api.get(f"/v1/tasks/{blocked['id']}", headers=_as(SERVICE_KEY)).json()
