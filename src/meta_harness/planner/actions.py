@@ -95,8 +95,8 @@ SEND_INVITE = "send_invite"
 # The work's demand calls for another size of VM than the one Muxxy runs on, with auto-scaling off (for_resize): its
 # button opens that size on the Scale and cost page.
 VM_RESIZE_DUE = "vm_resize_due"
-# The largest size Muxxy may grow its VM to holds fewer sandboxes than the work wants, or a saved largest or smallest
-# size has left Machine prices (for_size_limits): its button opens that field on the Scale and cost page.
+# The largest size Muxxy may grow its VM to holds fewer sandboxes than the work wants with the spare, or a saved largest
+# or smallest size has left Machine prices (for_size_limits): its button opens that field on the Scale and cost page.
 VM_CEILING_LOW = "vm_ceiling_low"
 # Muxxy could not move its VM to the size the work calls for (for_failed_resize): its button asks again.
 VM_RESIZE_FAILED = "vm_resize_failed"
