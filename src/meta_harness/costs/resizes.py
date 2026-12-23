@@ -66,10 +66,12 @@ def recent(conn: psycopg.Connection, events: Any, now: datetime) -> list[dict[st
 
 def unnamed(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The entries for a viewer who reads no other user (access_levels.USERS). Who asked for a resize is a person, so
-    an entry a person asked for comes without `asked_by`. One nobody asked for keeps its None, so the page still tells
-    the two apart."""
+    an entry a person asked for comes without `asked_by`. One Muxxy asked for by itself names no person and keeps it,
+    and one nobody asked for keeps its None, so the page still tells the three apart."""
     return [
-        {name: value for name, value in entry.items() if name != "asked_by"} if entry["asked_by"] else entry
+        {name: value for name, value in entry.items() if name != "asked_by"}
+        if entry["asked_by"] not in (None, restart.AUTO)
+        else entry
         for entry in entries
     ]
 
