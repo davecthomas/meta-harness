@@ -204,13 +204,13 @@ ACTIONS = (
 )
 # Why nothing brings an issue a task waits on to a close, by how it stands: each is a stop of its own,
 # `blocked_on_<how>`, that asks a person. stuck: its task failed, was canceled or ended unresolved, and waits on an
-# operator. aside: its goal goes on without it, and it has no task. circle: it waits on this task's own issue.
-# unheld: no goal at work has it.
+# operator. aside: its goal goes on without it, and it has no task. circle: it waits on this task's own issue,
+# or its goal on this one's. unheld: no open goal has it.
 IN_THE_WAY = {
     "stuck": "whose task has stopped",
     "aside": "which its goal set aside before it started",
-    "circle": "which waits on this task's own issue",
-    "unheld": "which no active goal has, so nothing is working on it",
+    "circle": "which waits on this task",
+    "unheld": "which is in no open goal, so nothing is working on it",
 }
 # Where the issues a task waits on stand. open: each is being worked, or will be.
 DEPENDENCIES = ("open", *IN_THE_WAY)

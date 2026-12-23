@@ -56,8 +56,10 @@ REF = re.compile(r"^github:(?P<repo>[\w.-]+/[\w.-]+)#(?P<number>\d+)$")
 # "Depends on: #12, owner/repo#13" lines in an issue body.
 DEPENDS_LINE = re.compile(r"^\s*depends on:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 DEPENDS_ITEM = re.compile(r"(?:(?P<repo>[\w.-]+/[\w.-]+))?#(?P<number>\d+)")
-# An issue's address, as a sentence may give it.
-ISSUE_URL = re.compile(r"github\.com/(?P<repo>[\w.-]+/[\w.-]+)/issues/(?P<number>\d+)")
+# An issue's or a pull request's address, as a sentence may give it.
+ISSUE_URL = re.compile(r"github\.com/(?P<repo>[\w.-]+/[\w.-]+)/(?:issues|pull)/(?P<number>\d+)")
+# The words GitHub closes an issue by when the pull request that has them merges.
+CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(\S*[#/]\d+)", re.IGNORECASE)
 REPO = re.compile(r"^[\w.-]+/[\w.-]+$")
 # The setting an issue to plan a goal from is listed under, as Jira lists its epics, and the most offered.
 PARENT = "parent"
@@ -83,6 +85,11 @@ def refs_in(repo: str, text: str) -> list[str]:
     """The issues a sentence names, as refs: #12 in the same repo, owner/repo#13, or an issue's address."""
     items = [*DEPENDS_ITEM.finditer(text), *ISSUE_URL.finditer(text)]
     return list(dict.fromkeys(ref_for(item["repo"] or repo, int(item["number"])) for item in items))
+
+
+def closes(repo: str, body: str) -> list[str]:
+    """The issues a pull request's text closes when it merges, as refs: GitHub reads `Closes #12` so."""
+    return list(dict.fromkeys(ref for named in CLOSES.findall(body or "") for ref in refs_in(repo, named)))
 
 
 def depends_on(repo: str, body: str) -> list[str]:
@@ -124,6 +131,8 @@ def _issue(repo: str, data: dict) -> Issue:
         closed_as={"completed": CLOSED_DONE, "not_planned": CLOSED_WONT_DO}.get(data.get("state_reason") or "", "")
         if data["state"] == "closed"
         else "",
+        closed_at=data.get("closed_at") or "",
+        closes=closes(repo, body) if "pull_request" in data else None,
     )
 
 

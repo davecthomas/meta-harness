@@ -2,7 +2,7 @@
 
 import pytest
 
-from meta_harness.trackers import refs
+from meta_harness.trackers import github, refs
 
 
 @pytest.mark.parametrize(
@@ -18,3 +18,16 @@ from meta_harness.trackers import refs
 )
 def test_a_sentence_names_issues_as_its_own_issues_tracker_writes_them(beside: str, text: str, named: list[str]):
     assert refs.named_in(text, beside) == named
+
+
+def test_a_pull_request_reads_as_one_with_the_issues_it_closes() -> None:
+    text = "Closes #12\n\nFixes o/other#3, resolves https://github.com/o/r/issues/4. It closes 5 gaps. See #9."
+    data = {"number": 80, "title": "Read it", "state": "closed", "closed_at": "2026-12-22T10:00:00Z", "body": text}
+    assert github._issue("o/r", {**data, "pull_request": {}}).closes == [
+        "github:o/r#12",
+        "github:o/other#3",
+        "github:o/r#4",
+    ]
+    issue = github._issue("o/r", data)
+    assert issue.closes is None and issue.closed_at == "2026-12-22T10:00:00Z"
+    assert refs.named_in("https://github.com/o/r/pull/80 reads it", "github:o/r#1") == ["github:o/r#80"]

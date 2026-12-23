@@ -150,6 +150,10 @@ class Issue:
     # How a closed issue was closed (CLOSED_DONE or CLOSED_WONT_DO). Empty while it is open, and where the tracker
     # does not say.
     closed_as: str = ""
+    # When it closed, in ISO 8601. Empty while it is open.
+    closed_at: str = ""
+    # For a pull request, which GitHub numbers and reads as an issue: the issues its text closes. None for an issue.
+    closes: list[str] | None = None
     # The email of who opened the issue, where the tracker gives it (Jira: its reporter's, unless their profile hides
     # it). Empty when the tracker does not say. Who may steer Muxxy's own code is decided by it (planner/muxxy_devs.py).
     author_email: str = ""

@@ -375,6 +375,17 @@ class Waits:
         with db.connect(autocommit=True) as conn:
             conn.execute("UPDATE planner.goal SET status = %s WHERE id = %s", (status, self.goal_id))
 
+    def tried(self) -> None:
+        """The planner's try to find or file the change failed."""
+        task = self.task
+        ledger.write(
+            {
+                **{"task_id": task["id"], "ref": task["external_ref"], "goal_id": self.goal_id, "outcome": "failed"},
+                **{"situation": "waits_for_work", "remedy": first_change.REMEDY, "try": 1, "of": 1, "error": "none"},
+                **{"because": first_change.because(task), "did": "looked", "next": "waits"},
+            }
+        )
+
     async def stands(self, minutes: int, woken: Woken | None = None) -> dict:
         at = self.start + timedelta(minutes=minutes)
         await (self.supervisor.pass_once(at, woken) if woken else self.supervisor.pass_once(at))
@@ -445,11 +456,25 @@ async def test_an_issue_nothing_will_close_asks_a_person_at_once(waits: Waits):
     found = await waits.stands(0)
     assert (found["owner"], found["said"]["kind"]) == ("operator", "blocked_on_aside")
 
-    for minute, status in enumerate(("canceled", "paused"), start=1):
-        waits.link(goal_id=_goal(status))
-        found = await waits.stands(minute)
-        assert (found["owner"], found["said"]["kind"]) == ("operator", "blocked_on_unheld"), status
+    waits.link(goal_id=_goal("canceled"))
+    found = await waits.stands(1)
+    assert (found["owner"], found["said"]["kind"]) == ("operator", "blocked_on_unheld")
     assert found["moves"] == ["open_goal", "cancel"] and waits.tasks.driven == []
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("status", ["planning", "reviewing", "paused", "stalled", "budget_exhausted"])
+@pytest.mark.parametrize("stopped", [True, False], ids=["stopped", "blocked"])
+async def test_an_issue_an_open_goal_has_is_not_in_the_way(waits: Waits, status: str, stopped: bool):
+    """Its goal takes it up by itself, or is held where its own page says so. At YOLO a task asked about here would be
+    set aside, and its goal could end without it."""
+    if not stopped:
+        waits.task.update(status="blocked", depends_on=[waits.first], reason_kind=None, reason_facts=None)
+    waits.link(goal_id=_goal(status))
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET autonomy = 'yolo' WHERE id = %s", (waits.goal_id,))
+
+    assert (await waits.stands(0))["situation"] == ("waits_for_issue" if stopped else "blocked")
 
 
 @pytest.mark.db
@@ -464,9 +489,36 @@ async def test_two_tasks_that_wait_on_each_other_ask_a_person_and_an_edit_ends_i
 
     name = waits.first.removeprefix("github:")
     assert (found["owner"], found["situation"]) == ("operator", "blocked_on_circle")
-    assert found["said"]["text"].startswith(f"The task waits on {name}, which waits on this task's own issue.")
+    assert found["said"]["text"].startswith(f"The task waits on {name}, which waits on this task.")
     waits.link()
     assert (await waits.stands(1))["situation"] == "waits_for_issue"
+
+    # The same when its goal starts only once this task's goal ends.
+    later = _goal("paused")
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET start_after = %s WHERE id = %s", ([waits.goal_id], later))
+    waits.link(goal_id=later)
+    assert (await waits.stands(2))["situation"] == "blocked_on_circle"
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("left", ["removed from its goal", "its goal ended"])
+async def test_a_record_that_may_be_old_is_not_what_a_stopped_task_waits_for(waits: Waits, left: str):
+    """The planner found nothing open for the stop: the issue closed in its tracker after it left its goal, which no
+    record here says. The default branch moved, so the task goes on, and no person is asked to close that issue."""
+    waits.link(goal_id=_goal("canceled")) if left == "its goal ended" else waits.link(dropped="true")
+    with db.connect(autocommit=True) as conn:
+        goal_store.save_link(
+            conn, waits.task["external_ref"], waits.goal_id, "o/r", "open", [waits.first], waits.task["id"]
+        )
+    waits.task["waits_on"] = None
+    waits.tried()
+
+    waits.supervisor.host.head = "b" * 40
+
+    await waits.stands(0)
+
+    assert [drive[1] for drive in waits.tasks.driven] == ["retry"]
 
 
 @pytest.mark.db
@@ -510,13 +562,7 @@ async def test_a_wait_with_nothing_closed_runs_nothing_again(waits: Waits):
     waits.link()
     await waits.stands(0)
     waits.task["waits_on"] = None
-    ledger.write(
-        {
-            **{"task_id": waits.task["id"], "ref": waits.task["external_ref"], "goal_id": waits.goal_id},
-            **{"situation": "waits_for_work", "remedy": first_change.REMEDY, "try": 1, "of": 1, "outcome": "failed"},
-            **{"because": first_change.because(waits.task), "did": "looked", "next": "waits", "error": "none"},
-        }
-    )
+    waits.tried()
 
     found = await waits.stands(1)
 

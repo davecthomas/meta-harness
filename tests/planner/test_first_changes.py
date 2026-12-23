@@ -5,12 +5,14 @@ The goal and its sweep run against Postgres with a fake tracker and a fake Task 
 the one call that finds or writes the issue."""
 
 import dataclasses
+from datetime import UTC, datetime
 
 import pytest
 
 from meta_harness import db, issue_text, outbound
 from meta_harness.planner import first_changes, goal_issue, splits, store
 from meta_harness.supervisor import first_change, ledger
+from meta_harness.trackers.base import TrackerError
 
 from .test_fix_issue import world  # noqa: F401
 from .test_planner import OPERATOR, _number, migrated, registry  # noqa: F401
@@ -167,9 +169,13 @@ def test_nothing_is_looked_for_when_the_goal_asks_first_or_the_setting_is_off(wo
     assert model["asked"] == []
 
 
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
 def _close(tracker, tasks, ref: str) -> None:
     """The issue's pull request merged: its task and the issue are closed."""
-    tracker.issues[ref] = dataclasses.replace(tracker.issues[ref], state="closed")
+    tracker.issues[ref] = dataclasses.replace(tracker.issues[ref], state="closed", closed_at=_now())
     if done := _task(tasks, ref):
         done["status"] = "closed"
 
@@ -269,6 +275,13 @@ def test_two_goals_never_wait_on_each_other(world, model):  # noqa: F811
     other = _goal(client)
     theirs = _issue(tracker, other, "Read the new format.", "Read it")
     _sweep(client, other)
+    with db.connect(autocommit=True) as conn:
+        assert not store.waits_for(conn, theirs, ref)
+        conn.execute(
+            "UPDATE planner.goal SET status = 'paused', start_after = %s WHERE id = %s", ([goal["id"]], other["id"])
+        )
+        assert store.waits_for(conn, theirs, ref), "its goal starts once this one ends"
+        conn.execute("UPDATE planner.goal SET status = 'active', start_after = NULL WHERE id = %s", (other["id"],))
     ours = _stop(tasks, ref, change=f"{theirs.removeprefix('github:')} adds the reader")
     model["answer"] = {**NOTHING, "made_by": theirs}
     _sweep(client, goal)
@@ -283,11 +296,11 @@ def test_two_goals_never_wait_on_each_other(world, model):  # noqa: F811
 
 def _starts(world, task: dict) -> None:  # noqa: F811
     """The task's workflow starts, as the task service records it."""
-    world[1].emit("task_status_changed", {"from": "queued", "to": "running"}, task_id=task["id"])
+    world[1].emit("task_status_changed", {"from": "queued", "to": "running"}, task_id=task["id"], time_utc=_now())
 
 
-@pytest.mark.parametrize("named_by", ["the change", "the issue"])
-def test_a_named_issue_that_closes_while_the_task_works_is_the_change_made(world, model, named_by):  # noqa: F811
+@pytest.mark.parametrize("named_by", ["the change", "the change, with a name no tracker has", "the issue"])
+def test_a_named_issue_that_closes_while_the_task_works_is_the_change_made(world, model, named_by, monkeypatch):  # noqa: F811
     """The task worked without the change, so it goes on now: nothing is asked or filed for it. Once it has started
     again and stops the same way, that close says nothing, and the change is looked for."""
     client, tracker, tasks, goal, ref = _started(world)
@@ -299,7 +312,17 @@ def test_a_named_issue_that_closes_while_the_task_works_is_the_change_made(world
     _close(tracker, tasks, reader)
     _sweep(client, goal)
     number = reader.rsplit("#", 1)[-1]
-    change = f"#{number}, which reads the new format" if named_by == "the change" else CHANGE
+    change = CHANGE if named_by == "the issue" else f"#{number}, which reads the new format"
+    if "no tracker" in named_by:
+        change += ", as other/private#3 does"
+        read = tracker.read
+
+        async def known(each: str):
+            if each not in tracker.issues:
+                raise TrackerError(f"no issue {each}")
+            return await read(each)
+
+        monkeypatch.setattr(tracker, "read", known)
     task = _stop(tasks, ref, change=change)
 
     _sweep(client, goal)
@@ -311,6 +334,56 @@ def test_a_named_issue_that_closes_while_the_task_works_is_the_change_made(world
     _sweep(client, goal)
 
     assert len(model["asked"]) == 1 and len(_filed(tracker, ref)) == 1
+
+
+def test_a_close_no_goal_records_counts_too(world, model):  # noqa: F811
+    """The named issue is in no goal, so no sweep hears that it closed: its tracker says when."""
+    client, tracker, tasks, goal, ref = _started(world)
+    nobodys = tracker.add(REPO, _number(), body="Read both formats.", labels=[], title="Read the new format")
+    _starts(world, _task(tasks, ref))
+    _close(tracker, tasks, nobodys)
+    task = _stop(tasks, ref, change=f"#{nobodys.rsplit('#', 1)[-1]}, which reads the new format")
+
+    _sweep(client, goal)
+
+    assert task["waits_on"] == [] and model["asked"] == []
+
+
+@pytest.mark.parametrize("closes", [True, False], ids=["it closes an issue", "it closes none"])
+def test_a_pull_request_the_change_names_stands_for_the_issue_it_closes(world, model, closes):  # noqa: F811
+    """GitHub reads a pull request as an issue. No goal can take one, so a task never waits on it."""
+    client, tracker, tasks, goal, ref = _started(world)
+    other = _goal(client)
+    theirs = _issue(tracker, other, "Read the new format.", "Read it")
+    _sweep(client, other)
+    pull = tracker.add(REPO, _number(), labels=[], title="The pull request")
+    tracker.issues[pull] = dataclasses.replace(tracker.issues[pull], closes=[theirs] if closes else [])
+    _stop(tasks, ref, change=f"pull request #{pull.rsplit('#', 1)[-1]}, which reads the new format")
+
+    _sweep(client, goal)
+
+    shown = model["asked"][0].split('"open_issues"')[1]
+    assert (theirs in shown) == closes and pull not in shown
+
+
+def test_words_changed_since_a_person_let_the_issue_run_reach_no_model(world, model):  # noqa: F811
+    client, tracker, tasks, goal, ref = _started(world)
+    other = _goal(client)
+    theirs = _issue(tracker, other, "Read the new format.", "Read it")
+    _sweep(client, other)
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "UPDATE planner.issue_link SET run_anyway = true, approved_hash = 'as it was' WHERE ref = %s", (theirs,)
+        )
+    title = "Words changed since"
+    tracker.issues[theirs] = dataclasses.replace(
+        tracker.issues[theirs], title=title, author="eve", author_association="NONE"
+    )
+    _stop(tasks, ref, change=f"{theirs.removeprefix('github:')} adds the reader")
+
+    _sweep(client, goal)
+
+    assert title not in model["asked"][0]
 
 
 def test_a_close_while_the_task_works_is_not_enough_when_another_named_issue_is_open(world, model):  # noqa: F811

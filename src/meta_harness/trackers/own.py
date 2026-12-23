@@ -90,6 +90,8 @@ def _issue(row: dict[str, Any]) -> Issue:
         # The planner wrote it, or an operator did in the plan: never an outsider's.
         author="meta-harness",
         author_association="OWNER",
+        # No time of the close is kept: the last change to a closed one is the nearest.
+        closed_at=row["updated_at"].isoformat() if row["state"] == "closed" and row["updated_at"] else "",
     )
 
 

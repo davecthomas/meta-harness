@@ -393,7 +393,7 @@ KINDS: dict[str, Kind] = {
         "Run {key} from the goal's page, or close it, and this task goes on once {key} closes.",
     ),
     "blocked_on_circle": Kind(
-        "The task waits on {key}, which waits on this task's own issue.",
+        "The task waits on {key}, which waits on this task.",
         "Edit one of the two issues to do without the other, or cancel one of their tasks.",
     ),
     "blocked_on_outside": Kind(
@@ -401,8 +401,8 @@ KINDS: dict[str, Kind] = {
         "Both go on when it recovers, with nothing needed from you.",
     ),
     "blocked_on_unheld": Kind(
-        "The task waits on {key}, which no active goal has, so nothing is working on it.",
-        "Add {key} to an active goal, resume the goal that has it, or close it if it is done.",
+        "The task waits on {key}, which is in no open goal, so nothing is working on it.",
+        "Add {key} to a goal, or close it if it is done.",
     ),
     "blocked": Kind("The task waits on other issues.", "Muxxy queues it once they close."),
     "blocked_no_goal": Kind(

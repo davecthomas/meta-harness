@@ -25,6 +25,7 @@ import asyncio
 import hashlib
 import json
 import logging
+from datetime import datetime
 from typing import Any
 
 from meta_harness import db, errors, passes, prompts, spend
@@ -100,17 +101,16 @@ async def _look_at(goal: dict, link: dict, task: dict, source: Any, tracker: Any
         if issue is None:
             return ""
         before = task.get("waits_on")
-        ref, change = link["ref"], change_of(task)
+        ref = link["ref"]
         named = [each for each in store.waits_of(issue.depends_on, link) if each != ref]
         waits: list[str] | None = [each for each in named if await is_open(each, source)]
         made = ""
         if not waits:
             # What it waited for closed, or is no longer named: only a close says the change is made.
             if before is None:
-                in_change = tracker_refs.named_in(change, ref)[:NAMED_MOST]
-                closed = await asyncio.to_thread(_closed_since_it_started, events, task["id"], {*named, *in_change})
-                before = in_change if closed else None
-            closed = before is not None and all([not await is_open(each, source) for each in before])
+                closed = await _closed_while_it_worked(task, ref, named, source, events)
+            else:
+                closed = all([not await is_open(each, source) for each in before])
             waits = [] if closed else None
             if await asyncio.to_thread(due, goal, {**task, "waits_on": waits}):
                 made = await _find_or_file(goal, link, task, issue, source, tracker, events)
@@ -123,19 +123,44 @@ async def _look_at(goal: dict, link: dict, task: dict, source: Any, tracker: Any
         return ""
 
 
-def _closed_since_it_started(events: Any, task_id: str, refs: set[str]) -> bool:
-    """Whether one of these issues closed after the task last started. It then worked without that issue's change, and
-    can go on with it now. After a later start the close says nothing: the task had the change, and stopped again."""
-    if not refs:
+async def _closed_while_it_worked(task: dict, ref: str, named: list[str], source: Any, events: Any) -> bool:
+    """Whether the change was made while the task worked without it, so the task can go on now: an issue that its own
+    issue or its plan names, or that the change's words name, closed after the task last started, and those words name
+    none that is open. After a later start that close says nothing: the task had the change, and stopped again."""
+    in_change = await _in_words(change_of(task), ref, source)
+    if any(issue.state == "open" for issue in in_change):
         return False
-    # An issue of another person's goal may be the one that closed, and only that it closed is read.
-    with store.HOLDS.run():
-        moves = events.read(0, 500, task_id=task_id, event_type="task_status_changed")["events"]
-        starts = [move["position"] for move in moves if move["payload"].get("from") == "queued"]
-        if not starts:
-            return False
-        closes = events.read(starts[-1], 500, event_type="issue_closed")["events"]
-    return any(close["payload"].get("ref") in refs for close in closes)
+    closes = [issue.closed_at for issue in [*in_change, *await _read(named, source)] if issue.closed_at]
+    started = await asyncio.to_thread(_last_start, events, task["id"]) if closes else None
+    return started is not None and max(datetime.fromisoformat(each) for each in closes) > started
+
+
+def _last_start(events: Any, task_id: str) -> datetime | None:
+    """When the task last left the queue. None when no event says."""
+    moves = events.read(0, 500, task_id=task_id, event_type="task_status_changed")["events"]
+    starts = [move["time_utc"] for move in moves if move["payload"].get("from") == "queued"]
+    return datetime.fromisoformat(starts[-1]) if starts else None
+
+
+async def _read(refs: list[str], source: Any) -> list[Issue]:
+    """These issues as the goal's tracker has them. One it cannot read is left out: a name in a sentence may be no
+    issue at all, as UTF-8 looks like one of Jira's."""
+    found = []
+    for ref in refs:
+        try:
+            found.append(await source.read(ref))
+        except (TrackerError, ValueError):
+            continue
+    return found
+
+
+async def _in_words(change: str, ref: str, source: Any) -> list[Issue]:
+    """The issues the change's own words name. A pull request stands for the issues it closes."""
+    found = []
+    for issue in await _read(tracker_refs.named_in(change, ref)[:NAMED_MOST], source):
+        closed_by_it = [each for each in issue.closes or [] if each != ref]
+        found += await _read(closed_by_it, source) if closed_by_it else [issue]
+    return found
 
 
 async def _find_or_file(
@@ -237,7 +262,7 @@ def _others(goal_id: str, ref: str) -> list[dict]:
 def _may_make_it(conn: Any, link: dict, ref: str) -> bool:
     """Whether an issue a goal holds can be what the issue `ref` waits on for its change: an open one, not one whose
     parts run in its place, not one held as a copy or an outsider's (NOT_WAITED_ON), not one its goal set aside before
-    it had a task, and not one that waits on `ref` itself, which would leave each waiting for the other."""
+    it had a task, and not one that waits for `ref` (store.waits_for), which would leave each waiting for the other."""
     return (
         link["state"] == "open"
         and not splits.is_replaced(link)
@@ -253,21 +278,21 @@ async def _named(goal: dict, ref: str, change: str, source: Any) -> list[dict]:
 
     Each is read in this goal's tracker, with its access: one it may not read is left out. Another person's goal may
     hold it, so its record is read as the deployment's work and says only whether it can be waited on (_may_make_it).
-    An outsider's issue that no goal took up is left out too: no model reads its words before a person does."""
+    No words an outsider wrote reach a model before a person let them: not an issue no goal took up, nor one edited
+    since a person let it run (as_approved)."""
     found = []
-    for each in tracker_refs.named_in(change, ref)[:NAMED_MOST]:
-        link, waited_on = await asyncio.to_thread(_elsewhere, goal["id"], ref, each)
+    for issue in await _in_words(change, ref, source):
+        if issue.state != "open" or issue.closes is not None or ref in issue.depends_on:
+            continue
+        link, waited_on = await asyncio.to_thread(_elsewhere, goal["id"], ref, issue.ref)
         if not waited_on:
             continue
-        try:
-            issue = await source.read(each)
-        except (TrackerError, ValueError):
+        if link and link.get("task_id"):
+            if await as_approved(goal, link, source) is None:
+                continue
+        elif await muxxy_devs.outsider(issue, goal, source=source):
             continue
-        if issue.state != "open" or ref in issue.depends_on:
-            continue
-        if not (link and link.get("task_id")) and await muxxy_devs.outsider(issue, goal, source=source):
-            continue
-        found.append({"ref": each, "title": issue.title})
+        found.append({"ref": issue.ref, "title": issue.title})
     return found
 
 

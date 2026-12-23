@@ -1136,12 +1136,15 @@ def _needs_change(task: dict) -> bool:
 def _open_waits(conn: Any, task: dict) -> list[tuple[str, dict | None]]:
     """The issues the task waits on (_waits_on) that are still open, each with its goal's link, or None for one no goal
     has. That one is open as far as the records say: the planner's sweep reads it in its tracker, and takes it off a
-    stopped task once it closed. Until that sweep has looked at the stop, one no goal has is left out: only the issue's
-    text names it, and it may have closed long ago."""
+    stopped task once it closed. While the planner has not looked at a stop, or found nothing open for it, only an
+    issue an open goal holds counts: the record of any other may be old, and nothing here would end that wait."""
     own = goal_store.link(conn, task["external_ref"]) if task.get("external_ref") else None
-    looked_at = task["status"] == "blocked" or task.get("waits_on") is not None
-    found = [(ref, goal_store.link(conn, ref)) for ref in _waits_on(task, own)]
-    return [(ref, link) for ref, link in found if (link["state"] != "closed" if link else looked_at)]
+    refs = _waits_on(task, own)
+    if task["status"] != "blocked" and task.get("waits_on") is None:
+        held = goal_store.holders(conn, refs)
+        refs = [ref for ref in refs if ref in held]
+    found = [(ref, goal_store.link(conn, ref)) for ref in refs]
+    return [(ref, link) for ref, link in found if link is None or link["state"] != "closed"]
 
 
 def _first_open(task: dict) -> str:
@@ -1160,8 +1163,8 @@ def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.St
 
     - its task ended without closing it and waits on an operator, or it is the task's own issue (stuck);
     - its goal, which asks nobody, set it aside before it had a task (aside);
-    - it waits for the task's own issue, so neither would ever go on (circle);
-    - no goal has it, or its goal is not at work and its task does not run, so nothing closes it (unheld).
+    - it waits for the task's own issue, or its goal for this one's, so neither would ever go on (circle);
+    - no open goal has it, and no task of it goes on, so nothing closes it (unheld).
 
     An issue whose task waits on an outside system's outage holds this one too, and nobody is asked (outside)."""
     own = task.get("external_ref") or ""
@@ -1169,30 +1172,27 @@ def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.St
     held_by: tuple[str, str] | None = None
     with db.session(autocommit=True) as conn:
         waits = _open_waits(conn, task)
-        goals = goal_store.goal_statuses(conn, [ref for ref, _ in waits])
+        open_goals = goal_store.holders(conn, [ref for ref, _ in waits])
         for ref, held in waits:
             name = str(ref).removeprefix("github:")
             if ref == own:
                 return "stuck", f"{name}, its own issue"
-            if held is None or held.get("dropped"):
+            other = by_id.get(held["task_id"]) if held and held.get("task_id") else None
+            status = other["status"] if other else ""
+            ended = status in ("failed", "canceled", "review_unresolved")
+            if held is None or held.get("dropped") or (ref not in open_goals and (ended or not held.get("task_id"))):
                 unheld = unheld or name
                 continue
-            other = by_id.get(held["task_id"]) if held.get("task_id") else None
             was = before.get(held["task_id"]) if held.get("task_id") else None
-            status = other["status"] if other else ""
-            if status in ("failed", "canceled", "review_unresolved") and was:
-                if was.owner == "operator" or was.situation == SET_ASIDE:
-                    return "stuck", name
+            if ended and was and (was.owner == "operator" or was.situation == SET_ASIDE):
+                return "stuck", name
             if status in ("blocked", "ready") and was and was.situation == SET_ASIDE:
                 return "stuck", name
-            if status not in (*shown.LIVE, "ready"):
-                if goals.get(ref) not in SWEPT:
-                    unheld = unheld or name
-                    continue
-                if held.get("set_aside") and not held.get("task_id"):
-                    return "aside", name
-                if own and goal_store.waits_for(conn, ref, own):
-                    return "circle", name
+            if held.get("set_aside") and not held.get("task_id"):
+                # Held for a person or refused, in a goal that asks nobody (planner/aside.py): nothing will close it.
+                return "aside", name
+            if own and status not in (*shown.LIVE, "ready") and goal_store.waits_for(conn, ref, own):
+                return "circle", name
             if was and was.owner == "outside" and was.system:
                 # Not in the way of anyone a person could ask: it waits out an outage, and so does this one.
                 held_by = held_by or (name, was.system)
