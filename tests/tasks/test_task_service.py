@@ -1074,6 +1074,9 @@ def test_the_supervisor_drives_a_parked_task_a_bounded_number_of_times_with_its_
         "the code host would take its merge now, so the Task Manager asked for its merge (try 1 of 3)"
     )
     assert ("task_driven", "merge", 1) in [(e[0], e[1].get("action"), e[1].get("drives")) for e in events.events]
+    # The planner and every open page hear of the move as they hear of any other change of a task's status.
+    moved = [p for kind, p, f in events.events if kind == "task_status_changed" and f.get("task_id") == task["id"]][-1]
+    assert (moved["from"], moved["to"], moved["reason"]) == ("ready", "queued", driven["status_reason"])
     park()
     assert drive("review").json()["resume"] == "review"
     park()

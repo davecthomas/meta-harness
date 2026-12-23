@@ -15,15 +15,17 @@ import json
 import logging
 from types import SimpleNamespace
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CANCELED, FAILED, PASSED, STOPPED, TIME_LIMIT, CheckRun, CodeHostError, WorkflowRun
 from meta_harness.planner import restart_checks_api
 from meta_harness.run_service import activities, checks_again
-from meta_harness.run_service.shared import ChecksRequest
+from meta_harness.run_service.shared import ChecksRequest, ChecksResult
 from meta_harness.supervisor import ledger, loop
 
 from .test_review_activities import FAIL, LIMIT, PASS, RUNNING, WEB, _checks, _remedies
@@ -34,9 +36,12 @@ PULL = "https://github.com/o/r/pull/9"
 STOP = CheckRun(WEB, "completed", STOPPED, "", actions_run=7, stop=CANCELED, reason="The run was canceled.")
 
 
-async def _wait(head: str = HEAD) -> object:
-    request = ChecksRequest(repo="o/r", head_sha=head, task_id="t-1", base="main", pr_url=PULL)
-    return await ActivityEnvironment().run(activities.wait_checks, request)
+def _request(head: str = HEAD) -> ChecksRequest:
+    return ChecksRequest(repo="o/r", head_sha=head, task_id="t-1", base="main", pr_url=PULL)
+
+
+async def _wait(head: str = HEAD) -> ChecksResult:
+    return await ActivityEnvironment().run(activities.wait_checks, _request(head))
 
 
 def _behind(seen: dict, head: str = HEAD) -> None:
@@ -445,6 +450,62 @@ async def test_a_check_whose_limit_is_too_low_is_restarted_once_for_each_change_
     seen.update(reads=0, workflows=["w3w3w3w"])
     monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(_answers(seen, [[AT_LIMIT], [RUNNING], [PASS]])))
     assert (await _wait()).state == "passed" and seen["restarted"] == [9]
+
+
+async def test_a_restart_a_stopped_worker_left_unread_is_not_made_again_for_the_same_workflow_files(monkeypatch):
+    """A deploy stops the wait's worker after the restart and before the wait reads what the reopen started, so the
+    ledger holds the restart's own row and no second one. The next wait reads there which workflow commits the
+    checks were started with."""
+    seen = _checks(monkeypatch, [[AT_LIMIT]], {7: 1})
+    seen["usual"] = {WEB: 480}
+    seen["ledger"].started(HEAD, WEB)
+    _behind(seen)
+    env, restart = ActivityEnvironment(), code_hosts.of().restart_checks
+
+    async def restart_then_stop(repo: str, number: int) -> None:
+        await restart(repo, number)
+        env.worker_shutdown()
+
+    monkeypatch.setattr(code_hosts.GitHub, "restart_checks", staticmethod(restart_then_stop))
+    with pytest.raises(ApplicationError, match="Worker is shutting down"):
+        await env.run(activities.wait_checks, _request())
+    [_, made] = seen["ledger"].rows
+    assert made["remedy"] == checks_again.RESTART and seen["restarted"] == [9]
+
+    after = await _wait()
+
+    assert after.state == "stopped" and after.cause == "check_limit_low"
+    assert seen["restarted"] == [9], "closed and reopened once for one change to the base's workflow files"
+
+
+async def test_a_wait_for_what_a_reopen_starts_ends_there_once_its_worker_stops(monkeypatch):
+    """A deploy stops the worker while GitHub does not show the reopen's runs yet. The wait does not hold the worker
+    until it does: it sends how long it has waited and ends, for its next attempt."""
+    seen = _checks(monkeypatch, [[STOP], [PASS]], {7: 1})
+    _behind(seen)
+    env = ActivityEnvironment()
+    waited: list[int] = []
+    env.on_heartbeat = waited.append
+    before, shown = list(seen["workflow_runs"]), code_hosts.of().workflow_runs
+    looks: list[str] = []
+
+    async def shown_from_the_second_look(repo: str, sha: str) -> list[WorkflowRun]:
+        if not seen["restarted"]:
+            return before
+        looks.append(sha)
+        if len(looks) > 1:
+            return await shown(repo, sha)
+        env.worker_shutdown()
+        return before
+
+    monkeypatch.setattr(code_hosts.GitHub, "workflow_runs", staticmethod(shown_from_the_second_look))
+
+    with pytest.raises(ApplicationError) as stopped:
+        await env.run(activities.wait_checks, _request())
+
+    assert stopped.value.type == "WorkerShutdown" and not stopped.value.non_retryable
+    assert (seen["restarted"], looks) == ([9], [HEAD]), "it looks no more on the worker that stops"
+    assert waited[-1] == activities.CHECKS_POLL_SECONDS
 
 
 async def test_a_check_whose_limit_is_too_low_on_a_branch_that_has_the_bases_workflow_files_is_not_restarted(

@@ -234,6 +234,26 @@ def test_a_user_reads_only_their_own_goals_tasks_sorted_or_not(api, events):  # 
         assert other not in [t["id"] for t in found["tasks"]]
 
 
+def test_two_users_who_sort_by_running_time_in_turn_each_get_their_own_tasks_in_order(api, events, monkeypatch):  # noqa: F811
+    """The times are kept from one read to the next, and one user's hold none of another's tasks."""
+    from meta_harness import kept
+
+    monkeypatch.setattr(kept, "heard_recently", lambda: True)
+    people = [f"{name}-{uuid.uuid4().hex[:6]}@example.com" for name in ("ana", "bo")]
+    ran: dict[str, list[str]] = {}
+    for person in people:
+        goal = _goal(person)
+        ran[person] = [_made(api, goal) for _ in range(2)]
+        for task_id, seconds in zip(ran[person], (5, 50), strict=True):
+            _ran(events, task_id, seconds)
+
+    for person in people:
+        headers = {**_as(SERVICE_KEY), "X-MH-Actor": person, "X-MH-Role": "user"}
+        for descending, wanted in (("false", ran[person]), ("true", ran[person][::-1])):
+            found = api.get(f"/v1/tasks?sort=running_time&descending={descending}", headers=headers).json()
+            assert [t["id"] for t in found["tasks"]] == wanted, f"{person}, descending={descending}"
+
+
 def test_two_running_time_reads_with_no_run_ending_read_the_events_once(api, events, monkeypatch):  # noqa: F811
     from meta_harness import kept
 

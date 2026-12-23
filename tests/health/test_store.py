@@ -498,6 +498,27 @@ def test_a_problem_seen_only_while_a_deploy_restarted_the_services_is_the_deploy
     assert "file_issue" not in store.buttons(cut) and "send" not in store.buttons(cut)
 
 
+def test_a_problem_only_deploys_caused_is_the_deploys_again_once_a_sysadmin_takes_a_choice_back(conn):
+    """The page works one problem out again at once, as the next sweep would."""
+    events = Events(
+        [problem(1, 2.95, "sig-cut", level="ERROR", count=40, mark="defect", named=[], logger="l", path="p", line=1)],
+        [window(1, 3, deploys.STARTED), window(2, 2.9, deploys.ENDED)],
+    )
+    deploys.ingest(conn, events, NOW)
+    store.ingest(conn, events, now=NOW)
+    store.refresh(conn, now=NOW)
+
+    def shown() -> tuple[str, str, str]:
+        [row] = store.listed(conn, now=NOW)
+        return row["kind"], row["priority"], row["state"]
+
+    store.choose_kind(conn, "sig-cut", rules.DEFECT, "root@example.com", now=NOW)
+    assert shown()[0] == rules.DEFECT
+    store.choose_kind(conn, "sig-cut", None, "root@example.com", now=NOW)
+
+    assert shown() == (rules.DEPLOY, rules.NORMAL, rules.SEEN)
+
+
 def test_a_deploy_event_that_commits_after_a_later_one_was_read_is_still_read(conn):
     """The log gives positions before it commits, so an event can appear behind one already read. Neither is read
     until a minute has gone by, as service_problem events are."""

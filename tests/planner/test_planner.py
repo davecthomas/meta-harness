@@ -687,8 +687,8 @@ async def test_a_reopened_goal_takes_in_its_newly_opened_issue(api, parts):
     reopened = api.post(f"/v1/goals/{goal['id']}/reopen", headers=OPERATOR)
     assert reopened.status_code == 200, reopened.text
     assert reopened.json()["status"] == "active" and reopened.json()["closed_at"] is None
-    _sweep(api, goal)
 
+    # The reopen sweeps the goal itself: nobody presses Sweep now, or waits for the next pass over every goal.
     assert any(t["external_ref"] == second and t["goal_id"] == goal["id"] for t in tasks.tasks.values())
     shown = api.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
     assert shown["status"] == "active" and second in {i["ref"] for i in shown["issues"]}

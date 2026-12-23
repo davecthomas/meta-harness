@@ -1262,7 +1262,11 @@ async def test_a_split_draft_names_for_each_part_the_earlier_parts_it_waits_for(
 
     def handler(request: httpx.Request) -> httpx.Response:
         asked.append(json.loads(request.content))
-        return httpx.Response(200, json={"data": answer, "finish_reason": "complete", "usd_cost": "0.001"})
+        # A model is sure to answer only with the fields that the schema it is sent requires.
+        part_schema = asked[-1]["response_schema"]["properties"]["parts"]["items"]
+        fields = part_schema["properties"].keys() & part_schema["required"]
+        written = {"parts": [{name: said for name, said in one.items() if name in fields} for one in answer["parts"]]}
+        return httpx.Response(200, json={"data": written, "finish_reason": "complete", "usd_cost": "0.001"})
 
     drafts, _, _ = await splits.draft(_issue("Everything.", paths=("console", "src")), [], httpx.MockTransport(handler))
 

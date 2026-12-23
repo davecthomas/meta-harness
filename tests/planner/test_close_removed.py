@@ -35,6 +35,9 @@ def test_a_removed_issue_closes_as_wont_do_with_a_comment_saying_who_removed_it(
     assert closed == [ref]
     said = [body for r, body in getattr(tracker, "comments", []) if r == ref]
     assert said and "Closed as won't do: dave removed this issue from the goal" in said[-1]
+    # Its close is told to every page and pass that follows the goal's issues.
+    told = [(e["payload"], e["actor"]) for e in events.stored.values() if e["event_type"] == "issue_closed"]
+    assert told == [({"ref": ref, "goal_id": goal["id"]}, "dave")]
 
 
 def test_a_tracker_that_will_not_close_it_says_why_and_the_issue_stays_removed(world):  # noqa: F811
