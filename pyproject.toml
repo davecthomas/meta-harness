@@ -38,7 +38,7 @@ dev = [
     "pytest-asyncio==1.5.0",
     "pytest-cov==7.1.0",
     "pytest-timeout==2.4.0",
-    "pytest-xdist==3.8.0",
+    "pytest-xdist==3.9.0",
     "ruff==0.17.7",
 ]
 
@@ -53,6 +53,10 @@ packages = ["src/meta_harness"]
 testpaths = ["tests"]
 # A hung test fails with a traceback instead of stalling the run.
 timeout = 120
+# How a parallel run (-n) hands out tests: those marked with one xdist_group name go to one worker, and every other
+# test goes to whichever worker is free. A run without -n uses no workers. With --cov-context, such a run also needs
+# --dist no: pytest-cov records no test names otherwise.
+addopts = "--dist loadgroup"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
