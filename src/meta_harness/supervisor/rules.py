@@ -1262,7 +1262,7 @@ def _running(facts: Facts) -> Decision:
         return Decision(
             "workflow",
             "waiting_for_sandbox",
-            "every sandbox is in use, and its next run starts when one is free",
+            "every task sandbox is in use, and its next run starts when one is free",
             kind="waiting_for_sandbox",
         )
     return Decision("workflow", "working", "the task is running", kind="working")

@@ -233,8 +233,8 @@ KINDS: dict[str, Kind] = {
     ),
     "needs_sandbox_change": Kind(
         "The task's run stopped: {what}",
-        "It needs {needs}, so edit the issue to do without it, or ask a sysadmin to allow it in the sandbox, then retry "
-        "the task.",
+        "It needs {needs}, so edit the issue to do without it, or ask a sysadmin to allow it in the task sandbox, then "
+        "retry.",
     ),
     "canceled_pull_open": Kind(
         "The task and its goal were canceled.", "{Pr} stays open on GitHub, and Muxxy does nothing more for it."
@@ -372,8 +372,8 @@ KINDS: dict[str, Kind] = {
     ),
     "working": Kind("The task is running.", "Muxxy says when it needs anything."),
     # A task in flight whose next run waits for its sandbox's slot (RunTask._take_slot, supervisor/rules.py).
-    "waiting_for_sandbox": Kind("The task waits for a free sandbox.", "Its next run starts when one is free."),
-    "starting": Kind("The task was started.", "Its run begins once Muxxy gives it a sandbox."),
+    "waiting_for_sandbox": Kind("The task waits for a free task sandbox.", "Its next run starts when one is free."),
+    "starting": Kind("The task was started.", "Its run begins once Muxxy gives it a task sandbox."),
     "goal_planning": Kind("The task's goal is still planning.", "Approve the goal's plan to let it start."),
     "goal_reviewing": Kind(
         "The task's goal is still reviewing its document.",
@@ -785,8 +785,8 @@ KINDS: dict[str, Kind] = {
     ),
     # The agent's blocked tool said a tool or its sandbox stopped working: each run gets a new sandbox.
     "sandbox_broke": Kind(
-        "The task's run stopped because its sandbox stopped working: {what}",
-        "Each run gets a new sandbox, so a retry can pass.",
+        "The task's run stopped because its task sandbox stopped working: {what}",
+        "Each run gets a new task sandbox, so a retry can pass.",
     ),
     "needs_work": Kind("The task needs another change merged first: {change}", "Muxxy waits for that change to merge."),
     "no_attempt_finished": Kind(
@@ -1197,7 +1197,7 @@ STOPS: dict[str, Kind] = {
     "infrastructure": Kind(
         "A system the task's run needs stopped answering.",
         "Retry the task. If it fails again, its page links the warnings and errors logged for it.",
-        "The run stopped on a fault on Muxxy's side: its sandbox, its harness server, the HTTP Gateway, a worker "
+        "The run stopped on a fault on Muxxy's side: its task sandbox, its harness server, the HTTP Gateway, a worker "
         "restart or a lost heartbeat.",
     ),
     "fix_rounds": Kind(
@@ -1599,8 +1599,8 @@ class _Facts(dict):
             "ended": "ended",
             "state": "closed",
             "does": "take the next step",
-            "what": "the sandbox stopped the agent",
-            "needs": "something the sandbox does not allow",
+            "what": "the task sandbox stopped the agent",
+            "needs": "something the task sandbox does not allow",
             "change": "the run did not say which",
             "how": "have not passed",
             "on": "its checks",
@@ -2179,7 +2179,7 @@ WAITS_SHORT: dict[str, str] = {
     "repo_area": "waiting for a task that changes the same files",
     "repo_area_pulls": "waiting for a pull request on the same files",
     "goal_parallel": "waiting for a running task to finish",
-    "system_parallel": "waiting for a free sandbox",
+    "system_parallel": "waiting for a free task sandbox",
     "goal_unread": "waiting to read its goal",
     "goal_budget": "goal is out of budget",
     "goal_status": "goal is {status}",
@@ -2204,10 +2204,12 @@ def _and(names: list[str]) -> str:
 
 
 def _all_sandboxes(most: Any) -> str:
-    """Every sandbox Muxxy runs at once, by how many that is, before "in use": "All 12 sandboxes are"."""
+    """Every sandbox Muxxy runs at once, by how many that is, before "in use": "All 12 task sandboxes are"."""
     if not most:
-        return "All sandboxes are"
-    return {1: "The only sandbox is", 2: "Both sandboxes are"}.get(most, f"All {display.number(most)} sandboxes are")
+        return "All task sandboxes are"
+    return {1: "The only task sandbox is", 2: "Both task sandboxes are"}.get(
+        most, f"All {display.number(most)} task sandboxes are"
+    )
 
 
 def _pulls_waited(kind: str, detail: dict[str, Any]) -> dict[str, str]:

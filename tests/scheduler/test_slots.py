@@ -438,7 +438,7 @@ async def test_a_persons_waiting_run_comes_before_their_queued_task(repo, goals)
     result = await admission.pass_once()
 
     assert _given(fixing, 2) and result.started == []
-    assert result.held[queued] == "The only sandbox is in use. This task starts when one is free."
+    assert result.held[queued] == "The only task sandbox is in use. This task starts when one is free."
 
 
 async def test_tasks_in_flight_with_no_sandbox_alive_leave_every_slot_to_the_queue(repo, goals):  # noqa: F811

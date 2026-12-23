@@ -709,7 +709,7 @@ def test_a_worker_starts_on_a_vm_smaller_than_the_policy_it_was_saved_for(client
     policy = client.get("/v1/config/task_policy").json()["document"]
     client.put("/v1/config/task_policy", json={"document": {**policy, "max_parallel": 10}})
     monkeypatch.setenv("MH_MAX_SANDBOXES", "4")
-    assert routing.review_policy_lines()[0] == "sandboxes: up to 4 at once"
+    assert routing.review_policy_lines()[0] == "task sandboxes: up to 4 at once"
 
 
 def test_the_scheduler_reads_max_parallel_from_the_active_version(client, monkeypatch):
@@ -883,7 +883,7 @@ def test_restart_checks_is_on_or_off_and_a_policy_stored_with_more_still_reads_a
         store._insert(conn, "task_policy", stored, "op@example.com", "before the rule", "edit", None)
     store._cache.clear()
     assert store.max_parallel() == policy["max_parallel"], "the scheduler still reads the policy"
-    assert routing.review_policy_lines()[0] == f"sandboxes: up to {policy['max_parallel']} at once", (
+    assert routing.review_policy_lines()[0] == f"task sandboxes: up to {policy['max_parallel']} at once", (
         "so does the worker"
     )
     assert RestartChecks().of({}) == 1

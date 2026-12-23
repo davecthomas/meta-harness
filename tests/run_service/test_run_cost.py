@@ -593,7 +593,7 @@ async def test_a_failed_run_whose_sandbox_removal_fails_records_the_cost_cleanup
         )
 
     assert [(a.decision, a.spent_usd) for a in result.attempts] == [("next_candidate", "2.40"), ("finished", "1.00")]
-    assert "its sandbox was left" in result.attempts[0].detail
+    assert "its task sandbox was left" in result.attempts[0].detail
 
 
 async def _cleanup_fails(

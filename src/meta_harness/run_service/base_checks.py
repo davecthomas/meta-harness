@@ -38,7 +38,7 @@ CLAIM_MINUTES = 60
 OUTPUT_CHARS = 2000
 PASSED, FAILED, RUNNING = "passed", "failed", "running"
 # What is kept as a check's output when it was not run here: the repo's own checks passed the commit.
-HOST_SAID = "not run in the sandbox: the repository's own checks passed this commit"
+HOST_SAID = "not run in the task sandbox: the repository's own checks passed this commit"
 
 
 @dataclass

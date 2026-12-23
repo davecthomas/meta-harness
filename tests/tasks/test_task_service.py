@@ -759,7 +759,7 @@ def _holding_review(api) -> dict:
 def test_a_wait_for_a_free_sandbox_is_recorded_as_it_begins_and_ends_and_is_no_wait_on_a_person(api, events):
     held = _holding_review(api)["id"]
     tid = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()["id"]
-    says = {"status": "running", "reason": "every sandbox is in use", "reason_kind": "waiting_for_sandbox"}
+    says = {"status": "running", "reason": "every task sandbox is in use", "reason_kind": "waiting_for_sandbox"}
 
     def move(**fields):
         moved = api.post(f"/v1/tasks/{tid}/status", json={**says, **fields}, headers=_as(SERVICE_KEY))

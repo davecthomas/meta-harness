@@ -49,7 +49,7 @@ MOVES = {
     "reconnect_github": "Open Settings at the GitHub connection, to connect GitHub.",
     "add_model_key": "Open Settings at Model keys, to add a model key.",
     "edit_issue": "Open the task's issue on the code host, to edit what it asks for.",
-    "open_egress_setting": "Ask a sysadmin to allow what the agent needed in the sandbox.",
+    "open_egress_setting": "Ask a sysadmin to allow what the agent needed in the task sandbox.",
     "install_app": "Open GitHub at Muxxy's GitHub App, to install it on the repository or give it access.",
     # What a task's own page holds a form for: each is a move like any other, drawn by its own panel.
     # One move for both holds: the page's panel draws the control for the budget the hold names (budget_request).
