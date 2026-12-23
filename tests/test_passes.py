@@ -243,12 +243,16 @@ class Turns:
     """A pass that notes each turn's `Woken`, whose timer is due once, as it starts, unless `seconds` says sooner."""
 
     def __init__(
-        self, *on: str | passes.On, seconds: float | Callable[[], float] = 3600, everywhere: bool = False
+        self,
+        *on: str | passes.On,
+        seconds: float | Callable[[], float] = 3600,
+        everywhere: bool = False,
+        beside_timer: bool = False,
     ) -> None:
         self.woken: list[passes.Woken] = []
         self.started: list[float] = []
         self.first = asyncio.Event()
-        self.task = passes.every("woken", seconds, self.turn, everywhere, on=on)
+        self.task = passes.every("woken", seconds, self.turn, everywhere, on=on, beside_timer=beside_timer)
 
     async def turn(self, woken: passes.Woken) -> None:
         self.started.append(time.monotonic())
@@ -598,6 +602,200 @@ async def test_a_wake_by_someone_else_ends_the_row_of_a_passs_own_wakes(caplog, 
                 passes.hear(_event(payload={"ref": "o/r#1"}))
                 await passes.settled()
     assert len(pass_.woken) == 1 + 3 * passes.SELF_WAKES
+    assert _stops(caplog) == []
+
+
+class Held(Turns):
+    """A pass whose timer's turn, and whose event's turn, each run until the test lets them go."""
+
+    def __init__(self, *on: str | passes.On, **options) -> None:
+        self.timing, self.woke = asyncio.Event(), asyncio.Event()
+        self.timer_goes, self.event_goes = asyncio.Event(), asyncio.Event()
+        self.running = {True: 0, False: 0}
+        self.most = {True: 0, False: 0}
+        self.stopped: list[bool] = []
+        super().__init__(*on, **options)
+
+    async def does(self, woken: passes.Woken) -> None:
+        mine = woken.by_timer
+        self.running[mine] += 1
+        self.most[mine] = max(self.most[mine], self.running[mine])
+        (self.timing if mine else self.woke).set()
+        try:
+            await (self.timer_goes if mine else self.event_goes).wait()
+        except asyncio.CancelledError:
+            self.stopped.append(mine)
+            raise
+        finally:
+            self.running[mine] -= 1
+
+
+async def test_an_events_turn_runs_while_the_timers_turn_does_for_a_pass_that_says_so():
+    """The planner's timer's turn goes over every goal, which takes most of a minute: a goal that changed has its
+    turn at once, beside it. A pass that does not say so keeps its turns one after another."""
+    pass_ = Held("issue_closed", beside_timer=True)
+    try:
+        await asyncio.wait_for(pass_.timing.wait(), 5)
+        since = passes.mark()
+        passes.hear(_event(goal="g-1"))
+        await asyncio.wait_for(pass_.woke.wait(), 5)
+        assert pass_.running == {True: 1, False: 1}, "the event's turn runs, and the timer's turn has not ended"
+        pass_.event_goes.set()
+        await passes.settled(since=since)
+        assert [woken.by_timer for woken in pass_.woken] == [True, False]
+        assert pass_.woken[1].goals == {"g-1"}
+        shown = passes.status("woken").shown()
+        assert (shown["by_timer"], shown["by_event"], shown["runs"]) == (1, 1, 2)
+    finally:
+        await passes.ended(pass_.task)
+
+    passes.status("woken").by_timer = 0
+    one_by_one = Held("issue_closed")
+    try:
+        await asyncio.wait_for(one_by_one.timing.wait(), 5)
+        passes.hear(_event(goal="g-1"))
+        await asyncio.sleep(0.05)
+        assert not one_by_one.woke.is_set(), "its event waits for the timer's turn to end"
+        one_by_one.timer_goes.set()
+        await asyncio.wait_for(one_by_one.woke.wait(), 5)
+    finally:
+        await passes.ended(one_by_one.task)
+
+
+async def test_beside_each_other_two_timers_turns_never_overlap_and_neither_do_two_events_turns(monkeypatch):
+    monkeypatch.setattr(passes, "WOKEN_APART_SECONDS", 0.0)
+    pass_ = Held("issue_closed", seconds=0.01, beside_timer=True)
+    try:
+        await asyncio.wait_for(pass_.timing.wait(), 5)
+        since = passes.mark()
+        passes.hear(_event(goal="g-1"))
+        await asyncio.wait_for(pass_.woke.wait(), 5)
+        for n in range(5):
+            passes.hear(_event(goal=f"g-more-{n}"))
+        # Long past the timer's pace: its next turn is due only once this one has ended.
+        await asyncio.sleep(0.1)
+        assert [woken.by_timer for woken in pass_.woken] == [True, False]
+        pass_.woke.clear()
+        pass_.event_goes.set()
+        await passes.settled(since=since)
+        assert [len(woken.goals) for woken in pass_.woken] == [0, 1, 5], "the events that came make one more turn"
+        assert pass_.running == {True: 1, False: 0}, "and the timer's first turn is still the one running"
+
+        pass_.timing.clear()
+        pass_.timer_goes.set()
+        while sum(woken.by_timer for woken in pass_.woken) < 3:
+            await asyncio.sleep(0.01)
+    finally:
+        await passes.ended(pass_.task)
+    assert pass_.most == {True: 1, False: 1}
+    timed = [at for at, woken in zip(pass_.started, pass_.woken, strict=True) if woken.by_timer]
+    assert all(later - earlier >= 0.01 for earlier, later in zip(timed[1:], timed[2:], strict=False))
+
+
+async def test_the_timers_turn_beside_leaves_a_wake_to_the_events_turn(monkeypatch, clock):
+    """A request's work is done once the turn its event woke has ended (`settled`). Beside the timer's turn that is
+    the event's own turn, which is sooner: the timer's turn covers everything, and answers no wake."""
+    monkeypatch.setattr(passes, "WOKEN_APART_SECONDS", 1800.0)
+    pass_ = Held("issue_closed", beside_timer=True)
+    try:
+        await asyncio.wait_for(pass_.timing.wait(), 5)
+        pass_.timer_goes.set()
+        while pass_.running[True]:
+            await asyncio.sleep(0.01)
+        pass_.timer_goes.clear()
+        pass_.timing.clear()
+        pass_.event_goes.set()
+        passes.hear(_event(goal="g-1"))
+        await passes.settled()
+        # Held back by the gap between woken turns, the next wake waits until the timer's turn is due too.
+        pass_.woke.clear()
+        passes.hear(_event(goal="g-2"))
+        clock.ahead = 3601
+        await asyncio.wait_for(pass_.woke.wait(), 5)
+        await asyncio.wait_for(pass_.timing.wait(), 5)
+        while pass_.running[False]:
+            await asyncio.sleep(0.01)
+        assert [woken.by_timer for woken in pass_.woken] == [True, False, True, False]
+        assert pass_.woken[3].goals == {"g-2"}
+        assert pass_.running[True] == 1, "the wake was answered while the timer's turn still runs"
+        # Whoever waits for the work behind a request waits for that timer's turn too.
+        settling = asyncio.ensure_future(passes.settled())
+        await asyncio.sleep(0.05)
+        assert not settling.done()
+        pass_.timer_goes.set()
+        await asyncio.wait_for(settling, 5)
+    finally:
+        await passes.ended(pass_.task)
+
+
+async def test_beside_events_turns_the_timers_next_turn_is_due_from_when_its_last_one_ended():
+    pass_ = Held("issue_closed", seconds=0.2, beside_timer=True)
+    try:
+        await asyncio.wait_for(pass_.timing.wait(), 5)
+        await asyncio.sleep(0.15)
+        pass_.timer_goes.set()
+        while sum(woken.by_timer for woken in pass_.woken) < 3:
+            await asyncio.sleep(0.01)
+    finally:
+        await passes.ended(pass_.task)
+    first, second, third = pass_.started[:3]
+    assert second - first >= 0.15 + 0.2, "its pace is counted from the end of a turn, however long the turn took"
+    assert third - second >= 0.2
+
+
+async def test_a_pass_that_stops_stops_its_timers_turn_that_runs_beside_too():
+    pass_ = Held("issue_closed", beside_timer=True)
+    await asyncio.wait_for(pass_.timing.wait(), 5)
+    passes.hear(_event(goal="g-1"))
+    await asyncio.wait_for(pass_.woke.wait(), 5)
+    await passes.ended(pass_.task)
+    assert sorted(pass_.stopped) == [False, True] and pass_.running == {True: 0, False: 0}
+    assert not [task for task in passes._running if task.get_name() == "woken" and not task.done()]
+
+
+async def test_what_the_timers_turn_records_beside_an_events_turn_is_no_part_of_that_turns_row(caplog, monkeypatch):
+    """Each turn keeps what its own events named. The timer's turn records a change of a goal while an event's turn
+    for that goal runs and records nothing: the pass does not go on waking itself, so its row ends there."""
+    monkeypatch.setattr(passes, "WOKEN_APART_SECONDS", 0.0)
+    events = Records(monkeypatch)
+    recorded = asyncio.Event()
+
+    class Sweeps(Held):
+        async def does(self, woken: passes.Woken) -> None:
+            if woken.by_timer:
+                self.timing.set()
+                while True:
+                    await self.timer_goes.wait()
+                    self.timer_goes.clear()
+                    await events.record()
+                    recorded.set()
+            self.woke.set()
+            await self.event_goes.wait()
+
+    with caplog.at_level(logging.ERROR):
+        pass_ = Sweeps("issue_closed", beside_timer=True)
+        try:
+            await asyncio.wait_for(pass_.timing.wait(), 5)
+            since = passes.mark()
+            for _ in range(2 * passes.SELF_WAKES):
+                # The timer's turn records a change of g-1, which wakes a turn for g-1.
+                recorded.clear()
+                pass_.timer_goes.set()
+                await asyncio.wait_for(recorded.wait(), 5)
+                sent = events.sent[-1]
+                pass_.woke.clear()
+                passes.hear({**sent, "goal_id": sent["tags"]["goal_id"]})
+                await asyncio.wait_for(pass_.woke.wait(), 5)
+                # While that turn runs, the timer's turn records another change of g-1.
+                recorded.clear()
+                pass_.timer_goes.set()
+                await asyncio.wait_for(recorded.wait(), 5)
+                pass_.event_goes.set()
+                await passes.settled(since=since)
+                pass_.event_goes.clear()
+        finally:
+            await passes.ended(pass_.task)
+    assert passes.status("woken").by_event == 2 * passes.SELF_WAKES
     assert _stops(caplog) == []
 
 

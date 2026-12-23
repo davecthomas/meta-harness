@@ -2729,6 +2729,13 @@ Between the timer's sweeps, an event starts a turn for the goals it reaches (`se
   goals' updates, runs on the timer's turn alone.
 - **A goal whose last turn could not finish a step waits for the timer** (`wakes.tries_again`), since doing a step
   again may pay for another model call. So a goal that keeps failing costs the same however many events name it.
+- **An event's turn runs beside the timer's turn** (`beside_timer`). The timer's turn sweeps every goal, a few seconds
+  each, then writes the goals' updates. A goal that changes meanwhile has its turn at once.
+- **Each goal has one step at a time** (`service.goal_turn`). A step of either turn holds its goal and reads it again
+  before it acts (`service.each`). A goal that is no longer one of the step's, such as one paused since the turn
+  listed it, is left alone: the change that moved it wakes its next turn. A request that starts a goal's plan or its
+  review holds the goal the same way (`plan_asked`, `review_asked`). So a Start and the turn it wakes start one
+  planning run between them, and a goal with nothing to plan is paused once.
 
 ### Ending a goal
 
@@ -5265,6 +5272,10 @@ both raises an error.
   least 10 seconds apart, so ten events make one turn. The turn gets a `Woken`, which holds the goals, tasks, issues
   and repos the events named. `everything` is true for a timer's turn and for an event that names none of these.
   `by_timer` tells the two apart.
+- **Beside the timer's turn:** a pass that says `beside_timer` runs an event's turn while its timer's turn runs, so a
+  change never waits for a long timer's turn to end. Two timer's turns still never overlap, and neither do two
+  events' turns. The timer's turn then leaves a wake to the event's turn, and its next turn is due from when it
+  ended. The planner's sweep says so, and each of its steps holds the goal it works on.
 - **A wake for some events of a type:** an entry of `on` can be a `passes.On`, which holds the type and a test of the
   event. `goal_changed` wakes the sweep and the Task Manager only when it says the goal's status changed. The Task
   Manager wakes for an `outside_observed` event only when it says a system went down or came back (`outside.changed`).
