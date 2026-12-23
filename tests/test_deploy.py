@@ -1292,18 +1292,19 @@ def test_the_control_plane_tests_split_the_suite_where_the_sandbox_check_does():
     names, and the last ignores exactly those, so a new folder runs in it without a change here.
 
     The planner's folder is most of what those folders take, so it is cut by file name: the first part runs the files
-    a pattern matches, and the second runs the folders without them. Every file is in one of the two, a new one
-    included. As one part the folders ran up to a 15-minute limit, which stopped the part four times on Dec 22, 2026
-    with no test failed."""
+    a pattern matches, with the other folders, and the second runs the planner's folder without them. Every file is
+    in one of the two, a new one included. As one part the folders ran up to a 15-minute limit, which stopped the part
+    four times on Dec 22, 2026 with no test failed."""
     import fnmatch
 
     sandbox = dict(re.findall(r"- part: (\S+)\n\s+checks: (.+)", (WORKFLOWS / "e2e.yml").read_text()))
     named = sandbox["python-a"].split("uv run pytest -q -n auto ", 1)[1].split()
     first, second, rest = _matrix("control-plane.yml", "test-parts")
-    # The same pattern, run by the first part and left out by the second, which names every folder.
-    pattern = first["tests"]
-    assert pattern.startswith("tests/planner/test_") and " " not in pattern and "tests/planner" in named
-    assert second["tests"] == f"{' '.join(named)} --ignore-glob={pattern}"
+    # The same pattern, run by the first part and left out by the second. The first part names every other folder.
+    *others, pattern = first["tests"].split()
+    assert pattern.startswith("tests/planner/test_")
+    assert sorted([*others, "tests/planner"]) == sorted(named)
+    assert second["tests"] == f"tests/planner --ignore-glob={pattern}"
     files = [f"tests/planner/{path.name}" for path in (ROOT / "tests/planner").glob("test_*.py")]
     matched = [name for name in files if fnmatch.fnmatchcase(name, pattern)]
     assert matched and len(matched) < len(files), "each part runs some of the planner's test files"
@@ -1311,7 +1312,7 @@ def test_the_control_plane_tests_split_the_suite_where_the_sandbox_check_does():
     assert all(name == name.lower() for name in files), "a planner test file's name is lowercase"
     assert rest["tests"] == " ".join(f"--ignore={folder}" for folder in named)
     # Each part keeps the lines its tests ran under a name of its own. One part runs the lint and the version check.
-    assert [part["data"] for part in (first, second, rest)] == ["planner", "runs", "rest"]
+    assert [part["data"] for part in (first, second, rest)] == ["planner", "planner-2", "rest"]
     job = (WORKFLOWS / "control-plane.yml").read_text().split("  test-parts:", 1)[1].split("\n  test:", 1)[0]
     assert job.count("matrix.data == 'planner'") == 2
     # The step runs the tests unquoted, so the shell turns the first part's pattern into its files.
