@@ -11,6 +11,7 @@ from meta_harness.code_hosts import OpenPull
 from meta_harness.planner import goal_moves, goal_types, plans, pull_request_goal, store
 from meta_harness.tasks import kinds
 
+from .test_muxxy_devs import _people
 from .test_planner import OPERATOR, REPO, migrated, registry  # noqa: F401
 from .test_planning import world  # noqa: F401
 
@@ -235,6 +236,31 @@ def test_on_muxxys_own_repo_it_may_review_and_fix_but_never_merges(monkeypatch):
     pull_request_goal.refuse_merge_on_own([REPO], "build")
     with pytest.raises(Exception, match="does not merge a pull request it did not open on its own repo"):
         pull_request_goal.refuse_merge_on_own([REPO], "merge")
+
+
+@pytest.fixture
+def on_muxxys_own_repo(monkeypatch):
+    """REPO is Muxxy's own repo, and the operator is a sysadmin, so nothing else refuses them a goal there."""
+    monkeypatch.setattr(pull_request_goal.muxxy_devs, "own_repo", lambda: REPO)
+    _people(("dave", "admin", False, "active"))
+    yield
+    _people()
+
+
+@pytest.mark.db
+def test_a_goal_on_muxxys_own_repo_is_made_only_with_a_stop_before_the_merge(world, host, on_muxxys_own_repo):  # noqa: F811
+    client, *_ = world
+    pr = _fresh(host)
+
+    refused = _made(client, host, pr, stops_after="merge")
+
+    assert refused.status_code == 422, refused.text
+    assert f"does not merge a pull request it did not open on its own repo, {REPO}" in refused.json()["detail"]
+    with db.connect() as conn:
+        saved = conn.execute("SELECT id FROM planner.goal WHERE pull_request = %s", (pr,)).fetchall()
+    assert saved == [], "a refused request saves no goal"
+    made = _made(client, host, pr, stops_after="build")
+    assert made.status_code == 201, made.text
 
 
 @pytest.mark.db

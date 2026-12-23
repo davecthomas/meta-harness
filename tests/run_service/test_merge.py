@@ -198,6 +198,32 @@ async def test_a_merge_records_the_merged_event(monkeypatch):
     assert ids == [activities.events.stable_id("t-1", "pull_request_merged", "https://github.com/o/r/pull/7")]
 
 
+async def test_a_merge_the_code_host_refuses_records_no_merged_event(monkeypatch):
+    async def merge_pull_request(repo, number, head_sha, base, kind="", provenance=None):
+        return "blocked", "", head_sha, "405: At least 1 approving review is required"
+
+    async def pull_request_files(repo, number):
+        return [{"path": "src/app.py", "previous_path": None}]
+
+    async def none(repo, ref):
+        return []
+
+    emitted = []
+    monkeypatch.setattr(activities.events, "emit", lambda kind, payload, **fields: emitted.append(kind))
+    monkeypatch.setattr(code_hosts.GitHub, "merge_pull_request", staticmethod(merge_pull_request))
+    monkeypatch.setattr(code_hosts.GitHub, "pull_request_files", staticmethod(pull_request_files))
+    monkeypatch.setattr(code_hosts.GitHub, "check_runs", staticmethod(none))
+    monkeypatch.setattr(code_hosts.GitHub, "required_checks", staticmethod(none))
+    request = MergeRequest(
+        task_id="t-1", repo="o/r", pr_url="https://github.com/o/r/pull/7", branch="mh/t-1", base="main", head_sha="abc"
+    )
+
+    result = await ActivityEnvironment().run(activities.merge_pr, request)
+
+    assert (result.state, result.merge_sha) == ("blocked", "")
+    assert "pull_request_merged" not in emitted, "the pull request is still open"
+
+
 async def test_auto_merge_is_read_from_the_goal_as_the_planner_has_it(monkeypatch):
     from meta_harness.planner import client
 
