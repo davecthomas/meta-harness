@@ -5246,7 +5246,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin, in Needs you. |
 | System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
 | A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
-| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, shipped version. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: VM size plan, admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, shipped version. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 
