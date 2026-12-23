@@ -4,6 +4,7 @@ check runs them.
 """
 
 import asyncio
+import re
 import uuid
 from contextlib import contextmanager
 
@@ -348,6 +349,47 @@ def _invited_ago(hours: int, email: str, sent: bool = False) -> None:
             "CASE WHEN %s THEN now() END)",
             (email, hours, sent),
         )
+
+
+def _vm(*sizes: tuple[str, int]) -> None:
+    """Records the sizes the VM has run, the last being the one it runs."""
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM costs.machine_size")
+        for n, (name, slots) in enumerate(sizes):
+            conn.execute(
+                "INSERT INTO costs.machine_size (changed_at, machine_type, slots, recorded_by) "
+                "VALUES (now() - make_interval(hours => %s), %s, %s, 'x')",
+                (len(sizes) - n, name, slots),
+            )
+
+
+def test_another_size_of_vm_is_asked_of_every_sysadmin_until_the_vm_runs_it(edge):
+    from datetime import UTC, datetime
+
+    from meta_harness.costs import sizing
+
+    plan = sizing.Plan(
+        "n2-highmem-32", None, 14, [{"day": "2026-12-04", "demand": 14}, {"day": "2026-12-10", "demand": 14}],
+        0, 0, 28, 28, 10, 2, datetime.now(UTC),
+    )  # fmt: skip
+    try:
+        with db.connect(autocommit=True) as conn:
+            sizing.keep(conn, plan)
+        _vm(("e2-highmem-16", 12))
+        served = edge.get("/v1/needs", headers=_as("root@example.com", "admin")).json()["needs"]
+        [need] = [n for n in served if n["action"] == "vm_resize_due"]
+        assert need["key"] == "vm_resize_due:n2-highmem-32" and need["machine_type"] == "n2-highmem-32"
+        assert need["what"].startswith("Work wanted 14 sandboxes on 2 days and the VM holds 12. n2-highmem-32 holds ")
+        assert re.search(r", for \$[\d,]+ more per month\.$", need["what"]), need["what"]
+        for who, role in (("ana@example.com", "user"), ("dev@example.com", "muxxy_dev")):
+            assert "vm_resize_due" not in _actions(edge, who, role)
+
+        _vm(("e2-highmem-16", 12), ("n2-highmem-32", 28))
+        assert "vm_resize_due" not in _actions(edge, "root@example.com", "admin"), "the VM runs the size picked"
+    finally:
+        with db.connect(autocommit=True) as conn:
+            sizing.keep(conn, None)
+            conn.execute("DELETE FROM costs.machine_size")
 
 
 def test_an_invite_unsent_after_a_day_is_asked_of_every_sysadmin_and_of_no_one_else(edge):

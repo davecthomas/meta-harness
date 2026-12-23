@@ -444,6 +444,19 @@ def invites_part() -> list[dict]:
         return []
 
 
+def resize_part() -> list[dict]:
+    """The need for another size of VM, from the size the planner last worked out (costs/autoscale.py)."""
+    from meta_harness.costs import sizing
+
+    try:
+        with db.session(autocommit=True) as conn:
+            due = sizing.due(conn)
+        return actions.for_resize(due)
+    except Exception as err:  # noqa: BLE001 - the other needs are still the answer
+        log.warning("could not read the size of VM the work needs: %s", err, extra={"problem": "defect"})
+        return []
+
+
 def gather(tasks: Any, events: Any = None) -> list[dict]:
     """Everything that needs the operator now (gather_both, without what waits on nobody)."""
     return gather_both(tasks, events)[0]
@@ -506,6 +519,9 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     # Only a sysadmin changes users, so only a sysadmin is asked, and each one sees every unsent invite.
     if owners.changes_area(access_levels.USERS):
         found += [{**need, "goal": ""} for need in invites_part()]
+    # Only a sysadmin changes the VM's size, on the Scale and cost page.
+    if owners.changes_area(access_levels.SCALE):
+        found += [{**need, "goal": ""} for need in resize_part()]
     # Held work is in no need, whatever listed it: the served list is the last word.
     waits = {item["task_id"] for item in held if item["task_id"]} | {item["ref"] for item in held if item["ref"]}
     found = [

@@ -5246,7 +5246,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin, in Needs you. |
 | System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
 | A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
-| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, shipped version. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: VM size plan, admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, shipped version. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 
@@ -5648,9 +5648,38 @@ both raises an error.
   the sizes it ran, after Google's discounts, so the price list prices every size alike. A size's cost per day is that average and its machine's price for 24 hours; per month is
   that times 30.4, and per task is the 7 days at that size divided by the tasks whose pull request merged in them.
   A size's run slots come from `capacity.slots` at `KERNEL_SHARE` of its memory, the share the kernel reports of a
-  machine type's memory. The task policy's `system_parallel` of them are System health's, and the page says how many
-  user tasks would have waited at the busiest moment of the 7 days (`costs.run_span`, System health's own goals left
-  out). Picking a size on the slider or in the rows changes nothing on the VM.
+  machine type's memory, and any task runs in them. Picking a size on the slider or in the rows changes nothing on the
+  VM. The page keeps the size picked in its address (`?size=`), so a link opens it at one.
+- **What fills the VM:** above the sizes, the same page shows what `GET /v1/costs/scale/now` gives (`vm_use.now`,
+  `costs/vm_use.py`): the sandboxes in use of the most that may be alive, what waits for one (each run that asked for a
+  slot and has none, and each queued task held for the limit alone) with when the longest wait began, and the tasks in
+  flight. It is a read of its own: every task's change makes it out of date, and the sizes, the demand and the resizes
+  of `GET /v1/costs/scale` are slow to work out. The page counts the wait up itself. While the scheduler drains, it says
+  who set the drain, why and until when. One line says the most memory a run used of what is kept for it and how many
+  sandboxes reached their own limit (`memory`, from `scheduler.sandbox_slot`). Resizes lists each size asked for with
+  the Restart button and each change of size in the last 90 days, with who asked, how it went and how long no sandbox
+  could start (`resizes`, `costs/resizes.py`). That time is the drain around the change, from the scheduler's
+  `kill_switch_changed` events. Who asked is a person, so only a reader of the users is told the name
+  (`resizes.unnamed`), and the page then says a sysadmin asked.
+- **The size the demand calls for:** `costs/sizing.py` works it out from each minute's demand
+  (`scheduler.demand_minute`), where demand is the sandboxes alive and the work waiting for one:
+  - A day's demand is the most sandboxes wanted for 10 minutes in a row: the lowest minute of each such run of minutes,
+    and the highest of those. A minute with no row wanted none. A day is a UTC day, as on every page of costs. Only a
+    minute whose slots were sandboxes is read (`by_sandbox`), and a day with none has no record.
+  - The slots needed are the highest level reached on 2 of the last 28 days, no two of them next to each other. One
+    burst can run past midnight, so it counts once wherever the day ends: of days in a row that reached a level, the
+    first, the third and so on count. A day with no record joins no days. The three numbers are Advanced settings under
+    Tasks and runs: `autoscale_minutes`, `autoscale_repeat_days` and `autoscale_days`.
+  - The size picked is the cheapest machine type in Machine prices with that many run slots, and at least one, or the
+    one with the most when none has. It has fewer slots than the VM only once every day read has a record.
+
+  The planner's `VM size plan` pass (`costs/autoscale.py`) works this out every 5 minutes and keeps it in the one row
+  of `costs.size_plan`. It sends `vm_size_planned` when the size picked or the slots needed change. It moves nothing:
+  a sysadmin does, with the Restart button. While the VM runs another size than the one picked, every sysadmin has a
+  `vm_resize_due` need, with the sandboxes work wanted and what the size costs more or less per month. Its button opens
+  the page at that size. The page says the plan in a sentence, names the size in its row, and draws each day's demand
+  against the slots the VM had (`ScaleDemand.tsx`), with a day that has no record shaded. A tile says how that demand
+  would go at the size picked.
 - **Restart with new settings:** the Scale and cost page's button asks the VM to run at the size picked
   (`POST /v1/costs/scale/restart`, `costs/restart.py`, admin only). The ask is kept in `costs.size_ask`, replacing
   any open one, and the planner starts a deploy of main with the size as its `machine_type` input, as the GitHub App

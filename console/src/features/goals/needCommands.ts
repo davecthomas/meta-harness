@@ -1,5 +1,6 @@
 import { buttonLabel, bind, opens, type Asks, type Command, type Given, type Runs, type Sends } from "../../commands";
 import { HEALTH } from "../admin/healthCommands";
+import { scaleAt } from "../admin/scaleLink";
 import type { NeedsYouItem } from "../overview/needsYou";
 import { retryLimit } from "../tasks/Remedies";
 import { TASK } from "../tasks/taskCommands";
@@ -98,6 +99,7 @@ export const NEED = {
   send_to_self_healing: forProblem("send_to_self_healing", HEALTH.send),
   open_trackers: forNeed("open_trackers", "Open Issue trackers", "Opens Issue trackers in Configuration, where you choose each project's pick-up status.", opens(() => "/config?kind=trackers")),
   email_invite: forNeed("email_invite", "Email invite", "Opens the invite email for this person on the Users page.", opens((given) => `/sysadmin/users?invite=${encodeURIComponent(need(given).email ?? "")}`)),
+  open_scale: forNeed("open_scale", "Open Scale and cost", "Opens Scale and cost at the size of VM the work calls for.", opens((given) => scaleAt(need(given).machine_type))),
   open_issue: forNeed("open_issue", "Open the issue", "Opens the issue in its tracker.", opens((given) => issueUrl(need(given).ref) ?? `/goals/${goal(given)}?do=issues`)),
 } satisfies Record<string, Command>;
 
@@ -193,6 +195,8 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
       return named(NEED.send_to_self_healing);
     case "send_invite":
       return named(NEED.email_invite);
+    case "vm_resize_due":
+      return named(NEED.open_scale);
     case "move_filed_issue":
     case "choose_pickup":
       return named(NEED.open_trackers);

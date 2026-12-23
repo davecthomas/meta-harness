@@ -250,6 +250,11 @@ def _planning_limit() -> Decimal:
     return Decimal("1.00")
 
 
+def _whole_days_rule(given: Any) -> list[str]:
+    """Whole days only, for a setting that counts them: its type takes a part of a day too."""
+    return [] if Decimal(str(given)) % 1 == 0 else ["autoscale_days must be a whole number of days, such as 28"]
+
+
 def _constant(found: Any) -> Callable[[], Any]:
     return lambda: found
 
@@ -488,6 +493,39 @@ SETTINGS: dict[str, Setting] = {
             default=_sandbox_services_default,
             source="environment",
             read_from=environment.MH_SANDBOX_SERVICES.name,
+        ),
+        # The three numbers of the VM's size (costs/sizing.py).
+        Setting(
+            key="autoscale_minutes",
+            section="runs",
+            type=WHOLE_NUMBER,
+            label="Minutes work must want a sandbox to count",
+            default=_constant(10),
+            source="constant",
+            least=Decimal(1),
+            most=_at_most(60),
+        ),
+        Setting(
+            key="autoscale_repeat_days",
+            section="runs",
+            type=WHOLE_NUMBER,
+            label="Days a level must be reached",
+            default=_constant(2),
+            source="constant",
+            least=Decimal(1),
+            most=_at_most(7),
+        ),
+        Setting(
+            key="autoscale_days",
+            section="runs",
+            type=DAYS,
+            label="Days of demand Muxxy reads",
+            default=_constant(28),
+            source="constant",
+            least=Decimal(7),
+            # As long as the scheduler keeps each minute's demand (scheduler/slots.py KEPT_DAYS).
+            most=_at_most(90),
+            rule=_whole_days_rule,
         ),
         Setting(
             key="merge_wait_minutes",

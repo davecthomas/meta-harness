@@ -565,6 +565,35 @@ REGISTRY: list[EventType] = [
             ["changed_at", "machine_type"],
         ),
     ),
+    # The size of VM the work's demand calls for changed (costs/autoscale.py): the slots needed, and the days they came
+    # from, each with its demand. The rule it was worked out by: the days read, how many had a record, and the minutes
+    # and days a level must hold. The size picked with its run slots, and the size the VM runs (from_*, null when not
+    # known). waits: a short word for why Muxxy does not move to the size picked yet, "" when nothing holds the move
+    # or the VM runs that size, and "days" for a smaller size that waits until every day read has a record. It is any
+    # word, not a list, so a new reason needs no new version.
+    EventType(
+        "vm_size_planned",
+        1,
+        _object(
+            {
+                "slots_needed": {"type": "integer"},
+                "days": {
+                    "type": "array",
+                    "items": _object({"day": {"type": "string"}, "demand": {"type": "integer"}}, ["day", "demand"]),
+                },
+                "days_read": {"type": "integer"},
+                "days_recorded": {"type": "integer"},
+                "minutes": {"type": "integer"},
+                "repeat_days": {"type": "integer"},
+                "machine_type": {"type": "string"},
+                "slots": {"type": ["integer", "null"]},
+                "from_machine_type": {"type": ["string", "null"]},
+                "from_slots": {"type": ["integer", "null"]},
+                "waits": {"type": "string"},
+            },
+            ["slots_needed", "days", "machine_type", "from_machine_type", "waits"],
+        ),
+    ),
     # A sysadmin saved the privacy policy or the terms of service, or went back to Muxxy's own (shipped true)
     EventType(
         "public_page_changed",
@@ -2488,7 +2517,9 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "security_alert_filed": (),
     "security_reviewed": ("task",),
     "deploy_window": ("health",),
-    "machine_size_changed": ("config",),
+    # A need for another size goes once the VM runs that size (actions.for_resize).
+    "machine_size_changed": ("config", "needs"),
+    "vm_size_planned": ("config", "needs"),
     "service_problem": ("health", "needs"),
     # The planner sends its report again when the tracker's lists turn System health off or on, which the Health
     # page and System health's needs read (health/settings.py current).

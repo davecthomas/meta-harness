@@ -6,6 +6,7 @@ test_needs_served.py.
 """
 
 import re
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -376,6 +377,7 @@ INPUTS = {
         "pull_request_merged",
     ),
     "a task's short name, which its need names": ("task_names_written",),
+    "the size of VM the work's demand calls for, and the size it runs": ("vm_size_planned", "machine_size_changed"),
     "a failing base a goal's operator is asked about": ("base_fix_started", "needs_changed"),
     # A task that waits on it changes with its status and standing, above.
     "a repo's time limit that is too low, and the task that raises it": ("check_limit_raise_started", "needs_changed"),
@@ -656,6 +658,77 @@ def test_an_unsent_invite_is_one_need_for_the_person():
     assert need["since"] == "2025-01-01T00:00:00+00:00"
     assert (need["ref"], need["task_id"], need["pr_url"], need["goal_id"]) == ("", "", "", "")
     assert needs.key_of(need) == "send_invite:pat@example.com"
+
+
+def _due(**fields) -> dict:
+    """A plan for 14 sandboxes on a VM that holds 12, as costs/sizing.py's due gives it."""
+    return {
+        "machine_type": "n2-highmem-32",
+        "slots": 28,
+        "vm_slots": 12,
+        "case": "larger",
+        "slots_needed": 14,
+        "days": [{"day": "2026-12-04", "demand": 14}, {"day": "2026-12-10", "demand": 16}],
+        "days_above": 1,
+        "counted_above": 1,
+        "minutes": 10,
+        "repeat_days": 2,
+        "more_per_month": Decimal("1001.23"),
+        **fields,
+    }
+
+
+def test_another_size_of_vm_is_one_need_that_names_the_size_and_its_cost():
+    [need] = actions.for_resize(_due())
+
+    assert need["action"] == actions.VM_RESIZE_DUE == "vm_resize_due"
+    assert need["asks"] == "Decide on the VM's size" and need["machine_type"] == "n2-highmem-32"
+    assert need["what"] == (
+        "Work wanted 14 sandboxes on 2 days and the VM holds 12. n2-highmem-32 holds 28, for $1,001 more per month."
+    )
+    assert (need["ref"], need["task_id"], need["pr_url"], need["goal_id"]) == ("", "", "", "")
+    assert needs.key_of(need) == "vm_resize_due:n2-highmem-32"
+    assert actions.for_resize(None) == []
+
+
+def test_the_resize_need_says_only_what_the_days_show():
+    smaller = _due(
+        machine_type="e2-highmem-8",
+        slots=4,
+        slots_needed=3,
+        days=[{"day": "2026-12-04", "demand": 3}, {"day": "2026-12-10", "demand": 3}],
+        days_above=0,
+        counted_above=0,
+        more_per_month=Decimal("-263.8"),
+    )
+    assert actions.resize_said(smaller) == (
+        "Work wanted at most 3 sandboxes and the VM holds 12. e2-highmem-8 holds 4, for $264 less per month."
+    )
+    # A day above the level the rule counts makes "at most" untrue.
+    assert actions.resize_said({**smaller, "days_above": 1, "counted_above": 1}).startswith(
+        "Work wanted more than 3 sandboxes on only 1 day and the VM holds 12. e2-highmem-8"
+    )
+    # Two days next to each other count once, and three in a row count as two.
+    assert actions.resize_said({**smaller, "days_above": 2, "counted_above": 1}).startswith(
+        "Work wanted more than 3 sandboxes on only 2 days and the VM holds 12. "
+        "Those days count as 1 day, since they are next to each other. e2-highmem-8"
+    )
+    assert "Those days count as 2 days, since some are next to each other." in actions.resize_said(
+        {**smaller, "days_above": 3, "counted_above": 2}
+    )
+    none = {**smaller, "slots_needed": 0, "days": []}
+    assert actions.resize_said(none).startswith(
+        "Work wanted no sandbox for 10 minutes in a row and the VM holds 12. e2-highmem-8"
+    )
+    assert actions.resize_said({**none, "days_above": 2, "counted_above": 1}).startswith(
+        "Work wanted a sandbox for 10 minutes in a row on only 2 days and the VM holds 12. "
+        "Those days count as 1 day, since they are next to each other."
+    )
+    # Machine prices has no price for the size the VM runs, or the same one.
+    assert actions.resize_said({**smaller, "more_per_month": None}).endswith("e2-highmem-8 holds 4.")
+    assert actions.resize_said({**smaller, "more_per_month": Decimal("0.2")}).endswith("for the same cost per month.")
+    one = _due(slots_needed=1, slots=1, vm_slots=0, repeat_days=1, more_per_month=None)
+    assert actions.resize_said(one) == "Work wanted 1 sandbox on 1 day. n2-highmem-32 holds 1."
 
 
 def _all_done_plan(**fields) -> dict:

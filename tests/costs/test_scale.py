@@ -129,9 +129,10 @@ def test_only_an_admin_sees_the_model(clean):
     said.install_scrubber(app)
     scale.register(app, lambda: "dave@example.com", lambda first, last: 1)
     with TestClient(app, raise_server_exceptions=False) as client:
-        assert client.get("/v1/costs/scale").status_code == 200
-        refused = client.get("/v1/costs/scale", headers={"X-MH-Role": "user", "X-MH-Actor": "pat@example.com"})
-    assert (
-        refused.status_code == 403
-        and refused.json()["detail"] == "pat@example.com cannot see this. Only a sysadmin can see it. Ask a sysadmin."
-    )
+        for path in ("/v1/costs/scale", "/v1/costs/scale/now"):
+            assert client.get(path).status_code == 200
+            refused = client.get(path, headers={"X-MH-Role": "user", "X-MH-Actor": "pat@example.com"})
+            assert refused.status_code == 403
+            assert refused.json()["detail"] == (
+                "pat@example.com cannot see this. Only a sysadmin can see it. Ask a sysadmin."
+            )
