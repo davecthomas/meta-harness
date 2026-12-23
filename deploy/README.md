@@ -145,11 +145,11 @@ project owner) and gh (a repo admin):
 | Command | Does | Undo |
 |---|---|---|
 | `make gcp-teardown` | backs up the database, stops the meta-harness, deletes the project | `gcloud projects undelete <project>` within 30 days |
-| `make gcp-disable` | backs up the database, stops the meta-harness once running tasks finish, turns billing off | relink billing (it prints how), then `make gcp-resume` |
-| `make gcp-pause` | turns the deploy workflow off, drains, waits up to an hour for running tasks, stops the VM | `make gcp-resume` |
+| `make gcp-disable` | backs up the database, stops the meta-harness once the sandboxes alive finish, turns billing off | relink billing (it prints how), then `make gcp-resume` |
+| `make gcp-pause` | turns the deploy workflow off, drains, waits up to an hour for the sandboxes alive, stops the VM | `make gcp-resume` |
 | `make gcp-resume` | starts the VM, ends the drain, turns the deploy workflow on | |
 | `make gcp-backup` | dumps the database to `~/meta-harness-backups` | |
-| `make gcp-status` | the VM, the deploy workflow, billing, running tasks | |
+| `make gcp-status` | the VM, the deploy workflow, billing, the sandboxes alive | |
 
 `gcp-teardown` and `gcp-disable` ask once, before changing anything, for the
 project id typed out. Every step is safe to run again.

@@ -14,9 +14,9 @@ sandbox against the real HTTP Gateway, and it ends closed. Its type is `smoke`: 
 gets no review, and the console's lists leave it out. A task that does not end closed within the wait is
 tried once more, since one model call can fail by chance; two failures fail the deploy.
 
-Nothing is tested while the kill switch is on or the scheduler drains: no task may start then, by an
-operator's choice, and that is not the deploy's failure. Each ends with a code of its own, so the deploy can say
-that nothing was checked: after a VM boot, a scheduler that still drains means the boot did not end the drain.
+Nothing is tested while the kill switch is on or the scheduler drains: no task may start then, and that is not
+the deploy's failure. Each ends with a code of its own, so the deploy can say that nothing was checked. A drain a
+person set stays on through a VM boot. A deploy's own drain that is still on after one means the boot did not end it.
 """
 
 import subprocess
@@ -39,7 +39,8 @@ ENDED = set(shown.RUN_ENDED)
 PASSED, FAILED = 0, 1
 KILL_SWITCH_ON = "the kill switch is on"
 DRAINING = "the scheduler is draining"
-SKIPPED = {KILL_SWITCH_ON: 10, DRAINING: 11}
+PERSON_DRAINS = "a person set the scheduler to drain"
+SKIPPED = {KILL_SWITCH_ON: 10, DRAINING: 11, PERSON_DRAINS: 12}
 
 
 def scratch_repo(path: Path) -> Path:
@@ -138,10 +139,11 @@ def main(say: Callable[[str], None] = print) -> int:
     """`mh deploy smoke`, on the deployment's own machine: its Task API, its configuration, its kill switch."""
     from meta_harness import local_repos
     from meta_harness.config import store
+    from meta_harness.scheduler import drain
     from meta_harness.scheduler.admission import kill_switch_state
 
     engaged, draining = kill_switch_state()
-    held = KILL_SWITCH_ON if engaged else DRAINING if draining else ""
+    held = KILL_SWITCH_ON if engaged else PERSON_DRAINS if drain.a_persons() else DRAINING if draining else ""
     commit = environment.MH_DEPLOYED_COMMIT() or "unknown"
     repo_path = local_repos.smoke_repo()
     tasks = clients.tasks()

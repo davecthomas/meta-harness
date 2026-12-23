@@ -3612,6 +3612,11 @@ after the old one ends (`run_service/start.py`).
   (`samples/temporal-run-task/e2e.sh`) restarts the gateway and then each of these, in deploy order
   (`deploy/vm/services.sh`), while a task's agent runs. It passes when the task ends ready with one run, no failed
   turn and no task stuck.
+- **The whole VM stops and starts between a task's runs:** the task's workflow waits in Temporal's file and its rows in
+  Postgres, so it goes on where it stood. The `stack-restart` step of the end-to-end check stops Temporal, the gateway,
+  the egress proxy, the worker and every control-plane service while a task waits for a person's review verdict. It
+  starts them again, gives the verdict, and passes when the task ends ready with one run besides its review. Postgres
+  keeps running through that step.
 - **Lost worker:** after 10 seconds without a heartbeat, Temporal tries `run_harness` again, up to three times in all.
   If the last try times out, the workflow takes the same run up again.
 - **Sent back:** run and review numbers continue, but fix counts restart. If its pull request has merged, the task
@@ -4516,8 +4521,9 @@ paths and, last, whether a sandbox is free. The first that holds the task is its
   (`capacity.py`). It keeps 16 GB for the services. Each run takes its sandbox, at the largest profile's memory cap,
   and its own Postgres, and one run more is left for a deploy's smoke task. So the machine type is the one setting
   a resize changes (VM replacement, below). A save refuses a `max_parallel` above the ceiling. A policy the VM outgrew
-  runs at the ceiling. The scheduler lists it in what needs the operator, and sends its settings report again when it
-  fits, so the need goes without a restart.
+  runs at the ceiling, and the worker starts on it as the scheduler does (`routing.review_policy_lines`). The scheduler
+  lists it in what needs the operator, and sends its settings report again when it fits, so the need goes without a
+  restart.
 - **Goal:** it must be active, except for a planning goal's planning task, and a reviewing goal's document review
   runs and its document's fix task, known by their kind (`tasks/kinds.py`). Its own `max_parallel`, Parallel tasks on
   the goal, limits its tasks in flight. It is empty for no limit, and may be above the sandboxes at once. A task is in
@@ -4548,7 +4554,8 @@ Unrenewed path locks expire after 6 hours. A lock per repo stops two schedulers 
 ### Sandbox slots and demand
 
 Each sandbox holds a slot from before it starts until it is removed (`scheduler/slots.py`). There are as many slots as
-the task policy's `max_parallel`. A task between its runs, as while its pull request's checks run, holds none.
+the task policy's `max_parallel`. A task between its runs, as while its pull request's checks run, holds none. A deploy
+reads the slots to know which sandboxes to wait for before it stops the VM (`mh scheduler sandboxes`).
 
 - **A slot:** one row of `scheduler.sandbox_slot` for each run's sandbox, with the run, its task, its workflow and the
   sandbox's memory limit.
@@ -4602,6 +4609,17 @@ running ones. `drain` stops nothing, but no queued task starts and no waiting ru
 alive finish. `off` ends both. `stop` marks each task it cancels (`stopped_by_switch`),
 unless someone had already asked to cancel it. Saving these marks delays the stop by at most 5 seconds. Failed saves
 are retried.
+
+A deploy that stops the VM turns `drain` on itself (`scheduler/drain.py`), with the command
+`mh scheduler drain on --minutes N`:
+
+- **Its end time:** the drain ends by itself after those minutes (`kill_switch.drain_until`), so a deploy that stops
+  halfway never leaves Muxxy starting nothing. The first admission pass past the end time ends it, logs an error for
+  System health, and sends `kill_switch_changed` as the scheduler.
+- **A person's drain:** it has no end time, and only a person ends it. A deploy neither ends it nor takes it over, and
+  neither does the VM's boot.
+- **Which is which:** a drain is a deploy's when a deploy changed the switch last, or when it has an end time. So it
+  stays the deploy's when a person turns `stop` on or off meanwhile.
 
 Only a person can restart a marked coding task, unless another goal takes its issue. To restart planning the switch
 stopped, use Plan again.
@@ -5636,10 +5654,12 @@ both raises an error.
 - **Restart with new settings:** the Scale and cost page's button asks the VM to run at the size picked
   (`POST /v1/costs/scale/restart`, `costs/restart.py`, admin only). The ask is kept in `costs.size_ask`, replacing
   any open one, and the planner starts a deploy of main with the size as its `machine_type` input, as the GitHub App
-  (`CodeHost.start_workflow`). GitHub cancels a deploy that waits when a newer one queues, so every deploy also
+  (`restart.start_deploy`). GitHub cancels a deploy that waits when a newer one queues, so every deploy also
   applies the open ask (The VM's size, under Deployment). The planner settles the ask as it starts: done on the asked
   size, failed when three deploys tried it and the VM runs another. Asking for the size the VM runs cancels the open
-  ask. A deploy GitHub would not start leaves the ask for the next deploy, and the page says why.
+  ask. A deploy GitHub would not start leaves the ask for the next deploy, and the page says why. An ask can also wait
+  for a quiet moment (`size_ask.when_quiet`): only a deploy that finds no sandbox alive applies it. The button's asks
+  do not wait.
 - **User activity:** the sysadmin's Users page has a User activity tab beside Users
   (`console/src/features/admin/UserActivity.tsx`). It reads `GET /v1/sysadmin/users/activity?tz=` (`planner/sysadmin.py`
   and `planner/user_activity.py`, admin only) as `Work.for_deployment`. The answer gives the buckets from the first
@@ -6216,7 +6236,9 @@ one may have failed. If any of this is in doubt, the merge deploys. A deploy sta
    runs on it. The edge and the console move once the VM runs the commit, so the console never calls a route the
    running services lack. A VM that rolled back leaves both on the old commit.
 4. **Run the smoke task** with a $0.25 limit per try and at most two tries (`smoke.py`). A failure fails the deploy,
-   but doesn't roll back the VM. The task is skipped while the kill switch is on or the scheduler is draining.
+   which puts the VM back on the last commit whose smoke task passed. The task is skipped while the kill switch is on
+   or the scheduler is draining. After a VM boot, a deploy's own drain that is still on fails the deploy. A person's
+   drain does not.
 5. **Publish `v<version>`.** Pull requests can change `versioning.py`, so it runs without cloud access or secrets in
    CI, and as `mh` on the VM. Both accept only a version from it.
 
@@ -6322,8 +6344,13 @@ from before releases runs from the clone again, with its dependencies installed 
   a reboot before a fix starts that commit.
 
 **VM replacement:** a new boot image or disk definition replaces the VM. A new machine type stops and resizes it. The
-deploy first stops new tasks and waits for running ones, up to the longest profile's `max_minutes` plus ten. It then
-continues, even if that interrupts tasks. If it can't reach the VM, it doesn't wait.
+deploy first turns the [drain](#kill-switch) on and waits for the sandboxes alive, up to the longest profile's
+`max_minutes` plus ten. A task between its runs has no sandbox, so the deploy does not wait for it. Then it continues,
+even if that interrupts a sandbox, and its summary names each one. If it can't reach the VM, it doesn't wait.
+
+**The drain's end:** the new VM's boot ends it. A deploy that fails or is canceled ends its drain in a step of its own.
+If neither can, the drain ends by itself at its end time. `deploy.yml` works that time out: the wait, and the limits of
+the steps from the drain to the VM's boot.
 
 **The VM's size:** each deploy plans the VM at a size it works out first. It takes the `machine_type` input of a
 manual Run workflow, else the size an admin asked for with the Scale and cost page's Restart button, else the size
@@ -6331,6 +6358,10 @@ the VM runs, so a merge never changes it. The release stack's `machine_type` def
 deploy asks the VM for an admin's ask over IAP SSH (`deploy/vm/size.sh`, `mh deploy size`), which counts one of the
 ask's three tries; a VM it cannot ask keeps its size. When Google Cloud cannot say what size the VM runs, the deploy
 stops before it changes anything.
+
+**An ask that waits for a quiet moment:** the same command turns the drain on and looks for a sandbox alive. With none,
+it answers the size, and the drain stays on until the VM has moved. With one, it leaves no drain of its own on and
+answers nothing, and the ask stays open with no try counted. A deploy given its size does not read the ask.
 
 ### Migrations and running workflows
 

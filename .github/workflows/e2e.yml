@@ -67,7 +67,7 @@ jobs:
           - part: worker-restart
             steps: worker-restart
           - part: services
-            steps: task-api admission planned-goal service-restart
+            steps: task-api admission planned-goal service-restart stack-restart
     # The task-api step runs the task service and event service on this Postgres.
     services:
       postgres:

@@ -444,6 +444,44 @@ restart_service() {
   "$ROOT/scripts/services.sh" start
 }
 
+# control_plane_down: true once no control-plane service answers, so a new one can take its port.
+control_plane_down() {
+  local port
+  for port in 8300 8301 8302 8303 8304; do
+    ! curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1 || return 1
+  done
+}
+
+# stop_stack: stops everything a stop of the VM stops: the control-plane services, the worker, the gateway, the
+# egress proxy and Temporal. Postgres stays up: this script did not start it.
+stop_stack() {
+  local second
+  [ -n "$temporal_pid" ] && [ -n "$gateway_pid" ] && [ -n "$egress_started" ] \
+    || { log "this run did not start Temporal, the gateway and the egress proxy itself, so it does not stop them. Stop yours and run it again"; exit 1; }
+  "$ROOT/scripts/services.sh" stop
+  stop_group "$worker_pid" worker
+  stop_group "$gateway_pid" gateway
+  stop_egress egress-proxy.log
+  stop_group "$temporal_pid" "Temporal dev server"
+  worker_pid=; gateway_pid=; egress_started=; temporal_pid=
+  for second in $(seq 1 30); do
+    control_plane_down && ! gateway_up && ! temporal_up && return 0
+    sleep 1
+  done
+  log "part of the stack still answers 30 seconds after it was stopped"
+  exit 1
+}
+
+# start_stack: starts what stop_stack stopped, as the VM's boot does. Temporal reads its workflows from its file, and
+# the gateway its grants from theirs.
+start_stack() {
+  start_temporal temporal-restarted.log
+  GATEWAY_RESTARTING=1 start_gateway gateway-restarted.log
+  start_egress
+  "$ROOT/scripts/services.sh" start
+  start_worker worker.log
+}
+
 # start_worker LOG: starts a worker and waits until it polls the task queue.
 start_worker() {
   local ready_count second
@@ -586,6 +624,11 @@ cmd_run() {
   }
   trap stop_all EXIT
   trap 'exit 130' INT TERM
+  if [ "$DEMO" = stack-restart ]; then
+    # Temporal keeps its workflows in a file, as on the VM, since this demo stops it.
+    mkdir -p "$RUNS_DIR"
+    TEMPORAL_DB="$RUNS_DIR/$REF-temporal.db"
+  fi
   start_temporal temporal.log
   start_redis_if_needed redis.log
   start_gateway gateway.log
@@ -805,6 +848,36 @@ cmd_run() {
         || { log "expected task $task_id to be ready, not stuck"; exit 1; }
       log "task $task_id finished with one run and no failed turn, across a restart of the gateway, events, tasks, planner and scheduler"
       ;;
+    stack-restart)
+      # The VM stops and starts, as a resize does it, while a task is between its runs: its first run opened the pull
+      # request, its review ran, and its workflow waits for the verdict of the person who took the review over. No
+      # sandbox is alive then, so a deploy's drain has nothing to wait for. The task must go on where it stood: the
+      # verdict makes it ready, with one run besides the review.
+      local origin="$RUNS_DIR/$REF/origin.git" task_id
+      make_origin "$origin"
+      task_id=$("$PY" -m meta_harness.cli task create --ref "$REF" --repo "$origin" --type feature \
+        --title "Create hello.txt" --description "Create hello.txt containing one short friendly greeting." \
+        --check "test -s hello.txt" | awk '{print $1}')
+      [ -n "$task_id" ] || { log "the Task API did not create the task"; exit 1; }
+      log "the Task API created task $task_id; waiting for its pull request, to take its review over"
+      take_review_over "$task_id"
+      wait_for_verdict_wait "$task_id" || exit 1
+      "$PY" -m meta_harness.cli scheduler drain on --minutes 10 --reason "the e2e stops the stack"
+      wait_for_no_sandbox
+      log "stopping the whole stack"
+      stop_stack
+      log "starting the whole stack again"
+      start_stack
+      "$PY" -m meta_harness.cli scheduler drain off --reason "the e2e started the stack again"
+      wait_for_verdict_wait "$task_id" || { log "expected $task_id to wait where it stood after the restart"; exit 1; }
+      review_api "$task_id" verdict '{"verdict": "clean"}' >/dev/null \
+        || { log "the Task API did not take the verdict on $task_id's review"; exit 1; }
+      wait_for_status "$task_id" ready
+      check_one_run "$task_id"
+      git --git-dir "$origin" cat-file -e "mh/$task_id:hello.txt" \
+        || { log "expected branch mh/$task_id with hello.txt in $origin"; exit 1; }
+      log "the whole stack stopped and started while $task_id was between its runs, and the task went on to ready with one run"
+      ;;
     planned-goal)
       # A goal with no issue tracker, driven through the planner as the console would (planned_goal.py):
       # planned by a planning task, approved, and run to a pushed branch for each of its tasks. ORIGIN
@@ -815,6 +888,69 @@ cmd_run() {
       ;;
     *) starter ;;
   esac
+}
+
+# review_api TASK_ID STEP [BODY]: a person's step on a task's review through the Task API, as the console sends it.
+review_api() {
+  local body=${3:-}
+  [ -n "$body" ] || body='{}'
+  curl -fsS -X POST -H "Authorization: Bearer $MH_TASK_API_KEY" -H 'content-type: application/json' \
+    -d "$body" "http://127.0.0.1:8302/v1/tasks/$1/review/$2"
+}
+
+# take_review_over TASK_ID: claims the task's review as soon as its pull request is open. Its round then waits for a
+# verdict. The Task API refuses the claim until the pull request is open.
+take_review_over() {
+  local tick
+  for tick in $(seq 1 240); do
+    review_api "$1" claim >/dev/null 2>&1 && { log "took the review of $1 over"; return 0; }
+    sleep 0.5
+  done
+  log "$1 opened no pull request within 2 minutes, so its review could not be taken over"
+  "$PY" -m meta_harness.cli task get "$1" | sed 's/^/    /'
+  exit 1
+}
+
+# wait_for_verdict_wait TASK_ID: waits until the task runs, held only by the verdict of the person who took its
+# review over.
+wait_for_verdict_wait() {
+  local tick
+  for tick in $(seq 1 120); do
+    if "$PY" -m meta_harness.cli task get "$1" | "$PY" -c '
+import json, sys
+task = json.load(sys.stdin)
+sys.exit(0 if (task["status"], task["waiting_on"]) == ("running", "operator_review") else 1)
+'; then
+      log "$1 waits for the verdict on its review"
+      return 0
+    fi
+    sleep 1
+  done
+  log "expected $1 to wait for the verdict on its review"
+  "$PY" -m meta_harness.cli task get "$1" | sed 's/^/    /'
+  return 1
+}
+
+# wait_for_no_sandbox: waits as a deploy's drain does, until no sandbox is alive, and checks that Docker agrees.
+wait_for_no_sandbox() {
+  local tick alive containers
+  for tick in $(seq 1 60); do
+    alive=$("$PY" -m meta_harness.cli scheduler sandboxes)
+    [ -n "$alive" ] || break
+    sleep 1
+  done
+  [ -z "$alive" ] || { log "expected no sandbox alive while the task is between its runs: $alive"; exit 1; }
+  containers=$(docker ps --quiet --filter label=meta-harness.sample=1 | grep -vxF -f <(egress_proxies; echo none) || true)
+  [ -z "$containers" ] || { log "the scheduler counts no sandbox alive, but these containers run: $containers"; exit 1; }
+  log "no sandbox is alive"
+}
+
+# check_one_run TASK_ID: the task has one finished run besides its review, so the restart cost it no other.
+check_one_run() {
+  local runs
+  runs=$("$PY" -m meta_harness.cli events read --task "$1" --type attempt_finished --limit 2000)
+  [ "$(grep -vc '"tier": "review"' <<<"$runs")" = 1 ] \
+    || { log "expected exactly one run of $1 besides the review:"; sed 's/^/    /' <<<"$runs"; exit 1; }
 }
 
 # wait_for_status TASK_ID STATUS: polls the Task API until the task reaches STATUS, for up to 5 minutes.
