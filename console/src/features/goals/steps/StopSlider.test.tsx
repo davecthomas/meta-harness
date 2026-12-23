@@ -25,8 +25,8 @@ const key = (el: HTMLElement, name: string) => fireEvent.keyDown(el, { key: name
 
 test("every stage is a mark on the track, in order, labeled by its name", () => {
   draw();
-  const marks = Array.from(document.querySelectorAll("[data-stage]"));
-  expect(marks.map((m) => m.getAttribute("data-stage"))).toEqual(DOCUMENT);
+  const marks = Array.from(document.querySelectorAll("[data-step]"));
+  expect(marks.map((m) => m.getAttribute("data-step"))).toEqual(DOCUMENT);
   expect(marks.map((m) => m.textContent)).toEqual(["Review", "Improve", "Plan", "Build"]);
 });
 

@@ -1,9 +1,10 @@
 // Created by Muxxy in run t-89bf4de48458:run-1 on harness:pi-lean/claude:claude-sonnet-5-5.
 
-import { Slider, Stack, Text } from "@mantine/core";
+import { Stack, Text } from "@mantine/core";
 import { type Stage, stageLabel } from "../../../api";
 import { LabelTip } from "../../../components/ui";
 import { ReadFailed } from "../../../components/ReadFailed";
+import { StepSlider } from "../../../components/StepSlider";
 import { stopAfterTip, stopTip } from "../../help/tips";
 import { LockedValue } from "./locked";
 
@@ -24,45 +25,25 @@ export function StopSlider(props: {
   onChange: (stop: Stage) => void;
 }) {
   const { stages, pickable, value, labels, type, locked, failed } = props;
-  const indexes = pickable.map((stage) => stages.indexOf(stage)).filter((i) => i >= 0);
   const choosing = pickable.length >= 2;
   const label = stageLabel(value, labels);
   return (
-    <Stack gap={4} data-testid="stop-after" maw={480}>
-      <LabelTip label="Stop after" info={stopAfterTip(pickable, type)} />
+    <Stack gap="xs" data-testid="stop-after">
+      <Text size="sm" fw={600} component="div"><LabelTip label="Stop after" info={stopAfterTip(pickable, type)} /></Text>
       {failed && <ReadFailed what="where the goal may stop" error={failed.error} more={failed.more} />}
-      <Slider
-        min={0}
-        max={stages.length - 1}
-        step={1}
-        label={null}
-        mb="md"
+      <StepSlider
+        name="Stop after"
+        steps={stages.map((stage) => ({ key: stage, label: stageLabel(stage, labels), off: !pickable.includes(stage) }))}
         value={stages.indexOf(value)}
-        domain={choosing ? [Math.min(...indexes), Math.max(...indexes)] : undefined}
-        thumbLabel="Stop after"
-        thumbValueText={(i) => stageLabel(stages[i], labels)}
         disabled={Boolean(locked) || !choosing}
-        marks={stages.map((stage, i) => {
-          const reachable = pickable.includes(stage);
-          return {
-            value: i,
-            label: (
-              <Text span size="xs" c={reachable ? undefined : "dimmed"} data-stage={stage} data-pickable={reachable ? "true" : "false"}>
-                {stageLabel(stage, labels)}
-              </Text>
-            ),
-          };
-        })}
-        onChange={(i) => {
-          if (pickable.includes(stages[i])) props.onChange(stages[i]);
-        }}
+        onChange={(i) => props.onChange(stages[i])}
       />
       {locked ? (
         <LockedValue lead="Stop after.">{label}</LockedValue>
       ) : choosing ? (
-        <Text size="xs" c="dimmed" data-testid="stop-after-says">{stopTip(value, type)}</Text>
+        <Text size="sm" c="dimmed" data-testid="stop-after-says">{stopTip(value, type)}</Text>
       ) : (
-        <Text size="xs" c="dimmed" data-testid="stop-after-fixed">This kind of goal always stops after {label}.</Text>
+        <Text size="sm" c="dimmed" data-testid="stop-after-fixed">This kind of goal always stops after {label}.</Text>
       )}
     </Stack>
   );
