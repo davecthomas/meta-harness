@@ -322,61 +322,77 @@ class Supervisor:
             ids = await asyncio.to_thread(reached, woken, found, before)
             look = [task for task in found if task["id"] in ids and not left_to_timer(task, before.get(task["id"]))]
         self._forget_stale(woken, look)
-        # Where this pass found each task, and those whose pages it told.
+        # Where this pass found each task, and the stopped ones whose pages are still to hear of it: they read the steps
+        # again then, so they hear once those are saved.
         decided: dict[str, tuple[Decision, str]] = {}
-        told: set[str] = set()
-        for task in look:
-            work.current().acting(await asyncio.to_thread(acting.of_task_row, task)).begin()
-            result.looked_at += 1
-            try:
-                goal = await self._goal(task.get("goal_id"), goals)
-                if goal is not None and task["id"] in left:
-                    goal = {**goal, "status": "left"}
-                earlier = before.get(task["id"])
-                # A wait no outside system ends goes stale once it has lasted WAIT_LONGEST, and stays stale while
-                # it is still that wait's stop (rules.GOES_STALE): one rule for every such wait.
-                stale = earlier is not None and (
-                    earlier.situation in (*GOES_STALE.values(), SET_ASIDE)
-                    or (earlier.situation in GOES_STALE and now - earlier.since >= WAIT_LONGEST)
+        untold: set[str] = set()
+        try:
+            for task in look:
+                work.current().acting(await asyncio.to_thread(acting.of_task_row, task)).begin()
+                result.looked_at += 1
+                try:
+                    goal = await self._goal(task.get("goal_id"), goals)
+                    if goal is not None and task["id"] in left:
+                        goal = {**goal, "status": "left"}
+                    earlier = before.get(task["id"])
+                    # A wait no outside system ends goes stale once it has lasted WAIT_LONGEST, and stays stale while
+                    # it is still that wait's stop (rules.GOES_STALE): one rule for every such wait.
+                    stale = earlier is not None and (
+                        earlier.situation in (*GOES_STALE.values(), SET_ASIDE)
+                        or (earlier.situation in GOES_STALE and now - earlier.since >= WAIT_LONGEST)
+                    )
+                    facts, pull = await self._facts(task, goal, task["id"] in admitted, stale, now, earlier)
+                    if (task["status"] == "blocked" or facts.change_issue) and facts.goal in SWEPT:
+                        how, blocker = await asyncio.to_thread(dependency, task, by_id, before)
+                        # An issue an outage holds: this task waits with it ("name|system", dependency).
+                        if how == "outside":
+                            blocker, _, held = blocker.partition("|")
+                            facts = dataclasses.replace(facts, blocker=blocker, blocked_by=held)
+                        else:
+                            facts = dataclasses.replace(facts, dependency=how, blocker=blocker)
+                    decision = decide(facts)
+                except Exception as err:  # noqa: BLE001 - one task's facts must not stop the pass for the rest
+                    log.warning(
+                        "could not read %s's facts: %s: %s",
+                        task["id"],
+                        type(err).__name__,
+                        err,
+                        extra={"problem": "work"},
+                    )
+                    result.errors.append(f"{task['id']}: {err}")
+                    continue
+                result.owners[decision.owner] = result.owners.get(decision.owner, 0) + 1
+                changed = await asyncio.to_thread(_save, task["id"], decision)
+                # A stop is recorded once: when the task reaches it, or when a situation the Task Manager was acting on
+                # is handed to a person (standing.save sees no change then: the situation is the same). A task set aside
+                # stays the planner's, so later passes record nothing.
+                handed = (
+                    earlier is not None and earlier.owner != decision.owner and earlier.situation == decision.situation
                 )
-                facts, pull = await self._facts(task, goal, task["id"] in admitted, stale, now, earlier)
-                if (task["status"] == "blocked" or facts.change_issue) and facts.goal in SWEPT:
-                    how, blocker = await asyncio.to_thread(dependency, task, by_id, before)
-                    # An issue an outage holds: this task waits with it ("name|system", dependency).
-                    if how == "outside":
-                        blocker, _, held = blocker.partition("|")
-                        facts = dataclasses.replace(facts, blocker=blocker, blocked_by=held)
-                    else:
-                        facts = dataclasses.replace(facts, dependency=how, blocker=blocker)
-                decision = decide(facts)
-            except Exception as err:  # noqa: BLE001 - one task's facts must not stop the pass for the rest
-                log.warning(
-                    "could not read %s's facts: %s: %s", task["id"], type(err).__name__, err, extra={"problem": "work"}
-                )
-                result.errors.append(f"{task['id']}: {err}")
-                continue
-            result.owners[decision.owner] = result.owners.get(decision.owner, 0) + 1
-            changed = await asyncio.to_thread(_save, task["id"], decision)
-            # A stop is recorded once: when the task reaches it, or when a situation the Task Manager was acting on
-            # is handed to a person (standing.save sees no change then: the situation is the same). A task set aside
-            # stays the planner's, so later passes record nothing.
-            handed = earlier is not None and earlier.owner != decision.owner and earlier.situation == decision.situation
-            if (changed or handed) and stops.stopped(decision.owner, decision.situation, decision.kind):
-                stops.recorded(self.events, task, goal, decision)
-            decided[task["id"]] = (decision, facts.autonomy)
-            if changed:
-                self._tell_standing(task["id"], decision, facts.autonomy)
-                told.add(task["id"])
-            await self._settle_unread(task, decision, facts)
-            if decision.action == "end_hold" and await asyncio.to_thread(
-                ledger.applied_within, task["id"], "raise_limit", RAISE_SETTLES_MINUTES
-            ):
-                # The raise was made a moment ago and its answer may still be on its way to the workflow: an
-                # end sent now could arrive with it and win. The hold is looked at again on a later pass.
-                continue
-            if decision.action and _due(decision, earlier if not changed else None, now):
-                await self._act(task, goal, pull, decision, result, facts)
-        await self._save_waits(look, decided, told, now)
+                if (changed or handed) and stops.stopped(decision.owner, decision.situation, decision.kind):
+                    stops.recorded(self.events, task, goal, decision)
+                decided[task["id"]] = (decision, facts.autonomy)
+                if changed and task["status"] in STOPPED:
+                    untold.add(task["id"])
+                elif changed:
+                    self._tell_standing(task["id"], decision, facts.autonomy)
+                await self._settle_unread(task, decision, facts)
+                if decision.action == "end_hold" and await asyncio.to_thread(
+                    ledger.applied_within, task["id"], "raise_limit", RAISE_SETTLES_MINUTES
+                ):
+                    # The raise was made a moment ago and its answer may still be on its way to the workflow: an
+                    # end sent now could arrive with it and win. The hold is looked at again on a later pass.
+                    continue
+                if decision.action and _due(decision, earlier if not changed else None, now):
+                    if task["status"] in STOPPED:
+                        # What GitHub just said may be why the task starts, and the note on its start reads what is saved
+                        # (stop_steps/noted.py).
+                        await self._save_waits([task], decided, untold, now)
+                    await self._act(task, goal, pull, decision, result, facts)
+            await self._save_waits(look, decided, untold, now)
+        finally:
+            for task_id in sorted(untold):
+                self._tell_standing(task_id, *decided[task_id])
         if not woken.by_timer:
             return result
         await asyncio.to_thread(_forget, [task["id"] for task in found])
@@ -411,17 +427,18 @@ class Supervisor:
         )
 
     async def _save_waits(
-        self, look: list[dict], decided: dict[str, tuple[Decision, str]], told: set[str], now: datetime
+        self, look: list[dict], decided: dict[str, tuple[Decision, str]], untold: set[str], now: datetime
     ) -> None:
-        """Saves what each stopped task this pass looked at waits on and the steps it has (stop_steps/waiting.py), with
-        what GitHub says of a condition that only GitHub knows, and tells the pages of a task whose steps changed. None
-        of it decides what the Task Manager does. When it fails, what was saved stays, and the next pass tries again."""
+        """Saves what each of these stopped tasks waits on and the steps it has (stop_steps/waiting.py), with what GitHub
+        says of a condition that only GitHub knows. Then tells the pages of each whose steps changed or that is in
+        `untold`, once, and takes it out of there. None of it decides what the Task Manager does. When it fails, what was
+        saved stays, and the next pass tries again."""
         if not look:
             return
         try:
             looked = await asyncio.to_thread(waiting.look, look, self.events, now)
             await self._ask_github(looked)
-            changed = await asyncio.to_thread(waiting.save, looked, [task["id"] for task in look], told)
+            changed = await asyncio.to_thread(waiting.save, looked, [task["id"] for task in look])
         except Exception as err:  # noqa: BLE001 - the tasks were decided and moved, and the next pass saves this
             log.warning(
                 "what stopped tasks wait on could not be saved, so an event may find them only at the timer's turn: %s",
@@ -429,7 +446,8 @@ class Supervisor:
                 extra={"problem": "work"},
             )
             return
-        for task_id in sorted(changed & decided.keys()):
+        for task_id in sorted((changed | (untold & {task["id"] for task in look})) & decided.keys()):
+            untold.discard(task_id)
             self._tell_standing(task_id, *decided[task_id])
 
     async def _ask_github(self, looked: waiting.Looked) -> None:

@@ -3,7 +3,7 @@
 
     looked = waiting.look(tasks, events, now)
     looked.answer(task_id, said)       for each of looked.questions GitHub answered
-    waiting.save(looked, ids, told)    gives the tasks whose steps changed
+    waiting.save(looked, ids)          gives the tasks whose steps changed
 
 What a task waits on is its condition and what that condition is about: people, issues, repos and goals. waits.py says
 which events end each condition, so an event that names one of these reaches the task, with no code for one condition.
@@ -11,7 +11,7 @@ Nothing here asks GitHub: `Question` is what only GitHub can say, and the Task M
 """
 
 import logging
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any
@@ -102,10 +102,10 @@ def _next(together: Together, read: Mapping[str, Facts], events: Any) -> dict[st
     )
 
 
-def save(looked: Looked, task_ids: Iterable[str], told: Collection[str]) -> set[str]:
+def save(looked: Looked, task_ids: Iterable[str]) -> set[str]:
     """Saves what each stopped task waits on, what GitHub said of it and its steps. Takes them off each of these tasks
-    that is not stopped. Returns the tasks whose steps changed since whoever shows them was last told to look: since the
-    steps were last saved, or, for a task in `told`, which this pass spoke of already, by what GitHub just said."""
+    that is not stopped. Returns the tasks whose steps changed since they were last saved, or by what GitHub just
+    said."""
     from meta_harness import db
     from meta_harness.supervisor import standing
 
@@ -129,7 +129,7 @@ def save(looked: Looked, task_ids: Iterable[str], told: Collection[str]) -> set[
     for task_id, row in rows.items():
         unsaid = _steps(before[task_id])
         # A row from before steps were saved says nothing of a change, so a deploy tells of none.
-        if row.steps != unsaid or (task_id not in told and row.steps != last.get(task_id, unsaid)):
+        if row.steps != unsaid or row.steps != last.get(task_id, unsaid):
             changed.add(task_id)
     return changed
 

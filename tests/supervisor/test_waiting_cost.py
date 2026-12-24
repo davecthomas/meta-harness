@@ -73,7 +73,7 @@ def test_twenty_more_stopped_tasks_take_no_more_reads(world: World, reads: list[
     def looked() -> int:
         tasks = world.tasks.page(limit=1000)["tasks"]
         reads.clear()
-        waiting.save(waiting.look(tasks, world.events), [task["id"] for task in tasks], set())
+        waiting.save(waiting.look(tasks, world.events), [task["id"] for task in tasks])
         return len(reads)
 
     # What a person's keys can run is kept from the first look.
@@ -114,7 +114,7 @@ async def test_nothing_more_is_read_of_a_task_whose_goal_or_issue_ended(
 
     assert set(looked.ended) == {canceled, met, left, split} and set(looked.read) == {going}
     assert asked and set(asked) == {going}
-    assert waiting.save(looked, world.goals, set()) == {canceled, met, left, split}
+    assert waiting.save(looked, world.goals) == {canceled, met, left, split}
     ended = _saved(canceled)
     assert (ended["condition"], ended["about"], ended["steps"]) == (None, None, {"own": "", "steps": []})
     assert await world.hears("user_key_set", actor=PAT, payload={"provider": "openai"}) == 1
@@ -125,7 +125,7 @@ def test_a_row_is_written_only_when_it_changed(world: World):  # noqa: F811 - th
 
     def saved() -> list[tuple[Any, ...]]:
         tasks = world.tasks.page()["tasks"]
-        waiting.save(waiting.look(tasks, world.events), [first, second], set())
+        waiting.save(waiting.look(tasks, world.events), [first, second])
         with db.connect(autocommit=True) as conn:
             return conn.execute("SELECT task_id, xmin::text FROM supervisor.standing ORDER BY task_id").fetchall()
 

@@ -7,11 +7,13 @@ import pytest
 from meta_harness import db, outside
 from meta_harness.code_hosts import CodeHostError
 from meta_harness.planner import check_limits
+from meta_harness.run_service import checks_again
+from meta_harness.stop_steps import noted, stops
 from meta_harness.stop_steps.stops import Commits
 from meta_harness.supervisor.loop import Supervisor
 from meta_harness.tasks import store
 
-from .test_event_finds_stopped_task import LIMIT, PAT, SAM, World, _saved, world  # noqa: F401 - a fixture
+from .test_event_finds_stopped_task import LIMIT, PAT, SAM, World, _saved, _steps, _told, world  # noqa: F401 - a fixture
 from .test_loop import Workflows, clean, migrated  # noqa: F401 - fixtures
 
 pytestmark = pytest.mark.db
@@ -169,3 +171,90 @@ async def test_nothing_is_asked_while_github_is_down_and_what_it_said_last_stand
     await world.supervisor.pass_once()
 
     assert asked == [world.repos[task_id]] and _saved(task_id)["answer"] == said and said["over"] is False
+
+
+# When what GitHub said is saved, and when the pages hear of it.
+
+
+async def test_the_answer_that_starts_a_task_is_saved_before_it_starts(
+    world: World,  # noqa: F811 - the fixture
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The note on a start says whether the table offered that step, by what was saved until then."""
+    behind = [False]
+
+    async def workflows_behind(repo: str, base: str, head: str, reads: dict, host: Any) -> tuple[bool, str]:
+        reads[(repo, base)] = ["c" * 40]
+        return behind[0], ""
+
+    monkeypatch.setattr(checks_again, "workflows_behind", workflows_behind)
+    task_id = world.stopped(PAT, "check_limit_low", LIMIT, 11, autonomy="full")
+    world.host.raw[11] = {**CLEAN, "base": {"ref": "main"}}
+    await world.supervisor.pass_once()
+    assert world.tasks.driven == [] and _saved(task_id)["answer"]["over"] is False
+    drive, noted_as = world.tasks.drive, []
+
+    def drives(*said: Any) -> dict[str, Any]:
+        with stops.answers() as given:
+            answer = drive(*said)
+        noted_as.extend(given)
+        return answer
+
+    monkeypatch.setattr(world.tasks, "drive", drives)
+    behind[0] = True
+    world.supervisor._behind.clear()
+
+    await world.supervisor.pass_once()
+    [start] = noted_as
+    noted._note(world.events, start)
+
+    assert [each for each, _ in world.tasks.driven] == [task_id]
+    with db.connect(autocommit=True) as conn:
+        [(offered,)] = conn.execute("SELECT was_offered FROM tasks.stop WHERE task_id = %s", (task_id,)).fetchall()
+    assert offered is True
+
+
+async def test_the_pages_hear_once_of_a_new_stop_whose_steps_github_changes_and_only_once_they_are_saved(
+    world: World,  # noqa: F811 - the fixture
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async def app_grants(repo: str) -> dict[str, str] | None:
+        return {}
+
+    world.host.app_grants = app_grants
+    task_id = world.stopped(PAT, "RepoNotInstalled")
+    emit, steps_then = world.events.emit, []
+
+    def emits(event_type: str, payload: Any = None, **fields: Any) -> str:
+        if event_type == "task_standing":
+            steps_then.append(_steps(task_id))
+        return emit(event_type, payload, **fields)
+
+    monkeypatch.setattr(world.events, "emit", emits)
+
+    await world.supervisor.pass_once()
+
+    assert _told(world) == [task_id] and steps_then == [["run_again"]]
+
+
+async def test_a_pass_that_breaks_off_still_tells_the_pages_of_the_stops_it_saved(
+    world: World,  # noqa: F811 - the fixture
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The next pass sees no change in them, so nothing else would."""
+    from meta_harness import acting
+
+    first, second = world.two("ImageMissing")
+    real = acting.of_task_row
+
+    def of_task_row(task: dict[str, Any]) -> str:
+        if task["id"] == second:
+            raise RuntimeError("the goal cannot be read")
+        return real(task)
+
+    monkeypatch.setattr(acting, "of_task_row", of_task_row)
+
+    with pytest.raises(RuntimeError):
+        await world.supervisor.pass_once()
+
+    assert _told(world) == [first]
