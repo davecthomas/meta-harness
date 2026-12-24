@@ -335,6 +335,17 @@ def test_a_goals_change_wakes_the_passes_only_when_its_status_changed(world, qui
     assert (_turns(SWEEP)[1], _turns(TASK_MANAGER)[1]) == (before[0][1] + 1, before[1][1] + 1)
 
 
+def test_a_goals_budget_wakes_the_task_manager_alone(world, quiet):
+    goal = world.goal(_label())
+    world.log.hears = True
+    before = _turns(SWEEP), _turns(TASK_MANAGER)
+
+    raised = world.client.patch(f"/v1/goals/{goal['id']}", json={"max_usd": 50}, headers=OPERATOR)
+
+    assert raised.status_code == 200, raised.text
+    assert (_turns(SWEEP), _turns(TASK_MANAGER)[1]) == (before[0], before[1][1] + 1)
+
+
 def _statuses(world: World, goal: dict[str, Any]) -> list[str]:
     """Each status the goal's recorded changes moved it to, in order."""
     found = []
@@ -792,3 +803,25 @@ def test_only_a_changed_status_of_a_goal_is_a_change_that_wakes():
     assert wakes.status_changed({"payload": {"changes": {"status": {"from": "active", "to": "met"}, "title": {}}}})
     assert not wakes.status_changed({"payload": {"changes": {"title": {"from": "a", "to": "b"}}}})
     assert not wakes.status_changed({"payload": None})
+
+
+def test_the_task_manager_hears_a_goals_status_and_budget_and_no_other_edit_of_it():
+    assert wakes.moves_tasks({"payload": {"changes": {"max_usd": {"from": "5", "to": "50"}}}})
+    assert wakes.moves_tasks({"payload": {"changes": {"status": {"from": "active", "to": "met"}}}})
+    assert not wakes.moves_tasks({"payload": {"changes": {"title": {"from": "a", "to": "b"}}}})
+
+
+@pytest.mark.parametrize(
+    ("said", "wakes_it"),
+    [({"engaged": True}, True), ({"engaged": False}, True), ({"engaged": True, "mode": "drain"}, False)],
+)
+def test_the_task_manager_hears_the_kill_switch_but_not_a_drain_that_starts(
+    world, quiet, said: dict[str, Any], wakes_it: bool
+):
+    world.log.hears = True
+    before = _turns(TASK_MANAGER)[1]
+
+    world.log.emit("kill_switch_changed", {"reason": None, **said})
+    world.client.get("/v1/goals", headers=OPERATOR)
+
+    assert _turns(TASK_MANAGER)[1] == before + wakes_it

@@ -26,11 +26,30 @@ _unfinished: set[str] = set()
 # or the step would be done again twice in one turn of the timer.
 _retrying: set[str] = set()
 
+# The fields of a goal, as goal_changed names them.
+STATUS, BUDGET = "status", "max_usd"
+
 
 def status_changed(event: dict[str, Any]) -> bool:
     """Whether a goal_changed event says the goal's status changed. One is recorded for every edit of a goal, and only
     its status moves other work: a goal that starts, pauses or ends."""
-    return "status" in ((event.get("payload") or {}).get("changes") or {})
+    return STATUS in _changed(event)
+
+
+def moves_tasks(event: dict[str, Any]) -> bool:
+    """Whether a goal_changed event says something the Task Manager acts on: the goal's status, or its budget, which a
+    task that ran out of it waits for."""
+    return bool({STATUS, BUDGET} & set(_changed(event)))
+
+
+def _changed(event: dict[str, Any]) -> dict[str, Any]:
+    return (event.get("payload") or {}).get("changes") or {}
+
+
+def switch_changed(event: dict[str, Any]) -> bool:
+    """Whether a kill_switch_changed event may let a stopped task start, or keep it from starting. A drain that begins
+    does neither: a start then waits for its end."""
+    return (event.get("payload") or {}).get("mode") != "drain"
 
 
 def goals_of(conn: psycopg.Connection, woken: Woken) -> set[str]:
