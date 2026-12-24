@@ -575,7 +575,12 @@ class Admission:
                 return task
             return self._hold_for_issue(task, f"{err.detail} The scheduler tries again by itself")
         except errors.OutsideError as err:
-            log.warning("the issue of task %s could not be checked before it starts: %s", task["id"], err)
+            log.warning(
+                "the issue of task %s could not be checked before it starts: %s",
+                task["id"],
+                err,
+                extra={"problem": "outside"},
+            )
             return self._hold_for_issue(
                 task, "Muxxy could not check the task's issue. The scheduler tries again by itself"
             )
