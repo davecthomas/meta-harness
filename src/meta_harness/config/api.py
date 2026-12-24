@@ -1,6 +1,7 @@
 """The configuration part of the REST API.
 
     GET  /v1/config                       every kind: its title, description and active version; max_sandboxes;
+                                          servers, how many servers run them;
                                           spend_ceilings, each task policy ceiling's default and highest amount;
                                           advanced, each Advanced setting's default and range, by key;
                                           as_deployment, what a harness profile or a repo that leaves its own
@@ -49,7 +50,8 @@ from meta_harness.config.kinds import (
     MAX_TASK_USD,
     ConfigError,
     default_task_ceiling,
-    sandbox_ceiling,
+    most_sandboxes,
+    servers_there_are,
 )
 from meta_harness.config.models import catalog, embedding_catalog
 from meta_harness.planner import repos
@@ -150,13 +152,14 @@ def router(
                 "repos": repos.as_deployment(tuned, listed),
             }
         try:
-            ceiling = sandbox_ceiling()
+            ceiling = most_sandboxes()
         except ConfigError:
             ceiling = None
         return {
             "kinds": items,
             "source": "db" if store.from_database() else "file",
             "max_sandboxes": ceiling,
+            "servers": servers_there_are(),
             "spend_ceilings": spend_ceilings(),
             "advanced": settings,
             "as_deployment": deployment,

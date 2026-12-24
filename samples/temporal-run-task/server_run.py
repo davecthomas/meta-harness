@@ -9,8 +9,8 @@ machine's Docker. It makes, over the local bare repo ORIGIN:
   1. each call to the agent, in a run's order, with a database beside the sandbox and changes made in the sandbox;
   2. one whole run of run_harness, against the fake HTTP Gateway, whose change comes back.
 
-It needs MH_SERVERS_KEY, the agent, the gateway and the egress proxy. Exits 0 when all of that happened, and 1 saying
-what did not.
+It needs MH_SERVERS_KEY, the agent, the gateway, the egress proxy and Postgres, migrated. Exits 0 when all of that
+happened, and 1 saying what did not.
 """
 
 import asyncio
@@ -104,15 +104,12 @@ async def each_call(server: sandbox.Server, ref: str, other_runs: Path, origin: 
 
 
 async def one_run(server: sandbox.Server, ref: str, other_runs: Path, origin: str) -> None:
-    async def of(run_id: str) -> sandbox.Server:
-        return server
-
-    # What a later release reads from the run's own row.
-    run_server.of = of
     env = ActivityEnvironment()
     env.info = replace(env.info, workflow_id=workflow_id_for(ref))
     run_id = run_id_for(env.info.workflow_id, 3)
     first = routing.pinned(seed_tiers()["tiers"][0]["models"][0])
+    # What the run's Lease step writes down when the scheduler places it. This check has none to ask.
+    await run_server.keep(run_id, server)
     result = await env.run(
         activities.run_harness, HarnessRequest(run_id=run_id, prompt="Write hello.txt.", candidate=first, repo=origin)
     )

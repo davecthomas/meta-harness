@@ -16,7 +16,7 @@ from meta_harness.run_service import routing, sandbox, slot_activities, workflow
 from meta_harness.run_service.workflows import run_timeout
 from meta_harness.scheduler import slots
 from meta_harness.scheduler.admission import set_draining
-from meta_harness.scheduler.client import SchedulerClient
+from meta_harness.scheduler.client import SchedulerClient, Slot
 from meta_harness.scheduler.service import create_app
 
 from .test_admission import Events, Goals, Tasks, _admission, migrated, repo  # noqa: F401
@@ -31,7 +31,7 @@ GB = 1024**3
 def nothing_recorded(repo):  # noqa: F811
     """Each test starts with no slot, no demand and no task in flight: a pass counts every one."""
     with db.connect(autocommit=True) as conn:
-        for table in ("sandbox_slot", "demand_minute", "repo_area_lock"):
+        for table in ("sandbox_slot", "demand_minute", "repo_area_lock", "server"):
             conn.execute(f"DELETE FROM scheduler.{table}")
 
 
@@ -87,11 +87,11 @@ def scheduler():
 def test_a_runs_slot_is_recorded_from_its_ask_to_its_release_and_a_second_release_changes_nothing(scheduler):
     run_id = f"t-{uuid.uuid4().hex[:8]}:run-1"
 
-    assert scheduler.ask_slot(run_id, "t-1", "wf-1", 6 * GB) is True, "a Lease step's ask is given at once"
+    assert scheduler.ask_slot(run_id, "t-1", "wf-1", 6 * GB) == Slot(True), "a Lease step's ask is given at once"
     asked = _slot(run_id)
     assert (asked["task_id"], asked["workflow_id"], asked["sandbox_limit_bytes"]) == ("t-1", "wf-1", 6 * GB)
     assert asked["given_at"] == asked["asked_at"] and asked["released_at"] is None
-    assert scheduler.ask_slot(run_id, "t-1", "wf-1", 6 * GB) is True
+    assert scheduler.ask_slot(run_id, "t-1", "wf-1", 6 * GB) == Slot(True)
     again = _slot(run_id)
     assert again == {**asked, "given_at": again["given_at"]} and again["given_at"] > asked["given_at"], (
         "a retried Lease attempt asks again: the row says when the sandbox last started"
@@ -692,7 +692,7 @@ def test_a_run_that_gives_up_its_wait_leaves_no_row(scheduler):
             "INSERT INTO scheduler.repo_area_lock (task_id, repo, area, expires_at) "
             "VALUES ('t-1', 'test/wait', '', now() + interval '5 minutes')"
         )
-    assert scheduler.ask_slot("t-1:run-2", "t-1", "t-1", may_wait=True) is False
+    assert scheduler.ask_slot("t-1:run-2", "t-1", "t-1", may_wait=True) == Slot(False)
     scheduler.release_slot("t-1:run-2")
     with db.connect(autocommit=True) as conn:
         assert conn.execute("SELECT count(*) FROM scheduler.sandbox_slot").fetchone() == (0,)

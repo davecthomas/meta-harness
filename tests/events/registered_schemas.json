@@ -5328,5 +5328,24 @@
       "spent_usd"
     ],
     "type": "object"
+  },
+  "run_moved v1": {
+    "type": "object",
+    "properties": {
+      "from_server": {
+        "type": "string"
+      },
+      "to_server": {
+        "type": "string"
+      },
+      "said": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "from_server",
+      "to_server"
+    ],
+    "additionalProperties": true
   }
 }

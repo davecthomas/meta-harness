@@ -106,6 +106,10 @@ def _configure_logging() -> None:
 # How long a stopping worker lets its running activities finish (mh-worker.service's TimeoutStopSec is longer).
 GRACEFUL_STOP = timedelta(seconds=60)
 
+# How many activities the worker runs at once. It follows every run on every server, and each wait for a pull request's
+# checks takes a place too. The SDK's own limit of 100 would leave runs waiting with task sandboxes free.
+ACTIVITIES_AT_ONCE = 500
+
 
 # The Advanced settings the worker reads (config/advanced.py), which it checks as it starts.
 WORKER_READS = (
@@ -248,6 +252,7 @@ async def main() -> None:
         # The first is outermost: the errors interceptor reports a failure of the acting lookup like any activity's.
         interceptors=[ErrorsInterceptor(), ActingInterceptor()],
         activities=list(ACTIVITIES),
+        max_concurrent_activities=ACTIVITIES_AT_ONCE,
         # A cancel reaches an activity only in the reply to a heartbeat. The SDK holds
         # heartbeats back to 0.8 x the heartbeat timeout by default (8 s here); this
         # sends them every second, so a cancel stops pi within about a second.

@@ -32,7 +32,8 @@
 #                 runs with no sandbox alive. The task goes on where it stood and ends ready with one run
 #   egress      the per-run sandbox network rules (stack.sh egress-check)
 #   server      a run whose sandbox is on another server, through a sandbox agent with its own folder of runs: each
-#                 call in a run's order, then a whole run whose change comes back (stack.sh server-check)
+#                 call in a run's order, then a whole run whose change comes back (stack.sh server-check). Then a whole
+#                 task, submitted through the Task API, which the scheduler places on that server
 #   cleanup       no per-run sandbox container or network is left
 #
 # The Makefile sets GATEWAY=fake and the fake's port. Each step's output goes
@@ -236,7 +237,6 @@ if wanted stack-restart; then
     fail "stack-restart: expected a task between its runs to wait through the restart and end ready with one run" stack-restart
   fi
 fi
-[ -z "$started_services" ] || ../../scripts/services.sh stop >/dev/null
 
 if wanted egress; then
   if step egress ./stack.sh egress-check; then
@@ -246,13 +246,27 @@ if wanted egress; then
   fi
 fi
 
+# The last step: no other has a second server, as production has none, so each of them runs without its settings.
 if wanted server; then
   if step server env REF="e2e-$STAMP-server" ./stack.sh server-check; then
     pass "server: a run's files went to another server, its sandbox ran there, and what it changed came back"
   else
     fail "server" server
   fi
+  # Its services start anew, with the key a second server's agent is called with, and a main server that holds fewer
+  # task sandboxes than that one does, so the scheduler places the task there.
+  [ -z "$started_services" ] || ../../scripts/services.sh stop >/dev/null
+  MH_SERVERS_KEY=$("$PY" -c 'import secrets; print(secrets.token_hex(32))')
+  export MH_SERVERS_KEY MH_MAX_SANDBOXES=${MH_MAX_SANDBOXES:-12}
+  if ! step server-services control_plane_up; then
+    fail "server: expected the control plane to start with a second server's key" server-services
+  elif step server-task env REF="e2e-$STAMP-server-task" DEMO=server ./stack.sh run; then
+    pass "server: the scheduler placed a task on another server, whose runs were there, and it became ready with its branch"
+  else
+    fail "server: expected the scheduler to place a task's runs on another server and the task to end ready" server-task
+  fi
 fi
+[ -z "$started_services" ] || ../../scripts/services.sh stop >/dev/null
 
 containers=$(docker ps --all --quiet --filter label=meta-harness.sample=1 | wc -l | tr -d ' ')
 networks=$(docker network ls --quiet --filter label=meta-harness.sample=1 | wc -l | tr -d ' ')

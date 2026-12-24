@@ -1179,6 +1179,19 @@ def test_an_optional_secret_is_nothing_when_missing_and_stops_the_boot_when_it_e
     assert "the optional secret MH_JIRA_EMAIL exists but could not be read" in outage.stderr
 
 
+@pytest.mark.parametrize(
+    ("answer", "key"), [('echo "NOT_FOUND" >&2; exit 1', ""), ('echo "a key of 32 characters or more"', "a key of 32")]
+)
+def test_the_main_server_learns_the_key_of_the_added_servers_once_the_deployment_has_one(tmp_path, answer, key):
+    """A deploy from before the platform stack made it writes an empty one, which means no added servers
+    (tests/run_service/test_sandbox_agent.py)."""
+    boot = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
+    lines = "\n".join(line for line in boot.splitlines() if "servers_key" in line)
+    ran = _bash(_secret_functions(tmp_path, answer) + lines)
+    assert ran.returncode == 0 and ran.stdout.startswith(f"MH_SERVERS_KEY={key}"), ran.stderr
+    assert key or ran.stdout == "MH_SERVERS_KEY=\n"
+
+
 def test_the_boot_script_reads_no_secret_where_a_failure_would_go_unnoticed():
     """echo "NAME=$(secret NAME)" and a read in a loop's word list both succeed whatever the read did."""
     import re
@@ -1492,6 +1505,15 @@ def test_the_end_to_end_parts_run_every_step_once():
     result = (WORKFLOWS / "e2e.yml").read_text().split("\n  e2e:\n", 1)[1].split("\n  # The checks a task", 1)[0]
     assert "name: zero-cost end-to-end check" in result and "needs: [scope, e2e-parts]" in result
     assert '[ "$PARTS" = success ]' in result
+
+
+def test_only_the_end_to_end_server_step_runs_with_a_second_server():
+    """Production has none, so every other step has to run as it does: with no key for one and no limit of its own."""
+    script = (ROOT / "samples/temporal-run-task/e2e.sh").read_text()
+    before, server = script.split("\nif wanted server; then\n")
+    assert "export MH_SERVERS_KEY MH_MAX_SANDBOXES=" in server
+    assert "MH_SERVERS_KEY" not in before and "MH_MAX_SANDBOXES" not in before
+    assert server.count("\nif wanted ") == 0, "the settings last until the script ends"
 
 
 def test_the_e2e_script_refuses_a_step_it_does_not_have(tmp_path):

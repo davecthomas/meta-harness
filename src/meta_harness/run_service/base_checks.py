@@ -28,7 +28,7 @@ from meta_harness import db, fallback, prompts
 from meta_harness.planner import store as goal_store
 from meta_harness.run_service import events, sandbox
 from meta_harness import code_hosts
-from meta_harness.run_service.shared import ref_for
+from meta_harness.run_service.shared import base_checks_id_for, ref_for
 from meta_harness import work
 
 # How long one check may run on the base before it counts as failing.
@@ -205,10 +205,6 @@ def repairs_base(task_id: str) -> bool:
     return row is not None
 
 
-def _run_id(workflow_id: str) -> str:
-    return f"{workflow_id}-base"
-
-
 @activity.defn
 async def known_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
     """What is kept for the repo's standing checks at its base's newest commit. Nothing to check, and nothing
@@ -312,7 +308,7 @@ async def run_base_checks(request: BaseChecksRequest) -> BaseChecksResult:
     mine = await asyncio.to_thread(claim, held_as, request.commit, commands, request.task_id)
     if not mine:
         return await asyncio.to_thread(kept, held_as, request.commit, commands)
-    run_id = _run_id(info.workflow_id)
+    run_id = base_checks_id_for(str(info.workflow_id))
     ref = ref_for(info.workflow_id)
     tag = f"[{run_id}]"
     progress: dict[str, Any] = {"base_checks": 0}

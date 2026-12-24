@@ -12,7 +12,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
-from meta_harness import code_hosts
+from meta_harness import clients, code_hosts
 from meta_harness.run_service import activities, run_files, run_server, sandbox, slot_activities, workflows
 from meta_harness.run_service.shared import CleanupResult, ref_for
 
@@ -33,6 +33,8 @@ class Elsewhere:
         # What bringing the files back raises, at each time asked. True: they come. False: the server holds none.
         self.comes: list[Exception | bool] = []
         self.used_bytes, self.lost = (0, 0), ""
+        # The store does not say where the run is, and this worker never met it.
+        self.unknown = False
 
     async def bring_back(self, run_id: str, ref: str, limit: int) -> bool:
         self.asked.append("files")
@@ -65,8 +67,12 @@ def elsewhere(run: Run, monkeypatch: pytest.MonkeyPatch) -> Elsewhere:  # noqa: 
     there = Elsewhere(run)
     revoke, usage = activities._revoke_grant, activities._usage
 
-    async def sandboxes(run_id: str) -> Elsewhere:
+    async def sandboxes(run_id: str, *, must_know: bool = False) -> Elsewhere:
         assert run_id == run.run_id
+        if there.unknown and must_know:
+            raise run_server.ServerUnknown(
+                f"Muxxy could not read which server run {run_id} is on: connection refused.", "Muxxy tries again."
+            )
         return there
 
     async def revoking(tag: str, grant: str) -> str | None:
@@ -117,6 +123,23 @@ async def test_a_run_whose_files_do_not_come_back_is_not_finished(run, elsewhere
 
     assert result.status == "FINISHED" and run.server.started == 1, "the same run, on the same sandbox"
     assert elsewhere.asked[2:] == ["files", "usage", "grant", "remove"]
+
+
+async def test_a_run_is_not_finished_while_nothing_says_which_server_it_is_on(run, elsewhere):  # noqa: F811
+    """A worker that started anew has met no run. Taken to be here, a run on another server would publish the files it
+    started with, and what it changed there would be removed with its sandbox."""
+    run.server = Server(2, ends="completed")
+    elsewhere.unknown = True
+
+    assert await run.fails(1) == "HarnessUnavailable"
+    assert elsewhere.asked == [] and not run.beats[-1].get("files_back")
+    assert run.run_id in run.gateway.grants, "its grant and its sandbox are there for the next attempt"
+
+    elsewhere.unknown = False
+    result = await run.try_(2)
+
+    assert result.status == "FINISHED" and run.server.started == 1, "the same run, on the same sandbox"
+    assert elsewhere.asked == ["files", "usage", "grant", "remove"]
 
 
 async def test_files_that_came_back_are_not_asked_for_again(run, elsewhere):  # noqa: F811
@@ -222,6 +245,23 @@ async def test_the_cleanup_is_tried_again_for_the_files_and_its_last_try_goes_on
     assert _lost(caplog) == [("did not send what the run changed", "outside")]
 
 
+async def test_the_cleanup_is_tried_again_until_it_knows_the_runs_server_and_its_last_try_goes_on(
+    run,  # noqa: F811
+    elsewhere,
+    caplog,
+):
+    elsewhere.unknown = True
+    with pytest.raises(ApplicationError, match="could not read which server run") as failed:
+        await _cleaned(run, 2)
+    assert failed.value.type == "HarnessUnavailable" and not failed.value.non_retryable
+    assert elsewhere.asked == [], "neither its grant nor its sandbox goes before its files could come"
+
+    await _cleaned(run, 3)
+
+    assert elsewhere.asked[-2:] == ["grant", "remove"], "the last try asks as every other step does (run_server.of)"
+    assert _lost(caplog) == []
+
+
 @pytest.mark.parametrize("why", (run_files.OverLimit("too much"), code_hosts.CodeHostError(NESTED, retryable=False)))
 async def test_the_cleanup_does_not_wait_for_files_that_never_can_come(run, elsewhere, why, caplog):  # noqa: F811
     elsewhere.comes = [why]
@@ -300,7 +340,10 @@ async def test_a_run_too_large_to_send_out_ends_as_one_over_its_disk_limit(run, 
     assert not run.folder.exists()
 
 
-async def test_a_place_is_kept_while_the_sandbox_runs_on_its_server(run, elsewhere, monkeypatch):  # noqa: F811
+async def test_a_run_that_is_over_gives_its_place_back_whatever_its_server_still_holds(run, elsewhere, monkeypatch):  # noqa: F811
+    """The looks there remove what is left. A server that stopped would otherwise hold the place for good."""
+    released: list[str] = []
     monkeypatch.setenv("MH_SERVICE_KEY", "svc")
+    monkeypatch.setattr(clients, "scheduler", lambda: SimpleNamespace(release_slot=released.append))
     await run.env.run(slot_activities.give_up_run_slot, run.run_id)
-    assert elsewhere.asked == ["is it running"]
+    assert released == [run.run_id] and elsewhere.asked == []

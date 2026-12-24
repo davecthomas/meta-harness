@@ -198,6 +198,11 @@ ROWS = (
     ),
     Row("System health files an issue", ("health_issue_filed",)),
     Row(
+        "A server stops or is removed, and a run on it starts again on another",
+        ("run_moved",),
+        {"server look": "removes what the run left there, once the server answers again"},
+    ),
+    Row(
         "The server's size changes",
         ("machine_size_changed",),
         {VM_SIZE: "checks whether the work needs another size"},

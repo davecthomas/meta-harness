@@ -90,7 +90,7 @@ from meta_harness.run_service import (
 )
 from meta_harness import code_hosts
 from meta_harness.config import skills as shipped_skills
-from meta_harness.scheduler.client import SchedulerClient
+from meta_harness.scheduler.client import SchedulerClient, Slot
 from meta_harness.supervisor import failures
 from meta_harness.run_service.base_activities import same_work
 from meta_harness.run_service.prompt_activities import REVIEW_SKILL, loop_template
@@ -828,7 +828,13 @@ async def _bring_files_back(tag: str, request: HarnessRequest, ref: str, progres
         ApplicationError: They did not come, so the run is not finished: HarnessUnavailable, tried again on the same
             sandbox. CodeHostError when they never can come, and DiskLimit, with the run ended, when they are too many.
     """
-    if progress.get("files_back") or (await run_server.sandboxes(request.run_id)).here:
+    if progress.get("files_back"):
+        return
+    try:
+        here = (await run_server.sandboxes(request.run_id, must_know=True)).here
+    except run_server.ServerUnknown as err:
+        raise ApplicationError(str(err), type="HarnessUnavailable") from err
+    if here:
         return
     try:
         came = await _beating(progress, _files_back(tag, request.run_id, ref, int(progress["disk_limit_gb"])))
@@ -871,16 +877,21 @@ FILES_BACK_SECONDS = 180.0
 
 
 async def _files_back_for_cleanup(tag: str, run_id: str, ref: str) -> None:
-    """_files_back for a run that ended with no result. Files that never can come, and those that did not come on the
-    last try, are logged as lost: the run's grant and sandbox still have to go.
+    """_files_back for a run on another server that ended with no result. Files that never can come, and those that did
+    not come on the last try, are logged as lost: the run's grant and sandbox still have to go.
+
+    Which server the run is on has to be known, until the last try: then a run this process never met is taken to be
+    here (run_server.of), so that its grant and sandbox go.
 
     Raises:
-        ApplicationError: They did not come, and cleanup_run is tried again.
+        ApplicationError: They did not come, or the run's server is not known, and cleanup_run is tried again.
     """
     try:
+        if (await run_server.sandboxes(run_id, must_know=not _last_try(activity.info()))).here:
+            return
         gb = await asyncio.to_thread(disk_watch.limit_gb)
         await asyncio.wait_for(_files_back(tag, run_id, ref, gb), timeout=FILES_BACK_SECONDS)
-    except (ApplicationError, run_files.OverLimit, TimeoutError) as err:
+    except (ApplicationError, run_files.OverLimit, run_server.ServerUnknown, TimeoutError) as err:
         why = str(err) or f"they did not come within {display.number(FILES_BACK_SECONDS)} seconds"
         if isinstance(err, run_files.OverLimit) or (isinstance(err, ApplicationError) and err.non_retryable):
             activity.logger.error(
@@ -1345,8 +1356,7 @@ async def cleanup_run(run_id: str, grant: str = "") -> CleanupResult:
     """
     ref = ref_for(activity.info().workflow_id)
     tag = f"[{run_id} cleanup]"
-    if not (await run_server.sandboxes(run_id)).here:
-        await _files_back_for_cleanup(tag, run_id, ref)
+    await _files_back_for_cleanup(tag, run_id, ref)
     await _keep_end(tag, run_id)
     spent = await _revoke_grant(tag, grant or run_id)
     return CleanupResult(grant_spent_usd=spent, sandbox_left=await _release(tag, run_id, ref))
@@ -1505,19 +1515,30 @@ async def _lease(
     """The Lease step: the run's per-run sandbox, started now or found from an earlier attempt, with the
     services its harness profile asks for beside it. The scheduler is told first that the sandbox takes a slot, which
     it gives at once: a run that has to wait for one waited before this (workflows.py RunTask._take_slot).
-    task_id: the run's task, "" for a sandbox of none."""
-    await _ask_slot(run_id, task_id, resources)
-    on = await run_server.sandboxes(run_id)
+    task_id: the run's task, "" for a sandbox of none.
+
+    The scheduler says which server the sandbox goes on, and that is written down before anything goes there. Another
+    one than before means that the run left its server, so it starts again from the files it has here. When the
+    scheduler does not answer, the sandbox goes where the run was, or on the main server."""
+    slot = await _ask_slot(run_id, task_id, resources)
+    on: sandbox.Sandboxes | None = None
     try:
+        if slot is not None and slot.placed:
+            await run_server.keep(run_id, slot.server)
+        on = await run_server.sandboxes(run_id)
         box = await on.ensure(run_id, ref, image, resources, services)
+        if not on.here:
+            await run_server.mark_started(run_id)
     except sandbox.ImageMissing as err:
         raise ApplicationError(str(err), type="ImageMissing", non_retryable=True) from err
     except run_files.OverLimit as err:
         raise _over_disk(tag, ref, run_id, str(err)) from err
     except sandbox.SandboxError as err:
         # Another server's trouble is its own: it holds no start on this one.
-        if on.here:
+        if on is not None and on.here:
             outside.gave_up("sandbox_host", str(err))
+        elif isinstance(err, sandbox.StartFailed) and (err.nothing_there or not await run_server.started(run_id)):
+            await _start_failed(run_id, err)
         raise ApplicationError(str(err), type="SandboxUnavailable", non_retryable=True) from err
     # The sandbox runs and its harness server answered through the egress proxy, so an outage of the task machine
     # is over. Recorded here, the one place the control plane sees it: every task that waited on the machine is
@@ -1549,31 +1570,46 @@ RELEASE_FAILED = "removing it failed, and the error gave no reason"
 SLOT_SECONDS = 10.0
 
 
-async def _tell_scheduler(call: Callable[[SchedulerClient], Any]) -> str:
-    """Makes one call to the scheduler about a run's slot. Returns "" when it was made, else why not. It never
-    raises: a sandbox that starts or ends does so whatever the scheduler answers. A run service with no service key
-    has no scheduler to tell."""
+async def _tell_scheduler[T](call: Callable[[SchedulerClient], T]) -> tuple[T | None, str]:
+    """Makes one call to the scheduler about a run's slot. Returns its answer, then "" when it was made, else why not.
+    It never raises: a sandbox that starts or ends does so whatever the scheduler answers. A run service with no
+    service key has no scheduler to tell."""
     if not clients.has_key():
-        return ""
+        return None, ""
     try:
-        await asyncio.wait_for(asyncio.to_thread(lambda: call(clients.scheduler())), timeout=SLOT_SECONDS)
+        return await asyncio.wait_for(asyncio.to_thread(lambda: call(clients.scheduler())), timeout=SLOT_SECONDS), ""
     except TimeoutError:
-        return f"the scheduler did not answer within {display.number(SLOT_SECONDS)} seconds"
+        return None, f"the scheduler did not answer within {display.number(SLOT_SECONDS)} seconds"
     except Exception as err:  # noqa: BLE001 - the caller logs it, and the run goes on
-        return str(err) or "the call failed, and the error gave no reason"
-    return ""
+        return None, str(err) or "the call failed, and the error gave no reason"
 
 
-async def _ask_slot(run_id: str, task_id: str, resources: sandbox.Resources) -> None:
-    """Tells the scheduler that the run's sandbox takes a slot, with its memory limit. A run that holds its slot
-    already keeps it, from now on for as long as a run may take. Whatever comes of it, the sandbox starts."""
+async def _ask_slot(run_id: str, task_id: str, resources: sandbox.Resources) -> Slot | None:
+    """Tells the scheduler that the run's sandbox takes a slot, with its memory limit, and returns the slot, which says
+    where the sandbox goes. A run that holds its slot already keeps it, from now on for as long as a run may take. None
+    when the scheduler did not answer, and the sandbox starts all the same."""
     workflow_id = activity.info().workflow_id if activity.in_activity() else None
-    why = await _tell_scheduler(
+    slot, why = await _tell_scheduler(
         lambda scheduler: scheduler.ask_slot(run_id, task_id or None, workflow_id, resources.memory_bytes)
     )
     if why:
         activity.logger.warning(
             "could not record the sandbox slot of run %s: %s", run_id, why, extra={"problem": "outside"}
+        )
+    return slot
+
+
+async def _start_failed(run_id: str, err: sandbox.StartFailed) -> None:
+    """Tells the scheduler that the run's sandbox did not start on the server it was placed on, so this run gives its
+    place there up and is placed on another as it is taken up again. When the scheduler cannot be told, the run tries
+    the same server again."""
+    _, untold = await _tell_scheduler(lambda scheduler: scheduler.start_failed(run_id, str(err), err.servers_fault))
+    if untold:
+        activity.logger.warning(
+            "could not tell the scheduler that the sandbox of run %s did not start: %s",
+            run_id,
+            untold,
+            extra={"problem": "outside"},
         )
 
 
@@ -1581,7 +1617,9 @@ async def _give_slot_back(run_id: str, gone: sandbox.Removed) -> None:
     """Records with the scheduler that the run's sandbox is gone, with its peak memory. When it cannot be told, the
     run's workflow gives the slot back once the run is over (slot_activities.give_up_run_slot), and the scheduler
     frees any slot held too long to be in use (scheduler/slots.py)."""
-    why = await _tell_scheduler(lambda scheduler: scheduler.release_slot(run_id, gone.sandbox_peak, gone.database_peak))
+    _, why = await _tell_scheduler(
+        lambda scheduler: scheduler.release_slot(run_id, gone.sandbox_peak, gone.database_peak)
+    )
     if why:
         activity.logger.warning(
             "could not record that run %s gave its sandbox slot back: %s", run_id, why, extra={"problem": "outside"}

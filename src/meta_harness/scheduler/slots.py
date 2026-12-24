@@ -14,12 +14,18 @@ A slot comes back in one of four ways: the release as the sandbox is removed, th
 (run_service/slot_activities.py), the end of its task, and the most time a sandbox may be alive. Each admission pass
 frees by the last two (`free_stale`), so a release that was lost, as after a worker that died, costs a slot for a
 while only.
+
+Each slot is on one server (servers.py): the main server, or one that holds only task sandboxes. The pass that gives a
+slot says which. An ask that is given its slot at once, with none held before, gets the main server's. A run on an added
+server that stopped answering gives its slot up as its workflow asks again, and is next in line for one on another. So
+does one whose sandbox did not start on such a server (`give_up`), in the line from when it first asked.
+
 The pass also records the minute's demand (`record_demand`). Once a day it deletes what is older than KEPT_DAYS
 (`delete_old`).
 """
 
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, LiteralString
 
@@ -27,6 +33,9 @@ import psycopg
 from psycopg.rows import dict_row
 
 from meta_harness import db, local_repos
+from meta_harness.run_service.sandbox import CONTROL
+from meta_harness.run_service.shared import is_run
+from meta_harness.scheduler import servers
 
 # How long a slot given back, and a minute's demand, are kept.
 KEPT_DAYS = 90
@@ -55,15 +64,21 @@ class WaitingRun:
     workflow_id: str | None = None
     # Whether it is of a deploy's smoke task, which always gets a slot and counts toward no limit.
     smoke: bool = False
+    # The server its sandbox was on when that server stopped answering. None for a run that starts its first.
+    was_on: str | None = None
+    # The added servers its sandbox did not start on.
+    not_on: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
 class Standing:
-    """The slots as one pass finds them: how many each task holds (None: the sandboxes of no task), and the runs that
-    wait for one, the longest-waiting first. A smoke task's slots are left out of held."""
+    """The slots as one pass finds them: how many each task holds (None: the sandboxes of no task), the runs that wait
+    for one: first those whose server stopped, then the longest-waiting, and the runs that hold one on each server, by
+    its name. A smoke task's slots are left out of held and on."""
 
     held: dict[str | None, int]
     waiting: list[WaitingRun]
+    on: dict[str, set[str]]
 
 
 def ask(
@@ -80,13 +95,18 @@ def ask(
     task's first run when that is still there. A task the scheduler did not start has nothing to wait for, so its
     run, like every ask that cannot wait, is given its slot at once. An ask that cannot wait is the Lease step's, as a
     sandbox starts or a run tried again goes on in its own. So it sets given_at anew on a slot held already: given_at
-    says when the sandbox last started, and free_stale counts from it."""
+    says when the sandbox last started, and free_stale counts from it.
+
+    A run that may wait and holds a slot on a server that stopped answering (servers.lost) gives it up here, and waits
+    for one on another. It is next in line (standing). An ask that cannot wait never moves a run: its step may only have
+    restarted. The row says moved_from, the server a run that waited for such a slot was on, once it is given at once."""
     with db.session(autocommit=True) as conn, conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "INSERT INTO scheduler.sandbox_slot AS slot (run_id, task_id, workflow_id, sandbox_limit_bytes, asked_at) "
             "VALUES (%s, %s, %s, %s, now()) ON CONFLICT (run_id) DO UPDATE SET task_id = EXCLUDED.task_id, "
             "workflow_id = EXCLUDED.workflow_id, sandbox_limit_bytes = EXCLUDED.sandbox_limit_bytes, "
-            "asked_at = EXCLUDED.asked_at, given_at = NULL, released_at = NULL WHERE slot.released_at IS NOT NULL",
+            "asked_at = EXCLUDED.asked_at, given_at = NULL, released_at = NULL, server = NULL, not_on = '{}' "
+            "WHERE slot.released_at IS NOT NULL",
             (run_id, task_id, workflow_id, sandbox_limit_bytes),
         )
         # The workflow asks before it knows the sandbox's memory limit, which the Lease step then names.
@@ -95,43 +115,78 @@ def ask(
             "WHERE run_id = %s AND sandbox_limit_bytes IS NULL",
             (sandbox_limit_bytes, run_id),
         )
+        gone = servers.lost(conn) if may_wait else []
         cur.execute(
-            f"SELECT given_at, {IN_FLIGHT} AS in_flight FROM scheduler.sandbox_slot slot WHERE run_id = %s", (run_id,)
+            "UPDATE scheduler.sandbox_slot SET given_at = NULL, asked_at = now() "
+            "WHERE run_id = %s AND given_at IS NOT NULL AND server = ANY(%s)",
+            (run_id, gone),
+        )
+        cur.execute(
+            f"SELECT given_at, server, {IN_FLIGHT} AS in_flight FROM scheduler.sandbox_slot slot WHERE run_id = %s",
+            (run_id,),
         )
         found = cur.fetchone()
-        waits = may_wait and found is not None and found["in_flight"] and found["given_at"] is None
-        if not waits or _take_kept(conn, str(task_id)):
-            _give(conn, run_id, starts=not may_wait)
+        assert found is not None, "the row was written in this transaction"
+        moved_from = found["server"] if found["given_at"] is None else None
+        if not (may_wait and found["in_flight"] and found["given_at"] is None):
+            if not _give(conn, run_id) and not may_wait:
+                cur.execute("UPDATE scheduler.sandbox_slot SET given_at = now() WHERE run_id = %s", (run_id,))
+        elif (kept := _take_kept(conn, str(task_id))) and kept not in gone:
+            _give(conn, run_id, kept)
         cur.execute("SELECT * FROM scheduler.sandbox_slot WHERE run_id = %s", (run_id,))
         row = cur.fetchone()
     assert row is not None, "the row was written in this transaction"
-    return row
+    return {**row, "moved_from": moved_from if row["given_at"] else None}
 
 
-def _give(conn: psycopg.Connection, run_id: str, starts: bool = False) -> bool:
-    """Gives the run the slot it asked for. True when it still waited for it, or when its sandbox starts now."""
+def _give(conn: psycopg.Connection, run_id: str, server: str = CONTROL) -> bool:
+    """Gives the run the slot it asked for, on this server. True when it still waited for it."""
     given = conn.execute(
-        "UPDATE scheduler.sandbox_slot SET given_at = now() "
-        "WHERE run_id = %s AND (given_at IS NULL OR %s) AND released_at IS NULL",
-        (run_id, starts),
+        "UPDATE scheduler.sandbox_slot SET given_at = now(), server = nullif(%s, %s) "
+        "WHERE run_id = %s AND given_at IS NULL AND released_at IS NULL",
+        (server, CONTROL, run_id),
     )
     return given.rowcount > 0
 
 
-def give(run_id: str) -> bool:
-    """An admission pass gives a waiting run its slot. True when it still waited for one."""
+def give(run_id: str, server: str = CONTROL) -> bool:
+    """An admission pass gives a waiting run its slot, on this server. True when it still waited for one."""
     with db.session(autocommit=True) as conn:
-        return _give(conn, run_id)
+        return _give(conn, run_id, server)
 
 
-def keep(task_id: str) -> None:
-    """Gives a task that starts its first run's slot, kept until that run asks, since its id is not known yet. The
-    row's run_id is the task's own id, which no run has (run_service.shared.run_id_for adds the run's number)."""
+def give_up(run_id: str, why: str, servers_fault: bool) -> bool:
+    """The run's sandbox did not start on the added server its slot is on. The run waits for a slot on another, from
+    when it first asked. servers_fault: the cause is the server's own, which then gets no new run for a while
+    (servers.start_failed). False for a run that holds no slot there."""
+    with db.session(autocommit=True) as conn, conn.transaction():
+        row = conn.execute(
+            "SELECT server FROM scheduler.sandbox_slot WHERE run_id = %s AND given_at IS NOT NULL "
+            "AND released_at IS NULL AND server IS NOT NULL FOR UPDATE",
+            (run_id,),
+        ).fetchone()
+        if row is None:
+            return False
+        servers.may_hold(conn, row[0], run_id)
+        if servers_fault:
+            servers.start_failed(conn, row[0], why)
+        conn.execute(
+            "UPDATE scheduler.sandbox_slot SET given_at = NULL, server = NULL, not_on = array_append(not_on, %s) "
+            "WHERE run_id = %s",
+            (row[0], run_id),
+        )
+    return True
+
+
+def keep(task_id: str, server: str = CONTROL) -> None:
+    """Gives a task that starts its first run's slot, on this server, kept until that run asks, since its id is not
+    known yet. The row's run_id is the task's own id, which no run has (run_service.shared.run_id_for adds the run's
+    number)."""
     with db.session(autocommit=True) as conn:
         conn.execute(
-            "INSERT INTO scheduler.sandbox_slot (run_id, task_id, asked_at, given_at) VALUES (%s, %s, now(), now()) "
-            "ON CONFLICT (run_id) DO NOTHING",
-            (task_id, task_id),
+            "INSERT INTO scheduler.sandbox_slot (run_id, task_id, asked_at, given_at, server) "
+            "VALUES (%s, %s, now(), now(), nullif(%s, %s)) ON CONFLICT (run_id) DO NOTHING",
+            (task_id, task_id, server, CONTROL),
         )
 
 
@@ -141,11 +196,14 @@ def drop_kept(task_id: str) -> None:
         _take_kept(conn, task_id)
 
 
-def _take_kept(conn: psycopg.Connection, task_id: str) -> bool:
-    """Removes the slot kept for the task's first run. True when there was one: of two runs that ask at once, one
-    gets it. No sandbox had it yet, so no row of it stays."""
-    kept = conn.execute("DELETE FROM scheduler.sandbox_slot WHERE run_id = %s AND task_id = run_id", (task_id,))
-    return kept.rowcount > 0
+def _take_kept(conn: psycopg.Connection, task_id: str) -> str | None:
+    """Removes the slot kept for the task's first run. Returns the server it was on, and None when there was none: of
+    two runs that ask at once, one gets it. No sandbox had it yet, so no row of it stays."""
+    kept = conn.execute(
+        "DELETE FROM scheduler.sandbox_slot WHERE run_id = %s AND task_id = run_id RETURNING coalesce(server, %s)",
+        (task_id, CONTROL),
+    ).fetchone()
+    return kept[0] if kept else None
 
 
 def release(run_id: str, sandbox_peak_bytes: int | None = None, database_peak_bytes: int | None = None) -> bool:
@@ -158,27 +216,50 @@ def release(run_id: str, sandbox_peak_bytes: int | None = None, database_peak_by
         given_back = conn.execute(
             "UPDATE scheduler.sandbox_slot SET released_at = COALESCE(released_at, now()), "
             "sandbox_peak_bytes = GREATEST(sandbox_peak_bytes, %s), "
-            "database_peak_bytes = GREATEST(database_peak_bytes, %s) WHERE run_id = %s",
+            "database_peak_bytes = GREATEST(database_peak_bytes, %s) WHERE run_id = %s "
+            "RETURNING server, released_at = now()",
             (sandbox_peak_bytes, database_peak_bytes, run_id),
-        )
-    return given_back.rowcount > 0
+        ).fetchone()
+        if given_back and given_back[1]:
+            servers.may_hold(conn, given_back[0], run_id)
+    return given_back is not None
 
 
 def standing() -> Standing:
     """The slots held and the runs that wait for one, for a pass to give the free ones by."""
-    smoke_repo = {"smoke_repo": _smoke_repo()}
+    names = {"smoke_repo": _smoke_repo(), "control": CONTROL}
     with db.session(autocommit=True) as conn:
-        held = conn.execute(
-            "SELECT task_id, count(*) FROM scheduler.sandbox_slot slot WHERE slot.given_at IS NOT NULL "
-            f"AND slot.released_at IS NULL AND NOT {IS_SMOKE} GROUP BY task_id",
-            smoke_repo,
+        rows = conn.execute(
+            "SELECT task_id, coalesce(server, %(control)s), array_agg(run_id) FROM scheduler.sandbox_slot slot "
+            f"WHERE slot.given_at IS NOT NULL AND slot.released_at IS NULL AND NOT {IS_SMOKE} GROUP BY 1, 2",
+            names,
         ).fetchall()
         waiting = conn.execute(
-            f"SELECT run_id, task_id, workflow_id, {IS_SMOKE} FROM scheduler.sandbox_slot slot "
-            "WHERE slot.given_at IS NULL AND slot.released_at IS NULL ORDER BY asked_at, run_id",
-            smoke_repo,
+            f"SELECT run_id, task_id, workflow_id, {IS_SMOKE}, server, not_on FROM scheduler.sandbox_slot slot "
+            "WHERE slot.given_at IS NULL AND slot.released_at IS NULL ORDER BY server IS NULL, asked_at, run_id",
+            names,
         ).fetchall()
-    return Standing({row[0]: int(row[1]) for row in held}, [WaitingRun(*row) for row in waiting])
+    held: dict[str | None, int] = {}
+    on: dict[str, set[str]] = {}
+    for task_id, server, runs in rows:
+        held[task_id] = held.get(task_id, 0) + len(runs)
+        on.setdefault(server, set()).update(runs)
+    return Standing(held, [WaitingRun(*row) for row in waiting], on)
+
+
+def placed() -> dict[str, list[str]]:
+    """The runs that hold a slot on each added server, by its name: what may be there, which a look tells its agent. One
+    that waits for a slot on another is not among them, so what it left there is removed.
+
+    An agent refuses the whole look for one id that is no run's (shared.is_run), so no other id is told: a slot kept for
+    a first run is under its task's id, and has nothing there yet. A base check's sandbox and a smoke task's are on the
+    main server."""
+    with db.session(autocommit=True) as conn:
+        rows = conn.execute(
+            "SELECT server, array_agg(run_id) FROM scheduler.sandbox_slot "
+            "WHERE server IS NOT NULL AND given_at IS NOT NULL AND released_at IS NULL GROUP BY server"
+        ).fetchall()
+    return {server: [run_id for run_id in runs if is_run(run_id)] for server, runs in rows}
 
 
 def held(conn: psycopg.Connection) -> int:
@@ -214,14 +295,15 @@ def _count(conn: psycopg.Connection, which: LiteralString) -> int:
     return int(row[0]) if row else 0
 
 
-def alive(conn: psycopg.Connection) -> list[tuple[str, str | None]]:
-    """Each slot held now, a deploy's smoke task's left out: its run, and its task when it has one, the longest held
-    first. These are the sandboxes a deploy waits for before it stops the VM. A slot kept for a task's first run is
-    listed under the task's id until a pass in the drain frees it (free_stale)."""
+def alive(conn: psycopg.Connection) -> list[tuple[str, str | None, str]]:
+    """Each slot held now, a deploy's smoke task's left out: its run, its task when it has one, and the name of its
+    server, the longest held first. These are the sandboxes a deploy waits for before it stops the main server. A slot
+    kept for a task's first run is listed under the task's id until a pass in the drain frees it (free_stale)."""
     return conn.execute(
-        "SELECT slot.run_id, slot.task_id FROM scheduler.sandbox_slot slot WHERE slot.given_at IS NOT NULL "
-        f"AND slot.released_at IS NULL AND NOT {IS_SMOKE} ORDER BY slot.given_at, slot.run_id",
-        {"smoke_repo": _smoke_repo()},
+        "SELECT slot.run_id, slot.task_id, coalesce(slot.server, %(control)s) FROM scheduler.sandbox_slot slot "
+        f"WHERE slot.given_at IS NOT NULL AND slot.released_at IS NULL AND NOT {IS_SMOKE} "
+        "ORDER BY slot.given_at, slot.run_id",
+        {"smoke_repo": _smoke_repo(), "control": CONTROL},
     ).fetchall()
 
 

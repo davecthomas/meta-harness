@@ -601,7 +601,7 @@ def test_the_task_policy_is_a_kind_whose_parallel_limit_the_vm_caps(client, monk
     monkeypatch.setenv("MH_MAX_SANDBOXES", "12")
     policy = client.get("/v1/config/task_policy").json()["document"]
     assert policy["max_parallel"] == 10
-    assert client.get("/v1/config").json()["max_sandboxes"] == 12
+    assert (client.get("/v1/config").json()["max_sandboxes"], client.get("/v1/config").json()["servers"]) == (12, 1)
     # The spend ceilings' defaults and highest amounts, which the Task policy page's fields show.
     assert client.get("/v1/config").json()["spend_ceilings"] == {
         "max_goal_usd": {"default": "100.00", "most": "1000.00"},
@@ -643,7 +643,7 @@ def test_an_old_task_policy_that_keeps_slots_for_system_health_loads_and_every_s
     assert store.max_parallel(report=True) == 12
 
 
-def test_a_policy_the_vm_outgrew_runs_on_the_room_left_and_says_so_until_it_fits(client, monkeypatch):
+def test_a_policy_the_vm_outgrew_runs_on_the_room_left_and_says_so_until_it_fits(client, monkeypatch, caplog):
     """The VM shrank under a saved policy: the scheduler keeps running, on the room the VM has, and lists the
     setting in what needs the operator until it fits, sending its report on each change. Other readers, such as the
     planner's `/v1/limits`, read the same number and record nothing."""
@@ -670,6 +670,9 @@ def test_a_policy_the_vm_outgrew_runs_on_the_room_left_and_says_so_until_it_fits
         "fix": "Set Task sandboxes at once in the task policy (Configuration) to 10 or fewer",
     }
     assert len(sent) == 1
+    # With one server the line keeps its words, which System health knows the problem by.
+    [said] = [r.getMessage() for r in caplog.records if r.name == store.log.name]
+    assert said.startswith("the task policy asks for 12 tasks at once, more than the 10 this VM has room for")
 
     monkeypatch.setenv("MH_MAX_SANDBOXES", "1")
     assert store.max_parallel(report=True) == 1
@@ -681,6 +684,63 @@ def test_a_policy_the_vm_outgrew_runs_on_the_room_left_and_says_so_until_it_fits
     assert client.put("/v1/config/task_policy", json={"document": {**policy, "max_parallel": 10}}).status_code == 200
     assert store.max_parallel(report=True) == 10
     assert fallback.DEFAULTED == {} and sent[-1] == {} and len(sent) == 3
+
+
+def test_added_servers_raise_the_limit_and_one_that_stops_lowers_it_and_makes_no_saved_policy_wrong(
+    client, monkeypatch, caplog
+):
+    from meta_harness import fallback
+    from meta_harness.planner import service as planner_service
+    from meta_harness.scheduler import servers
+
+    def added(now: int, every: int) -> None:
+        """The added servers hold this many task sandboxes: those that answer, and all of them."""
+        monkeypatch.setattr(servers, "added_room", lambda: servers.Room(now, every, every // 7))
+
+    monkeypatch.setenv("MH_CONFIG_SOURCE", "db")
+    monkeypatch.setenv("MH_MAX_SANDBOXES", "12")
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "_resend", lambda: None)
+    policy = client.get("/v1/config/task_policy").json()["document"]
+    added(14, 14)
+    assert client.get("/v1/config").json()["max_sandboxes"] == planner_service.most_sandboxes() == 26
+    assert client.get("/v1/config").json()["servers"] == 3
+    refused = client.put("/v1/config/task_policy", json={"document": {**policy, "max_parallel": 27}})
+    assert refused.json()["detail"]["reasons"] == [
+        "max_parallel 27 is more than the 26 task sandboxes the servers can run. Set it to 26 or fewer"
+    ]
+    saved = {**policy, "max_parallel": 20}
+    assert client.put("/v1/config/task_policy", json={"document": saved}).status_code == 200
+    assert store.max_parallel(report=True) == planner_service.system_max_parallel() == 20
+
+    added(7, 14)
+    assert store.max_parallel(report=True) == planner_service.system_max_parallel() == 19, "one stopped answering"
+    assert fallback.DEFAULTED == {}, "its trouble is told by its own name"
+    assert client.put("/v1/config/task_policy", json={"document": saved}).status_code == 200, "a save still fits"
+
+    added(7, 7)
+    assert store.max_parallel(report=True) == 19, "and then it was removed"
+    assert fallback.DEFAULTED["task_policy.max_parallel"]["default"] == "19"
+    assert [r.getMessage() for r in caplog.records if r.name == store.log.name] == [
+        "the task policy asks for 20 task sandboxes at once, more than the 19 the servers can run. "
+        "Set Task sandboxes at once in the task policy (Configuration) to 19 or fewer"
+    ]
+
+    advanced = client.get("/v1/config/advanced").json()["document"]
+    client.put("/v1/config/advanced", json={"document": {**advanced, "autoscale": True}})
+    added(35, 42)
+    assert store.max_parallel(report=True) == 47 and fallback.DEFAULTED == {}, "with auto-scaling, all that answers"
+
+
+def test_a_deployment_that_sets_no_ceiling_still_has_none(client, monkeypatch):
+    from meta_harness.scheduler import servers
+
+    monkeypatch.setenv("MH_CONFIG_SOURCE", "db")
+    monkeypatch.delenv("MH_MAX_SANDBOXES", raising=False)
+    monkeypatch.setattr(servers, "added_room", lambda: servers.Room(7, 7, 1))
+    policy = client.get("/v1/config/task_policy").json()["document"]
+    assert client.put("/v1/config/task_policy", json={"document": {**policy, "max_parallel": 40}}).status_code == 200
+    assert store.max_parallel(report=True) == 40 and kinds.most_sandboxes() is None
 
 
 def test_with_auto_scaling_on_the_limit_is_the_vms_slots_and_every_reader_says_the_same(client, monkeypatch):

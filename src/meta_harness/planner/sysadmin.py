@@ -23,7 +23,7 @@ from psycopg.rows import dict_row
 
 from meta_harness.work import Work
 from meta_harness import access_levels, inbound, kept, owners, shown
-from meta_harness.config import kinds
+from meta_harness.config import store as config_store
 from meta_harness.costs import store as cost_store
 from meta_harness.planner import activity, goal_types, store, trust_over_time, user_activity
 from meta_harness.planner.progress import EventReader
@@ -146,20 +146,19 @@ def system(conn: Any) -> dict[str, Any]:
 
 
 def capacity(conn: Any) -> dict[str, Any]:
-    """How full the deployment is: the sandboxes in use, the most the VM runs at once, and what waits only for a
-    free one, the runs of started tasks and the queued tasks. A sysadmin reads from these whether the limit is too
-    low (docs/technical-design.md, "Users").
+    """How full the deployment is: the sandboxes in use, the most at once, as the Scale and cost page says it
+    (costs/vm_use.py), and what waits only for a free one, the runs of started tasks and the queued tasks. A sysadmin
+    reads from these whether the limit is too low (docs/technical-design.md, "Users").
 
-    sandboxes is None when the deployment sets no ceiling, as on a laptop, or sets one that cannot be read: the
-    scheduler reports that setting itself.
+    sandboxes is None when the most cannot be read: the scheduler reports that setting itself.
     """
     try:
-        ceiling = kinds.sandbox_ceiling()
+        most = config_store.max_parallel()
     except Exception:  # noqa: BLE001 - the scheduler stops on a bad value and names it
-        ceiling = None
+        most = None
     return {
         "sandboxes_in_use": slots.held(conn),
-        "sandboxes": ceiling,
+        "sandboxes": most,
         "waiting_for_sandbox": slots.waits(conn)[0],
     }
 

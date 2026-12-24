@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from meta_harness.chatroom.client import ChatroomClient
     from meta_harness.events.client import EventClient
     from meta_harness.planner.client import GoalsClient
+    from meta_harness.retrying import Policy
     from meta_harness.run_service.sandbox import Server
     from meta_harness.run_service.sandbox_agent_client import SandboxAgentClient
     from meta_harness.scheduler.client import SchedulerClient
@@ -96,6 +97,12 @@ def chatroom() -> ChatroomClient:
     return ChatroomClient(api_key=key())
 
 
+def has_servers_key() -> bool:
+    """Whether this deployment can have servers that hold only task sandboxes. Without the key it has the main server
+    alone."""
+    return bool(environment.MH_SERVERS_KEY().strip())
+
+
 def server_key(name: str) -> str:
     """The key of one added server, which its sandbox agent knows and no other server's does.
 
@@ -126,11 +133,12 @@ def check_servers_key() -> None:
         )
 
 
-def sandbox_agent(server: Server) -> SandboxAgentClient:
-    """The sandbox agent of a server that holds only task sandboxes, called with that server's own key."""
+def sandbox_agent(server: Server, policy: Policy | None = None) -> SandboxAgentClient:
+    """The sandbox agent of a server that holds only task sandboxes, called with that server's own key. policy: how hard
+    a call is tried, when that is not as for every other."""
     from meta_harness.run_service.sandbox_agent_client import SandboxAgentClient
 
-    return SandboxAgentClient(server.address, server_key(server.name))
+    return SandboxAgentClient(server.address, server_key(server.name), policy=policy)
 
 
 def events(source: str = "unknown") -> EventClient:

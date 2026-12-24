@@ -124,12 +124,13 @@ export interface DisplaySettings {
 
 // The config feature's calls; src/api.ts spreads them into `api`.
 export const configApi = {
-  // max_sandboxes: the most sandboxes the deployment's VM holds, the ceiling on max_parallel; null when unset.
+  // max_sandboxes: the most sandboxes the deployment's servers hold, the ceiling on max_parallel; null when unset.
+  // servers: how many servers run them.
   // spend_ceilings: the task policy's spend ceilings, each one's default and highest amount.
   // advanced: each Advanced setting's default and range, by key. autoscale: whether Muxxy resizes its VM by itself,
   // so max_sandboxes is the limit and max_parallel is not used.
   configKinds: () =>
-    read<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null; spend_ceilings?: SpendCeilings; advanced?: Record<string, AdvancedServed>; as_deployment?: AsDeployment; autoscale?: boolean }>("/v1/config", { on: ["config"] }),
+    read<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null; servers?: number; spend_ceilings?: SpendCeilings; advanced?: Record<string, AdvancedServed>; as_deployment?: AsDeployment; autoscale?: boolean }>("/v1/config", { on: ["config"] }),
   configModels: () =>
     read<{ name: string; engine: string; model: string; status: string }[]>("/v1/config/models", { on: ["config"] }, (r: unknown) => listed(r, "models")),
   // The harness images the deployment builds, which a profile's image is picked from; default: the image a

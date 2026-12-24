@@ -31,8 +31,13 @@ def _raised(server: str, err: remote.Refused) -> Exception:
     if code == run_files.Unpackable.code():
         # A git repository inside the workspace. The main server's own git command refuses it with this error.
         return code_hosts.CodeHostError(err.detail, retryable=False)
+    if code == sandbox.OnlyThisRun.code():
+        return sandbox.OnlyThisRun(f"{server}: {err.detail}")
     if code == sandbox.SandboxError.code():
         return sandbox.SandboxError(f"{server}: {err.detail}")
+    # 404: a look removed the run's files as its sandbox was to start. 422: the server takes no such call.
+    if code == run_files.NotTaken.code() or err.status in (404, 422):
+        return sandbox.OnlyThisRun(f"{server}: {err}")
     return sandbox.SandboxError(f"{server}: {err}")
 
 
@@ -57,7 +62,8 @@ class RemoteSandboxes:
         except run_files.OverLimit:
             raise
         except run_files.FilesError as err:
-            raise sandbox.SandboxError(str(err)) from err
+            # The main server's own, as it packs them or unpacks them.
+            raise sandbox.OnlyThisRun(str(err)) from err
 
     async def ensure(
         self, run_id: str, ref: str, image: str, resources: sandbox.Resources, services: tuple[str, ...]
@@ -65,18 +71,38 @@ class RemoteSandboxes:
         """The run's sandbox, started there with the files it has here, or found from an earlier attempt.
 
         Raises:
-            SandboxError, ImageMissing: As `sandbox.ensure`.
+            StartFailed: It could not be asked, or could not take the run's files, or start or find its sandbox.
             OverLimit: The run's files are past its disk limit already.
         """
-        async with self._agent() as agent:
-            # Once they are there, the run's agent may have changed them, whether or not its sandbox still runs.
-            if not (await agent.run(run_id))["files"]:
-                limit = await asyncio.to_thread(disk_watch.limit_bytes)
-                async with run_files.spool(ref, run_id) as tar:
-                    await asyncio.to_thread(run_files.pack_out, tar, ref, run_id, limit)
-                    await agent.send_files(run_id, run_files.pieces(tar), limit)
-            box = await agent.start(run_id, image, resources.cpus, resources.memory_gb, services)
-        return self._box(box)
+        nothing_there = False
+        try:
+            async with self._agent() as agent:
+                # Not whether it has the sandbox: it answers that it has none when its Docker does not answer.
+                nothing_there = not (await agent.run(run_id))["files"]
+                # Once they are there, the run's agent may have changed them, whether or not its sandbox still runs.
+                if nothing_there:
+                    await self._send_files(agent, run_id, ref)
+                return self._box(await agent.start(run_id, image, resources.cpus, resources.memory_gb, services))
+        except (sandbox.SandboxError, sandbox.ImageMissing) as err:
+            # Every server has Muxxy's own image. One a harness profile names may be on another, the main one at least.
+            its_own = isinstance(err, sandbox.ImageMissing) and image != sandbox.IMAGE
+            servers_fault = not (its_own or isinstance(err, sandbox.OnlyThisRun))
+            raise sandbox.StartFailed(str(err), nothing_there, servers_fault) from err
+
+    async def _send_files(self, agent: SandboxAgentClient, run_id: str, ref: str) -> None:
+        """Puts the files the run has here on the server.
+
+        Raises:
+            OnlyThisRun: No answer came. They are sent once, so one lost connection ends it, and a server that is down
+                is what the scheduler's next look finds.
+        """
+        limit = await asyncio.to_thread(disk_watch.limit_bytes)
+        async with run_files.spool(ref, run_id) as tar:
+            await asyncio.to_thread(run_files.pack_out, tar, ref, run_id, limit)
+            try:
+                await agent.send_files(run_id, run_files.pieces(tar), limit)
+            except remote.Unreachable as err:
+                raise sandbox.OnlyThisRun(f"{self.server.name}: it did not take the run's files: {err}") from err
 
     async def find(self, run_id: str) -> sandbox.Sandbox | None:
         async with self._agent() as agent:

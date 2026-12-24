@@ -69,10 +69,11 @@ export function Reasons({ reasons }: { reasons: string[] }) {
   );
 }
 
-// The line under Task sandboxes at once: the VM's ceiling, which a save above it is refused by.
-function ceilingLine(maxSandboxes: number | null): string {
+// The line under Task sandboxes at once: what the server, or each server together, can run, which a save above it is
+// refused by.
+function ceilingLine(maxSandboxes: number | null, servers: string): string {
   return maxSandboxes
-    ? `At most ${maxSandboxes}, the number of task sandboxes the server can run.`
+    ? `At most ${maxSandboxes}, the number of task sandboxes ${servers} can run.`
     : "This deployment sets no maximum (MH_MAX_SANDBOXES).";
 }
 
@@ -155,11 +156,12 @@ function ceilingRow(s: Staging, key: keyof SpendCeilings, label: string, per: st
 // The reviewers are under AI models. overage: Default overage for a new goal, on Advanced, in percent; null when it is
 // not known, and the budget policy's line then names the setting.
 // autoscale: whether Muxxy resizes the VM by itself. The VM's slots are then the limit, and Task sandboxes at once
-// shows them.
-export function TaskPolicyView({ policy, maxSandboxes, autoscale = false, staging, ceilings, overage = null }: { policy: Record<string, any>; maxSandboxes: number | null; autoscale?: boolean; staging?: Staging; ceilings?: SpendCeilings | null; overage?: number | null }) {
+// shows them. servers: how many servers run task sandboxes.
+export function TaskPolicyView({ policy, maxSandboxes, servers = 1, autoscale = false, staging, ceilings, overage = null }: { policy: Record<string, any>; maxSandboxes: number | null; servers?: number; autoscale?: boolean; staging?: Staging; ceilings?: SpendCeilings | null; overage?: number | null }) {
   const s = droppingRemoved(staging ?? viewOnly(policy), TASK_POLICY_REMOVED);
   const doc = s.document;
   const atOnce = autoscale ? (maxSandboxes ?? doc.max_parallel) : doc.max_parallel;
+  const theServers = servers === 1 ? "the server" : "the servers";
   return (
     <Facts
       items={[
@@ -180,7 +182,7 @@ export function TaskPolicyView({ policy, maxSandboxes, autoscale = false, stagin
               onCommit={(v) => s.stage(["max_parallel"], v)}
             />
             <Text size="sm" c="dimmed">
-              {autoscale ? <>Auto-scaling sets this to what the server can run. Turn it off on <Anchor component={Link} to="/sysadmin/scale" size="sm">Scale and cost</Anchor> to set it here.</> : ceilingLine(maxSandboxes)}
+              {autoscale ? <>Auto-scaling sets this to what {theServers} can run. Turn it off on <Anchor component={Link} to="/sysadmin/scale" size="sm">Scale and cost</Anchor> to set it here.</> : ceilingLine(maxSandboxes, theServers)}
             </Text>
           </Stack>,
           `${TASK_SANDBOX_INFO} This is the most in use at the same time. Each run uses one. A task between its runs uses none.`,

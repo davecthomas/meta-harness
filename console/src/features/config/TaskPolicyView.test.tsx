@@ -26,6 +26,13 @@ test("the task policy shows its parallel limit beside the VM's ceiling, and says
   expect((await screen.findByRole("tooltip")).textContent).toBe(`${TASK_SANDBOX_INFO} This is the most in use at the same time. Each run uses one. A task between its runs uses none.`);
 });
 
+test("with more than one server, the line under Task sandboxes at once names them all", () => {
+  const { rerender } = render(<MantineProvider theme={theme}><MemoryRouter><TaskPolicyView policy={POLICY} maxSandboxes={26} servers={3} /></MemoryRouter></MantineProvider>);
+  expect(screen.getByText("At most 26, the number of task sandboxes the servers can run.")).toBeTruthy();
+  rerender(<MantineProvider theme={theme}><MemoryRouter><TaskPolicyView policy={POLICY} maxSandboxes={26} servers={3} autoscale /></MemoryRouter></MantineProvider>);
+  expect(screen.getByText(/^Auto-scaling sets this/).textContent).toBe("Auto-scaling sets this to what the servers can run. Turn it off on Scale and cost to set it here.");
+});
+
 function Staged() {
   const [document, setDocument] = useState<Record<string, any>>(POLICY);
   const staging: Staging = { document, original: POLICY, stage: (path, value) => setDocument(setIn(document, path, value)), reasons: () => [] };

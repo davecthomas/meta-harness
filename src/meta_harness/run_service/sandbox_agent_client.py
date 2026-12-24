@@ -19,14 +19,26 @@ SLOW_SECONDS = 150.0
 
 class SandboxAgentClient:
     """Asks one server's agent for what a run needs of its sandbox there. Each call can be sent twice and change nothing
-    the second time, so one whose answer was lost is sent again. An upload is sent once (remote.Remote.upload).
+    the second time, so one whose answer was lost is sent again. An upload is sent once (remote.Remote.upload), and one
+    that fails ends the start: the run then gets a place on another server (activities._lease).
 
     Its errors are `remote.Unreachable` and `remote.Refused`. Use it in an `async with`."""
 
-    def __init__(self, address: str, api_key: str, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(
+        self,
+        address: str,
+        api_key: str,
+        transport: httpx.AsyncBaseTransport | None = None,
+        policy: retrying.Policy | None = None,
+    ) -> None:
         self.base_url = f"http://{address}" if ":" in address else f"http://{address}:{PORT}"
         self.http = remote.connect(
-            "task sandbox agent", self.base_url, remote.bearer(api_key), transport=transport, repeat=retrying.always
+            "task sandbox agent",
+            self.base_url,
+            remote.bearer(api_key),
+            transport=transport,
+            repeat=retrying.always,
+            policy=policy,
         )
 
     async def __aenter__(self) -> SandboxAgentClient:

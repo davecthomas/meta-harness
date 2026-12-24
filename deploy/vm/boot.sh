@@ -265,6 +265,10 @@ umask 077
     false
   fi
   echo "MH_MAX_SANDBOXES=$slots"
+  # The secret each added server's key is made from (src/meta_harness/clients.py server_key). Until the platform stack
+  # has made it there are no added servers, and an empty one says so.
+  servers_key=$(optional_secret MH_SERVERS_KEY)
+  echo "MH_SERVERS_KEY=$servers_key"
   # Every run gets a Postgres beside its sandbox, for its task's tests, unless its harness profile says otherwise.
   echo "MH_SANDBOX_SERVICES=postgres"
   # Each into a variable first: echo "NAME=$(secret NAME)" succeeds whatever the read did, and wrote an

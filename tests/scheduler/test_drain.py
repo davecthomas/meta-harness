@@ -172,7 +172,10 @@ def test_the_sandboxes_a_deploy_waits_for_are_the_slots_held():
     slots.ask("t-2:run-3", "t-2")
     slots.ask("b-1")
     slots.release("t-2:run-3")
-    assert _mh("scheduler", "sandboxes").output == "run t-1:run-1  task t-1\nrun b-1  no task\n"
+    slots.keep("t-4", "mh-server-1")
+    assert _mh("scheduler", "sandboxes").output == (
+        "run t-1:run-1  task t-1  main server\nrun b-1  no task  main server\nrun t-4  task t-4  server mh-server-1\n"
+    )
 
 
 def _ask(when_quiet: bool) -> None:
