@@ -46,8 +46,6 @@ from decimal import Decimal
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from typing import Any, Protocol
 
-from psycopg.rows import dict_row
-
 from meta_harness import spend
 from meta_harness import acting, db, errors, fallback, outside, owners, retrying, said, shown, user_keys
 from meta_harness.planner import check_limits, cost_facts, membership, user_keys_api, wakes, store as goal_store
@@ -72,7 +70,7 @@ from meta_harness.supervisor.remedies.drive import UNCOUNTED_SITUATIONS, Retry
 from meta_harness.supervisor.remedies.raise_limit import for_task, over_ceiling, will_raise
 from meta_harness.config.kinds import max_turns_for, remedy_tries
 from meta_harness.run_service import base_failures, checks_again, routing
-from meta_harness.scheduler.admission import has_open_pull_request
+from meta_harness.scheduler.admission import admitted, has_open_pull_request
 from meta_harness.stop_steps import waiting
 from meta_harness.stop_steps.stops import STOPPED, Commits
 from meta_harness.supervisor.rules import (
@@ -1383,12 +1381,10 @@ def _ends_wait(one: Woken, blockers: Collection[str], kept: standing.Standing) -
 
 def _links(tasks: list[dict], named: Collection[str]) -> list[dict[str, Any]]:
     """What the goals keep of the issues of these tasks, and of the issues whose tasks are named."""
-    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
-        return cur.execute(
-            "SELECT ref, task_id, depends_on, plan_depends_on, starts_without FROM planner.issue_link "
-            "WHERE ref = ANY(%s) OR task_id = ANY(%s)",
-            ([task["external_ref"] for task in tasks if task.get("external_ref")], list(named)),
-        ).fetchall()
+    with db.session(autocommit=True) as conn:
+        return goal_store.waits_of_links(
+            conn, [task["external_ref"] for task in tasks if task.get("external_ref")], list(named)
+        )
 
 
 def _lowered(repos: Iterable[str]) -> set[str]:
@@ -1715,11 +1711,8 @@ def _size(task: dict) -> str | None:
     if not ref:
         return None
     with db.session(autocommit=True) as conn:
-        row = conn.execute(
-            "SELECT size FROM planner.issue_link WHERE ref = %s AND goal_id IS NOT DISTINCT FROM %s",
-            (ref, task.get("goal_id")),
-        ).fetchone()
-    return str(row[0]) if row and row[0] else None
+        link = goal_store.link(conn, ref)
+    return str(link["size"]) if link and link["goal_id"] == task.get("goal_id") and link["size"] else None
 
 
 def over_turns(events: Events, task: dict) -> bool:
@@ -1774,7 +1767,7 @@ def _forget(keep: list[str]) -> None:
 def _admitted() -> set[str]:
     """The tasks the scheduler holds a place for: it started a workflow for each."""
     with db.session(autocommit=True) as conn:
-        return {row[0] for row in conn.execute("SELECT DISTINCT task_id FROM scheduler.repo_area_lock").fetchall()}
+        return {row[0] for row in admitted(conn)}
 
 
 def _approval(task: dict) -> dict[str, Any] | None:

@@ -31,6 +31,7 @@ from meta_harness.planner import (
     repo_pick,
     store,
 )
+from meta_harness.tasks import rows as task_rows
 from meta_harness.tasks import store as task_store
 
 # The statuses of a task that has started: it runs, a person took it over, or it waits on an open pull request.
@@ -78,7 +79,7 @@ def _not_started(conn: psycopg.Connection, goal_id: str, removed: set[str]) -> l
     states = dict(
         conn.execute(
             "SELECT l.ref, t.status FROM planner.issue_link l "
-            f"JOIN ({task_store.TASKS_TO_JOIN}) t ON t.id = l.task_id WHERE l.goal_id = %s",
+            f"JOIN ({task_rows.TASKS_TO_JOIN}) t ON t.id = l.task_id WHERE l.goal_id = %s",
             (goal_id,),
         ).fetchall()
     )

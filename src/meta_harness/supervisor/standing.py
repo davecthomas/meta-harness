@@ -246,4 +246,6 @@ def get(conn: psycopg.Connection, task_id: str, autonomy: str | None = None) -> 
 
 # The columns of a standing that another package's query joins: the query puts this where the table's name would be, and
 # each name in it stays when the table changes.
-STANDINGS_TO_JOIN: LiteralString = "SELECT task_id, owner, situation, reason, since FROM supervisor.standing"
+STANDINGS_TO_JOIN: LiteralString = (
+    "SELECT task_id, owner, situation, reason, since, checked_at FROM supervisor.standing"
+)

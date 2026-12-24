@@ -63,6 +63,7 @@ from decimal import Decimal
 from typing import Any, Awaitable, Callable
 
 import psycopg
+from psycopg.rows import TupleRow
 
 from meta_harness import db, local_repos, outside, passes, said, shown
 from meta_harness.tasks import kinds
@@ -851,3 +852,8 @@ def _renew(task_id: str) -> None:
 def _unlock(task_id: str) -> None:
     with db.session(autocommit=True) as conn:
         conn.execute("DELETE FROM scheduler.repo_area_lock WHERE task_id = %s", (task_id,))
+
+
+def admitted(conn: psycopg.Connection) -> list[TupleRow]:
+    """The id of each task a place is held for: its workflow was started."""
+    return conn.execute("SELECT DISTINCT task_id FROM scheduler.repo_area_lock").fetchall()

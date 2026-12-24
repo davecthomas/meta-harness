@@ -24,7 +24,7 @@ import httpx
 import psycopg
 from fastapi import Depends, FastAPI
 from psycopg.types.json import Jsonb
-from psycopg.rows import dict_row
+from psycopg.rows import TupleRow, dict_row
 from pydantic import BaseModel, Field
 
 from meta_harness import db, github_user
@@ -283,4 +283,14 @@ def connections_with_login(conn: psycopg.Connection, login: str) -> list[tuple[i
     """One row when a connection holds this GitHub login, and none when no connection does."""
     return conn.execute(
         "SELECT 1 FROM planner.github_connection WHERE lower(login) = lower(%s) LIMIT 1", (login,)
+    ).fetchall()
+
+
+def accounts_of(conn: psycopg.Connection, identities: list[str]) -> list[TupleRow]:
+    """The GitHub account each of these people connected: who they are, in lower case, its login and its number. One who
+    connected none is left out. identities: in lower case."""
+    return conn.execute(
+        "SELECT lower(identity), login, user_id FROM planner.github_connection "
+        "WHERE login IS NOT NULL AND lower(identity) = ANY(%s)",
+        (identities,),
     ).fetchall()

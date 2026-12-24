@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from psycopg.rows import dict_row
+import psycopg
+from psycopg.rows import TupleRow, dict_row
 
 from meta_harness import db, owners, said
 from meta_harness.supervisor import failures
@@ -200,3 +201,12 @@ def reading(task: dict[str, Any]) -> str:
     if task.get("status") not in ("failed", "review_unresolved") or not reason or failures.of(task).known:
         return ""
     return finding(task["id"], DIAGNOSE, said.capped(reason)) or ""
+
+
+def findings(conn: psycopg.Connection, task_id: str, remedies: tuple[str, str, str]) -> list[TupleRow]:
+    """Each try on the task of these three remedies that found something: the remedy, what it found and how it ended."""
+    return conn.execute(
+        "SELECT remedy, finding, outcome FROM supervisor.remedy WHERE task_id = %s "
+        "AND remedy IN (%s, %s, %s) AND finding IS NOT NULL",
+        (task_id, *remedies),
+    ).fetchall()
