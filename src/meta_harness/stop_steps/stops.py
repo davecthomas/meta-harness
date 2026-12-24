@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, LiteralString, NamedTuple, cast
 
 import psycopg
 from psycopg.rows import dict_row
@@ -486,7 +486,7 @@ def _used(run: dict[str, Any]) -> dict[str, Any]:
 # Reading a task's stops.
 
 # The columns of a row that `Stop` holds, which are all of them.
-_COLUMNS = ", ".join(Stop.__dataclass_fields__)
+_COLUMNS = cast(LiteralString, ", ".join(Stop.__dataclass_fields__))
 # What a canceled task's events say of the work since it stopped, and what an older run's say it used.
 _TOLD = (
     "pull_request_opened",

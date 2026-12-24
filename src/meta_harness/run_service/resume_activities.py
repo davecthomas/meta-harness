@@ -142,7 +142,7 @@ def _work_at(task_id: str, pr_url: str, head: str) -> str:
             return stops.work_at(conn, task_id, pr_url, head)
     except Exception as err:  # noqa: BLE001 - only the record of a later stop is less exact
         activity.logger.warning(
-            "resume_state: the last work of %s's pull request could not be read: %s",
+            "resume_state could not read the last commit that changed the work of %s's pull request: %s",
             task_id,
             err,
             extra={"problem": "outside"},

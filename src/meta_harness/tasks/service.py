@@ -1381,7 +1381,7 @@ def create_app(
         """Note a step a person pressed that starts the task later, as the console opens the page it leads to. 409 for a
         task that is not stopped."""
         if person_asking(who) is None:
-            raise inbound.NotAllowed(f"a step is a person's to press, and {who.actor!r} is a service")
+            raise inbound.NotAllowed(f"only a person can press a step, and {who.actor!r} is a service")
         with app.state.pool.connection() as conn:
             visible(store.get_to_change(conn, task_id), who)
             stop = stops.press(conn, task_id, body.step)
@@ -1394,7 +1394,7 @@ def create_app(
         end that names it ends the split. 409 for a start while another split has not ended, however old it is, and for
         an end of a split that is not the one under way: neither changes anything."""
         if body.action == "end" and not body.splitting_id:
-            raise errors.YoursToFix("an end names its split. Send the splitting_id its start answered with")
+            raise errors.YoursToFix("say which split ended. Send the splitting_id its start answered with")
         attempt = body.splitting_id or ""
         with app.state.pool.connection() as conn:
             store.get(conn, task_id)
