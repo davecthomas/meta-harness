@@ -117,6 +117,8 @@ def test_the_page_lists_each_job_once_and_every_model_the_library_knows():
     assert client.get("/v1/config/ai-models", headers={"X-MH-Role": "user"}).status_code == 200, "every user reads it"
     body = client.get("/v1/config/ai-models").json()
     assert [j["key"] for j in body["jobs"]] == list(ai_models.JOB_KEYS)
+    chat = next(j for j in body["jobs"] if j["key"] == "chatroom")
+    assert chat["many"] and chat["fallback"] and chat["optional"]
     assert {"claude:claude-opus-5-5", "openai-decisions", "jev:jev-latest", "openai:text-embedding-3-small"} <= set(
         body["known"]
     )
@@ -174,17 +176,17 @@ def test_a_document_saved_before_the_job_was_added_is_still_accepted(monkeypatch
     assert ai_models.check(document, {"profiles": KINDS["profiles"].seed()}) == []
 
 
-def test_chatroom_has_one_optional_model_and_never_takes_a_second_choice() -> None:
+def test_chatroom_uses_the_same_order_for_file_settings_and_older_documents() -> None:
     job = ai_models.BY_KEY["chatroom"]
-    assert (job.name, job.optional, job.many, job.tool) == ("Agent Chat", True, False, "")
+    assert (job.name, job.optional, job.many, job.tool) == ("Agent Chat", True, True, "")
     assert job.key in ai_models.ADDED_LATER
-    file = ai_models.planner_file()
-    assert job.key not in file["job_fallbacks"]
-    first = ["claude:claude-haiku-4-5"]
-    other = "openai-responses:gpt-6-luna"
-    planner = {**file, "job_fallbacks": {job.key: [other]}}
+    planner = ai_models.planner_file()
+    order = ["claude:claude-haiku-4-5", "claude:claude-haiku-5-5"]
     jobs = ai_models.derive(TIERS, PLANNING, POLICY, planner)["jobs"]
-    assert jobs[job.key] == {"models": first, "allowed": first}
+    assert jobs[job.key] == {"models": order, "allowed": order}
+    assert ai_models.upgraded({"jobs": {}})["jobs"][job.key] == jobs[job.key]
+    saved = {"jobs": {job.key: {"models": order[:1], "allowed": order}}}
+    assert ai_models.upgraded(saved)["jobs"][job.key]["models"] == order[:1]
 
 
 def test_talking_with_muxxy_is_a_job_of_one_speech_model_from_its_own_section():

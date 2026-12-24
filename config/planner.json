@@ -137,6 +137,9 @@
     ],
     "clean_up": [
       "openai-responses:gpt-6-luna"
+    ],
+    "chatroom": [
+      "claude:claude-haiku-5-5"
     ]
   }
 }

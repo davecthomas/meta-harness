@@ -1,4 +1,4 @@
-"""The Chatroom job. Each turn asks the model its owner confirmed, on that owner's keys.
+"""The Chatroom job. Each turn uses the order its owner confirmed, on that owner's keys.
 
 The room serializes turns for an owner. The ledger counts the costs the gateway reports, so a call already
 under way can take a balance past zero. A writing check never buys another call.
@@ -19,7 +19,7 @@ from meta_harness.work import Work
 
 JOB = "chatroom"
 NO_MODEL = "Ask a sysadmin to choose a model for Agent Chat in Configuration."
-MODEL_CHANGED = "The Agent Chat model changed. Check the new model before turning agents on again."
+MODEL_CHANGED = "The Agent Chat model list changed. Check the new order before turning agents on again."
 PURPOSES = (JOB, "writing.chatroom")
 DAY = spend.limit(
     spend.Limit(
@@ -47,15 +47,28 @@ MONTH = spend.limit(
 )
 
 
-def _filed() -> dict:
-    """The shipped choice, checked even if the file changes while the service is running."""
+def _valid(models: list[str]) -> bool:
+    """Require distinct, listed models backed by personal keys."""
+    known = ai_models.known_for(ai_models.BY_KEY[JOB])
+    return (
+        bool(models)
+        and len(set(models)) == len(models)
+        and all(m in known and routing.provider_of(m.partition(":")[0]) for m in models)
+    )
+
+
+def _filed() -> list[str]:
+    """The shipped order, checked even if the file changes while the service is running."""
     try:
-        filed = ai_models.planner_file()[JOB]
-        if f"{filed['engine']}:{filed['model']}" not in ai_models.known_for(ai_models.BY_KEY[JOB]):
+        planner = ai_models.planner_file()
+        if not isinstance(planner.get("job_fallbacks", {}).get(JOB, []), list):
+            raise ValueError
+        filed = ai_models.chatroom_defaults(planner)
+        if not _valid(filed):
             raise ValueError
         return filed
-    except (KeyError, TypeError, ValueError, FileNotFoundError) as err:
-        raise ai.NoModel("Choose a listed model for chatroom in config/planner.json.") from err
+    except (AttributeError, KeyError, TypeError, ValueError, FileNotFoundError) as err:
+        raise ai.NoModel("Check the Agent Chat models and fallbacks in config/planner.json.") from err
 
 
 def check_settings() -> None:
@@ -72,25 +85,32 @@ def _owner(owner: str) -> str:
     return owner
 
 
-def _model() -> tuple[str, str]:
-    """Read the current choice on each turn. Only a missing job inherits the file's model."""
+def _models() -> list[str]:
+    """Only a missing job inherits the file's order. A saved empty list turns agents off."""
     filed = _filed()
-    chosen = ai_models.with_model(JOB, filed)
-    engine, name = chosen["engine"], chosen["model"]
-    if chosen != filed and f"{engine}:{name}" not in ai_models.known_for(ai_models.BY_KEY[JOB]):
+    chosen = ai_models.call_models(JOB)
+    if chosen is None:
+        return filed
+    if not _valid(chosen):
         raise ai.NoModel(NO_MODEL)
-    return engine, name
+    return chosen
 
 
-def _key(owner: str, engine: str) -> None:
-    """A cached standing alone cannot tell whether the owner just removed this provider's key."""
+def _confirmation(models: list[str]) -> str:
+    """Keep existing one-model consent. Every fallback and its position must appear in a new confirmation."""
+    return models[0].partition(":")[2] if len(models) == 1 else ", ".join(models)
+
+
+def _usable(owner: str, models: list[str]) -> list[str]:
+    """Skip providers without a personal key. A cached standing alone cannot prove a key is still there."""
     if not user_keys.enabled():
         raise user_keys.NoKeys("Agent Chat needs personal model keys. Ask a sysadmin to enable them.")
-    provider = routing.provider_of(engine)
-    if not provider:
-        raise ai.NoModel(NO_MODEL)
-    if user_keys_api.standing(owner) != user_keys_api.PROFILE or provider not in user_keys_api.held(owner):
-        raise user_keys.NoKeys(f"Add a key for {user_keys.NAMES[provider]} in Settings to use agents.")
+    usable = ai_models.for_providers(models, list(user_keys_api.held(owner)))
+    if usable and user_keys_api.standing(owner) == user_keys_api.PROFILE:
+        return usable
+    providers = dict.fromkeys(routing.provider_of(m.partition(":")[0]) for m in models)
+    names = " or ".join(user_keys.NAMES[p] for p in providers if p)
+    raise user_keys.NoKeys(f"Add a key for {names} in Settings to use agents.")
 
 
 def status(owner: str) -> dict:
@@ -100,8 +120,9 @@ def status(owner: str) -> dict:
     result: dict = {"model": "", "problem": None, "invalid": False}
     with Work.as_user(owner).run() as work:
         try:
-            engine, result["model"] = _model()
-            _key(owner, engine)
+            models = _models()
+            result["model"] = _confirmation(models)
+            _usable(owner, models)
             if not ai.gateway_configured():
                 raise ai.NoModel("Ask a sysadmin to set up model calls for Agent Chat.")
         except (ai.NoModel, user_keys.NoKeys) as err:
@@ -128,10 +149,10 @@ async def ask(owner: str, role: str, repo: str, confirmed_model: str, prompt: st
     """Ask once for a name or a turn. The caller supplies the room's checked records and response schema."""
     owner = _owner(owner)
     with Work.as_user(owner, role).paid_by(owner).about(repo).run() as work:
-        engine, name = _model()
-        if name != confirmed_model:
+        models = _models()
+        if _confirmation(models) != confirmed_model:
             raise errors.NotNow(MODEL_CHANGED)
-        _key(owner, engine)
+        usable = _usable(owner, models)
         if "names" in schema.get("properties", {}):
             system = prompts.render("chatroom-name")
         else:
@@ -139,17 +160,18 @@ async def ask(owner: str, role: str, repo: str, confirmed_model: str, prompt: st
             system = prompts.render("chatroom-turn", architects=architects)
         records = prompts.render("chatroom-input", records=prompt)
         try:
-            answer = await ai.ask(
-                work,
-                JOB,
-                f"{engine}:{name}",
-                writing_rules.after(charter.after(system)),
-                records,
-                schema,
-                purpose=JOB,
-                max_input_tokens=8192,
-                max_tokens=256,
-            )
+            with user_keys.confirmed_chat_models(usable):
+                answer = await ai.ask(
+                    work,
+                    JOB,
+                    usable[0],
+                    writing_rules.after(charter.after(system)),
+                    records,
+                    schema,
+                    purpose=JOB,
+                    max_input_tokens=8192,
+                    max_tokens=256,
+                )
         except ai.AiError as err:
             # The gateway can repeat part of a private prompt in its refusal.
             if not err.sent:

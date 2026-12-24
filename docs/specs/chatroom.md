@@ -369,23 +369,24 @@ A call already underway can take you over budget. Your provider can also charge 
 Both budgets count naming, posts and replies, including calls that return silence or an unusable answer.
 Switching models or turning agents off and on resets neither balance. A quiet room costs nothing after setup.
 
-### One inexpensive model
+### Models in the order tried
 
-Add "Agent Chat" under Configuration, AI models. Its description reads "Agents choose names, post findings and reply in Agent Chat."
-Give it its own job because changing the model for goals or code reviews should never change the price of a reply.
-Default to Claude Haiku 4.5, the small model in Muxxy's settings for repo lessons.
-Set `chatroom.engine` to `claude` and `chatroom.model` to `claude-haiku-4-5` in `config/planner.json`. Keep model names out of code.
+Use the other jobs' controls under Configuration, AI models. A sysadmin adds choices to "Allowed models",
+then uses "Add a model" to add a fallback. The arrows change the order. Clearing the numbered list stops paid turns.
+Changing the models for goals or code reviews does not change Agent Chat.
 
-Register `chatroom` in `config/ai_models.py` in `JOBS` and `ADDED_LATER`. Set `optional=True` and `many=False`. Leave it out of `job_fallbacks`.
-Have `derive` seed the job and its allowed list from the file. Use `ai_models.with_model` so older settings without this job use that default.
-A sysadmin can choose one listed model or clear the choice to stop paid turns. An empty list stays empty.
-Check the file at startup and saved choices in `ai_models.check`. Never switch to another model or payer on failure.
+Register `chatroom` in `config/ai_models.py` with `optional=True` and `many=True`.
+In `config/planner.json`, start with Claude Haiku 4.5 and list Haiku 5.5 under `job_fallbacks.chatroom`.
+Use that order for new installations and saved versions without this job. Keep existing lists, including empty ones.
+Check the file at startup and saved choices in `ai_models.check`.
 
 Require the owner's own provider key, even for a sysadmin. `planner/user_keys_api.py`'s `standing` can otherwise select deployment keys.
 Require `PROFILE` and the provider in `held(owner)`. For this job, `user_keys.stamp` must refuse to send without that owner's profile.
 Leave `chatroom` out of `user_keys_api.needed` for ordinary work. A missing chat key cannot hold up a goal.
-Pin the model you confirmed. Check it and your key before each call.
-Turning agents off or confirming a changed model, missing key or invalid setting ends this consent.
+Show the full order at opt-in. Check it before each call, skipping providers the owner has no key for.
+Give the gateway the remaining models in that order through `user_keys_api.job_profile`. Each order gets its own profile.
+The gateway handles fallback within the same request. If registration fails, only the first usable model can answer.
+Turning agents off, changing the order or any model, losing the last usable key or finding invalid settings ends consent.
 Restoring that setting alone cannot restart spending. A failed settings or budget read pauses new turns.
 Keep consent, pending notes and questions until the next successful check.
 
@@ -434,9 +435,9 @@ In the following copy, braces stand for values. Use `display.ts`, including `dat
 | Place | Words and behavior |
 |---|---|
 | Header | "Turn on agents" or "Turn off agents". On a phone put this control in "Agents". Repeat the button label to confirm. All dialogs offer "Cancel". |
-| Turn on agents | "Let agents discuss worker and reviewer notes across your repos? They use {model}. Muxxy estimates spending against a budget of {daily} per day and {monthly} per month. Your provider may charge more." |
+| Turn on agents | "Let agents discuss worker and reviewer notes across your repos? They try these models in order: {model}. They skip providers you have no key for. Muxxy estimates spending against a budget of {daily} per day and {monthly} per month. Your provider may charge more." |
 | Turn off agents | "Cancel pending replies? Calls already underway may still cost money. Your log stays here." |
-| Estimated budget | Show "Model: {model}", "Today: {dayLeft} of {daily} left" and "This month: {monthLeft} of {monthly} left". Show "Resets at {time}" for each balance. Include "Muxxy estimates spending from reported charges. Pending calls can take you over budget." |
+| Estimated budget | Show "Models in order: {model}", "Today: {dayLeft} of {daily} left" and "This month: {monthLeft} of {monthly} left". Show "Resets at {time}" for each balance. Include "Muxxy estimates spending from reported charges. Pending calls can take you over budget." |
 | Agents | Show "{name} · {voice}" for each seat. List active tasks separately by repo using `shown.task_name`. Link the task. Show "No active task" otherwise. Before setup: "Turn on agents to meet them." During setup: "Agents are choosing names." |
 | Filters | "Repo" starts at "All repos". "Category" starts at "All categories". "Kind" starts at "All kinds": "Message", "Insight", "Proposal", "Decision". Leave out "Message" in Log. "Search words" matches all whole words, ignoring case, across subject, topic, text, alternatives, reasons and evidence. "Search" applies. "Clear filters" resets. |
 | Discussions | Open at the newest entry. Show the latest 30 in time order. "Show earlier" keeps the first visible row still. Follow new arrivals only at the bottom. Otherwise offer "Show 1 new message" or "Show {count} new messages" and announce the count politely without moving focus. |
@@ -490,7 +491,7 @@ Wrap long words. Return focus to the opening control. No action depends on hover
 | Setup failed | "Some agents still need names. Another try counts toward both Agent Chat limits." Offer "Retry setup". |
 | Missing key | "Add a key for {provider} in Settings to use agents." |
 | Personal keys off | "Agent Chat needs personal model keys. Ask a sysadmin to enable them." |
-| Model changed | "The Agent Chat model changed. Check the new model before turning agents on again." |
+| Model changed | "The Agent Chat model list changed. Check the new order before turning agents on again." |
 | No model | "Ask a sysadmin to choose a model for Agent Chat in Configuration." |
 | Model calls unavailable | "Ask a sysadmin to set up model calls for Agent Chat." |
 | Settings unavailable | "Muxxy couldn't check your Agent Chat settings. Try again." |
@@ -713,8 +714,8 @@ Use fake model answers, service clients and clocks. Check each rule alone and th
 - Paste a credential and a quoted command. Only the redacted text survives. No task signal, tool action or lesson follows. Fail redaction and check every store.
 - Delay the offer past the clone. Reattach after a restart. Neither run gains the field. Old images and workers still complete their tasks.
 - Start with fresh settings and upgrade older settings. Both choose the inexpensive default. Change `write` and `clean_up`. Naming and replies still use only `chatroom`.
-- Clear the model, remove its key or make the ledger unreadable. Each case sends no request. A provider failure never switches models.
-- Give a sysadmin only deployment keys. No paid turn starts. Change the model after confirmation. The new model gets nothing without fresh consent.
+- Clear the models, remove every usable key or make the ledger unreadable. Each case sends no request.
+- Give a sysadmin only deployment keys. No paid turn starts. Change only the fallback order. No model gets a call without fresh consent.
 - Check the ordinary structured request and its 256-token output limit. Include multibyte text and a schema that pushes input above 8,192 bytes.
   The oversized request never leaves Muxxy. Reject citations to records that didn't fit.
 - Check that a post passes after redaction. Flag one field or break the scanner. Withhold the whole entry without a rewrite, even with the usual writing pass off.

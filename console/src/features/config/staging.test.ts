@@ -4,7 +4,7 @@ import { aboutAllowed, countChanges, describeChanges, getIn, isChanged, jobReaso
 test("a refused save's reason that names a job lands on that job's row", () => {
   const doc = { router: { tiers: [] }, jobs: { plan: {}, similar_goals: {}, chatroom: {} } };
   expect(reasonTarget("ai_models", doc, "Plan a goal has no model. Add at least one")).toBe("job:plan");
-  expect(reasonTarget("ai_models", doc, "Agent Chat takes one model: it has no second model to try. Remove all but one")).toBe("job:chatroom");
+  expect(reasonTarget("ai_models", doc, "Agent Chat names a model twice. Remove the repeat")).toBe("job:chatroom");
   expect(reasonTarget("ai_models", doc, "Agent Chat uses claude:x, which is not in its allowed models. Add it to the allowed models, or stop using it")).toBe("job:chatroom:allowed");
   expect(reasonTarget("ai_models", doc, "Find similar goals uses openai:x, which is not in its allowed models. Add it to the allowed models, or stop using it")).toBe("job:similar_goals:allowed");
   expect(reasonTarget("ai_models", doc, "jobs.report is not a job. The jobs are plan")).toBe("job:report");
