@@ -4,15 +4,17 @@ These run the real scripts and workflow steps in bash. Google Cloud, SSH, Terraf
 record each call.
 """
 
+import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
-from test_deploy import B, ROOT
+from test_deploy import A, B, ROOT, _change, _deploy_steps, _guard, _stack_blocks, _step_run
 from test_deploy_rollback import PROXY_ENV, STUBS, _git, _ready_release, _repo
 
 BOOT_SERVER = ROOT / "deploy" / "vm" / "boot-server.sh"
@@ -314,3 +316,422 @@ def test_no_boot_of_a_server_reads_a_secret_manager_secret() -> None:
     """Its account may read none (the platform stack), and what it runs is written by a model."""
     code = "\n".join(line for line in BOOT_SERVER.read_text().splitlines() if not line.lstrip().startswith("#"))
     assert "gcloud" not in code and not re.search(r"\bsecret\b", code)
+
+
+# --- The deploy workflow ---
+
+# gcloud and terraform for a project with a main server and added ones. Each reads and writes the files of one folder:
+# there.json, the servers with their machine type, address and status, which both tools share. Every call is recorded.
+CLOUD = r'''
+import json, os, re, sys
+from pathlib import Path
+
+world, tool, line = Path(os.environ["WORLD"]), Path(sys.argv[0]).name, " ".join(sys.argv[1:])
+with open(world / "calls", "a") as calls:
+    calls.write(f"{tool} {line}\n")
+says = json.loads((world / "says.json").read_text())
+there = json.loads((world / "there.json").read_text())
+
+
+def fails(what):
+    """Whether this call is one of the first says["fails"][what] calls, which fail."""
+    path = world / f"count-{what}"
+    count = int(path.read_text()) + 1 if path.exists() else 1
+    path.write_text(str(count))
+    return count <= says["fails"].get(what, 0)
+
+
+def gcloud():
+    if " instances list " in line:
+        if fails("list"):
+            return 1
+        for name, one in there.items():
+            print("\t".join((name, one["type"], one["address"], one["status"])))
+        return 0
+    name = sys.argv[4] if "get-guest-attributes" in line or "add-metadata" in line else sys.argv[3]
+    report = world / f"report-{name}"
+    if "get-guest-attributes" in line:
+        print(report.read_text() if report.exists() else "", end="")
+    elif "add-metadata" in line:
+        return int(fails("metadata"))
+    elif line.endswith("--command true"):
+        return int(name in says["no_login"])
+    elif "servers.sh --keys" in line:
+        print(says["keys"])
+    elif "servers.sh --there" in line:
+        return int(fails("there"))
+    elif "servers.sh" in line:
+        print(says["ask"])
+        return says["ask_status"]
+    elif "systemd-run" in line:
+        mode = "rollback" if "MH_DEPLOY_MODE=rollback" in line else "update"
+        report.write_text(says[mode].get(name, says[mode]["all"]))
+    return 0
+
+
+def terraform():
+    args = [arg for arg in sys.argv[1:] if not arg.startswith("-chdir")]
+    if args[0] == "plan":
+        files = [arg.removeprefix("-var-file=") for arg in args if arg.startswith("-var-file=")]
+        given = json.loads(Path(files[0]).read_text()) if files else {}
+        (world / f"vars-{len(list(world.glob('vars-*')))}").write_text(json.dumps(given))
+        if fails("plan"):
+            return 1
+        (world / "planned.json").write_text(json.dumps(given.get("servers", {})))
+    elif args[0] == "show":
+        planned = json.loads((world / "planned.json").read_text()) if args[-1].endswith("tfplan") else None
+        if planned is None:
+            values = {n: {"machine_type": o["type"], "network_interface": [{"network_ip": o["address"]}]} for n, o in there.items()}
+            found = [{"address": f'google_compute_instance.server["{n}"]', "index": n, "values": v} for n, v in values.items()]
+            print(json.dumps({"values": {"root_module": {"resources": found}}}))
+            return 0
+        changes = []
+        for n in sorted(planned.keys() | there.keys()):
+            actions = ["create"] if n not in there else ["update"] if n in planned else ["delete"]
+            if n in planned and n in there and planned[n] != there[n]["type"]:
+                actions = ["delete", "create"]
+            actions = says["actions"].get(n, actions)
+            changes.append({"address": f'google_compute_instance.server["{n}"]', "index": n,
+                            "type": "google_compute_instance", "change": {"actions": actions}})
+        print(json.dumps({"resource_changes": changes}))
+    elif args[0] == "apply":
+        planned, status = json.loads((world / "planned.json").read_text()), 0
+        for n in list(there):
+            if n not in planned:
+                del there[n]
+        for n, kind in planned.items():
+            if n in there:
+                continue
+            if n in says["not_made"]:
+                status = 1
+                continue
+            there[n] = {"type": kind, "address": f"10.10.1.{n.rsplit('-', 1)[1]}", "status": "RUNNING"}
+            (world / f"report-{n}").write_text(says["update"].get(n, says["update"]["all"]))
+        (world / "there.json").write_text(json.dumps(there))
+        return status
+    return 0
+
+
+sys.exit(gcloud() if tool == "gcloud" else terraform())
+'''
+LIST, WANTED = "list the added servers", "work out which added servers there should be"
+BRING, BACK = "bring the added servers to the commit", "put the added servers back with the main server"
+EDGE, CHECK = "move the edge and the console to the commit", "check that every added server runs the commit"
+KEYS = {f"mh-server-{n}": f"{n}" * 64 for n in range(1, 5)}
+
+
+class _Deploy:
+    """The deploy job's steps, run in turn as the job runs them, against the stand-ins above. A is the commit before
+    and B the one deployed."""
+
+    def __init__(self, tmp_path: Path, servers: dict[str, str] | None = None, **says: object) -> None:
+        self.at, self.world = tmp_path, tmp_path / "world"
+        bin_dir = tmp_path / "bin"
+        for folder in (self.world, bin_dir, tmp_path / "temp", tmp_path / "deploy" / "terraform" / "release"):
+            folder.mkdir(parents=True)
+        for name in ("vm_ssh.sh", "production_needs.py", "added_servers.py", "platform_guard.py"):
+            shutil.copy(ROOT / "deploy" / name, tmp_path / "deploy" / name)
+        there = {
+            name: {"type": kind, "address": f"10.10.1.{name.rsplit('-', 1)[1]}", "status": "RUNNING"}
+            for name, kind in (servers or {}).items()
+        }
+        for name in ["mh-vm", *there]:
+            (self.world / f"report-{name}").write_text(f"ok {A}")
+        self.says(there=there)
+        says = {"keys": json.dumps(KEYS), "update": {"all": f"ok {B}"}, **says}
+        empty = {"ask": "", "ask_status": 0, "no_login": [], "fails": {}, "actions": {}, "not_made": []}
+        back = {"rollback": {"all": f"failed {B}: the smoke task failed; rolled back to {A}"}}
+        self.says(says={**empty, **back, **says})
+        for tool in ("gcloud", "terraform"):
+            (bin_dir / tool).write_text(f"#!{sys.executable}\n{CLOUD}")
+        clock = self.world / "clock"
+        clock.write_text("1000\n")
+        # A clock that only sleep moves, and that servers updated at once can all move.
+        (bin_dir / "sleep").write_text(f"#!/bin/sh\necho $1 >>{clock}\n")
+        (bin_dir / "date").write_text(f"#!/bin/sh\nexec awk '{{ all += $1 }} END {{ print all }}' {clock}\n")
+        (bin_dir / "timeout").write_text('#!/bin/sh\nshift\nexec "$@"\n')
+        (bin_dir / "git").write_text('#!/bin/sh\n[ "$1" = show ] && echo "the script of $2"\nexit 0\n')
+        for stub in bin_dir.iterdir():
+            stub.chmod(0o755)
+
+    def says(self, **files: object) -> None:
+        for name, value in files.items():
+            (self.world / f"{name}.json").write_text(json.dumps(value))
+
+    def run(self, step: str, **env: str) -> subprocess.CompletedProcess[str]:
+        """Runs the step as GitHub does, from the folder it names."""
+        found = next(one for one in _deploy_steps() if one.get("name") == step)
+        run_env = {
+            **os.environ,
+            "PATH": f"{self.at / 'bin'}:{os.environ['PATH']}",
+            "WORLD": str(self.world),
+            "ZONE": "z",
+            "PROJECT": "p",
+            "GITHUB_SHA": B,
+            "GITHUB_RUN_ID": "7",
+            "GITHUB_OUTPUT": str(self.at / "outputs"),
+            "GITHUB_WORKSPACE": str(self.at),
+            "RUNNER_TEMP": str(self.at / "temp"),
+            "STATE_BUCKET": "s",
+            "EDGE_IMAGE": "i",
+            "GIVEN": "",
+            "BACK": A,
+            "MACHINE_TYPE": "e2-highmem-16",
+            **env,
+        }
+        return subprocess.run(
+            ["bash", "-e", "-c", _step_run(step)],
+            cwd=self.at / found.get("working-directory", "."),
+            env=run_env,
+            capture_output=True,
+            text=True,
+        )
+
+    def passes(self, *steps: str) -> str:
+        """Runs each step, which must pass, and returns all they printed."""
+        said = ""
+        for step in steps:
+            run = self.run(step)
+            assert run.returncode == 0, f"{step}: {run.stdout}{run.stderr}"
+            said += run.stdout + run.stderr
+        return said
+
+    def calls(self, *parts: str) -> list[str]:
+        """The calls that hold every one of PARTS, in order."""
+        calls = self.world / "calls"
+        found = calls.read_text().splitlines() if calls.exists() else []
+        return [call for call in found if all(part in call for part in parts)]
+
+    def given(self, plan: int) -> dict:
+        """The variables the plan with this number was given in a file."""
+        return json.loads((self.world / f"vars-{plan}").read_text())
+
+    def left(self) -> list[str]:
+        """What servers.txt says did not work."""
+        path = self.at / "servers.txt"
+        return path.read_text().splitlines() if path.exists() else []
+
+    def output(self) -> str:
+        """The last answer to whether there are any added servers."""
+        return (self.at / "outputs").read_text().splitlines()[-1]
+
+
+TWO = {"mh-server-1": "e2-highmem-8", "mh-server-2": "e2-standard-8"}
+
+
+def test_a_deploy_with_no_added_server_and_no_ask_names_none_and_changes_nothing(tmp_path: Path) -> None:
+    deploy = _Deploy(tmp_path)
+    said = deploy.passes(LIST, WANTED)
+    assert "servers that hold only task sandboxes: none" in said
+    assert json.loads((tmp_path / "servers.json").read_text()) == {"servers": {}, "makes": [], "removes": []}
+    assert deploy.output() == "any=false" and not deploy.calls("terraform")
+    # What the steps after it wait on, so none of them runs.
+    steps = {step["name"]: str(step.get("if")) for step in _deploy_steps() if "name" in step}
+    for name in (BRING, BACK, CHECK):
+        assert "steps.servers.outputs.any == 'true'" in steps[name], name
+    deploy.passes(EDGE)
+    (plan,) = deploy.calls("terraform plan")
+    assert "servers" not in plan and "var-file" not in plan
+    assert deploy.calls("servers.sh --there '{}'"), "one that was deleted by hand leaves the scheduler's list"
+
+
+def test_the_release_stack_given_no_servers_plans_none_and_the_edge_no_setting_for_them() -> None:
+    variables = (ROOT / "deploy" / "terraform" / "release" / "variables.tf").read_text()
+    for name in ("servers", "server_keys"):
+        body = re.search(rf'^variable "{name}" \{{\n(.*?)^\}}', variables, re.S | re.M)
+        assert body and re.search(r"^  default\s*= \{\}$", body[1], re.M), name
+        assert ("sensitive" in re.sub(r"#.*", "", body[1])) == (name == "server_keys")
+    stack = (ROOT / "deploy" / "terraform" / "release" / "main.tf").read_text()
+    assert re.search(r"length\(var\.servers\) (==|>) 0", stack), "the edge's setting is there only with servers"
+    server = _stack_blocks("compute_instance")["google_compute_instance.server"]
+    assert re.search(r"^  for_each\s*= var\.servers$", server, re.M)
+
+
+def test_a_merge_keeps_the_servers_google_cloud_lists_as_they_are(tmp_path: Path) -> None:
+    deploy = _Deploy(tmp_path, TWO)
+    deploy.passes(LIST, WANTED, BRING)
+    assert deploy.output() == "any=true" and deploy.given(0) == {"servers": TWO, "server_keys": {}}
+    assert not deploy.calls("--keys"), "a server keeps the key it was made with"
+    updates = deploy.calls("systemd-run", "MH_DEPLOY_MODE=update")
+    assert sorted(call.split()[3] for call in updates) == list(TWO)
+    (told,) = deploy.calls("servers.sh --there")
+    assert '{"mh-server-1":{"address":"10.10.1.1","machine_type":"e2-highmem-8"}' in told
+    deploy.passes(EDGE, CHECK)
+    assert deploy.given(1) == {"servers": TWO}, "the edge's plan gets the same servers, and no key"
+    assert deploy.left() == [] and not deploy.calls("add-metadata")
+    assert json.loads((deploy.world / "there.json").read_text()).keys() == TWO.keys()
+
+
+def test_a_list_that_cannot_be_read_stops_the_deploy_before_it_changes_anything(tmp_path: Path) -> None:
+    deploy = _Deploy(tmp_path, TWO, fails={"list": 3})
+    run = deploy.run(LIST)
+    assert run.returncode == 1 and "::error::" in run.stdout and "Run the deploy again." in run.stdout
+    assert len(deploy.calls("instances list")) == 3
+    names = [step.get("name") for step in _deploy_steps()]
+    assert names.index(LIST) < names.index("work out the VM's size") < names.index("move the VM to the commit")
+    again = _Deploy(tmp_path / "again", TWO, fails={"list": 2})
+    assert "mh-server-1 mh-server-2" in again.passes(LIST)
+
+
+def test_an_ask_makes_and_removes_servers_and_no_key_reaches_a_log_or_a_command(tmp_path: Path) -> None:
+    ask = {"mh-server-2": "e2-highmem-16", "mh-server-3": "e2-highmem-8"}
+    deploy = _Deploy(tmp_path, TWO, ask=json.dumps(ask))
+    said = deploy.passes(LIST, WANTED, BRING)
+    assert len(deploy.calls("servers.sh", "ssh mh-vm")) == 3, "the ask once, the keys once, and what there is"
+    assert deploy.given(0) == {
+        "servers": {"mh-server-2": "e2-standard-8", "mh-server-3": "e2-highmem-8"},
+        "server_keys": {"mh-server-3": KEYS["mh-server-3"]},
+    }, "one that is there keeps its machine type, since another would stop its task sandboxes"
+    assert json.loads((deploy.world / "there.json").read_text()).keys() == {"mh-server-2", "mh-server-3"}
+    assert [call.split()[3] for call in deploy.calls("systemd-run")] == ["mh-server-2"], "a new one boots by itself"
+    said += deploy.passes(EDGE, CHECK)
+    assert deploy.given(1) == {"servers": {"mh-server-2": "e2-standard-8", "mh-server-3": "e2-highmem-8"}}
+    key = KEYS["mh-server-3"]
+    assert [line for line in said.splitlines() if key in line] == [f"::add-mask::{key}"]
+    assert not deploy.calls(key) and key not in (tmp_path / "outputs").read_text()
+    kept = [path for path in tmp_path.rglob("*") if path.is_file() and path.parent != deploy.world]
+    assert not [path for path in kept if key.encode() in path.read_bytes()], (
+        "no file of the job holds a key once it is used"
+    )
+
+
+def test_an_ask_that_leaves_no_server_removes_them_all(tmp_path: Path) -> None:
+    deploy = _Deploy(tmp_path, TWO, ask="{}")
+    deploy.passes(LIST, WANTED, BRING, EDGE, CHECK)
+    assert json.loads((deploy.world / "there.json").read_text()) == {} and deploy.given(1) == {"servers": {}}
+    assert deploy.calls("servers.sh --there '{}'")
+
+
+@pytest.mark.parametrize(
+    ("says", "env"),
+    [
+        ({"ask": "", "ask_status": 1}, {}),
+        ({"ask": "command not found", "ask_status": 0}, {}),
+        ({"ask": '{"mh-vm": "e2-highmem-8"}'}, {}),
+        ({"ask": '{"mh-server-3": "e2-highmem-8", "x": 1}'}, {}),
+        ({"ask": '["mh-server-3"]'}, {}),
+        ({"ask": "{}", "no_login": ["mh-vm"]}, {}),
+        ({"ask": "{}"}, {"GIVEN": "e2-highmem-16"}),
+    ],
+    ids=["failed", "words", "main server", "no machine type", "a list", "no login", "a size given by hand"],
+)
+def test_the_servers_stay_when_the_main_server_names_none_it_can_read(
+    tmp_path: Path, says: dict, env: dict[str, str]
+) -> None:
+    deploy = _Deploy(tmp_path, TWO, **says)
+    deploy.passes(LIST)
+    run = deploy.run(WANTED, **env)
+    assert run.returncode == 0, run.stderr
+    assert json.loads((tmp_path / "servers.json").read_text()) == {"servers": TWO, "makes": [], "removes": []}
+    if env:
+        assert not deploy.calls("servers.sh"), "so the ask keeps its tries"
+
+
+def test_a_new_server_whose_key_is_not_known_is_not_made_and_the_rest_go_on(tmp_path: Path) -> None:
+    ask = {**TWO, "mh-server-3": "e2-highmem-8"}
+    deploy = _Deploy(tmp_path, TWO, ask=json.dumps(ask), keys="Traceback")
+    deploy.passes(LIST, WANTED, BRING)
+    assert deploy.given(0) == {"servers": TWO, "server_keys": {}} and len(deploy.calls("systemd-run")) == 2
+    assert deploy.left() == ["mh-server-3 was not made: the main server did not give its key. Run the deploy again."]
+    assert deploy.run(CHECK).returncode == 1
+
+
+@pytest.mark.parametrize(
+    "trouble",
+    [{"update": {"all": f"ok {B}", "mh-server-1": f"failed {B}: rolled back to {A}"}}, {"no_login": ["mh-server-1"]}],
+)
+def test_a_server_whose_update_fails_is_named_and_leaves_the_rest_of_the_deploy_going(
+    tmp_path: Path, trouble: dict
+) -> None:
+    deploy = _Deploy(tmp_path, TWO, **trouble)
+    deploy.passes(LIST, WANTED, BRING, EDGE)
+    (left,) = deploy.left()
+    assert left.startswith(f"mh-server-1 does not run {B[:7]}, so it gets no new tasks.") and "deploy again." in left
+    assert (deploy.world / "report-mh-server-2").read_text() == f"ok {B}"
+    # The deploy fails only at its end, and a reboot of that server boots the commit it runs.
+    run = deploy.run(CHECK)
+    assert run.returncode == 1 and f"::error::{left}" in run.stdout
+    (kept,) = deploy.calls("add-metadata")
+    assert " mh-server-1 " in kept and f"mh-ref={A}" in kept
+    names = [step.get("name") for step in _deploy_steps()]
+    assert names.index(BRING) < names.index("run a smoke task through the deployed system") < names.index(EDGE)
+    assert names.index("publish the deployed version as a release") < names.index(CHECK)
+    issue = next(step for step in _deploy_steps() if step.get("name") == "open an issue for the failed deploy")
+    assert "[ -s servers.txt ]" in issue["run"] and "servers.txt; echo; }" in issue["run"]
+
+
+@pytest.mark.parametrize(
+    ("says", "reads"),
+    [
+        ({"actions": {"mh-server-1": ["delete", "create"]}}, 'the plan replaces google_compute_instance.server["mh-'),
+        ({"actions": {"mh-server-1": ["delete"]}}, 'the plan deletes google_compute_instance.server["mh-server-1"]'),
+        ({"actions": {"mh-server-1": ["create"]}}, "Delete mh-server-1 in Google Cloud"),
+        ({"fails": {"plan": 3}}, "could not be planned"),
+    ],
+    ids=["replaced", "removed", "made twice", "no plan"],
+)
+def test_a_plan_that_does_more_than_the_ask_is_never_applied(tmp_path: Path, says: dict, reads: str) -> None:
+    deploy = _Deploy(tmp_path, TWO, **says)
+    deploy.passes(LIST, WANTED, BRING)
+    (left,) = deploy.left()
+    assert left.startswith("No added server was changed") and reads in left and "deploy again." in left
+    assert not deploy.calls("terraform", "apply") and not deploy.calls("systemd-run")
+
+
+def test_a_server_google_cloud_did_not_make_is_named_and_left_out_of_the_edges_plan(tmp_path: Path) -> None:
+    ask = {**TWO, "mh-server-3": "e2-highmem-8"}
+    deploy = _Deploy(tmp_path, TWO, ask=json.dumps(ask), not_made=["mh-server-3"])
+    deploy.passes(LIST, WANTED, BRING, EDGE)
+    assert deploy.given(1) == {"servers": TWO} and "did not make every change" in deploy.left()[0]
+    assert len(deploy.calls("systemd-run")) == 2 and deploy.run(CHECK).returncode == 1
+
+
+def test_the_edges_plan_is_not_applied_when_it_would_remove_a_server(tmp_path: Path) -> None:
+    """Such as one the list at the start of the deploy did not hold."""
+    deploy = _Deploy(tmp_path, TWO)
+    run = deploy.run(EDGE)
+    assert run.returncode == 1 and "refused: the plan deletes" in run.stdout and "Run the deploy again." in run.stdout
+    assert not deploy.calls("terraform", "apply")
+
+
+def test_a_server_that_is_stopped_is_not_updated_and_fails_no_deploy(tmp_path: Path) -> None:
+    deploy = _Deploy(tmp_path, TWO)
+    there = json.loads((deploy.world / "there.json").read_text())
+    there["mh-server-1"]["status"] = "TERMINATED"
+    deploy.says(there=there)
+    said = deploy.passes(LIST, WANTED, BRING, EDGE, CHECK)
+    assert "mh-server-1 is stopped, so it is not updated" in said
+    assert [call.split()[3] for call in deploy.calls("systemd-run")] == ["mh-server-2"]
+
+
+def test_each_server_goes_back_with_the_main_server_after_a_failed_smoke_task(tmp_path: Path) -> None:
+    stuck = f"failed {B}: the smoke task failed, and going back to {A} failed"
+    ask = {**TWO, "mh-server-3": "e2-highmem-8", "mh-server-4": "e2-highmem-8"}
+    deploy = _Deploy(
+        tmp_path,
+        TWO,
+        ask=json.dumps(ask),
+        update={"all": f"ok {B}", "mh-server-2": f"failed {B}: rolled back to {A}"},
+        rollback={"all": f"failed {B}: the smoke task failed; rolled back to {A}", "mh-server-4": stuck},
+    )
+    deploy.passes(LIST, WANTED, BRING, BACK)
+    back = deploy.calls("systemd-run", "MH_DEPLOY_MODE=rollback", f"MH_ROLLBACK_TO={A}", "MH_ROLLBACK_FOR=smoke")
+    assert sorted(call.split()[3] for call in back) == ["mh-server-1", "mh-server-3", "mh-server-4"], (
+        "all but the one whose own update already went back"
+    )
+    assert deploy.left()[-1].startswith(f"mh-server-4 did not go back to {A[:7]}") and len(deploy.left()) == 2
+    # Each boots the commit it runs, and not the one that failed.
+    assert deploy.run(CHECK).returncode == 1
+    named = [call.split()[4] for call in deploy.calls("add-metadata", f"mh-ref={A}")]
+    assert named == ["mh-server-1", "mh-server-2", "mh-server-3"]
+    names = [step.get("name") for step in _deploy_steps()]
+    assert names.index("put the VM back on the commit before") < names.index(BACK)
+
+
+def test_a_deploy_may_not_remove_a_server_through_the_platform_stack() -> None:
+    changes = [
+        _change('google_compute_instance.server["mh-server-1"]', actions)
+        for actions in (["delete"], ["delete", "create"])
+    ]
+    for change in changes:
+        assert _guard().refusals({"resource_changes": [change]})

@@ -55,7 +55,7 @@ def test_every_unit_runs_muxxy_from_the_running_release():
 
 
 def test_the_scripts_a_deploy_runs_over_ssh_use_the_running_release():
-    for script in ("drain.sh", "smoke.sh", "size.sh"):
+    for script in ("drain.sh", "smoke.sh", "size.sh", "servers.sh"):
         text = (ROOT / "deploy" / "vm" / script).read_text()
         assert "cd /opt/meta-harness-current 2>/dev/null || cd /opt/meta-harness" in text, script
 
@@ -718,6 +718,9 @@ esac
         ("drain.sh", ["running"], "scheduler|sandboxes"),
         ("size.sh", ["210"], "deploy|size|--minutes|210"),
         ("size.sh", [], "deploy|size"),
+        ("servers.sh", [], "deploy|servers"),
+        ("servers.sh", ["--keys", "mh-server-1,mh-server-2"], "deploy|servers|--keys|mh-server-1,mh-server-2"),
+        ("servers.sh", ["--there", '{"mh-server-1": {}}'], 'deploy|servers|--there|{"mh-server-1": {}}'),
     ],
 )
 def test_the_scripts_a_deploy_runs_on_the_vm_run_these_commands(
@@ -818,11 +821,13 @@ def test_terraform_init_is_tried_again_after_a_passing_storage_error():
 def test_each_plan_is_tried_again_when_reading_the_state_fails():
     """A deploy failed once on 'error loading state: Failed to open state file at gs://...'."""
     deploy = (WORKFLOWS / "deploy.yml").read_text()
-    assert deploy.count("for try in 1 2 3; do") == 9, (
-        "init and plan in both stacks, the edge's plan, the VM's size, the edge's commit to go back to, the VM's "
-        "metadata after it went back, and the end of a stopped deploy's drain"
+    assert deploy.count("for try in 1 2 3; do") == 10, (
+        "init and plan in both stacks, the edge's plan, the added servers' plan and the state after it, the VM's size, "
+        "the edge's commit to go back to, and the end of a stopped deploy's drain"
     )
-    assert "for try in 1 2 3; do" in VM_SSH.read_text().split("vm_read() {")[1], "each read of the VM's report"
+    for reads in ("vm_read", "vm_servers", "vm_keep_commit"):
+        body = VM_SSH.read_text().split(f"\n{reads}() {{")[1].split("\n}")[0]
+        assert "for try in 1 2 3; do" in body, reads
 
 
 def test_a_deploy_blocked_by_a_failed_check_opens_an_issue_that_names_the_check():

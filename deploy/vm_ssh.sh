@@ -1,10 +1,12 @@
 # How the deploy workflow reaches the VM: over IAP SSH as the deploy account, through OS Login, and through the
 # guest attribute the VM reports on. Each step that reaches it sources this file. ZONE and PROJECT come from the
-# job's environment.
+# job's environment. VM names the server each function is about: the main server, unless a caller says another, as
+# `VM=mh-server-1 vm_login` does. deploy/shutdown.sh reads the added servers here too.
+VM=${VM:-mh-vm}
 
 # vm_ssh COMMAND [SECONDS]: runs COMMAND on the VM, and drops the connection after SECONDS (default 1500).
 vm_ssh() {
-  timeout "${2:-1500}" gcloud compute ssh mh-vm --zone "$ZONE" --project "$PROJECT" --tunnel-through-iap --quiet \
+  timeout "${2:-1500}" gcloud compute ssh "$VM" --zone "$ZONE" --project "$PROJECT" --tunnel-through-iap --quiet \
     --command "$1"
 }
 
@@ -38,7 +40,7 @@ vm_startup() {
 # "running", "ok <commit>", or "failed <commit>" with what happened after it. Nothing when there is no VM or it
 # cannot be read.
 vm_report() {
-  gcloud compute instances get-guest-attributes mh-vm --zone "$ZONE" --project "$PROJECT" \
+  gcloud compute instances get-guest-attributes "$VM" --zone "$ZONE" --project "$PROJECT" \
     --query-path mh/boot --format='value(value)' 2>/dev/null || true
 }
 
@@ -95,4 +97,53 @@ vm_await() {
     fi
     sleep 15
   done
+}
+
+# vm_servers: the servers that hold only task sandboxes, as Google Cloud lists them: a line each, with its name, machine
+# type, address and status, and a tab between them. Nothing when there are none. A list that cannot be read is tried
+# three times, and then fails: no answer never means there are none.
+vm_servers() {
+  local try found
+  for try in 1 2 3; do
+    if found=$(gcloud compute instances list --project "$PROJECT" --zones "$ZONE" \
+      --filter='name ~ "^mh-server-[1-9][0-9]*$"' \
+      --format='value(name,machineType.basename(),networkInterfaces[0].networkIP,status)'); then
+      [ -z "$found" ] || echo "$found"
+      return 0
+    fi
+    [ "$try" = 3 ] || sleep 20
+  done
+  return 1
+}
+
+# vm_each FUNCTION NAME...: runs FUNCTION for every server named, all at once, each with VM as its name. Once all have
+# ended it prints what each said, the server's name before each line. FUNCTION says itself what did not work.
+vm_each() {
+  local run=$1 said name
+  shift
+  said=$(mktemp -d)
+  for name in "$@"; do
+    (VM=$name && "$run") >"$said/$name" 2>&1 &
+  done
+  wait
+  for name in "$@"; do sed "s/^/$name: /" "$said/$name"; done
+  rm -rf "$said"
+}
+
+# vm_keep_commit COMMIT: names COMMIT in the server's metadata, with that commit's startup script, so a reboot boots
+# the commit it runs and not the one a deploy named. Tries the change three times.
+vm_keep_commit() {
+  local runs=$1 try
+  git fetch -q --depth=1 origin "$runs" || return 1
+  git show "$runs:deploy/vm/startup.sh" >startup-runs.sh || return 1
+  for try in 1 2 3; do
+    if gcloud compute instances add-metadata "$VM" --zone "$ZONE" --project "$PROJECT" \
+      --metadata "mh-ref=$runs" --metadata-from-file "startup-script=startup-runs.sh"; then
+      return 0
+    fi
+    [ "$try" = 3 ] && break
+    echo "::warning::could not set the VM's metadata (try $try of 3); trying again in $((try * 20)) seconds"
+    sleep $((try * 20))
+  done
+  return 1
 }

@@ -42,8 +42,8 @@ variable "servers" {
 
 variable "server_keys" {
   # Made on the VM by `mh deploy servers --keys`, since only it holds the secret they come from. Sensitive, so no plan
-  # shows one.
-  description = "Each of those servers' key, by its name: what its sandbox agent takes calls with."
+  # shows one. Only the servers a deploy makes are here: one that is there keeps the key it was made with.
+  description = "The key of each server this apply makes, by its name: what its sandbox agent takes calls with."
   type        = map(string)
   default     = {}
   sensitive   = true

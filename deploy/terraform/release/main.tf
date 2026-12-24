@@ -166,13 +166,18 @@ resource "google_compute_instance" "server" {
     mh-ref = var.commit
     # What startup.sh reads to run boot-server.sh in place of boot.sh.
     mh-role = "server"
-    # The one key its sandbox agent takes calls with (src/meta_harness/clients.py server_key).
-    mh-server-key = var.server_keys[each.key]
+    # The one key its sandbox agent takes calls with (src/meta_harness/clients.py server_key). The deploy that makes
+    # the server gives it, and no later one reads it (ignore_changes below).
+    mh-server-key = lookup(var.server_keys, each.key, "")
     # The VM's address inside the network: the only place its task sandboxes find the HTTP Gateway.
     mh-main-address         = local.vm_ip
     enable-guest-attributes = "TRUE"
     enable-oslogin          = "TRUE"
     startup-script          = file("${path.module}/../../vm/startup.sh")
+  }
+
+  lifecycle {
+    ignore_changes = [metadata["mh-server-key"]]
   }
 }
 

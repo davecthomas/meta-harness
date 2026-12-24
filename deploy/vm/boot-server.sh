@@ -153,6 +153,10 @@ main() {
   address=$(metadata network-interfaces/0/ip)
   main_server=$(metadata attributes/mh-main-address)
   key=$(metadata attributes/mh-server-key)
+  if ! [[ "$key" =~ ^[0-9a-f]{64}$ ]]; then
+    log "this server was made without a key of its own, so the main server cannot call it. Remove it and add another."
+    false
+  fi
   # Where the agent answers, for the check of its health (services.sh).
   HEALTH_ADDRESS=$address
   umask 077
