@@ -70,7 +70,7 @@ from meta_harness.health import assess, deploys, rules, store
 from meta_harness.health import settings as health_settings
 from meta_harness.outbound import credentials
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import issue_builder
+from meta_harness.planner import issue_builder, own_edits
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness.trackers.base import CLOSED_WONT_DO, TODO, Issue, Source, TrackerError, scheme_of
 from meta_harness import errors
@@ -933,7 +933,7 @@ async def _reopen(writer: Any, problem: dict[str, Any], by: str, now: datetime) 
         lines += ["", *assess.found_text(found)]
     try:
         await _relabel(writer, row)
-        await writer.set_status(ref, TODO)
+        await own_edits.move(writer, ref, TODO)
         await _comment(writer, ref, "\n".join(lines))
     except (TrackerError, ValueError) as err:
         raise FilingError(f"the tracker would not open {ref} again: {err}. Press File issue again later") from err
@@ -1205,7 +1205,7 @@ async def follow(
                 # A bug: the issue opens again and says so, with the label its problem decides on first, so a goal
                 # that watches the label never takes up a held one.
                 await _relabel(writer, row)
-                await writer.set_status(ref, TODO)
+                await own_edits.move(writer, ref, TODO)
                 await _told(writer, problem, update_text(problem, row.get("noted"), BACK, untold), untold, now)
                 await asyncio.to_thread(
                     _set, signature, issue_closed_at=None, issue_closed_as=None, noted=_noted(problem), noted_at=now
@@ -1327,11 +1327,10 @@ async def _rewrite_and_take_back(
     problem["summary"] = found.reports
     title = scrub(found.title or found.reports, named)[:TITLE_CHARS]
     text = scrub(body(problem, found, health.repo, named), named)
-    await writer.rewrite(
-        ref,
-        await outbound.for_tracker(title, ref, outbound.TITLE, outbound.GENERATED),
-        await outbound.for_tracker(text, ref, outbound.BODY, outbound.GENERATED),
-    )
+    new_title = await outbound.for_tracker(title, ref, outbound.TITLE, outbound.GENERATED)
+    new_body = await outbound.for_tracker(text, ref, outbound.BODY, outbound.GENERATED)
+    async with own_edits.edit(writer, ref, outbound.GENERATED) as issue:
+        await issue.rewrite(new_title, new_body)
     await asyncio.to_thread(_set, signature, summary_told=found.reports, summary_told_at=now)
     added = await take_back.take_back(goal, MUXXY_HEALTH, [(ref, repo)], events, tracker)
     if added:

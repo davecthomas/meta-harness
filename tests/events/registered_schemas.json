@@ -3963,6 +3963,22 @@
     ],
     "type": "object"
   },
+  "task_stop_changed v1": {
+    "type": "object",
+    "properties": {
+      "stop": {
+        "type": "string"
+      },
+      "what": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "stop",
+      "what"
+    ],
+    "additionalProperties": true
+  },
   "task_standing v5": {
     "type": "object",
     "properties": {

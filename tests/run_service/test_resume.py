@@ -4,6 +4,7 @@ The RunTask workflow runs against the review loop's scripted activities, with st
 and for resume_state, which reads the pull request and the earlier runs. No model, gateway or GitHub is called.
 """
 
+import logging
 from dataclasses import replace
 
 import pytest
@@ -13,11 +14,14 @@ from temporalio.testing import ActivityEnvironment
 from temporalio.worker import Worker
 
 from meta_harness import code_hosts, said
+from meta_harness.code_hosts import CodeHostError
 from meta_harness.events.client import stable_event_id
+from meta_harness.run_service import base_activities
 from meta_harness.run_service.resume_activities import ResumeState, author_of
 from meta_harness.run_service.shared import (
     WAITS_FOR_BASE,
     Attempt,
+    ChecksResult,
     PublishResult,
     RouteRecord,
     RunTaskInput,
@@ -25,6 +29,7 @@ from meta_harness.run_service.shared import (
     TaskStatusRequest,
 )
 from meta_harness.run_service.workflows import RunTask
+from meta_harness.stop_steps.stops import Commits
 
 from .test_replay import HISTORIES, _public, _task_activities
 from .test_review_loop import AUTHOR, CHANGES, CLEAN, LIMIT_LOW, QUEUE, REPO, Script, env  # noqa: F401 - env is a fixture
@@ -362,6 +367,89 @@ async def test_a_merge_asked_for_whose_base_came_in_without_changing_the_diff_me
 
     assert result.outcome == "merged" and not script.runs, "no review: only the base came in"
     assert script.waited_on == ["c9"], "the new head's checks run"
+
+
+async def test_a_status_says_where_its_pull_request_stands_and_its_last_commit_that_changed_the_work(env):  # noqa: F811
+    """A stop keeps both: a head that only brought the base in is not the work a person pushed."""
+    script = Script(verdicts=[CHANGES, CLEAN], bases=[("head_changed", "c5b", "same")])
+
+    _, statuses = await _resume(env, script, "review", replace(_open(), work_sha="c4"))
+    stood = list(dict.fromkeys((s.pull_head, s.work_sha) for s in statuses))
+
+    assert stood == [
+        ("", ""),  # the workflow has not read the pull request yet
+        ("c5", "c4"),  # the head it stopped at had only brought the base in
+        ("c5b", "c4"),  # and so does the next one
+        ("c0", "c0"),  # a fix is new work
+    ]
+
+
+@pytest.mark.parametrize(("same", "work"), [(True, "c5"), (False, "c9")])
+async def test_a_newer_commit_that_a_wait_for_checks_found_is_new_work_unless_it_only_brought_the_base_in(
+    env,  # noqa: F811
+    same: bool,
+    work: str,
+):
+    replaced = ChecksResult(state="replaced", head="c9", same_diff=same)
+    script = Script(checks={"c5": replaced}, verdicts=[CLEAN])
+
+    result, statuses = await _resume(env, script, "review", _open())
+
+    assert result.outcome == "clean"
+    assert (statuses[-1].pull_head, statuses[-1].work_sha) == ("c9", work)
+
+
+async def test_a_base_brought_in_again_and_again_before_the_merge_is_no_new_work(env):  # noqa: F811
+    again = [("head_changed", "c8", "same"), ("head_changed", "c9", "same"), "merged"]
+    script = Script(verdicts=[CLEAN], auto_merge=True, merges=again)
+
+    result, statuses = await _resume(env, script, "review", _open(), goal_id="g-1")
+
+    assert result.outcome == "merged"
+    assert (statuses[-1].pull_head, statuses[-1].work_sha) == ("c9", "c5")
+
+
+@pytest.mark.parametrize(
+    ("stood", "same", "work", "compared"),
+    [
+        pytest.param(Commits("c5", "c4"), None, "c4", False, id="the head did not move"),
+        pytest.param(Commits("c3", "c2"), True, "c2", True, id="a person merged the base in"),
+        pytest.param(Commits("c3", "c2"), False, "c5", True, id="a person pushed work"),
+        pytest.param(Commits("c3", "c2"), CodeHostError("GitHub answered 502"), "c5", True, id="nobody can compare"),
+        pytest.param(None, None, "c5", False, id="the task's row does not say"),
+        pytest.param(RuntimeError("the store is down"), None, "c5", False, id="the store cannot say"),
+    ],
+)
+async def test_a_resume_keeps_the_last_commit_of_work_unless_a_newer_one_changed_it(
+    monkeypatch,
+    caplog,
+    stood: Commits | Exception | None,
+    same: bool | Exception | None,
+    work: str,
+    compared: bool,
+):
+    """No workflow watched while the task was stopped, so a person may have pushed, or merged the base in."""
+    asked: list[tuple[str, ...]] = []
+
+    def answered(answer: object) -> object:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    async def same_diff(repo: str, base: str, before: str, after: str) -> object:
+        asked.append((repo, base, before, after))
+        return answered(same)
+
+    monkeypatch.setattr(base_activities, "_stood_at", lambda task_id, pr_url: answered(stood))
+    monkeypatch.setattr(code_hosts.GitHub, "same_diff", staticmethod(same_diff))
+
+    with caplog.at_level(logging.WARNING):
+        got = await base_activities.stands_at("t-1", REPO, "main", PR, "c5")
+
+    assert got == Commits("c5", work)
+    assert asked == ([(REPO, "main", "c3", "c5")] if compared else [])
+    unread = [said for said in (stood, same) if isinstance(said, Exception)]
+    assert all(any(str(said) in r.getMessage() for r in caplog.records) for said in unread), "the log says why"
 
 
 async def test_a_merge_an_operator_asked_for_still_merges_after_the_base_came_in_with_auto_merge_off(env):  # noqa: F811

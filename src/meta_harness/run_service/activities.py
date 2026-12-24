@@ -49,6 +49,7 @@ from collections.abc import Awaitable, Callable, Collection, Mapping
 from typing import Any
 
 import httpx
+from psycopg.types.json import Jsonb
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
@@ -87,6 +88,7 @@ from meta_harness import code_hosts
 from meta_harness.config import skills as shipped_skills
 from meta_harness.scheduler.client import SchedulerClient
 from meta_harness.supervisor import failures
+from meta_harness.run_service.base_activities import same_work
 from meta_harness.run_service.prompt_activities import REVIEW_SKILL, loop_template
 from meta_harness.planner.tracker import task_text
 from meta_harness.tasks import kinds as task_kinds
@@ -541,6 +543,8 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
         told = await _beating(progress, _guidance(tag, request, ref))
     try:
         grant_key = await _beating(progress, _issue_grant(tag, request, info.workflow_id))
+        if not progress.get("started"):
+            await _beating(progress, _keep_start(tag, request, ref, int(progress["disk_limit_gb"])))
         async with harness_client.client(box) as client:
             reattached = await _start_or_reattach(client, tag, request, grant_key, progress, box.url, told)
             progress["started"] = True
@@ -573,6 +577,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                         break
             except asyncio.CancelledError:
                 if await _on_cancel(client, tag):
+                    await _keep_end(tag, run_id, progress)
                     await _revoke_grant(tag, run_id)
                     await _beating(progress, _release(tag, run_id, ref))
                 raise
@@ -586,6 +591,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             over = disk.result() if disk.done() and not disk.cancelled() else ""
             if over:
                 # The run is over its disk limit: its container and folders go now, so the disk is free again.
+                await _keep_end(tag, run_id, progress)
                 await _revoke_grant(tag, run_id)
                 await _beating(progress, _release(tag, run_id, ref))
                 freed = disk_watch.free(ref, run_id)
@@ -608,9 +614,13 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 )
             if finished is None:
                 raise ApplicationError("the event stream ended before run_finished", type="HarnessUnavailable")
+            await _keep_end(tag, run_id, progress, finished)
             usage = await client.get("/usage", params={"run_id": run_id})
             record = await summaries.fetch(client, run_id)
     except ApplicationError as err:
+        # On its last try too: nothing after this one knows how many turns the run finished. It may be going still.
+        if err.non_retryable or _last_try(info):
+            await _keep_end(tag, run_id, progress, going=not err.non_retryable)
         # No later attempt will re-attach, so nothing needs the per-run sandbox or the grant.
         if err.non_retryable:
             await _revoke_grant(tag, run_id)
@@ -1078,6 +1088,7 @@ async def cleanup_run(run_id: str) -> CleanupResult:
     """
     ref = ref_for(activity.info().workflow_id)
     tag = f"[{run_id} cleanup]"
+    await _keep_end(tag, run_id)
     spent = await _revoke_grant(tag, run_id)
     return CleanupResult(grant_spent_usd=spent, sandbox_left=await _release(tag, run_id, ref))
 
@@ -1570,6 +1581,108 @@ def _write_cost(run_id: str, spent: Decimal | None) -> None:
         )
 
 
+async def _keep_start(tag: str, request: HarnessRequest, ref: str, disk_gb: int) -> None:
+    """Keeps when the run started, what it started from and what it may use, in its run_cost row: the base commit of its
+    clone, and its turns, minutes, dollars and disk. The run's record takes them when it is written, after the run
+    (task_activities._insert_run), so a run its task's cancel ended has them too. The run goes on without them.
+
+    It has its grant by now. The row says so too, and is made here when the store could not take it then. A run that
+    is taken up again keeps what it started from first. It is going again, so how it had stopped is taken away, and its
+    start moves on by as long as it stood still: from there to its stop is the time it worked."""
+    from meta_harness.run_service import guidance
+
+    profile, run_id = request.candidate.profile, request.run_id
+    limits = {
+        "turns": profile.get("max_turns"),
+        "minutes": profile.get("max_minutes"),
+        "usd": request.spend_limit_usd,
+        "disk_gb": disk_gb,
+    }
+    base = None
+    if request.repo:
+        clone = code_hosts.reader(sandbox.workspace_for(ref, run_id), sandbox.git_dir_for(ref, run_id))
+        try:
+            base = await guidance.base_of(clone)
+        except Exception as err:  # noqa: BLE001 - only the base is missing
+            activity.logger.warning(
+                "%s could not read run %s's base commit: %s", tag, run_id, err, extra={"problem": "work"}
+            )
+
+    def write() -> None:
+        with db.session(autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO run_service.run_cost AS kept (run_id, started_at, base_sha, limits) "
+                "VALUES (%s, now(), %s, %s) ON CONFLICT (run_id) DO UPDATE SET "
+                "started_at = coalesce(kept.started_at + (now() - kept.stopped_at), kept.started_at, now()), "
+                "stopped_at = NULL, turns = NULL, "
+                "base_sha = coalesce(kept.base_sha, EXCLUDED.base_sha), limits = coalesce(kept.limits, EXCLUDED.limits)",
+                (run_id, base, Jsonb(limits)),
+            )
+
+    try:
+        await asyncio.to_thread(write)
+    except Exception as err:  # noqa: BLE001 - only the record of its start is missing
+        activity.logger.warning(
+            "%s could not keep what run %s started from in the run service's store: %s",
+            tag,
+            run_id,
+            err,
+            extra={"problem": "outside"},
+        )
+
+
+# The longest the record of a run's end takes. Past it the run goes on without that.
+KEEP_END_SECONDS = 5.0
+
+
+async def _keep_end(
+    tag: str,
+    run_id: str,
+    progress: dict[str, Any] | None = None,
+    finished: dict[str, Any] | None = None,
+    *,
+    going: bool = False,
+) -> None:
+    """Keeps when the run stopped and the turns it finished, in its run_cost row, before its grant and its sandbox go.
+    What is kept already stays, and a run with no row had no grant and is left without one. The run's record takes both
+    from there (task_activities._insert_run).
+
+    finished: the run's own last event, which says both. A run that was stopped has stopped now, and its turns are those
+    run_harness saw finish. progress: what run_harness has of the run, which this heartbeats with, and which says that
+    its end is kept, so it is written once. A cleanup has none and says no turns: when run_harness could not keep them
+    either, nobody knows how many there were. going: nobody saw the run stop, so only its turns are kept."""
+    known = progress or {}
+    if known.get("end_kept"):
+        return
+    at, turns = None, known.get("turns")
+    if finished is not None:
+        at, turns = finished.get("time"), finished["data"].get("turns")
+
+    def write() -> None:
+        with db.session(autocommit=True) as conn:
+            conn.execute(
+                "UPDATE run_service.run_cost SET turns = coalesce(turns, %s), "
+                "stopped_at = coalesce(stopped_at, %s::timestamptz, CASE WHEN %s THEN NULL ELSE now() END) "
+                "WHERE run_id = %s",
+                (turns, at, going, run_id),
+            )
+
+    writing = asyncio.wait_for(asyncio.to_thread(write), KEEP_END_SECONDS)
+    try:
+        await (writing if progress is None else _beating(progress, writing))
+    except Exception as err:  # noqa: BLE001 - only the record of its end is missing
+        activity.logger.warning(
+            "%s could not keep when run %s stopped in the run service's store: %s",
+            tag,
+            run_id,
+            str(err) or "no answer in time",
+            extra={"problem": "outside"},
+        )
+        return
+    if progress is not None:
+        progress["end_kept"] = True
+
+
 async def _kept_cost(tag: str, run_id: str) -> tuple[bool, Decimal | None] | None:
     """Whether run_cost has a row for the run, and the cost kept in it. None: the store cannot be read."""
 
@@ -1708,11 +1821,19 @@ async def _on_cancel(client: remote.Remote, tag: str) -> bool:
 
 
 def _progress_from(heartbeat_details: object) -> dict[str, Any]:
-    """What an earlier attempt saw, from its last heartbeat: the last event id, the files and the answer."""
-    progress: dict[str, Any] = {"last_event_id": 0, "files_changed": [], "answer": None}
+    """What an earlier attempt saw, from its last heartbeat: the last event id, the turns finished up to it, the files
+    and the answer. turns: None when that attempt was of code from before they were counted, so nobody knows them."""
+    progress: dict[str, Any] = {"last_event_id": 0, "turns": 0, "files_changed": [], "answer": None}
     if isinstance(heartbeat_details, (list, tuple)) and heartbeat_details and isinstance(heartbeat_details[-1], dict):
-        progress.update(heartbeat_details[-1])
+        seen = heartbeat_details[-1]
+        progress.update({"turns": None} | seen if seen.get("last_event_id") else seen)
     return progress
+
+
+def _last_try(info: activity.Info) -> bool:
+    """Whether Temporal makes no other attempt at this activity once this one fails."""
+    policy = info.retry_policy
+    return policy is not None and 0 < policy.maximum_attempts <= info.attempt
 
 
 # The failure a run ends with when a service it was given stopped under it (sandbox.lost_service).
@@ -1777,6 +1898,8 @@ def _record(progress: dict[str, Any], event: dict[str, Any]) -> None:
         progress["files_changed"].append(data["path"])
     if event["type"] == "turn_finished":
         progress["answer"] = _answer_after(progress.get("answer"), data)
+        if progress.get("turns") is not None:
+            progress["turns"] += 1
 
 
 def _answer_after(current: str | None, data: dict[str, Any]) -> str | None:
@@ -2041,7 +2164,8 @@ async def _answer(
             state="stopped", passed=passed, inherited=inherited, cause=cause, system=system, stopped=stopped
         )
     if state == "replaced":
-        return ChecksResult(state="replaced", passed=passed, inherited=inherited, head=head)
+        same = await same_work(request.repo, request.base, request.head_sha, head)
+        return ChecksResult(state="replaced", passed=passed, inherited=inherited, head=head, same_diff=same)
     if state == "passed":
         return ChecksResult(state="passed", passed=passed, inherited=inherited)
     # Never a pass for a state this does not know: a check to run again, or a state added later.

@@ -695,6 +695,33 @@ def cause_of(reason_kind: str | None, facts: dict[str, Any] | None) -> str:
     return ""
 
 
+# The end reasons of a run that did its work, so they say nothing of why its task stopped. `blocked` and `needs_work`
+# are not among them: a run that ends so has finished too, but it names what is in the way.
+DID_ITS_WORK = frozenset({"completed", "stopped_by_operator"})
+
+
+def attempts_cause(ends: Iterable[tuple[str, int]]) -> str:
+    """What parallel attempts that all stopped ended on, from what each ended on (its end reason, or its error's type)
+    and the turns it took: the cause they share. Only the record of their stop reads it (stop_steps/stops.py): the Task
+    Manager's rules and every page go on as the stop's kind says.
+
+    An attempt that did its work was paused with its goal, and had too little of its share of the spend limit left to go
+    on. When they differ, it is an outage only if each one was, which is what their stop's kind says already: empty.
+    Otherwise it is the cause of the attempt that took the most turns, of those that met no outage, since an outage
+    says nothing of the work."""
+    causes = [(NO_GRANT if end in DID_ITS_WORK else end, turns) for end, turns in ends if end]
+    if len({cause for cause, _ in causes}) == 1:
+        return causes[0][0]
+    works = [(cause, turns) for cause, turns in causes if not _let_down(cause)]
+    return max(works, key=lambda end: end[1])[0] if works else ""
+
+
+def _let_down(end: str) -> bool:
+    """Whether a run that ended on this was let down by a system it needs, whatever its work was."""
+    cause = CAUSES.get(end)
+    return cause is not None and cause.decision in ("retry_free", "retry", "wait") and not cause.unmerged
+
+
 def wrapped_cause(reason_kind: str, facts: dict[str, Any]) -> str:
     """The cause a stop that wraps an inner review loop's end records (merge_fix_unresolved): the cause that loop ended
     on, its `cause` fact when the table knows it, else its kind. Not a check that stopped (CHECK_CAUSES): the Task

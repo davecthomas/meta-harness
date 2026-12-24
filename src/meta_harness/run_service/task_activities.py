@@ -238,6 +238,8 @@ async def set_task_status(request: TaskStatusRequest) -> str:
         fields.update(reason_kind=request.reason_kind, reason_facts=request.reason_facts or {})
     if request.waiting_on is not None:
         fields["waiting_on"] = request.waiting_on
+    if request.pull_head and request.work_sha:
+        fields.update(pull_head=request.pull_head, work_sha=request.work_sha)
     try:
         task = await asyncio.to_thread(
             lambda: _tasks().set_status(request.task_id, request.status, request.reason or None, **fields)
@@ -298,10 +300,19 @@ async def record_route(record: RouteRecord) -> None:
 def _insert_run(record: AttemptRecord) -> None:
     a, h = record.attempt, record.harness
     with db.session(autocommit=True) as conn, conn.transaction():
+        # When the run worked, what it started from, what it was allowed and the turns it finished, kept beside its cost
+        # as it started and as it stopped (activities._keep_start and _keep_end).
+        kept = conn.execute(
+            "SELECT started_at, stopped_at, base_sha, limits, turns FROM run_service.run_cost WHERE run_id = %s",
+            (a.run_id,),
+        ).fetchone()
+        started, stopped, base, limits, turns = kept or (None,) * 5
         conn.execute(
             "INSERT INTO run_service.run (id, task_id, attempt_no, route_tier, candidate, harness_profile, model, "
-            "decision, detail, status, end_reason, turns, tokens_in, tokens_out, spent_usd, files_changed, pr_review) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+            "decision, detail, status, end_reason, turns, tokens_in, tokens_out, spent_usd, files_changed, pr_review, "
+            "started_at, stopped_at, base_sha, limits, ended_on) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (id) DO NOTHING",
             (
                 a.run_id,
                 record.task_id,
@@ -314,12 +325,17 @@ def _insert_run(record: AttemptRecord) -> None:
                 a.detail,
                 h.status if h else None,
                 h.end_reason if h else None,
-                h.turns if h else None,
+                h.turns if h else turns,
                 h.tokens_in if h else None,
                 h.tokens_out if h else None,
                 Decimal(a.spent_usd),
                 Jsonb(h.files_changed if h else []),
                 a.pr_review,
+                started,
+                stopped,
+                base,
+                Jsonb(limits) if limits is not None else None,
+                record.ended_on or None,
             ),
         )
 

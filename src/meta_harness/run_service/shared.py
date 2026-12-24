@@ -433,6 +433,10 @@ class TaskStatusRequest:
     reason_facts: dict[str, Any] = field(default_factory=dict)
     # What the task waits on from now, as its waiting_on names it: "" ends the wait, None leaves it as it is.
     waiting_on: str | None = None
+    # The pull request's head as the workflow knows it, and its last commit that changed the work: one that only brings
+    # the base in does not count. Empty before the workflow has a pull request, and in a request from before them.
+    pull_head: str = ""
+    work_sha: str = ""
 
 
 @dataclass
@@ -462,6 +466,9 @@ class AttemptRecord:
     attempt: Attempt
     candidate: Candidate
     harness: HarnessResult | None = None
+    # What a run with no harness result ended on, "" for one that only its task's cancel ended: the type of the error, or
+    # the end reason of a result that the cancel met.
+    ended_on: str = ""
 
 
 @dataclass
@@ -552,8 +559,10 @@ class ChecksResult:
     cause: str = ""
     system: str = ""
     stopped: list[StoppedCheck] = field(default_factory=list)
-    # For replaced: the pull request's head now, which the review loop goes on at.
+    # For replaced: the pull request's head now, which the review loop goes on at. And whether that head only brought the
+    # base in, so the last commit that changed the work stays the one it was. False in a result from before the field.
     head: str = ""
+    same_diff: bool = False
 
 
 # How a task ends when its run changed nothing because the base branch already has the work: its outcome, and

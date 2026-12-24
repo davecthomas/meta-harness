@@ -3,7 +3,7 @@
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness.run_service import task_activities
-from meta_harness.run_service.shared import PublishedRecord, PublishResult
+from meta_harness.run_service.shared import PublishedRecord, PublishResult, TaskStatusRequest
 
 
 async def test_an_opened_pull_request_is_saved_on_the_running_task_before_its_event(monkeypatch):
@@ -33,6 +33,24 @@ async def test_an_opened_pull_request_is_saved_on_the_running_task_before_its_ev
         ("set_status", "t-1", "running", {"pr_url": "https://github.com/o/r/pull/9", "head_sha": "abc"}),
         ("emit", "pull_request_opened", "https://github.com/o/r/pull/9"),
     ]
+
+
+async def test_a_status_is_sent_with_where_its_pull_request_stands_once_it_has_one(monkeypatch):
+    sent: list[dict] = []
+
+    class Tasks:
+        def set_status(self, task_id, status, reason=None, **fields):
+            sent.append(fields)
+            return {"id": task_id, "status": status}
+
+    monkeypatch.setattr(task_activities, "_tasks", lambda: Tasks())
+    stands = TaskStatusRequest("t-1", "review_unresolved", "its fixes are used up", pull_head="c6", work_sha="c5")
+
+    await ActivityEnvironment().run(task_activities.set_task_status, stands)
+    await ActivityEnvironment().run(task_activities.set_task_status, TaskStatusRequest("t-1", "failed", "it broke"))
+
+    assert (sent[0]["pull_head"], sent[0]["work_sha"]) == ("c6", "c5")
+    assert "pull_head" not in sent[1] and "work_sha" not in sent[1]
 
 
 def test_no_task_runs_without_a_spend_limit_and_none_above_the_ceiling(monkeypatch):

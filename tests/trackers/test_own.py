@@ -69,7 +69,9 @@ async def test_done_closes_the_issue_and_its_progress_is_kept_with_it():
     own = OwnTracker()
     made = await own.create_issue(REPO, "The store", BODY, ["x"])
 
-    assert await own.set_status(made.ref, IN_PROGRESS) and not await own.set_status(made.ref, IN_PROGRESS)
+    assert await own.set_status(made.ref, IN_PROGRESS) == IN_PROGRESS and not await own.set_status(
+        made.ref, IN_PROGRESS
+    )
     assert (await own.read(made.ref)).state == "open"
     await own.link_pull_request(made.ref, "https://github.com/o/r/pull/9", "The store")
     assert await own.comment(made.ref, "A pull request is open.") == ""
@@ -190,7 +192,7 @@ class Primary:
 
     async def set_status(self, ref, status):
         self.calls.append(("set_status", ref))
-        return True
+        return status
 
     async def comment(self, ref, body):
         self.calls.append(("comment", ref))

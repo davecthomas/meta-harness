@@ -68,7 +68,7 @@ from typing import Any
 
 from meta_harness import ai, errors, issue_text, logins, outbound, spend
 from meta_harness.outbound import credentials
-from meta_harness.planner import assignees, completing, copies, filings, muxxy_devs, ready, sizing, splits
+from meta_harness.planner import assignees, completing, copies, filings, muxxy_devs, own_edits, ready, sizing, splits
 from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
 from meta_harness.run_service import provenance, writing
 from meta_harness.trackers.base import TrackerError, has_section, with_section
@@ -518,16 +518,18 @@ async def write_sections(
         outbound.Blocked: A text could not be checked for credentials.
     """
     added = [] if added is None else added
-    if sections and (whose := await asyncio.to_thread(muxxy_devs.people, [signed.by])):
+    if not sections:
+        return added
+    if whose := await asyncio.to_thread(muxxy_devs.people, [signed.by]):
         # The tracker names Muxxy as who changed the issue, so the person whose words these are is kept here.
         await asyncio.to_thread(muxxy_devs.keep, ref, whose)
-    for heading, text in sections:
-        title = await outbound.for_tracker(heading, ref, outbound.TITLE, outbound.FIXED)
-        said = await outbound.for_tracker(text, ref, outbound.BODY, source, provenance=signed)
-        await writer.add_section(ref, title, said)
-        added.append(heading)
-    if sections:
-        await writer.mark(ref)
+    async with own_edits.edit(writer, ref, source) as issue:
+        for heading, text in sections:
+            title = await outbound.for_tracker(heading, ref, outbound.TITLE, outbound.FIXED)
+            said = await outbound.for_tracker(text, ref, outbound.BODY, source, provenance=signed)
+            await issue.add_section(title, said)
+            added.append(heading)
+    await writer.mark(ref)
     return added
 
 

@@ -7,7 +7,7 @@ import pytest
 from meta_harness.events.client import stable_event_id
 from meta_harness.events.types import by_key
 from meta_harness.planner import progress, sweep
-from meta_harness.run_service import events as run_events
+from meta_harness.run_service import base_activities, events as run_events
 from meta_harness import code_hosts
 from meta_harness import said
 from meta_harness.code_hosts import (
@@ -21,6 +21,7 @@ from meta_harness.code_hosts import (
     CodeHostError,
     PullRequest,
 )
+from meta_harness.stop_steps.stops import Commits
 from meta_harness.supervisor import pulls
 from meta_harness.tasks.client import TaskApiError
 import checks_said
@@ -63,6 +64,7 @@ class Tasks:
         if only_from and self.tasks[task_id]["status"] != only_from:
             raise TaskApiError(409, f"the task is {self.tasks[task_id]['status']} now, not {only_from}")
         self.moves.append((task_id, status, reason))
+        self.said = fields
         self.tasks[task_id]["status"] = status
         return self.tasks[task_id]
 
@@ -160,11 +162,23 @@ async def test_each_pull_request_of_a_task_has_its_end_recorded_once():
     assert ids[2] == run_events.stable_id("t-r", "pull_request_merged", f"https://github.com/{REPO}/pull/42")
 
 
-async def test_a_pull_request_closed_without_merging_cancels_its_task():
+@pytest.mark.parametrize(
+    ("same", "work"), [(True, "w1"), (False, "abc123")], ids=["its base was brought in", "its work changed"]
+)
+async def test_a_pull_request_closed_without_merging_cancels_its_task(monkeypatch, same: bool, work: str):
+    """A person pushed to it since the task's last status, and no workflow saw that head: the cancel says it."""
+
+    async def same_work(repo: str, base: str, before: str, after: str) -> bool:
+        assert (repo, base, before, after) == (REPO, "main", "h1", "abc123")
+        return same
+
+    monkeypatch.setattr(base_activities, "_stood_at", lambda task_id, pr_url: Commits("h1", "w1"))
+    monkeypatch.setattr(base_activities, "same_work", same_work)
     tasks = Tasks(_task("t-2", 12, status="review_unresolved"))
     result, events = await _watch(tasks, Host({12: _pull(12, "closed")}))
 
     assert tasks.moves == [("t-2", "canceled", "its pull request was closed without merging")]
+    assert tasks.said == {"pull_head": "abc123", "work_sha": work}
     assert result.canceled == ["t-2"]
     [event] = events.events
     assert event["event_type"] == "pull_request_closed"

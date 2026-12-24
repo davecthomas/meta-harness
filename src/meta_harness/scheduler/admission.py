@@ -120,18 +120,17 @@ def areas_for(task: dict) -> list[str]:
 def has_open_pull_request(task: dict) -> bool:
     """Whether the task's pull request is open, so its paths stay held until it merges or closes. A task that ended
     `ready` or `review_unresolved` has one, and so does a queued task sent back to it (to merge it, or to its
-    review) and a running task once its pull request is recorded. A task started over (`restart`) writes a new
-    change, and its run closes the old pull request first: it holds none until its run records the new one. That
-    record ends its `restart` (tasks/store.py set_status), so from then on it holds the new one, and the Task
-    Manager reads it. A canceled or failed task holds its paths no more, even with its pull request left open,
-    since no run works on it."""
+    review) and a running task once its pull request is recorded. A task started over writes a new change, and its run
+    closes the old pull request first: it holds none until its run records the new one (pulls.starting_over). From then
+    on it holds the new one, and the Task Manager reads it. A canceled or failed task holds its paths no more, even with
+    its pull request left open, since no run works on it."""
     if not task.get("pr_url"):
         return False
     if task.get("status") in AT_PULL_REQUEST:
         return True
     if task.get("status") == "queued":
         return task.get("resume") in BACK_TO_PULL_REQUEST
-    return task.get("status") in shown.LIVE and task.get("resume") != "restart"
+    return task.get("status") in shown.LIVE and not pulls.starting_over(task)
 
 
 def _overlap(a: str, b: str) -> bool:

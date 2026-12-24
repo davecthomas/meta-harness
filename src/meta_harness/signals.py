@@ -86,6 +86,11 @@ ROWS = (
     Row("The Task Manager decides who has a task", ("task_standing",), owes=OWNER),
     Row("A task stops, with no step left that Muxxy takes by itself", ("task_stopped",)),
     Row(
+        "A person presses a step on a stopped task, its issue is being split, or its error is fixed",
+        announced.NOTED,
+        owes=OWNER,
+    ),
+    Row(
         "A pull request merges or closes",
         ("pull_request_merged", "pull_request_closed"),
         {
