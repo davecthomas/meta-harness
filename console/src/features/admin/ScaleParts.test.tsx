@@ -70,7 +70,7 @@ test("a drain says who set it and why, with its end when that is known, and leav
 });
 
 test("a read of Now that fails says so in its place", async () => {
-  expect(await drawNow({ detail: "the scheduler did not answer" }, 409)).toMatch(/^Could not read the task sandboxes in use: the scheduler did not answer\./);
+  expect(await drawNow({ detail: "the scheduler did not answer" }, 409)).toBe("Could not read the task sandboxes in use: the scheduler did not answer. The page tries again in 15 seconds.");
   expect(screen.queryByTestId("scale-now")).toBeNull();
 });
 

@@ -1,9 +1,9 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { SandboxRun, ServerState, Task, TaskServer, TaskServers } from "../../api";
-import { changed, forget } from "../../data";
+import { forget } from "../../data";
 import { theme } from "../../theme";
 import { fakeTime, pass } from "../../testClock";
 import { ScaleServers } from "./ScaleServers";
@@ -19,22 +19,23 @@ afterEach(() => {
 const run = (task: string, title: string, minutes: number, more: Partial<SandboxRun> = {}): SandboxRun => ({
   run_id: `${task}:run-1`,
   since: new Date(Date.parse(NOW) - minutes * 60_000).toISOString(),
-  task: { id: task, title, repo: "o/r", task_type: "code", status: "running", external_ref: "github:o/r#55", pr_url: null } as unknown as Task,
+  // Its task has run for longer than the run has had its task sandbox, and changed last in another order than any here.
+  task: {
+    id: task, title, repo: "o/r", task_type: "code", status: "running", external_ref: "github:o/r#55", pr_url: null,
+    running_since: new Date(Date.parse(NOW) - (minutes + 617) * 60_000).toISOString(), status_changed_at: new Date(Date.parse(NOW) - minutes * 60_000).toISOString(),
+  } as unknown as Task,
   owner: "Ada",
   ...more,
 });
 const server = (more: Partial<TaskServer> = {}): TaskServer => ({ name: "Main server", machine_type: "e2-highmem-16", room: 7, state: "ready", in_use: 0, why: "", runs: [], ...more });
 
-async function show(answer: TaskServers): Promise<{ reads: string[] }> {
-  const reads: string[] = [];
+async function show(answer: TaskServers): Promise<void> {
   vi.stubGlobal("fetch", (url: string) => {
-    reads.push(url);
     const body = url === "/v1/costs/scale/servers" ? answer : { needs: [] };
     return Promise.resolve(new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }));
   });
   render(<MantineProvider theme={theme}><MemoryRouter><ScaleServers /></MemoryRouter></MantineProvider>);
   await pass(0);
-  return { reads };
 }
 
 const boxes = (name: string) => [...within(screen.getByRole("region", { name })).getByTestId("server-boxes").children] as HTMLElement[];
@@ -106,11 +107,46 @@ test("a task with two task sandboxes shows twice, and the row of its base check 
 });
 
 test("what waits is listed in the order it was served, each with how long it has waited", async () => {
-  await show({ servers: [server()], waiting: [run("t-3", "Next to start", 4), run("t-4", "After it", 60)] });
+  await show({ servers: [server()], waiting: [run("t-3", "Next to start", 4), run("t-4", "After it", 60), run("t-5", "Changed last", 0.2), run("t-6", "Last to start", 30)] });
   const said = () => rows("Waiting for a task sandbox").map((row) => [row.querySelector("a")?.textContent, /Waiting [\w ]+?(?=Ada)/.exec(row.textContent ?? "")?.[0]]);
-  expect(said()).toEqual([["Next to start", "Waiting 4 minutes"], ["After it", "Waiting 1 hour"]]);
+  expect(said()).toEqual([["Next to start", "Waiting 4 minutes"], ["After it", "Waiting 1 hour"], ["Changed last", "Waiting less than a minute"], ["Last to start", "Waiting 30 minutes"]]);
   await pass(60_000);
-  expect(said()[0][1]).toBe("Waiting 5 minutes");
+  expect(said().map(([, waits]) => waits)).toEqual(["Waiting 5 minutes", "Waiting 1 hour 1 minute", "Waiting 1 minute", "Waiting 31 minutes"]);
+});
+
+test("a list of what waits says how many wait in all, only when it leaves some out", async () => {
+  const waiting = [run("t-3", "Next to start", 4), run("t-4", "After it", 60)];
+  await show({ servers: [server()], waiting, waiting_total: 1212 });
+  expect(screen.getByTestId("scale-waiting").textContent).toContain("Waiting for a task sandboxThe next 2 of 1,212");
+  cleanup();
+  forget();
+  await show({ servers: [server()], waiting, waiting_total: 2 });
+  expect(screen.getByTestId("scale-waiting").textContent).not.toContain("The next");
+});
+
+test("what waits keeps its row when its task was not read", async () => {
+  await show({ servers: [server()], waiting: [run("t-3", "Next to start", 4), run("t-gone", "", 9, { task: null, owner: null })], waiting_total: 2 });
+  const list = within(screen.getByTestId("scale-waiting")).getByTestId("rows-table");
+  expect(within(list).getAllByText(/^Waiting \d+ minutes$/).map((line) => line.textContent)).toEqual(["Waiting 4 minutes", "Waiting 9 minutes"]);
+});
+
+test("a planner's task shows no issue, since its ref is Muxxy's own", async () => {
+  const plans = run("t-7", "Plan the goal", 5);
+  plans.task = { ...plans.task!, task_type: "plan", external_ref: "plan:g-1" };
+  await show({ servers: [server({ in_use: 2, runs: [run("t-1", "Add a README", 3), plans] })], waiting: [] });
+  const [codes, planner] = rows("Main server").map((row) => row.textContent);
+  expect(codes).toContain("#55");
+  expect(planner).not.toMatch(/plan:g-1|g-1/);
+});
+
+test.each<[ServerState, string, string]>([
+  ["ready", "Ready", "good"],
+  ["not_ready", "Not ready", "info"],
+  ["not_answering", "Not answering", "info"],
+])("a server that is %s is no warning to a reader who is not told why", async (state, said, icon) => {
+  await show({ servers: [{ name: "Server 1", machine_type: "e2-highmem-8", room: 3, state, in_use: 0 }] });
+  const label = screen.getByTestId("server-state");
+  expect([label.textContent, label.dataset.state]).toEqual([said, icon]);
 });
 
 test("a reader who is sent no task sees the servers and their boxes, and no list", async () => {
@@ -122,17 +158,9 @@ test("a reader who is sent no task sees the servers and their boxes, and no list
   expect(screen.queryByTestId("scale-waiting")).toBeNull();
 });
 
-test("the servers are read again when a task changes", async () => {
-  const { reads } = await show({ servers: [server()], waiting: [] });
-  const count = () => reads.filter((url) => url === "/v1/costs/scale/servers").length;
-  expect(count()).toBe(1);
-  await act(() => changed({ kinds: ["task"] }));
-  expect(count()).toBe(2);
-});
-
 test("a read that fails says so and what to do", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ detail: "the store is not answering" }), { status: 400, headers: { "Content-Type": "application/json" } })));
   render(<MantineProvider theme={theme}><MemoryRouter><ScaleServers /></MemoryRouter></MantineProvider>);
   await pass(0);
-  expect(screen.getByTestId("read-failed").textContent).toContain("Could not read the servers: ");
+  expect(screen.getByTestId("read-failed").textContent).toBe("Could not read the servers: the store is not answering. The page tries again in 15 seconds.");
 });

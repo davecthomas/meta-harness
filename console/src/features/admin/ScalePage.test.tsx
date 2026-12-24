@@ -2,8 +2,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { AutoscaleStanding, Scale, ScaleSize, VmDemand, VmNow } from "../../api";
+import { api, type AutoscaleStanding, type Scale, type ScaleSize, type VmDemand, type VmNow } from "../../api";
 import { changed, forget } from "../../data";
+import { fakeTime, pass } from "../../testClock";
 import { theme } from "../../theme";
 import { Holds, type Level } from "../../access";
 import { TASK_SANDBOX_INFO } from "../config/advanced";
@@ -186,19 +187,27 @@ test("a planner that has yet to restart, which serves none of the new facts, sti
   expect(screen.queryByTestId("scale-autoscale")).toBeNull();
 });
 
-test("a task's change reads the sandboxes in use and the servers again, and not the sizes", async () => {
+test("the task sandboxes in use and the servers are read again on each change and every 15 seconds, and the sizes are not", async () => {
+  fakeTime();
   const reads: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     reads.push(url);
     return json(url === "/v1/costs/scale" ? SCALE : (LIVE[url] ?? {}));
   });
   render(<MantineProvider theme={theme}><MemoryRouter><ScalePage /></MemoryRouter></MantineProvider>);
-  await screen.findByTestId("scale-now");
-  expect(reads.filter((url) => url.startsWith("/v1/costs/")).sort()).toEqual(["/v1/costs/scale", "/v1/costs/scale/now", "/v1/costs/scale/servers"]);
+  await pass(0);
+  const read = () => reads.splice(0).filter((url) => url.startsWith("/v1/costs/")).sort();
+  const both = ["/v1/costs/scale/now", "/v1/costs/scale/servers"];
+  expect(read()).toEqual(["/v1/costs/scale", ...both]);
   await act(() => changed({ kinds: ["task"] }));
-  expect(reads.filter((url) => url === "/v1/costs/scale")).toHaveLength(1);
-  expect(reads.filter((url) => url === "/v1/costs/scale/now")).toHaveLength(2);
-  expect(reads.filter((url) => url === "/v1/costs/scale/servers")).toHaveLength(2);
+  expect(read()).toEqual(both);
+  // A drain, and the most task sandboxes at once: the sizes change with the config too.
+  await act(() => changed({ kinds: ["config"] }));
+  expect(read()).toEqual(["/v1/costs/scale", ...both]);
+  // Another user's task, and a server that stops, are told by no event.
+  await pass(15_000);
+  expect(read(), "both on one pace, so the tile and the boxes agree").toEqual(both);
+  expect([api.costsScaleNow(), api.costsScaleServers()].map(({ about }) => about.every?.ms)).toEqual([15_000, 15_000]);
 });
 
 test("a price list problem points at its field", () => {

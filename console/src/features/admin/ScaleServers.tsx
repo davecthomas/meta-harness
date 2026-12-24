@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { Center, Group, Loader, Paper, Stack, Text } from "@mantine/core";
 import { api, type SandboxRun, type ServerState, type TaskServer } from "../../api";
 import { useNow } from "../../clock";
-import { ReadFailed } from "../../components/ReadFailed";
+import { ReadFailed, retriesOf } from "../../components/ReadFailed";
 import { Said } from "../../components/Said";
 import { StateLabel, type State } from "../../components/StateLabel";
 import { useData } from "../../data";
@@ -26,7 +26,7 @@ const STATES: Record<ServerState, { state: State; said: string }> = {
 
 export function ScaleServers() {
   const { data: found, error, more } = useData(api.costsScaleServers());
-  const failed = error && <ReadFailed what="the servers" error={error} more={more} />;
+  const failed = error && <ReadFailed what="the servers" error={error} more={more} retries={retriesOf(api.costsScaleServers())} />;
   if (!found) return failed || <Center h={96}><Loader size="sm" aria-label="Loading the servers" /></Center>;
   return (
     <Paper withBorder p="md" data-testid="scale-servers">
@@ -34,7 +34,7 @@ export function ScaleServers() {
       {failed}
       <Stack gap="xl">
         {found.servers.map((server) => <ServerBlock key={server.name} server={server} />)}
-        {!!found.waiting?.length && <Waiting runs={found.waiting} />}
+        {!!found.waiting?.length && <Waiting runs={found.waiting} total={found.waiting_total ?? found.waiting.length} />}
       </Stack>
     </Paper>
   );
@@ -44,13 +44,15 @@ function ServerBlock({ server }: { server: TaskServer }) {
   // The run whose box and row are lit, while the pointer or the keyboard is on either.
   const [lit, setLit] = useState<string | null>(null);
   const { state, said } = STATES[server.state];
+  // A reader who is sent no reason can do nothing about it, so for them no state is drawn as a warning.
+  const icon = server.why === undefined && state !== "good" ? "info" : state;
   const runs = server.runs ?? [];
   return (
     <Stack component="section" gap="xs" aria-label={server.name} data-testid="scale-server">
       <Group gap="4px var(--mantine-spacing-md)" wrap="wrap">
         <Text fw={600}>{server.name}</Text>
         {server.machine_type && <Text size="sm" c="dimmed">{server.machine_type}</Text>}
-        <StateLabel state={state} testId="server-state">{server.why ? <Said raw={`${said}: ${server.why}`} inline /> : said}</StateLabel>
+        <StateLabel state={icon} testId="server-state">{server.why ? <Said raw={`${said}: ${server.why}`} inline /> : said}</StateLabel>
         <Text size="sm">{inUseSaid(server)}</Text>
       </Group>
       <Boxes server={server} lit={lit} onLight={setLit} />
@@ -110,8 +112,7 @@ function Boxes({ server, lit, onLight }: { server: TaskServer; lit: string | nul
 const rowOf = (run: SandboxRun): TaskRow => ({
   key: run.run_id,
   task: run.task,
-  // A planner task works for its goal, and its ref is Muxxy's own: no issue to show.
-  issueRef: run.task && run.task.task_type !== "plan" ? run.task.external_ref : undefined,
+  issueRef: run.task?.external_ref,
   owner: run.owner,
   sandboxSince: run.since,
 });
@@ -133,18 +134,25 @@ function SandboxTasks({ runs, lit, onLight }: { runs: SandboxRun[]; lit: string 
   );
 }
 
-function Waiting({ runs }: { runs: SandboxRun[] }) {
+// The clock here moves once a minute, so a wait that began since then has no length to say yet.
+const waitedSaid = (ms: number): string => (ms < 60_000 ? "less than a minute" : durationWords(ms));
+
+// total: how many wait in all, of which these are the next to start.
+function Waiting({ runs, total }: { runs: SandboxRun[]; total: number }) {
   const needed = useNeededTasks();
-  const now = useNow();
+  const now = useNow(true, 60_000);
   const since = new Map(runs.map((run) => [run.run_id, Date.parse(run.since)]));
   return (
     <section aria-label="Waiting for a task sandbox" data-testid="scale-waiting">
-      <Text fw={600} mb="xs">Waiting for a task sandbox</Text>
+      <Group gap="4px var(--mantine-spacing-md)" mb="xs">
+        <Text fw={600}>Waiting for a task sandbox</Text>
+        {total > runs.length && <Text size="sm">The next {number(runs.length)} of {number(total)}</Text>}
+      </Group>
       <TaskList
         rows={runs.map(rowOf)}
         needed={needed}
         columns={{ owner: true }}
-        statusExtra={(row) => <Text size="sm" c="dimmed">Waiting {durationWords(now - since.get(row.key)!)}</Text>}
+        statusExtra={(row) => <Text size="sm" c="dimmed">Waiting {waitedSaid(now - since.get(row.key)!)}</Text>}
       />
     </section>
   );

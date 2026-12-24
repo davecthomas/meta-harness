@@ -1,7 +1,7 @@
 import { Center, Loader, Text } from "@mantine/core";
 import { api, type VmNow } from "../../api";
 import { useNow } from "../../clock";
-import { ReadFailed } from "../../components/ReadFailed";
+import { ReadFailed, retriesOf } from "../../components/ReadFailed";
 import { StatGrid, StatTile } from "../../components/StatTile";
 import { useData } from "../../data";
 import { number, stopwatch, time } from "../../display";
@@ -14,7 +14,7 @@ export function ScaleNow() {
   const { data: now, error, more } = useData(api.costsScaleNow());
   const since = now?.longest_wait_since ?? null;
   const clock = useNow(since !== null);
-  const failed = error && <ReadFailed what="the task sandboxes in use" error={error} more={more} />;
+  const failed = error && <ReadFailed what="the task sandboxes in use" error={error} more={more} retries={retriesOf(api.costsScaleNow())} />;
   if (!now) return failed || <Center h={96}><Loader size="sm" aria-label="Loading the task sandboxes in use" /></Center>;
   return (
     <div data-testid="scale-now">
