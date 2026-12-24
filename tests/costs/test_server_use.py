@@ -172,11 +172,10 @@ def test_only_a_reader_of_the_users_is_told_which_tasks_run_and_every_reader_how
     _slot(f"{hers}:run-1", hers, 9, ONE)
     _slot(f"{his}:run-1", his, 4, waits=True)
     with db.connect(autocommit=True) as conn:
-        ana = conn.execute("SELECT owner FROM planner.goal WHERE id = %s", (goals["ana"],)).fetchone()[0]
-    app = create_app(
-        Events(), FakeTracker(), tasks, operator_keys={}, service_keys={"svc": "console"}, sweep_seconds=0,
-        titler=_no_title,
-    )  # fmt: skip
+        [(ana,)] = conn.execute("SELECT owner FROM planner.goal WHERE id = %s", (goals["ana"],)).fetchall()
+    parts: tuple[Any, ...] = (Events(), FakeTracker(), tasks)
+    keys = {"operator_keys": {}, "service_keys": {"svc": "console"}}
+    app = create_app(*parts, **keys, sweep_seconds=0, titler=_no_title)
 
     def read(role: str, who: str = "root@example.com") -> Any:
         headers = {"Authorization": "Bearer svc", "X-MH-Actor": who, "X-MH-Role": role}
