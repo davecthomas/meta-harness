@@ -28,3 +28,23 @@ variable "machine_type" {
   type    = string
   default = "e2-highmem-16"
 }
+
+variable "servers" {
+  # The deploy passes the ones an admin asked for, else the ones there are (.github/workflows/deploy.yml).
+  description = "The servers that hold only task sandboxes: each name with its machine type."
+  type        = map(string)
+  default     = {}
+  validation {
+    condition     = alltrue([for name in keys(var.servers) : can(regex("^mh-server-[1-9][0-9]*$", name))])
+    error_message = "Name each server mh-server- and a number, such as mh-server-1."
+  }
+}
+
+variable "server_keys" {
+  # Made on the VM by `mh deploy servers --keys`, since only it holds the secret they come from. Sensitive, so no plan
+  # shows one.
+  description = "Each of those servers' key, by its name: what its sandbox agent takes calls with."
+  type        = map(string)
+  default     = {}
+  sensitive   = true
+}

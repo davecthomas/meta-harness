@@ -9,6 +9,10 @@
 # Temporal's history and run workspaces across. The edge gets a new Cloud Run revision from the image,
 # which takes traffic once it is healthy.
 #
+# Servers that hold only task sandboxes are here too, one for each entry of the variable servers, and none by
+# default. The deploy gives this stack the ones an admin asked for, else the ones there are, so a merge never adds,
+# changes or removes one. They are updated in place as the VM is, after it.
+#
 # The console's address is Muxxy's Firebase Hosting site, https://<console_next_site>.web.app, which forwards
 # every request to the edge; every earlier address sends a visitor on to it. The edge signs operators in with Google itself, so the
 # service is open to the internet at the Cloud Run level, and every /v1 request needs its session.
@@ -45,6 +49,8 @@ locals {
   region   = local.platform.region
   vm_ip    = local.platform.vm_ip
   edge     = "mh-edge"
+  # The settings the edge gets only while there are added servers, so without one its revision is the same.
+  added_servers = length(var.servers) == 0 ? {} : { MH_ADDED_SERVERS = join(",", sort(keys(var.servers))) }
   # Since 2026-11-24 the console's home is Muxxy's site, the platform stack's console_next_site. The sites stay
   # as the platform stack made them (a deploy never deletes one); only what each serves changed.
   home_url = "https://${local.platform.console_next_site}.web.app"
@@ -118,6 +124,58 @@ resource "google_compute_instance" "vm" {
   }
 }
 
+# --- The added servers -----------------------------------------------------------------------------
+
+# A server that holds only task sandboxes. It keeps nothing that must outlive it: its runs' files go back to the VM
+# when each run ends. So it has one disk, and the deploy that removes it deletes both.
+resource "google_compute_instance" "server" {
+  for_each     = var.servers
+  name         = each.key
+  zone         = local.platform.zone
+  machine_type = each.value
+  # Which servers the firewall lets the VM reach, and the deploy lists.
+  tags = ["mh-server"]
+  # No allow_stopping_for_update: another machine type would stop the task sandboxes on it, so Terraform refuses one,
+  # and a server of another type is a new server.
+
+  boot_disk {
+    initialize_params {
+      image = "debian-cloud/debian-12"
+      # The system, the images, and the files of the runs on it.
+      size = 150
+      type = "pd-balanced"
+    }
+  }
+
+  network_interface {
+    # No access_config: no public address. The internet is reached through the platform stack's NAT.
+    subnetwork = local.platform.server_subnet
+  }
+
+  service_account {
+    # It may write logs and metrics, and read nothing: a server runs model-written code.
+    email  = local.platform.server_service_account
+    scopes = ["cloud-platform"]
+  }
+
+  shielded_instance_config {
+    enable_secure_boot = true
+  }
+
+  metadata = {
+    mh-ref = var.commit
+    # What startup.sh reads to run boot-server.sh in place of boot.sh.
+    mh-role = "server"
+    # The one key its sandbox agent takes calls with (src/meta_harness/clients.py server_key).
+    mh-server-key = var.server_keys[each.key]
+    # The VM's address inside the network: the only place its task sandboxes find the HTTP Gateway.
+    mh-main-address         = local.vm_ip
+    enable-guest-attributes = "TRUE"
+    enable-oslogin          = "TRUE"
+    startup-script          = file("${path.module}/../../vm/startup.sh")
+  }
+}
+
 # --- The edge --------------------------------------------------------------------------------------
 
 resource "google_cloud_run_v2_service" "edge" {
@@ -159,7 +217,7 @@ resource "google_cloud_run_v2_service" "edge" {
         cpu_idle = true
       }
       dynamic "env" {
-        for_each = {
+        for_each = merge({
           MH_PLANNER_URL      = "http://${local.vm_ip}:8303"
           MH_TASKS_URL        = "http://${local.vm_ip}:8302"
           MH_EVENTS_URL       = "http://${local.vm_ip}:8301"
@@ -178,7 +236,7 @@ resource "google_cloud_run_v2_service" "edge" {
           MH_PROJECT   = local.project
           MH_REGION    = local.region
           MH_ZONE      = local.platform.zone
-        }
+        }, local.added_servers)
         content {
           name  = env.key
           value = env.value
