@@ -219,8 +219,7 @@ async def _block(task: dict[str, Any], waits: list[str], tasks: TaskClient) -> N
     """Has a queued task wait for these open issues. The goal's sweep frees it once they close."""
     try:
         why = "its issue waits for another issue that is still open"
-        await asyncio.to_thread(tasks.set_status, task["id"], "blocked", why, seen=Seen.of(task))
-        await asyncio.to_thread(tasks.set_waits_on, task["id"], waits)
+        await asyncio.to_thread(tasks.set_status, task["id"], "blocked", why, seen=Seen.of(task), waits_on=waits)
     except TaskApiError as err:
         if err.status != 409:
             raise

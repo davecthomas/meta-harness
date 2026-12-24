@@ -169,6 +169,8 @@ class StatusIn(BaseModel):
     only_from: str | None = None
     # The task as its sender read it: one that moved since is not moved (store.StatusChanged).
     seen: SeenIn | None = None
+    # The open issues a task that goes to blocked waits for.
+    waits_on: list[str] | None = Field(default=None, max_length=200)
     # What canceled it, for a move to canceled by a service that knows.
     ended_by: stops.EndedBy | None = None
     # Where its pull request stands, for its stop: the head, and the last commit that changed the work, which one that
@@ -1530,7 +1532,7 @@ def create_app(
 
     @app.post("/v1/tasks/{task_id}/status")
     def set_status(task_id: str, body: StatusIn, who: Caller = Depends(service_only)) -> dict:
-        settable = {"pr_url", "head_sha", "owner", "waiting_on", "reason_kind", "reason_facts"}
+        settable = {"pr_url", "head_sha", "owner", "waiting_on", "reason_kind", "reason_facts", "waits_on"}
         fields = {k: v for k, v in body.model_dump().items() if k in settable and v is not None}
         with app.state.pool.connection() as conn:
             before = store.get(conn, task_id)

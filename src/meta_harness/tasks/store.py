@@ -906,10 +906,12 @@ def set_status(
         raise TaskError(f"unknown status {status!r}")
     allowed = {
         *("pr_url", "head_sha", "owner", "waiting_on"),
-        *("reason_kind", "reason_facts", "reason_author", "goal_ended"),
+        *("reason_kind", "reason_facts", "reason_author", "goal_ended", "waits_on"),
     }
     if set(fields) - allowed:
         raise TaskError(f"set_status takes only {sorted(allowed)}")
+    if "waits_on" in fields and status != "blocked":
+        raise TaskError("only a blocked task waits for other issues")
     if fields.get("waiting_on") and fields["waiting_on"] not in WAITING_ON:
         raise TaskError(f"waiting_on is one of {', '.join(WAITING_ON)}")
     if "waiting_on" in fields:

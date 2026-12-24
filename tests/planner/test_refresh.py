@@ -20,7 +20,7 @@ from meta_harness.stop_steps import checked, stops
 from meta_harness.stop_steps.checked import Seen
 from meta_harness.tasks import refreshing
 from meta_harness.tasks import service as task_service
-from meta_harness.tasks.client import StartRefused, TaskClient
+from meta_harness.tasks.client import StartRefused, TaskApiError, TaskClient
 from meta_harness.trackers.base import TrackerError
 
 from tasks.test_task_service import CheckedEvents
@@ -385,6 +385,22 @@ def test_a_task_freed_by_the_edit_that_took_out_its_last_dependency_is_looked_at
     assert admission.takes_issue(freed)
 
 
+def test_a_task_is_blocked_with_what_it_waits_for_in_one_write(world: World, monkeypatch):
+    ref, other = world.issue(), world.issue()
+    world.failed(ref)
+    assert world.press(ref).status_code == 202
+    world.tracker.change(ref, body=f"It breaks.\n\nDepends on: #{other.rsplit('#', 1)[1]}")
+
+    def fails(task_id: str, refs: list[str]) -> None:
+        raise TaskApiError(503, "no answer")
+
+    monkeypatch.setattr(world.tasks, "set_waits_on", fails)
+    assert world.look(ref)["state"] == "blocked"
+    assert (world.task(ref)["status"], world.task(ref)["waits_on"]) == ("blocked", [other])
+    with pytest.raises(TaskApiError, match="only a blocked task waits for other issues"):
+        world.tasks.set_status(world.task(ref)["id"], "queued", waits_on=[other])
+
+
 def test_a_goal_that_ended_blocks_no_task_since_nothing_would_free_it(world: World):
     ref, other = world.issue(), world.issue()
     world.failed(ref)
@@ -418,8 +434,61 @@ def test_an_issue_its_own_task_moved_starts_and_one_a_person_moved_waits_for_the
     held = world.look(ref)
     assert held["state"] == "held"
     assert held["why"] == "somebody moved its issue to Parked. Move the issue back to In Progress to start it"
-    assert world.look(ref, person=True)["state"] == "go"
-    assert world.press(ref).status_code == 202 and world.task(ref)["status"] == "queued"
+    assert world.press(ref).status_code == 202 and world.look(ref)["state"] == "go"
+
+
+def test_a_press_answers_for_the_move_it_saw_and_a_later_one_holds_the_task_in_the_queue(world: World):
+    ref = world.issue()
+    world.failed(ref)
+    world.tracker.change(ref, status="Parked", awaits_status="Ready")
+    assert world.press(ref).status_code == 202
+    assert world.look(ref)["state"] == "go", "it was there when the person pressed"
+    world.tracker.change(ref, status="Later")
+    held = world.look(ref)
+    assert (held["state"], held["why"]) == (
+        "held",
+        "somebody moved its issue to Later. Move the issue back to Parked to start it",
+    )
+    world.tracker.change(ref, status="Ready", awaits_status="")
+    assert world.look(ref)["state"] == "go"
+
+
+def test_an_issue_muxxy_still_has_to_move_was_moved_by_nobody(world: World, monkeypatch):
+    ref = world.issue()
+    world.failed(ref)
+    world.tracker.change(ref, status="Draft", awaits_status="Ready")
+    assert world.look(ref)["state"] == "held"
+    filed = {"ref": ref, "state": filings.REFUSED, "reason": "its workflow has no such move"}
+    world.events.emit(filings.PICKUP_EVENT, filed, actor="planner")
+    assert world.look(ref)["state"] == "go"
+
+    def fails(events: Any) -> set[str]:
+        raise remote.Unreachable("events", "GET /v1/events")
+
+    monkeypatch.setattr(filings, "waiting_refs", fails)
+    with pytest.raises(TaskApiError, match="could not read which issues it still has to move") as unread:
+        world.look(ref)
+    assert unread.value.status == 502
+
+
+def test_a_closed_issue_starts_no_new_work_and_its_open_pull_request_goes_on(world: World):
+    ref, reviewed = world.issue(), world.issue()
+    before = world.failed(ref)
+    world.failed(reviewed, pr_url=PR)
+    for each in (ref, reviewed):
+        world.tracker.change(each, state="closed")
+    refused = world.press(ref)
+    assert (refused.status_code, refused.json()["detail"]) == (
+        409,
+        "Nothing was started: its issue is closed. Reopen the issue to start it",
+    )
+    assert world.task(ref)["status_changed_at"] == before["status_changed_at"]
+    # The Task Manager's own start waits in the queue, whose hold says why on the task's page.
+    assert world.drive(ref).status_code == 202 and world.look(ref)["state"] == "held"
+    world.tracker.change(ref, state="open")
+    assert world.look(ref)["state"] == "go"
+    assert world.press(reviewed).status_code == 202 and world.task(reviewed)["status"] == "queued"
+    assert world.look(reviewed, anew=False)["state"] == "go"
 
 
 @pytest.mark.parametrize(
