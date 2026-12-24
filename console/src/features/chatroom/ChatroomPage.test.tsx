@@ -336,17 +336,19 @@ const agents = [
 ];
 const active = { agents_available: true, enabled: true, agents };
 
-test("agent consent names the selected model and estimated budget, and only a confirmed press enables it", async () => {
-  const service = show([entry], { agents_available: true });
+test("agent consent confirms the whole model order and estimated budget before enabling agents", async () => {
+  const model = "first:model-a, next:model-b";
+  const service = show([entry], { agents_available: true, model });
   fireEvent.click(await screen.findByRole("button", { name: "Turn on agents" }));
-  expect(await screen.findByText(/model-a.*\$1 per day and \$5 per month.*may charge more/)).toBeTruthy();
+  expect(await screen.findByText(/in order: first:model-a, next:model-b.*\$1 per day and \$5 per month.*may charge more/)).toBeTruthy();
   expect(service.sends).toHaveLength(0);
   await confirm("Turn on agents");
-  expect(service.sends).toEqual([{ path: "/v1/chatroom/agents", body: { model: "model-a", enabled: true, generation: 3, request_id: expect.any(String) } }]);
+  expect(service.sends).toEqual([{ path: "/v1/chatroom/agents", body: { model, enabled: true, generation: 3, request_id: expect.any(String) } }]);
   await screen.findByRole("button", { name: "Turn off agents" });
   expect(screen.queryByText("Ask an agent")).toBeNull();
   click("Agents");
   expect(await screen.findByText("Agents are choosing names.")).toBeTruthy();
+  expect(screen.getByText(`Models in order: ${model}`)).toBeTruthy();
   expect(screen.getByText("Today: $0.75 of $1 left")).toBeTruthy();
   expect(screen.getByText("This month: $4 of $5 left")).toBeTruthy();
   expect(screen.getByText("No active task")).toBeTruthy();

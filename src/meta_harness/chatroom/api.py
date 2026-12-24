@@ -64,7 +64,8 @@ class Decision(Fields):
 class Consent(Fields):
     generation: Number = Field(strict=True)
     enabled: bool = Field(strict=True)
-    model: Detail = ""
+    # The whole ordered list shown in the dialog, checked against the current settings.
+    model: str = Field("", max_length=4096)
     request_id: Key | None = None
 
 

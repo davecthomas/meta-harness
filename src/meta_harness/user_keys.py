@@ -25,7 +25,8 @@ import base64
 import hashlib
 import logging
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
@@ -105,6 +106,8 @@ JOB_HEADER = "X-MH-Job"
 # Set with _resolve by a service that can read the database: a payer's profile for one job, registered with
 # the gateway, or None when the job has no second model for them.
 _job_profile: Callable[[str, str], str | None] | None = None
+# Keep the checked order with this call. A settings edit must not change the profile under a turn.
+_chat_models: ContextVar[tuple[str, ...]] = ContextVar("mh_chat_models", default=())
 # Set the same way: the providers a payer has a key for, or None when the deployment's keys pay for them.
 _providers: Callable[[str], list[str] | None] | None = None
 
@@ -179,13 +182,28 @@ def can_pay(provider: str | None) -> bool:
     return mine is None or provider in mine
 
 
+@contextmanager
+def confirmed_chat_models(models: list[str]) -> Iterator[None]:
+    """Limit a turn to the approved models the owner has keys for, including on a retry."""
+    token = _chat_models.set(tuple(models))
+    try:
+        yield
+    finally:
+        _chat_models.reset(token)
+
+
+def chat_models() -> tuple[str, ...]:
+    """The exact order to register at the gateway, without a second settings read."""
+    return _chat_models.get()
+
+
 def stamp(request: httpx.Request) -> None:
     """Names the payer's model profile on a model call to the HTTP Gateway, so the gateway makes the call with
     that user's keys. Every HTTP client passes here (retrying.py), so no caller names the profile itself.
 
     Left alone: a call to anywhere else, a run's own call under its grant (the grant names the profile), a
     call with nobody to pay for it, and a call for someone the deployment's keys pay for. Agent Chat requires
-    the owner's own profile, even for an admin, and never takes a job profile with fallback models.
+    the owner's own keys, even for an admin, and only the fallbacks confirmed for this turn.
 
     Raises:
         NoKeys: The payer has set no key, and their work is not the deployment's to pay for.
@@ -214,7 +232,10 @@ def stamp(request: httpx.Request) -> None:
             or _resolve(who) != user_id(who)
         ):
             raise NoKeys("Agent Chat needs your own model key.", "Add one in Settings.")
-        request.headers[PROFILE_HEADER] = user_id(who)
+        profile_id = _job_profile(who, job) if _job_profile and len(chat_models()) > 1 else None
+        if profile_id and profile_id != job_id(who, job):
+            raise NoKeys("The Agent Chat model list changed. Try again.")
+        request.headers[PROFILE_HEADER] = profile_id or user_id(who)
     if not signed:
         return
     _attribute(request)
@@ -400,7 +421,10 @@ def remove(email: str, provider: str, transport: httpx.BaseTransport | None = No
 
 
 def job_id(email: str, job: str) -> str:
-    """The id of a user's profile for one job."""
+    """Give each confirmed chat order its own id so a later turn cannot overwrite a live profile."""
+    if job == "chatroom":
+        order = hashlib.sha256("\0".join(chat_models()).encode()).hexdigest()[:16]
+        return f"{user_id(email)}.{job}.{order}"
     return f"{user_id(email)}.{job}"
 
 

@@ -184,11 +184,12 @@ def job_profile(email: str, job: str) -> str | None:
     limit, used-up quota, a rejected key). None when the job has no second model they have a key for, or the
     profile could not be registered: the call then runs on its first model, as it did before."""
     from meta_harness.config import ai_models
-    from meta_harness.run_service import routing
 
-    models = ai_models.call_models(job) or []
+    models = list(user_keys.chat_models()) if job == "chatroom" else ai_models.call_models(job) or []
     mine = sorted(held(email))
-    usable = [m for m in models if routing.provider_of(m.partition(":")[0]) in (None, *mine)]
+    usable = ai_models.for_providers(models, mine)
+    if job == "chatroom" and usable != models:
+        raise user_keys.NoKeys("Your model keys changed. Check them in Settings before using Agent Chat.")
     if len(usable) < 2:
         return None
     found, document = user_keys.job_id(email, job), user_keys.profile(email, mine, usable)
