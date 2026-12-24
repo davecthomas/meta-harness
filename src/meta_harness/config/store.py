@@ -659,7 +659,7 @@ def max_parallel(*, report: bool = False) -> int:
     if report and (follows or asked <= most):
         _fits_the_vm()
     elif report:
-        _more_than_the_vm(asked, most, alone=most == ceiling)
+        _more_than_the_vm(asked, most, alone=not added.servers)
     return room if follows else min(asked, room)
 
 

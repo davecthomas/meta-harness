@@ -81,7 +81,7 @@ test("a wait for a free sandbox is a step that ends when the run has one", () =>
 });
 
 test("a run that starts again on another server says so on its own step", () => {
-  const text = "The server this run was on stopped, so Muxxy started the run again on another one.";
+  const text = "This run's server stopped or was removed. Muxxy starts the run again by itself on another server, from the files it had at the start.";
   expect(STEP_EVENTS).toContain("run_moved");
   const path = steps([
     ...START(), ev("run_prompt", { kind: "task", run_id: "t:run-1" }, 0, { run_id: "t:run-1" }),

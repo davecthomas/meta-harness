@@ -34,6 +34,7 @@ WORKFLOWS = ROOT / "src/meta_harness/run_service/workflows.py"
 RULES = ROOT / "src/meta_harness/supervisor/rules.py"
 # An activity records a few kinds on an event of their own, such as the base brought into a reviewed pull request.
 ACTIVITIES = ROOT / "src/meta_harness/run_service/activities.py"
+SERVERS = ROOT / "src/meta_harness/scheduler/servers.py"
 TONE_DETAILS = [
     {"tone": tone, "detail": detail} for tone in said.voice_settings.TONES for detail in said.voice_settings.DETAILS
 ]
@@ -250,8 +251,10 @@ def test_every_kind_recorded_has_its_sentence_and_every_sentence_is_recorded():
     decided = _kinds_in(RULES, "Decision") | named
     assert run - set(said.KINDS) == set(), "kinds a workflow records with no sentence"
     assert decided - set(said.KINDS) == set(), "kinds the Task Manager records with no sentence"
-    on_events = {kind for kind in said.RUN_KINDS if f'"{kind}"' in ACTIVITIES.read_text(encoding="utf-8")}
-    assert said.RUN_KINDS - run - on_events == set(), "sentences no workflow records"
+    # The kinds recorded on an event of their own: a run's by its activities, and a run's move by the scheduler.
+    on_events = ACTIVITIES.read_text(encoding="utf-8") + SERVERS.read_text(encoding="utf-8")
+    unsaid = {kind for kind in said.RUN_KINDS - run if f'"{kind}"' not in on_events}
+    assert unsaid == set(), "sentences neither a workflow nor an event records"
     assert said.DECISION_KINDS - decided == set(), "sentences no rule records"
     assert set(rules.RULES) == set(said.DECISION_KINDS), "every decision's kind is in rules.RULES"
 

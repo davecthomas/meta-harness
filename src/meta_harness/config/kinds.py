@@ -247,6 +247,14 @@ def most_sandboxes() -> int | None:
     return ceiling + servers.added_room().every
 
 
+def servers_there_are() -> int:
+    """How many servers run task sandboxes: the main server, and each added one until it is removed. What a person reads
+    of their room says "the server" while there is one."""
+    from meta_harness.scheduler import servers
+
+    return 1 + servers.added_room().servers
+
+
 # How much a goal does without asking, least to most (the planner's store.AUTONOMY), and the levels a user
 # may pick when the task policy names none. yolo is left out until the sysadmin allows it: a yolo goal
 # approves its own plan, so nobody reads the plan before it spends.
@@ -480,8 +488,9 @@ def check_task_policy(
             ceiling = None
             reasons += err.reasons
         if ceiling is not None and parallel > ceiling:
+            servers = "server" if servers_there_are() == 1 else "servers"
             reasons.append(
-                f"max_parallel {parallel} is more than the {ceiling} task sandboxes the servers can run. Set it to "
+                f"max_parallel {parallel} is more than the {ceiling} task sandboxes the {servers} can run. Set it to "
                 f"{ceiling} or fewer"
             )
     review = document.get("review")

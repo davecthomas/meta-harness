@@ -17,13 +17,20 @@ test("the task policy shows its parallel limit beside the VM's ceiling, and says
     </MantineProvider>,
   );
   expect(screen.getByText("6, across all goals")).toBeTruthy();
-  expect(screen.getByText(/At most 8, the number of task sandboxes the servers can run/)).toBeTruthy();
+  expect(screen.getByText(/At most 8, the number of task sandboxes the server can run/)).toBeTruthy();
   // No slots are kept for System health: its goals' tasks run in these.
   expect(screen.queryByText("System health tasks")).toBeNull();
   // The reviewers are under AI models.
   expect(screen.queryByText("claude:claude-opus-5-5")).toBeNull();
   fireEvent.mouseEnter(screen.getByRole("button", { name: "What Task sandboxes at once is" }));
   expect((await screen.findByRole("tooltip")).textContent).toBe(`${TASK_SANDBOX_INFO} This is the most in use at the same time. Each run uses one. A task between its runs uses none.`);
+});
+
+test("with more than one server, the line under Task sandboxes at once names them all", () => {
+  const { rerender } = render(<MantineProvider theme={theme}><MemoryRouter><TaskPolicyView policy={POLICY} maxSandboxes={26} servers={3} /></MemoryRouter></MantineProvider>);
+  expect(screen.getByText("At most 26, the number of task sandboxes the servers can run.")).toBeTruthy();
+  rerender(<MantineProvider theme={theme}><MemoryRouter><TaskPolicyView policy={POLICY} maxSandboxes={26} servers={3} autoscale /></MemoryRouter></MantineProvider>);
+  expect(screen.getByText(/^Auto-scaling sets this/).textContent).toBe("Auto-scaling sets this to what the servers can run. Turn it off on Scale and cost to set it here.");
 });
 
 function Staged() {
@@ -64,7 +71,7 @@ test("with auto-scaling on, Task sandboxes at once shows the VM's slots and is r
   );
   expect(screen.getByText("28, across all goals")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Edit Task sandboxes at once" })).toBeNull();
-  expect(screen.getByText(/^Auto-scaling sets this/).textContent).toBe("Auto-scaling sets this to what the servers can run. Turn it off on Scale and cost to set it here.");
+  expect(screen.getByText(/^Auto-scaling sets this/).textContent).toBe("Auto-scaling sets this to what the server can run. Turn it off on Scale and cost to set it here.");
   expect(screen.getByRole("link", { name: "Scale and cost" }).getAttribute("href")).toBe("/sysadmin/scale");
   // Every other setting of the policy still edits.
   expect(screen.getAllByRole("button", { name: /^Edit / }).length).toBeGreaterThan(0);

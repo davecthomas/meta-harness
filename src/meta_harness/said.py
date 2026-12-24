@@ -630,8 +630,11 @@ KINDS: dict[str, Kind] = {
     ),
     # --- What a task's run says as it moves (run_service/workflows.py) ---
     "run_started": Kind("The task's run started.", "Muxxy says when it needs anything.", "This is try {retries}."),
-    # The added server its task sandbox was on stopped answering (scheduler/servers.py tell_moved).
-    "run_moved": Kind("The server this run was on stopped, so Muxxy started the run again on another one.", ""),
+    # The added server its task sandbox was on stopped answering, or was removed (scheduler/servers.py tell_moved).
+    "run_moved": Kind(
+        "This run's server stopped or was removed.",
+        "Muxxy starts the run again by itself on another server, from the files it had at the start.",
+    ),
     "paused_with_goal": Kind("Its goal is paused.", "This task keeps its work and goes on when the goal resumes."),
     "resumed_with_goal": Kind("Its goal resumed.", "This task goes on from where it stopped."),
     "attempts_to_pick": Kind("{count} attempts finished.", "Compare them and pick one to go on with."),

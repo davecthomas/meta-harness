@@ -32,7 +32,7 @@ suite("terminal lines", () => {
   });
 
   it("says that a run starts again on another server", () => {
-    const text = "The server this run was on stopped, so Muxxy started the run again on another one.";
+    const text = "This run's server stopped or was removed. Muxxy starts the run again by itself on another server, from the files it had at the start.";
     expect(describe(event("run_moved", { from_server: "mh-server-1", to_server: "control", said: { kind: "run_moved", text, wordings: { "casual.low": text, "balanced.medium": text } } }))).toMatchObject({ kind: "warn", text: `${AT} ${text}` });
   });
 

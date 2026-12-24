@@ -48,6 +48,7 @@ export function ConfigPage() {
   const kinds = config?.kinds ?? null;
   const source = config?.source ?? "db";
   const maxSandboxes = config?.max_sandboxes ?? null;
+  const servers = config?.servers ?? 1;
   const ceilings = config?.spend_ceilings ?? null;
   const advanced = config?.advanced ?? null;
   const autoscale = config?.autoscale ?? false;
@@ -100,7 +101,7 @@ export function ConfigPage() {
         </SideScroll>
         {kinds.filter(tabbed).map((k) => (
           <Tabs.Panel key={k.kind} value={k.kind}>
-            <KindPanel summary={k} maxSandboxes={maxSandboxes} autoscale={autoscale} ceilings={ceilings} advanced={advanced} field={k.kind === shown ? field : null} asDeployment={config?.as_deployment ?? null} />
+            <KindPanel summary={k} maxSandboxes={maxSandboxes} servers={servers} autoscale={autoscale} ceilings={ceilings} advanced={advanced} field={k.kind === shown ? field : null} asDeployment={config?.as_deployment ?? null} />
           </Tabs.Panel>
         ))}
       </Tabs>
@@ -110,7 +111,8 @@ export function ConfigPage() {
 
 // asDeployment: what a profile or a repo that leaves its own setting out gets (GET /v1/config `as_deployment`).
 // autoscale: whether Muxxy resizes the VM by itself, which sets the task policy's Task sandboxes at once.
-export function KindPanel({ summary, maxSandboxes, autoscale = false, ceilings, advanced, field, asDeployment }: { summary: ConfigSummary; maxSandboxes: number | null; autoscale?: boolean; ceilings?: SpendCeilings | null; advanced?: Record<string, AdvancedServed> | null; field?: string | null; asDeployment?: AsDeployment | null }) {
+// servers: how many servers run task sandboxes, which the task policy's line names.
+export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, ceilings, advanced, field, asDeployment }: { summary: ConfigSummary; maxSandboxes: number | null; servers?: number; autoscale?: boolean; ceilings?: SpendCeilings | null; advanced?: Record<string, AdvancedServed> | null; field?: string | null; asDeployment?: AsDeployment | null }) {
   const { data: current, error: currentError } = useData(api.config(summary.kind));
   const { data: versions, error: versionsError } = useData(api.configVersions(summary.kind));
   // The document with the staged changes, or null while nothing is staged.
@@ -272,7 +274,7 @@ export function KindPanel({ summary, maxSandboxes, autoscale = false, ceilings, 
       {summary.kind === "repos" && <ReposView staging={staging} asDeployment={asDeployment?.repos ?? null} />}
       {summary.kind === "trackers" && <TrackersView staging={staging} />}
       {summary.kind === "planning" && <PlanningView staging={staging} />}
-      {summary.kind === "task_policy" && <TaskPolicyView policy={document} maxSandboxes={maxSandboxes} autoscale={autoscale} staging={staging} ceilings={ceilings} overage={typeof overage === "number" ? overage : null} />}
+      {summary.kind === "task_policy" && <TaskPolicyView policy={document} maxSandboxes={maxSandboxes} servers={servers} autoscale={autoscale} staging={staging} ceilings={ceilings} overage={typeof overage === "number" ? overage : null} />}
       {summary.kind === "advanced" && <AdvancedView staging={staging} served={advanced} field={field} />}
       {summary.kind === "system_health" && <SystemHealthView staging={staging} />}
       {summary.kind === "other_harnesses" && <OtherHarnessesView staging={staging} />}

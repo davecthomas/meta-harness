@@ -100,7 +100,7 @@ test("a refused save's reasons go to the tier, profile, repo or field they name"
   expect(reasonTarget("repos", { repos: { "o/a": {} } }, "o/a: default_checks must be a list of commands")).toBe("repo:o/a:default_checks");
   expect(reasonTarget("repos", { repos: { "o/a": {} } }, "o/a: tracker must be one of github")).toBe("repo:o/a:tracker");
   expect(reasonTarget("repos", { repos: { "o/a": {} } }, "o/a: a repo's entry is an object")).toBe("repo:o/a");
-  expect(reasonTarget("task_policy", {}, "max_parallel 12 is more than the 8 task sandboxes the servers can run")).toBe("max_parallel");
+  expect(reasonTarget("task_policy", {}, "max_parallel 12 is more than the 8 task sandboxes the server can run")).toBe("max_parallel");
   expect(reasonTarget("task_policy", {}, "reviewer x names harness profile y, which the profiles lack")).toBe("reviewers");
   expect(reasonTarget("task_policy", {}, 'max_goal_usd must be an amount above 0 and at most 1000, such as "100.00"')).toBe("max_goal_usd");
   expect(reasonTarget("task_policy", {}, "max_task_usd must be an amount above 0 and at most 1000")).toBe("max_task_usd");
@@ -134,7 +134,7 @@ test("a refused save's reason about a task policy switch or the modes lands on i
   expect(reasonTarget("task_policy", {}, "writing_pass must be true or false: false posts what a run wrote")).toBe("writing_pass");
   expect(reasonTarget("task_policy", {}, "credential_redaction must be true or false. True replaces tokens")).toBe("credential_redaction");
   expect(reasonTarget("task_policy", {}, "review.hold_minutes must be a whole number of minutes, 0 or more")).toBe("hold_minutes");
-  expect(reasonTarget("task_policy", {}, "max_parallel 9 is more than the 8 task sandboxes the servers can run")).toBe("max_parallel");
+  expect(reasonTarget("task_policy", {}, "max_parallel 9 is more than the 8 task sandboxes the server can run")).toBe("max_parallel");
 });
 
 test("shapeProblems names each container a kind's view can't read, and passes a document it can", () => {
