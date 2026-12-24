@@ -66,10 +66,33 @@ async def resolve(name: str) -> dict:
         raise errors.NotNow(ACCESS) from None
 
 
+async def _renamed(scope: dict) -> dict:
+    """Find the current name in the owner's list, then check it like any new repo."""
+    owner = work.current().for_user
+    if not owner or not reach.own_access() or not await asyncio.to_thread(acting.connected, owner):
+        raise errors.NotNow(ACCESS)
+    try:
+        offered = await reach.offered(owner)
+    except errors.MuxxyError:
+        raise errors.NotNow(ACCESS) from None
+    for repo in offered["repos"]:
+        if type(repo.get("id")) is not int or f"github:{repo['id']}" != scope.get("repo_id"):
+            continue
+        if repo["name"].lower() != scope["repo_name"].lower():
+            return await resolve(repo["name"])
+    raise errors.NotNow(ACCESS)
+
+
 async def check(scope: dict) -> None:
     """Recheck a saved source. A rename keeps its identity, a transfer or visibility change ends access."""
-    if not isinstance(scope, dict):
+    name = scope.get("repo_name") if isinstance(scope, dict) else None
+    if not isinstance(name, str) or not NAME.fullmatch(name):
         raise errors.NotNow(ACCESS)
-    current = await resolve(scope.get("repo_name", ""))
+    try:
+        current = await resolve(name)
+    except errors.NotNow:
+        current = None
+    if current is None or current["repo_id"] != scope.get("repo_id"):
+        current = await _renamed(scope)
     if any(scope.get(key) != current[key] for key in ("repo_id", "account_id", "visibility")):
         raise errors.NotNow(ACCESS)
