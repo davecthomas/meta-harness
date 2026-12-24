@@ -2,6 +2,7 @@
 
 import logging
 import re
+from datetime import timedelta
 from pathlib import Path
 
 import httpx
@@ -126,6 +127,12 @@ def test_the_wait_a_service_asks_for_is_honored_and_backoff_grows_within_its_cap
     assert waits == [1.0]
     backoffs = [retrying.backoff(retrying.Policy(base_seconds=1.0, cap_seconds=4.0), n) for n in range(1, 6)]
     assert 0.5 <= backoffs[0] <= 1.0 and 1.0 <= backoffs[1] <= 2.0 and all(2.0 <= b <= 4.0 for b in backoffs[2:])
+
+
+def test_the_wait_between_turns_doubles_up_to_the_longest_however_many_tries_failed():
+    minute, hour = timedelta(minutes=1), timedelta(hours=1)
+    waits = [retrying.wait_after(tries, minute, hour) for tries in (0, 1, 2, 3, 6, 7, 42, 10_000)]
+    assert waits == [minute, minute, 2 * minute, 4 * minute, 32 * minute, hour, hour, hour]
 
 
 def test_a_wait_longer_than_the_deadline_gives_up_instead_of_hanging(caplog):
