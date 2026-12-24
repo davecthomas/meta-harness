@@ -95,7 +95,8 @@ These start a task with no `Checked`, and a test names them:
   nothing stopped;
 - a `renew` of a plan or document task, by another goal that took the issue in, or of an issue a person removed from the
   goal and added back, because a plan decided it;
-- a `renew` by Undo split, because a person asked for the issue to run as one again.
+- a `renew` by Undo split, because a person asked for the issue to run as one again. It comes once the split's mark is
+  lifted (see A split).
 
 `POST /v1/tasks` gains a field that says why it renews: `retake`, `plan`, `other_goal`, `taken_back` or `undo_split`. A
 retake is checked as `run_from_start`, and is allowed whenever `run_again` or `run_from_start` is offered. While old and
@@ -146,7 +147,7 @@ written later.
 | `work_sha` | The pull request's last commit that changed the work. One that only brings the base in does not count: the workflow knows those (`MergeResult.same_diff`), and sends the last other head with the status. |
 | `answered_by`, `answered_who`, `answered_at` | The step that answered it, and who pressed it: `muxxy` or a person |
 | `pressed_step`, `pressed_at` | A step a person pressed that starts the task later, such as Edit the issue |
-| `splitting_at`, `splitting_id` | When a split of its issue began, and which attempt that is |
+| `splitting_at`, `splitting_id` | When a split of its issue began, and the id of that split |
 | `fixed_at` | When a sysadmin said this error is fixed |
 
 The table names a task, so it goes in `row_rules.BY_TASK`. The migration only adds. Three new Task API routes write the
@@ -154,8 +155,8 @@ later columns, and each sends `task_stop_changed` once its write is saved:
 
 - `POST /v1/tasks/{id}/pressed` notes a step a person pressed, as the console opens the tracker, Settings or the page
   that reconnects GitHub. A need that covers several tasks notes it for each. Opening a pull request is never noted.
-- `POST /v1/tasks/{id}/splitting` starts and ends a split. A start returns the attempt's id, and is refused while the
-  stop has one, however old. An end names its id, and is refused when the stop has another or none.
+- `POST /v1/tasks/{id}/splitting` starts, finishes and ends a split, each with the split's id, which the planner gives
+  it. A start is refused while the stop has another, however old. Any of them sent again gives its first answer.
 - `POST /v1/stops/fixed` takes an `error_key` from a sysadmin.
 
 A task that stopped before the table existed has no row, and `stops.py` builds one from the task's columns. For a
@@ -544,7 +545,7 @@ decided last, since it depends on which step came first.
 
 **The issue and its pull request**
 
-- **The issue is split, or being split.** No steps. While a part is missing, Undo split (see A split).
+- **The issue is split, or being split.** No steps. Its card offers Undo split when that applies (see A split).
 - **The pull request merged.** `end_merged`.
 - **A person closed the pull request.** `start_over`, when the task may start over.
 - **A security finding stands.** No `merge` and no `merge_as_is`. Such a stop is over only when a security review
@@ -608,7 +609,7 @@ A person who cancels a task has decided. Muxxy does not start it again unless th
 - **A healthy one with an open pull request** asks today whether to merge or close it. It now offers `run_again`, back
   through its review, and `open_pull_request`, and asks nothing.
 - **One a sysadmin has** (`muxxy_failed`, `setting_wrong`) says so, and offers `run_again` once `fixed_at` is set.
-- **One being split** cannot be canceled. Its page says to cancel the parts instead.
+- **One being split** cannot be canceled. Its page offers Undo split.
 - **`sweep._retake` starts again** only a task that its goal's cancel, its issue's close or Muxxy itself ended. It still
   skips a task the kill switch stopped, one whose pull request a person closed, and a document's fix.
 
@@ -685,48 +686,130 @@ spend limit bounds it too. One that a press asked for starts that count from zer
 ## A split
 
 A split replaces one issue with smaller ones. Today its state is one list on the issue's link, `split_into`, written as
-each part is filed. So nothing knows how many parts were meant, a planner that stops leaves the split half done, and the
-record goes when the issue moves to another goal.
+each part is filed. So nothing knows how many parts were meant, and a planner that is killed leaves the split half done.
+A goal's intake does better (`taking_in.py`): it makes every part ready, keeps them, and goes on after a restart. Every
+split of an issue now works that way, through one home, `planner/splitting.py`.
 
-**It gets a record of its own,** `planner.split`: its id, the issue, the goal, each part's title, text, filing key and
-issue once it has one, the time the last filing began, who has the split, and how it ended. The table goes in
-`row_rules.py`. `split_into` stays as what the pages read, written from the record.
+**It is saved first.** A new table, `planner.split`, holds one row for each split: its id, the issue, the goal, the task
+and the stop it answers when there is one, who asked, and its state. It keeps each part's title, text, sizing and filing
+key, its issue once it has one, and whether that issue reached its pick-up status. It also keeps what the tracker last
+refused, since when, and why the split ended. The table goes in `row_rules.py`. An issue has at most one split in
+`filing`, `done` or `undoing`. `split_into` stays as what other code reads, written from the row in the same
+transaction.
 
-A split goes in this order, whoever asked for it:
+| State | Means |
+|---|---|
+| `filing` | Its parts are being filed. |
+| `done` | Every part has its issue, and the original's task is closed. |
+| `undoing` | Its parts are being taken back. |
+| `undone` | The original runs as one issue again. |
+| `ended` | It stopped before every part was filed. |
 
-1. Every part is made ready, writing pass and size included, before anything is saved. One part that is too large
-   refuses the whole split, as `issue_builder._split` does today for an issue it splits by itself.
-2. The record is saved with all its parts.
-3. The Task API sets `splitting_id` on the stop. A record with no stop to go with it, because the planner stopped here,
-   is ended by the sweep, and nothing has been filed.
-4. Each part is filed, and its issue noted on the record. The time is noted before each, and only by the worker that has
-   the split.
-5. When every part has its issue, the task closes and the stop is answered, in one write. `splitting_id` is what allows
-   that close, and `TRANSITIONS` gains canceled to closed, which is refused today.
+**One worker does the rest.** A new pass of the planner takes each split in `filing` or `undoing`, whatever the status
+of its goal. Only the planner that leads runs passes, and in a deploy the next one leads only once everything the last
+one started has ended (`passes.lead`, `passes.resign`). So two workers never file one split, and nothing has to be
+claimed, handed over or timed out. The Split and Undo split routes, `auto_split` and the intake only save the row and
+wake the pass. The pass goes on from what the row says is missing, so each of its steps can run twice.
 
-**One that began is finished.** When 15 minutes pass with no filing begun, the sweep takes the split and files the parts
-with no issue. A request to a tracker is given up long before that. The sweep first looks for each such part by its
-key, among closed issues as well as open ones, since a person may have closed a part whose answer was lost. A part that
-has an issue is never filed again. A worker that no longer has the split files nothing.
+### Filing the parts
 
-**A part a tracker refuses** leaves the split open. The page says which part and why, and the sweep tries it again at
-each turn. With no part filed at all, the split ends, `splitting_id` is cleared, and the steps come back.
+1. The issue builder makes every part ready before anything is saved: completed, sized and through the writing pass. One
+   part that is still too large refuses the whole split. The intake keeps each part it paid for, as today. A person's
+   parts are made ready together while they wait, and are paid for again if that is cut short.
+2. One transaction saves the row, sets `split_into` to an empty list, and clears `set_aside`. It locks the goal and the
+   link, and refuses when the goal has ended, the issue is closed or no longer the goal's, or it is split already. From
+   here the sweep makes no task of the original.
+3. The pass marks the original's task: `start` on `POST /v1/tasks/{id}/splitting`, with the split's id and the stop it
+   was decided on. A start sent again with that id gives the first answer. When the task has started, or has a newer
+   stop such as a person's cancel, the start is refused and the split ends with nothing filed.
+4. It files each part that has no issue, in order. As soon as the issue exists, one transaction saves it on the row, in
+   `split_into` and as a link of the goal, with or without a label. The issue then moves to its pick-up status, and the
+   row notes that. Until it does, the sweep starts no task for it.
+5. `finish` on the same route closes the task with the reason `split`, answers the stop and lifts the mark, in one
+   write. Sent again, it gives the first answer. `TRANSITIONS` does not change, so nothing else closes a canceled task.
+6. The split is `done`. `issue_split` and the comment on the original go out as today, and so does the record of Muxxy's
+   own try when it was one.
 
-**Undo split takes the split first,** as a worker does, so nothing is filed after it. When a filing began less than 3
-minutes ago, Undo says to try again shortly. Then it looks for a part whose answer was lost, takes back the parts that
-are not done, and starts the original as one task. It is offered when a part is missing even if the others are done, and
-on a task the split closed. Both are refused today. Its comment has words for taking back no part, where `splits._names`
-fails today.
+An issue held before it had a task skips steps 3 and 5.
 
-**While a split is not ended, its issue is not done.** `replaced_done`, `settled`, `covered.is_covered` and
-`issues_done` ask one function, `splits.missing(ref)`, so its goal is not met. The issue cannot be removed from the goal
-or taken by another until the split ends. A person who closes the original in the tracker has decided: the split ends,
-the parts it made go on, and the page says which were never made.
+**Nothing else moves a marked task.** Under its lock, the store refuses every start, cancel and new status. It refuses
+every submit of its issue too, whatever `renews` says and also with none. Only `finish` and `end` with the split's id
+lift the mark. `end` for a mark already gone does nothing and succeeds. A split leaves `filing` or `undoing` only once
+the mark is gone, so a lost answer leaves no task marked for good.
 
-**A task that a split closed is not finished work.** It has the reason `split`, and `tracker_progress.py` tells the
-tracker nothing for it. Today any closed task marks its issue Done and says a pull request merged. Only
-`splits.close_done` closes the original, once every part is done. A new split clears `run_anyway`, which otherwise lets
-`covered.py` close the original early.
+**An answer that was lost.** `filings.once` notes the time just before it asks a tracker for an issue
+(`planner.filing.asked_at`), and clears it when the tracker says no. A filing with no time was never asked for, so it is
+made with no search. One with a time and no issue may exist. `once` then looks for its mark among the repo's issues made
+since that time, open and closed, with a new read of the tracker and whatever their labels. This goes for everything
+Muxxy files, and each tracker's adapter gains that read. A part that is not found is looked for again at each turn, and
+made only once 10 minutes have passed, because a tracker's search can lag. A part that a person closed meanwhile is
+found and not made again. A part's key holds the split's id, so a later split never takes an earlier one's issues. A
+second copy is still possible when a search lags for longer, or when somebody takes the mark out of the text in those
+minutes. No tracker we use can rule that out.
+
+**A part the tracker refuses.** When it refuses the first one, the split ends and the steps come back. Later on, the
+split stays in `filing`, the parts already filed go on, and the pass tries again at each turn. The card names the part
+and the reason. After 15 minutes `planner/actions.py` asks the goal's owner, with Undo split. A tracker that does not
+answer is tried again, for the first part too.
+
+**What ends a split early.** No more parts are filed, the mark is lifted, and the page names the parts never made.
+
+- The goal is canceled. The parts so far are its issues, and its cancel deals with them.
+- A person closes the original in its tracker. The parts so far go on. The sweep records the close and leaves the task
+  to the pass, which lifts the mark and then cancels it as it would for any closed issue.
+
+A goal that is paused, stalled, planning or reviewing still gets the rest of its parts, and starts them when it goes on.
+Until the split is `done`, the original cannot be removed from its goal. An edit of the original's text during a split
+changes no part.
+
+### Undo split
+
+The press is refused while a part is at work, as today. It is offered when a part is missing even if the others are
+done, and also when the split closed the original's task. Both are refused today. It sets `undoing`, and from then on no
+part is filed and the sweep starts none of them. The pass then goes in this order:
+
+1. It looks for a part whose answer was lost, as above, so that one is taken back too.
+2. It cancels the task of each part that is not done, and waits for each to end. A part can start between the press and
+   the cancel, and a running task ends only once its run has stopped. Today the original is let go at once and can run
+   beside it. A part that merged meanwhile is done.
+3. It closes each part it takes back in its tracker, with the comment, and the part leaves the goal. A refusal is kept
+   on the row, and the card says to close that issue by hand.
+4. It lifts the mark, if there is one.
+5. One transaction makes the split `undone` and lets the original go, as `undo_split._record` does today. `split_undone`
+   gets the parts that are done, added to those of an earlier undo.
+
+The sweep then submits the original with `renews: undo_split`. It does so whenever `split_undone` is set, an empty list
+included, where it says `taken_back` today. For that value alone the Task API makes over a closed task, and only one
+closed with the reason `split`. The comment has words for taking back no part, where `splits._names` fails today.
+
+A part that was split itself is not done because its own split closed its task. `part_stands` asks for its split first.
+
+### What reads a split
+
+**An issue is not done while its split is in `filing` or `undoing`.** `store.links` brings each link the row of its
+split, and `splits.missing(link)` answers from it. `replaced_done`, `settled`, `covered.is_covered`, `aside.why` and
+`health/verifying.py` ask it. `issues_done` asks before it leaves out what the goal goes on without. `sweep._complete`
+asks again under the goal's lock, which step 2 of filing takes too, so no goal is met as a split begins.
+
+**A part that a person removed from the goal** is one the goal goes on without, so `settled` counts it. Today such a
+goal never ends by itself. The original is then not closed as done, since part of its work was not.
+
+**A task that a split closed is not finished work.** `tracker_progress.py` tells the tracker nothing for a closed task
+whose issue its parts replace, which also covers one that older code closed with no reason. Today any closed task marks
+its issue Done and says a pull request merged. Only `splits.close_done` closes the original, once every part is done.
+
+**The page.** Each issue's row gains `split`: the state, each part's title and issue, the refusal and why it ended.
+`SplitNote.tsx` shows how many parts are filed, a refused part with its reason, and the parts never made. The Split and
+Undo split routes answer with that row, since the pass has only begun, and each write of the link tells the pages as
+today. Which stopped tasks offer Split does not change here: a canceled one gets it with part 7.
+
+**Splits from before.** A split with no row is complete as its list has it, and reads as today. One the intake began to
+file is finished by `taking_in.finish`, which a later pull request takes out. An empty list with no row, and nothing
+begun by the intake, is a claim whose planner was killed. The planner lets it go as it takes the lead, when nothing else
+can be working on it. Today such an issue stays stuck.
+
+Two splits stay as they are. A plan that splits an issue replaces it with the plan's own tasks, and the approval files
+those. The issue builder splits a draft too large to file, and that draft has no issue and no task.
 
 ## Muxxy's own failures
 
@@ -787,7 +870,7 @@ by itself once you add the key."
 
 ## Build plan
 
-Each part is one pull request, merged in order.
+Each part is one pull request, merged in order. Part 5 is two.
 
 1. **Record.** `tasks.stop`, its writers and answers, `stops.standing`, the five other additions, `task_stop_changed`
    and the announced columns. No page changes.
@@ -807,8 +890,11 @@ Each part is one pull request, merged in order.
 4. **Every start is checked under the lock.** `Checked` in the store. It refuses a start when the task or its stop
    changed since they were read, or while its issue is being split. It does not yet refuse a step the table leaves out.
    `refresh` and its callers.
-5. **A split is one piece of work.** The record, the order above, the sweep that finishes one, Undo, `splits.missing`,
-   and the reason `split`. It needs parts 1 and 4 only.
+5. **A split is one piece of work.** Two pull requests, so that no planner sends what an older Task API does not know.
+   The first adds what nothing uses yet: `start`, `finish` and `end` by the planner's id, the store's refusals for a
+   marked task, the renewal of one closed with the reason `split`, `asked_at`, and the search for a lost answer. The
+   second adds `planner.split`, the pass, Undo, `splits.missing`, the need, what the card shows, and the takeover. Part
+   5 needs parts 1 and 4 only.
 6. **Muxxy acts from it.** The optional `step` on the retry route, `NotOffered`, and `pressed`; the Task Manager's and
    `auto_split`'s own steps; the start once a condition is over, or after an edit; version 2 of `task_stopped`;
    `end_merged`; a person's cancel; a sysadmin's need for each stop whose first step is theirs. Those are the stops
@@ -877,13 +963,21 @@ No test calls a model, a tracker or GitHub.
   then a cancel, then the key arriving starts nothing. A goal reopened after 3 days starts its tasks from the base. A
   label goal's sweep leaves a task a person canceled. A reopened goal starts its tasks again. A step pressed in a met
   goal reopens it, and the goal is not met again before the task starts. An issue that waits on a canceled one names it.
-- **The split.** Splitting a canceled task closes it, and the original never runs beside its parts. A planner that stops
-  before the first part, after 2 of 5, or before an answer arrives, ends with 5 parts and no copy, also when a person
-  closed one in between. A worker that comes back after the sweep took over files nothing. One part too large files
-  none. With a part refused, its goal is not met when the others close. Undo during a filing waits, and works with
-  nothing to take back, its answer included. A split tells the tracker nothing until its parts are done. Its issue stays
-  in its goal, and closing the original by hand ends it. One that begins between a Retry's read and its write refuses
-  the Retry.
+- **The split.** `finish` closes a canceled task, and the original never runs beside its parts. A planner that stops
+  before the mark, before the first part, after 2 of 5, before an answer arrives or before `finish` ends with 5 parts
+  and no copy, also when a person closed one in between. A part whose answer was lost is found among closed issues, and
+  one not found is made after 10 minutes and not before. A marked task refuses a Retry, a cancel, and a submit with each
+  `renews` and with none. A split decided on a stop before a person's cancel files nothing. One part too large files
+  none. With a part refused, its goal is not met when the others close, and its owner is asked after 15 minutes. A split
+  that begins as its goal is found done keeps the goal open. In a paused goal it is filed, and nothing starts. A
+  canceled goal, and an original closed by hand, end it. A part between its filing and its move to the pick-up status
+  starts nothing. A split tells the tracker nothing until its parts are done.
+- **Undo split.** A part that starts between the press and its cancel has stopped before the original starts. An undo
+  cut short after any step goes on. It works with nothing to take back, its comment included, and on a task the split
+  closed. A second undo keeps the parts the first one had done. A part that was split itself is not taken for done. A
+  part a person removed does not hold its goal open.
+- **Splits from before.** One with no row reads as before, one the intake began is finished, and an empty claim is let
+  go as the planner takes the lead.
 - **VL-16755** as a recorded case gives the steps above.
 - **Guards.** `tests/stop_steps/test_one_home.py` fails code outside the package that picks a step from a cause, a store
   call with no `Checked` outside those named, a cause, permission or diagnosis with no row, and a console file that
