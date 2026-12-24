@@ -14,7 +14,7 @@ import asyncio
 from temporalio import activity
 
 from meta_harness import clients
-from meta_harness.run_service import sandbox
+from meta_harness.run_service import run_server
 from meta_harness.run_service.shared import SlotRequest
 
 
@@ -36,7 +36,7 @@ async def give_up_run_slot(run_id: str) -> None:
     stays as it is. A sandbox that could not be removed and still runs keeps its slot, as in activities._release."""
     if not clients.has_key():
         return
-    if await sandbox.is_running(run_id):
+    if await (await run_server.sandboxes(run_id)).is_running(run_id):
         activity.logger.info("the sandbox of run %s still runs, so it keeps its slot", run_id)
         return
     await asyncio.to_thread(lambda: clients.scheduler().release_slot(run_id))

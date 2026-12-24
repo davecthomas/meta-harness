@@ -34,8 +34,8 @@ def _served(app: Any) -> Any:
     return inbound.answered_at_stop(app)
 
 
-def _serve_logs(tag: str) -> None:
-    """A service's logging: every logger's INFO and above on stdout, tagged, with its level where the journal
+def _journal_logs(tag: str) -> None:
+    """A service's log lines: every logger's INFO and above on stdout, tagged, with its level where the journal
     reads it, and uvicorn's own warnings and errors through the same handler."""
     import logging
 
@@ -43,6 +43,11 @@ def _serve_logs(tag: str) -> None:
 
     logs.configure(f"[{tag}] %(message)s")
     logging.getLogger("uvicorn").setLevel(logging.WARNING)
+
+
+def _serve_logs(tag: str) -> None:
+    """A service's logging: its lines in the journal (_journal_logs), and what goes wrong told to the sysadmin."""
+    _journal_logs(tag)
     # Its errors, and its warnings that are not retries, reach the sysadmin as something that needs them
     # (problems.py). Not the event service's own: it would report through itself.
     if tag != "events":
@@ -577,6 +582,27 @@ def chatroom_serve(host: str, port: int, own: int | None) -> None:
 
     _serve_logs("chatroom")
     _run(create_app(lead=True, follow=True), host, port, own)
+
+
+@main.group("sandbox-agent")
+def sandbox_agent() -> None:
+    """The sandbox agent, on a server that holds only task sandboxes: starts and removes them for the main server."""
+
+
+@sandbox_agent.command("serve")
+@click.option("--host", default="127.0.0.1", show_default=True)
+@click.option("--port", default=8306, show_default=True)
+def sandbox_agent_serve(host: str, port: int) -> None:
+    """Run the sandbox agent. Its one key comes from MH_SERVICE_KEYS. It calls no other Muxxy service, so its errors
+    stay in this server's journal."""
+    from meta_harness.run_service.sandbox_agent import AgentSettings, create_app
+
+    _journal_logs("sandbox-agent")
+    try:
+        app = create_app()
+    except (AgentSettings, ValueError) as err:
+        raise click.ClickException(str(err)) from err
+    _run(app, host, port, None)
 
 
 @main.group()

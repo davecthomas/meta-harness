@@ -9,7 +9,7 @@ from meta_harness import errors, remote
 from temporalio.client import WorkflowQueryFailedError
 from temporalio.service import RPCError
 
-from meta_harness.run_service import sandbox
+from meta_harness.run_service import run_server, sandbox
 
 # The harness server sends a heartbeat event every few seconds, so a stream that is quiet this long is dead.
 EVENT_READ_TIMEOUT_SECONDS = 30.0
@@ -65,7 +65,7 @@ async def follow_run(run_id: str, prefix: str, wait_seconds: float) -> dict[str,
     deadline = asyncio.get_running_loop().time() + wait_seconds
     while True:
         try:
-            box = await sandbox.find(run_id)
+            box = await (await run_server.sandboxes(run_id)).find(run_id)
         except sandbox.SandboxError:
             return None
         if box:

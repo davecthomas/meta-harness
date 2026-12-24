@@ -12,10 +12,12 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Setting:
-    """One setting: its name in the environment and the value it has when it is left out."""
+    """One setting: its name in the environment and the value it has when it is left out. secret: it lets whoever reads
+    it act as Muxxy, so a server that holds only task sandboxes may not hold it (run_service/sandbox_agent.py)."""
 
     name: str
     default: str = ""
+    secret: bool = False
 
     def __call__(self) -> str:
         return os.environ.get(self.name, self.default)
@@ -36,12 +38,17 @@ def everything() -> dict[str, str]:
     return dict(os.environ)
 
 
+def secrets() -> tuple[Setting, ...]:
+    """Every setting declared here that is a secret."""
+    return tuple(found for found in globals().values() if isinstance(found, Setting) and found.secret)
+
+
 AI_MODELS_CONFIG = Setting("AI_MODELS_CONFIG")
 EGRESS_PROXY_CONTAINER = Setting("EGRESS_PROXY_CONTAINER", "mh-egress-proxy")
 FAKE_FIRST_REVIEW = Setting("FAKE_FIRST_REVIEW", "clean")
 FAKE_GATEWAY_GRANTS = Setting("FAKE_GATEWAY_GRANTS")
 FAKE_TURN_SECONDS = Setting("FAKE_TURN_SECONDS", "2")
-GATEWAY_API_KEY = Setting("GATEWAY_API_KEY")
+GATEWAY_API_KEY = Setting("GATEWAY_API_KEY", secret=True)
 # The HTTP Gateway's cost file, its HTTP_COST_LOG_PATH on the VM (deploy/vm/units/mh-gateway@.service): the Costs page
 # reads the model calls no event records from it (costs/gateway_source.py). Elsewhere there is no such file.
 MH_GATEWAY_COST_LOG = Setting("MH_GATEWAY_COST_LOG", "/var/lib/meta-harness/gateway/cost-events.jsonl")
@@ -61,7 +68,7 @@ MH_CONSOLE_ADMINS = Setting("MH_CONSOLE_ADMINS")
 MH_CONSOLE_DEV_IDENTITY = Setting("MH_CONSOLE_DEV_IDENTITY")
 MH_CONSOLE_OPERATORS = Setting("MH_CONSOLE_OPERATORS")
 MH_CONSOLE_ORIGIN = Setting("MH_CONSOLE_ORIGIN")
-MH_DATABASE_URL = Setting("MH_DATABASE_URL")
+MH_DATABASE_URL = Setting("MH_DATABASE_URL", secret=True)
 MH_DEPLOYED_COMMIT = Setting("MH_DEPLOYED_COMMIT")
 MH_EVENTS_URL = Setting("MH_EVENTS_URL")
 MH_GITHUB_APPS = Setting("MH_GITHUB_APPS")
@@ -69,12 +76,12 @@ MH_GOOGLE_CLIENT_ID = Setting("MH_GOOGLE_CLIENT_ID")
 MH_GUARDED_PORTS = Setting("MH_GUARDED_PORTS")
 MH_JIRA_ALLOWED_HOSTS = Setting("MH_JIRA_ALLOWED_HOSTS")
 MH_JIRA_EMAIL = Setting("MH_JIRA_EMAIL")
-MH_JIRA_TOKEN = Setting("MH_JIRA_TOKEN")
+MH_JIRA_TOKEN = Setting("MH_JIRA_TOKEN", secret=True)
 # How often the label watch looks for new issues of the goals that watch a label (planner/label_watch.py).
 MH_LABEL_WATCH_SECONDS = Setting("MH_LABEL_WATCH_SECONDS", "300")
 # How long a read through the edge may take before it counts as slow (edge/slow.py).
 MH_EDGE_SLOW_READ_SECONDS = Setting("MH_EDGE_SLOW_READ_SECONDS", "0.5")
-MH_OPERATOR_KEY = Setting("MH_OPERATOR_KEY")
+MH_OPERATOR_KEY = Setting("MH_OPERATOR_KEY", secret=True)
 MH_PLANNER_URL = Setting("MH_PLANNER_URL")
 # The deployment's own Google Cloud project. The cost service keeps only its rows of the bill, and queries from it.
 MH_PROJECT = Setting("MH_PROJECT")
@@ -89,13 +96,15 @@ MH_SANDBOX_SERVICES = Setting("MH_SANDBOX_SERVICES")
 # Where the scheduler answers. The run service records each sandbox's slot with it (scheduler/client.py), and the
 # edge forwards the kill switch to it.
 MH_SCHEDULER_URL = Setting("MH_SCHEDULER_URL", "http://127.0.0.1:8304")
-MH_SERVICE_KEY = Setting("MH_SERVICE_KEY")
-MH_SESSION_KEY = Setting("MH_SESSION_KEY")
+# The secret each added server's own key is made from (clients.server_key). Only the main server holds it.
+MH_SERVERS_KEY = Setting("MH_SERVERS_KEY", secret=True)
+MH_SERVICE_KEY = Setting("MH_SERVICE_KEY", secret=True)
+MH_SESSION_KEY = Setting("MH_SESSION_KEY", secret=True)
 MH_SKILLS_DIR = Setting("MH_SKILLS_DIR")
 MH_STREAM_ORIGIN = Setting("MH_STREAM_ORIGIN")
 MH_SYSADMINS = Setting("MH_SYSADMINS")
 MH_TASKS_URL = Setting("MH_TASKS_URL")
-MH_TASK_API_KEY = Setting("MH_TASK_API_KEY")
+MH_TASK_API_KEY = Setting("MH_TASK_API_KEY", secret=True)
 MH_VERSION = Setting("MH_VERSION")
 MH_ZONE = Setting("MH_ZONE")
 RUNS_DIR = Setting("RUNS_DIR")

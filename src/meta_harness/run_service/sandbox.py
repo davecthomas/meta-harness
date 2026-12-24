@@ -23,8 +23,15 @@ route out and no other per-run sandbox on it. The local egress proxy
 (egress-proxy/, which stack.sh starts) joins that network. The container's
 only way out is the proxy's egress listener, which allows only the HTTP
 Gateway, the code host and package registries. The run activity reaches the
-harness server through the proxy's control listener on 127.0.0.1, because
-Docker publishes no port from an internal network.
+harness server through the proxy's control listener, on 127.0.0.1 unless
+EGRESS_CONTROL_PUBLISH names another address, because Docker publishes no
+port from an internal network.
+
+A run's sandbox is on one server: this one, or one that holds only task
+sandboxes. `at(server)` is every sandbox on that server (`Sandboxes`): the
+functions below for this one, and for another the same work asked of its
+sandbox agent (remote_sandbox.py, sandbox_agent.py). Code that acts on a run's
+sandbox goes through it.
 """
 
 import asyncio
@@ -35,8 +42,10 @@ import json
 import os
 import re
 import secrets
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 import httpx
 
@@ -44,6 +53,7 @@ from meta_harness import capacity, display, fallback
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import errors
 from meta_harness import environment
+from meta_harness import passes
 
 IMAGE = environment.HARNESS_IMAGE()
 # The HTTP Gateway as the egress proxy reaches it. host.docker.internal is this machine.
@@ -84,7 +94,7 @@ class Sandbox:
     # The harness server as the egress proxy's control listener reaches it.
     url: str
     token: str
-    # The control listener, on this machine's 127.0.0.1. Every request to url goes through it.
+    # The control listener, as the main server reaches it. Every request to url goes through it.
     proxy: str
     # False when an earlier attempt started the container and this one found it.
     created: bool
@@ -316,14 +326,14 @@ def run_args(
 
 
 async def control_proxy() -> str:
-    """The egress proxy's control listener as this machine reaches it."""
+    """The egress proxy's control listener at the address and port Docker published it on: this machine's 127.0.0.1,
+    or the one EGRESS_CONTROL_PUBLISH names (samples/temporal-run-task/stack.sh)."""
     code, out, _ = await _at_proxy("port", EGRESS_PROXY, f"{CONTROL_PORT}/tcp")
     if code != 0 or not out.strip():
         raise SandboxError(
             f"the egress proxy container {EGRESS_PROXY} is not running. `make run` and `make up` start it."
         )
-    host_port = out.strip().splitlines()[0].rsplit(":", 1)[1]
-    return f"http://127.0.0.1:{host_port}"
+    return f"http://{out.strip().splitlines()[0]}"
 
 
 async def find(run_id: str) -> Sandbox | None:
@@ -454,6 +464,33 @@ async def is_running(run_id: str) -> bool:
     """Whether the run's container is running, as one that could not be removed is. False when there is none."""
     code, out, _ = await _docker("inspect", "--format", "{{.State.Running}}", container_name(run_id))
     return code == 0 and out.strip() == "true"
+
+
+async def exists(run_id: str) -> bool:
+    """Whether the run has a container, running or not. Where a wrong "no" would lose a run's work, this is asked:
+    `find` and `is_running` answer "none" too when Docker does not answer.
+
+    Raises:
+        SandboxError: Docker did not say.
+    """
+    code, out, err = await _docker("ps", "--all", "--quiet", "--filter", f"name=^{container_name(run_id)}$")
+    if code != 0:
+        raise SandboxError(f"docker could not list the containers of {run_id}: {err.strip() or out.strip()}")
+    return bool(out.strip())
+
+
+async def runs_with_containers() -> set[str]:
+    """The id of each run that has a container on this machine, as its containers carry it.
+
+    Raises:
+        SandboxError: Docker did not say.
+    """
+    label = "meta-harness.run_id"
+    asked = ("ps", "--all", "--filter", f"label={label}", "--format", f'{{{{.Label "{label}"}}}}')
+    code, out, err = await _docker(*asked)
+    if code != 0:
+        raise SandboxError(f"docker could not list the containers of any run: {err.strip() or out.strip()}")
+    return set(out.split())
 
 
 async def writable_layer(run_id: str) -> int:
@@ -705,6 +742,27 @@ async def _wait_ready(sandbox: Sandbox, run_id: str, ref: str) -> None:
     )
 
 
+async def not_ready() -> str:
+    """Why this machine can start no sandbox now, or "" when it can: Docker answers, both images are here and the
+    egress proxy runs."""
+    code, _, _ = await _docker("version", "--format", "{{.Server.Version}}")
+    if code != 0:
+        return "Docker does not answer"
+    for image in (IMAGE, DATABASE_IMAGE):
+        if not await has_image(image):
+            return f"the image {image} is not on it"
+    code, out, _ = await _docker("inspect", "--format", "{{.State.Running}}", EGRESS_PROXY)
+    if code != 0 or out.strip() != "true":
+        return f"the egress proxy ({EGRESS_PROXY}) is not running"
+    return ""
+
+
+async def has_image(image: str) -> bool:
+    """Whether this machine has the image."""
+    code, _, _ = await _docker("image", "inspect", "--format", "{{.Id}}", image)
+    return code == 0
+
+
 async def _docker(*args: str, env: dict[str, str] | None = None) -> tuple[int, str, str]:
     try:
         process = await asyncio.create_subprocess_exec(
@@ -718,3 +776,113 @@ async def _docker(*args: str, env: dict[str, str] | None = None) -> tuple[int, s
         raise SandboxError("the docker command is not installed") from err
     out, err = await process.communicate()
     return process.returncode or 0, out.decode(errors="replace"), err.decode(errors="replace")
+
+
+# The main server, by its name among the servers. It holds task sandboxes too, on its own Docker.
+CONTROL = "control"
+
+
+@dataclass(frozen=True)
+class Server:
+    """A server that runs task sandboxes. address: where its sandbox agent answers, a host, with a port when it is not
+    the agent's own (sandbox_agent_client.PORT). The main server needs none."""
+
+    name: str
+    address: str = ""
+
+
+@dataclass(frozen=True)
+class Removed:
+    """What removing a run's sandbox came to. existed: whether there was one. The peaks are the most memory it and its
+    database used at once, None when not known."""
+
+    existed: bool
+    sandbox_peak: int | None = None
+    database_peak: int | None = None
+
+
+class Sandboxes(Protocol):
+    """The task sandboxes on one server, and what a run needs done to its own. A call raises SandboxError when its
+    server did not do it."""
+
+    # Whether that server is this one, whose folders are the ones a run's files are read and pushed from.
+    here: bool
+
+    async def ensure(
+        self, run_id: str, ref: str, image: str, resources: Resources, services: tuple[str, ...]
+    ) -> Sandbox:
+        """`ensure`, with the run's files on that server first."""
+        ...
+
+    async def find(self, run_id: str) -> Sandbox | None:
+        """`find`."""
+        ...
+
+    async def is_running(self, run_id: str) -> bool:
+        """`is_running`."""
+        ...
+
+    async def lost_service(self, run_id: str, services: Sequence[str]) -> str:
+        """`lost_service`."""
+        ...
+
+    async def used(self, ref: str, run_id: str) -> tuple[int, int]:
+        """The bytes the run's files hold, and those its container wrote elsewhere (disk_watch.used)."""
+        ...
+
+    async def bring_back(self, run_id: str, ref: str, limit: int) -> bool:
+        """Puts what the run changed into its workspace here, when it ran on another server. False when that server
+        holds no files of the run. limit: the most bytes they may hold."""
+        ...
+
+    async def remove(self, run_id: str, ref: str, peaks: bool, within: float | None = None) -> Removed:
+        """`destroy`, with the harness server's log kept here. peaks: read both peaks first. within: how many seconds the
+        removal may take, not counting the peaks where they are read apart from it. Past them it raises TimeoutError."""
+        ...
+
+
+class Local:
+    """The sandboxes on this machine: this module's own functions, each looked up as it is called."""
+
+    here = True
+
+    async def ensure(
+        self, run_id: str, ref: str, image: str, resources: Resources, services: tuple[str, ...]
+    ) -> Sandbox:
+        return await ensure(run_id, ref, image, resources, services)
+
+    async def find(self, run_id: str) -> Sandbox | None:
+        return await find(run_id)
+
+    async def is_running(self, run_id: str) -> bool:
+        return await is_running(run_id)
+
+    async def lost_service(self, run_id: str, services: Sequence[str]) -> str:
+        return await lost_service(run_id, tuple(services))
+
+    async def used(self, ref: str, run_id: str) -> tuple[int, int]:
+        from meta_harness.run_service import disk_watch
+
+        return await disk_watch.used(ref, run_id)
+
+    async def bring_back(self, run_id: str, ref: str, limit: int) -> bool:
+        """The files never left, so there is nothing to do."""
+        return True
+
+    async def remove(self, run_id: str, ref: str, peaks: bool, within: float | None = None) -> Removed:
+        of_sandbox = of_database = None
+        if peaks:
+            of_sandbox, of_database = await passes.together(
+                peak_memory(container_name(run_id)), peak_memory(database_name(run_id))
+            )
+        return Removed(await asyncio.wait_for(destroy(run_id, ref), timeout=within), of_sandbox, of_database)
+
+
+def at(server: Server | None = None) -> Sandboxes:
+    """The sandboxes on a server: this machine's own for the main server and for no server, as on a laptop, else those
+    its sandbox agent answers for."""
+    if server is None or server.name == CONTROL:
+        return Local()
+    from meta_harness.run_service.remote_sandbox import RemoteSandboxes
+
+    return RemoteSandboxes(server)

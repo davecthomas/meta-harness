@@ -12,6 +12,8 @@ What may be sent again depends on whether the service can have acted on the firs
 - A request that may have been acted on (a read timeout, a dropped reply, 500, 502, 504) is repeated only when
   repeating it is harmless: GET, HEAD, OPTIONS, PUT and DELETE, and a POST the client marks with `safe`, such as
   a search.
+- An upload (`Remote.upload`) is passed on as it is read, so it is never whole in memory and is sent once. Its
+  caller sends it again from the start.
 
 A wait the service asks for (Retry-After, x-ratelimit-reset) is honored when it fits the deadline. A call no
 person waits on is given the `PATIENT` policy, whose deadline fits a rate limit's whole window. Each retry is
@@ -29,7 +31,7 @@ import logging
 import random
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from email.utils import parsedate_to_datetime
 
@@ -57,6 +59,9 @@ RESTARTING = "X-MH-Restarting"
 REPEATABLE = "X-MH-Repeatable"
 # Marks an answer to a request nothing acted on, which the console sends again after Retry-After.
 NOT_SENT_HEADER = "X-MH-Not-Sent"
+# Marks a request whose body is read as it is sent (httpx's `extensions`): remote.Remote.upload sets it. A body like
+# that can be read only once, so the request has one try.
+UPLOAD = "mh_upload"
 # Never reached the service, so sending it again cannot do anything twice.
 NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 TURNED_AWAY = frozenset({429, 503})
@@ -245,9 +250,13 @@ class AsyncRetryTransport(httpx.AsyncBaseTransport):
         self.inner, self.policy, self.safe = inner, policy, safe
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        await request.aread()
+        policy = self.policy
+        if request.extensions.get(UPLOAD):
+            policy = replace(policy, attempts=1)
+        else:
+            await request.aread()
         _stamp(request)
-        tries = _Tries(request, self.policy, self.safe)
+        tries = _Tries(request, policy, self.safe)
         while True:
             tries.attempt += 1
             try:

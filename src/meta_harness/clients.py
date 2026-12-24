@@ -9,6 +9,8 @@ gives it, signed with the service key. No caller reads the key, builds the clien
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 from typing import TYPE_CHECKING
 
 from meta_harness import environment, errors
@@ -17,6 +19,8 @@ if TYPE_CHECKING:
     from meta_harness.chatroom.client import ChatroomClient
     from meta_harness.events.client import EventClient
     from meta_harness.planner.client import GoalsClient
+    from meta_harness.run_service.sandbox import Server
+    from meta_harness.run_service.sandbox_agent_client import SandboxAgentClient
     from meta_harness.scheduler.client import SchedulerClient
     from meta_harness.tasks.client import TaskClient
 
@@ -32,6 +36,18 @@ class NoServiceKey(errors.SettingError):
             "MH_SERVICE_KEY is not set, so this service cannot call Muxxy's other services.",
             "Set MH_SERVICE_KEY in this service's environment to one of the keys in MH_SERVICE_KEYS, then restart it.",
         )
+
+
+# The shortest secret MH_SERVERS_KEY may be. Every server's key is made from it, and whoever has one server's key could
+# try to guess a short secret from it, and with that every other server's key.
+SERVERS_KEY_LENGTH = 32
+
+
+class ServersKeyError(errors.SettingError):
+    """The main server cannot work out a server's key: the secret every one of them is made from is missing or short."""
+
+    activity_type = "HarnessConfigError"
+    fix_at = "environment:MH_SERVERS_KEY"
 
 
 def key() -> str:
@@ -78,6 +94,43 @@ def chatroom() -> ChatroomClient:
     from meta_harness.chatroom.client import ChatroomClient
 
     return ChatroomClient(api_key=key())
+
+
+def server_key(name: str) -> str:
+    """The key of one added server, which its sandbox agent knows and no other server's does.
+
+    Raises:
+        ServersKeyError: MH_SERVERS_KEY is not set, as on a laptop, or is too short.
+    """
+    secret = environment.MH_SERVERS_KEY().strip()
+    if not secret:
+        raise ServersKeyError(
+            "MH_SERVERS_KEY is not set, so Muxxy cannot use a server that holds only task sandboxes.",
+            f"Set it on the main server to a random secret of {SERVERS_KEY_LENGTH} characters or more, then restart "
+            "Muxxy.",
+        )
+    check_servers_key()
+    return hmac.new(secret.encode(), name.encode(), hashlib.sha256).hexdigest()
+
+
+def check_servers_key() -> None:
+    """Checks MH_SERVERS_KEY as a service that uses it starts. Leaving it out is no error: there are no other servers.
+
+    Raises:
+        ServersKeyError: It is set and too short.
+    """
+    if 0 < len(environment.MH_SERVERS_KEY().strip()) < SERVERS_KEY_LENGTH:
+        raise ServersKeyError(
+            f"MH_SERVERS_KEY has fewer than {SERVERS_KEY_LENGTH} characters, so someone could guess it.",
+            f"Set it to a random secret of {SERVERS_KEY_LENGTH} characters or more, then restart Muxxy.",
+        )
+
+
+def sandbox_agent(server: Server) -> SandboxAgentClient:
+    """The sandbox agent of a server that holds only task sandboxes, called with that server's own key."""
+    from meta_harness.run_service.sandbox_agent_client import SandboxAgentClient
+
+    return SandboxAgentClient(server.address, server_key(server.name))
 
 
 def events(source: str = "unknown") -> EventClient:

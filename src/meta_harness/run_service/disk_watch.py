@@ -87,16 +87,19 @@ async def watch(
     ref: str,
     gb: int | None = None,
     saw: Callable[[str], None] | None = None,
+    on: sandbox.Sandboxes | None = None,
 ) -> str:
     """Looks at the run's disk use until it is over the limit, then stops the run through the harness server
     and returns why. A look that fails is logged and tried at the next interval: it never stops the run. gb: the
     run's limit, as it read it at its lease; Disk per run now when left out. saw: told why before the harness server is
-    asked, since the run's last event can be read before that answer, and nobody then waits for this."""
+    asked, since the run's last event can be read before that answer, and nobody then waits for this. on: the
+    sandboxes on the run's server; this one's when left out."""
+    on = on or sandbox.at()
     limit = (limit_gb() if gb is None else gb) * GB
     while True:
         await asyncio.sleep(sandbox.SERVICE_WATCH_SECONDS)
         try:
-            files, layer = await used(ref, run_id)
+            files, layer = await on.used(ref, run_id)
         except Exception as err:  # noqa: BLE001 - a look that fails is tried again; it never ends a run
             log.warning("could not measure the disk of run %s: %s", run_id, err, extra={"problem": "outside"})
             continue

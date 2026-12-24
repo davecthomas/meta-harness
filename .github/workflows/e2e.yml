@@ -63,7 +63,7 @@ jobs:
       matrix:
         include:
           - part: runs
-            steps: run cancel restart spend-limit repo fallback egress
+            steps: run cancel restart spend-limit repo fallback egress server
           - part: worker-restart
             steps: worker-restart
           - part: services

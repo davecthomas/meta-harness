@@ -8,6 +8,7 @@
 #   make fallback-demo           make run on tiers whose first candidates cannot start, so the run
 #                                loop tries the next candidate, then escalates to the next tier
 #   make egress-check            check the per-run sandbox network rules, with no model call
+#   make server-check            run a task sandbox the way another server does, through a sandbox agent
 #   make e2e                     the zero-cost end-to-end check: make run, the demos and egress-check
 #                                against a fake HTTP Gateway that makes no model calls (CI runs it)
 #   make run GATEWAY=fake        any command against the fake gateway, at no cost
@@ -98,7 +99,7 @@ export GATEWAY FAKE_GATEWAY_HOST FAKE_TURN_SECONDS HARNESS_DIR HARNESS_IMAGE EGR
   WAIT_SECONDS ROUTER_CONFIG MODELS_ENV PIN FLOOR CEILING REPO TICKET CHECKS SPEND_LIMIT TASK REF UV DEMO CANCEL_AT RESTART_AT \
   IMAGE_CHECKS MH_SANDBOX_SERVICES
 
-.PHONY: run cancel-demo restart-demo spend-limit-demo fallback-demo repo-demo egress-check e2e image-checks up down task tasks status watch cancel images egress
+.PHONY: run cancel-demo restart-demo spend-limit-demo fallback-demo repo-demo egress-check server-check e2e image-checks up down task tasks status watch cancel images egress
 
 run:
 	@./stack.sh run
@@ -124,6 +125,9 @@ repo-demo:
 
 egress-check:
 	@./stack.sh egress-check
+
+server-check:
+	@./stack.sh server-check
 
 # For a long-lived host that runs the rest under systemd (deploy/vm): build the images, start the egress proxy.
 images:

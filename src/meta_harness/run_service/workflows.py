@@ -248,6 +248,8 @@ PREPARE_RETRY = RetryPolicy(maximum_attempts=3)
 ROUTE_TIMEOUT = timedelta(seconds=60)
 ROUTE_RETRY = RetryPolicy(maximum_attempts=3, non_retryable_error_types=["HarnessConfigError"])
 CLEANUP_TIMEOUT = timedelta(seconds=60)
+# cleanup_run's own: a run's files may have to come back from its server first (activities.FILES_BACK_SECONDS).
+CLEANUP_RUN_TIMEOUT = timedelta(minutes=5)
 PUBLISH_TIMEOUT = timedelta(minutes=2)
 PUBLISH_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_attempts=3)
 # A run_harness attempt may take its profile's max_minutes plus this much: the clone, the per-run
@@ -4049,7 +4051,7 @@ class RunTask:
         """Closes a run (cleanup_run) with the grant it spends on, which is named only when that is not its first."""
         given = [run_id, self._grant_name(run_id)] if run_id in self._goes else [run_id]
         return await self._activity(
-            cleanup_run, args=given, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
+            cleanup_run, args=given, start_to_close_timeout=CLEANUP_RUN_TIMEOUT, retry_policy=PREPARE_RETRY
         )
 
     def _heard_cost(self, run_id: str, said: str | None) -> None:

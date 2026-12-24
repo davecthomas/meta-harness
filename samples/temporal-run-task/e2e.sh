@@ -31,6 +31,8 @@
 #   stack-restart  the whole stack stops and starts, as when a resize stops the VM, while a task waits between its
 #                 runs with no sandbox alive. The task goes on where it stood and ends ready with one run
 #   egress      the per-run sandbox network rules (stack.sh egress-check)
+#   server      a run whose sandbox is on another server, through a sandbox agent with its own folder of runs: each
+#                 call in a run's order, then a whole run whose change comes back (stack.sh server-check)
 #   cleanup       no per-run sandbox container or network is left
 #
 # The Makefile sets GATEWAY=fake and the fake's port. Each step's output goes
@@ -51,7 +53,7 @@ unset MH_CHATROOM_URL
 [ "${GATEWAY:-}" = fake ] || { echo "[e2e] run this through make e2e, which uses the fake gateway"; exit 2; }
 
 # Every step's name, in the order they run.
-STEPS="run cancel restart worker-restart spend-limit repo fallback task-api admission planned-goal service-restart stack-restart egress"
+STEPS="run cancel restart worker-restart spend-limit repo fallback task-api admission planned-goal service-restart stack-restart egress server"
 for name in ${E2E_STEPS:-}; do
   [[ " $STEPS " == *" $name "* ]] || { echo "[e2e] e2e.sh has no step $name. Its steps: $STEPS"; exit 2; }
 done
@@ -241,6 +243,14 @@ if wanted egress; then
     pass "egress: every per-run sandbox network rule held"
   else
     fail "egress" egress
+  fi
+fi
+
+if wanted server; then
+  if step server env REF="e2e-$STAMP-server" ./stack.sh server-check; then
+    pass "server: a run's files went to another server, its sandbox ran there, and what it changed came back"
+  else
+    fail "server" server
   fi
 fi
 

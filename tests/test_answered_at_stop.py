@@ -67,4 +67,6 @@ def test_every_service_is_served_with_its_stop_answered():
     cli = (Path(inbound.__file__).parent / "cli.py").read_text()
     assert "uvicorn.run(" not in cli, "every service is served through _run"
     assert cli.count("_served(") == 2 and "handover.serve(_served(app)," in cli
-    assert cli.count("    _run(") == 6, "the event, task and planner services, Chatroom, the edge and the scheduler"
+    assert cli.count("    _run(") == 7, (
+        "the event, task and planner services, Chatroom, the edge, the sandbox agent and the scheduler"
+    )
