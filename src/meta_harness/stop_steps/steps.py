@@ -33,8 +33,8 @@ OPEN_PULL_REQUEST, REOPEN_PULL_REQUEST = "open_pull_request", "reopen_pull_reque
 
 @dataclass(frozen=True)
 class Step:
-    """One step. label: its button, "" for one only Muxxy takes, with {usd} for an amount of the task's own. starts: where the run it starts goes on from, "" when
-    pressing it starts no run of this task. request: the Task API's request it is sent as, "" for one that opens a
+    """One step. label: its button, "" for one only Muxxy takes, with {usd} for an amount of the task's own. starts: where
+    the run it starts goes on from, "" when pressing it starts no run of this task. request: the Task API's request it is sent as, "" for one that opens a
     page or is Muxxy's own."""
 
     label: str

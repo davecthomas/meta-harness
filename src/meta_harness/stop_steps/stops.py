@@ -603,10 +603,16 @@ def saved(conn: psycopg.Connection, task_ids: Iterable[str]) -> dict[str, list[S
     return found
 
 
-def read(conn: psycopg.Connection, events: Callable[..., dict[str, Any]], task_ids: Iterable[str]) -> dict[str, Story]:
+def read(
+    conn: psycopg.Connection,
+    events: Callable[..., dict[str, Any]],
+    task_ids: Iterable[str],
+    also: tuple[str, ...] = (),
+) -> dict[str, Story]:
     """What `standing` reads of each of these tasks, for those that are stopped. events: the event client's read. It is
     asked for canceled tasks, since the newest stop of any other stands whatever came before it, and for runs whose
-    record does not say what they used.
+    record does not say what they used. also: other types of event the caller reads. With any, every stopped task's runs
+    and events are read, which `streak` needs too.
 
     A stop with no row is built from the task's own row, and a canceled task's failure with no row from its last
     `task_status_changed` that says it failed or was left unresolved. Neither is saved: `settle` saves the first before
@@ -637,8 +643,9 @@ def read(conn: psycopg.Connection, events: Callable[..., dict[str, Any]], task_i
                 extra={"problem": "defect"},
             )
     canceled = [task_id for task_id, task in tasks.items() if task["status"] == CANCELED]
-    runs = _runs(conn, canceled)
-    unsaid = [task_id for task_id in canceled if any(run.turns is None for run in runs.get(task_id, []))]
+    heard = list(tasks) if also else canceled
+    runs = _runs(conn, heard)
+    unsaid = [task_id for task_id in heard if any(run.turns is None for run in runs.get(task_id, []))]
     unsaid += [task_id for task_id, ran in unsaved.items() if any(_lacks(run) for run in ran)]
     old = {run["id"]: run for run in _named(conn, list(lacking)) if _lacks(run)}
     unsaid += [lacking[run_id] for run_id in old]
@@ -658,11 +665,11 @@ def read(conn: psycopg.Connection, events: Callable[..., dict[str, Any]], task_i
             known[index] = replace(stop, runs=runs_then)
         if task_id in unsaved:
             known.append(_built(tasks[task_id], [_filled(run, used) for run in unsaved[task_id]]))
-    told = _told(events, canceled, _TOLD)
+    told = _told(events, heard, tuple(dict.fromkeys((*_TOLD, *also))))
     found = {}
     for task_id, known in stops.items():
         ran = [run._replace(turns=turns(run.id, run.turns)) for run in runs.get(task_id, [])]
-        failure = _untold(tasks[task_id], known, told.get(task_id, []), ran)
+        failure = _untold(tasks[task_id], known, told.get(task_id, []), ran) if task_id in canceled else None
         if failure is not None:
             # The stop the task is in stays the last, whatever its event's time says.
             known = [*sorted([*known[:-1], failure], key=lambda stop: stop.at), known[-1]]

@@ -97,7 +97,8 @@ _key = _when("key", lambda facts: facts.has_key)
 _github = _when("github", lambda facts: facts.has_github)
 _dev = _when("dev", lambda facts: facts.muxxy_dev)
 _room = _when("room", lambda facts: facts.room)
-_reviewed = _when("reviews", lambda facts: facts.review_passed)
+# A review of the code can have passed at the commit whose security review did not.
+_reviewed = _when("reviews", lambda facts: facts.review_passed and not facts.insecure)
 _checks = _when("reviews", lambda facts: facts.checks_passed)
 
 

@@ -9,10 +9,9 @@ that would be useless, refused by its route or paid for twice.
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
-from decimal import Decimal
 
 from meta_harness.stop_steps import conditions, steps, stops, table
-from meta_harness.stop_steps.conditions import HOLDS, OVER, UNREADABLE
+from meta_harness.stop_steps.conditions import OVER, UNREADABLE
 from meta_harness.stop_steps.facts import Facts
 from meta_harness.stop_steps.stops import Stop
 
@@ -52,14 +51,18 @@ _NO_MERGE = (
     conditions.APP_MISSING,
     conditions.HELD,
 )
+# The conditions that stop a failed task again on its way back to its review, though a review passed there.
+_NO_WAY_BACK = (*_MISSING, conditions.MONEY_TASK, conditions.MONEY_GOAL, conditions.CHANGE_NOT_MERGED)
 # The goals whose tasks may start. `none`: the task has no goal.
 _RUNNING_GOALS = ("none", "active", "budget_exhausted")
 _ON_A_PULL_REQUEST = (steps.REVIEW_AGAIN, steps.RERUN_CHECK, steps.FIX_AGAIN, steps.FIX_STRONGER)
 # What each step needs to have been read, beside what every start of a run does.
 _EVERY_START = ("goal", "issue", "pull", "switch", "systems", "room")
 _NEEDS = {
-    steps.STRONGER: ("router",),
-    steps.FIX_STRONGER: ("router",),
+    steps.STRONGER: ("router", "tier"),
+    steps.FIX_STRONGER: ("router", "tier"),
+    steps.SPEND_AGAIN: ("amount",),
+    steps.SPEND_MORE: ("amount",),
     steps.SPLIT: ("goal", "issue", "router"),
     steps.EDIT_ISSUE: ("goal", "issue"),
     steps.MERGE: ("reviews",),
@@ -71,12 +74,13 @@ _NEEDS = {
 @dataclass(frozen=True)
 class Offered:
     """One step offered, and who may press it. label: its button's words when they are not the step's own. about: what a
-    step that opens a page opens, such as the issue this task waits for."""
+    step that opens a page opens, such as the issue this task waits for. usd: the amount its label names."""
 
     step: str
     by: str = steps.PERSON
     label: str = ""
     about: str = ""
+    usd: str = ""
 
 
 @dataclass(frozen=True)
@@ -114,6 +118,8 @@ def offered(stop: Stop | None, facts: Facts) -> Next:
     if ended is not None:
         return ended
     found = _healthy(facts) if stop is None else _by_row(stop, facts)
+    if "stops" in facts.unread:
+        return replace(_draft(stop, facts), says=NOT_READ, who=WAIT, unread=("stops",), cancel=_cancelable(facts))
     if stop is not None:
         found = _untried_first(stop, facts, found)
     found = _pull_first(stop, facts, found)
@@ -138,7 +144,7 @@ def _ended(stop: Stop | None, facts: Facts) -> Next | None:
         says = SPLITTING
     elif facts.split:
         says = SPLIT
-    elif facts.pull == "merged":
+    elif facts.pull == "merged" or (stop is not None and _draft(stop, facts).condition == conditions.MERGED):
         says, own = MERGED, steps.END_MERGED
     else:
         return None
@@ -189,7 +195,8 @@ def _by_row(stop: Stop, facts: Facts) -> Next:
     if facts.new_words and conditions.CONDITIONS[found.condition].words and not facts.pull:
         return _goes_on(facts, replace(found, state=OVER), steps.RUN_NEW_TEXT)
     if found.condition == conditions.SYSTEM_DOWN and found.state != OVER:
-        return replace(found, waits_for=(table.system_of(found.reads_as),))
+        named = table.system_of(found.reads_as)
+        return replace(found, waits_for=(named,) if named else tuple(sorted(facts.down)))
     if found.condition == conditions.CHANGE_NOT_MERGED and found.state != OVER:
         return _change_first(stop, facts, found)
     if found.condition == conditions.CHECK_LIMIT_LOW and found.state != OVER:
@@ -212,10 +219,10 @@ def _over_step(stop: Stop, row: table.Row, facts: Facts) -> str:
         return steps.REVIEW_AGAIN if stop.pr_url else steps.RUN_AGAIN
     if row.over != table.TO_REVIEW:
         return row.over
-    if facts.merges and facts.review_passed and _may_merge(facts):
-        return steps.MERGE
-    # Its merge is refused from this status, so the task goes back through its review.
-    return steps.RUN_AGAIN if facts.review_passed else steps.REVIEW_AGAIN
+    if not facts.review_passed:
+        return steps.REVIEW_AGAIN
+    # A task whose merge its status refuses goes back through its review.
+    return steps.MERGE if _may_merge(facts) else steps.RUN_AGAIN
 
 
 def _goes_on(facts: Facts, found: Next, step: str) -> Next:
@@ -231,12 +238,18 @@ def _change_first(stop: Stop, facts: Facts, found: Next) -> Next:
         return found
     if change.waits:
         waits = replace(found, waits_for=change.waits)
-        return replace(waits, steps=(Offered(steps.OPEN_GOAL, about=change.way_task or change.way),)) if change.way else waits
+        return (
+            replace(waits, steps=(Offered(steps.OPEN_GOAL, about=change.way_task or change.way),))
+            if change.way
+            else waits
+        )
     if change.looks:
         return replace(found, own=steps.FIND_CHANGE)
     if facts.now - stop.at < CHANGE_FOR and steps.RUN_AGAIN in facts.own_left:
         return replace(found, waits_for=("default_branch",))
-    asked = [each for each in _shaped((steps.EDIT_ISSUE,), facts) if _applies(each, stop, found, facts)]
+    # A start over would begin from a base that has no such change.
+    wanted = [each for each in _shaped((steps.EDIT_ISSUE,), facts) if each != steps.START_OVER]
+    asked = [each for each in wanted if _applies(each, stop, found, facts)]
     merged = Offered(steps.RUN_AGAIN, label="The change it needs is merged, run it again")
     return replace(found, steps=(*_named(*asked), merged))
 
@@ -244,7 +257,7 @@ def _change_first(stop: Stop, facts: Facts, found: Next) -> Next:
 def _listed(stop: Stop, row: table.Row, facts: Facts, found: Next) -> Next:
     """The row's own step of Muxxy's, and a person's steps in order. A one-off or an outage that Muxxy tries again itself
     offers nothing until it has."""
-    own = _own(stop, row, facts, found)
+    own = "" if found.state == UNREADABLE else _own(stop, row, facts, found)
     if own and row.condition in (conditions.NOTHING, conditions.SYSTEM_DOWN):
         return replace(found, own=own)
     used = _used(stop, facts)
@@ -277,6 +290,8 @@ def _own(stop: Stop, row: table.Row, facts: Facts, found: Next) -> str:
 
 def _wanted(offer: table.Offer, used: set[str], found: Next, facts: Facts) -> bool:
     """Whether the row offers this step now, by what the table says of it."""
+    if offer.step == steps.MERGE_AS_IS and offer.step in used:
+        return False
     if offer.when == table.ONCE:
         return offer.step not in used
     if offer.when == table.NO_STRONGER:
@@ -313,7 +328,7 @@ def _applies(step: str, stop: Stop, found: Next, facts: Facts) -> bool:
     if step in (steps.EDIT_ISSUE, steps.RUN_NEW_TEXT):
         return facts.issue and not facts.pull
     if step == steps.SPEND_MORE:
-        return facts.may_raise
+        return bool(facts.more_usd)
     if step == steps.START_OVER:
         return bool(facts.pull) and facts.muxxys and stop.reason_kind != table.FIX_OF_MERGED
     if step in (steps.MERGE, steps.MERGE_AS_IS):
@@ -353,6 +368,9 @@ def _used(stop: Stop, facts: Facts) -> set[str]:
     used = {steps.FIX_AGAIN, steps.RESOLVE_AND_MERGE, steps.SPEND_AGAIN} if again else set()
     if any(each.answered_at is not None and each.answered_who != stops.MUXXY for each in again):
         used |= {steps.RUN_AGAIN, steps.RERUN_CHECK, steps.REVIEW_AGAIN}
+    if any(each.answered_by in (steps.MERGE, steps.MERGE_AS_IS) for each in again):
+        # Its merge was asked for at this work already, and what stopped it then stopped it again.
+        used.add(steps.MERGE_AS_IS)
     return used
 
 
@@ -379,24 +397,35 @@ def _starts_itself(facts: Facts) -> bool:
 
 def _pull_first(stop: Stop | None, facts: Facts, found: Next) -> Next:
     """The step that the pull request's own state puts first."""
-    if found.condition == conditions.HELD:
-        return found
     held = found.state != OVER
     if facts.pull == "closed" and found.reads_as != "pull_left_closed":
-        # A start over would stop on the same thing while a key or a setting is missing.
-        kept = [each for each in found.steps if not steps.starts(each.step) and each.step != steps.OPEN_PULL_REQUEST]
+        # A start over would stop on the same thing while a key, a setting or the change it needs is missing,
+        # and nothing says whether it would while the failure is unread.
+        waits = found.condition == conditions.CHANGE_NOT_MERGED and bool(found.waits_for or found.own)
         may = facts.muxxys and (stop is None or stop.reason_kind != table.FIX_OF_MERGED)
-        first = [] if (held and found.condition in _MISSING) or not may else list(_named(steps.START_OVER))
-        return replace(found, says=PULL_CLOSED, own="", steps=tuple(first or kept))
-    if facts.pull != "open":
+        may = may and not (held and (found.condition in _MISSING or waits or found.reads_as == table.UNREAD))
+        kept = [each for each in found.steps if not steps.starts(each.step) and each.step != steps.OPEN_PULL_REQUEST]
+        if may:
+            return replace(found, says=PULL_CLOSED, own="", waits_for=(), steps=_named(steps.START_OVER))
+        own = found.own if found.own == steps.FIND_CHANGE else ""
+        return replace(found, says=found.says if held else PULL_CLOSED, own=own, steps=tuple(kept))
+    if facts.pull != "open" or found.condition == conditions.HELD:
         return found
-    if facts.review_passed and not (held and found.condition in _NO_MERGE):
+    if facts.review_passed and facts.review_only:
+        # The review was the whole task, so another run would pay for the same verdict.
+        return replace(found, own="", steps=_named(steps.OPEN_PULL_REQUEST))
+    if facts.review_passed and not facts.insecure:
+        if held and found.condition in _NO_MERGE:
+            return found
         if _may_merge(facts):
-            own = steps.MERGE if facts.merges and not facts.asks and steps.MERGE in facts.own_left else ""
-            return replace(found, own=own, steps=_first(steps.MERGE, found.steps))
-        if not facts.insecure and not held and not facts.review_only and found.own != steps.RUN_AGAIN:
-            return replace(found, own="", steps=_first(steps.RUN_AGAIN, found.steps))
-        return found
+            # The review passed here, so another would pay for the same verdict.
+            others = [each for each in found.steps if each.step not in (steps.REVIEW_AGAIN, steps.RUN_AGAIN)]
+            own = steps.MERGE if facts.merges and _starts_itself(facts) else ""
+            return replace(found, own=own, steps=_first(steps.MERGE, others))
+        if found.own == steps.RUN_AGAIN or (held and found.condition in _NO_WAY_BACK):
+            return found
+        others = [each for each in found.steps if each.step != steps.REVIEW_AGAIN]
+        return replace(found, own="", steps=_first(steps.RUN_AGAIN, others))
     if facts.pushed and not (held and found.condition in _MISSING):
         own = steps.REVIEW_AGAIN if found.own and steps.REVIEW_AGAIN in facts.own_left else ""
         return replace(found, own=own, steps=_first(steps.REVIEW_AGAIN, found.steps))
@@ -413,11 +442,7 @@ def _startable(facts: Facts, found: Next) -> Next:
         says = SWITCHED_OFF
     elif facts.down:
         says, waits = SYSTEM_DOWN, tuple(sorted(facts.down))
-    wanted = [each.step for each in found.steps] + ([found.own] if found.own else [])
-    unread = {name for step in wanted for name in _reads(step) if name in facts.unread}
-    # The own fact of a condition that could not be read.
-    if found.state == UNREADABLE:
-        unread |= {found.condition}
+    unread = {found.condition} if found.state == UNREADABLE else set()
 
     def stays(step: str) -> bool:
         return not (says and steps.starts(step)) and not set(_reads(step)) & facts.unread
@@ -426,10 +451,10 @@ def _startable(facts: Facts, found: Next) -> Next:
     own = found.own if found.own and stays(found.own) else ""
     left_out = len(kept) < len(found.steps) or own != found.own
     if says and left_out:
-        found = replace(found, says=says, waits_for=(*found.waits_for, *waits))
+        found = replace(found, says=says, waits_for=tuple(dict.fromkeys((*found.waits_for, *waits))))
     elif left_out and not kept and not own:
         found = replace(found, says=NOT_READ)
-    return replace(found, steps=kept, own=own, unread=tuple(sorted({*found.unread, *unread})))
+    return replace(found, steps=kept, own=own, unread=tuple(sorted({*found.unread, *facts.unread, *unread})))
 
 
 def _reads(step: str) -> tuple[str, ...]:
@@ -449,13 +474,16 @@ def _with_room(facts: Facts, found: Next) -> Next:
         raises if each.step == steps.RAISE_GOAL_BUDGET else each for each in found.steps if not steps.spends(each.step)
     )
     if first and steps.spends(first):
-        return replace(found, own="", says=NO_ROOM, steps=(raises, *kept), short=short)
+        others = tuple(each for each in kept if each.step != raises.step)
+        return replace(found, own="", says=NO_ROOM, steps=(raises, *others), short=short)
     return replace(found, steps=kept, short=short)
 
 
 def _whose(facts: Facts, found: Next) -> Next:
     """Who has the task. When no step is left, and nobody else has it, what is left is a new task."""
-    found = replace(found, cancel=_cancelable(facts))
+    amounts = {steps.SPEND_AGAIN: facts.limit_usd, steps.SPEND_MORE: facts.more_usd}
+    priced = tuple(replace(each, usd=amounts.get(each.step, "")) for each in found.steps)
+    found = replace(found, steps=priced, cancel=_cancelable(facts))
     if found.own:
         return replace(found, who=MUXXY)
     if found.steps:
@@ -473,12 +501,3 @@ def _named(*names: str) -> tuple[Offered, ...]:
 
 def _first(step: str, others: Sequence[Offered]) -> tuple[Offered, ...]:
     return (*_named(step), *(each for each in others if each.step != step))
-
-
-def used_usd(stop: Stop | None) -> Decimal:
-    """What the last run of the stop cost, which is what the next of its kind is taken to need."""
-    usd = [Decimal(str(run["usd"])) for run in (stop.runs if stop else ()) if run.get("usd") is not None]
-    return usd[-1] if usd else Decimal(0)
-
-
-__all__ = ["HOLDS", "OVER", "UNREADABLE", "Next", "Offered", "offered", "used_usd"]

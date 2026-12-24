@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 # The readings that are no cause, permission, system or diagnosis.
 TRANSIENT, UNREAD, UNKNOWN = "transient", "unread", "unknown"
-# A failure on parallel attempts whose cause is not one the table knows.
+# Those that several causes share, or that a cause is read as with more of the record.
 NEEDS_WORK, CHECK_STOPPED, CONFLICT_UNRESOLVED = "needs_work", "check_stopped", "conflict_unresolved"
 
 # The kinds of a stop on which a person decides about the pull request. They keep today's steps.
