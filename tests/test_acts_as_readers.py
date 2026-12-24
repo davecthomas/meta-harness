@@ -16,6 +16,7 @@ NAMED = re.compile(r"\.acts_as\b")
 OF_THE_WORK = {
     "acting.py": "asks acting.for_repo before each call",
     "work.py": "keeps the name",
+    "chatroom/notes.py": "refuses a worker handoff if the caller acts as a code host user",
     "code_hosts/base.py": "says in words whose access a call uses",
     "code_hosts/github.py": "asks acting.for_repo before each call and each token (GitHub._who)",
     "trackers/github.py": "asks acting.for_repo for each repo it searches",

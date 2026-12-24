@@ -57,7 +57,7 @@ export function ReadProblem<T>({ state, read, thread }: { state: Data<T>; read: 
   return (
     <Alert color="red">
       <Stack gap="xs" align="flex-start">
-        <Text size="sm">{missing ? "Muxxy couldn't find this thread. Go back to Chatroom." : "Muxxy couldn't load Chatroom. Try again."}</Text>
+        <Text size="sm">{missing ? "Muxxy couldn't find this thread. Go back to Agent Chat." : "Muxxy couldn't load Agent Chat. Try again."}</Text>
         {!missing && <Button variant="default" size="xs" loading={state.refreshing} onClick={() => void readNow(read)}>Try again</Button>}
       </Stack>
     </Alert>

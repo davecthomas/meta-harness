@@ -48,6 +48,10 @@
     "engine": "openai-realtime",
     "model": "gpt-realtime-2.1"
   },
+  "chatroom": {
+    "engine": "claude",
+    "model": "claude-haiku-4-5"
+  },
   "lessons": {
     "engine": "claude",
     "model": "claude-haiku-4-5",

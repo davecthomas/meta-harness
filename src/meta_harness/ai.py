@@ -101,6 +101,15 @@ def _gateway() -> tuple[str, str]:
     return url, key
 
 
+def gateway_configured() -> bool:
+    """Whether this service has an address and key for model calls, without sending a request."""
+    try:
+        _gateway()
+    except NoModel:
+        return False
+    return True
+
+
 def _checked(work: Work, job: str) -> None:
     """Refuses a call no one pays for, and one over a spend limit."""
     if not (work.named or work.payer_named):
@@ -120,6 +129,7 @@ async def ask(
     schema: dict[str, Any],
     *,
     max_tokens: int,
+    max_input_tokens: int | None = None,
     timeout: float = SECONDS,
     transport: httpx.AsyncBaseTransport | None = None,
     repeat: bool = False,
@@ -136,6 +146,8 @@ async def ask(
     purpose: what the spend limits count the call as, when a feature has a limit of its own; the job otherwise.
     system and prompt: text, or a prompt from config/prompts (prompts.render), whose name and digest the call's
     cost record keeps, so a change in what a call costs or answers can be traced to the prompt's text.
+    max_input_tokens: optional local check, counting one token per UTF-8 byte of the whole request, schema
+    included. This is a conservative estimate, not a provider token count or a limit on the bill.
 
     Raises:
         NoPayer: The work named nobody to pay.
@@ -157,6 +169,10 @@ async def ask(
         "max_response_tokens": max_tokens,
         **(extra or {}),
     }
+    if max_input_tokens is not None:
+        size = len(json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        if size > max_input_tokens:
+            raise AiError("The request is too long for this model call.", "Send less text.", sent=False)
     headers = {**remote.bearer(key), user_keys.JOB_HEADER: job, user_keys.WORKFLOW_HEADER: spend.workflow(job)}
     try:
         with work.run():

@@ -520,7 +520,7 @@ function held(): { promise: Promise<Response>; give: (body: unknown, status?: nu
   return { promise, give: (body, status = 200) => done(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })) };
 }
 
-test("Chatroom opens from the menu without reading it on other pages, and an account change drops drafts and late results", async () => {
+test("Agent Chat opens from the menu without reading it on other pages, and an account change drops drafts and late results", async () => {
   let identity = "one@example.com";
   const search = held(), post = held(), next = held();
   const asked: string[] = [];
@@ -540,7 +540,8 @@ test("Chatroom opens from the menu without reading it on other pages, and an acc
     return respond({}, 404);
   });
   renderAt("/goals");
-  const link = await screen.findByRole("link", { name: "Chatroom" });
+  const link = await screen.findByRole("link", { name: "Agent Chat" });
+  expect(link.getAttribute("href")).toBe("/chatroom");
   expect(asked.some((path) => path.includes("chatroom"))).toBe(false);
   fireEvent.click(link);
   await screen.findByText("Old post");
@@ -553,7 +554,8 @@ test("Chatroom opens from the menu without reading it on other pages, and an acc
   const outstanding = readNow(privateRead);
   identity = "two@example.com";
   await act(() => readNow(api.me()));
-  await screen.findByRole("heading", { name: "Chatroom" });
+  await screen.findByRole("heading", { name: "Agent Chat" });
+  expect(screen.getByText("Discuss repo decisions with your agents.")).toBeTruthy();
   expect(document.body.textContent).not.toContain("Old post");
   expect(screen.queryByDisplayValue(/Secret/)).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();

@@ -63,6 +63,24 @@ def test_an_embedding_model_in_a_coding_tiers_list_is_refused():
     assert any("tier standard" in r and "openai:text-embedding-3-small" in r for r in reasons)
 
 
+def test_chatroom_can_be_cleared_but_cannot_use_two_models_or_an_unlisted_model() -> None:
+    document = made()
+    allowed = ["claude:claude-haiku-4-5", "openai-responses:gpt-6-luna"]
+    job = document["jobs"]["chatroom"] = {"allowed": allowed, "models": []}
+    assert ai_models.check(document, OTHERS) == []
+    job["models"] = allowed
+    assert any(r.startswith("Agent Chat takes one model") for r in ai_models.check(document, OTHERS))
+    job["models"] = ["claude:claude-opus-5-5"]
+    assert any("Agent Chat uses" in r and "not in its allowed" in r for r in ai_models.check(document, OTHERS))
+
+
+@pytest.mark.parametrize("job", [None, {}, {"allowed": []}])
+def test_an_incomplete_chatroom_job_cannot_stand_in_for_an_older_document(job: dict | None) -> None:
+    document = made()
+    document["jobs"]["chatroom"] = job
+    assert any(r.startswith("Agent Chat has no models list") for r in ai_models.check(document, OTHERS))
+
+
 def test_a_completion_model_in_the_embedding_jobs_list_is_refused():
     document = made()
     document["jobs"]["similar_goals"]["allowed"].append("claude:claude-haiku-4-5")
@@ -99,6 +117,7 @@ def test_the_page_tells_which_models_fit_each_job():
     assert "openai:text-embedding-3-small" in jobs["similar_goals"]
     assert "openai:text-embedding-3-small" not in jobs["plan"]
     assert "claude:claude-opus-5-5" in jobs["plan"]
+    assert jobs["chatroom"] == jobs["plan"]
     assert jobs["talk"] and not jobs["talk"] & (jobs["plan"] | jobs["similar_goals"])
 
 

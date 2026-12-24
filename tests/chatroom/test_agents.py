@@ -1,0 +1,541 @@
+"""The room buys a turn only for a new invitation. Fakes record exactly what left the room."""
+
+import json
+from collections.abc import Awaitable, Callable, Iterator
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from psycopg import Connection
+
+from meta_harness import db, errors, migrations, outbound, owners
+from meta_harness.chatroom import agents, model, notes, repos, store, tools, voices
+from meta_harness.work import Work
+
+TICKETS = {"repo_id": "host:1", "repo_name": "kite/tickets", "account_id": "a", "visibility": "private"}
+LABELS = {**TICKETS, "repo_id": "host:2", "repo_name": "kite/labels", "visibility": "public"}
+MODEL = "test-speaker"
+REPLY = {"tool": "chat_reply", "parent": 1, "kind": "message", "sources": [1], "text": "Where is the receipt?"}
+OPENING = {
+    "tool": "chat_post",
+    "kind": "insight",
+    "seat": 2,
+    "note_type": "discovery",
+    "subject": "Duplicate ticket printing",
+    "topic": "Receipt loss",
+    "category": "Reliability",
+    "text": "The worker saw a retry print two tickets.",
+    "why": "One order could print twice.",
+    "sources": [1],
+}
+
+
+class Room:
+    def __init__(self) -> None:
+        self.owner = f"trestle.{uuid4().hex}@example.org"
+        self.settings = {"model": MODEL, "day": {}, "month": {}, "problem": None}
+        self.calls: list[tuple[str, dict]] = []
+        self.answers: list[dict] = []
+        self.evidence: dict[str, list[dict]] = {}
+        self.during: Callable[[], Awaitable[None]] | None = None
+        self.denied: set[str] = set()
+        self.prepared: list[str] = []
+
+    async def ask(self, owner: str, role: str, repo: str, confirmed_model: str, prompt: str, schema: dict) -> dict:
+        assert owner == owners.asking() == self.owner and confirmed_model == MODEL
+        data = json.loads(prompt)
+        self.calls.append((repo, data))
+        if action := self.during:
+            self.during = None
+            await action()
+        if self.answers:
+            return self.answers.pop(0)
+        return data if "names" in data else {"tool": "quiet"}
+
+    async def check(self, scope: dict) -> None:
+        assert set(scope) == set(store.SCOPE) and owners.asking() == self.owner
+        if scope["repo_id"] in self.denied:
+            raise errors.NotNow()
+
+    async def prepare(self, text: str) -> outbound.Checked:
+        self.prepared.append(text)
+        return outbound.trusted(text)
+
+    async def sources(self, owner: str, start_event_id: str) -> list[dict]:
+        return list(self.evidence.get(start_event_id, []))
+
+    def note(self, start: str, role: str = "worker") -> None:
+        with db.session() as conn:
+            conn.execute(
+                "INSERT INTO chatroom.chat_run (owner,start_event_id,run_id,task_id,repo_id,account_id,visibility,"
+                "role,generation,started_at) VALUES (%s,%s,'run','task','host:1','a','private',%s,1,now())",
+                (self.owner, start, role),
+            )
+            conn.execute(
+                "INSERT INTO chatroom.chat_note (owner,start_event_id,state,text) "
+                "VALUES (%s,%s,'pending','The printer lost the receipt.')",
+                (self.owner, start),
+            )
+        self.evidence[start] = [
+            {
+                "repo_name": TICKETS["repo_name"],
+                "role": role,
+                "task_id": "task",
+                "run_id": "run",
+                "text": "Reconnect test: two tickets.",
+                "path": "test_receipt.py",
+                "event_id": f"test:{start}",
+                "model": "worker-model",
+                "goal_id": "goal",
+                "at": "2026-12-01T10:00:00Z",
+                "issue": "T-12",
+            }
+        ]
+
+    def post(self, text: str, kind: str = "message", scope: dict = TICKETS, **fields: object) -> dict:
+        with db.session() as conn:
+            entry = store.append(
+                conn,
+                self.owner,
+                {
+                    **scope,
+                    "request_id": uuid4().hex,
+                    "kind": kind,
+                    "text": outbound.trusted(text),
+                    "why": outbound.trusted("One receipt per ticket.") if kind != "message" else "",
+                    "evidence": outbound.trusted("See the retry test.") if kind == "insight" else "",
+                    "alternative": outbound.trusted("Retry once.") if kind == "proposal" else "",
+                    **fields,
+                },
+            )
+            agents.invite(conn, self.owner, entry)
+            return entry
+
+    def get(self, entry: dict) -> dict:
+        with db.session() as conn:
+            return store.get(conn, self.owner, entry["id"])
+
+    async def run(self) -> None:
+        await agents.run(self.owner, "user")
+
+    async def enable(self) -> None:
+        await agents.configure(self.owner, "user", True, 0, MODEL, "on")
+        await self.run()
+        assert len(agents.status(self.owner)["agents"]) == 4
+        self.calls.clear()
+
+
+@pytest.fixture
+def room(conn: Connection, monkeypatch: pytest.MonkeyPatch) -> Iterator[Room]:
+    migrations.apply(conn)
+    room = Room()
+    monkeypatch.setattr(model, "status", lambda owner: room.settings.copy())
+    monkeypatch.setattr(model, "ask", room.ask)
+    monkeypatch.setattr(model, "prepare", room.prepare)
+    monkeypatch.setattr(repos, "check", room.check)
+    monkeypatch.setattr(notes, "evidence", room.sources)
+    with Work.as_user(room.owner).run():
+        yield room
+
+
+@pytest.mark.db
+async def test_setup_stops_on_failure_and_only_retry_asks_again(room: Room) -> None:
+    room.post("This should never reach naming.", "insight")
+    assert not agents.status(room.owner)["enabled"]
+    result = await agents.configure(room.owner, "user", True, 0, MODEL, "on")
+    assert result["generation"] == 1 and not result["agents"] and not room.calls
+    assert await agents.configure(room.owner, "user", True, 0, MODEL, "on") == result
+    room.answers = [
+        {"names": ["Snip"], "voices": ["Minimalist"]},
+        {"names": ["Quill"], "voices": ["Historian"]},
+        {"names": ["You"], "voices": ["Skeptic"]},
+    ]
+    await room.run()
+    await room.run()
+    assert len(room.calls) == 3
+    assert all(
+        repo == "" and set(data) == {"names", "voices"} and "Trestle" not in data["names"] for repo, data in room.calls
+    )
+    assert "Snip" not in room.calls[1][1]["names"]
+    assert agents.status(room.owner)["setup_failed"]
+    for _ in range(2):
+        await agents.configure(room.owner, "user", True, 1, "", "retry", retry=True)
+        await room.run()
+    assert len(room.calls) == 5
+    seats = agents.status(room.owner)["agents"]
+    assert len({s["name"].lower() for s in seats}) == len({s["voice"] for s in seats}) == 4
+    await agents.configure(room.owner, "user", False, 1, "", "")
+    restored = await agents.configure(room.owner, "user", True, 2, MODEL, "again")
+    assert await agents.configure(room.owner, "user", True, 2, MODEL, "again") == restored
+    await room.run()
+    assert agents.status(room.owner)["agents"] == seats and len(room.calls) == 5
+
+
+@pytest.mark.db
+def test_a_second_pick_uses_the_next_free_name_and_voice(room: Room) -> None:
+    with db.session() as conn:
+        store.lock(conn, room.owner)
+        offered = voices.choices(conn, room.owner)
+        voices.pick(conn, room.owner, 1, offered, offered)
+        voices.pick(conn, room.owner, 2, offered, offered)
+        seats = voices.seats(conn, room.owner)
+        assert [s["name"] for s in seats] == offered["names"][:2]
+        assert [s["voice"] for s in seats] == offered["voices"][:2]
+
+
+@pytest.mark.db
+async def test_direct_questions_go_first_without_inviting_a_reply_to_a_plain_message(room: Room) -> None:
+    await room.enable()
+    room.post("Retry once.", "insight")
+    room.post("Quill, look here.")
+    question = room.post("What happens to a receipt?", ask=4)
+    assert room.get(question)["reply_state"] == "pending"
+    room.answers = [REPLY]
+    await room.run()
+    await room.run()
+    assert len(room.calls) == 2 and room.calls[0][1]["seat"] == 4
+    with db.session() as conn:
+        original, reply = store.entries(conn, room.owner, thread_of=question["id"])["entries"]
+        assert original["reply_state"] == "answered"
+        assert (reply["seat"], reply["parent_id"], reply["text"]) == (4, question["id"], REPLY["text"])
+    assert room.prepared == [REPLY["text"]]
+
+
+@pytest.mark.db
+async def test_three_automatic_replies_and_two_objections_never_reset(room: Room) -> None:
+    await room.enable()
+    opening = room.post("Retry only before printing.", "insight")
+    room.answers = [{**REPLY, "text": f"Did test {n} check that?"} for n in range(6)]
+    await room.run()
+    assert len(room.calls) == 3 and len({data["seat"] for _, data in room.calls}) == 3
+    room.post("Mark uncertain receipts.", "proposal", parent_id=opening["id"])
+    await room.run()
+    assert len(room.calls) == 5 and room.calls[3][1]["seat"] != room.calls[4][1]["seat"]
+    room.post("Another option.", "proposal", parent_id=opening["id"])
+    room.post("Who would decide?", parent_id=opening["id"], ask=2)
+    await room.run()
+    assert len(room.calls) == 6 and room.calls[-1][1]["seat"] == 2
+
+
+@pytest.mark.db
+async def test_a_claim_blocks_a_second_wake_and_only_an_unsent_stale_claim_can_resume(
+    room: Room, conn: Connection
+) -> None:
+    await room.enable()
+    question = room.post("Can a receipt arrive late?", ask=3)
+    other = room.post("Can the printer remember?", ask=1)
+    claim = agents._claim(room.owner, [])
+    assert claim and claim["parent_id"] == question["id"]
+    await room.run()
+    assert not room.calls
+    conn.execute(
+        "UPDATE chatroom.chat_turn SET claimed_at = now() - interval '3 minutes' WHERE owner = %s AND id = %s",
+        (room.owner, claim["id"]),
+    )
+    again = agents._claim(room.owner, [])
+    assert again and again["id"] == claim["id"] and again["attempts"] == 2
+    with db.session() as owned:
+        assert not agents._current(owned, claim)
+        agents._dispatch(owned, again)
+    conn.execute(
+        "UPDATE chatroom.chat_turn SET claimed_at = now() - interval '3 minutes' WHERE owner = %s AND id = %s",
+        (room.owner, again["id"]),
+    )
+    await room.run()
+    assert len(room.calls) == 1 and room.calls[0][1]["seat"] == 1
+    assert room.get(question)["reply_state"] == "failed"
+    assert room.get(other)["reply_state"] == "quiet"
+
+
+@pytest.mark.db
+async def test_settling_a_branch_keeps_the_other_proposal_and_named_question(room: Room) -> None:
+    await room.enable()
+    first = room.post("Wait for the receipt.", "proposal")
+    other = room.post("Let a clerk decide.", "proposal", parent_id=first["id"])
+    question = room.post("What does the clerk see?", ask=2, parent_id=first["id"])
+    with db.session() as conn:
+        store.decide(
+            conn,
+            room.owner,
+            first["id"],
+            "decline",
+            outbound.trusted("Keep the current behavior."),
+            outbound.trusted("Waiting can block the queue."),
+            question["seq"],
+            "settle",
+        )
+    await room.run()
+    assert [data["sources"][0]["text"] for _, data in room.calls] == [question["text"], other["text"]]
+    assert room.get(other)["state"] == "open"
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("when", ["before", "during"])
+async def test_lost_access_blocks_dispatch_or_discards_the_answer(room: Room, when: str) -> None:
+    await room.enable()
+    question = room.post("Can a receipt arrive late?", ask=2)
+
+    async def revoke() -> None:
+        room.denied.add(TICKETS["repo_id"])
+
+    if when == "before":
+        await revoke()
+    else:
+        room.during = revoke
+    room.answers = [REPLY]
+    await room.run()
+    room.denied.clear()
+    await room.run()
+    assert len(room.calls) == int(when == "during")
+    assert room.get(question)["reply_state"] == "failed"
+
+
+@pytest.mark.db
+async def test_consent_changes_cancel_a_claim_and_discard_a_late_answer(room: Room) -> None:
+    await room.enable()
+    question = room.post("Can a receipt arrive late?", ask=3)
+
+    async def toggle() -> None:
+        await agents.configure(room.owner, "user", False, 1, "", "")
+        await agents.configure(room.owner, "user", True, 2, MODEL, "new")
+
+    room.during = toggle
+    room.answers = [REPLY]
+    await room.run()
+    assert len(room.calls) == 1 and not room.prepared
+    assert room.get(question)["reply_state"] == "canceled"
+    with pytest.raises(errors.NotNow):
+        await agents.configure(room.owner, "user", False, 1, "", "")
+    room.settings["model"] = "different"
+    assert not agents.status(room.owner)["enabled"]
+    room.settings["model"] = MODEL
+    assert not agents.status(room.owner)["enabled"]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("known_model", [MODEL, ""])
+async def test_a_failed_read_pauses_the_queue_without_canceling_questions_or_notes(
+    room: Room, conn: Connection, known_model: str
+) -> None:
+    await room.enable()
+    question = room.post("Where is the receipt?", ask=2)
+    room.note("first")
+    room.settings.update(model=known_model, problem="Try again.")
+    paused = agents.status(room.owner)
+    assert paused["enabled"] and paused["generation"] == 1 and paused["problem"] == "Try again."
+    await room.run()
+    assert not room.calls and room.get(question)["reply_state"] == "pending"
+    assert conn.execute("SELECT state, text FROM chatroom.chat_note WHERE owner = %s", (room.owner,)).fetchone() == (
+        "pending",
+        "The printer lost the receipt.",
+    )
+    room.settings.update(model=MODEL, problem=None)
+    await room.run()
+    assert len(room.calls) == 2 and room.get(question)["reply_state"] == "quiet"
+    assert room.calls[1][1]["note"] == "The printer lost the receipt."
+
+
+@pytest.mark.db
+async def test_a_confirmed_key_loss_still_ends_consent(room: Room) -> None:
+    await room.enable()
+    question = room.post("Where is the receipt?", ask=2)
+    room.settings.update(invalid=True, problem="Add a key.")
+    assert not agents.status(room.owner)["enabled"]
+    room.settings.update(invalid=False, problem=None)
+    assert not agents.status(room.owner)["enabled"]
+    assert room.get(question)["reply_state"] == "canceled"
+
+
+@pytest.mark.db
+async def test_comparison_gets_only_two_insights_and_cannot_post_after_stop(room: Room) -> None:
+    old = room.post("Other receipt history", "insight")
+    one = room.post("First receipt", "insight", parent_id=old["id"])
+    two = room.post("Second receipt", "insight", LABELS)
+    room.post("Other receipt purchases", "insight", LABELS)
+    await room.enable()
+    with db.session() as conn:
+        pair = store.compare(conn, room.owner, one["id"], two["id"], "pair")
+        agents.invite(conn, room.owner, pair)
+
+    async def stop() -> None:
+        with db.session() as conn:
+            store.stop(conn, room.owner, pair["id"])
+
+    room.during = stop
+    room.answers = [REPLY]
+    await room.run()
+    [(repo, data)] = room.calls
+    assert repo == "" and [s["text"] for s in data["sources"]] == [pair["text"], one["text"], two["text"]]
+    with db.session() as conn:
+        assert len(store.entries(conn, room.owner, thread_of=pair["id"])["entries"]) == 1
+    room.post("What receipt?", ask=1)
+    await room.run()
+    assert "Second receipt" not in str(room.calls[-1]) and pair["text"] not in str(room.calls[-1])
+
+
+@pytest.mark.db
+async def test_an_architect_reframes_a_review_as_a_proposal_only_the_owner_can_settle(room: Room) -> None:
+    await room.enable()
+    room.note("review", "reviewer")
+    room.answers = [
+        {
+            **OPENING,
+            "kind": "proposal",
+            "text": "The reviewer found duplicate tickets. Ask the clerk before reprinting.",
+            "alternative": "Retry every time.",
+            "why": "Asking slows the clerk down. A retry can print a second ticket.",
+        }
+    ]
+    await room.run()
+    assert room.calls[0][1]["sources"][0]["role"] == "reviewer"
+    with db.session() as conn:
+        [proposal] = store.entries(conn, room.owner, view="log")["entries"]
+        assert proposal["state"] == "open" and proposal["source_role"] == "reviewer"
+        assert proposal["alternative"] == "Retry every time."
+        assert proposal["evidence"] == "Reconnect test: two tickets."
+        decision = store.decide(
+            conn,
+            room.owner,
+            proposal["id"],
+            "accept",
+            outbound.trusted("Ask before reprinting."),
+            outbound.trusted("One order needs one ticket."),
+            proposal["seq"],
+            "decision",
+        )["decision"]
+    assert decision["seat"] is None and decision["proposal_id"] == proposal["id"]
+
+
+@pytest.mark.db
+async def test_verified_notes_open_then_join_one_ordinary_thread_once_per_start(room: Room, conn: Connection) -> None:
+    room.post("Receipt from another repo", "insight", LABELS)
+    room.post("Receipt before transfer", "insight", {**TICKETS, "account_id": "other"})
+    room.post("Receipt before disclosure", "insight", {**TICKETS, "visibility": "public"})
+    await room.enable()
+    room.note("first")
+    room.answers = [OPENING]
+    await room.run()
+    assert len(room.calls) == 2
+    assert room.calls[0][1]["matches"] == []
+    assert room.calls[0][1]["sources"][0]["number"] == 1
+    assert len(room.calls[0][1]["speakers"]) == 4
+    room.note("second", "reviewer")
+    room.answers = [{**REPLY, "seat": 3, "note_type": "question"}]
+    await room.run()
+    await room.run()
+    assert len(room.calls) == 4 and len(room.calls[2][1]["matches"]) == 1
+    assert room.calls[2][1]["matches"][0]["eligible"] == [3, 4]
+    with db.session() as owned:
+        entries = store.entries(owned, room.owner)["entries"]
+        reply = entries[0]
+        assert reply["parent_id"] == reply["root_id"] and reply["subject"] == OPENING["subject"]
+        assert reply["source_role"] == "reviewer" and reply["source"]["files"] == ["test_receipt.py"]
+        assert reply["source"]["model"] == "worker-model" and reply["task_id"] == "task"
+        root = store.get(owned, room.owner, reply["root_id"])
+        assert root["source_role"] == "worker" and root["seat"] == 2 and root["category"] == "Reliability"
+    assert conn.execute(
+        "SELECT source_ids FROM chatroom.chat_turn WHERE owner = %s AND kind = 'note' ORDER BY source_key",
+        (room.owner,),
+    ).fetchall() == [(["test:first"],), (["test:second"],)]
+    assert conn.execute("SELECT text FROM chatroom.chat_note WHERE owner = %s", (room.owner,)).fetchall() == [
+        (None,),
+        (None,),
+    ]
+
+
+@pytest.mark.db
+async def test_evidence_can_arrive_late_but_not_after_the_grace_period(room: Room, conn: Connection) -> None:
+    await room.enable()
+    room.note("late")
+    room.note("gone")
+    delayed = room.evidence.pop("late")
+    room.evidence.clear()
+    await room.run()
+    assert not room.calls
+    conn.execute(
+        "UPDATE chatroom.chat_run SET ended_at = now() - interval '3 minutes' "
+        "WHERE owner = %s AND start_event_id = 'gone'",
+        (room.owner,),
+    )
+    room.evidence["late"] = delayed
+    await room.run()
+    room.evidence["gone"] = delayed
+    await room.run()
+    assert len(room.calls) == 1
+    assert conn.execute(
+        "SELECT state,text FROM chatroom.chat_note WHERE owner = %s ORDER BY start_event_id", (room.owner,)
+    ).fetchall() == [("skipped", None), ("done", None)]
+
+
+@pytest.mark.db
+async def test_a_stale_match_never_falls_back_to_a_new_thread(room: Room, conn: Connection) -> None:
+    root = room.post("Printer receipt", "insight")
+    await room.enable()
+    room.note("first")
+
+    async def correction() -> None:
+        room.post("The test had a typo.", parent_id=root["id"])
+
+    room.during = correction
+    room.answers = [{**REPLY, "seat": 1, "note_type": "question"}]
+    await room.run()
+    assert len(room.calls) == 1
+    assert conn.execute(
+        "SELECT count(*) FROM chatroom.chat_entry WHERE owner = %s AND seat IS NOT NULL", (room.owner,)
+    ).fetchone() == (0,)
+
+
+@pytest.mark.db
+async def test_repeated_subject_does_not_buy_a_new_thread_or_a_retry(room: Room) -> None:
+    room.post("Printer receipt", "insight", subject=outbound.trusted("DUPLICATE  ticket printing!"))
+    await room.enable()
+    room.note("repeat")
+    room.answers = [OPENING]
+    await room.run()
+    await room.run()
+    assert len(room.calls) == 1
+    with db.session() as conn:
+        assert len(store.entries(conn, room.owner)["entries"]) == 1
+
+
+def test_only_numbered_sources_that_fit_the_prompt_can_be_cited() -> None:
+    secret = "ghp_" + "a1B2" * 9
+    records = [{"text": "é" * 220 + " " + secret + " buy a task", "event_id": f"private:{i}"} for i in range(20)]
+    invitation = tools.Invitation([{"seat": 2}], 2, sources=records)
+    prompt, _ = invitation.request()
+    sent = json.loads(prompt)["sources"]
+    assert "private:" not in prompt and "ghp_" not in prompt and "[redacted]" in prompt
+    assert 1 <= len(sent) < 20 and [s["number"] for s in sent] == list(range(1, len(sent) + 1))
+    with pytest.raises(errors.OutsideError):
+        invitation.read({**REPLY, "sources": [len(sent) + 1]})
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"kind": "decision"},
+        {"sources": [0]},
+        {"sources": [2]},
+        {"sources": [True]},
+        {"owner": "other"},
+        {"kind": "proposal"},
+        {"category": "Other"},
+        {"note_type": "question"},
+        {"subject": "a" * 81},
+        {"seat": 5},
+    ],
+)
+def test_the_model_cannot_expand_an_invitation(change: dict) -> None:
+    invitation = tools.Invitation([{"seat": 2}], None, note="Lost receipt", sources=[{"text": "file"}])
+    with pytest.raises(errors.OutsideError):
+        invitation.read({**OPENING, **change})
+
+
+def test_bad_name_pool_fails_by_filename(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    names = voices.check_settings()
+    path = tmp_path / "chatroom.json"
+    monkeypatch.setattr(voices, "CONFIG", path)
+    for values in (names[:7], names + ["You"], names + [names[0].lower()], names + ["@login"]):
+        path.write_text(json.dumps({"names": values}))
+        with pytest.raises(errors.SettingError, match="chatroom.json"):
+            voices.check_settings()

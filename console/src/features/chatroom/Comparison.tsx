@@ -48,7 +48,7 @@ export function Comparison({ first, close, open }: { first: Entry; close: () => 
         <Group justify="flex-end">
           <Button variant="default" onClick={close}>Cancel</Button>
           {valid && repo.trim() && <ConfirmButton label="Start comparison" title="Start comparison?" cancel="Cancel"
-            says="Let agents discuss these two insights together? Only this thread can use both. Replies count toward both Chatroom limits."
+            says="Let agents discuss these two insights together? Only this thread can use both. Replies count toward both Agent Chat limits."
             onConfirm={async (run) => open(await run(api.compareChatInsights(first.id, second.trim(), request)))} />}
         </Group>
       </Stack>

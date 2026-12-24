@@ -1,0 +1,344 @@
+"""Chatroom's structured calls, personal budgets and local writing checks, with a fake gateway."""
+
+import json
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta, tzinfo
+from decimal import Decimal
+from functools import partial
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+
+from meta_harness import ai, charter, errors, outbound, prompts, spend, user_keys, work
+from meta_harness.chatroom import model, tools, voices
+from meta_harness.config import ai_models, skills
+from meta_harness.outbound import credentials, rules
+from meta_harness.planner import user_keys_api
+from meta_harness.run_service import writing
+
+OWNER = "ana@example.com"
+OTHER = "bo@example.com"
+MODEL = "claude-haiku-4-5"
+REPO = "kiteyard/tickets"
+
+
+class Gateway:
+    def __init__(self) -> None:
+        self.seen: list[httpx.Request] = []
+        self.code = 200
+        self.body = {"finish_reason": "complete", "data": {"tool": "quiet"}, "usd_cost": "0.004"}
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.seen.append(request)
+        return httpx.Response(self.code, json=self.body)
+
+
+@pytest.fixture
+def gateway(monkeypatch: pytest.MonkeyPatch) -> Iterator[Gateway]:
+    monkeypatch.delenv("MH_CONFIG_SOURCE", raising=False)
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
+    monkeypatch.setenv("GATEWAY_API_KEY", "gw")
+    monkeypatch.setenv(user_keys.SETTING, "file:/unused")
+    monkeypatch.setattr(user_keys_api, "_standing", {})
+    monkeypatch.setattr(user_keys_api, "held", lambda owner: {"anthropic": {}})
+    fake = Gateway()
+    monkeypatch.setattr(ai, "ask", partial(ai.ask, transport=httpx.MockTransport(fake)))
+    before = user_keys._resolve, user_keys._job_profile, user_keys._providers
+    model.check_settings()
+    try:
+        yield fake
+    finally:
+        user_keys.install(*before)
+
+
+async def _turn(owner: str = OWNER, confirmed: str = MODEL) -> dict:
+    invitation = tools.Invitation(
+        speakers=[{"seat": 1, "name": "Quill", "voice": "Historian"}],
+        seat=1,
+        sources=[{"kind": "message", "text": "Did the printer send a receipt?"}],
+    )
+    return await model.ask(owner, "admin", REPO, confirmed, *invitation.request())
+
+
+async def test_a_quiet_turn_uses_the_personal_profile_and_records_the_cost_and_prompts(
+    gateway: Gateway, spend_in_memory: spend.Memory
+) -> None:
+    with work.Work.for_deployment("a timer").run():
+        assert await _turn(" ANA@example.com ") == {"tool": "quiet"}
+        assert work.current().payer is None
+    [request] = gateway.seen
+    assert str(request.url) == "http://gateway.test/v1/structured"
+    assert (
+        request.headers[user_keys.PROFILE_HEADER]
+        == request.headers[user_keys.CALLER_HEADER]
+        == user_keys.user_id(OWNER)
+    )
+    assert request.headers[user_keys.PROJECT_HEADER] == REPO
+    assert request.headers[user_keys.WORKFLOW_HEADER] == "chatroom"
+    body = json.loads(request.content)
+    assert (body["engine"], body["model"], body["max_response_tokens"]) == ("claude", MODEL, 256)
+    architects = "\n".join(f"{voice}: {skills.shipped_text(name)}" for voice, name in voices.VOICES.items())
+    turn = prompts.render("chatroom-turn", architects=architects)
+    assert body["system_prompt"] == str(rules.after(charter.after(turn)))
+    assert "printer" in body["prompt"] and "printer" not in body["system_prompt"]
+    assert len(request.content) <= 8192 and "max_input_tokens" not in body
+    [row] = spend_in_memory.rows
+    assert row[1:] == ("chatroom", OWNER, f"claude:{MODEL}", Decimal("0.004"))
+    assert [p.partition("@")[0] for p in spend_in_memory.prompts[0]] == ["chatroom-turn", "chatroom-input"]
+    assert model.status(OWNER)["day"]["remaining_usd"] == 0.996
+
+
+async def test_one_note_can_use_all_four_locked_architects_and_a_full_context(gateway: Gateway) -> None:
+    schema = tools.Invitation([], None, note="A retry printed two copies.").schema()
+    await model.ask(OWNER, "user", REPO, MODEL, "x" * tools.CONTEXT_BYTES, schema)
+    [request] = gateway.seen
+    assert len(request.content) <= 8192
+    system = json.loads(request.content)["system_prompt"]
+    assert "Skeptic: " + skills.shipped_text("chat-skeptic") in system
+    assert "Enthusiast: " + skills.shipped_text("chat-enthusiast") in system
+    assert "Historian: " + skills.shipped_text("chat-historian") in system
+    assert "Minimalist: " + skills.shipped_text("chat-minimalist") in system
+    assert "Only the owner can settle an ADR" in system
+
+
+async def test_naming_draws_from_the_same_budget_without_a_project(gateway: Gateway) -> None:
+    offered = {"names": ["Quill", "Snip"], "voices": ["Historian", "Minimalist"]}
+    gateway.body["data"] = offered
+    assert await model.ask(OWNER, "user", "", MODEL, *tools.naming(offered)) == offered
+    [request] = gateway.seen
+    assert user_keys.PROJECT_HEADER not in request.headers
+    assert json.loads(request.content)["system_prompt"].startswith(str(prompts.render("chatroom-name")))
+    assert model.status(OWNER)["month"]["remaining_usd"] == 4.996
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {},
+        {"chatroom": None},
+        {"chatroom": []},
+        {"chatroom": {"engine": "claude"}},
+        {"chatroom": {"model": MODEL}},
+        {"chatroom": {"engine": "gone", "model": "x"}},
+    ],
+)
+def test_a_bad_file_stops_startup_by_name(settings: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ai_models, "planner_file", lambda: settings)
+    with pytest.raises(errors.SettingError, match="planner.json"):
+        model.check_settings()
+
+
+async def test_losing_the_file_setting_blocks_calls_but_keeps_the_balances(
+    gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ai_models, "planner_file", lambda: {})
+    status = model.status(OWNER)
+    assert status["invalid"]
+    assert status["model"] == "" and "planner.json" in status["problem"]
+    assert status["day"]["remaining_usd"] == 1 and status["month"]["remaining_usd"] == 5
+    with pytest.raises(ai.NoModel):
+        await _turn()
+    assert not gateway.seen
+
+
+@pytest.mark.parametrize("missing", ["GATEWAY_URL", "GATEWAY_API_KEY"])
+async def test_missing_gateway_settings_leave_the_notebook_readable(
+    missing: str, gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(missing)
+    status = model.status(OWNER)
+    assert status["invalid"]
+    assert "sysadmin" in status["problem"] and status["model"] == MODEL
+    with pytest.raises(ai.NoModel):
+        await _turn()
+    assert not gateway.seen
+
+
+async def test_only_an_absent_job_keeps_the_file_choice_and_a_changed_choice_needs_confirmation(
+    gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    jobs = {"write": ["openai-responses:gpt-6-luna"], "clean_up": []}
+    monkeypatch.setattr(ai_models, "call_models", jobs.get)
+    assert model.status(OWNER)["model"] == MODEL
+    jobs["chatroom"] = []
+    assert model.status(OWNER)["problem"].startswith("Ask a sysadmin")
+    with pytest.raises(ai.NoModel):
+        await _turn()
+    jobs["chatroom"] = ["claude:claude-opus-5-5"]
+    with pytest.raises(errors.NotNow, match="changed"):
+        await _turn()
+    assert not gateway.seen
+    assert await _turn(confirmed="claude-opus-5-5") == {"tool": "quiet"}
+    assert json.loads(gateway.seen[0].content)["model"] == "claude-opus-5-5"
+
+
+@pytest.mark.parametrize("owner", ["", " ", "System", "planner"])
+async def test_no_deployment_owner_can_speak(owner: str, gateway: Gateway) -> None:
+    with pytest.raises(errors.NotNow):
+        await _turn(owner)
+    assert not gateway.seen
+
+
+async def test_an_admin_cannot_read_another_balance_or_charge_another_key(gateway: Gateway) -> None:
+    with work.Work.as_user(OTHER, "admin").run():
+        with pytest.raises(errors.NotNow):
+            model.status(OWNER)
+        with pytest.raises(errors.NotNow):
+            await _turn(OWNER)
+    assert not gateway.seen
+
+
+@pytest.mark.parametrize("missing", ["unset", "off", "admin", "other provider", "removed"])
+async def test_even_an_admin_needs_the_selected_models_own_key(
+    missing: str, gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if missing == "unset":
+        monkeypatch.delenv(user_keys.SETTING)
+    elif missing == "off":
+        monkeypatch.setenv(user_keys.SETTING, "off")
+    else:
+        if missing == "removed":
+            assert model.status(OWNER)["problem"] is None  # standing is now cached
+        held = {"openai": {}} if missing == "other provider" else {}
+        monkeypatch.setattr(user_keys_api, "held", lambda owner: held)
+        monkeypatch.setattr(user_keys_api, "_is_admin", lambda owner: True)
+    status = model.status(OWNER)
+    assert status["invalid"]
+    assert status["model"] == MODEL and status["day"]["remaining_usd"] == 1
+    assert ("personal model keys" if missing in ("unset", "off") else "Anthropic") in status["problem"]
+    with pytest.raises(user_keys.NoKeys):
+        await _turn()
+    assert not gateway.seen
+
+
+async def test_the_transport_refuses_a_lost_profile_even_after_the_key_check(
+    gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(user_keys, "_resolve", lambda owner: None)
+    with pytest.raises(user_keys.NoKeys):
+        await _turn()
+    assert not gateway.seen
+
+
+async def test_the_day_resets_before_the_month_and_neither_balance_is_shared(
+    gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2026, 12, 26, 21, tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(spend, "datetime", Clock)
+    monkeypatch.setattr(model, "datetime", Clock)
+    ana = work.Work.as_user(OWNER)
+    spend.record(ana, "report", "10")
+    for _ in range(5):
+        spend.record(ana, "chatroom", "0.90", "old:model")
+        spend.record(ana, "writing.chatroom", "0.10")
+        with pytest.raises(spend.OverLimit) as blocked:
+            await _turn()
+        assert blocked.value.limit == model.DAY
+        now += timedelta(days=1)
+    status = model.status(OWNER)
+    assert status["month"] == {"limit_usd": 5, "remaining_usd": 0, "resets_at": "2027-01-01T00:00:00+00:00"}
+    assert status["day"]["remaining_usd"] == 1
+    with pytest.raises(spend.OverLimit) as blocked:
+        await _turn()
+    assert blocked.value.limit == model.MONTH
+    assert model.status(OTHER)["month"]["remaining_usd"] == 5
+    assert not gateway.seen
+    await _turn(OTHER)
+    now += timedelta(days=1)
+    assert model.status(OWNER)["day"] == {"limit_usd": 1, "remaining_usd": 1, "resets_at": "2027-01-02T00:00:00+00:00"}
+    assert model.status(OWNER)["month"]["remaining_usd"] == 5
+    await _turn()
+
+
+def test_a_failed_settings_read_does_not_mean_the_model_was_removed(
+    gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unread() -> dict:
+        raise TimeoutError("private words")
+
+    monkeypatch.setattr(ai_models, "planner_file", unread)
+    status = model.status(OWNER)
+    assert not status["invalid"] and status["model"] == ""
+    assert "settings" in status["problem"] and "private words" not in status["problem"]
+
+
+async def test_an_unreadable_ledger_blocks_paid_turns_but_not_the_notebook(
+    gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unread(*args: object, **kwargs: object) -> Decimal:
+        raise RuntimeError("private words")
+
+    monkeypatch.setattr(spend, "spent", unread)
+    status = model.status(OWNER)
+    assert not status["invalid"]
+    assert status["day"]["remaining_usd"] == status["month"]["remaining_usd"] == 0
+    assert "budget" in status["problem"] and "private words" not in status["problem"]
+    with pytest.raises(errors.Fault):
+        await _turn()
+    assert not gateway.seen
+
+
+async def test_the_deployment_cap_still_counts_other_payers(gateway: Gateway, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(spend.DAY_SETTING, "1")
+    spend.record(work.Work.as_user(OTHER), "report", "1")
+    with pytest.raises(spend.OverLimit, match="Muxxy's own model calls"):
+        await _turn()
+    assert not gateway.seen
+
+
+async def test_an_overlong_input_never_reaches_the_gateway(gateway: Gateway) -> None:
+    with pytest.raises(ai.AiError, match="too long"):
+        await model.ask(OWNER, "user", REPO, MODEL, "x" * 8192, {})
+    assert not gateway.seen
+
+
+async def test_a_refusal_cannot_echo_the_input_or_try_another_model(gateway: Gateway) -> None:
+    gateway.code, gateway.body = 502, {"detail": "private words"}
+    with pytest.raises(ai.AiError) as failed:
+        await _turn()
+    assert len(gateway.seen) == 1 and "private words" not in str(failed.value)
+
+
+async def test_an_invalid_answer_still_costs_one_turn(gateway: Gateway) -> None:
+    gateway.body["data"] = {"tool": "decide"}
+    with pytest.raises(ai.AiError, match="invalid answer"):
+        await _turn()
+    assert len(gateway.seen) == 1 and model.status(OWNER)["day"]["remaining_usd"] == 0.996
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_a_clean_post_is_redacted_and_a_flagged_post_gets_no_paid_rewrite(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool
+) -> None:
+    paid = AsyncMock(side_effect=AssertionError("a local scan must not buy a model call"))
+    monkeypatch.setattr(ai, "ask", paid)
+    monkeypatch.setattr(credentials, "enabled", lambda: False)
+    monkeypatch.setattr(writing, "enabled", lambda: enabled)
+    checked = await model.prepare("The log shows ghp_" + "a1B2" * 9 + ".")
+    outbound.require(checked, "reply", outbound.OWN)
+    assert checked == "The log shows [redacted]."
+    assert checked.context.source == outbound.GENERATED and checked.context.audience == outbound.ENGINEER
+    with pytest.raises(outbound.Blocked):
+        await model.prepare("Moreover, leverage robust tooling.")
+    paid.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("module", "method"), [(writing, "scan"), (credentials, "redact")])
+async def test_a_failed_local_check_withholds_the_words_even_from_errors(
+    module: object, method: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(text: str) -> None:
+        raise RuntimeError(text)
+
+    monkeypatch.setattr(module, method, broken)
+    with pytest.raises(outbound.Blocked) as failed:
+        await model.prepare("private words")
+    assert not failed.value.text
+    assert "private words" not in str(failed.value) + caplog.text

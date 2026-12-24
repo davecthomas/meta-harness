@@ -3,6 +3,7 @@ the ratchet that keeps every caller on it."""
 
 import json
 import re
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -120,6 +121,58 @@ async def test_a_limit_covers_only_its_own_purposes(monkeypatch):
         spend.allow(MINE, "report")
     finally:
         spend._limits.pop(rule.name)
+
+
+def test_personal_limits_count_one_payer_but_the_deployment_still_counts_everyone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(spend.DAY_SETTING, "2")
+    rule = spend.Limit(
+        name="personal",
+        says="your drafts",
+        window_says="today",
+        raise_it="Try tomorrow.",
+        purposes=("draft", "writing.draft"),
+        since=spend.day,
+        most=lambda: Decimal("1"),
+        per_payer=True,
+    )
+    monkeypatch.setitem(spend._limits, rule.name, rule)
+    ana = Work.as_user(" ANA@example.com ")
+    bo = Work.as_user("bo@example.com")
+    spend.record(ana, "draft", "0.60")
+    spend.record(ana, "writing.draft", "0.40")
+    spend.record(bo, "report", "0.50")
+    assert rule.total(bo, datetime.now(UTC)) == 0
+    assert spend.over(ana, "draft").limit == rule
+    assert spend.over(ana, "writing.draft").limit == rule
+    spend.allow(bo, "draft")
+    with pytest.raises(errors.Fault):
+        spend.allow(MINE, "draft")
+    spend.record(bo, "draft", "0.50")
+    assert spend.over(bo, "draft").limit.name == "model calls"
+
+
+@pytest.mark.parametrize(
+    ("system", "prompt", "schema"), [("長" * 400, "", {}), ("", "a" * 1000, {}), ("", "", {"description": "a" * 1000})]
+)
+async def test_the_optional_input_check_counts_instructions_text_and_schema_before_dispatch(
+    system: str, prompt: str, schema: dict
+) -> None:
+    seen: list[httpx.Request] = []
+    with pytest.raises(ai.AiError, match="too long") as refused:
+        await ai.ask(
+            MINE,
+            "report",
+            "openai:gpt-test",
+            system,
+            prompt,
+            schema,
+            max_tokens=50,
+            max_input_tokens=1000,
+            transport=_answers({}, seen),
+        )
+    assert not refused.value.sent and not seen
 
 
 async def test_a_job_with_no_model_and_a_service_with_no_gateway_say_what_to_set(monkeypatch):

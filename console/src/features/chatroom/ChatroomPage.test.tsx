@@ -301,11 +301,11 @@ test("an unavailable service leaves the page openable and a retry repairs it", a
   await screen.findByText(entry.text);
   service.down = true;
   await act(() => changed({ kinds: ["chatroom"] }));
-  await screen.findByText(/couldn't load Chatroom/);
+  await screen.findByText(/couldn't load Agent Chat/);
   service.down = false;
   click("Try again");
   expect(await screen.findByText(entry.text)).toBeTruthy();
-  await waitFor(() => expect(screen.queryByText(/couldn't load Chatroom/)).toBeNull());
+  await waitFor(() => expect(screen.queryByText(/couldn't load Agent Chat/)).toBeNull());
 });
 
 test("on a phone, Filters opens a panel and Back to log restores the opening control", async () => {
@@ -330,7 +330,7 @@ test("on a phone, Filters opens a panel and Back to log restores the opening con
 
 const agents = [
   { seat: 1, name: "Pip", voice: "Enthusiast" },
-  { seat: 2, name: "Flint", voice: "Skeptic" },
+  { seat: 2, name: "Flint", voice: "Skeptic", skill: "Ask for the missing test." },
   { seat: 3, name: "Snip", voice: "Minimalist" },
   { seat: 4, name: "Quill", voice: "Historian" },
 ];
@@ -375,6 +375,18 @@ test("disabling agents keeps the question private until its author chooses to po
   click("Keep as a message");
   expect(screen.getByDisplayValue("Check this?")).toBe(screen.getByLabelText("Message"));
   expect(service.sends).toHaveLength(1);
+});
+
+test("each architect can show the skill from the room without an edit control or another call", async () => {
+  const service = show([entry], active);
+  fireEvent.click(await screen.findByRole("button", { name: "Agents" }));
+  const panel = within(await screen.findByRole("dialog"));
+  expect(panel.getByRole("heading", { name: "Your architects" })).toBeTruthy();
+  const before = service.paths.length;
+  fireEvent.click(panel.getByLabelText("How I work: Flint"));
+  expect(panel.getByText("Ask for the missing test.").closest("details")?.open).toBe(true);
+  expect(panel.queryByRole("textbox")).toBeNull();
+  expect(service.paths).toHaveLength(before);
 });
 
 test("the four seats, active task links and reply outcomes change with the room", async () => {

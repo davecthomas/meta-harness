@@ -2,13 +2,14 @@
 
 import asyncio
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from meta_harness import db, errors, inbound, outbound, owners, passes
-from meta_harness.chatroom import changes, repos, store
+from meta_harness import db, errors, inbound, outbound, owners
+from meta_harness.chatroom import agents, jobs, notes, repos, store, voices
 from meta_harness.chatroom.categories import CATEGORIES
 
 Key = Annotated[str, Field(min_length=1, max_length=128)]
@@ -60,26 +61,72 @@ class Decision(Fields):
     seen: Number
 
 
+class Consent(Fields):
+    generation: Number = Field(strict=True)
+    enabled: bool = Field(strict=True)
+    model: Detail = ""
+    request_id: Key | None = None
+
+
+class Retry(Fields):
+    generation: Number = Field(strict=True)
+    request_id: Key
+
+
+class Comparison(Fields):
+    first_id: Key
+    second_id: Key
+    request_id: Key
+
+
 def owner() -> str:
     """Reject a deployment or an unnamed caller before opening any connection."""
     name = owners.asking()
     if not name or owners.is_system(name) or owners.is_service_actor(name):
-        raise inbound.NotAllowed("Sign in to open your Chatroom.")
+        raise inbound.NotAllowed("Sign in to open Agent Chat.")
     return name
+
+
+def _room(name: str, status: dict) -> dict:
+    with db.session() as conn:
+        overview = store.overview(conn, name)
+    return {
+        **status,
+        **overview,
+        "agents": [{**a, "skill": voices.instructions(a["voice"])} for a in status["agents"]],
+        "categories": CATEGORIES,
+        "tasks": notes.active(name) if status["enabled"] else [],
+        "next_check": (datetime.now(UTC) + timedelta(seconds=jobs.INTERVAL)).isoformat(),
+    }
 
 
 def room() -> dict:
     name = owner()
-    with db.session() as conn:
-        return {
-            **store.overview(conn, name),
-            "categories": CATEGORIES,
-            "agents_available": False,
-            "enabled": False,
-            "generation": 0,
-            "agents": [],
-            "tasks": [],
-        }
+    return _room(name, agents.status(name))
+
+
+async def _configure(body: Consent, *, retry: bool = False) -> dict:
+    name = owner()
+    status = await agents.configure(
+        name,
+        owners.asking_role(),
+        body.enabled,
+        body.generation,
+        body.model,
+        body.request_id or "",
+        retry=retry,
+    )
+    result = await asyncio.to_thread(_room, name, status)
+    jobs.wake(name, replies=status["enabled"] and len(status["agents"]) < len(voices.SEATS))
+    return result
+
+
+async def set_agents(body: Consent) -> dict:
+    return await _configure(body)
+
+
+async def retry_setup(body: Retry) -> dict:
+    return await _configure(Consent(enabled=True, **body.model_dump()), retry=True)
 
 
 def _page(page: Page) -> dict:
@@ -116,8 +163,16 @@ async def post(body: Post) -> dict:
         if fields[key]:
             fields[key] = await outbound.prepare(fields[key], PERSON)
     with db.session() as conn:
+        room = store.lock(conn, name)
         entry = store.append(conn, name, {**fields, **scope})
-    passes.once("announce Chatroom", changes.announce(name))
+        invite = (
+            room["enabled"] and entry["seq"] > room["revision"] and (body.ask is not None or body.kind != "message")
+        )
+        if invite:
+            agents.invite(conn, name, entry)
+            if body.ask:
+                entry = store.get(conn, name, entry["id"])
+    jobs.wake(name, replies=invite)
     return entry
 
 
@@ -128,14 +183,38 @@ async def settle(proposal_id: Key, body: Decision) -> dict:
     why = await outbound.prepare(body.why, PERSON)
     with db.session() as conn:
         answer = store.decide(conn, name, proposal_id, body.verdict, text, why, body.seen, body.request_id)
-    passes.once("announce Chatroom", changes.announce(name))
+    jobs.wake(name)
     return answer
+
+
+async def compare(body: Comparison) -> dict:
+    name = owner()
+    for entry_id in (body.first_id, body.second_id):
+        await repos.check(await asyncio.to_thread(_scope, name, entry_id))
+    with db.session() as conn:
+        room = store.lock(conn, name)
+        entry = store.compare(conn, name, body.first_id, body.second_id, body.request_id)
+        invited = entry["seq"] > room["revision"]
+        if invited:
+            if not room["enabled"] or len(voices.seats(conn, name)) != len(voices.SEATS):
+                raise errors.NotNow("Turn on agents before comparing insights.")
+            agents.invite(conn, name, entry)
+    jobs.wake(name, replies=invited)
+    return entry
+
+
+async def stop(root_id: Key) -> dict:
+    name = owner()
+    with db.session() as conn:
+        entry = store.stop(conn, name, root_id)
+    jobs.wake(name)
+    return entry
 
 
 def routes(caller: Callable) -> APIRouter:
     def signed_in(who: inbound.Caller = Depends(caller)) -> None:
         if not who.from_browser:
-            raise inbound.NotAllowed("Sign in to open your Chatroom.")
+            raise inbound.NotAllowed("Sign in to open Agent Chat.")
         owner()
 
     router = APIRouter(prefix="/v1/chatroom", dependencies=[Depends(signed_in)])
@@ -144,4 +223,8 @@ def routes(caller: Callable) -> APIRouter:
     router.post("/search")(search)
     router.post("/entries")(post)
     router.post("/proposals/{proposal_id}/decision")(settle)
+    router.put("/agents")(set_agents)
+    router.post("/agents/retry")(retry_setup)
+    router.post("/comparisons")(compare)
+    router.post("/comparisons/{root_id}/stop")(stop)
     return router
