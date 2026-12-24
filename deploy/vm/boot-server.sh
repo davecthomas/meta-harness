@@ -154,7 +154,7 @@ main() {
   main_server=$(metadata attributes/mh-main-address)
   key=$(metadata attributes/mh-server-key)
   if ! [[ "$key" =~ ^[0-9a-f]{64}$ ]]; then
-    log "this server was made without a key of its own, so the main server cannot call it. Remove it and add another."
+    log "this server's metadata holds no key of its own, so the main server cannot call it. Delete this server in Google Cloud, then run the deploy again."
     false
   fi
   # Where the agent answers, for the check of its health (services.sh).

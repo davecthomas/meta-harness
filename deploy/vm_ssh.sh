@@ -116,6 +116,18 @@ vm_servers() {
   return 1
 }
 
+# vm_said: the server's name for people, as "Server 2". Run from the repo's top folder.
+vm_said() { python3 deploy/added_servers.py said "$VM"; }
+
+# vm_ask_servers ARGUMENTS: asks the main server about the added ones (deploy/vm/servers.sh), and prints the last line
+# of its answer. When it refuses what it is told, that line says why.
+vm_ask_servers() {
+  local answer status=0
+  answer=$(VM=mh-vm vm_ssh "sudo bash /opt/meta-harness/deploy/vm/servers.sh $1" 120) || status=$?
+  tail -n 1 <<<"$answer"
+  return "$status"
+}
+
 # vm_each FUNCTION NAME...: runs FUNCTION for every server named, all at once, each with VM as its name. Once all have
 # ended it prints what each said, the server's name before each line. FUNCTION says itself what did not work.
 vm_each() {
@@ -142,7 +154,7 @@ vm_keep_commit() {
       return 0
     fi
     [ "$try" = 3 ] && break
-    echo "::warning::could not set the VM's metadata (try $try of 3); trying again in $((try * 20)) seconds"
+    echo "::warning::could not set the metadata of $VM (try $try of 3); trying again in $((try * 20)) seconds"
     sleep $((try * 20))
   done
   return 1

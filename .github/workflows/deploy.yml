@@ -280,6 +280,8 @@ jobs:
             echo "::error::Google Cloud did not say which servers there are in 3 tries. Run the deploy again."
             exit 1
           fi
+          # The ones there are now, which the step that changes them writes again.
+          cp listed.txt now.txt
           echo "servers that hold only task sandboxes: $([ -s listed.txt ] && cut -f1 listed.txt | xargs || echo none)"
       - name: work out the VM's size
         # The size an admin asked for on the Scale and cost page, else the one the VM runs, so a merge never
@@ -483,7 +485,12 @@ jobs:
         # asked once, now that it runs the commit, and that counts one of the ask's tries (deploy/vm/servers.sh). When
         # it cannot be asked, the ones there are stay. So they do when this run was given a machine type, which is the
         # main server's alone.
+        #
+        # From here to the edge, nothing about the added servers stops the deploy: that would leave the main server on
+        # the commit and the edge and the console on the one before. What goes wrong is written to servers.txt, and
+        # the check at the end fails the deploy for it.
         id: servers
+        continue-on-error: true
         timeout-minutes: 20
         env:
           GIVEN: ${{ inputs.machine_type }}
@@ -491,95 +498,124 @@ jobs:
           source deploy/vm_ssh.sh
           answer=""
           if vm_login && [ -z "$GIVEN" ]; then
-            answer=$(vm_ssh "sudo bash /opt/meta-harness/deploy/vm/servers.sh" 120 2>/dev/null) || answer=""
+            answer=$(vm_ask_servers "") || answer=""
           fi
-          python3 deploy/added_servers.py wanted listed.txt "$(tail -n 1 <<<"$answer")" >servers.json
+          python3 deploy/added_servers.py wanted listed.txt "$answer" >servers.json
           cat servers.json
           any=$(jq '.servers != {} or .removes != []' servers.json)
           echo "any=$any" >>"$GITHUB_OUTPUT"
-          # With none, the main server still drops one it knows of, such as one that was deleted by hand.
-          [ "$any" = true ] || vm_ssh "sudo bash /opt/meta-harness/deploy/vm/servers.sh --there '{}'" 120 ||
+          [ "$any" = false ] || exit 0
+          # With none, the main server still drops one it knows of, such as one that was deleted by hand. It refuses
+          # when one still answers it, and says why.
+          why=$(vm_ask_servers "--there '{}'") && exit 0
+          if [ -z "$why" ]; then
             echo "::warning::The main server was not told that there are no added servers. The next deploy tells it."
+            exit 0
+          fi
+          echo "$why"
+          echo "$why" >>servers.txt
+          exit 1
       - name: bring the added servers to the commit
-        # Makes the servers the ask adds, removes the ones it leaves out, and updates the rest, all at once, now that
-        # the main server runs the commit. The task sandboxes on them go on. What fails here stops nothing else: a
-        # server whose update failed goes back to the commit it ran (deploy/vm/boot-server.sh), and gets no new task
-        # until it runs the main server's. servers.txt says so, for the last check and the issue.
+        # Makes the servers the ask adds, removes the ones it leaves out, and updates the running ones, all at once, now
+        # that the main server runs the commit. The task sandboxes on them go on. A server whose update failed goes
+        # back to the commit it ran (deploy/vm/boot-server.sh), and gets no new task until it runs the main server's.
+        # A new one boots by itself, and the check at the end waits for it: no task depends on it yet.
         #
         # A new server's key comes from the main server, which alone holds the secret it is made from. It is masked
-        # before anything reads it, and reaches the plan in a file that this step then writes over. The stack's
-        # variable for it is sensitive, so no plan shows it.
+        # before anything else reads it. It reaches the plan in a file, which this step deletes with the plan's own.
+        # The stack's variable for it is sensitive, so no plan shows it.
+        id: bring
         if: steps.servers.outputs.any == 'true'
-        # Longer than the plan, the apply, and a login's six tries, an update's 20 minutes and its report's 15.
-        timeout-minutes: 80
+        continue-on-error: true
+        # Longer than the plans, the apply, and one server's login (14 minutes), update (20) and report (15). The main
+        # server's own update has 40 and then 35.
+        timeout-minutes: 75
         run: |
           source deploy/vm_ssh.sh
           vars=$RUNNER_TEMP/servers.tfvars.json keys=$RUNNER_TEMP/server-keys.json
-          on_main() { vm_ssh "sudo bash /opt/meta-harness/deploy/vm/servers.sh $1" 120; }
           stack() { terraform -chdir=deploy/terraform/release "$@"; }
           left() { echo "$1"; echo "$1" >>servers.txt; }
           again="Read the log of the deploy's step for them, and deploy again."
           umask 077
-          touch "$keys" servers.txt running.txt
+          trap 'rm -f "$keys" "$vars" deploy/terraform/release/servers.tfplan' EXIT
+          touch "$keys" stays.txt running.txt new.txt
           makes=$(jq -r '.makes | join(",")' servers.json)
-          [ -z "$makes" ] || on_main "--keys $makes" 2>/dev/null | tail -n 1 >"$keys"
+          [ -z "$makes" ] || vm_ask_servers "--keys $makes" >"$keys" || true
           jq -r '.[]' "$keys" 2>/dev/null | sed 's/^/::add-mask::/'
-          python3 deploy/added_servers.py vars servers.json "$keys" >"$vars" 2>keyless.txt
-          rm "$keys"
+          python3 deploy/added_servers.py vars servers.json "$keys" >"$vars" 2>keyless.txt || { cat keyless.txt; exit 1; }
           cat keyless.txt
           cat keyless.txt >>servers.txt
 
-          planned="" moved=""
-          for try in 1 2 3; do
-            stack plan -input=false -target=google_compute_instance.server -out=servers.tfplan -var "state_bucket=$STATE_BUCKET" -var "commit=$GITHUB_SHA" -var "edge_image=$EDGE_IMAGE" -var-file="$vars" && planned=true && break
-            [ "$try" = 3 ] || sleep 20
-          done
-          if [ -z "$planned" ]; then
-            left "The deploy changed no added server, since it could not plan their move to ${GITHUB_SHA::7}. $again"
-          elif ! refused=$(stack show -json servers.tfplan | python3 deploy/added_servers.py guard servers.json); then
-            left "The deploy changed no added server. ${refused:-It could not read the plan for them}. $again"
-          else
-            moved=true
+          # plans TRIES TARGET...: plans these servers' move into servers.tfplan, and writes what of it may be applied
+          # (deploy/added_servers.py guard) into guarded.json.
+          plans() {
+            local tries=$1 try
+            shift
+            for try in $(seq "$tries"); do
+              if stack plan -input=false "$@" -out=servers.tfplan -var "state_bucket=$STATE_BUCKET" -var "commit=$GITHUB_SHA" -var "edge_image=$EDGE_IMAGE" -var-file="$vars"; then
+                (set -o pipefail; stack show -json servers.tfplan | python3 deploy/added_servers.py guard servers.json >guarded.json)
+                return
+              fi
+              [ "$try" = "$tries" ] || sleep 20
+            done
+            return 1
+          }
+          # change TRIES TARGET...: moves these servers, but for each one the guard leaves as it was, which it names.
+          # Fails when there is no plan to apply.
+          change() {
+            local targets=() target why
+            plans "$@" || return 1
+            if [ "$(jq '.refused != {}' guarded.json)" = true ]; then
+              while read -r why; do left "$why"; done < <(jq -r '.refused[]' guarded.json)
+              jq -r '.refused | keys[]' guarded.json >>stays.txt
+              while read -r target; do targets+=("$target"); done < <(jq -r '.targets[]' guarded.json)
+              [ "${#targets[@]}" != 0 ] || return 0
+              plans 3 "${targets[@]}" && [ "$(jq '.refused == {}' guarded.json)" = true ] || return 1
+            fi
             stack apply -input=false servers.tfplan ||
               left "Google Cloud did not make every change to the added servers. $again"
+          }
+          if ! change 3 -target=google_compute_instance.server; then
+            # One server that cannot be read fails the plan of them all, so each is planned by itself.
+            for name in $(jq -r '(.servers | keys) + .removes | .[]' servers.json); do
+              grep -qx "$name" stays.txt && continue
+              change 1 "-target=google_compute_instance.server[\"$name\"]" && continue
+              left "$(VM=$name vm_said) was left as it was, since the deploy could not plan its move to ${GITHUB_SHA::7}. $again"
+              echo "$name" >>stays.txt
+            done
           fi
-          # A plan's file holds the keys too.
-          rm -f deploy/terraform/release/servers.tfplan
 
-          # The servers there are now, from the state. The edge's plan gets the same ones, and no key.
-          for try in 1 2 3; do
-            stack show -json | python3 deploy/added_servers.py there >there.json && break
-            [ "$try" = 3 ] && { echo "::error::Terraform's state could not be read in 3 tries, so which added servers there are is not known. Run the deploy again."; exit 1; }
-            sleep 20
-          done
-          jq '{servers: map_values(.machine_type)}' there.json >"$vars"
-          on_main "--there '$(jq -c . there.json)'" ||
-            left "The main server was not told which added servers there are, so a new one gets no tasks. Run the deploy again."
+          if vm_servers >made.txt; then
+            mv made.txt now.txt
+            why=$(vm_ask_servers "--there '$(python3 deploy/added_servers.py listed now.txt)'") ||
+              left "${why:-The main server was not told which added servers there are, so a new one gets no tasks. Run the deploy again.}"
+          else
+            left "Google Cloud did not say which added servers there are now, so the main server was not told, and a new one gets no tasks. Run the deploy again."
+          fi
 
-          # A server that is stopped boots the commit its metadata names once it starts.
-          for name in $(jq -r 'keys[]' there.json); do
-            case $(awk -F '\t' -v name="$name" '$1 == name { print $4 }' listed.txt) in
-              TERMINATED | STOPPED | STOPPING | SUSPENDED | SUSPENDING) echo "$name is stopped, so it is not updated" ;;
-              *) echo "$name" >>running.txt ;;
+          updates=()
+          while IFS=$'\t' read -r name _ _ state; do
+            grep -qx "$name" stays.txt && continue
+            # A server that is stopped boots the commit its metadata names once it starts.
+            case $state in
+              TERMINATED | STOPPED | STOPPING | SUSPENDED | SUSPENDING) echo "$name is stopped, so it is not updated" && continue ;;
             esac
-          done
-          # Brings one server to the commit. One that ran before is updated in place, as the main server was. A new one
-          # boots by itself.
+            echo "$name" >>running.txt
+            if cut -f1 listed.txt | grep -qx "$name"; then updates+=("$name"); else echo "$name" >>new.txt; fi
+          done <now.txt
+          # Updates one server in place, as the main server was.
           move() {
-            local report seconds=1800
-            if cut -f1 listed.txt | grep -qx "$VM"; then
-              seconds=0
-              if vm_login; then
-                seconds=900
-                VM_STARTUP_SECONDS=1200 vm_startup "mh-update-${GITHUB_RUN_ID}" update || echo "the update failed, or its connection dropped"
-              fi
+            local report seconds=0
+            if vm_login; then
+              seconds=900
+              VM_STARTUP_SECONDS=1200 vm_startup "mh-update-${GITHUB_RUN_ID}" update || echo "the update failed, or its connection dropped"
             fi
             report=$(vm_await "$seconds" "ok $GITHUB_SHA" "failed $GITHUB_SHA*") || true
             echo "it reported: ${report:-nothing}"
             [ "$report" = "ok $GITHUB_SHA" ] ||
-              left "$VM does not run ${GITHUB_SHA::7}, so it gets no new tasks. It reported: ${report:-nothing}. Read /var/log/mh-boot.log on it, and deploy again."
+              left "$(vm_said) does not run ${GITHUB_SHA::7}, so it gets no new tasks. It reported: ${report:-nothing}. Read /var/log/mh-boot.log on $VM, and deploy again."
           }
-          [ -z "$moved" ] || vm_each move $(cat running.txt)
+          vm_each move "${updates[@]}"
       - name: run a smoke task through the deployed system
         # One small task on the cheapest model, through the Task API, the scheduler, a sandbox and the gateway:
         # a deploy that broke task runs fails here, not at the next task someone needs (src/meta_harness/smoke.py).
@@ -673,8 +709,8 @@ jobs:
           echo "the VM runs ${BACK::7} again; the edge and the console never left it"
       - name: put the added servers back with the main server
         # Once the main server is back on the commit before: a server gets tasks only while it runs the main server's.
-        # The servers this deploy made go to that commit too. One that already runs it, since its own update failed,
-        # stays as it is.
+        # The servers this deploy made go to that commit too, once their first boot is done, which the startup script
+        # waits for. One that already runs it, since its own update failed, stays as it is.
         if: failure() && steps.rollback.outcome == 'success' && steps.servers.outputs.any == 'true'
         # As long as the main server's.
         timeout-minutes: 55
@@ -691,7 +727,7 @@ jobs:
             report=$(vm_await 900 "failed $GITHUB_SHA*back to $BACK*") || true
             echo "it reported: ${report:-nothing}"
             [[ "$report" == *"rolled back to $BACK" ]] ||
-              echo "$VM did not go back to ${BACK::7} with the main server, so it gets no new tasks. It reported: ${report:-nothing}. Read /var/log/mh-boot.log on it, and deploy again." >>servers.txt
+              echo "$(vm_said) did not go back to ${BACK::7} with the main server, so it gets no new tasks. It reported: ${report:-nothing}. Read /var/log/mh-boot.log on $VM, and deploy again." >>servers.txt
           }
           [ ! -s running.txt ] || vm_each back $(cat running.txt)
       - name: name the commit the VM runs in its metadata
@@ -729,17 +765,27 @@ jobs:
           # The same size as the VM's plan, so this plan never changes the VM back.
           sizing=()
           [ -n "$MACHINE_TYPE" ] && sizing=(-var "machine_type=$MACHINE_TYPE")
-          # The added servers there are, for the same reason. The file is there only when there are any.
-          added=()
-          [ -s "$RUNNER_TEMP/servers.tfvars.json" ] && added=(-var-file="$RUNNER_TEMP/servers.tfvars.json")
+          # The added servers there are, which the edge names on its pages. A plan of the whole stack would hold a change
+          # to one that is in trouble, and could not be applied, so once there is a server the plan names every other
+          # resource. With none it is the whole stack's.
+          servers=$GITHUB_WORKSPACE/deploy/added_servers.py now=$GITHUB_WORKSPACE/now.txt
+          added=() targets=()
+          if [ -s "$now" ]; then
+            python3 "$servers" listed "$now" | jq '{servers: map_values(.machine_type)}' >added.tfvars.json
+            added=(-var-file=added.tfvars.json)
+          fi
           for try in 1 2 3; do
-            terraform plan -input=false -out=release.tfplan -var "state_bucket=$STATE_BUCKET" -var "commit=${{ github.sha }}" -var "edge_image=$EDGE_IMAGE" "${added[@]}" "${sizing[@]}" && break
+            terraform state list >state.txt && break
             [ "$try" = 3 ] && exit 1
             sleep 20
           done
-          # This step makes and removes no server. A plan that would has another list of them than Google Cloud.
-          terraform show -json release.tfplan | python3 "$GITHUB_WORKSPACE/deploy/added_servers.py" guard ||
-            { echo "::error::The plan would make or remove a server that holds only task sandboxes, so it was not applied. Run the deploy again."; exit 1; }
+          python3 "$servers" others "$now" *.tf <state.txt >targets.txt
+          while read -r target; do targets+=("$target"); done <targets.txt
+          for try in 1 2 3; do
+            terraform plan -input=false "${targets[@]}" -out=release.tfplan -var "state_bucket=$STATE_BUCKET" -var "commit=${{ github.sha }}" -var "edge_image=$EDGE_IMAGE" "${added[@]}" "${sizing[@]}" && break
+            [ "$try" = 3 ] && exit 1
+            sleep 20
+          done
           terraform apply -input=false release.tfplan
       - name: publish the deployed version as a release
         # The version running in production, as a tag and a release: the README's version badge reads it. A
@@ -768,17 +814,41 @@ jobs:
           echo "::error::the release $version could not be published after 5 tries. The deploy itself succeeded: run this workflow again to publish it"
           exit 1
       - name: check that every added server runs the commit
-        # The edge's plan names this deploy's commit in every server's metadata. One that runs another would boot this
-        # one at a reboot, so its metadata names the one it runs. The deploy then fails when an added server is not
-        # where it should be, so an issue names it, though the main server, the edge and the console are.
-        if: ${{ !cancelled() && steps.servers.outputs.any == 'true' }}
-        timeout-minutes: 20
+        # Waits for each new server's first boot, now that the edge and the console are on the commit. A deploy that
+        # failed before them does not wait. Then it fails the deploy for whatever went wrong with an added server, so an
+        # issue names it, though the main server, the edge and the console are where they should be. A server's
+        # metadata names this deploy's commit. One that runs another would boot this one at a reboot, so its metadata
+        # names the one it runs.
+        if: ${{ !cancelled() && (steps.servers.outputs.any == 'true' || steps.servers.outcome == 'failure') }}
+        # Longer than a first boot's 30 minutes and the changes to the metadata.
+        timeout-minutes: 45
+        env:
+          WORKED_OUT: ${{ steps.servers.outcome }}
+          BROUGHT: ${{ steps.bring.outcome }}
+          EDGE: ${{ steps.edge.outcome }}
         run: |
           source deploy/vm_ssh.sh
-          for VM in $(cat running.txt || true); do
+          left() { echo "$1"; echo "$1" >>servers.txt; }
+          touch servers.txt running.txt new.txt
+          again="Read the log of the deploy's step for them, and deploy again."
+          if [ "$WORKED_OUT" = failure ] && ! [ -s servers.txt ]; then
+            left "The deploy could not work out which added servers there should be, so it changed none. $again"
+          fi
+          if [ "$BROUGHT" = failure ]; then
+            left "The deploy stopped before every added server was on ${GITHUB_SHA::7}. One on another commit gets no new tasks. $again"
+          fi
+          ready() {
+            local report
+            report=$(vm_await 1800 "ok $GITHUB_SHA" "failed $GITHUB_SHA*") || true
+            echo "it reported: ${report:-nothing}"
+            [ "$report" = "ok $GITHUB_SHA" ] ||
+              left "$(vm_said) is new and did not start, so it gets no tasks. It reported: ${report:-nothing}. Read /var/log/mh-boot.log on $VM, and deploy again."
+          }
+          [ "$EDGE" != success ] || vm_each ready $(cat new.txt)
+          for VM in $(cat running.txt); do
             runs=$(BOOT=$(vm_read) python3 deploy/production_needs.py runs || true)
             if [[ "$runs" =~ ^[0-9a-f]{40}$ ]] && [ "$runs" != "$GITHUB_SHA" ] && ! vm_keep_commit "$runs"; then
-              echo "$VM runs ${runs::7}, but its metadata still names ${GITHUB_SHA::7}: a reboot would boot that one. Deploy again." >>servers.txt
+              left "$(vm_said) runs ${runs::7}, and a reboot would boot ${GITHUB_SHA::7}, since its metadata still names that one. Deploy again."
             fi
           done
           [ -s servers.txt ] || exit 0

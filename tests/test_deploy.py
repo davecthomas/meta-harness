@@ -821,9 +821,10 @@ def test_terraform_init_is_tried_again_after_a_passing_storage_error():
 def test_each_plan_is_tried_again_when_reading_the_state_fails():
     """A deploy failed once on 'error loading state: Failed to open state file at gs://...'."""
     deploy = (WORKFLOWS / "deploy.yml").read_text()
-    assert deploy.count("for try in 1 2 3; do") == 10, (
-        "init and plan in both stacks, the edge's plan, the added servers' plan and the state after it, the VM's size, "
-        "the edge's commit to go back to, and the end of a stopped deploy's drain"
+    assert deploy.count("for try in 1 2 3; do") == 9, (
+        "init and plan in both stacks, the edge's plan and the state it reads before it, the VM's size, the edge's "
+        "commit to go back to, and the end of a stopped deploy's drain. The added servers' plan has its own loop "
+        "(tests/test_deploy_servers.py)"
     )
     for reads in ("vm_read", "vm_servers", "vm_keep_commit"):
         body = VM_SSH.read_text().split(f"\n{reads}() {{")[1].split("\n}")[0]
