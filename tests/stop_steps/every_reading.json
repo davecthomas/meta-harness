@@ -363,14 +363,12 @@
   "sysadmin: make_muxxy_dev; says its reading; short at ceiling": "no room at the ceiling"
  },
  "on a pull request: NotAMuxxyDev, not_held": {
-  "sysadmin: make_muxxy_dev; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on; failed; failed, review passed; review passed, security review did not; checks passed, no review; somebody pushed; pull request closed; not Muxxy's pull request",
+  "sysadmin: make_muxxy_dev; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; somebody pushed; pull request closed; not Muxxy's pull request",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "sysadmin: make_muxxy_dev; says its reading; cannot read dev, not_a_muxxy_dev": "unreadable",
   "sysadmin: make_muxxy_dev; says its reading; short at goal": "no room",
   "sysadmin: make_muxxy_dev; says its reading; short at ceiling": "no room at the ceiling",
-  "owner: merge, make_muxxy_dev; says its reading": "review passed",
-  "muxxy: merge, make_muxxy_dev; says its reading; Muxxy merge": "review passed, goal merges",
   "muxxy: no step; says merged; Muxxy end_merged": "pull request merged",
   "owner: open_pull_request; says its reading": "review only"
  },

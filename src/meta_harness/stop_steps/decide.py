@@ -49,6 +49,7 @@ _NO_MERGE = (
     conditions.PULL_CLOSED,
     conditions.NO_GITHUB,
     conditions.APP_MISSING,
+    conditions.NOT_A_MUXXY_DEV,
     conditions.HELD,
 )
 # The conditions that stop a failed task again on its way back to its review, though a review passed there.

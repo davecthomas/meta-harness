@@ -35,8 +35,8 @@ OPEN_PULL_REQUEST, REOPEN_PULL_REQUEST = "open_pull_request", "reopen_pull_reque
 @dataclass(frozen=True)
 class Step:
     """One step. label: its button, "" for one only Muxxy takes, with {usd} for an amount of the task's own. starts: where
-    the run it starts goes on from, "" when pressing it starts no run of this task. request: the Task API's request it is sent as, "" for one that opens a
-    page or is Muxxy's own."""
+    the run it starts goes on from, "" when pressing it starts no run of this task. request: the Task API's request it is
+    sent as, "" for one that opens a page or is Muxxy's own."""
 
     label: str
     starts: str = ""
@@ -58,7 +58,7 @@ STEPS: dict[str, Step] = {
     ADD_MODEL_KEY: Step("Add a model key"),
     RECONNECT_GITHUB: Step("Reconnect GitHub"),
     INSTALL_APP: Step("Open the GitHub App", by=SYSADMIN),
-    ALLOW_IN_SANDBOX: Step("Allow it in the sandbox", by=SYSADMIN),
+    ALLOW_IN_SANDBOX: Step("Allow it in the task sandbox", by=SYSADMIN),
     RAISE_DISK: Step("Raise Disk per run", by=SYSADMIN),
     MAKE_MUXXY_DEV: Step("Make the owner a Muxxy dev", by=SYSADMIN),
     OPEN_SETTING: Step("Open the setting", by=SYSADMIN),
@@ -101,12 +101,15 @@ def request_of(action: str, complexity: str | None = None, more: bool = False) -
 
 def among(request: str, offered: Iterable[str]) -> bool:
     """Whether one of the offered steps is sent as this request. A request names no step, so it is taken as offered when
-    any step it may be is. REVIEW sends a pull request back through its checks, its review and its fixes, which is how the
-    Task Manager retries one and resolves its conflict."""
+    any step it may be is. It is never the press that says a setting is fixed, since a retry says no such thing. REVIEW
+    sends a pull request back through its checks, its review and its fixes, which is how the Task Manager retries one and
+    resolves its conflict."""
     return any(_may_be(request, step) for step in offered)
 
 
 def _may_be(request: str, step: str) -> bool:
+    if step == SETTING_FIXED:
+        return False
     if request == REVIEW:
         return STEPS[step].request == RETRY or step == RESOLVE_AND_MERGE
     return STEPS[step].request == request

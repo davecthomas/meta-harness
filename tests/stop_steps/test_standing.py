@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from meta_harness.stop_steps.stops import Ran, Stop, Told, standing
+from meta_harness.stop_steps.stops import Ran, Stop, Told, standing, streak, tried
 
 PR = "https://github.com/o/r/pull/7"
 START = datetime(2027, 1, 4, 9, tzinfo=UTC)
@@ -262,3 +262,39 @@ def test_no_old_stop_comes_back():
 def test_a_stronger_run_canceled_after_more_turns_leaves_the_turn_stop_standing():
     turns = _stop(10, "max_turns", answered_by="stronger")
     assert standing([turns, _cancel(120)], [_ran(120, 152)]) is turns
+
+
+# How often it stopped this way, and whether the last start was tried.
+
+
+def test_a_streak_is_every_stop_on_the_same_condition_since_the_task_last_got_past_it():
+    first, second, third = _stop(10, "sandbox_broke"), _stop(20, "sandbox_broke"), _stop(30, "sandbox_broke")
+    assert streak([first, second, _cancel(25), third]) == [first, second, third], "a cancel is no stop of its own"
+    assert streak([first, second, third], [_ran(20, 0), _ran(25, 12)]) == [third], "a run got past it at 25"
+    assert streak([first, _stop(20, "NoModelKey"), third]) == [third], "it stopped on something else between"
+    assert streak([_cancel(10)]) == []
+
+
+def test_an_outage_neither_counts_in_the_streak_of_another_condition_nor_breaks_it():
+    first, outage, last = _stop(10, "max_turns"), _stop(20, "GatewayUnavailable"), _stop(30, "max_turns")
+    assert streak([first, outage, last]) == [first, last]
+    assert streak([outage, _stop(40, "GatewayUnavailable")])[0] is outage, "outages are a streak of their own"
+
+
+def test_an_edit_of_the_issue_starts_a_new_streak_only_where_words_can_help():
+    before, after = _stop(10, "max_turns", words="w0"), _stop(20, "max_turns", words="w1")
+    assert streak([before, after]) == [after]
+    assert streak([_stop(10, "max_turns"), after])[-1] is after and len(streak([_stop(10, "max_turns"), after])) == 2
+    broke, again = _stop(10, "sandbox_broke", words="w0"), _stop(20, "sandbox_broke", words="w1")
+    assert streak([broke, again]) == [broke, again]
+
+
+@pytest.mark.parametrize(
+    "kind, used",
+    (("max_turns", "turns"), ("max_minutes", "minutes"), ("spend_limit_used", "usd"), ("sandbox_broke", "turns")),
+)
+def test_a_canceled_start_was_tried_once_it_used_as_much_of_what_ran_out(kind, used):
+    stop = _stop(10, kind, runs=[{"id": "r-10", used: "81"}], reads_as=kind)
+    assert not tried(stop, []) and not tried(stop, [{"id": "r-20", used: "80.5"}])
+    assert tried(stop, [{"id": "r-20", used: "81"}]) and tried(stop, [{"id": "r-20", used: None}])
+    assert not tried(stop, [{"id": "r-20", used: "90"}, {"id": "r-30", used: "3"}]), "the last run says it"
