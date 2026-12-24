@@ -146,7 +146,7 @@ def _run_id() -> str:
 
 async def _issued(gateway: Gateway, run_id: str, limit: str = "5.00") -> None:
     request = HarnessRequest(run_id=run_id, prompt="p", candidate=CANDIDATE, spend_limit_usd=limit)
-    await activities._issue_grant("[test]", request, "run-task-test")
+    assert await activities._issue_grant("[test]", request, "run-task-test") == "k"
     assert run_id in gateway.grants
 
 

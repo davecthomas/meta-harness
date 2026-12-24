@@ -79,6 +79,8 @@ async def test_a_grant_that_many_answers_tell_of_counts_once_as_the_most_that_on
 
     await activities._keep_cost("[test]", run_id, ends, Decimal("2.00"))
     await activities._keep_cost("[test]", run_id, ends, None)
+    assert _grants(run_id) == [Decimal("2.50")], "neither lowers what the store has"
+    assert activities._COSTS_HERE[run_id] == {ends: Decimal("2.50")}, "nor what this worker has"
     gateway.silent = set()
 
     assert Decimal(await _cleanup(run_id)) == Decimal("2.50")
@@ -170,7 +172,7 @@ async def test_a_grant_that_is_still_live_is_asked_for_with_the_limit_it_has(gat
     # The run's activity is tried again. Any other limit would be refused with a 409, which ends the run.
     await _issued(gateway, run_id)
 
-    assert Decimal(gateway.asked[-1]["spend_limit_usd"]) == 1
+    assert [Decimal(asked["spend_limit_usd"]) for asked in gateway.asked] == [5, 1, 1]
     assert len(_grants(run_id)) == 2, "it is the same grant"
     assert _kept(run_id) is None, "the run goes on spending on it, so what it said so far is not its cost"
     assert Decimal(await activities._revoke_grant("[test]", run_id)) == Decimal("4.75")
