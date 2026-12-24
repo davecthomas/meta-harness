@@ -77,7 +77,7 @@ ALLOWED_PIECES = {
     ("tasks/rows.py:TASKS_TO_JOIN", "stop_steps/stops.py"),
 }
 # The files that pull requests open when this test was written add names to, with the most each may hold. Once one
-# merges, the next change here moves its files to NOT_MOVED, or their statements to the owner.
+# merges, the next change here moves its statements to the owner.
 ALLOWED_ARRIVING = {
     # PR #2040, the stop check.
     "planner/refresh.py": 1,
