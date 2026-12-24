@@ -1208,7 +1208,8 @@ REGISTRY: list[EventType] = [
             ["pr_url", "head_sha"],
         ),
     ),
-    # Version 2 names the repo it merged in, so what waits for a change to that repo hears of it.
+    # Version 2 names the repo it merged in, so what waits for a change to that repo hears of it. merged_at: when it
+    # merged, for a merge that the planner only found.
     EventType(
         "pull_request_merged",
         2,
@@ -1218,6 +1219,7 @@ REGISTRY: list[EventType] = [
                 "repo": {"type": "string"},
                 "head_sha": {"type": "string"},
                 "merge_sha": {"type": "string"},
+                "merged_at": {"type": "string"},
             },
             ["pr_url", "repo", "head_sha"],
         ),
