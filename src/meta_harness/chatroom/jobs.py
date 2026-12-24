@@ -25,11 +25,8 @@ def _due(start: str | None) -> list[tuple[str, str]]:
             ).fetchall()
         if not rows:
             return []
-        active = conn.execute(
-            "SELECT email FROM planner.console_user WHERE status = 'active' AND email = ANY(%s)",
-            ([name for (name,) in rows],),
-        ).fetchall()
-        return [(name, users.role_of(conn, name)) for (name,) in active]
+        active = users.active_among(conn, [name for (name,) in rows])
+        return [(name, users.role_of(conn, name)) for name in active]
 
 
 async def _respond(owner: str, role: str) -> None:

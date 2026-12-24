@@ -15,6 +15,7 @@ from meta_harness.chatroom import repos, store, tools, turns
 from meta_harness.events import pages
 from meta_harness.events.client import stable_event_id
 from meta_harness.outbound import credentials
+from meta_harness.planner import store as goal_store
 from meta_harness.planner import users
 from meta_harness.run_service import run_provenance
 from meta_harness.tasks import kinds, performance
@@ -35,9 +36,7 @@ def _active_user(conn: Connection, owner: str) -> bool:
         owner
         and not owners.is_system(owner)
         and not owners.is_service_actor(owner)
-        and conn.execute(
-            "SELECT 1 FROM planner.console_user WHERE email = %s AND status = 'active'", (owner,)
-        ).fetchone()
+        and users.active_among(conn, [owner])
     )
 
 
@@ -73,12 +72,7 @@ def _owned(conn: Connection, owner: str, ids: list[str]) -> dict[str, dict]:
         return {}
     rows, _ = tasks.list_tasks(conn, None, None, None, limit=len(ids), ids=ids)
     # The planner's list cannot filter by ID. Only the owner's single-repo goals can supply a note.
-    goals = dict(
-        conn.execute(
-            f"SELECT id, repos FROM planner.goal WHERE id = ANY(%s) AND {owners.OWN_SQL.format(user='%s')}",
-            ([row["goal_id"] for row in rows], owner),
-        ).fetchall()
-    )
+    goals = goal_store.repos_of_own(conn, [row["goal_id"] for row in rows], owner)
     return {
         row["id"]: {**row, **rooms[0]}
         for row in rows

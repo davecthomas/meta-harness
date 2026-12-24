@@ -76,17 +76,11 @@ ALLOWED_PIECES = {
     ("tasks/rows.py:TASKS_TO_JOIN", "run_service/merge_credit.py"),
     ("tasks/rows.py:TASKS_TO_JOIN", "stop_steps/stops.py"),
 }
-# The files that pull requests open when this test was written add names to, with the most each may hold. Once one
-# merges, the next change here moves its statements to the owner.
+# The files that PR #2040, the stop check, adds names to, with the most each may hold. It was open when this test was
+# written. Once it merges, the next change here moves its statements to the owner.
 ALLOWED_ARRIVING = {
-    # PR #2040, the stop check.
     "planner/refresh.py": 1,
     "planner/sweep.py": 1,
-    # PR #2049, the chatroom's agents. It moves the one read in chatroom/service.py to its other files.
-    "chatroom/service.py": 1,
-    "chatroom/jobs.py": 1,
-    "chatroom/notes.py": 2,
-    "chatroom/voices.py": 2,
 }
 
 _CREATED = re.compile(r'CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([\w."]+)', re.IGNORECASE)

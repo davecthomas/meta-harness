@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db
+from meta_harness.planner import users
 from meta_harness.planner.service import create_app
 import goal_rows
 
@@ -355,3 +356,16 @@ def test_inviting_again_clears_the_send_and_the_edges_first_list_counts_as_sent(
         "/v1/admin/users/seed", json={"users": [{"email": "eve@example.com", "role": "user"}]}, headers=OPERATOR
     )
     assert _users(client)["eve@example.com"]["invite_sent_at"]
+
+
+def test_only_a_person_who_signed_in_and_still_may_is_active(world):
+    client, _ = world
+    active, invited, ended = "pat@example.com", "sam@example.com", "eve@example.com"
+    for email in (active, invited, ended):
+        client.post("/v1/admin/users", json={"email": email, "role": "user"}, headers=OPERATOR)
+    for email in (active, ended):
+        client.post(f"/v1/admin/users/{email}/signed-in", headers=OPERATOR)
+    client.delete(f"/v1/admin/users/{ended}", headers=OPERATOR)
+    with db.connect() as conn:
+        assert users.active_among(conn, [active, invited, ended, "nobody@example.com"]) == [active]
+        assert users.active_among(conn, [invited]) == []

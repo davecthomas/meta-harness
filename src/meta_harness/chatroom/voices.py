@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 
 from meta_harness import errors
 from meta_harness.config import skills
+from meta_harness.planner import github_api, users
 
 CONFIG = Path(__file__).resolve().parents[3] / "config" / "chatroom.json"
 VOICES = {
@@ -58,12 +59,9 @@ def choices(conn: Connection, owner: str) -> dict[str, list[str]]:
     """Remove taken choices and names that could be mistaken for the room's owner."""
     taken = seats(conn, owner)
     used = {s["name"].lower() for s in taken}
-    details = conn.execute(
-        "SELECT first_name FROM planner.console_user WHERE email = %s "
-        "UNION ALL SELECT login FROM planner.github_connection WHERE lower(identity) = %s",
-        (owner, owner),
-    ).fetchall()
-    for value in (owner, *(row[0] for row in details)):
+    first_names = users.first_names(conn, [owner]).values()
+    logins = [login for _, login, _ in github_api.accounts_of(conn, [owner])]
+    for value in (owner, *first_names, *logins):
         used.update(re.findall("[a-z]+", (value or "").lower()))
     return {
         "names": [n for n in check_settings() if n.lower() not in used],
