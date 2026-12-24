@@ -1208,6 +1208,20 @@ REGISTRY: list[EventType] = [
             ["pr_url", "head_sha"],
         ),
     ),
+    # Version 2 names the repo it merged in, so what waits for a change to that repo hears of it.
+    EventType(
+        "pull_request_merged",
+        2,
+        _object(
+            {
+                "pr_url": {"type": "string"},
+                "repo": {"type": "string"},
+                "head_sha": {"type": "string"},
+                "merge_sha": {"type": "string"},
+            },
+            ["pr_url", "repo", "head_sha"],
+        ),
+    ),
     # The base was brought into a reviewed pull request before it merged: which of its files' changes moved,
     # and whether its clean review stands (run_service/activities.py _base_brought_in).
     EventType(

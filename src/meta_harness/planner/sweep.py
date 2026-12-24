@@ -1571,7 +1571,12 @@ def _emit_end(goal: dict | None, task: dict, pull: PullRequest, events: Events) 
     pull request too: a task reopened after its pull request merged has a second one, whose end is its own."""
     if pull.state == "merged":
         event_type = "pull_request_merged"
-        payload = {"pr_url": task["pr_url"], "head_sha": pull.head_sha, "merge_sha": pull.merge_sha}
+        payload = {
+            "pr_url": task["pr_url"],
+            "repo": pull.repo,
+            "head_sha": pull.head_sha,
+            "merge_sha": pull.merge_sha,
+        }
         if pull.ended_at:
             # The planner only found the merge, so the event's own time says nothing of when it happened.
             payload["merged_at"] = pull.ended_at
@@ -1587,6 +1592,7 @@ def _emit_end(goal: dict | None, task: dict, pull: PullRequest, events: Events) 
         task_id=task["id"],
         actor="planner",
         tags={"goal_id": goal["id"]} if goal else {},
+        schema_version=2 if event_type == "pull_request_merged" else 1,
         event_id=stable_event_id(task["id"], event_type, task["pr_url"]),
     )
 
