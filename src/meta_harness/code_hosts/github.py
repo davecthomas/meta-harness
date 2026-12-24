@@ -46,7 +46,7 @@ import httpx
 import shutil
 import tempfile
 import time
-from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from datetime import datetime
 from functools import cache
 from pathlib import Path
@@ -155,10 +155,6 @@ MERGED_READ = 8
 PR_URL_PATTERN = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)$")
 # A check run's summary, in a fix prompt, is cut to this many characters.
 CHECK_SUMMARY_CHARS = 2000
-
-
-# The levels of an App's permission that are enough for each level a call asks for.
-_AT_LEAST = {"read": ("read", "write", "admin"), "write": ("write", "admin")}
 
 
 def app_failed(err: GitHubAppError, permissions: dict[str, str]) -> CodeHostError:
@@ -1222,22 +1218,21 @@ class GitHub:
             "the GitHub App is not allowed to. Give it Workflows: read and write on GitHub, and accept it for the repo"
         )
 
-    async def app_grants(self, repo: str, permissions: Mapping[str, str]) -> bool:
-        """Whether the GitHub App's installation includes the repo now and grants each of these permissions, by its
-        level. It is asked afresh, since a sysadmin changes it on GitHub, which sends no event.
+    async def app_grants(self, repo: str) -> dict[str, str] | None:
+        """What the GitHub App may do in the repo now: each permission's level, by its name. None when its installation
+        does not include the repo. It is asked afresh, since a sysadmin changes it on GitHub, which sends no event.
 
         Raises:
             CodeHostError: GitHub could not be asked.
         """
         try:
-            grants = await apps().grants(repo)
+            return await apps().grants(repo)
         except AppNotSet:
-            return False
+            return None
         except GitHubAppError as err:
             if err.status == 404:
-                return False
+                return None
             raise CodeHostError(str(err), retryable=err.retryable, status=err.status) from err
-        return all(grants.get(name) in _AT_LEAST.get(level, (level,)) for name, level in permissions.items())
 
     def check_repo(self, repo: str) -> None:
         """Raises CodeHostError unless repo is owner/name with a GitHub App, or a local bare git repo the

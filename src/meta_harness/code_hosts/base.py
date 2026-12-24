@@ -7,7 +7,6 @@ caller names none of the adapter's own.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -97,14 +96,6 @@ class GrantMissing(CodeHostSettingError):
         )
         self.permissions = dict(permissions or {})
         self.fix_at = app_place(self.permissions)
-
-    @staticmethod
-    def named_in(reason: str) -> dict[str, str]:
-        """The permissions that this error's own words name, from the reason of a task that it stopped. Empty when they
-        name none."""
-        found = re.search(r"lacks a permission \(([^()]+)\)", reason)
-        pairs = (each.partition(": ") for each in found[1].split(", ")) if found else ()
-        return {name: level for name, _, level in pairs if name and level}
 
 
 class RepoNotInstalled(CodeHostSettingError):
@@ -395,8 +386,9 @@ class CodeHost(Protocol):
     # may. A goal acts as its operator, or as the GitHub App when it has none (acting.py).
     async def why_no_workflows(self, repo: str) -> str: ...
 
-    # Whether the GitHub App's installation includes the repo now and grants each of these permissions.
-    async def app_grants(self, repo: str, permissions: Mapping[str, str]) -> bool: ...
+    # What the GitHub App may do in the repo now: each permission's level, by its name. None when its installation does
+    # not include the repo.
+    async def app_grants(self, repo: str) -> dict[str, str] | None: ...
 
     # Raises CodeHostError unless repo is owner/name with a GitHub App, or a local bare git repo the deployment allows.
     def check_repo(self, repo: str) -> None: ...

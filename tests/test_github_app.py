@@ -149,17 +149,14 @@ async def test_granted_gives_what_each_apps_installation_grants_for_its_owner(ke
 
 
 @pytest.mark.parametrize(
-    ("status", "body", "needs", "over"),
+    ("status", "body", "grants"),
     [
-        (200, {"id": 42, "permissions": {"actions": "write"}}, {}, True),
-        (200, {"id": 42, "permissions": {"actions": "write"}}, {"actions": "read"}, True),
-        (200, {"id": 42, "permissions": {"actions": "read"}}, {"actions": "write"}, False),
-        (200, {"id": 42, "permissions": {}}, {"checks": "read"}, False),
-        (404, {"message": "Not Found"}, {}, False),
+        (200, {"id": 42, "permissions": {"actions": "write"}}, {"actions": "write"}),
+        (404, {"message": "Not Found"}, None),
     ],
 )
-async def test_the_app_is_back_once_it_reaches_the_repo_with_each_permission_it_lacked(
-    key_file, monkeypatch, status, body, needs, over
+async def test_what_the_app_may_do_in_a_repo_is_asked_and_none_where_it_is_not_installed(
+    key_file, monkeypatch, status, body, grants
 ):
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/repos/octo/repo/installation"
@@ -168,7 +165,7 @@ async def test_the_app_is_back_once_it_reaches_the_repo_with_each_permission_it_
     apps = GitHubApps({"octo": AppConfig("octo", "1", key_file)}, transport=httpx.MockTransport(handler))
     monkeypatch.setattr(github, "apps", lambda: apps)
 
-    assert await code_hosts.of().app_grants("octo/repo", needs) is over
+    assert await code_hosts.of().app_grants("octo/repo") == grants
 
 
 async def test_a_repo_whose_owner_has_no_app_is_not_reached_and_a_github_that_does_not_answer_is_no_answer(
@@ -180,6 +177,6 @@ async def test_a_repo_whose_owner_has_no_app_is_not_reached_and_a_github_that_do
     )
     monkeypatch.setattr(github, "apps", lambda: apps)
 
-    assert await code_hosts.of().app_grants("nobody/repo", {}) is False
+    assert await code_hosts.of().app_grants("nobody/repo") is None
     with pytest.raises(code_hosts.CodeHostError):
-        await code_hosts.of().app_grants("octo/repo", {})
+        await code_hosts.of().app_grants("octo/repo")

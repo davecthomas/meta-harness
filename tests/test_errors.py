@@ -158,10 +158,6 @@ def test_a_missing_setting_is_setup_with_its_place_and_still_caught_where_its_sy
         "setup",
         "github_app:security_events=read",
     )
-    # What the task it stopped keeps of it still says which permission to ask GitHub about.
-    two = GrantMissing("GitHub answered 403", {"actions": "write", "checks": "read"})
-    assert GrantMissing.named_in(f"run 1 failed: {two}") == {"actions": "write", "checks": "read"}
-    assert GrantMissing.named_in(str(GrantMissing("GitHub answered 403"))) == {}
     project = TrackerSettingError("no Jira project is named", fix_at="config:trackers")
     assert isinstance(project, TrackerError) and grant.kind == project.kind == errors.SETTING
     assert problems.fix_at(_record(project)) == "config:trackers"

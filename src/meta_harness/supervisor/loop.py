@@ -52,6 +52,7 @@ from meta_harness import spend
 from meta_harness import acting, db, errors, fallback, outside, owners, retrying, said, shown, user_keys
 from meta_harness.planner import check_limits, cost_facts, membership, user_keys_api, wakes, store as goal_store
 from meta_harness import code_hosts
+from meta_harness.health import checks
 from meta_harness.code_hosts import CodeHostError
 from meta_harness import waits
 from meta_harness.supervisor import (
@@ -450,15 +451,15 @@ class Supervisor:
             return None if commits is None else bool(commits)
 
     async def _app_back(self, task: dict) -> bool | None:
-        """Whether the GitHub App reaches the task's repo now, with the permission it lacked. None when the failure did
-        not name that permission."""
-        repo, needs = str(task["repo"]), {}
-        if failures.of(task).permission != "github_app":
-            needs = code_hosts.GrantMissing.named_in(str(task.get("status_reason") or ""))
-            if not needs:
-                return None
-        key = ("app", repo.lower(), *sorted(needs.items()))
-        return await self._ask(key, lambda: self.host.app_grants(repo, needs))
+        """Whether the GitHub App reaches the task's repo now, and holds each permission Muxxy asks for when it lacked
+        one: a stop does not record which."""
+        repo, lacked_one = str(task["repo"]), failures.of(task).permission != "github_app"
+
+        async def reads() -> bool | None:
+            granted = await self.host.app_grants(repo)
+            return granted is not None and not (lacked_one and checks.lacks(checks.asked(), granted))
+
+        return await self._ask(("app", repo.lower(), lacked_one), reads)
 
     async def _conflict_over(self, task: dict, pull: Any) -> bool | None:
         """Whether the task's open pull request no longer conflicts with its base. None while GitHub works it out."""

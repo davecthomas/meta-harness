@@ -15,6 +15,7 @@ from psycopg.rows import dict_row
 
 from meta_harness import db, signals, user_keys, waits
 from meta_harness.events import store as event_store
+from meta_harness.health import checks
 from meta_harness.passes import Woken
 from meta_harness.planner import check_limits, github_api, muxxy_devs, store as goal_store, updates, user_keys_api
 from meta_harness.run_service import routing
@@ -42,8 +43,8 @@ class OpenHost(Host):
     async def base_head(self, repo: str) -> str:
         return self.head
 
-    async def app_grants(self, repo: str, permissions: dict[str, str]) -> bool:
-        return False
+    async def app_grants(self, repo: str) -> dict[str, str] | None:
+        return None
 
 
 @dataclass
@@ -603,12 +604,32 @@ async def test_a_turn_that_changes_who_has_the_task_and_its_steps_tells_its_page
 # What only GitHub knows.
 
 
+async def test_a_task_that_lacked_a_permission_waits_until_the_app_holds_each_one_muxxy_asks_for(
+    world: World, monkeypatch: pytest.MonkeyPatch
+):
+    grants = checks.asked()
+    lacking = {name: level for name, level in grants.items() if name != "workflows"}
+    answers = [lacking, grants]
+
+    async def app_grants(repo: str) -> dict[str, str] | None:
+        return answers.pop(0)
+
+    monkeypatch.setattr(world.host, "app_grants", app_grants)
+    task_id = world.stopped(PAT, "GrantMissing")
+    await world.supervisor.pass_once()
+    assert (_saved(task_id)["answer"]["over"], _steps(task_id)) == (False, ["install_app"])
+
+    world.supervisor._asked.clear()
+    await world.supervisor.pass_once()
+    assert (_saved(task_id)["answer"]["over"], _steps(task_id)) == (True, ["run_again"])
+
+
 async def test_github_is_not_asked_of_a_task_whose_goal_ended(world: World, monkeypatch: pytest.MonkeyPatch):
     asked: list[str] = []
 
-    async def app_grants(repo: str, permissions: dict[str, str]) -> bool:
+    async def app_grants(repo: str) -> dict[str, str] | None:
         asked.append(repo)
-        return False
+        return None
 
     monkeypatch.setattr(world.host, "app_grants", app_grants)
     going, _ = world.stopped(PAT, "RepoNotInstalled"), world.stopped(SAM, "RepoNotInstalled", status="canceled")
@@ -630,11 +651,11 @@ async def test_a_step_on_the_pull_request_has_github_asked_again_whether_it_conf
 
 
 async def test_github_is_asked_of_an_app_once_a_while_and_its_answer_changes_the_steps(world: World):
-    asked: list[tuple[str, dict[str, str]]] = []
-    answers: list[bool | Exception] = [False]
+    asked: list[str] = []
+    answers: list[dict[str, str] | None | Exception] = [None]
 
-    async def app_grants(repo: str, permissions: dict[str, str]) -> bool:
-        asked.append((repo, permissions))
+    async def app_grants(repo: str) -> dict[str, str] | None:
+        asked.append(repo)
         if isinstance(answers[-1], Exception):
             raise answers[-1]
         return answers[-1]
@@ -644,7 +665,7 @@ async def test_github_is_asked_of_an_app_once_a_while_and_its_answer_changes_the
     other = world.stopped(SAM, "RepoNotInstalled")
     await world.supervisor.pass_once()
     await world.supervisor.pass_once()
-    assert sorted(repo for repo, _ in asked) == sorted([world.repos[task_id], world.repos[other]])
+    assert sorted(asked) == sorted([world.repos[task_id], world.repos[other]])
     assert (_saved(task_id)["answer"]["over"], _steps(task_id)) == (False, ["install_app"])
 
     said = len(_told(world))
@@ -653,7 +674,7 @@ async def test_github_is_asked_of_an_app_once_a_while_and_its_answer_changes_the
     await world.supervisor.pass_once()
     assert _saved(task_id)["answer"]["over"] is False and len(_told(world)) == said, "what it said last stands"
 
-    answers.append(True)
+    answers.append({})
     await world.supervisor.pass_once()
     assert (_saved(task_id)["answer"]["over"], _steps(task_id)) == (True, ["run_again"])
     assert sorted(_told(world)[said:]) == sorted([task_id, other])
