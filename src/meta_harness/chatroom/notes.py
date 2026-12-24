@@ -402,8 +402,11 @@ def _items(run: Attempt) -> Iterator[tuple[dict, str, str]]:
         data = event["payload"]
         if run.role == "reviewer" and event["event_type"] == "review_submitted":
             for finding in data.get("findings") or []:
-                if isinstance(finding, dict):
-                    yield event, finding.get("path") or "", finding.get("body")
+                if not isinstance(finding, dict):
+                    continue
+                path, body = finding.get("path") or "", finding.get("body")
+                if isinstance(path, str) and isinstance(body, str) and body.strip():
+                    yield event, path, body
         elif run.role == "worker" and event["event_type"] == "file_changed":
             path = data.get("path")
             if isinstance(path, str) and path.strip() and path not in paths:
@@ -417,7 +420,9 @@ def _items(run: Attempt) -> Iterator[tuple[dict, str, str]]:
         data = event["payload"]
         if data.get("source") != "run" or not data.get("pr_url") or data["pr_url"] != run.task.get("pr_url"):
             continue
-        text = data.get("text") or ""
+        text = data.get("text")
+        if not isinstance(text, str):
+            continue
         for path in paths:
             if re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", text):
                 yield event, path, text
@@ -441,8 +446,6 @@ async def evidence(owner: str, start_event_id: str) -> list[dict]:
     found: list[dict] = []
     seen: set[tuple[str, str]] = set()
     for event, path, text in _items(run):
-        if not isinstance(path, str) or not isinstance(text, str) or not text.strip():
-            continue
         pair = tools.excerpt(path, 300), tools.excerpt(text, 300)
         if pair not in seen:
             seen.add(pair)

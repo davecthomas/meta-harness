@@ -127,7 +127,8 @@ class Ledger:
     """Where each call's cost is kept: the planner's database."""
 
     def spent(self, purposes: tuple[str, ...], since: datetime, *, payer: str | None = None) -> Decimal:
-        where, values = "at >= %s", [since]
+        where = "at >= %s"
+        values: list[datetime | str] = [since]
         if payer is not None:
             where += " AND payer = %s"
             values.append(payer)

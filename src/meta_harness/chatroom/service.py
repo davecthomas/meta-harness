@@ -25,7 +25,7 @@ def create_app(service_keys: dict[str, str] | None = None, lead: bool = False, f
             passes.lead("chatroom")
         events = clients.events("chatroom") if follow else None
         started = []
-        if follow:
+        if events is not None:
             started.extend(following.start("chatroom", events, events))
             started.append(
                 passes.every(
@@ -39,7 +39,7 @@ def create_app(service_keys: dict[str, str] | None = None, lead: bool = False, f
             yield
         finally:
             await passes.ended(*started)
-            if events:
+            if events is not None:
                 events.close()
             if lead:
                 await passes.resign()

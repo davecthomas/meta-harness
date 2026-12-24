@@ -344,7 +344,7 @@ async def _job(t: dict, role: str) -> None:
         else:
             await _speak(t, role)
     except Exception as err:  # A provider, writing check or database error may contain the private text.
-        log.warning("Chatroom %s failed: %s", t["kind"], type(err).__name__)
+        log.warning("Chatroom %s failed: %s", t["kind"], type(err).__name__, extra={"problem": "work"})
         with db.session() as conn:
             if _current(conn, t):
                 _finish(conn, t, "failed")

@@ -291,7 +291,8 @@ async def test_offer_needs_a_unique_eligible_start_and_the_original_scope(
 async def test_delivery_is_bound_to_owner_start_and_generation(records: Records, conn: Connection) -> None:
     start = records.start()
     assert not await records.send(start)
-    for caller in (records.work, Work.as_user(" "), Work.for_goal(records.goal)):
+    as_operator = Work.for_deployment("worker handoff").acting(OPERATOR)
+    for caller in (records.work, Work.as_user(" "), Work.for_goal(records.goal), as_operator):
         with caller.run():
             assert not await records.offer()
     assert await records.offer()
@@ -329,7 +330,7 @@ async def test_final_review_note_can_follow_the_end_but_not_open_a_new_offer(
 ) -> None:
     start = records.start("review", "review-v9")
     assert await records.offer()
-    records.add("review_submitted", {"findings": [{"body": "Print only once."}]})
+    records.add("review_submitted", {"findings": [{"path": "empty.py"}, {"body": "Print only once."}]})
     if finish != "closed_without_event":
         records.end()
     if finish.startswith("closed"):
