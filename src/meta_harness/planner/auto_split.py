@@ -20,7 +20,7 @@ from typing import Any
 from meta_harness.config.kinds import remedy_tries
 from meta_harness.planner import muxxy_devs, splits, store
 from meta_harness.planner.split_issue import SplitRefused, close_replaced, split_issue
-from meta_harness.planner.sweep import goal_tracker, still_as_read
+from meta_harness.planner.sweep import as_read, goal_tracker
 from meta_harness.run_service import routing
 from meta_harness.supervisor import ledger
 from meta_harness.supervisor.too_large import larger_than_a_run, too_large, tries_left
@@ -78,12 +78,10 @@ def stopped(goal_id: str, tasks: Any, statuses: list[str]) -> list[tuple[dict, d
 
 
 async def as_approved(goal: dict, link: dict, source: Any) -> Any | None:
-    """The issue as its tracker (source, the goal's) has it now, or None when an operator let an outsider's issue run
-    and its text changed since: the sweep holds it to be read again, and nothing is drafted from the new text."""
+    """The issue as its tracker (source, the goal's) has it now, or None when an outsider changed it since it was read:
+    the sweep holds it to be read again, and nothing is drafted from the new text."""
     issue = await source.read(link["ref"])
-    # Who wrote it is asked only of an issue an operator let run: no other was approved by its text.
-    approved = link.get("run_anyway") or link.get("picked")
-    if approved and not await still_as_read(issue, link, await muxxy_devs.outsider(issue, goal, source=source)):
+    if not await as_read(issue, link, await muxxy_devs.outsider(issue, goal, source=source)):
         return None
     return issue
 

@@ -2010,7 +2010,7 @@ HELD: dict[str, Kind] = {
     ),
     "outside": Kind("This issue waits on a system outside Muxxy.", "It starts once that system answers."),
     "reread": Kind(
-        "Its author, who has no write access, changed this issue after it was read.",
+        "Someone without write access changed this issue after it was read.",
         "Read it again, then press Run as written.",
     ),
     "outsider": Kind("Someone without write access opened this issue.", "Read it, then press Run as written."),

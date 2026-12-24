@@ -94,12 +94,14 @@ async def take(
     waits = waits_for(issue, link)
     has = await asyncio.to_thread(_words, task["id"])
     differs = text != {**{name: task.get(name) for name in text}, "paths": task.get("paths") or None, "words": has.task}
-    if not differs and waits == (task.get("depends_on") or []) and waits == (link["depends_on"] or []):
+    same = not differs and waits == (task.get("depends_on") or []) and waits == (link["depends_on"] or [])
+    if same and link.get("held_kind") != sweep.REREAD:
         return Taken(waits, issue)
     outsider = await muxxy_devs.outsider(issue, goal, source=tracker)
-    if not await sweep.still_as_read(issue, link, outsider):
-        await sweep.hold_to_reread(goal, issue, link, events)
+    if not await sweep.read_or_held(goal, issue, link, outsider, events):
         return Taken(link["depends_on"] or [], None)
+    if same:
+        return Taken(waits, issue)
     if differs or waits != (task.get("depends_on") or []):
         try:
             own = has.muxxy is not None and text["words"] == has.muxxy

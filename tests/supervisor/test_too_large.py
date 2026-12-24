@@ -7,6 +7,7 @@ import types
 
 import pytest
 
+from meta_harness.planner.tracker import Issue
 from meta_harness.planner import auto_split
 from meta_harness.supervisor import loop, too_large
 from meta_harness.supervisor.rules import Facts, decide
@@ -60,7 +61,7 @@ def test_a_medium_task_past_its_turns_on_standard_is_split_in_one_call(world, mo
 
     class Tracker:
         async def read(self, ref):
-            return object()
+            return Issue(ref=ref, repo="o/r", number=1, title="Fix it", body="", labels=[], state="open")
 
     async def draft(issue, titles):
         return [{"title": "One", "body": "b"}, {"title": "Two", "body": "b"}], "m", "0.01"

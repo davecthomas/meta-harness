@@ -452,6 +452,8 @@ async def _closed(link: dict, events: Events) -> bool:
 # Why a task ended when a person closed its pull request: a task with this reason is not taken up again. One
 # definition, with how a merge ends a task (supervisor/pulls.py end_of).
 PULL_REQUEST_CLOSED_REASON = pulls.CLOSED_REASON
+# What holds an issue whose words an outsider changed since they were read (failures.HOLDS).
+REREAD = "reread"
 # What a task's page says when its goal's Cancel ended it. Code asks the task's `goal_ended`, never these words.
 GOAL_CANCELED_REASON = "its goal was canceled"
 # A task that ended with its pull request possibly still open: its end is recorded when a person merges or
@@ -753,10 +755,9 @@ async def _take_in_one(
     # Whether a person reads it before its words become an agent's: an outsider's, or on Muxxy's own repo one no
     # Muxxy dev wrote (muxxy_devs.py). Asked once, for every check below.
     outsider = await muxxy_devs.outsider(issue, goal, source=goal_tracker(tracker, goal))
-    # An outsider's issue an operator let run is run as they read it. Its author can edit it afterwards: then
-    # it waits to be read again, and no task is made, made over or split from the new text.
-    if existing and not await still_as_read(issue, existing, outsider):
-        await hold_to_reread(goal, issue, existing, events)
+    # An issue runs as it was read, or as someone trusted wrote it. An outsider can edit it afterwards: then it
+    # waits to be read again, and no task is made, made over or split from the new text.
+    if existing and not await read_or_held(goal, issue, existing, outsider, events):
         result.held.append(issue.ref)
         return
     if existing and existing["task_id"]:
@@ -995,6 +996,9 @@ async def _take_in_one(
                 f"{issue.ref}: its goal no longer covers it, and its task {task['id']} could not be canceled: {err}"
             )
         return
+    if not outsider:
+        # The words the task was made from, which an outsider's later ones are told by (as_read).
+        await asyncio.to_thread(_set_approved, issue.ref, copies.text_hash(issue.title, issue.body))
     joined = {"ref": issue.ref, "goal_id": goal["id"], "depends_on": open_deps, "status": task["status"]}
     if size:
         joined |= {"size": size, "max_usd": max_usd}
@@ -1715,28 +1719,66 @@ def _set_content(ref: str, goal_id: str, content: str) -> None:
         store.set_link_content(conn, ref, goal_id, content)
 
 
-async def hold_to_reread(goal: dict, issue: Issue, link: dict, events: Events) -> None:
-    """Holds an outsider's issue that changed after an operator let it run (still_as_read), until one reads it again."""
-    who = "who is not a Muxxy dev" if muxxy_devs.works_on_muxxy(goal) else f"who has no write access to {issue.repo}"
-    reason = (
-        f"{issue.author or 'its author'}, {who}, changed it after an operator read it. Read the issue again, "
-        "including its raw text, then press Run as written"
+async def read_or_held(goal: dict, issue: Issue, link: dict, outsider: bool, events: Events) -> bool:
+    """Whether the issue's words may become an agent's (still_as_read). It is held to be read again while they may not,
+    and the hold of an issue with a task ends here once they may: its task is not made again, which ends any other's."""
+    if await still_as_read(issue, link, outsider):
+        if link["task_id"] and link.get("held_kind") == REREAD:
+            await asyncio.to_thread(_hold, events, issue.ref, None)
+        return True
+    who = (
+        # Its author may be a Muxxy dev, with somebody else's edit in its history.
+        "someone who is not a Muxxy dev"
+        if muxxy_devs.works_on_muxxy(goal)
+        else f"{issue.author or 'its author'}, who has no write access to {issue.repo},"
     )
+    since = "an operator read it" if _let_run(link) else "Muxxy took it in"
+    reason = f"{who} changed it after {since}. Read the issue again, including its raw text, then press Run as written"
     if reason != link.get("held_reason"):
-        await asyncio.to_thread(_hold, events, issue.ref, reason, "reread")
+        await asyncio.to_thread(_hold, events, issue.ref, reason, REREAD)
+    return False
 
 
 async def still_as_read(issue: Issue, link: dict, outsider: bool) -> bool:
-    """Whether an issue an operator let run still says what it said then. True for one that is no outsider's
-    (outsider, as muxxy_devs.outsider says), and for one no operator has let run: neither was approved by its text.
-    What an approved outsider's issue says is recorded the first time it is seen after the approval."""
-    if not (link.get("run_anyway") or link.get("picked")) or not outsider:
-        return True
-    now = copies.text_hash(issue.title, issue.body)
-    if link.get("approved_hash") is None:
+    """Whether the issue's words are as they were read (as_read), for the goal that holds it. The words of one that is no
+    outsider's are kept here, so an outsider's later ones differ from them.
+
+    An outsider's words are never kept for having been read here, with one exception: an issue an operator has just
+    picked, or let run from its goal's set-aside list, which has no words kept and no task yet."""
+    if not await as_read(issue, link, outsider):
+        return False
+    now, kept = copies.text_hash(issue.title, issue.body), link.get("approved_hash")
+    if kept != now and (not outsider or (kept is None and _let_run(link) and not link["task_id"])):
         await asyncio.to_thread(_set_approved, issue.ref, now)
+    return True
+
+
+async def as_read(issue: Issue, link: dict, outsider: bool) -> bool:
+    """Whether an outsider's issue (outsider, as muxxy_devs.outsider says now) still has the words an operator let run, or
+    the last ones it had while it was no outsider's. True for one that is no outsider's, and for an outsider's that no
+    operator let run and that has no task: the intake holds that one for its author."""
+    if not outsider or not (_let_run(link) or link["task_id"]):
         return True
-    return link["approved_hash"] == now
+    if (kept := link.get("approved_hash")) is not None:
+        return kept == copies.text_hash(issue.title, issue.body)
+    # Nothing was kept for a task from before trusted words were: its own text says what was read.
+    return await asyncio.to_thread(_task_says, link, issue) if link["task_id"] else True
+
+
+def _let_run(link: dict) -> bool:
+    """Whether an operator picked the issue by hand or let it run, either of which says they read it."""
+    return bool(link.get("run_anyway") or link.get("picked"))
+
+
+def _task_says(link: dict, issue: Issue) -> bool:
+    """Whether the task of the issue says what the issue says now. True for a task with text of its own, such as the fix
+    of a document: the issue's words never reach it."""
+    with db.session(autocommit=True) as conn:
+        row = conn.execute(
+            "SELECT title, description, kind FROM tasks.task WHERE id = %s", (link["task_id"],)
+        ).fetchone()
+    text = issue_task.text_of(issue, issue.repo or link["repo"], link)
+    return row is not None and (bool(row[2]) or (row[0], row[1]) == (text["title"], text["description"]))
 
 
 def _set_approved(ref: str, approved: str) -> None:
