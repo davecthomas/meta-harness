@@ -77,6 +77,12 @@ class World:
         task_id = self.tasks.stopped(kind, reason, facts, pr_url=url, repo=repo, goal_id=goal_id, external_ref=ref)
         with db.connect(autocommit=True) as conn:
             goal_store.save_link(conn, ref, goal_id, repo, "open", [], task_id=task_id)
+            # A minute ago. The database's clock dates it, and may be some milliseconds off the one that dates a read.
+            conn.execute(
+                "UPDATE tasks.task SET status_changed_at = status_changed_at - interval '1 minute' WHERE id = %s",
+                (task_id,),
+            )
+            conn.execute("UPDATE tasks.stop SET at = at - interval '1 minute' WHERE task_id = %s", (task_id,))
         self.goals[task_id], self.refs[task_id], self.repos[task_id] = goal_id, ref, repo
         if pull:
             self.host.pulls[pull], self.host.raw[pull] = "open", {"mergeable": False, "mergeable_state": "dirty"}
@@ -580,9 +586,7 @@ async def test_a_merge_in_its_repo_starts_a_task_whose_change_no_issue_makes(wor
     for task_id in (first, second):
         _began_from(world, task_id, "a" * 40)
         _looked_for_its_change(world, task_id)
-    # Read since the stops, by the clock of the database that dates them too.
-    read = _Read("a" * 40, datetime.now(UTC) + timedelta(minutes=1))
-    world.supervisor._bases = dict.fromkeys((world.repos[first], world.repos[second]), read)
+    await world.supervisor.pass_once()
     world.host.head = "b" * 40
     await world.supervisor.pass_once()
     assert world.tasks.driven == [], "each branch was read less than five minutes before"
