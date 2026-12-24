@@ -16,9 +16,9 @@ import type { Feature } from "./features/types";
 // What a command takes before it can run: the goal or the task it is about, an amount in dollars, words, an
 // item of the needs list, an issue of the goal or several, canceled goals, items of a goal's What's left and how
 // a goal started from them begins, a count, one of a task's attempts, a round of a task's review, a System
-// health problem, a pull request's commit, or a size of the VM. The open page gives a goal or a task (givenBy); the needs list gives
+// health problem, a pull request's commit, or a server for task sandboxes. The open page gives a goal or a task (givenBy); the needs list gives
 // a need; a row gives the rest.
-export type Argument = "goal" | "task" | "amount" | "words" | "need" | "issue" | "issues" | "goals" | "items" | "stops_after" | "count" | "attempt" | "round" | "problem" | "commit" | "machine_type";
+export type Argument = "goal" | "task" | "amount" | "words" | "need" | "issue" | "issues" | "goals" | "items" | "stops_after" | "count" | "attempt" | "round" | "problem" | "commit" | "server";
 
 // What a caller gives a command. goal, task: an id. amount: dollars. need: the need as the planner serves it, with
 // the goal it is about. issue: an issue's ref, such as github:owner/repo#7; issues: several. goals: ids. items:
@@ -26,7 +26,7 @@ export type Argument = "goal" | "task" | "amount" | "words" | "need" | "issue" |
 // started from them stops after: plan for "Plan it first", build for "Plan and build". count: how many, such as
 // attempts at once.
 // attempt, round: their numbers. problem: a System health problem's signature. commit: the one a page showed.
-// machine_type: the size of VM a button names.
+// server: the server a button is about, by its name in Google Cloud.
 export interface Given {
   goal?: string;
   task?: string;
@@ -43,7 +43,7 @@ export interface Given {
   round?: number;
   problem?: string;
   commit?: string;
-  machine_type?: string;
+  server?: string;
 }
 
 // What the caller gave for one of the things a command takes. A command run without it is the caller's mistake:

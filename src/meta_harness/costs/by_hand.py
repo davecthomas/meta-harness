@@ -71,7 +71,7 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
                 repo = restart.known_repo()
                 if asked := await asyncio.to_thread(_change, body, who, events):
                     why = await restart.started(asked, repo)
-            # The pass tells every page and what needs the sysadmins of the change now, not at its next turn.
+            # The pass acts on the change now, and tells every open page of it.
             await passes.part(autoscale.NAME, lambda: autoscale.turn(events))
         return {"started": asked is not None and not why, "why": why}
 

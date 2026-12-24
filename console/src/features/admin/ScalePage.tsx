@@ -1,10 +1,8 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Anchor, Box, Center, Group, Loader, Paper, Stack, Text, UnstyledButton } from "@mantine/core";
-import { api, AUTO_SCALING, type Scale, type ScaleSize, type SizeRestart, type VmDemand } from "../../api";
+import { api, type ScaleSize, type VmDemand } from "../../api";
 import { useData } from "../../data";
-import { useMayChange } from "../../access";
-import { ActionButton } from "../../components/ActionButton";
 import { ErrorAlert, LabelTip, PageHeader, usePageTitle } from "../../components/ui";
 import { Refreshing } from "../../components/Refreshing";
 import { StatGrid, StatTile } from "../../components/StatTile";
@@ -12,19 +10,19 @@ import { StepSlider } from "../../components/StepSlider";
 import { bucketLabel } from "../../components/SeriesChart";
 import { TASK_SANDBOX_INFO } from "../config/advanced";
 import { counted, cssPercent, money, moneyWhole, number, percent } from "../../display";
-import { ScaleAutoscale, serverSaid, taskSandboxes } from "./ScaleAutoscale";
+import { ScaleAutoscale, taskSandboxes } from "./ScaleAutoscale";
+import { ScaleChanges } from "./ScaleChanges";
 import { ScaleDemand, nextDays } from "./ScaleDemand";
 import { ScaleMemory } from "./ScaleMemory";
 import { ScaleNow } from "./ScaleNow";
-import { ScaleResizes } from "./ScaleResizes";
 import { ScaleServers } from "./ScaleServers";
-import { FIELD_PARAM, SIZE_PARAM } from "./scaleLink";
+import { FIELD_PARAM, LIMIT_FIELD, SIZE_PARAM } from "./scaleLink";
 
-// Scale and cost: what fills the VM now, each server and the tasks on it (ScaleServers), how Muxxy resizes it (ScaleAutoscale), its demand (ScaleDemand), then what
-// Muxxy would cost per month and per task on each machine type its VM can run on, and how many runs each holds
-// (GET /v1/costs/scale, costs/scale.py). The slider and the rows pick a size to model, which the address keeps, and
-// the Restart button moves the VM to it (costs/restart.py). The machine types and their prices are a Configuration
-// kind.
+// Scale and cost: how many task sandboxes are in use now, each server and the tasks on it, with the buttons to add and
+// remove one (ScaleServers), how Muxxy adds and removes them by itself (ScaleAutoscale), the demand (ScaleDemand), then
+// what Muxxy would cost per month and per task on each machine type its main server can run on, and how many runs each
+// holds (GET /v1/costs/scale, costs/scale.py). The slider and the rows pick a size to model, which the address keeps and
+// which changes nothing. The machine types and their prices are a Configuration kind.
 
 // The name of the slider over the sizes.
 const AT_ONCE = "Task sandboxes at once";
@@ -50,7 +48,7 @@ function waits(size: ScaleSize, needed: number): string {
 
 function DemandTile({ demand, size, now }: { demand: VmDemand; size: ScaleSize; now: ScaleSize | null }) {
   const needed = demand.slots_needed;
-  const spare = demand.spare_percent ? ` Muxxy sizes the server for that plus ${percent(demand.spare_percent)} spare.` : "";
+  const spare = demand.spare_percent ? ` Muxxy keeps room for that plus ${percent(demand.spare_percent)} spare.` : "";
   return (
     <StatTile
       label="At the demand Muxxy sizes for"
@@ -70,12 +68,13 @@ function DemandTile({ demand, size, now }: { demand: VmDemand; size: ScaleSize; 
 
 export function ScalePage() {
   usePageTitle("Scale and cost");
-  // Read again each minute, so an ask's progress shows as the deploy brings the VM to it.
+  // Read again each minute, so a deploy's progress shows as it adds and removes servers.
   const { data: found, error, refreshing } = useData(api.costsScale());
-  // Everyone may model a size. Only one who may change it is told what a restart there does.
-  const mayRestart = useMayChange();
   const [address, setAddress] = useSearchParams();
-  const picker = useRef<HTMLDivElement>(null);
+  // Why GitHub started no deploy for the last press that asked for one, "" when it did.
+  const [unstarted, setUnstarted] = useState("");
+  // How many times the limit's field was asked for: by the link that opened the page, and by Change the limit.
+  const [opens, setOpens] = useState(address.get(FIELD_PARAM) === LIMIT_FIELD ? 1 : 0);
   if (!found)
     return (
       <>
@@ -94,11 +93,6 @@ export function ScalePage() {
     }, { replace: true });
   const size = sizes[at];
   const now = nowAt >= 0 ? sizes[nowAt] : null;
-  // Muxxy's pick is offered above the chart, so picking it there brings the sizes into view.
-  const pickBelow = (machineType: string) => {
-    pick(machineType);
-    picker.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
-  };
   // The slider steps through the run slot counts the sizes give, fewest first. Several machine types can give the
   // same count: a step picks the one Muxxy runs on, else the cheapest, and the rows pick any of them.
   const counts = [...new Set(sizes.map((s) => s.slots))];
@@ -115,20 +109,10 @@ export function ScalePage() {
       <ErrorAlert error={error} />
       <Stack gap="md" mb="md">
         <ScaleNow />
-        <ScaleServers />
+        <ScaleServers autoscale={found.autoscale} onStarted={setUnstarted} onChangeLimit={() => setOpens((times) => times + 1)} />
+        {found.autoscale && <ScaleAutoscale autoscale={found.autoscale} deploysUrl={found.deploys_url} unstarted={unstarted} onStarted={setUnstarted} opens={opens} />}
         {found.demand && (
           <>
-            {found.autoscale && (
-              <ScaleAutoscale
-                autoscale={found.autoscale}
-                plan={found.plan ?? null}
-                demand={found.demand}
-                listed={sizes.map((s) => ({ machine_type: s.machine_type, slots: s.slots, usd_per_month: vmPerMonth(s) }))}
-                deploysUrl={found.deploys_url}
-                field={address.get(FIELD_PARAM)}
-                onPick={size && pickBelow}
-              />
-            )}
             {found.demand.days_recorded > 0 && <ScaleDemand demand={found.demand} />}
             {found.memory && <ScaleMemory memory={found.memory} days={found.demand.days_read} />}
           </>
@@ -138,7 +122,7 @@ export function ScalePage() {
         <Text c="dimmed">No machine type has a price. Add one in Configuration, Machine prices.</Text>
       ) : (
         <Stack gap="md">
-          <Paper withBorder p="md" ref={picker} data-testid="scale-slider">
+          <Paper withBorder p="md" data-testid="scale-slider">
             <Group justify="space-between" wrap="wrap" gap="xs" mb="sm">
               <Text fw={600} component="div"><LabelTip label={AT_ONCE} named={`About ${AT_ONCE}`} info={TASK_SANDBOX_INFO} /></Text>
               <Text fw={600} data-testid="scale-pick">
@@ -199,14 +183,12 @@ export function ScalePage() {
                     borderRadius: 8,
                     border: `1px solid ${i === at ? "var(--mantine-primary-color-filled)" : "transparent"}`,
                     background: i === at ? "var(--mantine-color-default-hover)" : undefined,
-                    // Muxxy's pick is never faded: in the dark theme its words would be too faint to read (WCAG 1.4.3).
-                    opacity: i === at || s.machine_type === found.plan?.machine_type ? 1 : 0.55,
+                    opacity: i === at ? 1 : 0.55,
                   }}
                 >
                   <span>
                     <Text fw={600} span>{taskSandboxes(s.slots)}</Text>
                     {s.current && <Text span>, now</Text>}
-                    {s.machine_type === found.plan?.machine_type && <Text span>, Muxxy's pick</Text>}
                     <Text size="sm" c="dimmed">{s.machine_type}</Text>
                   </span>
                   <span style={{ display: "flex", gap: 2, height: 22 }}>
@@ -222,8 +204,6 @@ export function ScalePage() {
             </Stack>
           </Paper>
 
-          {mayRestart && <RestartBox found={found} size={size} now={now} />}
-
           <Text size="sm" c="dimmed" data-testid="scale-basis">
             From {span}: {found.delivered === null ? "" : `${found.delivered} ${found.delivered === 1 ? "task" : "tasks"} merged, `}
             {money(found.ai_usd)} of AI
@@ -236,63 +216,8 @@ export function ScalePage() {
           </Text>
         </Stack>
       )}
-      {!!found.resizes?.length && <Box mt="md"><ScaleResizes resizes={found.resizes} /></Box>}
+      {!!found.resizes?.length && <Box mt="md"><ScaleChanges changes={found.resizes} /></Box>}
     </>
-  );
-}
-
-// The Restart button and what it says about the size picked: what a restart there does, a person's ask that waits for
-// a deploy, or one whose deploys did not bring the VM to it. Muxxy's own ask is in the Auto-scaling box.
-function RestartBox({ found, size, now }: { found: Scale; size: ScaleSize; now: ScaleSize | null }) {
-  const [answer, setAnswer] = useState<SizeRestart | null>(null);
-  const ask = found.ask?.asked_by === AUTO_SCALING ? null : found.ask;
-  const waiting = ask?.outcome === null ? ask : null;
-  const gaveUp = ask?.outcome === "failed" ? ask : null;
-  const isNow = now?.machine_type === size.machine_type;
-  const isAsked = waiting?.machine_type === size.machine_type;
-  const notStarted = isAsked && answer?.ask?.machine_type === size.machine_type && !answer.started ? answer.why : "";
-  const restarts = "Running tasks finish first, then Muxxy stops while the server changes size.";
-  const server = serverSaid(size.machine_type, size.slots);
-  const named = (machineType: string) => serverSaid(machineType, found.sizes.find((s) => s.machine_type === machineType)?.slots);
-  let note = `Moves Muxxy to ${server}. ${restarts}`;
-  let label = "Restart with new settings";
-  let off = false;
-  if (notStarted) {
-    note = `GitHub did not start a deploy: ${notStarted}. The next deploy restarts Muxxy on ${server}.`;
-    label = "Start the deploy again";
-  } else if (isAsked) {
-    note = `Muxxy restarts on ${server} at the next deploy. ${restarts}`;
-    label = "Restart asked";
-    off = true;
-  } else if (isNow && waiting) {
-    note = `A restart on ${named(waiting.machine_type)} waits for a deploy.`;
-    label = `Stay on ${size.machine_type}`;
-  } else if (isNow) {
-    note = "Muxxy runs on this size now. Pick another size to model it.";
-    off = true;
-  }
-  if (found.autoscale?.on && !off) note = `${note} This turns auto-scaling off.`;
-  const deploys = found.deploys_url && (
-    <Anchor href={found.deploys_url} target="_blank" rel="noreferrer" size="sm">Deploys on GitHub</Anchor>
-  );
-  return (
-    <Paper withBorder p="md" data-testid="scale-restart">
-      {gaveUp && (
-        <Text size="sm" c="red" mb="xs" data-testid="scale-restart-failed">
-          The restart on {named(gaveUp.machine_type)} failed in {gaveUp.tries} deploys. {deploys}
-        </Text>
-      )}
-      <Group justify="space-between" align="center" wrap="wrap" gap="md">
-        <Stack gap={4} style={{ flex: "1 1 20rem" }}>
-          <Text data-testid="scale-restart-note">{note}</Text>
-          {(waiting || notStarted) && deploys}
-        </Stack>
-        {/* The send names the page's read, so the ask shows before the button lets go. */}
-        <ActionButton disabled={off} doing="Asking…" run={async (run) => setAnswer(await run(api.costsRestart(size.machine_type)))}>
-          {label}
-        </ActionButton>
-      </Group>
-    </Paper>
   );
 }
 

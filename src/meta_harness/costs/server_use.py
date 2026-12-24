@@ -1,5 +1,5 @@
 """The servers task sandboxes run on, for the Scale and cost page (docs/technical-design.md, Scale and cost): how each
-stands and how many of its task sandboxes are in use (`servers`), and for a sysadmin the task in each one and what waits
+stands, what it costs per month and how many of its task sandboxes are in use (`servers`), and for a sysadmin the task in each one and what waits
 for one (`with_tasks`). The servers and the slots are the scheduler's, and each task's row is the task service's."""
 
 from __future__ import annotations
@@ -10,9 +10,10 @@ from datetime import UTC, datetime
 from typing import Any
 
 from meta_harness import db, owners
+from meta_harness.costs import added
 from meta_harness.costs import api as costs_api
 from meta_harness.planner import store as goal_store
-from meta_harness.run_service.shared import is_base_checks
+from meta_harness.run_service.shared import CONTROL, is_base_checks
 from meta_harness.scheduler import admission, slots
 from meta_harness.scheduler import servers as listed
 from meta_harness.tasks.client import queue_order
@@ -31,6 +32,8 @@ class _Use:
     servers: list[tuple[listed.Shown, list[slots.Held]]]
     runs: list[slots.WaitingRun]
     queued: dict[str, datetime]
+    # What the main server's disks hold, which its cost counts.
+    disk_gib: float
 
     @property
     def held(self) -> list[slots.Held]:
@@ -55,25 +58,41 @@ def _read() -> _Use:
             servers=[(server, held.get(server.key, [])) for server in listed.shown(conn, held)],
             runs=[run for run in slots.waiting_runs(conn) if not run.smoke],
             queued=slots.queued_for_one(conn),
+            disk_gib=listed.disk_gib(conn),
         )
 
 
-def _served(server: listed.Shown, held: list[slots.Held]) -> dict[str, Any]:
-    """One server as every reader of the page gets it. Why it is not ready is the sysadmin's (with_tasks): it can name
+def _served(use: _Use) -> list[dict[str, Any]]:
+    """Each server as every reader of the page gets it. Why it is not ready is the sysadmin's (with_tasks): it can name
     an image or a part of the deployment."""
-    return {
-        "name": server.name,
-        "machine_type": server.machine_type,
-        "room": server.room,
-        "state": server.state,
-        "in_use": len(held),
-    }
+    budget = added.budget()
+
+    def usd_per_month(server: listed.Shown) -> float | None:
+        """What it costs, None when its machine type has no price."""
+        if server.key == CONTROL:
+            return added.together(budget, server.machine_type, use.disk_gib, {})
+        cost = budget.cost({server.key: server.machine_type})
+        return None if cost is None else float(cost)
+
+    return [
+        {
+            # Its name in Google Cloud, which Remove and Keep it send (by_hand.py).
+            "key": server.key,
+            "name": server.name,
+            "machine_type": server.machine_type,
+            "room": server.room,
+            "state": server.state,
+            "in_use": len(held),
+            "usd_per_month": usd_per_month(server),
+        }
+        for server, held in use.servers
+    ]
 
 
 def servers() -> dict[str, Any]:
-    """Each server, how it stands, its room and how many of its task sandboxes are in use. No task, title, repo or
-    person."""
-    return {"servers": [_served(server, held) for server, held in _read().servers]}
+    """Each server, how it stands, its room, what it costs and how many of its task sandboxes are in use. No task, title,
+    repo or person."""
+    return {"servers": _served(_read())}
 
 
 def with_tasks(tasks: Any) -> dict[str, Any]:
@@ -116,14 +135,14 @@ def with_tasks(tasks: Any) -> dict[str, Any]:
     return {
         "servers": [
             {
-                **_served(server, held),
+                **served,
                 "why": server.why,
                 "runs": [
                     {**row(slot.run_id, slot.task_id, slot.given_at), "base_check": is_base_checks(slot.run_id)}
                     for slot in held
                 ],
             }
-            for server, held in use.servers
+            for served, (server, held) in zip(_served(use), use.servers, strict=True)
         ],
         "waiting": [row(*waits) for waits in line[:WAITING_LISTED]],
         "waiting_total": len(line),

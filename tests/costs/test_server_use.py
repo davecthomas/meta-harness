@@ -326,7 +326,24 @@ def test_only_a_reader_of_the_users_is_told_which_tasks_run_and_every_reader_how
     for other in others:
         assert other.json() == {
             "servers": [
-                {"name": "Main server", "machine_type": "", "room": 3, "state": "ready", "in_use": 0},
-                {"name": "Server 1", "machine_type": "e2-highmem-8", "room": 7, "state": "not_ready", "in_use": 1},
+                {
+                    "key": "control",
+                    "name": "Main server",
+                    "machine_type": "",
+                    "room": 3,
+                    "state": "ready",
+                    "in_use": 0,
+                    # Its machine type is not known.
+                    "usd_per_month": None,
+                },
+                {
+                    "key": "mh-server-1",
+                    "name": "Server 1",
+                    "machine_type": "e2-highmem-8",
+                    "room": 7,
+                    "state": "not_ready",
+                    "in_use": 1,
+                    "usd_per_month": 278.82,
+                },
             ]
         }

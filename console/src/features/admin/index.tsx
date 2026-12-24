@@ -61,7 +61,7 @@ export const feature: Feature = {
     { section: "Admin", label: "Audit", to: "/sysadmin/audit", icon: IconHistory, area: "audit_changes" },
     { section: "Admin", label: "Reviewer findings", to: "/sysadmin/reviewers", icon: IconScale, area: "reviewers" },
     { section: "Admin", label: "Costs", to: "/sysadmin/costs", icon: IconCoin, area: "costs" },
-    { section: "Admin", label: "Scale and cost", to: "/sysadmin/scale", icon: IconAdjustmentsHorizontal, area: "scale", names: ["costsRestart"] },
+    { section: "Admin", label: "Scale and cost", to: "/sysadmin/scale", icon: IconAdjustmentsHorizontal, area: "scale" },
     { section: "Admin", label: "Google Cloud", to: "/sysadmin/cloud", icon: IconCloud, area: "cloud" },
   ],
   commands,

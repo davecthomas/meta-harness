@@ -182,8 +182,8 @@ const KINDS: [string, string, string][] = [
   ["other_harnesses", "Other harnesses", "The coding harnesses the Costs page compares Muxxy with: the model each one runs and what its seats cost."],
   ["machine_prices", "Machine prices", "The servers Muxxy can run on and what each costs per hour, for the Scale and cost page."],
 ];
-// The Advanced settings saved: auto-scaling is on, between two of the sizes in Machine prices.
-const ADVANCED = { autoscale: true, autoscale_ceiling: "e2-standard-32", autoscale_floor: "e2-highmem-8" };
+// The Advanced settings saved: auto-scaling is on, with room for two added servers.
+const ADVANCED = { autoscale: true, added_servers_month_usd: 600 };
 const DOCUMENTS: Record<string, Record<string, unknown>> = { ai_models: AI_MODELS, profiles: PROFILES, skills: SKILLS, advanced: ADVANCED };
 // A kind's versions, newest first: the AI models have an edit over the seed, every other kind only its seed.
 function configVersions(kind: string) {
@@ -388,10 +388,10 @@ function scaleServers(all: ReturnType<typeof tasks>) {
     const task = { ...all[0], id: `t-1${n}`, external_ref: `github:o/r#1${n}`, title: IN_SANDBOX[n], status, shown: status, status_reason: null, pr_url: null, standing: null, ...runs };
     return { run_id: more.base_check ? `${task.id}-base` : `${task.id}:run-1`, since: since(minutes), task, owner: ["Ada", "Grace"][n % 2], base_check: !!more.base_check };
   };
-  const server = (name: string, room: number, state: string, runs: ReturnType<typeof run>[], why = "") => ({ name, machine_type: "e2-highmem-8", room, state, why, in_use: runs.length, runs });
+  const server = (name: string, room: number, state: string, runs: ReturnType<typeof run>[], why = "") => ({ key: name === "Main server" ? "control" : name.replace("Server ", "mh-server-"), name, machine_type: "e2-highmem-8", usd_per_month: 278.82, room, state, why, in_use: runs.length, runs });
   return {
     servers: [
-      { ...server("Main server", 8, "ready", [run(0, 64), run(0, 61, { base_check: true }), run(1, 12)]), machine_type: "e2-highmem-16" },
+      { ...server("Main server", 8, "ready", [run(0, 64), run(0, 61, { base_check: true }), run(1, 12)]), machine_type: "e2-highmem-16", usd_per_month: 542.57 },
       server("Server 1", 7, "not_ready", [], "its disk is almost full"),
       server("Server 2", 7, "finishing", [run(2, 131)]),
     ],
@@ -404,25 +404,20 @@ const SCALE = {
     days: scaleDays, slots_needed: 14, spare_percent: 15, slots_with_spare: 17, came_from: cameFrom.map((d) => d.day), minutes: 10, repeat_days: 2, days_read: 28, days_recorded: 23,
     marks: [{ at: "2026-11-16T17:37:00Z", machine_type: "e2-highmem-16", slots: 8, from: "n2-standard-48", from_slots: 12, label: "e2-highmem-16, 8 task sandboxes", change: "n2-standard-48, 12 task sandboxes to e2-highmem-16, 8 task sandboxes" }],
   },
-  plan: {
-    machine_type: "e2-standard-32", later_machine_type: null, slots_needed: 14, spare_percent: 15, slots_with_spare: 17, days: cameFrom, days_above: 0, counted_above: 0, days_read: 28, days_recorded: 23, minutes: 10, repeat_days: 2,
-    worked_out_at: "2026-12-01T17:55:00Z", runs: { machine_type: "e2-highmem-16", slots: 8 }, case: "larger",
-  },
   memory: { runs: 2400, most_bytes: 2.9 * GB, kept_bytes: 8 * GB, at_limit: 3 },
   resizes: [
-    { at: "2026-11-30T12:00:00Z", machine_type: "e2-highmem-8", from_machine_type: "e2-highmem-16", asked_by: "ada@example.com", outcome: "failed", tries: 3, stopped_seconds: null },
-    { at: "2026-11-16T17:37:00Z", machine_type: "e2-highmem-16", from_machine_type: "n2-standard-48", asked_by: "ada@example.com", outcome: "done", tries: 1, stopped_seconds: 240 },
+    { at: "2026-12-01T12:00:00Z", added: [], removed: ["Server 2"], machine_type: "e2-highmem-16", from_machine_type: "e2-highmem-16", slots: null, asked_by: "auto-scaling", outcome: null, tries: 0 },
+    { at: "2026-11-30T12:00:00Z", added: ["Server 3"], removed: [], machine_type: "e2-highmem-16", from_machine_type: "e2-highmem-16", slots: null, asked_by: "ada@example.com", outcome: "failed", tries: 3 },
+    { at: "2026-11-24T12:00:00Z", added: ["Server 1", "Server 2"], removed: [], machine_type: "e2-highmem-16", from_machine_type: "e2-highmem-16", slots: 22, asked_by: "ada@example.com", outcome: "done", tries: 1 },
+    { at: "2026-11-16T17:37:00Z", added: [], removed: [], machine_type: "e2-highmem-16", from_machine_type: "n2-standard-48", slots: 8, asked_by: "ada@example.com", outcome: "done", tries: 1 },
   ],
   from: "2026-11-25", to: "2026-12-01", cloud_connected: true, ai_usd: 420, cloud_usd: 164, compute_engine_usd: 121, other_per_day: 6.2, delivered: 23,
   busiest: { at: "2026-11-29T15:00:00Z", tasks: 7 }, current: { machine_type: "e2-highmem-16", slots: 8 }, region: "us-central1",
-  ask: null, max_tries: 3, deploys_url: "https://github.com/o/r/actions/workflows/deploy.yml",
-  // Auto-scaling is on, and its move to the larger size waits for a moment with no sandbox alive.
+  deploys_url: "https://github.com/o/r/actions/workflows/deploy.yml",
+  // Auto-scaling is on, and Server 2 goes once the task on it ends.
   autoscale: {
-    on: true, ceiling: "e2-standard-32", floor: "e2-highmem-8", waits: "quiet", machine_type: "e2-standard-32", tries: 0, not_before: null, by: "2026-12-02T17:55:00Z",
-    between: {
-      smallest: { machine_type: "e2-highmem-8", slots: 4, usd_per_month: 263.82 }, largest: { machine_type: "e2-standard-32", slots: 14, usd_per_month: 782.13 },
-      now: { machine_type: "e2-highmem-16", slots: 8, usd_per_month: 527.57 },
-    },
+    on: true, limit: 600, up_to: 2, waits: "removing", more: 1, goes: [{ key: "mh-server-2", name: "Server 2" }], comes: [], tasks: 1, after: null, tries: 0, raise_to: null,
+    needed: 14, days_read: 28, can_run: 22, usd_per_month: 1100.21, server: { machine_type: "e2-highmem-8", slots: 7, usd_per_month: 278.82 }, room_for_one: false,
   },
   sizes: [scaleSize("e2-highmem-8", 8, 64, 0.3616, 4, 3), scaleSize("e2-highmem-16", 16, 128, 0.7231, 8, 0, true), scaleSize("e2-standard-32", 32, 128, 1.072, 14, 0)],
 };
@@ -539,9 +534,7 @@ export function answer(world: World, url: URL): unknown {
       const [active] = configVersions(kind);
       return { kind, title, description, version: active.version, edited_by: active.edited_by, created_at: active.created_at };
     });
-    const servers = SCALE.sizes.map((s) => ({ machine_type: s.machine_type, slots: s.slots, usd_per_month: Math.round(s.usd_per_hour * 24 * 30.4 * 100) / 100 }));
-    const size = { type: "choice", section: "runs", default: null, choices: servers.map((s) => s.machine_type), servers };
-    const advanced = { autoscale: { type: "switch", section: "runs", default: false }, autoscale_ceiling: { ...size, automatic: servers[servers.length - 1] }, autoscale_floor: { ...size, automatic: servers[0] } };
+    const advanced = { autoscale: { type: "switch", section: "runs", default: false }, added_servers_month_usd: { type: "whole_dollars", section: "runs", default: 300, least: "0", above: false, most: "1500" } };
     return { source: "db", max_sandboxes: 8, autoscale: true, advanced, kinds };
   }
   if (path === "/v1/config/models") return { models: [OPUS, SONNET, HAIKU].map((name) => ({ name, engine: name.split(":")[0], model: name.split(":")[1], status: "priced" })) };

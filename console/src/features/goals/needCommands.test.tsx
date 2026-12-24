@@ -81,9 +81,9 @@ const CASES: Record<NeedAction, { needs: Asked[]; byHand?: true }> = {
   // With no ref: one with a ref reads the goal's issues in the check below, and this need is about no goal.
   move_filed_issue: { needs: [about("move_filed_issue")] },
   send_invite: { needs: [about("send_invite", { email: "pat@example.com" })] },
-  vm_resize_due: { needs: [about("vm_resize_due", { machine_type: "n2-highmem-32" }), about("vm_resize_due")] },
-  vm_ceiling_low: { needs: [about("vm_ceiling_low", { fix_field: "autoscale_ceiling" }), about("vm_ceiling_low")] },
-  vm_resize_failed: { needs: [about("vm_resize_failed", { machine_type: "n2-highmem-32", link: "https://github.com/o/r/actions/workflows/deploy.yml" })] },
+  servers_due: { needs: [about("servers_due", { add: 2 }), about("servers_due", { server: "mh-server-2" })] },
+  servers_limit: { needs: [about("servers_limit", { limit: 900 })] },
+  servers_failed: { needs: [about("servers_failed", { link: "https://github.com/o/r/actions/workflows/deploy.yml" })] },
   choose_pickup: { needs: [about("choose_pickup"), about("choose_pickup", { goal_id: "" })] },
   check_events: { needs: [about("check_events", { search: "could not read" }), about("check_events")] },
   fix_problem: { needs: [about("fix_problem", { search: "could not read" })] },
@@ -173,7 +173,10 @@ test("a need's button that runs a task's or a problem's command is that command,
     [ofTask("retry"), TASK.retry, { task: "t-1", amount: 5 }],
     [about("file_health_issue", { signature: "s-1" }), HEALTH.file_issue, { problem: "s-1" }],
     [about("send_to_self_healing", { signature: "s-1" }), HEALTH.send, { problem: "s-1" }],
-    [about("vm_resize_failed", { machine_type: "n2-highmem-32" }), SCALE.try_again, { machine_type: "n2-highmem-32" }],
+    [about("servers_due", { add: 2 }), SCALE.add_server, { count: 2 }],
+    [about("servers_due", { server: "mh-server-2" }), SCALE.remove_server, { server: "mh-server-2" }],
+    [about("servers_limit", { limit: 900 }), SCALE.set_limit, { amount: 900 }],
+    [about("servers_failed"), SCALE.try_again, {}],
   ];
   for (const [need, command, given] of pairs) {
     const found = firstButton(need)?.command;

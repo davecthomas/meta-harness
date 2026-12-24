@@ -342,26 +342,16 @@ export interface ScaleSize {
   current: boolean;
 }
 
-// A size an admin asked the VM to run at with the Restart button (costs/restart.py). outcome is null while a deploy
-// has yet to bring the VM there, then done, failed (every try spent), replaced or canceled.
-export interface SizeAsk {
-  asked_at: string;
-  machine_type: string;
-  // Absent for a viewer who reads no other user.
-  asked_by?: string;
-  tries: number;
-  settled_at: string | null;
-  outcome: "done" | "failed" | "replaced" | "canceled" | null;
-}
-
-// What the Restart button's call did: the ask it recorded and whether GitHub started a deploy for it (why not, when
-// it did not), or the open ask it canceled when the size asked for is the one the VM runs.
-export interface SizeRestart {
-  ask: SizeAsk | null;
-  canceled: SizeAsk | null;
+// What a button of the servers did (costs/by_hand.py): whether it started a deploy, and why GitHub would not start it
+// when it would not. A server that still holds tasks starts none yet.
+export interface ServersChanged {
   started: boolean;
   why: string;
 }
+
+// What a button asks for, one of these: so many more servers, one to remove or to keep, the deploy for what is asked for
+// already, or the most to spend on added servers per month.
+export type ServersAsked = { add: number } | { remove: string } | { keep: string } | { now: true } | { limit: number };
 
 // The model behind the Scale and cost page, from the last 7 full days the bill covers: what they cost, everything but
 // the VM as a daily average (other_per_day), the busiest moment, and each machine type, fewest slots first.
@@ -377,51 +367,60 @@ export interface Scale {
   busiest: { at: string; tasks: number } | null;
   current: { machine_type: string; slots: number | null } | null;
   region: string;
-  // The newest ask in the days, and how many deploys may try one.
-  ask: SizeAsk | null;
-  max_tries: number;
   // The deploys of Muxxy's own repo on GitHub; "" when the repo is not known.
   deploys_url: string;
   sizes: ScaleSize[];
-  // The size the VM's demand calls for and its resizes. Absent from a planner that has yet to restart on the version
-  // that serves them.
+  // What the servers' demand was, day by day.
   demand?: VmDemand;
-  // Null until Muxxy has worked out a size.
-  plan?: VmPlan | null;
-  // Where Muxxy's own move of the VM stands.
+  // Where adding and removing servers stands.
   autoscale?: AutoscaleStanding;
   memory?: VmMemory;
-  resizes?: VmResize[];
+  resizes?: ServersChange[];
 }
 
-// Auto-scaling (costs/autoscale.py): whether it is on, the largest and smallest sizes set, and why Muxxy has not moved
-// the VM: "" with nothing to do, "off", "days" for a smaller size that waits for a record of every day, "quiet" for a
-// moment with no sandbox alive, "next_deploy", "deploy" while one moves it, "failed", or "largest" when the largest
-// size it may pick holds too few. machine_type: the size it moves to, or would, null when it keeps its size. tries: how
-// many deploys tried a failed move. not_before: until when Muxxy starts no deploy by itself, null when it may now. by:
-// when it moves the VM whatever runs, null when it waits for a quiet moment. between: the smallest and the largest size
-// it may move the VM to, and the size the VM runs, null when not known. Null when no size may be picked, and absent
-// from a planner that has yet to restart on the version that serves it.
+// Where adding and removing servers stands (costs/autoscale.py): "" when the servers hold the work; "off_more" and
+// "off_less" when it needs more or fewer and auto-scaling is off, "more" and "less" when Muxxy is about to ask; "days"
+// for one to remove once every day has a record; "adding" and "removing_now" while a deploy does it, "add_waits" and
+// "remove_waits" for the next deploy, and "removing" while the server still holds tasks; "replacing" for a server that
+// takes another's place; "limit" and "no_type" when the limit or Machine prices allows none; and "failed".
+export type ServersCase =
+  | "" | "off_more" | "off_less" | "more" | "less" | "days" | "adding" | "add_waits" | "removing" | "remove_waits"
+  | "removing_now" | "replacing" | "limit" | "no_type" | "failed";
+
+// A server by its name in Google Cloud, which a send takes, and the one people read.
+export interface NamedServer {
+  key: string;
+  name: string;
+}
+
+// Auto-scaling, its limit and the servers (costs/autoscale.py served). limit: the most to spend on added servers per
+// month, null when it cannot be read, and up_to: how many servers it holds. more: how many servers `waits` is about.
+// goes, comes: the servers that go and the ones that are new, and tasks: how many still run on the first. after: when
+// Muxxy starts the deploy by itself. raise_to: the lowest limit that holds what the work needs, null when none may.
+// needed: the task sandboxes the work needs, its spare room among them. can_run, usd_per_month: what the servers there
+// are run and cost together. server: what one more is, null when Machine prices has no type for one. room_for_one:
+// whether the limit holds it.
 export interface AutoscaleStanding {
   on: boolean;
-  ceiling: string | null;
-  floor: string | null;
-  between?: { smallest: VmSizeCost; largest: VmSizeCost; now: { machine_type: string; slots: number | null; usd_per_month: number | null } | null } | null;
-  waits: string;
-  machine_type: string | null;
+  limit: number | null;
+  up_to: number;
+  waits: ServersCase;
+  more: number;
+  goes: NamedServer[];
+  comes: NamedServer[];
+  tasks: number;
+  after: string | null;
   tries: number;
-  not_before: string | null;
-  by: string | null;
+  raise_to: number | null;
+  needed: number | null;
+  days_read: number;
+  can_run: number | null;
+  usd_per_month: number | null;
+  server: { machine_type: string; slots: number; usd_per_month: number } | null;
+  room_for_one: boolean;
 }
 
-// A size in Machine prices, with its slots and what the VM alone costs per month at it.
-export interface VmSizeCost {
-  machine_type: string;
-  slots: number;
-  usd_per_month: number;
-}
-
-// Who asked, for an ask Muxxy made by itself (costs/restart.py AUTO).
+// Who asked, for what Muxxy asked for by itself (costs/restart.py AUTO).
 export const AUTO_SCALING = "auto-scaling";
 
 // What fills the VM now (GET /v1/costs/scale/now, costs/vm_use.py): the sandboxes alive, the most that may be (null
@@ -450,10 +449,13 @@ export interface SandboxRun {
   base_check?: boolean;
 }
 
-// One server that runs task sandboxes. room: the most it runs at once, null when it has no limit or has not said yet.
+// One server that runs task sandboxes. key: its name in Google Cloud, MAIN_SERVER for the main one. room: the most it
+// runs at once, null when it has no limit or has not said yet. usd_per_month: null when its machine type has no price.
 // why: what makes it not ready. A reader of no other user is sent neither why nor runs.
 export interface TaskServer {
+  key: string;
   name: string;
+  usd_per_month: number | null;
   machine_type: string;
   room: number | null;
   state: ServerState;
@@ -461,6 +463,9 @@ export interface TaskServer {
   why?: string;
   runs?: SandboxRun[];
 }
+
+// The main server's key, which no button removes.
+export const MAIN_SERVER = "control";
 
 // Every server and what waits for a task sandbox, next to start first (GET /v1/costs/scale/servers,
 // costs/server_use.py).
@@ -503,26 +508,6 @@ export interface VmDemand extends SlotsNeeded {
   marks: SizeMark[];
 }
 
-// The size the demand calls for, beside the one the VM runs (null when not known). case: what it means for the VM,
-// "later" for a smaller size (later_machine_type) that waits until every day has a record; null when the VM's size is
-// not known or Machine prices no longer lists the size picked. days: the days the slots needed came from. days_above:
-// the days that wanted more than slots_needed. counted_above: how many of those count, fewer when some are next to
-// each other.
-export interface VmPlan extends SlotsNeeded {
-  machine_type: string;
-  later_machine_type: string | null;
-  days: { day: string; demand: number }[];
-  days_above: number;
-  counted_above: number;
-  days_read: number;
-  days_recorded: number;
-  minutes: number;
-  repeat_days: number;
-  worked_out_at: string;
-  runs: { machine_type: string; slots: number | null } | null;
-  case: "keep" | "larger" | "smaller" | "later" | null;
-}
-
 // The memory runs used in the days the demand is read from: the most one used, what is kept for each, and how many
 // sandboxes reached their own limit.
 export interface VmMemory {
@@ -532,18 +517,20 @@ export interface VmMemory {
   at_limit: number;
 }
 
-// One resize of the VM (costs/resizes.py). asked_by and tries are null for one nobody asked for with the Restart
-// button, and asked_by is absent for a viewer who reads no other user. when_quiet: whether an open ask waits for a
-// moment with no sandbox alive. stopped_seconds: how long no sandbox could start, null when it has no record.
-export interface VmResize {
+// One change of the servers, or an ask for one (costs/resizes.py). added, removed: their names, both empty for a change
+// of the main server's machine type, from before added servers. slots: the task sandboxes the servers run from then on,
+// null for an ask that is not done. asked_by and tries are null for one nobody asked for on the page, and asked_by is
+// absent for a viewer who reads no other user. outcome is null while it waits for a deploy.
+export interface ServersChange {
   at: string;
+  added: string[];
+  removed: string[];
   machine_type: string;
   from_machine_type: string | null;
+  slots: number | null;
   asked_by?: string | null;
-  outcome: SizeAsk["outcome"];
+  outcome: "done" | "failed" | "replaced" | "canceled" | null;
   tries: number | null;
-  when_quiet?: boolean;
-  stopped_seconds: number | null;
 }
 
 // The invite's words as the planner keeps them: the sysadmin's, or the ones Muxxy ships with.
@@ -641,14 +628,6 @@ const withPage = (page: PublicPage, found: { pages: PublicPage[]; max_chars: num
 // agree. It is how often the scheduler looks at each server (scheduler/servers.py LOOK_SECONDS).
 const SANDBOXES_PACE = { ms: 15_000, why: "no event says that a server stopped, or that another user's task got a task sandbox" };
 
-// A press that asks for a size of the VM (costs/restart.py, costs/autoscale.py): what it changes is the size asked for,
-// the auto-scaling setting and what the VM needs of a sysadmin.
-const asksForSize = (press: "restart" | "move-now" | "try-again", machine_type: string): [string, RequestInit, SendAbout] => [
-  `/v1/costs/scale/${press}`,
-  { method: "POST", body: JSON.stringify({ machine_type }) },
-  { changes: [{ kinds: ["config", "needs"] }] },
-];
-
 // A Muxxy dev's trust record, and the sends that change it. Each answers the whole record, which shows at once.
 const trustRecord = (email: string) => read<TrustRecordAnswer>(`/v1/admin/users/${encodeURIComponent(email)}/trust`, { on: ["users"] });
 const changesTrust = (email: string, path: string, method: "POST" | "DELETE"): [string, RequestInit, SendAbout] => [
@@ -663,17 +642,16 @@ export const adminApi = {
   // What a span of days cost is added up when it is asked for, and no event changes days gone by.
   costsHarnesses: (span: { from: string; to: string; source?: "model" }) => read<HarnessCompare>("/v1/costs/harnesses" + query(span), { on: [] }),
   costsScale: () =>
-    read<Scale>("/v1/costs/scale", { on: ["config"], every: { ms: 60_000, why: "so an ask's progress shows as the deploy brings the VM to it" } }),
+    read<Scale>("/v1/costs/scale", { on: ["config"], every: { ms: 60_000, why: "so a deploy's progress shows as it adds and removes servers" } }),
   // What fills the VM now, apart from the rest of the page: every task that starts, waits or ends changes it, and the
   // rest is slow to work out. A drain's start and end are a change of config.
   costsScaleNow: () => read<VmNow>("/v1/costs/scale/now", { on: ["task", "config"], every: SANDBOXES_PACE }),
   // Its rows are keyed by run and two may hold one task, so it names no `rows`: each change reads it again.
   costsScaleServers: () => read<TaskServers>("/v1/costs/scale/servers", { on: ["task", "config"], every: SANDBOXES_PACE }),
-  // Each asks for the VM's size. The ask shows on the Scale and cost page, which is read again at the answer. Restart
-  // turns auto-scaling off too, so what the VM's size needs of a sysadmin changes.
-  costsRestart: (machine_type: string) => send<SizeRestart>(...asksForSize("restart", machine_type)),
-  scaleMoveNow: (machine_type: string) => send<SizeRestart>(...asksForSize("move-now", machine_type)),
-  scaleTryAgain: (machine_type: string) => send<SizeRestart>(...asksForSize("try-again", machine_type)),
+  // Adds, removes or keeps a server, starts the deploy for what is asked for, or sets the limit on their cost. What
+  // shows it is read again at the answer: Scale and cost, and the needs.
+  scaleServers: (asked: ServersAsked) =>
+    send<ServersChanged>("/v1/costs/scale/servers", { method: "POST", body: JSON.stringify(asked) }, { changes: [{ kinds: ["config", "needs"] }] }),
   // A page of log entries: the newest, or with `page` the next older ones, read with the `start` the first page
   // answered and the same filters. `next` is the token for the next older page, null when none is left.
   // With the unit model-calls, `user` (an email) and `repo` keep only the model calls made for that user and in that repo.

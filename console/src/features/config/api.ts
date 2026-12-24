@@ -1,5 +1,4 @@
 import { listed, query, read, send, shows } from "../../client";
-import type { VmSizeCost } from "../admin/api";
 
 // The configuration kinds the console shows. Each is an area of the access table by its name (access.ts), which says
 // who reads and who changes it.
@@ -95,8 +94,6 @@ export interface AsDeployment {
 // switch_on: a whole number the tab shows as a switch, which stores this when turned on and 0 when turned off.
 // choices: every value a choice setting takes, which its field offers. A service from before the Advanced tab
 // serves none, and each field then says "The default".
-// servers, automatic: for the two limits of auto-scaling, what each size of server runs and costs, and the size that
-// stands for an empty field (limitWords.ts). A service from before them serves neither.
 export interface AdvancedServed {
   type: string;
   section: string;
@@ -110,8 +107,6 @@ export interface AdvancedServed {
   or_zero?: boolean;
   switch_on?: number;
   choices?: string[];
-  servers?: VmSizeCost[];
-  automatic?: VmSizeCost | null;
 }
 
 // How numbers, money, dates and times read, as GET /v1/display serves them to every signed-in person: the Advanced

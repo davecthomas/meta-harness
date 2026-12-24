@@ -348,9 +348,7 @@ AREA_REQUESTS = [
     ("GET", "/v1/costs/scale"),
     ("GET", "/v1/costs/scale/now"),
     ("GET", "/v1/costs/scale/servers"),
-    ("POST", "/v1/costs/scale/restart"),
-    ("POST", "/v1/costs/scale/move-now"),
-    ("POST", "/v1/costs/scale/try-again"),
+    ("POST", "/v1/costs/scale/servers"),
     ("GET", "/v1/costs/harnesses"),
     ("GET", "/v1/repos/available"),
 ]

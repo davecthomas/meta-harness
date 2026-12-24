@@ -47,29 +47,24 @@ test("an unsent invite's need draws Email invite, which opens the Users page at 
   expect(link.getAttribute("href")).toBe("/sysadmin/users?invite=pat%40example.com");
 });
 
-test("the need for another size of VM opens Scale and cost with that size picked", async () => {
-  vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } })));
-  show({ what: "Work wanted 14 task sandboxes on 2 days and the server can run 12.", ref: "", action: "vm_resize_due", machine_type: "n2-highmem-32" }, "", true);
-  const link = await screen.findByRole("link", { name: "Open Scale and cost" });
-  expect(link.getAttribute("href")).toBe("/sysadmin/scale?size=n2-highmem-32");
-});
+const DEPLOYS = "https://github.com/octo/muxxy/actions/workflows/deploy.yml";
 
-test("the need for another size limit opens that field on Scale and cost", async () => {
-  show({ what: "Work wanted 30 task sandboxes on 2 days, and Most task sandboxes at once is 28.", ref: "", action: "vm_ceiling_low", machine_type: "n2-highmem-32", fix_field: "autoscale_ceiling" }, "", true);
-  expect((await screen.findByRole("link", { name: "Pick a size" })).getAttribute("href")).toBe("/sysadmin/scale?field=autoscale_ceiling");
-});
-
-test("the need for a move of the VM that failed asks again, and links the deploys", async () => {
+test.each<[string, Partial<Need>, string, string]>([
+  ["a server to add", { action: "servers_due", add: 1 }, "Add 1 server", '{"add":1}'],
+  ["two servers to add", { action: "servers_due", add: 2 }, "Add 2 servers", '{"add":2}'],
+  ["a server to remove", { action: "servers_due", server: "mh-server-2" }, "Remove 1 server", '{"remove":"mh-server-2"}'],
+  ["a limit the work needs more than", { action: "servers_limit", limit: 900 }, "Raise the limit to $900", '{"limit":900}'],
+  ["a change no deploy could make", { action: "servers_failed", link: DEPLOYS }, "Try again", '{"now":true}'],
+])("the need for %s is done by one press", async (_, need, label, body) => {
   const sent: string[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (init?.method === "POST") sent.push(`${url} ${String(init.body)}`);
     return Promise.resolve(new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
-  const link = "https://github.com/octo/muxxy/actions/workflows/deploy.yml";
-  show({ what: "Muxxy could not move to a server for 28 task sandboxes (n2-highmem-32) in 3 deploys.", ref: "", action: "vm_resize_failed", machine_type: "n2-highmem-32", link }, "", true);
-  expect((await screen.findByRole("link", { name: "Deploys on GitHub" })).getAttribute("href")).toBe(link);
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await waitFor(() => expect(sent).toEqual(['/v1/costs/scale/try-again {"machine_type":"n2-highmem-32"}']));
+  show({ what: "Work needs servers.", ref: "", ...need }, "", true);
+  fireEvent.click(await screen.findByRole("button", { name: label }));
+  await waitFor(() => expect(sent).toEqual([`/v1/costs/scale/servers ${body}`]));
+  expect(screen.queryByRole("link", { name: "Deploys on GitHub" })?.getAttribute("href") ?? null).toBe(need.link ?? null);
 });
 
 test("a link to a need opens its goal's page at the need", () => {

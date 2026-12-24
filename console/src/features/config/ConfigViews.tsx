@@ -38,9 +38,12 @@ export function changed(s: Staging, path: Path): boolean {
 // them out. The service ignores them in a stored document.
 export function droppingRemoved(s: Staging, removed: readonly string[]): Staging {
   if (!removed.some((key) => key in s.document)) return s;
-  const without = (doc: Record<string, any>) => Object.fromEntries(Object.entries(doc).filter(([key]) => !removed.includes(key)));
-  return { ...s, stage: (path, value) => s.stage([], without(setIn(s.document, path, value))) };
+  return { ...s, stage: (path, value) => s.stage([], withoutRemoved(setIn(s.document, path, value), removed)) };
 }
+
+// A document without the settings its kind no longer has.
+export const withoutRemoved = (document: Record<string, any>, removed: readonly string[]): Record<string, any> =>
+  Object.fromEntries(Object.entries(document).filter(([key]) => !removed.includes(key)));
 
 // Staged as one value: an empty list or text removes the key, so the document says nothing rather than "".
 export function stageOptional(s: Staging, path: Path, value: unknown) {

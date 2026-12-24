@@ -1,7 +1,7 @@
 import { buttonLabel, bind, opens, type Asks, type Command, type Given, type Runs, type Sends } from "../../commands";
 import { HEALTH } from "../admin/healthCommands";
 import { SCALE } from "../admin/scaleCommands";
-import { scaleAt, scaleField } from "../admin/scaleLink";
+import { REMOVE_ONE, addWords, raiseWords } from "../admin/serverWords";
 import type { NeedsYouItem } from "../overview/needsYou";
 import { retryLimit } from "../tasks/Remedies";
 import { TASK } from "../tasks/taskCommands";
@@ -100,9 +100,10 @@ export const NEED = {
   send_to_self_healing: forProblem("send_to_self_healing", HEALTH.send),
   open_trackers: forNeed("open_trackers", "Open Issue trackers", "Opens Issue trackers in Configuration, where you choose each project's pick-up status.", opens(() => "/config?kind=trackers")),
   email_invite: forNeed("email_invite", "Email invite", "Opens the invite email for this person on the Users page.", opens((given) => `/sysadmin/users?invite=${encodeURIComponent(need(given).email ?? "")}`)),
-  open_scale: forNeed("open_scale", "Open Scale and cost", "Opens Scale and cost at the size of server the work calls for.", opens((given) => scaleAt(need(given).machine_type))),
-  pick_size: forNeed("pick_size", "Pick a size", "Opens the auto-scaling limit to change on Scale and cost, where you pick another size.", opens((given) => scaleField(need(given).fix_field))),
-  try_resize_again: asNeed("try_resize_again", SCALE.try_again, (given) => ({ machine_type: need(given).machine_type ?? "" }), {}),
+  add_servers: asNeed("add_servers", SCALE.add_server, (given) => ({ count: need(given).add ?? 1 }), {}),
+  remove_server: asNeed("remove_server", SCALE.remove_server, (given) => ({ server: need(given).server ?? "" }), { label: REMOVE_ONE }),
+  raise_servers_limit: asNeed("raise_servers_limit", SCALE.set_limit, (given) => ({ amount: need(given).limit ?? 0 }), {}),
+  try_servers_again: asNeed("try_servers_again", SCALE.try_again, () => ({}), {}),
   open_issue: forNeed("open_issue", "Open the issue", "Opens the issue in its tracker.", opens((given) => issueUrl(need(given).ref) ?? `/goals/${goal(given)}?do=issues`)),
 } satisfies Record<string, Command>;
 
@@ -198,12 +199,12 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
       return named(NEED.send_to_self_healing);
     case "send_invite":
       return named(NEED.email_invite);
-    case "vm_resize_due":
-      return named(NEED.open_scale);
-    case "vm_ceiling_low":
-      return named(NEED.pick_size);
-    case "vm_resize_failed":
-      return named(NEED.try_resize_again);
+    case "servers_due":
+      return asked.add ? named(NEED.add_servers, addWords(asked.add)) : named(NEED.remove_server);
+    case "servers_limit":
+      return named(NEED.raise_servers_limit, raiseWords(asked.limit ?? 0));
+    case "servers_failed":
+      return named(NEED.try_servers_again);
     case "move_filed_issue":
     case "choose_pickup":
       return named(NEED.open_trackers);
