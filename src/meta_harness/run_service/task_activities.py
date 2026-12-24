@@ -21,7 +21,8 @@ from psycopg.types.json import Jsonb
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from meta_harness import code_hosts, db, outside, said
+from meta_harness import code_hosts, db, outside, remote, said
+from meta_harness.events import client as events_client
 from meta_harness.run_service import events, goal_grants
 from meta_harness.run_service.shared import (
     AttemptRecord,
@@ -370,15 +371,21 @@ async def record_attempt(record: AttemptRecord) -> None:
     await asyncio.to_thread(_insert_run, record)
     # Appended now, not queued: a goal's spend is summed from these events, so one lost with a worker would be
     # money no limit counts. A failure fails the activity, which Temporal retries; the stable id keeps one event.
-    await asyncio.to_thread(
-        events.append,
-        "attempt_finished",
-        attempt_finished(record),
-        schema_version=attempt_version(a.decision),
-        task_id=record.task_id,
-        run_id=a.run_id,
-        event_id=events.stable_id(a.run_id, "attempt_finished"),
-    )
+    try:
+        await asyncio.to_thread(
+            events.append,
+            "attempt_finished",
+            attempt_finished(record),
+            schema_version=attempt_version(a.decision),
+            task_id=record.task_id,
+            run_id=a.run_id,
+            event_id=events.stable_id(a.run_id, "attempt_finished"),
+        )
+    except remote.Refused as err:
+        if not events_client.may_pass(err):
+            raise
+        # An outage longer than the call's own tries. Left as it is, Temporal would not try it again (errors_interceptor).
+        raise ApplicationError(str(err), type="EventsUnavailable") from err
     # Only once the event is stored is the spend counted as spent, so the goal holds its grant back till then.
     await asyncio.to_thread(goal_grants.release, record.task_id)
     # Last, so a retry of this activity after a failure above counts the run once.

@@ -94,11 +94,16 @@ class Task:
     # How each run ends, by the end of its id: an error's type, a result's end reason, or "" for a run that goes on
     # until it is canceled. A run not listed finishes.
     ends: dict[str, list[str]] = field(default_factory=dict)
+    # What each result says in turn that its run's grant spent. None left: $1.00.
+    costs: list[str] = field(default_factory=list)
     # What each cleanup answers in turn, "fails" for one that fails each try. None left: $0.50.
     cleanups: list[str | None] = field(default_factory=list)
     there: asyncio.Event = field(default_factory=asyncio.Event)
     over: asyncio.Event = field(default_factory=asyncio.Event)
     started: list[str] = field(default_factory=list)
+    # The grant each run started with and the most it could spend, and the grant each cleanup closed.
+    granted: list[tuple[str, Decimal]] = field(default_factory=list)
+    closed: list[str] = field(default_factory=list)
     stored: dict[str, AttemptRecord] = field(default_factory=dict)
     statuses: list[str] = field(default_factory=list)
 
@@ -131,19 +136,23 @@ class Task:
         async def run_harness(request: HarnessRequest) -> HarnessResult:
             run = request.run_id.rsplit(":", 1)[1]
             self.started.append(run)
+            self.granted.append((request.grant_id.rsplit(":", 1)[1], Decimal(request.spend_limit_usd)))
             ends = self.ends.get(run, [])
             end = ends.pop(0) if ends else "completed"
             if end == "":
                 self.there.set()
                 await beating(self.over, 60)
-            if end == LOST or end == "WorkerShutdown":
+            if end in (LOST, "WorkerShutdown", "HarnessUnavailable"):
                 raise ApplicationError(f"{end}: it stopped", type=end, non_retryable=True)
             result = await by_name["run_harness"](request)
             result.end_reason, result.status = end, "FINISHED" if end == "completed" else "ERROR"
+            if self.costs:
+                result.grant_spent_usd = self.costs.pop(0)
             return result
 
         @activity.defn(name="cleanup_run")
-        async def cleanup_run(run_id: str) -> CleanupResult:
+        async def cleanup_run(run_id: str, grant: str = "") -> CleanupResult:
+            self.closed.append(grant or run_id)
             await self._hold("cleanup_run", run_id)
             answer = self.cleanups.pop(0) if self.cleanups else "0.50"
             if answer == "fails":

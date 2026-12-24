@@ -19,6 +19,7 @@ from decimal import Decimal
 from typing import Any
 
 from meta_harness.events import pages
+from meta_harness.run_service.shared import CANCELED_WITH_ATTEMPTS, CANCELED_WITH_TASK
 
 SPEND_EVENT_TYPES = ("attempt_finished", "run_finished", "writing_checked")
 # The kinds a run is counted under. A run that is neither a review nor a fix is one of the task's own runs.
@@ -43,6 +44,14 @@ def writing(events: list[dict[str, Any]]) -> Decimal:
     return sum((Decimal(str(payload.get("usd_cost") or 0)) for payload in checked), Decimal(0))
 
 
+def decision_of(attempt: dict[str, Any]) -> str | None:
+    """What the attempt_finished payload says was decided, with `canceled` for a run that was canceled. The event has no
+    such decision: it says `final`, as for a failed run, and only its detail tells the two apart."""
+    if attempt.get("detail") in (CANCELED_WITH_TASK, CANCELED_WITH_ATTEMPTS):
+        return "canceled"
+    return attempt.get("decision")
+
+
 def runs(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The task's runs, oldest first: kind, candidate, turns, tokens, cost, and how each ended."""
     finished = {e.get("run_id"): e["payload"] or {} for e in events if e["event_type"] == "run_finished"}
@@ -64,6 +73,7 @@ def runs(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "cached_input_tokens": usage.get("cached_input_tokens"),
                 "output_tokens": usage.get("output_tokens"),
                 "usd": str(Decimal(str(attempt.get("spent_usd") or 0))),
+                "decision": decision_of(attempt),
                 "status": attempt.get("status"),
                 "end_reason": attempt.get("end_reason"),
             }
