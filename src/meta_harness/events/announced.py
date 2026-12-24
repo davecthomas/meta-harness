@@ -26,21 +26,28 @@ from meta_harness.work import Work
 log = logging.getLogger("meta_harness.planner")
 
 LINK, GOAL, TASK = "planner.issue_link", "planner.goal", "tasks.task"
+STOP = "tasks.stop"
 
 
 class Field(NamedTuple):
     """One announced field. events: the types that announce a change to it. writers: each function that may write it,
-    as file:function under src/meta_harness. A function that makes the row is one too: the row's own event says it."""
+    as file:function under src/meta_harness. A function that makes the row is one too: the row's own event says it.
+    what: what such an event says of this field, when one type announces several. An event of the same row that says
+    something else announces nothing of it."""
 
     table: str
     column: str
     events: tuple[str, ...]
     writers: tuple[str, ...]
+    what: tuple[str, ...] = ()
 
 
 # Which goal has an issue, whether it is still in that goal, and whether it is open.
 _PLACE = ("issue_closed", "issue_dropped", "issue_added", "issue_joined", "issue_reopened")
 _HOLD = ("issue_released", "issue_held")
+# What is noted on a stop after it was written. The stop itself, and what answers it, are written with the task's
+# status, which task_status_changed tells.
+NOTED = ("task_stop_changed",)
 
 FIELDS = (
     Field(
@@ -130,6 +137,15 @@ FIELDS = (
             "tasks/store.py:set_status",
         ),
     ),
+    Field(STOP, "pressed_step", NOTED, ("stop_steps/stops.py:press",), ("pressed",)),
+    Field(
+        STOP,
+        "splitting_at",
+        NOTED,
+        ("stop_steps/stops.py:end_split", "stop_steps/stops.py:start_split"),
+        ("splitting", "split_ended"),
+    ),
+    Field(STOP, "fixed_at", NOTED, ("stop_steps/stops.py:fix",), ("fixed",)),
 )
 
 # How often the planner compares two readings.
@@ -144,11 +160,12 @@ _PAGE = 5000
 
 class Row(NamedTuple):
     """One row's announced fields at a reading. ended: no reading after this one looks at the row again. An issue
-    ends with its goal."""
+    ends with its goal, and a stop once its task starts again or stops anew. task_id: the task a stop is of."""
 
     fields: dict[str, Any]
     ended: bool
     goal_id: str | None
+    task_id: str | None = None
 
 
 class Reading(NamedTuple):
@@ -159,12 +176,14 @@ class Reading(NamedTuple):
 
 
 class Change(NamedTuple):
-    """A field that differs between two readings, and where in the log its event would come after."""
+    """A field that differs between two readings, and where in the log its event would come after. task_id: the task
+    the row is, or is a stop of."""
 
     field: Field
     row: str
     goal_id: str | None
     after: int
+    task_id: str | None = None
 
 
 # The last reading, None before the first, and the changes that had no event at the last turn.
@@ -204,12 +223,16 @@ def forget() -> None:
 
 
 def _read(events: Events, before: Reading | None) -> Reading:
-    """The announced fields of every goal, of each issue of an open goal and of each task that is not over. A row the
-    reading before held as open is read whatever became of it, so the change that ended it is seen."""
-    from meta_harness.planner import store  # the planner's modules import this package
+    """The announced fields of every goal, of each issue of an open goal, of each task that is not over, and of the
+    stops of each stopped task of an open goal: a fix is marked on the one that stands, which may be older than its
+    cancel. A row the reading before held as open is read whatever became of it, so the change that ended it is seen. A
+    stop goes by its own id: by its task's, a new stop would look like the one before it with its press taken back."""
+    # Both import this package.
+    from meta_harness.planner import store
+    from meta_harness.stop_steps import stops
 
     newest = int(events.read(limit=1, before_position=_LAST_POSITION).get("latest_position") or 0)
-    held: dict[str, list[str]] = {LINK: [], TASK: []}
+    held: dict[str, list[str]] = {LINK: [], TASK: [], STOP: []}
     for (table, name), row in (before.rows if before else {}).items():
         if table in held and not row.ended:
             held[table].append(name)
@@ -237,7 +260,18 @@ def _read(events: Events, before: Reading | None) -> Reading:
             (list(shown.OVER), held[TASK]),
         )
         for task_id, status, goal_id in tasks:
-            rows[TASK, task_id] = Row({"status": status}, status in shown.OVER, goal_id)
+            rows[TASK, task_id] = Row({"status": status}, status in shown.OVER, goal_id, task_id)
+        noted = conn.execute(
+            "WITH stopped AS (SELECT t.id FROM tasks.task t JOIN planner.goal g ON g.id = t.goal_id "
+            "WHERE t.status = ANY(%s) AND g.status = ANY(%s)) "
+            "SELECT s.id::text, s.task_id, t.goal_id, s.task_id IN (SELECT id FROM stopped), s.pressed_step, "
+            "s.splitting_at, s.fixed_at FROM tasks.stop s JOIN tasks.task t ON t.id = s.task_id "
+            "WHERE s.task_id IN (SELECT id FROM stopped) OR s.id = ANY(%s)",
+            (list(stops.STOPPED), list(store.OPEN_GOAL_STATUSES), [int(stop) for stop in held[STOP]]),
+        )
+        for stop, task_id, goal_id, stopped, pressed, splitting, fixed in noted:
+            fields = {"pressed_step": pressed, "splitting_at": splitting, "fixed_at": fixed}
+            rows[STOP, stop] = Row(fields, not stopped, goal_id, task_id)
     return Reading(newest, rows)
 
 
@@ -255,33 +289,38 @@ def _changes(before: Reading, now: Reading) -> list[Change]:
                 continue
             if moved and field.events == _HOLD and row.fields["held_kind"] is None:
                 continue
-            found.append(Change(field, name, row.goal_id, before.position))
+            found.append(Change(field, name, row.goal_id, before.position, row.task_id))
     return found
 
 
-def _said(events: Events, changes: Iterable[Change]) -> dict[tuple[str, str], int]:
-    """The newest position of each event that may announce one of the changes, by its type and the row it names. Reads
-    the log only when something changed."""
+def _said(events: Events, changes: Iterable[Change]) -> dict[tuple[str, str, str], int]:
+    """The newest position of each event that may announce one of the changes, by its type, the row it names and what
+    it says of it: one entry for whatever it says (""), and one for the `what` it gives. Reads the log only when
+    something changed."""
     changes = list(changes)
     if not changes:
         return {}
     position = min(change.after for change in changes)
     types = ",".join(sorted({event for change in changes for event in change.field.events}))
-    said: dict[tuple[str, str], int] = {}
+    said: dict[tuple[str, str, str], int] = {}
     while True:
         page = events.read(position, _PAGE, event_type=types)["events"]
         for event in page:
             payload = event.get("payload") or {}
-            for name in (event.get("task_id"), payload.get("goal_id"), payload.get("ref")):
+            for name in (event.get("task_id"), payload.get("goal_id"), payload.get("ref"), payload.get("stop")):
                 if name:
-                    said[event["event_type"], name] = event["position"]
+                    for what in {"", str(payload.get("what") or "")}:
+                        said[event["event_type"], name, what] = event["position"]
         if len(page) < _PAGE:
             return said
         position = page[-1]["position"]
 
 
-def _announced(change: Change, said: dict[tuple[str, str], int]) -> bool:
-    return any(said.get((event, change.row), 0) > change.after for event in change.field.events)
+def _announced(change: Change, said: dict[tuple[str, str, str], int]) -> bool:
+    field = change.field
+    return any(
+        said.get((event, change.row, what), 0) > change.after for event in field.events for what in field.what or ("",)
+    )
 
 
 def _report(events: Events, change: Change) -> None:
@@ -297,7 +336,7 @@ def _report(events: Events, change: Change) -> None:
         ", ".join(field.events),
         extra={"problem": "defect"},
     )
-    task = change.row if field.table == TASK else None
+    task = change.task_id
     payload = {"table": field.table, "field": field.column, "row": change.row, "missing": list(field.events)}
     if change.goal_id:
         payload["goal_id"] = change.goal_id

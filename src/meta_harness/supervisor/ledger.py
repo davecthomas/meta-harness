@@ -4,6 +4,11 @@ Both carry the same fixed record (remedies/__init__.py), with its three sentence
 page, the planner's update, a model) learns why a task was stuck, what was done and what comes next.
 """
 
+from collections.abc import Callable, Collection, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 from typing import Any
 
 from psycopg.rows import dict_row
@@ -15,6 +20,76 @@ COLUMNS = "task_id, ref, goal_id, situation, remedy, try, of, outcome, because, 
 # The remedy the model that reads failures is recorded under (supervisor/loop.py _failure, diagnose.py): its finding is
 # what it read the failure as, keyed by the failure's reason (`because`).
 DIAGNOSE = "diagnose"
+
+# The moment the record is read as of, None for now (`as_of`).
+_until: ContextVar[datetime | None] = ContextVar("the record of remedies as of", default=None)
+
+
+@dataclass(frozen=True)
+class Tried:
+    """What the record holds of some tasks and issues, the newest try first, each under its task's id and its issue's ref.
+    read_at: the database's time then."""
+
+    task_ids: Collection[str] = ()
+    refs: Collection[str] = ()
+    rows: dict[tuple[str, str], list[dict[str, Any]]] = field(default_factory=dict)
+    read_at: datetime | None = None
+
+
+# Gives what was read of the tasks and issues that are looked at together (`held`), None when each is read by itself.
+_together: ContextVar[Callable[[], Tried] | None] = ContextVar("the record of remedies read together", default=None)
+
+
+@contextmanager
+def as_of(at: datetime) -> Iterator[None]:
+    """Counts and finds, inside, what was on record just before this moment. The Task Manager writes a try down after the
+    start it made, so what was left before that start is read without it."""
+    token = _until.set(at)
+    try:
+        yield
+    finally:
+        _until.reset(token)
+
+
+@contextmanager
+def held(tried: Callable[[], Tried]) -> Iterator[None]:
+    """Counts and finds, inside, from this one read (`of`) for the tasks and issues it is of, and reads any other as
+    ever. tried: gives the read, once something asks for it."""
+    token = _together.set(tried)
+    try:
+        yield
+    finally:
+        _together.reset(token)
+
+
+def of(task_ids: Collection[str], refs: Collection[str]) -> Tried:
+    """What the record holds of these tasks and issues, in one read."""
+    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
+        read_at = db.now(conn)
+        # Only the start of an error is asked about (REFUSED).
+        cur.execute(
+            "SELECT task_id, ref, remedy, outcome, left(error, 40) AS error, because, finding, created_at "
+            "FROM supervisor.remedy WHERE task_id = ANY(%s) OR ref = ANY(%s) ORDER BY id DESC",
+            (list(task_ids), list(refs)),
+        )
+        rows: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for row in cur.fetchall():
+            for column in ("task_id", "ref"):
+                rows.setdefault((column, row[column]), []).append(row)
+    return Tried(frozenset(task_ids), frozenset(refs), rows, read_at)
+
+
+def _tries(remedy: str, task_id: str = "", ref: str = "") -> tuple[list[dict[str, Any]], datetime]:
+    """The remedy's tries on a task or an issue up to the moment the record is read as of, the newest first, and that
+    moment."""
+    together, until = _together.get(), _until.get()
+    tried = together() if together is not None else Tried()
+    if task_id not in tried.task_ids and ref not in tried.refs:
+        tried = of([task_id] if task_id else [], [ref] if ref else [])
+    assert tried.read_at is not None
+    rows = tried.rows.get(("task_id", task_id) if task_id else ("ref", ref), [])
+    found = [row for row in rows if row["remedy"] == remedy and (until is None or row["created_at"] < until)]
+    return found, until or tried.read_at
 
 
 def write(record: dict[str, Any]) -> None:
@@ -56,12 +131,7 @@ def read(
 
 def tries(task_id: str, remedy: str) -> int:
     """How many times the remedy was applied to the task: its tries that did not fail to be applied."""
-    with db.session(autocommit=True) as conn:
-        found = conn.execute(
-            "SELECT count(*) FROM supervisor.remedy WHERE task_id = %s AND remedy = %s AND outcome <> 'failed'",
-            (task_id, remedy),
-        ).fetchone()
-    return int(found[0])
+    return sum(row["outcome"] != "failed" for row in _tries(remedy, task_id=task_id)[0])
 
 
 # How many times in a row one of Muxxy's own services may refuse a remedy for a task before the remedy gives
@@ -81,16 +151,12 @@ def refused_in_a_row(task_id: str, remedy: str) -> int:
     """How many of the remedy's newest tries on the task, in a row and within REFUSED_WITHIN_HOURS, a Muxxy
     service refused, up to one more than REFUSALS. tries() leaves a failed try out, so a remedy that could never
     be applied was tried each hour without end: on 2026-12-05 a raise answered 404 twelve times."""
-    with db.session(autocommit=True) as conn:
-        rows = conn.execute(
-            "SELECT outcome, error FROM supervisor.remedy WHERE task_id = %s AND remedy = %s "
-            "AND created_at > now() - make_interval(hours => %s) ORDER BY id DESC LIMIT %s",
-            (task_id, remedy, REFUSED_WITHIN_HOURS, REFUSALS + 1),
-        ).fetchall()
+    rows, until = _tries(remedy, task_id=task_id)
+    since = until - timedelta(hours=REFUSED_WITHIN_HOURS)
     count = 0
-    for outcome, error in rows:
-        said = str(error or "")
-        if outcome != "failed" or not said.startswith(REFUSED) or said.startswith(MOVED_ON):
+    for row in [each for each in rows if each["created_at"] > since][: REFUSALS + 1]:
+        said = str(row["error"] or "")
+        if row["outcome"] != "failed" or not said.startswith(REFUSED) or said.startswith(MOVED_ON):
             break
         count += 1
     return count
@@ -116,22 +182,13 @@ def applied_within(task_id: str, remedy: str, minutes: int) -> bool:
 def tries_for_issue(ref: str, remedy: str) -> int:
     """How many times the remedy was tried on the issue, those that failed included: a remedy that keeps
     failing on an issue stops at its limit instead of trying each pass."""
-    with db.session(autocommit=True) as conn:
-        found = conn.execute(
-            "SELECT count(*) FROM supervisor.remedy WHERE ref = %s AND remedy = %s", (ref, remedy)
-        ).fetchone()
-    return int(found[0])
+    return len(_tries(remedy, ref=ref)[0])
 
 
 def finding(task_id: str, remedy: str, because: str) -> str | None:
     """What the remedy found for the task the last time it ran on this same reason; None when it has not."""
-    with db.session(autocommit=True) as conn:
-        found = conn.execute(
-            "SELECT finding FROM supervisor.remedy WHERE task_id = %s AND remedy = %s AND because = %s "
-            "ORDER BY id DESC LIMIT 1",
-            (task_id, remedy, because),
-        ).fetchone()
-    return found[0] if found else None
+    rows, _ = _tries(remedy, task_id=task_id)
+    return next((row["finding"] for row in rows if row["because"] == because), None)
 
 
 def reading(task: dict[str, Any]) -> str:

@@ -1,10 +1,13 @@
 import uuid
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db, migrations
+from meta_harness.events import store as event_store
+from meta_harness.events.client import new_event
 from meta_harness.tasks.service import create_app
 import goal_rows
 
@@ -18,8 +21,11 @@ SERVICE_KEY = "service-key"
 class RecordedEvents:
     def __init__(self) -> None:
         self.events: list[tuple[str, dict, dict]] = []
+        # When each that was sent was told, by its place, as the event service gives it back.
+        self.times: dict[int, str] = {}
 
     def emit(self, event_type, payload=None, **fields):
+        self.times[len(self.events)] = datetime.now(UTC).isoformat()
         self.events.append((event_type, payload or {}, fields))
         return str(uuid.uuid4())
 
@@ -28,11 +34,36 @@ class RecordedEvents:
 
     def read(self, from_position=0, limit=500, before_position=None, **filters):
         found = [
-            {"event_type": t, "payload": p, **f}
-            for t, p, f in self.events
+            {"event_type": t, "payload": p, "time_utc": self.times.get(n, ""), **f}
+            for n, (t, p, f) in enumerate(self.events)
             if all(str(f.get(k, t if k == "event_type" else None)) in v.split(",") for k, v in filters.items())
         ]
         return {"events": found[:limit]}
+
+
+class CheckedEvents:
+    """What the service under test tells, each checked against its schema: the event service drops one that its schema
+    refuses, and says so only in its log. An event a test writes itself may name only what the test needs."""
+
+    def __init__(self, events: RecordedEvents) -> None:
+        self.recorded = events
+
+    # Refused today and still to fix: the event of a person's Pause or Resume of a run, whose schema lists only the
+    # messages an agent is given (events/types.py operator_message).
+    REFUSED = (("operator_message", "pause"), ("operator_message", "resume"))
+
+    def emit(self, event_type: str, payload: dict | None = None, **fields: object) -> str:
+        told = new_event(event_type, "test", payload)
+        if (event_type, told["payload"].get("when")) not in self.REFUSED:
+            event_store.validate(
+                event_store.NewEvent(
+                    uuid.uuid4(), event_type, told["schema_version"], datetime.now(UTC), "test", payload=told["payload"]
+                )
+            )
+        return self.recorded.emit(event_type, payload, **fields)
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self.recorded, name)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -58,7 +89,7 @@ def events() -> RecordedEvents:
 @pytest.fixture
 def api(events):
     app = create_app(
-        events,
+        CheckedEvents(events),
         caller_keys={CALLER_KEY: "ops", OTHER_KEY: "someone"},
         service_keys={SERVICE_KEY: "run-service"},
     )
@@ -1187,6 +1218,30 @@ def test_the_client_says_whether_a_drive_follows_the_workers_restart_only_when_t
     assert "after_restart" not in sent[2], "a drive that does not say sends the body it sent before"
 
 
+async def test_a_task_reads_the_same_by_itself_as_in_the_list_until_it_moves(api):
+    """The Task Manager stops a run only when the task has not moved since its pass listed it."""
+    from types import SimpleNamespace
+
+    from meta_harness.supervisor.remedies.stop_at_pull_request import _still
+
+    goal, url = f"g-{uuid.uuid4().hex[:8]}", "https://github.com/o/r/pull/9"
+    path = f"/v1/tasks/{api.post('/v1/tasks', json=_task(goal_id=goal), headers=_as(SERVICE_KEY)).json()['id']}"
+
+    def moves(status: str) -> None:
+        assert api.post(f"{path}/status", json={"status": status, "pr_url": url}, headers=_as(SERVICE_KEY)).is_success
+
+    moves("running")
+    [listed] = api.get("/v1/tasks", params={"goal_id": goal}, headers=_as(SERVICE_KEY)).json()["tasks"]
+    tasks = SimpleNamespace(get=lambda task_id: api.get(path, headers=_as(SERVICE_KEY)).json())
+    assert await _still(tasks, listed)
+    moves("running")
+    assert await _still(tasks, listed), "a new reason moves nothing"
+    recovered = {"why": "its workflow ended", "spent_usd": "0"}
+    assert api.post(f"{path}/recover", json=recovered, headers=_as(SERVICE_KEY)).is_success
+    moves("running")
+    assert not await _still(tasks, listed), "it started again at the same pull request"
+
+
 def test_the_supervisor_starts_a_parked_task_over_with_its_tries_and_spend_counted_from_nothing(api, events):
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))
@@ -1836,3 +1891,14 @@ def test_the_list_takes_only_the_tasks_named_and_none_for_an_empty_list(api):
 
     assert sorted(t["id"] for t in named["tasks"]) == sorted([made[0], made[2]]) and named["total"] == 2
     assert api.get("/v1/tasks?ids=,", headers=_as(CALLER_KEY)).json()["total"] == 0
+
+
+def test_the_list_takes_only_the_tasks_of_the_goals_named_and_none_for_an_empty_list(api):
+    """The planner's list of needs reads its open goals' tasks at once, and no task of a goal it does not name."""
+    a, b, c = (f"g-{uuid.uuid4().hex[:8]}" for _ in range(3))
+    made = {goal: api.post("/v1/tasks", json=_task(goal_id=goal), headers=_as(SERVICE_KEY)).json()["id"] for goal in (a, b, c)}  # fmt: skip
+
+    named = api.get(f"/v1/tasks?goal_ids={a},{c}", headers=_as(SERVICE_KEY)).json()
+
+    assert sorted(t["id"] for t in named["tasks"]) == sorted([made[a], made[c]]) and named["total"] == 2
+    assert api.get("/v1/tasks?goal_ids=,", headers=_as(SERVICE_KEY)).json()["total"] == 0

@@ -357,14 +357,21 @@ def is_yolo(row: dict[str, Any] | None) -> bool:
 
 
 def round_asked_after(task_id: str, reviewed_at: datetime | None) -> bool:
-    """Whether an approver asked for a new review round after this review ended, so it does not stand in for the
-    round. A review whose time is not known does not either."""
+    """Whether an approver asked for a new review round after this review ended (asked_after), read now."""
     if not muxxy_devs.holds_changes():
         return False
     with db.session(KEEPS, autocommit=True) as conn:
-        row = get(conn, task_id)
+        return asked_after(get(conn, task_id), reviewed_at)
+
+
+def asked_after(row: dict[str, Any] | None, reviewed_at: datetime | None, before: datetime | None = None) -> bool:
+    """Whether an approver asked for a new review round after this review ended, by the task's row, so it does not stand
+    in for the round. A review whose time is not known does not either. before: leaves out one asked for from then
+    on."""
     asked = row["round_asked_at"] if row else None
-    return asked is not None and (reviewed_at is None or reviewed_at <= asked)
+    if asked is None or (before is not None and asked >= before):
+        return False
+    return reviewed_at is None or reviewed_at <= asked
 
 
 async def standing_for(

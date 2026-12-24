@@ -9,6 +9,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
 from typing import Any, cast
 
@@ -31,12 +32,29 @@ KEPT_SECONDS = 300.0
 TRUSTED_SECONDS = 30.0
 
 
+# What a connection was opened for, which it is lent again for: the process, the database, whether it is autocommit, and
+# the most seconds of a statement when it only reads (reads_only).
+Home = tuple[int, str, bool, float | None]
+_only_reads: ContextVar[float | None] = ContextVar("only_reads", default=None)
+
+
+@contextmanager
+def reads_only(statement_seconds: float) -> Iterator[None]:
+    """Work that must change nothing. Every connection opened inside it, those that its reads open for themselves too,
+    is read-only in Postgres, so a read that would write fails and says so. So does a statement that takes longer."""
+    token = _only_reads.set(statement_seconds)
+    try:
+        yield
+    finally:
+        _only_reads.reset(token)
+
+
 class Lent(psycopg.Connection):
     """A connection `connect` lends. Leaving its `with` block, or closing it, gives it back for the next caller,
     where a connection used to be opened and closed for every block: a service or a test run that opened
     thousands a minute ran the host out of ports, and new connections were then dropped."""
 
-    home: tuple[int, str, bool] | None = None
+    home: Home | None = None
     idle_since = 0.0
 
     def close(self) -> None:
@@ -46,11 +64,11 @@ class Lent(psycopg.Connection):
             super().close()
 
 
-_kept: dict[tuple[int, str, bool], list[Lent]] = {}
+_kept: dict[Home, list[Lent]] = {}
 _keeping = threading.Lock()
 
 
-def _give_back(conn: Lent, home: tuple[int, str, bool]) -> bool:
+def _give_back(conn: Lent, home: Home) -> bool:
     """Keeps a connection for the next caller, as a closed one left things: no transaction open, no session lock
     held, the kind it was lent as. False when it is not kept: it is broken, or enough are kept already."""
     try:
@@ -87,12 +105,24 @@ def _usable(conn: Lent, now: float) -> bool:
     return True
 
 
+def _hold_to_reading(conn: Lent, statement_seconds: float | None) -> None:
+    if statement_seconds is None:
+        return
+    autocommit = conn.autocommit
+    conn.autocommit = True
+    conn.execute(
+        "SELECT set_config('default_transaction_read_only', 'on', false), set_config('statement_timeout', %s, false)",
+        (str(round(statement_seconds * 1000)),),
+    )
+    conn.autocommit = autocommit
+
+
 def connect(url: str | None = None, *, autocommit: bool = False) -> psycopg.Connection:
     """A connection: one given back earlier when there is one, else a new one, opened now, so a database that
     is not there is said at once. Leaving its `with` block or closing it gives it back; a block that is not
     autocommit commits as it ends, and rolls back when it raises."""
     # A forked child keeps its own: a connection is never shared between processes.
-    home = (os.getpid(), url or database_url(), autocommit)
+    home = (os.getpid(), url or database_url(), autocommit, _only_reads.get())
     now = time.monotonic()
     while True:
         with _keeping:
@@ -101,6 +131,7 @@ def connect(url: str | None = None, *, autocommit: bool = False) -> psycopg.Conn
         if conn is None:
             # Never a prepared statement kept on the server: a migration may change a table under one.
             conn = Lent.connect(home[1], autocommit=autocommit, prepare_threshold=None)
+            _hold_to_reading(conn, home[3])
             break
         if _usable(conn, now):
             break

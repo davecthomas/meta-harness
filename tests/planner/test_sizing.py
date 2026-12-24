@@ -15,7 +15,7 @@ from meta_harness import db
 from fastapi.testclient import TestClient
 
 from meta_harness.config import kinds
-from meta_harness.planner import progress, sizing, splits
+from meta_harness.planner import copies, progress, sizing, splits
 from meta_harness.planner.service import create_app
 from meta_harness.planner.sizing import size_issue  # as it is, before conftest.py turns it off with no gateway
 from meta_harness.planner.tracker import Issue
@@ -852,6 +852,7 @@ def test_an_open_issue_whose_task_was_canceled_goes_back_to_work(world):
     ref = tracker.add(REPO, _number(), body=f"Fix it.\n\nPaths: docs\n\n{CHECKS}", labels=[goal["label"]])
     _sweep(client, goal)
     task = _task(tasks, ref)
+    assert task["words"] == copies.issue_words("Fix it", tracker.issues[ref].body)
     tasks.cancel(task["id"], "canceled from the console")
     # The issue is edited while its task is canceled: the task goes back to work from what it says now.
     tracker.issues[ref] = dataclasses.replace(tracker.issues[ref], title="Fix it properly")
@@ -860,6 +861,7 @@ def test_an_open_issue_whose_task_was_canceled_goes_back_to_work(world):
 
     assert swept["retaken"] == [task["id"]] and tasks.renewed == [task["id"]]
     assert _task(tasks, ref)["title"] == "Fix it properly"
+    assert _task(tasks, ref)["words"] == copies.issue_words("Fix it properly", tracker.issues[ref].body)
     assert _task(tasks, ref)["status"] == "queued" and len(tasks.tasks) == 1, "the same task, not a second one"
     assert _sweep(client, goal)["retaken"] == [], "a task back at work is left alone"
 
@@ -1049,8 +1051,6 @@ def test_a_copy_of_an_issue_the_goal_already_has_is_held_naming_the_first_and_ma
 
 
 def test_two_issues_are_one_piece_of_work_by_their_plan_or_their_text_and_never_by_a_bare_title():
-    from meta_harness.planner import copies
-
     from meta_harness.run_service import provenance
 
     stamp = provenance.line(provenance.Provenance(provenance.ISSUE, goal="g-1", task="t-plan", by="dave"))
@@ -1136,7 +1136,7 @@ def test_a_split_drafts_complete_parts_links_both_ways_and_closes_the_original_o
     async def set_status(ref, status):
         statuses.append((ref, status))
         tracker.issues[ref] = dataclasses.replace(tracker.issues[ref], state="closed")
-        return True
+        return status
 
     tracker.set_status = set_status
     goal = _goal(client)

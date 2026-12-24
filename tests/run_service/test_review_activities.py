@@ -656,6 +656,8 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
         pull_state="open",
         workflow_runs=[code_hosts.WorkflowRun(7, 1, "pull_request", 1)],
     )
+    # Whether the pull request's own change is the same at two of its commits, and the comparisons asked for.
+    seen.update(same_diff=False, compared=[])
 
     async def workflow_commits(repo, branch):
         if isinstance(seen["workflows"], Exception):
@@ -715,6 +717,12 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
     async def read_pull_request(repo, number):
         return code_hosts.PullRequest(repo, number, "", seen["pull_state"], seen["head"], "")
 
+    async def moved_files(repo, base, before, after):
+        if isinstance(seen["same_diff"], Exception):
+            raise seen["same_diff"]
+        seen["compared"].append((base, before, after))
+        return [] if seen["same_diff"] else ["src/app.py"]
+
     async def failed_job_log(repo, run_id, check):
         return ""
 
@@ -731,6 +739,7 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
         "usual_seconds": usual_seconds,
         "stopped_step": stopped_step,
         "read_pull_request": read_pull_request,
+        "moved_files": moved_files,
         "failed_job_log": failed_job_log,
         "failure_marks": failure_marks,
         "workflow_commits": workflow_commits,
@@ -861,8 +870,8 @@ def _remedies(seen: dict) -> list[dict]:
     return [a[1] for a, _ in seen["emitted"] if a[0] == "remedy_applied"]
 
 
-async def _wait(head: str = "abc1234", pr_url: str = "") -> object:
-    request = ChecksRequest(repo="o/r", head_sha=head, task_id="t-1", pr_url=pr_url)
+async def _wait(head: str = "abc1234", pr_url: str = "", base: str = "") -> object:
+    request = ChecksRequest(repo="o/r", head_sha=head, task_id="t-1", pr_url=pr_url, base=base)
     return await ActivityEnvironment().run(activities.wait_checks, request)
 
 
@@ -1037,6 +1046,25 @@ async def test_a_check_a_newer_commits_run_replaced_starts_nothing_and_names_the
 
     assert result.state == "replaced" and result.head == "c9c9c9c"
     assert seen["rerun"] == [] and _remedies(seen) == [], "nothing starts"
+
+
+@pytest.mark.parametrize(
+    ("compared", "same"),
+    [
+        pytest.param(True, True, id="only the base came in"),
+        pytest.param(False, False, id="new work"),
+        pytest.param(CodeHostError("GitHub answered 502", retryable=True, status=502), False, id="nobody could say"),
+    ],
+)
+async def test_a_newer_commit_says_whether_it_changed_the_work(monkeypatch, compared: bool | Exception, same: bool):
+    """A person may have merged the base in while the wait ran, and no workflow saw it. The work is then the same."""
+    seen = _checks(monkeypatch, [[_stopped(stop=REPLACED, limit=None)]], {7: 1})
+    seen.update(head="c9c9c9c", same_diff=compared)
+
+    result = await _wait("abc1234", pr_url="https://github.com/o/r/pull/9", base="main")
+
+    assert (result.state, result.head, result.same_diff) == ("replaced", "c9c9c9c", same)
+    assert seen["compared"] == ([] if isinstance(compared, Exception) else [("main", "abc1234", "c9c9c9c")])
 
 
 async def test_a_replaced_check_on_a_head_that_did_not_move_is_read_as_canceled_after_the_wait(monkeypatch):

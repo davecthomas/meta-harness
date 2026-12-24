@@ -26,7 +26,7 @@ from meta_harness import ai, db, passes
 from meta_harness.events import client as events_client
 from meta_harness.events import following
 from meta_harness.events.following import Follower
-from meta_harness.planner import plan_holds, reach, repo_pick, service, sizing, store, wakes
+from meta_harness.planner import plan_holds, reach, repo_pick, service, sizing, store, user_keys_api, wakes
 from meta_harness.planner.service import create_app
 from meta_harness.supervisor import diagnose, standing
 from meta_harness.trackers.base import TrackerError
@@ -113,10 +113,10 @@ class ToldTracker(Tracker):
             self.went_on.set()
         return await super().list_open(repo, label)
 
-    async def set_status(self, ref: str, status: str) -> bool:
+    async def set_status(self, ref: str, status: str) -> str:
         if status == "done":
             self.issues[ref].state = "closed"
-        return True
+        return status
 
 
 class Workflows:
@@ -125,7 +125,7 @@ class Workflows:
     async def state(self, task_id: str) -> str:
         return "running"
 
-    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str) -> bool:
+    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str, stands: Any, still: Any) -> bool:
         return False
 
 
@@ -333,6 +333,17 @@ def test_a_goals_change_wakes_the_passes_only_when_its_status_changed(world, qui
 
     assert world.client.post(f"/v1/goals/{goal['id']}/pause", headers=OPERATOR).status_code == 200
     assert (_turns(SWEEP)[1], _turns(TASK_MANAGER)[1]) == (before[0][1] + 1, before[1][1] + 1)
+
+
+def test_a_goals_budget_wakes_the_task_manager_alone(world, quiet):
+    goal = world.goal(_label())
+    world.log.hears = True
+    before = _turns(SWEEP), _turns(TASK_MANAGER)
+
+    raised = world.client.patch(f"/v1/goals/{goal['id']}", json={"max_usd": 50}, headers=OPERATOR)
+
+    assert raised.status_code == 200, raised.text
+    assert (_turns(SWEEP), _turns(TASK_MANAGER)[1]) == (before[0], before[1][1] + 1)
 
 
 def _statuses(world: World, goal: dict[str, Any]) -> list[str]:
@@ -681,6 +692,20 @@ def test_an_events_turn_of_the_task_manager_leaves_what_the_timers_turn_found(wo
     assert _turns(TASK_MANAGER)[0] == timers
 
 
+def test_the_timers_turn_reads_again_what_the_event_it_answers_named(world, quiet, monkeypatch):
+    """An event that comes just before the timer is due has no turn of its own."""
+    pat, sam = "pat@example.com", "sam@example.com"
+    monkeypatch.setattr(user_keys_api, "_standing", {each: (9e9, "none") for each in (pat, sam)})
+    world.log.hears = True
+    timers, events = _turns(TASK_MANAGER)
+
+    world.clock.ahead += HOUR + 1
+    world.says("user_key_set", {"provider": "openai"}, actor=pat)
+
+    assert _turns(TASK_MANAGER) == (timers + 1, events)
+    assert set(user_keys_api._standing) == {sam}, "nobody's key but the one the event named"
+
+
 @pytest.fixture
 def asked(monkeypatch) -> list[str]:
     """The job of each model call, or `READS` for the one that reads a failure. `asked.answers` says whether a call
@@ -792,3 +817,25 @@ def test_only_a_changed_status_of_a_goal_is_a_change_that_wakes():
     assert wakes.status_changed({"payload": {"changes": {"status": {"from": "active", "to": "met"}, "title": {}}}})
     assert not wakes.status_changed({"payload": {"changes": {"title": {"from": "a", "to": "b"}}}})
     assert not wakes.status_changed({"payload": None})
+
+
+def test_the_task_manager_hears_a_goals_status_and_budget_and_no_other_edit_of_it():
+    assert wakes.moves_tasks({"payload": {"changes": {"max_usd": {"from": "5", "to": "50"}}}})
+    assert wakes.moves_tasks({"payload": {"changes": {"status": {"from": "active", "to": "met"}}}})
+    assert not wakes.moves_tasks({"payload": {"changes": {"title": {"from": "a", "to": "b"}}}})
+
+
+@pytest.mark.parametrize(
+    ("said", "wakes_it"),
+    [({"engaged": True}, True), ({"engaged": False}, True), ({"engaged": True, "mode": "drain"}, False)],
+)
+def test_the_task_manager_hears_the_kill_switch_but_not_a_drain_that_starts(
+    world, quiet, said: dict[str, Any], wakes_it: bool
+):
+    world.log.hears = True
+    before = _turns(TASK_MANAGER)[1]
+
+    world.log.emit("kill_switch_changed", {"reason": None, **said})
+    world.client.get("/v1/goals", headers=OPERATOR)
+
+    assert _turns(TASK_MANAGER)[1] == before + wakes_it

@@ -202,3 +202,106 @@ def test_a_log_that_cannot_be_read_loses_no_change(conn, log, monkeypatch):
     monkeypatch.setattr(log, "read", read)
     announced.watch(log)
     assert [change.row for change in announced.watch(log)] == [ref]
+
+
+# A task's stops: each is a row of its own, and what is noted on one is told by an event that names it.
+
+
+def _stopped(conn: psycopg.Connection, task_id: str) -> str:
+    """Stops the task, and returns the stop's id as its event names it."""
+    conn.execute("UPDATE tasks.task SET status = 'failed', status_changed_at = now() WHERE id = %s", (task_id,))
+    row = conn.execute(
+        "INSERT INTO tasks.stop (task_id, status, at) SELECT id, status, status_changed_at FROM tasks.task "
+        "WHERE id = %s RETURNING id::text",
+        (task_id,),
+    ).fetchone()
+    assert row is not None
+    return row[0]
+
+
+def _goes_on(conn: psycopg.Connection, task_id: str) -> None:
+    conn.execute("UPDATE tasks.task SET status = 'running', status_changed_at = now() WHERE id = %s", (task_id,))
+
+
+def _press(conn: psycopg.Connection, stop: str, step: str = "edit_issue") -> None:
+    conn.execute("UPDATE tasks.stop SET pressed_step = %s, pressed_at = now() WHERE id = %s", (step, stop))
+
+
+def test_a_press_its_event_announced_and_a_second_stop_of_the_same_task_report_nothing(conn, log, caplog):
+    task_id = _task(conn, goal_rows.insert(conn, "owner"))
+    stop = _stopped(conn, task_id)
+    announced.watch(log)
+    _press(conn, stop)
+    log.emit("task_stop_changed", {"stop": stop, "what": "pressed"}, task_id=task_id)
+    assert announced.watch(log) == []
+
+    # The task starts again and stops anew. The new stop has no press, and nothing took back the old one's.
+    for status in ("running", "failed"):
+        log.emit("task_status_changed", {"to": status}, task_id=task_id)
+    _goes_on(conn, task_id)
+    _stopped(conn, task_id)
+    for _ in range(3):
+        assert announced.watch(log) == []
+    assert log.found() == [] and _warnings(caplog) == []
+
+
+def test_a_press_with_no_event_is_found_once_and_names_its_task(conn, log, caplog):
+    goal_id = goal_rows.insert(conn, "owner")
+    pressed, other = _task(conn, goal_id), _task(conn, goal_id)
+    stop, others = _stopped(conn, pressed), _stopped(conn, other)
+    announced.watch(log)
+    _press(conn, stop)
+    # An event of another stop, and one of this task that is not of its stop, announce nothing of it.
+    log.emit("task_stop_changed", {"stop": others, "what": "pressed"}, task_id=other)
+    log.emit("task_status_changed", {"to": "failed"}, task_id=pressed)
+    # And one of this stop that tells something else of it.
+    log.emit("task_stop_changed", {"stop": stop, "what": "waits"}, task_id=pressed)
+
+    assert announced.watch(log) == [], "its event may come a turn late"
+    assert [(change.row, change.field.column) for change in announced.watch(log)] == [(stop, "pressed_step")]
+    assert announced.watch(log) == [], "once"
+    [event] = [event for event in log.events if event["event_type"] == announced.FOUND]
+    assert event["payload"] == {
+        "table": announced.STOP,
+        "field": "pressed_step",
+        "row": stop,
+        "missing": ["task_stop_changed"],
+        "goal_id": goal_id,
+        "task_id": pressed,
+    }
+    assert event["task_id"] == pressed and len(_warnings(caplog)) == 1
+
+
+def test_a_fix_marked_on_the_stop_before_a_cancel_is_watched_too(conn, log):
+    task_id = _task(conn, goal_rows.insert(conn, "owner"))
+    failed = _stopped(conn, task_id)
+    _stopped(conn, task_id)
+    announced.watch(log)
+    conn.execute("UPDATE tasks.stop SET fixed_at = now() WHERE id = %s", (failed,))
+    announced.watch(log)
+    assert [(change.row, change.field.column) for change in announced.watch(log)] == [(failed, "fixed_at")]
+
+
+@pytest.mark.parametrize(
+    ("column", "what"), [("pressed_step", "pressed"), ("splitting_at", "splitting"), ("fixed_at", "fixed")]
+)
+def test_each_note_on_a_stop_is_announced_by_its_own_event(conn, log, column, what):
+    stop = _stopped(conn, _task(conn, goal_rows.insert(conn, "owner")))
+    announced.watch(log)
+    value = "'edit_issue'" if column == "pressed_step" else "now()"
+    conn.execute(f"UPDATE tasks.stop SET {column} = {value} WHERE id = %s", (stop,))
+    log.emit("task_stop_changed", {"stop": stop, "what": what})
+    announced.watch(log)
+    assert announced.watch(log) == []
+
+
+def test_a_press_made_just_before_its_task_starts_again_is_still_looked_for(conn, log):
+    task_id = _task(conn, goal_rows.insert(conn, "owner"))
+    stop = _stopped(conn, task_id)
+    announced.watch(log)
+    _press(conn, stop)
+    _goes_on(conn, task_id)
+    log.emit("task_status_changed", {"to": "running"}, task_id=task_id)
+    announced.watch(log)
+    assert [change.row for change in announced.watch(log)] == [stop]
+    assert announced.watch(log) == []

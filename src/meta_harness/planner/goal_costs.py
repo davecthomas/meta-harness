@@ -23,7 +23,7 @@ EVENTS_PER_READ = 5000
 
 def by_goal(tasks: cost_facts.TaskPages, events: cost_facts.EventReader) -> dict[str, Decimal]:
     """Each goal's cost: what its tasks' runs spent, by goal id. A goal with no runs is not in it."""
-    goal_of = {task["id"]: task.get("goal_id") for task in cost_facts.every_task(tasks)}
+    goal_of = {task["id"]: task.get("goal_id") for task in cost_facts.every_task(tasks, brief=True)}
     costs: dict[str, Decimal] = {}
     position = 0
     while True:

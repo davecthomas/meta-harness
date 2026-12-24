@@ -8,11 +8,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
+from meta_harness import remote
 from meta_harness.events import store, types
 from meta_harness.events.client import new_event
 from meta_harness.run_service import activities, task_activities, workflows
+from meta_harness.run_service.errors_interceptor import as_activity
 from meta_harness.supervisor import failures
 from meta_harness.run_service.shared import Attempt, AttemptRecord
 
@@ -58,6 +61,24 @@ async def test_a_spend_event_that_is_not_stored_fails_the_activity_and_keeps_the
 
     assert len(stored) == 1 and next(iter(stored.values()))["spent_usd"] == "1.25"
     assert done[-2:] == ["event", "release"]
+
+
+@pytest.mark.parametrize(("status", "tried_again"), [(503, True), (500, True), (429, True), (422, False), (401, False)])
+async def test_an_outage_of_the_event_service_is_tried_until_it_ends_and_a_refusal_is_not(
+    world, monkeypatch, status: int, tried_again: bool
+):
+    """A 503 that outlasted the call's own tries was never tried again, so the run's spend was lost for good."""
+
+    def refused(event_type: str, payload: dict, **fields: object) -> None:
+        raise remote.Refused("events", "POST /v1/events", status, "not now")
+
+    monkeypatch.setattr(task_activities.events, "append", refused)
+    with pytest.raises((ApplicationError, remote.Refused)) as failure:
+        await ActivityEnvironment().run(task_activities.record_attempt, _record())
+
+    left = failure.value if isinstance(failure.value, ApplicationError) else as_activity(failure.value)
+    assert left.non_retryable is not tried_again
+    assert "release" not in world[0], "the goal holds the money back until the record is stored"
 
 
 async def test_a_run_its_goals_pause_stopped_is_recorded_as_paused(monkeypatch):

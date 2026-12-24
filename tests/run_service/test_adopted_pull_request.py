@@ -32,9 +32,9 @@ PR = f"https://github.com/{REPO}/pull/12"
 THEIRS = "dana/fix-login"
 
 
-def _pull(state: str = "open") -> ResumeState:
+def _pull(state: str = "open", work: str = "") -> ResumeState:
     published = PublishResult(branch=THEIRS, base="main", commit="h1", files=[], pr_url=PR, created=False)
-    return ResumeState(pr_state=state, published=published, author=None, attempts=[])
+    return ResumeState(pr_state=state, published=published, author=None, attempts=[], work_sha=work)
 
 
 async def _adopted(
@@ -132,11 +132,12 @@ async def test_a_pull_request_that_merged_closes_the_task_with_no_run(env):  # n
 async def test_a_pull_request_closed_without_merging_cancels_the_task_with_no_run(env):  # noqa: F811
     script = Script()
 
-    result, statuses, routes = await _adopted(env, script, _pull("closed"))
+    result, statuses, routes = await _adopted(env, script, _pull("closed", work="h0"))
 
     assert not script.runs and not routes, "nothing runs on a closed pull request, and no first run starts"
-    assert (statuses[-1].status, statuses[-1].reason_kind) == ("canceled", "pull_closed_before")
-    assert statuses[-1].pr_url == PR
+    end = statuses[-1]
+    assert (end.status, end.reason_kind) == ("canceled", "pull_closed_before")
+    assert (end.pr_url, end.pull_head, end.work_sha) == (PR, "h1", "h0"), "its stop says where the pull request stood"
 
 
 async def test_a_start_over_of_it_reviews_and_never_closes_the_pull_request(env):  # noqa: F811

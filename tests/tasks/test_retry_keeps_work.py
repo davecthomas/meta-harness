@@ -91,12 +91,16 @@ def test_a_persons_retry_of_a_task_that_failed_outside_its_work_goes_on_from_the
     assert said[-1]["resume"] == failures.GOES_ON
 
 
-def test_a_retry_after_the_works_own_failure_starts_from_the_base(api):  # noqa: F811
+def test_a_retry_after_the_works_own_failure_starts_from_the_base(api, events):  # noqa: F811
     for failure in (OUT_OF_TURNS, NEEDS_WORK):
         task_id = _failed(api, failure)
         assert _retry(api, task_id)["resume"] is None, failure["reason_kind"]
         task_id = _failed(api, failure, task_id)
         assert _drive(api, task_id)["resume"] is None, failure["reason_kind"]
+        # The event says where a start goes on from only when it goes on: its schema takes no null, and the event
+        # service drops what its schema refuses.
+        told = [p for kind, p, f in events.events if kind == "task_driven" and f.get("task_id") == task_id]
+        assert [sorted(p) for p in told] == [["action", "drives", "why"]], failure["reason_kind"]
 
 
 def test_a_retry_on_a_stronger_model_tries_the_task_afresh(api):  # noqa: F811

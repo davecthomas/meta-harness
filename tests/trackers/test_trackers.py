@@ -53,7 +53,7 @@ async def test_an_issue_the_github_adapter_creates_closes_or_rewrites_carries_mu
     await tracker.mark(made.ref)
     assert len(apps.calls) == 1, "an issue made with the label is not labeled again"
 
-    assert await tracker.set_status("github:o/r#8", DONE) is True
+    assert await tracker.set_status("github:o/r#8", DONE) == "closed"
     assert [call[2] for call in apps.calls[-2:]] == ["/repos/o/r/issues/8/labels", "/repos/o/r/issues/8"]
 
     await tracker.rewrite("github:o/r#9", "Fix it all", "New body.")
@@ -89,16 +89,16 @@ async def test_done_closes_a_github_issue_once_and_a_status_it_has_no_state_for_
     apps = Apps({("GET", "/repos/o/r/issues/7"): ISSUE})
     tracker = GitHubTracker(apps)
 
-    assert await tracker.set_status(REF, IN_PROGRESS) is False and apps.calls == []
-    assert await tracker.set_status(REF, DONE) is True
+    assert await tracker.set_status(REF, IN_PROGRESS) == "" and apps.calls == []
+    assert await tracker.set_status(REF, DONE) == "closed"
     assert apps.calls[-1] == (
         {"issues": "write"}, "PATCH", "/repos/o/r/issues/7", {"state": "closed", "state_reason": "completed"}
     )  # fmt: skip
-    assert await tracker.set_status(REF, TODO) is False, "it is open already"
+    assert await tracker.set_status(REF, TODO) == "", "it is open already"
 
     apps.answers[("GET", "/repos/o/r/issues/7")] = {**ISSUE, "state": "closed"}
     writes = len([c for c in apps.calls if c[1] == "PATCH"])
-    assert await tracker.set_status(REF, DONE) is False
+    assert await tracker.set_status(REF, DONE) == ""
     assert len([c for c in apps.calls if c[1] == "PATCH"]) == writes, "an issue closed already is not closed again"
 
 
@@ -154,7 +154,7 @@ class Other:
 
     async def set_status(self, ref, status):
         self.asked.append(("set_status", ref, status))
-        return True
+        return status
 
     async def link_pull_request(self, ref, pr_url, title):
         self.asked.append(("link_pull_request", ref, pr_url))
@@ -190,7 +190,7 @@ async def test_the_router_picks_by_ref_by_goal_and_else_the_default():
     # A call that names an issue goes to the tracker its ref names.
     await trackers.read("other:K-1")
     await trackers.comment("other:K-1", "started")
-    assert await trackers.set_status("other:K-1", DONE) is True
+    assert await trackers.set_status("other:K-1", DONE) == DONE
     await trackers.link_pull_request("other:K-1", "https://github.com/o/elsewhere/pull/2", "t")
     assert (await trackers.read(REF)).ref == REF
     # A goal uses one tracker; a goal from before goals named one uses GitHub.

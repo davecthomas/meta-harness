@@ -94,6 +94,11 @@ def standing(email: str | None) -> str:
     return found
 
 
+def forget(email: str) -> None:
+    """Drops what is remembered of the user's standing, so the next question reads it."""
+    _standing.pop(email.strip().lower(), None)
+
+
 def resolve(email: str) -> str | None:
     """A payer's profile id for a model call (user_keys.stamp), or None when the deployment's keys pay.
 
@@ -114,6 +119,7 @@ def _record(email: str, provider: str, ref: str, hint: str) -> None:
             "hint = EXCLUDED.hint, set_at = now()",
             (email.strip().lower(), provider, ref, hint),
         )
+    forget(email)
 
 
 def _forget(email: str, provider: str) -> bool:
@@ -121,7 +127,8 @@ def _forget(email: str, provider: str) -> bool:
         gone = conn.execute(
             "DELETE FROM planner.user_key WHERE email = %s AND provider = %s", (email.strip().lower(), provider)
         )
-        return gone.rowcount == 1
+    forget(email)
+    return gone.rowcount == 1
 
 
 # The jobs the deployment's keys pay for, whoever the work is for.
@@ -289,7 +296,7 @@ def register_routes(
 
     def shown(email: str) -> dict:
         mine = held(email)
-        _standing.pop(email.strip().lower(), None)
+        forget(email)
         uses = needed()
         return {
             "enabled": user_keys.enabled(),

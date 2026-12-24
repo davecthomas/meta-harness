@@ -27,6 +27,7 @@ from meta_harness import access_levels, db, errors, inbound, outbound, passes, w
 from meta_harness.planner import closing, link_changes, membership, splits, store
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service.provenance import COMMENT, Provenance
+from meta_harness.stop_steps import stops
 from meta_harness.trackers.base import TrackerError, post_decision
 
 log = logging.getLogger("meta_harness.planner")
@@ -135,7 +136,7 @@ async def undo(goal: dict, link: dict, tracker: Any, tasks: Any, events: Any, wh
         if row.get("task_id"):
             task = {"id": row["task_id"], "status": row.get("task_status") or ""}
             why = f"its issue was taken back into {splits.short(ref)}"
-            await asyncio.to_thread(membership.end_task, tasks, task, why, who, "cancel")
+            await asyncio.to_thread(membership.end_task, tasks, task, why, who, stops.PERSON, "cancel")
     taken = [row["ref"] for row in back]
     await asyncio.to_thread(_record, goal_id, ref, parts, done, taken, events, who)
     membership.left(events, goal_id, taken, who)

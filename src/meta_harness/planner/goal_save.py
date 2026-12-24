@@ -34,6 +34,7 @@ from meta_harness.planner import (
     tracker_progress,
 )
 from meta_harness.run_service import provenance
+from meta_harness.stop_steps import stops
 from meta_harness.supervisor import pulls
 
 log = logging.getLogger(__name__)
@@ -216,7 +217,13 @@ def register(app: FastAPI, operator: Callable[..., str], hooks: Hooks) -> None:
                 if ref:
                     await leave(goal_id, ref, True, who, done)
                 elif ended := await asyncio.to_thread(
-                    membership.end_task, hooks.tasks, task, f"{who} moved goal {goal_id} off its repo", who, "cancel"
+                    membership.end_task,
+                    hooks.tasks,
+                    task,
+                    f"{who} moved goal {goal_id} off its repo",
+                    who,
+                    stops.PERSON,
+                    "cancel",
                 ):
                     done["tasks_canceled"].append(ended)
                 if closed := await close_pull_request({**task, **{"pr_url": found["pr_url"]}}, goal, who):

@@ -30,6 +30,7 @@ import random
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from email.utils import parsedate_to_datetime
 
 import httpx
@@ -123,6 +124,13 @@ def backoff(policy: Policy, attempt: int) -> float:
     """The wait after a failed try: doubling up to the cap, jittered so callers that failed together spread out."""
     ceiling = min(policy.cap_seconds, policy.base_seconds * 2 ** (attempt - 1))
     return random.uniform(ceiling / 2, ceiling)
+
+
+def wait_after(tries: int, first: timedelta, longest: timedelta) -> timedelta:
+    """The wait after this many failed tries in a row of work that a later turn tries again: doubled each time, up to
+    the longest. A failure that lasts days makes more tries than a timedelta can be doubled for, so the doubling itself
+    is bounded: 20 times is past every longest wait."""
+    return min(first * 2 ** min(max(tries - 1, 0), 20), longest)
 
 
 class _Tries:

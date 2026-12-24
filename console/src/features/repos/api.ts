@@ -80,6 +80,8 @@ export interface PullRequests {
   first_year: number;
   total: number;
   repos: RepoActivity[];
+  // A newer answer is being built, and the store reads it a moment later (data.ts). Merged pull requests say it too.
+  renewing?: boolean;
 }
 
 // GET /v1/activity/merged: the pull requests Muxxy has merged, in every repo and all time. The buckets run from the
@@ -92,6 +94,7 @@ export interface MergedPullRequests {
   to: string;
   buckets: string[];
   repos: { repo: string; total: number; merged: number[] }[];
+  renewing?: boolean;
 }
 
 export const reposApi = {

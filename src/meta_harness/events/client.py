@@ -81,6 +81,11 @@ SERVICE_KEYS_SETTING = "MH_SERVICE_KEYS"
 RETRIED_STATUSES = (408, 429)
 
 
+def may_pass(refused: remote.Refused) -> bool:
+    """Whether the service's refusal is one that sending again may get past: a failure of its own, or RETRIED_STATUSES."""
+    return refused.status >= 500 or refused.status in RETRIED_STATUSES
+
+
 def check_service_key() -> None:
     """Raises RuntimeError when the services take keys and this one has none to send. A service that records
     events calls it at startup: without the key every event is refused, and that is a bad setting to stop on,
@@ -235,7 +240,7 @@ class EventClient:
             with self._lost_lock:
                 self._lost.sends_again = True
         except remote.Refused as refused:
-            if refused.status >= 500 or refused.status in RETRIED_STATUSES:
+            if may_pass(refused):
                 raise
             if refused.status == 422:
                 if len(batch) == 1:
