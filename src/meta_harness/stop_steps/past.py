@@ -36,7 +36,8 @@ NEVER, AFTER, OFFERED, EITHER = "never", "after", "offered", "either"
 class Kind(NamedTuple):
     """One kind of start. reads_as: what the stop that stood reads as, "" when nothing was in the way. request: a request
     of the Task API, or one of the three above. who: stops.MUXXY or stops.PERSON. before: who had started the task on
-    this same thing already, a person before Muxxy, "" when nobody had."""
+    this same thing already, a person before Muxxy, "" when nobody had. With nothing in the way, only request and who are
+    said."""
 
     reads_as: str
     has_pull: bool
@@ -68,7 +69,7 @@ def starts(task: Known) -> list[Start]:
         then = stops.until(task.story, at)
         stood, before = stops.standing(*then), stops.streak(*then)[:-1]
         who = stops.MUXXY if stop.answered_who == stops.MUXXY else stops.PERSON
-        kind = Kind("", bool(stop.pr_url), request, who)
+        kind = Kind("", False, request, who)
         if stood is not None:
             kind = Kind(stood.reads_as or "", bool(stood.pr_url), request, who, _who_before(before))
         until, ended = _ended(task, stood, at, request)

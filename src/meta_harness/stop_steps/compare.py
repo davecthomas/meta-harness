@@ -215,7 +215,7 @@ def _start_lines(starts: dict[Kind, Tally]) -> Iterator[str]:
     """The kinds of start under what stopped the task, those with the most starts first."""
     stood: dict[tuple[str, bool], dict[Kind, Tally]] = {}
     for kind, tally in starts.items():
-        stood.setdefault((kind.reads_as, kind.has_pull if kind.reads_as else False), {})[kind] = tally
+        stood.setdefault((kind.reads_as, kind.has_pull), {})[kind] = tally
     if not stood:
         yield "  none"
     counts = {where: sum(tally.ended.total() for tally in kinds.values()) for where, kinds in stood.items()}

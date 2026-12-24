@@ -123,7 +123,7 @@ def test_what_the_cancel_has_a_row_for_is_believed_over_the_event_of_the_failure
 
 
 def test_a_task_that_was_canceled_while_healthy_had_nothing_in_its_way():
-    [start] = _starts(_canceled(5, answered_by=steps.RUN_AGAIN, answered_who="pat", answered_at=_at(9)))
+    [start] = _starts(_canceled(5, pr_url=PR, answered_by=steps.RUN_AGAIN, answered_who="pat", answered_at=_at(9)))
     assert start.kind == Kind("", False, steps.RETRY, stops.PERSON)
 
 
@@ -346,7 +346,7 @@ def test_each_kind_of_start_is_printed_with_how_it_ended_and_what_the_table_says
 
 
 def test_the_table_is_not_asked_about_a_start_it_has_no_row_or_no_step_for():
-    healthy = replace(_start(past.PASSED), kind=Kind("", True, steps.RETRY, stops.PERSON))
+    healthy = replace(_start(past.PASSED), kind=Kind("", False, steps.RETRY, stops.PERSON))
     printed = _printed(_start(past.PASSED, request=past.TAKEN_IN), _start(past.OTHER, request=past.UNSAID), healthy)
     assert "The table" not in printed
     assert "  a person asked for the issue again, the first: 1\n" in printed
