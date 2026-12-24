@@ -369,9 +369,21 @@ def _no_event(*_: Any, **__: Any) -> None:
     raise AssertionError("the command tells the services of nothing")
 
 
-def test_the_limit_of_muxxys_own_grant_is_no_providers_refusal():
-    def refused(reason: str) -> bool:
-        return failures.from_words(reason).refused_key
-
-    assert refused("the provider answered 402") and refused("insufficient_quota: add credit")
-    assert not refused("HTTP Gateway answered 402 (run_grant_spend_limit): null") and not refused("answered 529")
+@pytest.mark.parametrize(
+    ("reason", "refused"),
+    (
+        ("the provider answered 402", True),
+        ("HTTP Gateway answered 502 (provider_auth_failed): null", True),
+        ("Anthropic answered 401: null", True),
+        ("insufficient_quota: add credit", True),
+        ("OpenAI says to check your plan and billing details", True),
+        ("HTTP Gateway answered 402 (run_grant_spend_limit): null", False),
+        ("HTTP Gateway answered 403 (model_denied): the policy names no such model", False),
+        ("the harness answered 401: no such run", False),
+        ("GitHub POST /repos/o/r/git/refs answered 403: Resource not accessible by integration", False),
+        ("the test of the billing page failed", False),
+        ("the provider answered 529", False),
+    ),
+)
+def test_only_a_model_providers_refusal_counts_as_one_of_the_payers_key(reason: str, refused: bool):
+    assert failures.from_words(reason).refused_key is refused

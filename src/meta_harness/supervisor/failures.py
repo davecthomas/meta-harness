@@ -631,10 +631,13 @@ DIAGNOSIS_LIFTS = {
 # What a second model found missing after a run changed nothing, and an issue refused for having no checks.
 _MISSING = re.compile(r"the base branch does not have the work yet: (.+)$", re.DOTALL)
 _NO_CHECKS = re.compile(r"no ## Acceptance checks")
-# A provider's own refusal of the key or the credit of whoever pays. The limit of Muxxy's own grant is none.
+# A provider's own refusal of the key or the credit of whoever pays. A status or a word that other systems answer with
+# too, such as GitHub, the harness and the HTTP Gateway's own rules, counts only beside the name of a provider.
+_PROVIDER = r"\b(?:provider|anthropic|openai|google(?! cloud)|gemini|typesafe)\b"
 _REFUSED_KEY = re.compile(
     r"provider_auth_failed|invalid[ _-](?:x-)?api[ _-]key|insufficient[ _](?:quota|credits?|funds|balance)"
-    r"|credit balance|billing|\banswered 40[123]\b(?!.*run_grant)",
+    rf"|credit balance|{_PROVIDER}[^.;\n]{{0,40}}\banswered 40[123]\b"
+    rf"|{_PROVIDER}[^.;\n]{{0,80}}\bbilling\b|\bbilling\b[^.;\n]{{0,80}}{_PROVIDER}",
     re.IGNORECASE,
 )
 
