@@ -132,6 +132,78 @@ async def test_a_streamed_answer_comes_line_by_line_and_a_refused_or_lost_one_ra
             [line async for line in box.lines("/events")]
 
 
+class _Reads(httpx.AsyncBaseTransport):
+    """A network that reads an upload one piece at a time, and answers each request with the next of its steps: a
+    status, or an exception to raise once the body is read."""
+
+    def __init__(self, *steps: int | type[httpx.TransportError]) -> None:
+        self.steps = list(steps)
+        self.requests = 0
+        # The pieces the caller had made when each one arrived here, and the pieces themselves.
+        self.made: list[int] = []
+        self.arrived_when: list[int] = []
+        self.body: list[bytes] = []
+
+    async def pieces(self, count: int):
+        for number in range(count):
+            self.made.append(number)
+            yield b"%d" % number
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.requests += 1
+        assert isinstance(request.stream, httpx.AsyncByteStream)
+        async for piece in request.stream:
+            self.arrived_when.append(len(self.made))
+            self.body.append(piece)
+        step = self.steps.pop(0)
+        if isinstance(step, type):
+            raise step("no", request=request)
+        return httpx.Response(step, json={"detail": "too much"} if step >= 400 else {"kept": True})
+
+
+async def test_an_upload_is_sent_as_it_is_read_and_its_answer_is_a_calls():
+    network = _Reads(200)
+    async with remote.connect("task sandbox agent", "http://box.test", transport=network) as box:
+        assert await box.upload("/files", network.pieces(5), params={"most": 9}) == {"kept": True}
+    assert network.body == [b"0", b"1", b"2", b"3", b"4"]
+    assert network.arrived_when == [1, 2, 3, 4, 5], "each piece leaves before the next is read, so none wait in memory"
+
+
+@pytest.mark.parametrize("step", [503, 502, 429, 413, httpx.ReadTimeout, httpx.ConnectError])
+async def test_an_upload_that_fails_is_sent_once_and_raises(step):
+    network = _Reads(step, 200)
+    async with remote.connect("task sandbox agent", "http://box.test", transport=network) as box:
+        with pytest.raises(remote.Refused if isinstance(step, int) else remote.Unreachable):
+            await box.upload("/files", network.pieces(2))
+    assert network.requests == 1 and network.body == [b"0", b"1"], "its pieces are gone, so nothing is sent again"
+
+
+async def test_a_download_comes_in_pieces_and_a_refused_or_cut_one_raises():
+    async def pieces(cut: bool = False):
+        yield b"one"
+        yield b"two"
+        if cut:
+            raise httpx.RemoteProtocolError("the answer was cut short")
+
+    for cut in (False, True):
+        network = httpx.MockTransport(lambda request, cut=cut: httpx.Response(200, content=pieces(cut)))
+        read: list[bytes] = []
+        async with remote.connect("task sandbox agent", "http://box.test", transport=network) as box:
+            if cut:
+                with pytest.raises(remote.Unreachable):
+                    async for piece in box.download("/files"):
+                        read.append(piece)
+            else:
+                read = [piece async for piece in box.download("/files")]
+        assert read == [b"one", b"two"]
+
+    refuses = _answers(404, json={"detail": "no such run", "error": "Missing"})
+    async with remote.connect("task sandbox agent", "http://box.test", transport=refuses) as box:
+        with pytest.raises(remote.Refused) as refused:
+            [piece async for piece in box.download("/files")]
+    assert (refused.value.status, refused.value.detail) == (404, "no such run") and "Missing" in refused.value.body
+
+
 async def test_a_socket_carries_text_and_bytes_both_ways_until_the_system_closes_it():
     wire, seen = remote.Staged().say("hello", b"\x01\x02").end(), []
     async with remote.connect("gateway", "https://gw.test", remote.bearer("k"), transport=wire.answers(seen)) as api:
