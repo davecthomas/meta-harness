@@ -2,7 +2,7 @@ import { MantineProvider } from "@mantine/core";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { bringToLife } from "../../brand/alive";
-import { createOctopus } from "../../brand/octopus";
+import { armSpeed, createOctopus } from "../../brand/octopus";
 import symbol from "../../brand/octopus.svg?raw";
 import { course, Swimmer } from "./Swimmer";
 
@@ -15,19 +15,19 @@ test("a leg picks its course once, turns early, rests, then swims back, even aft
   const random = vi.fn(() => 0);
   const at = course(random);
   const draws = random.mock.calls.length;
-  expect(at(0, 160, 80).x).toBe(32);
-  expect(at(1.06, 160, 80).tilt).toBeCloseTo(8);
-  expect(at(1.06, 256, 80).x).toBeCloseTo(82.88);
+  expect(at(0, 166, 80).x).toBe(35);
+  expect(at(1.06, 166, 80).tilt).toBeCloseTo(8);
+  expect(at(1.06, 262, 80).x).toBeCloseTo(85.88);
   expect(at(1.06, 40, 80)).toEqual({ x: 20, y: 40, tilt: 0, stroke: 0 });
-  const rest = at(2.2, 160, 80);
-  expect(rest.x).toBeCloseTo(82.88);
+  const rest = at(2.2, 166, 80);
+  expect(rest.x).toBeCloseTo(85.88);
   expect(rest.stroke).toBe(0);
-  expect(at(2.95, 160, 80)).toEqual(rest);
+  expect(at(2.95, 166, 80)).toEqual(rest);
   expect(random).toHaveBeenCalledTimes(draws);
-  at(3.2, 160, 80);
+  at(3.2, 166, 80);
   expect(random.mock.calls.length).toBeGreaterThan(draws);
-  const returning = at(3.76, 480, 80);
-  expect(returning.x).toBeLessThan(240);
+  const returning = at(3.76, 486, 80);
+  expect(returning.x).toBeLessThan(243);
   expect(returning.stroke).toBe(1);
 });
 
@@ -43,7 +43,7 @@ test("the arms still flail mid-crossing and clicking the octopus freezes and res
   const path = swimmer.querySelector("svg path")!;
   const reference = document.createElement("div");
   reference.innerHTML = symbol;
-  createOctopus(reference.querySelector("svg")!).draw(10, 1);
+  createOctopus(reference.querySelector("svg")!).draw(10, 1, armSpeed(1) * 10);
   frame!(10_000);
   const arms = path.getAttribute("d");
   const position = swimmer.style.transform;
@@ -58,6 +58,22 @@ test("the arms still flail mid-crossing and clicking the octopus freezes and res
   frame!(40_200);
   expect(swimmer.style.transform).not.toBe(position);
   expect(path.getAttribute("d")).not.toBe(arms);
+});
+
+test("each side of the swimmer reaches well past a resting curl during a stroke", () => {
+  const node = document.createElement("div");
+  node.innerHTML = symbol;
+  const animal = createOctopus(node.querySelector("svg")!);
+  const outline = () => node.querySelector("path")!.getAttribute("d")!.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+  animal.draw(0, 1, 0);
+  const start = outline();
+  animal.draw(0.5, 1, Math.PI);
+  const end = outline();
+  // A six-pixel sweep on a 56-pixel symbol. Compare the drawing, independent of its position in the lane.
+  const sweep = (left: boolean) => Math.max(...start.map((x, i) =>
+    i % 2 === 0 && (x < 730) === left ? Math.hypot(x - end[i], start[i + 1] - end[i + 1]) : 0));
+  expect(sweep(true)).toBeGreaterThan(6 * 1418 / 56);
+  expect(sweep(false)).toBeGreaterThan(6 * 1418 / 56);
 });
 
 test("a hidden tab, intersection loss and manual pause all stop the same frame clock", () => {

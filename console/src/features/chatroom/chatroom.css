@@ -111,7 +111,6 @@
 @media (max-width: 47.99em) {
   .chat-title { flex-wrap: wrap; gap: 0; justify-content: space-between; }
   .chat-swim { flex-basis: 100%; order: 1; }
-  .chat-lane { height: 70px; }
   .chat-layout { display: flex; height: auto; min-height: 0; }
   .chat-index, .chat-detail { flex: 1; border: 0; }
   .chat-index { height: max(27rem, calc(100dvh - var(--app-shell-header-height, 72px) - 12rem)); }

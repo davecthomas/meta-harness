@@ -4,9 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { bringToLife, type Life } from "../../brand/alive";
 import { reducedMotion } from "../../brand/motion";
 
-const SIZE = 44;
-// Even the corners of the drawing fit when it tilts.
-const REACH = Math.ceil(SIZE / Math.SQRT2);
+const SIZE = 56;
+// Leave space for the extended arms and the tilt on both sides.
+const REACH = SIZE / 2 + 7;
 
 // The course lives in fractions of the available space. A resize moves it without picking a new course.
 export function course(random = Math.random) {
@@ -97,7 +97,7 @@ export function Swimmer() {
           ref={host}
           type="button"
           disabled={still}
-          aria-label={paused ? "Resume swimming" : "Pause swimming"}
+          aria-label={still ? undefined : paused ? "Resume swimming" : "Pause swimming"}
           onClick={toggle}
           style={{ width: SIZE, height: SIZE }}
         />
