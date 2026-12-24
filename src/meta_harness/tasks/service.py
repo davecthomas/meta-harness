@@ -353,6 +353,16 @@ def with_claims(task: dict, record: dict | None) -> dict:
     return task
 
 
+def stands(task: dict, record: dict | None, autonomy: str | None) -> dict | None:
+    """The task's standing with the moves a person who may change it is offered, as its page and `mh stop-steps` read
+    them. It puts on the task what they rest on. record: the Task Manager's record of the task. autonomy: its goal's."""
+    _at_level(task, autonomy)
+    # What the Task Manager says it is about to do comes first. Once such a step is 2 minutes late, the moves read these
+    # same answers and give the step back to the person (moves.claim_passed).
+    with_claims(task, record)
+    return moves.served(record, task, autonomy)
+
+
 def claims_passed(conn: psycopg.Connection) -> list[str]:
     """The tasks a person has though the Task Manager's record names another owner: a raise or a retry it claimed
     ran out untaken (moves.has_it). The lists by who has a task filter on the record, so they read these too, and a
@@ -749,15 +759,11 @@ def create_app(
                 )
                 task["held"] = held.get(task["id"])
                 task["starts"] = _starts(task)
-                _at_level(task, level[task["id"]])
-                # What the Task Manager says it is about to do comes first. Once such a step is 2 minutes late, the
-                # moves read these same answers and give the step back to the person (moves.claim_passed).
-                with_claims(task, standings.get(task["id"]))
                 # Whether the reader may change it: whoever may change its goal, and for a task of no goal whoever reads
                 # it, an admin or a service.
                 task["mine"] = task["access"] == access_levels.CHANGE
                 task["approval"] = waits.get(task["id"])
-                served = moves.served(standings.get(task["id"]), task, level[task["id"]])
+                served = stands(task, standings.get(task["id"]), level[task["id"]])
                 task["standing"] = _approvers_only(_sysadmins_step(_for_reader(served, task), served), task)
                 # Its run ended at its pull request, so Clear takes it off the lists (the route's own rule).
                 task["clearable"] = task["status"] in CLEARABLE

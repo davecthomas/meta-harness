@@ -502,6 +502,15 @@ def get(conn: psycopg.Connection, task_id: str) -> dict:
     return _jsonable(row)
 
 
+def rows_of(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, dict]:
+    """These tasks' rows by id, as `get` gives them, with what the row keeps for a stop: the hash of the issue's words
+    and where the pull request stands (stop_steps/stops.py). A task that is not there is left out. It asks nothing about
+    who may see them, so it is for the deployment's own work."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(f"SELECT {COLUMNS}, words, pull_head, pull_work FROM tasks.task WHERE id = ANY(%s)", (task_ids,))
+        return {row["id"]: _jsonable(row) for row in cur.fetchall()}
+
+
 def hold(conn: psycopg.Connection, task_id: str) -> dict:
     """The task's status, its pull request and what it waits on now, its row held until the caller's transaction ends,
     for a press that decides by them. Whatever moves a task takes its row first and its approval's (approvals.py) after

@@ -675,30 +675,7 @@ class Supervisor:
         return will_raise(task, goal)
 
     def _remedies_left(self, task: dict, past_turns: bool = False) -> dict[str, Any]:
-        """Whether each remedy for a failed or unresolved task still has tries left: the task policy's tries,
-        less those the ledger counts. A task whose last route was already the complex tier has no stronger
-        model to try, and one past its size's turns (past_turns) gets neither a stronger model nor more fix
-        rounds: only a split is left to it, as too_large decides. Nor does a stop that counted a run's whole spend
-        limit (failures.Cause.guessed): the send-back would carry that guess, and its first run would stop for budget.
-        The retry remedy's tries are the task's drives, or its restart retries after the worker's own restart
-        (rules.retries), which the Task API counts, so the policy only turns it on or off (retry_left)."""
-        policy = routing.task_policy()
-        stronger = last_tier(self.events, task["id"]) != "complex" and ledger.tries(
-            task["id"], "retry_stronger"
-        ) < remedy_tries(policy, "retry_stronger")
-        stronger = stronger and not ledger.gave_way(task["id"], "retry_stronger")
-        again = ledger.tries(task["id"], "fix_again") < remedy_tries(policy, "fix_again")
-        guessed = failures.of(task).guessed
-        again = again and not ledger.gave_way(task["id"], "fix_again") and not past_turns and not guessed
-        stronger = stronger and not past_turns and not guessed
-        # A failed task too large for one run is the planner's to split, within its tries (too_large).
-        split = too_large.too_large(task, self.events)
-        return {
-            "stronger_left": stronger,
-            "fix_again_left": again,
-            "split_left": split,
-            "retry_left": Retry().enabled(policy),
-        }
+        return remedies_left(task, self.events, past_turns)
 
     async def _pull(self, task: dict, fresh: bool = False) -> tuple[str, Any]:
         """The task's pull request's state on the code host, read at most once every PULL_SECONDS, or now when
@@ -1256,6 +1233,33 @@ def last_tier(events: Events, task_id: str) -> str:
     """The tier the task's last route picked, from its task_routed events; empty when it was never routed."""
     found = events.read(0, 500, task_id=task_id, event_type="task_routed").get("events") or []
     return str((found[-1].get("payload") or {}).get("tier") or "") if found else ""
+
+
+def remedies_left(task: dict, events: Events, past_turns: bool = False) -> dict[str, Any]:
+    """Whether each remedy for a failed or unresolved task still has tries left: the task policy's tries,
+    less those the ledger counts. A task whose last route was already the complex tier has no stronger
+    model to try, and one past its size's turns (past_turns) gets neither a stronger model nor more fix
+    rounds: only a split is left to it, as too_large decides. Nor does a stop that counted a run's whole spend
+    limit (failures.Cause.guessed): the send-back would carry that guess, and its first run would stop for budget.
+    The retry remedy's tries are the task's drives, or its restart retries after the worker's own restart
+    (rules.retries), which the Task API counts, so the policy only turns it on or off (retry_left)."""
+    policy = routing.task_policy()
+    stronger = last_tier(events, task["id"]) != "complex" and ledger.tries(task["id"], "retry_stronger") < remedy_tries(
+        policy, "retry_stronger"
+    )
+    stronger = stronger and not ledger.gave_way(task["id"], "retry_stronger")
+    again = ledger.tries(task["id"], "fix_again") < remedy_tries(policy, "fix_again")
+    guessed = failures.of(task).guessed
+    again = again and not ledger.gave_way(task["id"], "fix_again") and not past_turns and not guessed
+    stronger = stronger and not past_turns and not guessed
+    # A failed task too large for one run is the planner's to split, within its tries (too_large).
+    split = too_large.too_large(task, events)
+    return {
+        "stronger_left": stronger,
+        "fix_again_left": again,
+        "split_left": split,
+        "retry_left": Retry().enabled(policy),
+    }
 
 
 def start_over_left(task: dict, events: Events | None = None) -> bool:
