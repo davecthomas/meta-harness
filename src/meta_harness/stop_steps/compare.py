@@ -5,7 +5,6 @@ Before the table decides any step, a person reads this: a row that would have re
 first (docs/specs/actions-that-fix-the-cause.md, Build plan).
 """
 
-import re
 from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
@@ -20,16 +19,11 @@ from meta_harness.stop_steps import facts, past, stops, table
 from meta_harness.stop_steps.decide import Next
 from meta_harness.stop_steps.past import CANCELED, GOING, OTHER, PASSED, SAME, Start
 from meta_harness.stop_steps.stops import Stop, Story
+from meta_harness.supervisor import failures
 
 # The tasks read: those stopped, and those a start may have brought to their end.
 _STATUSES = [*stops.STOPPED, "closed"]
 _PAGE = 500
-# A provider's own refusal of the key or the credit of whoever pays. The limit of Muxxy's own grant is none.
-_REFUSED_KEY = re.compile(
-    r"provider_auth_failed|invalid[ _-](?:x-)?api[ _-]key|insufficient[ _](?:quota|credits?|funds|balance)"
-    r"|credit balance|billing|\banswered 40[123]\b(?!.*run_grant)",
-    re.IGNORECASE,
-)
 _OUT_OF_TURNS = ("max_turns", "turn_limit")
 
 _ENDED = {
@@ -129,7 +123,7 @@ def read(conn: psycopg.Connection, events: Any, now: datetime | None = None) -> 
             causes.setdefault(start.stop.reads_as or table.UNKNOWN, Tally()).add(start)
         for stop in (each for each in story.stops if each.status != stops.CANCELED):
             reads_as = table.reading(stop, row)
-            if _REFUSED_KEY.search(stop.reason or ""):
+            if failures.from_words(stop.reason).refused_key:
                 refused_key[reads_as] += 1
             if reads_as in _OUT_OF_TURNS and not stop.pr_url:
                 out_of_turns[_mostly_done(story, stop)] += 1

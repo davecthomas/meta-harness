@@ -28,6 +28,8 @@ REST_SECONDS = 60.0
 # What the table's answer always rests on, whatever step was asked for.
 _ALWAYS = {"stops", "tries", "today"}
 
+_NOT_NOTED = "whether the table offered the step that starts task %s again was not noted"
+
 _rests_until = 0.0
 
 
@@ -46,15 +48,9 @@ async def was_offered(
         return await asyncio.wait_for(work, WITHIN)
     except TimeoutError:
         _rests_until = time.monotonic() + REST_SECONDS
-        why = f"it took longer than {WITHIN:g} seconds"
+        log.warning(f"{_NOT_NOTED}: it took longer than %g seconds", task_id, WITHIN, extra={"problem": "defect"})
     except Exception as err:  # noqa: BLE001 - the start goes on whatever this meets
-        why = f"{type(err).__name__}: {err}"
-    log.warning(
-        "whether the table offered the step that starts task %s again was not noted: %s",
-        task_id,
-        why,
-        extra={"problem": "defect"},
-    )
+        log.warning(f"{_NOT_NOTED}: %s: %s", task_id, type(err).__name__, err, extra={"problem": "defect"})
     return None
 
 

@@ -631,6 +631,12 @@ DIAGNOSIS_LIFTS = {
 # What a second model found missing after a run changed nothing, and an issue refused for having no checks.
 _MISSING = re.compile(r"the base branch does not have the work yet: (.+)$", re.DOTALL)
 _NO_CHECKS = re.compile(r"no ## Acceptance checks")
+# A provider's own refusal of the key or the credit of whoever pays. The limit of Muxxy's own grant is none.
+_REFUSED_KEY = re.compile(
+    r"provider_auth_failed|invalid[ _-](?:x-)?api[ _-]key|insufficient[ _](?:quota|credits?|funds|balance)"
+    r"|credit balance|billing|\banswered 40[123]\b(?!.*run_grant)",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -659,6 +665,8 @@ class Read:
     cause: str = ""
     # No model could review the pull request (said.py `unreviewed`).
     unreviewed: bool = False
+    # A provider refused the payer's own key or credit. Only `mh stop-steps` reads it: it decides nothing yet.
+    refused_key: bool = False
     # Who the merge Muxxy held waits on (HELD_KINDS): an operator, for files that run with Muxxy's own access
     # (`held_for_operator`), the goal's owner, for its document's fix that changes other files too (`improve_held`), a
     # person who may approve a change to Muxxy's own repo (`held_for_approval`), or that change's owner once it was
@@ -916,6 +924,7 @@ def from_words(reason: str | None) -> Read:
         missing=missing[1].strip() if missing else "",
         no_checks=bool(_NO_CHECKS.search(text)),
         no_app=bool(_NO_APP.search(text)),
+        refused_key=bool(_REFUSED_KEY.search(text)),
         unreviewed=said["unreviewed"],
         held=HELD_OPERATOR if said["held_for_operator"] else "",
         already_done=said["already_done"],

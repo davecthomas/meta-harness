@@ -16,6 +16,7 @@ from meta_harness.stop_steps import compare, past, steps, stops, table
 from meta_harness.stop_steps.compare import Report, Tally
 from meta_harness.stop_steps.past import Seen, Start
 from meta_harness.stop_steps.stops import Stop, Story, Told
+from meta_harness.supervisor import failures
 from meta_harness.tasks import store
 from meta_harness.work import Work
 
@@ -369,6 +370,8 @@ def _no_event(*_: Any, **__: Any) -> None:
 
 
 def test_the_limit_of_muxxys_own_grant_is_no_providers_refusal():
-    refused = compare._REFUSED_KEY.search
+    def refused(reason: str) -> bool:
+        return failures.from_words(reason).refused_key
+
     assert refused("the provider answered 402") and refused("insufficient_quota: add credit")
     assert not refused("HTTP Gateway answered 402 (run_grant_spend_limit): null") and not refused("answered 529")
