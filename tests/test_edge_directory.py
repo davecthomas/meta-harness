@@ -1,6 +1,11 @@
 """The edge decides who may use the console, and who is an admin, by the planner's users."""
 
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Event
+
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness.config.kinds import KINDS
@@ -448,3 +453,156 @@ def test_each_role_reaches_the_areas_the_access_table_gives_it_and_is_told_who_c
     sysadmin = edge("dave@example.com")
     for method, path in AREA_REQUESTS:
         assert sysadmin.request(method, path, json={}).status_code != 403, (method, path)
+
+
+@pytest.mark.parametrize("lost_reply", [False, True])
+def test_sessions_see_invites_role_changes_and_removal_on_the_next_request(tmp_path: Path, lost_reply: bool) -> None:
+    admin, member = "dave@example.com", "pat@example.com"
+    users = "/v1/admin/users"
+    person = f"{users}/{member}"
+    planner = Planner([{"email": admin, "role": "admin", "status": "active"}])
+
+    def save(request: httpx.Request) -> httpx.Response:
+        import json
+
+        if request.method == "POST":
+            planner.users.append({"email": member, "role": "user", "status": "invited"})
+            return httpx.Response(201, json=planner.users[-1])
+        if request.method == "PATCH":
+            planner.users[-1].update(json.loads(request.content))
+        elif request.method == "DELETE":
+            planner.users[-1]["status"] = "deprovisioned"
+            if lost_reply:
+                raise httpx.ReadError("planner restarted after saving the removal")
+        else:
+            return planner(request)
+        return httpx.Response(200, json=planner.users[-1])
+
+    origin = "https://testserver"
+    app = create_app(
+        dist=tmp_path,
+        identity="",
+        operators=set(),
+        service_key="key",
+        transport=httpx.MockTransport(save),
+        restart_wait_seconds=0,
+        directory=_directory(planner, refresh=60),
+        google_client_id="client",
+        session_key="s" * 32,
+        console_origin=origin,
+        verify_google=lambda token: token,
+    )
+    dave, pat, other = (TestClient(app, base_url=origin, headers={"Origin": origin}) for _ in range(3))
+    assert dave.post("/auth/google", json={"credential": admin}).status_code == 200
+    assert pat.post("/auth/google", json={"credential": member}).status_code == 403
+    assert dave.post(users, json={"email": member}).status_code == 201
+    assert pat.post("/auth/google", json={"credential": member}).status_code == 200
+    assert pat.get(users).status_code == 403
+
+    assert dave.patch(person, json={"role": "admin"}).status_code == 200
+    assert pat.get(users).status_code == 200
+    assert dave.patch(person, json={"role": "user"}).status_code == 200
+    assert pat.get(users).status_code == 403
+    assert other.post("/auth/google", json={"credential": member}).status_code == 200
+    assert dave.delete(person).status_code == (503 if lost_reply else 200)
+    assert pat.get("/v1/me").status_code == 403
+    assert other.get("/v1/me").status_code == 403
+    assert pat.post("/auth/google", json={"credential": member}).status_code == 403
+
+
+@pytest.mark.parametrize("removed", [False, True])
+def test_concurrent_requests_wait_for_a_user_change_but_not_a_routine_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+    removed: bool,
+) -> None:
+    email = "pat@example.com"
+    planner = Planner([{"email": email, "role": "user", "status": "active"}])
+    reading, release = Event(), Event()
+
+    def fetch(request: httpx.Request) -> httpx.Response:
+        if planner.calls:
+            reading.set()
+            assert release.wait(timeout=5)
+        return planner(request)
+
+    directory = Directory("http://planner", "key", set(), set(), httpx.MockTransport(fetch))
+    assert directory.allowed(email)
+    if removed:
+        planner.users[0]["status"] = "deprovisioned"
+        directory.changed()
+    else:
+        directory.read_at -= 11
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(directory.allowed, email)
+        assert reading.wait(timeout=5)
+        # Release the planner once the second request either waits for the first or returns a cached answer.
+        lock = directory.lock
+        waited = Event()
+
+        class NotifyOnEntry:
+            def __enter__(self) -> None:
+                waited.set()
+                release.set()
+                lock.acquire()
+
+            def __exit__(self, *args: object) -> None:
+                lock.release()
+
+        monkeypatch.setattr(directory, "lock", NotifyOnEntry())
+        second = pool.submit(directory.allowed, email)
+        second.add_done_callback(lambda _: release.set())
+        assert second.result(timeout=5) == (not removed)
+        assert first.result(timeout=5) == (not removed)
+        assert waited.is_set() == removed
+    assert planner.calls.count(("GET", "/v1/admin/users")) == 2
+
+
+def test_a_slow_role_check_does_not_block_the_edge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    checking, release = Event(), Event()
+    email = "pat@example.com"
+    planner = Planner([{"email": email, "role": "user", "status": "active"}])
+    directory = _directory(planner, refresh=60)
+
+    def role(who: str) -> bool:
+        checking.set()
+        assert release.wait(timeout=5)
+        return False
+
+    monkeypatch.setattr(directory, "is_admin", role)
+    app = create_app(
+        dist=tmp_path,
+        identity=email,
+        operators=set(),
+        service_key="key",
+        transport=httpx.MockTransport(planner),
+        directory=directory,
+    )
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=1) as pool:
+        request = pool.submit(client.get, "/v1/goals")
+        try:
+            assert checking.wait(timeout=5)
+            assert client.get("/health").status_code == 200
+        finally:
+            release.set()
+        assert request.result(timeout=5).status_code == 200
+
+
+def test_a_slow_reply_does_not_extend_access_after_a_removal_on_another_edge(monkeypatch: pytest.MonkeyPatch) -> None:
+    from meta_harness.edge import directory
+
+    now = 0.0
+    monkeypatch.setattr(directory.time, "monotonic", lambda: now)
+    email = "pat@example.com"
+    planner = Planner([{"email": email, "role": "user", "status": "active"}])
+
+    def delayed(request: httpx.Request) -> httpx.Response:
+        nonlocal now
+        reply = planner(request)
+        planner.users[0]["status"] = "deprovisioned"
+        now += 2
+        return reply
+
+    edge = Directory("http://planner", "key", set(), set(), httpx.MockTransport(delayed))
+    assert edge.allowed(email)
+    now = 11
+    assert not edge.allowed(email)
