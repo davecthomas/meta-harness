@@ -825,11 +825,29 @@ def test_the_platform_stack_checks_the_project_number_it_is_given():
     assert "self.number == var.project_number" in platform
 
 
-def test_only_a_console_source_or_docs_change_skips_the_slow_checks():
+def test_a_change_to_documentation_alone_runs_no_check():
+    """A new line in AGENTS.md ran the console's and the control plane's tests (2026-12-24)."""
     scope, _ = _checks_scripts()
 
-    assert not scope.needs_slow_checks(["console/src/features/tasks/TaskPage.tsx", "console/src/theme.ts"])
-    assert not scope.needs_slow_checks(["docs/technical-design.md", "README.md", "console/src/api.ts", ""])
+    for paths in (["AGENTS.md"], ["README.md"], ["docs/technical-design.md", "AGENTS.md", ""]):
+        assert scope.scope(paths) == "docs", paths
+        assert set(scope.skips(paths)) == {name for name in _check_jobs() if not _whole(name)}, paths
+
+
+def test_no_test_reads_the_documentation_whose_change_runs_none():
+    """One that did would fail first on main, or on a later pull request that has nothing to do with it."""
+    read = re.compile(r'(?:\b(?:\w*ROOT|root)|parents\[\d\])\s*/\s*"(?:AGENTS\.md|README\.md|docs\b)')
+    readers = [
+        path.relative_to(ROOT).as_posix() for path in (ROOT / "tests").rglob("*.py") if read.search(path.read_text())
+    ]
+    assert not readers, f"checks_scope.py runs no check for these files, so no test may read them: {readers}"
+    for name in ("AGENTS.md", "README.md", "docs"):
+        assert read.search(f'(ROOT / "{name}").read_text()'), f"the search finds a read of {name}"
+
+
+def test_a_change_beside_the_consoles_source_and_docs_runs_the_checks():
+    scope, _ = _checks_scripts()
+
     # A dependency, a build setting, any service or image code, a workflow: the checks run.
     for path in (
         "console/package-lock.json",
@@ -841,8 +859,8 @@ def test_only_a_console_source_or_docs_change_skips_the_slow_checks():
         "config/models.json",
         "tests/test_edge.py",
     ):
-        assert scope.needs_slow_checks(["console/src/api.ts", path]), path
-    assert scope.needs_slow_checks([]), "with nothing to go on, the checks run"
+        assert scope.scope(["console/src/api.ts", "AGENTS.md", path]) == "run", path
+    assert scope.scope([]) == "run", "with nothing to go on, the checks run"
 
 
 def test_a_change_to_the_consoles_source_alone_runs_only_the_console_check():
@@ -850,15 +868,9 @@ def test_a_change_to_the_consoles_source_alone_runs_only_the_console_check():
     scope, _ = _checks_scripts()
 
     assert scope.scope(["console/src/features/config/SkillsView.tsx"]) == "console"
-    assert scope.scope(["console/src/api.ts", "docs/technical-design.md", "README.md"]) == "console"
-    assert scope.scope(["docs/technical-design.md"]) == "docs"
-    # AGENTS.md is read by a Python test, and any other file may change what one tests: they run.
-    assert scope.scope(["console/src/api.ts", "AGENTS.md"]) == "skip"
-    assert scope.scope(["console/src/api.ts", "src/meta_harness/planner/service.py"]) == "run"
+    assert scope.scope(["console/src/api.ts", "docs/technical-design.md", "README.md", "AGENTS.md"]) == "console"
     assert scope.scope(["console/package.json"]) == "run"
-    assert scope.scope([]) == "run"
     assert "console web app" not in scope.SKIPS["console"] and "control plane tests" in scope.SKIPS["console"]
-    assert set(scope.SKIPS["skip"]) == {"zero-cost end-to-end check", "sandbox runs this repo's checks"}
     workflow = (ROOT / ".github" / "workflows" / "control-plane.yml").read_text()
     console_job = workflow.split("  console-parts:", 1)[1].split("\n  console:", 1)[0]
     # Every test that reads the console's source runs there (tests/test_console_source_mark.py), and none skips.
@@ -1405,7 +1417,7 @@ def test_the_sandbox_check_runs_only_for_a_change_to_what_it_proves():
         assert not scope.touches_the_sandbox(paths)
         assert scope.skips(paths) == ["sandbox runs this repo's checks"]
     # A scope that skips it already lists it once.
-    assert scope.skips(["console/src/api.ts", "AGENTS.md"]) == list(scope.SKIPS["skip"])
+    assert scope.skips(["console/src/api.ts", "AGENTS.md"]) == list(scope.SKIPS["console"])
 
 
 def test_the_vm_and_ci_keep_a_runs_sandbox_off_this_machines_own_services():
