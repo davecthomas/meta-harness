@@ -2,6 +2,7 @@
 
 import contextvars
 import json
+import time
 import uuid
 
 import httpx
@@ -96,16 +97,23 @@ def test_a_key_id_is_the_users_own_and_holds_none_of_their_address():
         user_keys.credential_ref(ana, "mistral")
 
 
-def test_a_user_sets_a_key_and_reads_back_only_that_it_is_set(keys):
+def test_a_user_sets_a_key_and_reads_back_only_that_it_is_set(keys, monkeypatch):
     client, gateway, events, store = keys
     ana = _user("ana")
 
     before = client.get("/v1/me/keys", headers=_as(ana)).json()
     assert before["enabled"] is True and [k["set"] for k in before["keys"]] == [False, False, False, False]
 
+    # What was kept of them is dropped before the event, whose turn asks whether they have a key.
+    kept: list[bool] = []
+    emit = events.emit
+    monkeypatch.setattr(events, "emit", lambda *said, **more: (kept.append(ana in user_keys_api._standing), emit(*said, **more)))  # fmt: skip
+    user_keys_api._standing[ana] = (time.monotonic(), user_keys_api.NONE)
+
     saved = client.put("/v1/me/keys/anthropic", json={"key": f"  {KEY}\n"}, headers=_as(ana))
 
     assert saved.status_code == 200, saved.text
+    assert kept and not any(kept)
     mine = {k["provider"]: k for k in saved.json()["keys"]}
     assert mine["anthropic"]["set"] is True and mine["anthropic"]["hint"] == "WXYZ" and not mine["openai"]["set"]
     assert KEY not in saved.text, "the key is never sent back"

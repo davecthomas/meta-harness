@@ -1,7 +1,6 @@
 """A turn of the Task Manager that an event started (loop.pass_once `woken`): which tasks it looks at, what it leaves
 to the timer's turn, and what it reads again of a pull request."""
 
-import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -90,17 +89,26 @@ async def test_an_event_reaches_the_tasks_it_names_and_the_ones_that_wait_on_the
     }  # fmt: skip
 
     def reached(event_type: str, **event: Any) -> set[str]:
-        return {names[task_id] for task_id in loop.reached(_woken(event_type, **event), found)}
+        return {names[task_id] for task_id in loop.reached(_woken(event_type, **event), found, {})}
 
     # A task's event names its goal too, and reaches none of the goal's other tasks by that.
     assert reached("task_status_changed", task_id=done["id"], goal_id=goal_id) == {"by link", "as made"}
     assert reached("task_status_changed", task_id=running["id"], goal_id=goal_id) == {"running", "behind open"}
     assert reached("issue_closed", payload={"ref": done_ref}) == {"by link", "as made"}
     assert reached("issue_closed", payload={"ref": open_ref}) == {"running", "behind open"}
-    assert reached("goal_changed", goal_id=other_goal) == {"elsewhere"}
-    assert reached("goal_changed", goal_id=goal_id) == set(names.values()) - {"elsewhere"}
+    status, budget = ({"changes": {name: {"from": "x", "to": "y"}}} for name in ("status", "max_usd"))
+    assert reached("goal_changed", goal_id=other_goal, payload=status) == {"elsewhere"}
+    assert reached("goal_changed", goal_id=goal_id, payload=status) == set(names.values()) - {"elsewhere"}
+    assert reached("goal_changed", goal_id=goal_id, payload=budget) == set(), "only a task that waits for room hears it"
+    # Only the checks of a base branch reach every task in its repo.
+    assert reached("pull_request_merged", task_id=done["id"], payload={"repo": "octo/other"}) == {"by link", "as made"}
     assert reached("base_check_ran", payload={"repo": "Octo/Other"}) == {"elsewhere"}
     assert reached("config_changed") == set(names.values())
+    # Two events in one turn: the repo of the one is not what the type of the other reaches.
+    both = _woken("pull_request_merged", payload={"repo": "octo/other"}) | _woken(
+        "base_check_ran", payload={"repo": "octo/none"}
+    )
+    assert loop.reached(both, found, {}) == set()
 
 
 async def test_events_leave_a_wait_that_ends_by_itself_and_an_action_that_failed_to_the_timer(world):  # noqa: F811
@@ -154,9 +162,11 @@ async def test_a_check_of_the_base_reads_again_only_the_merges_that_wait_for_it(
     waits, clean_one, elsewhere = tasks.add("ready"), tasks.add("ready"), tasks.add("ready", repo="octo/other")
     hows = {waits["id"]: "base_failing", clean_one["id"]: "clean", elsewhere["id"]: "base_failing"}
     supervisor._mergeable = {
-        task_id: loop._Mergeable(at=time.monotonic(), how=how, missing=(), stopped=()) for task_id, how in hows.items()
+        task_id: loop._Mergeable(loop._Read(how), missing=(), stopped=()) for task_id, how in hows.items()
     }
 
     supervisor._forget_stale(_woken("base_check_ran", payload={"repo": REPO.upper()}), [waits, clean_one, elsewhere])
 
     assert set(supervisor._mergeable) == {clean_one["id"], elsewhere["id"]}
+    supervisor._forget_stale(_woken("pull_request_merged", payload={"repo": "octo/other"}), [elsewhere])
+    assert elsewhere["id"] in supervisor._mergeable, "a merge says nothing of the branch's checks"

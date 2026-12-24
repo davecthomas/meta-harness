@@ -1,8 +1,9 @@
 """What ends each kind of wait: one entry for each, so no wait is kept with nothing that ends it.
 
-Work waits in three places, and each lists its own kinds: an issue on hold in its goal (`failures.HOLDS`), a queued
-task (`scheduler/holds.py` KINDS), and a task the Task Manager waits on (`rules.GOES_STALE`, `rules.ENDS_ITSELF`).
-Each place has one pass that looks at its waits again. An entry says what ends its wait, by one or more of:
+Work waits in these places, and each lists its own kinds: an issue on hold in its goal (`failures.HOLDS`), a queued
+task (`scheduler/holds.py` KINDS), a task the Task Manager waits on (`rules.GOES_STALE`, `rules.ENDS_ITSELF`), a stopped
+task by what stopped it (`waiting.KINDS`), and one that a rule keeps from any step (`waiting.RULES`). Each place has one
+pass that looks at its waits again. An entry says what ends its wait, by one or more of:
 
     events    event types that say it may have ended. Each wakes the pass, so the wait ends when it happens
     after     a time: the longest it lasts before the next step
@@ -17,6 +18,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from meta_harness.scheduler import holds
+from meta_harness.stop_steps import waiting
 from meta_harness.supervisor import failures, rules
 
 
@@ -117,6 +119,53 @@ TASK_MANAGERS = {
     failures.REVIEW_UNREAD: Ends(asked="whether the pull request needs an approving review"),
 }
 
+_CHANGE = ("issue_closed", "pull_request_merged")
+# A step a person takes on a stopped task, noted on its stop (stop_steps/stops.py).
+_NOTED = ("task_stop_changed",)
+
+# By the condition of the stop. An event ends the wait of a task whose condition is about what the event names
+# (stop_steps/waiting.py), so each entry here is also which events reach such a task (supervisor/loop.py reached).
+STOPPED = {
+    "system_down": Ends(events=("outside_observed",), asked="whether the system answers"),
+    "change_not_merged": Ends(events=_CHANGE, asked="whether the change it needs is on the default branch"),
+    "check_limit_low": Ends(events=_CHANGE, asked="whether the default branch has a new workflow file"),
+    "check_failing": Ends(person="has the checks run again or fixed", asked="the pull request's checks and reviews"),
+    "conflict": Ends(person="has the conflict resolved", asked="whether the pull request still conflicts"),
+    "too_big": Ends(events=_NOTED, person="splits or edits the issue, or runs it with a stronger model"),
+    "issue_text": Ends(events=_NOTED, person="splits or edits the issue, or runs it with a stronger model"),
+    "disk_full": Ends(events=("config_changed", *_NOTED), person="gives runs more disk, or edits the issue"),
+    "no_model_key": Ends(events=("user_key_set",), person="adds a model key"),
+    "no_github": Ends(events=("github_connected",), person="connects GitHub again"),
+    "app_missing": Ends(person="gives the GitHub App the access it lacks", asked="what the GitHub App may do"),
+    "sandbox_refuses": Ends(events=_NOTED, person="allows it in the task sandbox and says so, or edits the issue"),
+    "not_a_muxxy_dev": Ends(events=("user_role_changed",), person="makes the goal's owner a Muxxy dev"),
+    "setting_wrong": Ends(events=_NOTED, person="corrects the setting and says so"),
+    "muxxy_failed": Ends(events=_NOTED, person="says that the error is fixed"),
+    "money_task": Ends(person="lets the task spend again or more, or splits its issue"),
+    "money_goal": Ends(events=("goal_changed",), person="raises the goal's budget", asked="what the goal has left"),
+    "findings": Ends(person="has the findings fixed, or merges as it is", asked="the pull request's reviews"),
+    "fix_unfinished": Ends(person="has the fix finished, or merges as it is", asked="the pull request's reviews"),
+    "pull_closed": Ends(person="reopens the pull request", asked="whether the pull request is open"),
+    "held": Ends(person="decides on the pull request", asked="how the pull request stands"),
+}
+
+# By the rule that keeps a stopped task from any step (stop_steps/decide.py, Before any step). Each event here names the
+# task, its issue or its goal, or names nothing and so reaches every task.
+RULES = {
+    "issue_left": Ends(events=("issue_dropped", "issue_added"), asked="which goal has the issue"),
+    "goal_canceled": Ends(events=("goal_changed",)),
+    "goal_met": Ends(events=("goal_changed",)),
+    "goal_waits": Ends(events=("goal_changed",), person="approves or resumes the goal"),
+    "split": Ends(events=("issue_split", "issue_split_undone"), asked="whether its issue is still split"),
+    "splitting": Ends(events=_NOTED, asked="whether the split has ended"),
+    "merged": Ends(events=("pull_request_merged",), asked="whether the pull request merged"),
+    "pull_closed": Ends(events=("pull_request_closed",), asked="whether the pull request is open"),
+    "switched_off": Ends(events=("kill_switch_changed",), person="turns the kill switch off"),
+    "system_down": Ends(events=("outside_observed",), asked="whether each system a run needs answers"),
+    "not_read": Ends(asked="what could not be read"),
+    "no_room": Ends(person="raises the goal's budget", asked="what the goal has left"),
+}
+
 PLACES = (
     Place("an issue on hold", "sweep", tuple(failures.HOLDS), ISSUE_HOLDS),
     Place("a queued task", "admission", tuple(holds.KINDS), QUEUED_HOLDS),
@@ -126,6 +175,8 @@ PLACES = (
         (*rules.GOES_STALE, *rules.ENDS_ITSELF),
         TASK_MANAGERS,
     ),
+    Place("a stopped task", "supervisor", waiting.KINDS, STOPPED),
+    Place("a stopped task that a rule keeps from any step", "supervisor", waiting.RULES, RULES),
 )
 
 

@@ -329,7 +329,7 @@ def test_a_start_costs_what_its_own_runs_did():
         # A pull request.
         (Kind("fix_rounds_used", True, steps.HIGH, stops.MUXXY), past.OFFERED),
         (Kind("fix_rounds_used", True, steps.RESTART, stops.PERSON), past.OFFERED),
-        (Kind("pull_left_closed", True, steps.RETRY, stops.PERSON), past.NEVER),
+        (Kind("pull_left_closed", True, steps.RETRY, stops.PERSON), past.AFTER),
         # A person may close the pull request, and Muxxy may have a later step left and not the one before it.
         (Kind("check_stopped", True, steps.RESTART, stops.PERSON), past.AFTER),
         (Kind("pull_left_closed", True, steps.RESTART, stops.PERSON), past.OFFERED),

@@ -466,6 +466,8 @@ class RunTask:
         # Why the last run that never ended stopped: the type of the error run_harness raised, or, for a run that got
         # no grant to start with, failures.NO_GRANT or GOAL_BUDGET_ENDED (_stopped_by, _no_grant).
         self._cause = ""
+        # What that error says beside its type (_error_facts), for the stop it is the cause of. Data only.
+        self._cause_facts: dict[str, dict] = {}
         # The cause of the last run's failure on Muxxy's side, once taking the run up again did not get it past
         # (failures.of_run); "" for any other end. Data only, set and read in the same step.
         self._outside = ""
@@ -821,6 +823,7 @@ class RunTask:
     def _because(self, kind: str, **facts: Any) -> None:
         """Records the kind and facts of how the task ends (said.py KINDS), for the status the workflow writes
         when it does."""
+        facts = {**self._cause_facts.get(str(facts.get("cause")), {}), **facts}
         self._why = (kind, {key: value for key, value in facts.items() if value not in (None, "", [], ())})
 
     def _stopped_by(self, harness: HarnessResult | None) -> str:
@@ -2818,7 +2821,7 @@ class RunTask:
                 await workflow.sleep(WORKER_RESTART_WAIT)
                 # The loop brings the base in first, which finds a conflict that is still there.
                 return await self._review_loop(loop, False, standing, asked_for, restarts + 1)
-            self._because("review_loop_stopped", cause=stopped_by)
+            self._because("review_loop_stopped", cause=stopped_by, **_error_facts(err.cause))
             return "review_unresolved", capped(f"the review loop stopped: {err.cause or err}")
 
     async def _after_merge(self, loop: "_Loop", reason: str) -> tuple[str, str]:
@@ -3908,7 +3911,7 @@ class RunTask:
             self._live.pop(run_id, None)
             err = failed
             detail = f"run_harness failed ({kind}): {err.cause}"
-            self._cause = kind
+            self._cause, self._cause_facts = kind, {kind: _error_facts(err.cause)}
             self._ends[run_id] = kind or ""
             try:
                 cleanup = await self._cleanup(run_id)
@@ -4332,7 +4335,15 @@ def _own_outcome(kind: str) -> bool:
 def _error_kind(err: BaseException) -> tuple[str, dict]:
     """The kind of a failure the workflow did not decide itself (said.py KINDS), from its type."""
     cause = getattr(err, "type", None) or ""
-    return ERROR_KINDS.get(cause, UNKNOWN_ERROR), ({"cause": cause} if cause else {})
+    return ERROR_KINDS.get(cause, UNKNOWN_ERROR), ({"cause": cause, **_error_facts(err)} if cause else {})
+
+
+def _error_facts(err: BaseException | None) -> dict[str, Any]:
+    """What a stop keeps of the error that caused it, beside its type: the permissions the GitHub App lacked, which its
+    activity's failure carries (errors_interceptor.as_activity). Nothing for any other error, or one from before."""
+    sent = next(iter(getattr(err, "details", None) or ()), None)
+    lacked = sent.get("permissions") if isinstance(sent, dict) else None
+    return {"permissions": lacked} if isinstance(lacked, dict) else {}
 
 
 def _pull_named(pr_url: str) -> str:

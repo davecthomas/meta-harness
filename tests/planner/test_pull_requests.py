@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import jsonschema
 import pytest
 
 from meta_harness.events.client import stable_event_id
@@ -149,7 +150,13 @@ async def test_a_merged_pull_request_closes_its_task_with_the_workflows_event_id
     assert result.merged == ["t-1"] and not result.errors
     [event] = events.events
     assert event["event_type"] == "pull_request_merged"
-    assert event["payload"] == {"pr_url": f"https://github.com/{REPO}/pull/11", "head_sha": "abc123", "merge_sha": "m1"}
+    assert event["payload"] == {
+        "pr_url": f"https://github.com/{REPO}/pull/11",
+        "repo": REPO,
+        "head_sha": "abc123",
+        "merge_sha": "m1",
+    }
+    jsonschema.validate(event["payload"], by_key()[("pull_request_merged", event["schema_version"])].json_schema)
     assert event["task_id"] == "t-1" and event["tags"] == {"goal_id": GOAL}
     # One fact, one event, whoever saw it: the RunTask workflow's merge activity makes the same id.
     assert event["event_id"] == run_events.stable_id("t-1", "pull_request_merged", f"https://github.com/{REPO}/pull/11")

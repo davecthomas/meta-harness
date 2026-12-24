@@ -221,7 +221,7 @@ def test_a_run_waits_for_actions_only_when_its_step_needs_them():
     found = offered(stop, known(stop, actions_down=True))
     assert (found.names, found.waits_for) == ((steps.START_OVER,), ("github_actions",))
     stop = stopped("check_limit_low", True)
-    found = offered(stop, known(stop, actions_down=True, limit_raised=True))
+    found = offered(stop, known(stop, actions_down=True, answered_over=True))
     assert (found.own, found.names, found.says, found.who) == ("", (), decide.SYSTEM_DOWN, decide.WAIT)
 
 

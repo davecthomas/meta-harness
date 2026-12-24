@@ -44,8 +44,9 @@ def due(goal: dict[str, Any] | None, task: dict[str, Any]) -> bool:
         return False
     if not failures.of(task).unmerged or not change_of(task) or goal_types.adopts(goal) or kinds.adopted(task):
         return False
-    if task.get("waits_on") is not None or filings.filed_as(ref, FILED_AS):
+    if task.get("waits_on") is not None:
         return False
     if ledger.tries_for_issue(ref, REMEDY) >= remedy_tries(routing.task_policy(), REMEDY):
         return False
-    return not ledger.finding(task["id"], REMEDY, because(task))
+    # The filings are read last: once the planner has looked, nothing asks for them.
+    return not ledger.finding(task["id"], REMEDY, because(task)) and not filings.filed_as(ref, FILED_AS)

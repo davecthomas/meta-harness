@@ -1,6 +1,7 @@
 """The planner's Postgres store: goals and issue links."""
 
 import uuid
+from collections.abc import Collection
 from datetime import date, datetime
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -349,18 +350,27 @@ def get(conn: psycopg.Connection, goal_id: str) -> dict:
     Raises:
         NotFound: They may not read it. A goal a console user may not read is, to them, no goal at all.
     """
+    found = get_all(conn, [goal_id])
+    if goal_id not in found:
+        raise NotFound(goal_id)
+    return found[goal_id]
+
+
+def get_all(conn: psycopg.Connection, goal_ids: list[str]) -> dict[str, dict]:
+    """Those of these goals that whoever is asking may read (owners.may_read), by id, as `get` gives each."""
     with conn.cursor(row_factory=dict_row) as cur:
         # Whether the Muxxy devs share it comes in the same read, by the function the read rules use (owners.py).
         cur.execute(
-            f"SELECT {ROW_COLUMNS}, {owners.TEAM_SQL} AS on_muxxy_team FROM planner.goal WHERE id = %s", (goal_id,)
+            f"SELECT {ROW_COLUMNS}, {owners.TEAM_SQL} AS on_muxxy_team FROM planner.goal WHERE id = ANY(%s)",
+            (goal_ids,),
         )
-        row = cur.fetchone()
-    if row is None:
-        raise NotFound(goal_id)
-    on_team = bool(row.pop("on_muxxy_team"))
-    if not access_levels.at_least(owners.level(row, on_team), access_levels.READ):
-        raise NotFound(goal_id)
-    return _goal(row)
+        rows = cur.fetchall()
+    shared = {row["id"]: bool(row.pop("on_muxxy_team")) for row in rows}
+    return {
+        row["id"]: _goal(row)
+        for row in rows
+        if access_levels.at_least(owners.level(row, shared[row["id"]]), access_levels.READ)
+    }
 
 
 def get_to_change(conn: psycopg.Connection, goal_id: str) -> dict:
@@ -1637,20 +1647,46 @@ def waits_for(conn: psycopg.Connection, ref: str, other: str) -> bool:
     """Whether the open issue waits for the other one, by every goal's record: the goals may be different people's. It
     does by itself or through others, or when its goal starts only once the other one's goal ends. A task that waited
     for it would then wait for itself."""
-    left, seen = [ref], set()
+    return (ref, other) in waiting_for(conn, [(ref, other)])
+
+
+def waiting_for(conn: psycopg.Connection, pairs: Collection[tuple[str, str]]) -> set[tuple[str, str]]:
+    """Those of these pairs whose first issue waits for the other one (`waits_for`). Every issue that waits, itself or
+    through others, is read with those as far from the start as it is, so many pairs take no more reads than the longest
+    of their chains."""
+    if not pairs:
+        return set()
     with db.step_as(conn, HOLDS):
-        last = link(conn, other)
+        links: dict[str, dict] = {}
+        waits: dict[str, list[str]] = {}
+        left = {ref for ref, _ in pairs}
         while left:
-            each = left.pop()
-            found = None if each in seen else link(conn, each)
-            seen.add(each)
-            if found is None or found["state"] == "closed":
-                continue
-            waits = waits_of(found.get("depends_on") or [], found)
-            if other in waits or (last and _starts_after(conn, found["goal_id"], last["goal_id"])):
-                return True
-            left += waits
-    return False
+            links |= links_of(conn, sorted(left))
+            waits |= {ref: _open_waits(links.get(ref)) for ref in left}
+            left = {each for ref in left for each in waits[ref]} - waits.keys()
+        ends = links_of(conn, sorted({other for _, other in pairs}))
+        after: dict[tuple[str, str], bool] = {}
+
+        def goal_waits(goal_id: str, for_goal: str) -> bool:
+            if (goal_id, for_goal) not in after:
+                after[goal_id, for_goal] = _starts_after(conn, goal_id, for_goal)
+            return after[goal_id, for_goal]
+
+        def meets(ref: str, other: str) -> bool:
+            chain, last = [ref], ends.get(other)
+            for each in chain:
+                chain += [one for one in waits[each] if one not in chain]
+                is_open = each in links and links[each]["state"] != "closed"
+                if other in waits[each] or (is_open and last and goal_waits(links[each]["goal_id"], last["goal_id"])):
+                    return True
+            return False
+
+        return {(ref, other) for ref, other in pairs if meets(ref, other)}
+
+
+def _open_waits(link: dict[str, Any] | None) -> list[str]:
+    """What an open issue waits on (waits_of), nothing for a closed one or one no goal has."""
+    return [] if link is None or link["state"] == "closed" else waits_of(link.get("depends_on") or [], link)
 
 
 def _starts_after(conn: psycopg.Connection, goal_id: str, other: str) -> bool:
