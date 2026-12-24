@@ -1108,7 +1108,7 @@ async def _turns_told(tag: str, run_id: str) -> int | None:
             "%s could not count run %s's turns: %s",
             tag,
             run_id,
-            err or "no answer in time",
+            str(err) or "no answer in time",
             extra={"problem": "outside"},
         )
         return None

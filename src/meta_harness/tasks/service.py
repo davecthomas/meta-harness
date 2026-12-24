@@ -889,8 +889,12 @@ def create_app(
         asked = body or CancelIn()
         reason = asked.reason
         person = person_asking(who)
-        by = stops.PERSON if who.from_browser or not who.service else asked.ended_by
-        ended = stops.Ended(by, person if by in (stops.PERSON, stops.GOAL) else None) if by else None
+        by = asked.ended_by or (stops.GOAL if asked.goal_ended else stops.MUXXY)
+        if who.from_browser or not who.service:
+            by = stops.PERSON
+        # The person who canceled it, or who canceled or paused its goal.
+        named = person or who.actor if by == stops.PERSON else person if by == stops.GOAL else None
+        ended = stops.Ended(by, named)
         with app.state.pool.connection() as conn:
             visible(store.get_to_change(conn, task_id), who)
             with conn.transaction():

@@ -180,6 +180,8 @@ class Script:
     started: asyncio.Event = field(default_factory=asyncio.Event)
     # What cleanup_run reads off a run's grant: None for a cost no one learned.
     cleanup_cost: str | None = "0"
+    # The turns it counts from the run's events: None when nobody could.
+    cleanup_turns: int | None = None
 
     # Whether the task works on Muxxy's own repo, and what the gate says of its change each time a review passed
     # (change_gate.approval_due), in order. None left: the goal decides.
@@ -336,7 +338,7 @@ class Script:
 
         @activity.defn(name="cleanup_run")
         async def cleanup_run(run_id: str) -> CleanupResult:
-            return CleanupResult(grant_spent_usd=self.cleanup_cost)
+            return CleanupResult(grant_spent_usd=self.cleanup_cost, turns=self.cleanup_turns)
 
         @activity.defn(name="publish")
         async def publish(request: PublishRequest) -> PublishResult:

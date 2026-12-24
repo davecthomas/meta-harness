@@ -130,6 +130,7 @@ from meta_harness.planner import (
     link_changes,
     membership,
     muxxy_devs,
+    own_edits,
     plan_holds,
     pull_request_goal,
     repos,
@@ -147,6 +148,7 @@ from meta_harness.code_hosts import CodeHostError, PullRequest
 from meta_harness.run_service import base_failures
 from meta_harness.run_service.events import CHECKS_VERSION, checks_id, checks_payload
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
+from meta_harness.stop_steps import stops
 from meta_harness.supervisor import failures, pulls
 from meta_harness.supervisor.goals import GoalEnd
 from meta_harness.tasks import kinds
@@ -1004,6 +1006,7 @@ async def _take_in_one(
             acceptance_checks=checks,
             depends_on=open_deps or None,
             paths=issue.paths or None,
+            words=copies.issue_words(issue.title, issue.body),
             **optional,
         )
     except (TaskApiError, Unplanned) as err:
@@ -1016,7 +1019,7 @@ async def _take_in_one(
     ):
         why = "its goal stopped covering its issue while the task was being made"
         try:
-            await asyncio.to_thread(membership.end_task, tasks, task, why, "planner", "cancel")
+            await asyncio.to_thread(membership.end_task, tasks, task, why, "planner", stops.GOAL, "cancel")
         except errors.OutsideError as err:
             result.errors.append(
                 f"{issue.ref}: its goal no longer covers it, and its task {task['id']} could not be canceled: {err}"
@@ -1130,7 +1133,7 @@ async def _hold_for_people(
         if not getattr(told, "writes_progress", False):
             continue
         try:
-            await told.set_status(link["ref"], TODO)
+            await own_edits.move(told, link["ref"], TODO)
         # The step is told either way; the status is only where the issue sits.
         except TrackerError as err:
             log.warning(
@@ -1193,6 +1196,7 @@ async def _retake(
             description=splits.with_done_parts(task_text(issue.body).strip() or task_text(issue.title), done),
             acceptance_checks=issue.checks or registered.default_checks,
             paths=issue.paths or None,
+            words=copies.issue_words(issue.title, issue.body),
         )
     except (TaskApiError, Unplanned) as err:
         result.errors.append(f"{issue.ref}: its canceled task {task_id} could not be sent back to work: {err}")
@@ -1327,7 +1331,7 @@ async def _cancel_for_closed_issues(goal: dict, tasks: TaskClient, result: Sweep
             continue
         why = f"its issue {closed[task['id']].removeprefix('github:')} was closed"
         try:
-            ended = await asyncio.to_thread(membership.end_task, tasks, task, why, "planner", "keep")
+            ended = await asyncio.to_thread(membership.end_task, tasks, task, why, "planner", "issue_closed", "keep")
         except errors.OutsideError as err:
             result.errors.append(f"{task['id']}: {err}")
             continue

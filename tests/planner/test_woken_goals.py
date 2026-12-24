@@ -113,10 +113,10 @@ class ToldTracker(Tracker):
             self.went_on.set()
         return await super().list_open(repo, label)
 
-    async def set_status(self, ref: str, status: str) -> bool:
+    async def set_status(self, ref: str, status: str) -> str:
         if status == "done":
             self.issues[ref].state = "closed"
-        return True
+        return status
 
 
 class Workflows:

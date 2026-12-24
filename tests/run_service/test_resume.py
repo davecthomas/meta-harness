@@ -4,6 +4,8 @@ The RunTask workflow runs against the review loop's scripted activities, with st
 and for resume_state, which reads the pull request and the earlier runs. No model, gateway or GitHub is called.
 """
 
+import contextlib
+import logging
 from dataclasses import replace
 
 import pytest
@@ -14,6 +16,7 @@ from temporalio.worker import Worker
 
 from meta_harness import code_hosts, said
 from meta_harness.events.client import stable_event_id
+from meta_harness.run_service import resume_activities
 from meta_harness.run_service.resume_activities import ResumeState, author_of
 from meta_harness.run_service.shared import (
     WAITS_FOR_BASE,
@@ -362,6 +365,36 @@ async def test_a_merge_asked_for_whose_base_came_in_without_changing_the_diff_me
 
     assert result.outcome == "merged" and not script.runs, "no review: only the base came in"
     assert script.waited_on == ["c9"], "the new head's checks run"
+
+
+async def test_a_status_says_where_its_pull_request_stands_and_its_last_commit_that_changed_the_work(env):  # noqa: F811
+    """A stop keeps both: a head that only brought the base in is not the work a person pushed."""
+    script = Script(verdicts=[CHANGES, CLEAN], bases=[("head_changed", "c5b", "same")])
+
+    _, statuses = await _resume(env, script, "review", replace(_open(), work_sha="c4"))
+    stood = list(dict.fromkeys((s.pull_head, s.work_sha) for s in statuses))
+
+    assert stood == [
+        ("", ""),  # the workflow has not read the pull request yet
+        ("c5", "c4"),  # the head it stopped at had only brought the base in
+        ("c5b", "c4"),  # and so does the next one
+        ("c0", "c0"),  # a fix is new work
+    ]
+
+
+def test_a_resume_reads_its_last_commit_of_work_and_goes_on_from_the_head_when_no_stop_says(monkeypatch, caplog):
+    def work_at(conn, task_id: str, pr_url: str, head: str) -> str:
+        if task_id == "t-lost":
+            raise RuntimeError("the store is down")
+        return "c4"
+
+    monkeypatch.setattr(resume_activities.db, "session", lambda **kw: contextlib.nullcontext())
+    monkeypatch.setattr(resume_activities.stops, "work_at", work_at)
+
+    assert resume_activities._work_at("t-1", PR, "c5") == "c4"
+    with caplog.at_level(logging.WARNING):
+        assert ActivityEnvironment().run(resume_activities._work_at, "t-lost", PR, "c5") == "c5"
+    assert any("t-lost" in r.getMessage() for r in caplog.records)
 
 
 async def test_a_merge_an_operator_asked_for_still_merges_after_the_base_came_in_with_auto_merge_off(env):  # noqa: F811

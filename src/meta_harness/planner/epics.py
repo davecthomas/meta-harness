@@ -9,6 +9,7 @@ import asyncio
 from typing import Any
 
 from meta_harness import db
+from meta_harness.planner import own_edits
 from meta_harness.trackers.base import DONE, Issue, TrackerError
 
 
@@ -70,7 +71,7 @@ async def close(goal: dict[str, Any], tracker: Any, errors: list[str]) -> bool:
         # The tracker skipped the move: the epic is not saved as closed.
         return False
     try:
-        await tracker.set_status(ref, DONE)
+        await own_edits.move(tracker, ref, DONE)
     except (TrackerError, ValueError) as err:
         errors.append(f"{ref}: the goal's epic could not be moved to done: {err}")
         return False

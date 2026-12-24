@@ -455,7 +455,10 @@ def reopen(conn: psycopg.Connection, task_id: str, task: NewTask, actor: str) ->
             # Its pull request is its work, and it merged: a new first run would start new work from the base.
             raise TaskError("a task on a pull request Muxxy did not open ends when that pull request merges")
         reason = f"{actor} reopened it: its issue was opened again"
-        return _remake(cur, task_id, task, row, reason, None), row["status"]
+        reopened = _remake(cur, task_id, task, row, reason, None)
+        # A task that had stopped before it closed starts its work over: that stop is never why it is stopped again.
+        stops.answer(conn, task_id, stops.START_OVER, stops.MUXXY)
+        return reopened, row["status"]
 
 
 def get(conn: psycopg.Connection, task_id: str) -> dict:
@@ -469,9 +472,9 @@ def get(conn: psycopg.Connection, task_id: str) -> dict:
 
 
 def hold(conn: psycopg.Connection, task_id: str) -> dict:
-    """The task's status, pull request and what it waits on now, its row held until the caller's transaction ends, for a press that
-    decides by them. Whatever moves a task takes its row first and its approval's (approvals.py) after it, so two
-    presses at once go one after the other.
+    """The task's status, its pull request and what it waits on now, its row held until the caller's transaction ends,
+    for a press that decides by them. Whatever moves a task takes its row first and its approval's (approvals.py) after
+    it, so two presses at once go one after the other.
 
     Raises:
         NotFound: There is no such task.
@@ -760,9 +763,9 @@ def set_status(
     (scheduler/admission.py has_open_pull_request). Only this update sees both URLs.
 
     A move to a status a task stops in writes its stop (stop_steps/stops.py), and a new reason for the one it is in
-    goes on that stop. ended: what canceled it. pull: where its pull request stands now, which the
-    row's head_sha does not say: that is the commit it opened at. Both go on the stop alone, and None is for a caller
-    that does not know."""
+    goes on that stop. ended: what canceled it. pull: where its pull request stands now, which the row's head_sha does
+    not say: that is the commit it opened at. Both go on the stop alone, and None is for a caller that does not
+    know."""
     if status not in TRANSITIONS:
         raise TaskError(f"unknown status {status!r}")
     allowed = {
@@ -1192,7 +1195,6 @@ def recover(conn: psycopg.Connection, task_id: str, why: str, spent_usd: Decimal
             status = "queued"
             resume, carries = _next_work(row, "review" if row["pr_url"] else failures.GOES_ON)
             reason = f"{why}, so the Task Manager sent it back to the queue (recovery {row['recoveries'] + 1})"
-            carries += "cancel_by = NULL, cancel_who = NULL, "
         recovered = 1 if status == "queued" else 0
         cur.execute(
             "UPDATE tasks.task SET status = %s, status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = %s, resume_by = NULL, "

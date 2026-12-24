@@ -244,7 +244,7 @@ def test_a_task_service_failure_leaves_the_fields_saved_and_names_the_failure(tr
     running = _started(tasks, goal, "running", 1)
     _link(client, goal, OTHER, running)
 
-    def refuse(task_id, reason="", actor=None):
+    def refuse(task_id, reason="", actor=None, ended_by=None):
         raise TaskApiError(503, "the task service is down")
 
     tasks.cancel = refuse

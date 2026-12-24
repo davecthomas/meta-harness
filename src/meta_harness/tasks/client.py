@@ -11,6 +11,7 @@ from typing import Any
 from meta_harness import owners
 from meta_harness import errors
 from meta_harness import environment, remote
+from meta_harness.stop_steps.stops import EndedBy
 from meta_harness.supervisor.goals import GoalEnd
 
 DEFAULT_URL = "http://127.0.0.1:8302"
@@ -152,10 +153,14 @@ class TaskClient:
         reason: str = "canceled through the Task API",
         actor: str | None = None,
         goal_ended: GoalEnd = "",
+        ended_by: EndedBy | None = None,
     ) -> dict:
         """Cancel a task, or ask its run to stop. goal_ended: how its goal ended, when that is why, which the task
-        keeps."""
-        body = {"reason": reason, "goal_ended": goal_ended}
+        keeps. ended_by: what cancels it. None: its goal when goal_ended says so, else Muxxy, and the person when a
+        person's own key asks."""
+        body: dict[str, Any] = {"reason": reason, "goal_ended": goal_ended} | (
+            {"ended_by": ended_by} if ended_by else {}
+        )
         return self._call("POST", f"/v1/tasks/{task_id}/cancel", actor=actor, json=body)
 
     def stopped_by_switch(self, task_id: str, retries: int) -> dict:
@@ -199,3 +204,22 @@ class TaskClient:
 
     def set_status(self, task_id: str, status: str, reason: str | None = None, **fields: Any) -> dict:
         return self._call("POST", f"/v1/tasks/{task_id}/status", json={"status": status, "reason": reason, **fields})
+
+    def pressed(self, task_id: str, step: str, actor: str | None = None) -> dict:
+        """Note a step a person pressed that starts the task later (stops.NOTED), on the stop it is in. actor: that
+        person."""
+        return self._call("POST", f"/v1/tasks/{task_id}/pressed", actor=actor, json={"step": step})
+
+    def start_split(self, task_id: str, actor: str | None = None) -> str:
+        """Mark a split of the stopped task's issue as under way, and return the attempt's id, which end_split names."""
+        body = {"action": "start"}
+        return self._call("POST", f"/v1/tasks/{task_id}/splitting", actor=actor, json=body)["splitting_id"]
+
+    def end_split(self, task_id: str, splitting_id: str, actor: str | None = None) -> None:
+        """End the split this attempt began. Refused with a 409 when it is not the one under way."""
+        body = {"action": "end", "splitting_id": splitting_id}
+        self._call("POST", f"/v1/tasks/{task_id}/splitting", actor=actor, json=body)
+
+    def fixed(self, error_key: str, actor: str | None = None) -> builtins.list[str]:
+        """Say that the error with this key is fixed, for every task it stopped, and return their ids. A sysadmin's."""
+        return self._call("POST", "/v1/stops/fixed", actor=actor, json={"error_key": error_key})["tasks"]

@@ -2056,6 +2056,7 @@ class RunTask:
             # No run of Muxxy's wrote it, so the route's first pair makes its fix runs, and never reviews it.
             fixer, thinking, routed = await self._adopted_fixer(request, prepared)
             loop = _Loop(request, prepared, fixer, published, limit, Decimal(0), attempts, thinking, state.work_sha)
+            self._loop = loop
             await self._task_status(
                 "running",
                 "its pull request is open, and Muxxy waits for its checks",
@@ -2065,6 +2066,7 @@ class RunTask:
         else:
             author = cast(Candidate, state.author)
             loop = _Loop(request, prepared, author, published, limit, Decimal(0), attempts, None, state.work_sha)
+            self._loop = loop
             fixes_by, fixes, routed = await self._fix_author(loop, request, prepared, state)
             await self._task_status(
                 "running",
@@ -2075,7 +2077,6 @@ class RunTask:
                 kind="back_to_checks" if keeps else "back_to_review",
                 facts=fixes,
             )
-        self._loop = loop
         # A task that only reviews never merges: a merge asked of it reviews, as any start of it does.
         if request.resume == "merge" and not self._reviews_only:
             asked = f"an operator asked for the merge at {loop.head[:12]}"
@@ -3855,10 +3856,10 @@ class RunTask:
         self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None
     ) -> None:
         """Counts a run canceled with its workflow, once: cleanup_run stops it and reads what it spent, kept when
-        run_harness revoked its grant, and how many turns it took. A Task API task records it as its attempt, which its
-        goal's spend adds up. A cleanup that fails leaves the cost unknown, so the run counts its whole spend limit. The record
-        waits out an outage (RUN_COST_RETRY). A record refused for good is logged, and the task still ends
-        canceled."""
+        run_harness revoked its grant, and how many turns it took. A Task API task records it as its attempt, which
+        its goal's spend adds up. A cleanup that fails leaves the cost unknown, so the run counts its whole spend
+        limit. The record waits out an outage (RUN_COST_RETRY). A record refused for good is logged, and the task
+        still ends canceled."""
         if run_id in self._canceled_runs:
             return
         self._canceled_runs.add(run_id)

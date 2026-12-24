@@ -151,7 +151,7 @@ class Fake:
         if self.fail == "close":
             raise TrackerError("refused")
         self.sent.append(("status", ref, status))
-        return True
+        return status
 
 
 def _links() -> list[dict]:
