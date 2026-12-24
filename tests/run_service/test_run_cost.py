@@ -15,7 +15,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -62,15 +62,11 @@ CANDIDATE = Candidate(
 
 
 class Gateway:
-    """The HTTP Gateway's run grants, in memory. A revoked grant is gone, and revoking it again answers $0. The next
-    grant of its run starts from $0 and expires later. A live one keeps when it expires, and is refused other terms."""
+    """The HTTP Gateway's run grants, in memory. A revoked grant is gone, and revoking it again answers $0."""
 
     def __init__(self) -> None:
         self.grants: dict[str, dict] = {}
         self.down = False
-        # The methods it does not answer.
-        self.silent: set[str] = set()
-        self.made = 0
         # The next DELETE is acted on, and its reply is lost on the way back.
         self.lose_next_reply = False
         self.deletes = 0
@@ -83,25 +79,27 @@ class Gateway:
         self.grants[run_id]["spent_usd"] = str(Decimal(self.grants[run_id]["spent_usd"]) + Decimal(usd))
 
     def handle(self, request: httpx.Request) -> httpx.Response:
-        if self.down or request.method in self.silent:
+        if self.down:
             raise httpx.ConnectError("no gateway", request=request)
         if request.method == "POST" and self.refuse is not None:
             return httpx.Response(self.refuse, json={"detail": "the grant request is refused"})
         if request.method == "POST":
             body = json.loads(request.content)
             self.asked.append(body)
-            terms = {name: body[name] for name in ("engine", "model", "spend_limit_usd")}
-            grant, created = self.grants.get(body["run_id"]), body["run_id"] not in self.grants
-            if grant is None:
-                self.made += 1
-                expires = datetime(2030, 1, 1, tzinfo=UTC) + timedelta(seconds=self.made)
-                grant = {"run_id": body["run_id"], "spent_usd": "0", **terms, "expires_at": expires.isoformat()}
-                self.grants[body["run_id"]] = grant
-            if any(
-                Decimal(grant[n]) != Decimal(v) if n == "spend_limit_usd" else grant[n] != v for n, v in terms.items()
-            ):
-                return httpx.Response(409, json={"detail": "the run has a grant with other terms"})
-            return httpx.Response(200, json={**grant, "created": created, "grant_key": "k"})
+            grant = self.grants.setdefault(
+                body["run_id"], {"run_id": body["run_id"], "spent_usd": "0", "spend_limit_usd": body["spend_limit_usd"]}
+            )
+            return httpx.Response(
+                200,
+                json={
+                    **grant,
+                    "created": True,
+                    "grant_key": "k",
+                    "engine": body["engine"],
+                    "model": body["model"],
+                    "expires_at": "later",
+                },
+            )
         run_id = request.url.path.rsplit("/", 1)[1]
         if request.method == "GET":
             grant = self.grants.get(run_id)
@@ -146,7 +144,7 @@ def _run_id() -> str:
 
 async def _issued(gateway: Gateway, run_id: str, limit: str = "5.00") -> None:
     request = HarnessRequest(run_id=run_id, prompt="p", candidate=CANDIDATE, spend_limit_usd=limit)
-    assert await activities._issue_grant("[test]", request, "run-task-test") == "k"
+    await activities._issue_grant("[test]", request, "run-task-test")
     assert run_id in gateway.grants
 
 
@@ -787,11 +785,7 @@ async def test_a_store_that_hangs_as_a_run_finishes_costs_only_the_record_of_its
     async def nothing(*args: object) -> None:
         return None
 
-    async def granted(*args: object) -> str:
-        return "k"
-
-    monkeypatch.setattr(activities, "_issue_grant", granted)
-    for name in ("_revoke_grant", "_release"):
+    for name in ("_issue_grant", "_revoke_grant", "_release"):
         monkeypatch.setattr(activities, name, nothing)
     monkeypatch.setattr(activities, "SETUP_HEARTBEAT_SECONDS", 0.02)
     monkeypatch.setattr(activities, "KEEP_END_SECONDS", 0.3)
@@ -1158,7 +1152,7 @@ async def test_a_run_grant_names_the_goals_owner_by_id_and_the_tasks_repo(gatewa
 
 
 async def test_a_424_missing_key_refusal_forgets_the_grant_mark_and_raises_no_model_key(gateway, monkeypatch):
-    rows: dict[str, activities.Grants] = {}
+    rows: dict[str, Decimal | None] = {}
     gave_up: list[tuple[str, str]] = []
     monkeypatch.setattr(activities, "_COSTS_HERE", {})
     monkeypatch.setattr(db, "session", lambda *args, **kwargs: test_workflow.memory_cost_store(rows))

@@ -59,9 +59,11 @@ test.each([
   ["canceled", { decision: "canceled", usd: "0", turns: null }],
   ["failed", { decision: "final", usd: "2.40", turns: null }],
   ["failed", { decision: "next_candidate", usd: "0", turns: 7 }],
-  ["did not start", { decision: "final", usd: "0", turns: null }],
-  ["did not start", { usd: "0", turns: 0 }],
-])("a run with no result reads %s for %o", async (reads, { usd, ...ended }) => {
+  ["failed", { decision: "final", usd: "0", turns: null }],
+  ["failed", { usd: "0", turns: 0 }],
+  ["paused", { decision: "paused", status: "FINISHED", usd: "1.10", turns: 7 }],
+  ["finished", { decision: "finished", status: "FINISHED", usd: "1.10", turns: 7 }],
+])("how a run ended reads %s for %o", async (reads, { usd, ...ended }) => {
   show({ ...SPEND, runs: [run(1, "task", usd, { status: null, end_reason: null, ...ended })] });
   const cells = (await screen.findByTestId("spend-run-1")).querySelectorAll("td");
   expect(cells[cells.length - 1].textContent).toBe(reads);

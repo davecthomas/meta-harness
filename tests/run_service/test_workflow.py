@@ -12,7 +12,6 @@ import contextlib
 import json
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -551,36 +550,35 @@ async def test_a_planning_task_and_a_review_task_each_say_what_their_run_did(env
 
 
 @contextlib.contextmanager
-def memory_cost_store(rows: dict[str, activities.Grants]):
-    """Keeps what each run's grants spent in memory, for tests without Postgres. A run has a row once it is in rows."""
+def memory_cost_store(rows: dict[str, Decimal | None]):
+    """Track run costs in memory for tests without Postgres."""
 
     class Cursor:
-        def __init__(self, found: list[tuple[datetime | None, Decimal | None, bool]]) -> None:
-            self._found = found
+        def __init__(self, row: tuple[Decimal | None] | None = None) -> None:
+            self._row = row
 
-        def fetchall(self) -> list[tuple[datetime | None, Decimal | None, bool]]:
-            return self._found
+        def fetchone(self) -> tuple[Decimal | None] | None:
+            return self._row
 
     class Connection:
-        def transaction(self) -> contextlib.AbstractContextManager[None]:
-            return contextlib.nullcontext()
-
         def execute(self, sql: str, params: tuple = ()) -> Cursor:
             if sql.startswith("SELECT"):
-                grants = rows.get(params[0])
-                kept = [(ends, spent, True) for ends, spent in (grants or {}).items()]
-                return Cursor(kept or ([] if grants is None else [(None, None, False)]))
+                run_id = params[0]
+                return Cursor((rows[run_id],) if run_id in rows else None)
             if sql.startswith("DELETE"):
-                if params[0] in rows and None in (rows[params[0]] or {None: None}).values():
-                    del rows[params[0]]
-            elif sql.startswith("INSERT INTO run_service.run_cost (run_id) "):
-                rows.setdefault(params[0], {})
-            elif sql.startswith("INSERT INTO run_service.run_grant AS kept "):
-                run_id, ends, spent = params
-                rows[run_id][ends] = activities._more(rows[run_id].get(ends), spent)
-            elif not sql.startswith(("INSERT INTO run_service.run_grant (run_id", "UPDATE run_service.run_cost ")):
-                raise AssertionError(f"unexpected SQL in memory_cost_store: {sql}")
-            return Cursor([])
+                run_id = params[0]
+                if run_id in rows and rows[run_id] is None:
+                    del rows[run_id]
+                return Cursor()
+            if sql.startswith("INSERT"):
+                run_id = params[0]
+                spent = params[1] if len(params) > 1 else None
+                if run_id not in rows:
+                    rows[run_id] = spent
+                elif spent is not None and (rows[run_id] is None or spent > rows[run_id]):
+                    rows[run_id] = spent
+                return Cursor()
+            raise AssertionError(f"unexpected SQL in memory_cost_store: {sql}")
 
     yield Connection()
 
@@ -593,7 +591,7 @@ async def test_pinned_planning_filters_to_owners_keys_and_424_fails_once_with_ze
     monkeypatch.setenv("MH_CONFIG_SOURCE", "file")
     monkeypatch.setattr(activities, "_COSTS_HERE", {})
 
-    rows: dict[str, activities.Grants] = {}
+    rows: dict[str, Decimal | None] = {}
     monkeypatch.setattr(db, "session", lambda *args, **kwargs: memory_cost_store(rows))
 
     async def released(tag: str, run_id: str, ref: str) -> str:

@@ -221,6 +221,14 @@ class HarnessRequest:
     # fix's row say (document_fix.path_of).
     task_kind: str | None = None
     only_path: str = ""
+    # The name of the grant the run spends on, once an earlier one of its grants is closed (workflows.py _grant_name).
+    # Empty: the run's id, which its first grant has.
+    grant: str = ""
+
+    @property
+    def grant_id(self) -> str:
+        """The name the HTTP Gateway and the run service's store know the run's grant by."""
+        return self.grant or self.run_id
 
 
 @dataclass

@@ -7,7 +7,7 @@ starts. The runs beside it are stopped and recorded once each, with what they sp
 import asyncio
 import os
 import uuid
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from decimal import Decimal
@@ -16,10 +16,11 @@ import pytest
 from temporalio import activity
 from temporalio.activity import _Definition
 from temporalio.api.enums.v1 import EventType
-from temporalio.client import WorkflowFailureError
+from temporalio.client import WorkflowFailureError, WorkflowHandle
 from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
-from temporalio.worker import Worker
+from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
+from meta_harness.run_service import workflows
 from meta_harness.run_service.prompt_activities import RunPromptRecord
 from meta_harness.run_service.shared import (
     CANCELED_WITH_ATTEMPTS,
@@ -27,9 +28,12 @@ from meta_harness.run_service.shared import (
     CleanupResult,
     HarnessRequest,
     HarnessResult,
+    OperatorMessage,
     RouteRequest,
     RouteResult,
     RunTaskInput,
+    SlotRequest,
+    TaskStatusRequest,
 )
 from meta_harness.run_service.workflows import RunTask
 
@@ -39,11 +43,20 @@ from .test_review_loop import AUTHOR, QUEUE, REVIEWER_A, REVIEWER_B, Script, env
 from .waits import beating, until
 
 
-def _asked_to_cancel(events: list) -> bool:
-    """Whether the workflow has taken its cancel in."""
-    asked = [e.event_id for e in events if e.event_type == EventType.EVENT_TYPE_WORKFLOW_EXECUTION_CANCEL_REQUESTED]
+def _took_in(events: list, kind: int) -> bool:
+    """Whether the workflow has gone on from its last event of this kind."""
+    came = [e.event_id for e in events if e.event_type == kind]
     took = [e.event_id for e in events if e.event_type == EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED]
-    return bool(asked and took and took[-1] > asked[-1])
+    return bool(came and took and took[-1] > came[-1])
+
+
+def _asked_to_cancel(events: list) -> bool:
+    return _took_in(events, EventType.EVENT_TYPE_WORKFLOW_EXECUTION_CANCEL_REQUESTED)
+
+
+def _failed(events: list) -> bool:
+    """Whether the workflow knows that an attempt failed for good."""
+    return _took_in(events, EventType.EVENT_TYPE_ACTIVITY_TASK_FAILED)
 
 
 @dataclass
@@ -58,6 +71,10 @@ class Failing(Task):
     cleaning: asyncio.Event = field(default_factory=asyncio.Event)
     cleaned: asyncio.Event | None = None
     records: list[AttemptRecord] = field(default_factory=list)
+    # The runs whose record is refused for good.
+    refused: tuple[str, ...] = ()
+    # Stand-ins of the test's own, in place of those of the same name.
+    extra: list[Callable] = field(default_factory=list)
 
     def activities(self) -> list:
         by_name = {_Definition.from_callable(a).name: a for a in super().activities()}
@@ -84,18 +101,20 @@ class Failing(Task):
                 return await by_name["run_harness"](request)
 
         @activity.defn(name="cleanup_run")
-        async def cleanup_run(run_id: str) -> CleanupResult:
+        async def cleanup_run(run_id: str, grant: str = "") -> CleanupResult:
             self.cleaning.set()
             if self.cleaned is not None:
                 await self.cleaned.wait()
-            return await by_name["cleanup_run"](run_id)
+            return await by_name["cleanup_run"](run_id, grant)
 
         @activity.defn(name="record_attempt")
         async def record_attempt(record: AttemptRecord) -> None:
             self.records.append(record)
+            if record.attempt.run_id.endswith(self.refused or ("none",)):
+                raise ApplicationError("the event service refused the record", type="Refused", non_retryable=True)
             await by_name["record_attempt"](record)
 
-        own = [route, record_prompt, run_harness, cleanup_run, record_attempt]
+        own = [route, record_prompt, run_harness, cleanup_run, record_attempt, *self.extra]
         names = {_Definition.from_callable(a).name for a in own}
         return [*(a for name, a in by_name.items() if name not in names), *own]
 
@@ -105,15 +124,19 @@ class Failing(Task):
         when: Callable[[list], bool],
         record: str = "",
         cancel: bool = False,
+        first: Callable[[WorkflowHandle], Awaitable[None]] | None = None,
+        **worker: object,
     ) -> BaseException | None:
         """Runs the task, fails its last attempt once `when` says so of its history, and returns what the workflow
-        failed with. cancel: the task is canceled too, once the first run stopped for that is being cleaned up."""
+        failed with. cancel: the task is canceled too, once the first run stopped for that is being cleaned up. first:
+        what happens to the task before that failure, which leaves a run in its cleanup until the failure is known."""
         async with Worker(
             env.client,
             task_queue=QUEUE,
             workflows=[RunTask],
             activities=self.activities(),
             max_heartbeat_throttle_interval=timedelta(milliseconds=50),
+            **worker,
         ):
             handle = await env.client.start_workflow(
                 RunTask.run,
@@ -128,9 +151,17 @@ class Failing(Task):
             async def told() -> bool:
                 return _asked_to_cancel((await handle.fetch_history()).events)
 
+            async def failed() -> bool:
+                return _failed((await handle.fetch_history()).events)
+
             try:
                 await until(so, "where its last attempt fails")
+                if first is not None:
+                    await first(handle)
                 self.fails.set()
+                if first is not None:
+                    await until(failed, "the failure of its last attempt")
+                    self.cleaned.set()
                 if cancel:
                     await asyncio.wait_for(self.cleaning.wait(), 30)
                     await handle.cancel()
@@ -205,3 +236,45 @@ async def test_a_cancel_as_the_attempts_are_stopped_leaves_no_run_out(env):  # n
     assert task.told() == {"run-1": ("completed", Decimal("1.00")), "run-2": ("", Decimal("0.70"))}
     assert task.recorded() == ["run-1", "run-2"]
     assert isinstance(failure, CancelledError) and task.statuses == ["running", "canceled"]
+
+
+async def test_a_record_that_is_refused_for_good_leaves_the_other_attempts_recorded(env):  # noqa: F811 - the fixture
+    task = Failing(Script(), attempts=2, refused=("run-1",))
+
+    failure = await task.fail(env, lambda events: True)
+
+    assert task.recorded() == ["run-1", "run-2"] and task.told() == {"run-2": ("completed", Decimal("1.00"))}
+    assert isinstance(failure, ActivityError) and "refused the record" in str(failure.cause)
+
+
+async def test_a_run_that_is_being_recorded_is_not_cut_short(env, monkeypatch):  # noqa: F811 - the fixture
+    """The run waited for a slot to be started again, its goal paused, and its task could not say so. It was stopped and
+    was being closed for that as another attempt failed."""
+    task = Failing(Script(), ends={"run-1": ["harness_error"], "run-2": [""]}, cleanups=["1.20", "1.20"])
+    task.cleaned = asyncio.Event()
+    asked: list[str] = []
+
+    @activity.defn(name="ask_run_slot")
+    async def ask_run_slot(request: SlotRequest) -> bool:
+        asked.append(request.run_id)
+        return asked.count(request.run_id) == 1
+
+    @activity.defn(name="set_task_status")
+    async def set_task_status(request: TaskStatusRequest) -> str:
+        if request.reason_kind == "paused_with_goal":
+            raise ApplicationError("the task service refused the status", type="Refused", non_retryable=True)
+        return request.status
+
+    task.extra = [ask_run_slot, set_task_status]
+
+    async def pause(handle: WorkflowHandle) -> None:
+        await until(lambda: len(asked) > 3, "the run's wait for a slot")
+        await handle.signal(RunTask.operator_message, OperatorMessage(message_id=1, text="", when="pause"))
+        await asyncio.wait_for(task.cleaning.wait(), 30)
+
+    # The activities that go on meanwhile keep the server's clock from skipping the wait before a run is started again.
+    monkeypatch.setattr(workflows, "WORKER_RESTART_WAIT", timedelta(milliseconds=50))
+    await task.fail(env, task.beside, first=pause, workflow_runner=UnsandboxedWorkflowRunner())
+
+    assert task.told() == {"run-1": ("harness_error", Decimal("1.20")), "run-2": ("", Decimal("1.20"))}
+    assert task.recorded() == ["run-1", "run-2"]

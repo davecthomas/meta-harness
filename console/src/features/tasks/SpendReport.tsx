@@ -19,11 +19,13 @@ export function cachedShare(input: number | null, cached: number | null): string
   return share(cached / input);
 }
 
-// How a run ended that has no result to say it: it was canceled, or it failed after it had worked, or it never started.
-function endedWithoutResult(run: TaskSpend["runs"][number]): string {
-  if (run.decision === "canceled") return "canceled";
-  if (Number(run.usd) > 0 || run.turns) return "failed";
-  return "did not start";
+// How a run ended, in the table's words. One with no result was canceled or failed: nothing here says that it never
+// started.
+function ended(run: TaskSpend["runs"][number]): string {
+  if (run.decision === "paused") return "paused";
+  if (run.status === "FINISHED") return "finished";
+  if (handedOver(run)) return "handed over";
+  return run.status ?? (run.decision === "canceled" ? "canceled" : "failed");
 }
 
 // Where a task's money went: each run with its kind, turns, tokens and cost, the most expensive marked, and the
@@ -86,7 +88,7 @@ export function SpendReport({ taskId }: { taskId: string }) {
                 </Group>
                 <Progress aria-label="Cost against the costliest run" value={costliest ? (100 * usd) / costliest : 0} size="xs" mt={4} />
               </Table.Td>
-              <Table.Td><Text size="xs" c={run.status === "FINISHED" || handedOver(run) ? "dimmed" : "red"}>{run.status === "FINISHED" ? "finished" : handedOver(run) ? "handed over" : <>{run.status ?? endedWithoutResult(run)}{run.end_reason ? <> (<AsWritten>{run.end_reason}</AsWritten>)</> : null}</>}</Text></Table.Td>
+              <Table.Td><Text size="xs" c={run.status === "FINISHED" || handedOver(run) ? "dimmed" : "red"}>{ended(run)}{run.end_reason && run.status !== "FINISHED" && !handedOver(run) ? <> (<AsWritten>{run.end_reason}</AsWritten>)</> : null}</Text></Table.Td>
             </Table.Tr>
           );
         })}
