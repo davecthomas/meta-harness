@@ -15,7 +15,6 @@ from fastapi.testclient import TestClient
 
 from meta_harness import access_levels, auth, db, work
 from meta_harness.config.kinds import KINDS
-from meta_harness.costs import restart
 from meta_harness.events.service import create_app as events_app
 from meta_harness.planner.service import create_app
 from meta_harness.scheduler.service import create_app as scheduler_app
@@ -131,20 +130,27 @@ def test_the_planner_answers_each_area_as_the_edge_does(planner):
     assert wrong == [], "\n".join(wrong)
 
 
-def test_scale_and_cost_says_who_asked_for_a_restart_only_to_a_reader_of_the_users(planner):
-    """Scale and cost is totals alone, which everyone reads. The email of whoever pressed Restart is a person's."""
+def test_scale_and_cost_says_who_added_a_server_only_to_a_reader_of_the_users(planner):
+    """Scale and cost is totals alone, which everyone reads. The email of whoever pressed Add a server is a person's."""
     with db.connect(autocommit=True) as conn:
         conn.execute("DELETE FROM costs.size_ask")
-        restart.ask(conn, "e2-highmem-8", "ada@example.com", datetime.now(UTC))
+        conn.execute(
+            "INSERT INTO costs.size_ask (asked_at, machine_type, servers, asked_by, tries, settled_at, outcome) "
+            "VALUES (%s, '', '{\"mh-server-1\": \"e2-highmem-8\"}', 'ada@example.com', 3, now(), 'failed')",
+            (datetime.now(UTC),),
+        )
     try:
         admin, *others = [planner.get("/v1/costs/scale", headers=_as(role)) for role in ("admin", *ROLES)]
     finally:
         with db.connect(autocommit=True) as conn:
             conn.execute("DELETE FROM costs.size_ask")
-    assert admin.status_code == 200 and admin.json()["ask"]["asked_by"] == "ada@example.com"
+    assert admin.status_code == 200, admin.text
+    [asked] = admin.json()["resizes"]
+    assert asked["asked_by"] == "ada@example.com" and asked["added"] == ["Server 1"]
     for other in others:
         assert other.status_code == 200, other.text
-        assert "ada@example.com" not in other.text and other.json()["ask"]["machine_type"] == "e2-highmem-8"
+        [told] = other.json()["resizes"]
+        assert "ada@example.com" not in other.text and told["added"] == ["Server 1"]
         assert other.json()["sizes"] == admin.json()["sizes"]
 
 

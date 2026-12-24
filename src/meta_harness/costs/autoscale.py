@@ -385,7 +385,7 @@ def needs(conn: psycopg.Connection, now: datetime) -> dict[str, Any]:
     room = None
     if plan and stands.case in (OFF_MORE, OFF_LESS):
         going = {name: fleet.there[name].machine_type for name in stands.goes}
-        costs = kind.usd_per_month if adds and kind else fleet.budget.cost(going)
+        costs = kind.usd_per_month * stands.more if adds and kind else fleet.budget.cost(going)
         room = {
             "add": stands.more if adds else 0,
             "remove": stands.goes[0] if stands.goes else "",

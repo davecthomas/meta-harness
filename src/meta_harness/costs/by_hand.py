@@ -25,7 +25,7 @@ import psycopg
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel, ConfigDict, Field
 
-from meta_harness import clients, db, display, errors
+from meta_harness import clients, db, display, errors, passes
 from meta_harness.config import advanced
 from meta_harness.config import store as config
 from meta_harness.costs import added, autoscale, fleet as fleets, restart
@@ -64,17 +64,20 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
                 "Say one thing to do with the servers.", "Send add, remove, keep, now or limit, and nothing else."
             )
         with Work.for_deployment("a sysadmin's change of the servers").run():
+            asked, why = None, ""
             if body.limit is not None:
                 await asyncio.to_thread(_set_limit, body.limit, who, events)
-                return {"started": False, "why": ""}
-            repo = restart.known_repo()
-            asked = await asyncio.to_thread(_change, body, who, events)
-            why = await restart.started(asked, repo) if asked else ""
+            else:
+                repo = restart.known_repo()
+                if asked := await asyncio.to_thread(_change, body, who, events):
+                    why = await restart.started(asked, repo)
+            # The pass tells every page and what needs the sysadmins of the change now, not at its next turn.
+            await passes.part(autoscale.NAME, lambda: autoscale.turn(events))
         return {"started": asked is not None and not why, "why": why}
 
 
 def _set_limit(limit: int, who: str, events: Any) -> None:
-    """Saves the limit. The planner's pass reads it as it changes, and asks for what it then holds.
+    """Saves the limit. The turn of the pass after it asks for what it then holds.
 
     Raises:
         YoursToFix: The limit is outside what a sysadmin may set.

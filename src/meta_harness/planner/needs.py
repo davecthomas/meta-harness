@@ -485,18 +485,18 @@ def invites_part() -> list[dict]:
         return []
 
 
-def resize_part() -> list[dict]:
-    """What the VM's size needs of a sysadmin, from the size the planner last worked out (costs/autoscale.py): another
-    size with auto-scaling off, a size limit to pick again, and a move Muxxy could not make."""
+def servers_part() -> list[dict]:
+    """What the servers for task sandboxes need of a sysadmin (costs/autoscale.py needs): one to add or remove with
+    auto-scaling off, a limit the work needs more than, and a change Muxxy could not make."""
     from meta_harness.costs import autoscale
 
     try:
         with db.session(autocommit=True) as conn:
             found = autoscale.needs(conn, datetime.now(UTC))
         return [
-            *actions.for_resize(found["due"]),
-            *actions.for_size_limits(found["sizes"]),
-            *actions.for_failed_resize(found["failed"]),
+            *actions.for_servers(found["room"]),
+            *actions.for_servers_limit(found["limit"]),
+            *actions.for_failed_servers(found["failed"]),
         ]
     except Exception as err:  # noqa: BLE001 - the other needs are still the answer
         log.warning("could not read the size of VM the work needs: %s", err, extra={"problem": "defect"})
@@ -585,9 +585,9 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     # Only a sysadmin changes users, so only a sysadmin is asked, and each one sees every unsent invite.
     if owners.changes_area(access_levels.USERS):
         found += [{**need, "goal": ""} for need in invites_part()]
-    # Only a sysadmin changes the VM's size, on the Scale and cost page.
+    # Only a sysadmin adds and removes servers, on the Scale and cost page.
     if owners.changes_area(access_levels.SCALE):
-        found += [{**need, "goal": ""} for need in resize_part()]
+        found += [{**need, "goal": ""} for need in servers_part()]
     # Held work is in no need, whatever listed it: the served list is the last word.
     waits = {item["task_id"] for item in held if item["task_id"]} | {item["ref"] for item in held if item["ref"]}
     found = [
