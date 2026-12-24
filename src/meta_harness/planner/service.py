@@ -3800,7 +3800,8 @@ def create_app(
 
         Both of the tab's answers count the same facts, kept by who may see them until an event that changes a count
         (activity.CHANGED_BY). Then the last facts are counted while new ones are read, and the answer says so with
-        `renewing`, for the console to read it again."""
+        `renewing`, for the console to read it again. A Muxxy dev waits for the new ones: they read teammates' goals,
+        and one they may no longer read must not show from what was kept."""
 
         def read() -> activity.Facts:
             with inbound.reading("the tasks", "Reload the page to try again"):
@@ -3810,15 +3811,16 @@ def create_app(
         async def build() -> tuple[activity.Facts, bool]:
             return await asyncio.to_thread(read), True
 
-        found, renewing = await activity_answers.at_once(
-            "repos activity",
-            # With mine on, the asker too, so one sysadmin is never served another's Only mine.
-            (mine, who.strip().lower() if mine else ""),
-            kept.audience(owners.asking_role(), who),
-            build,
-            on=activity.CHANGED_BY,
-            seconds=activity.KEPT_SECONDS,
-        )
+        # With mine on, the asker too, so one sysadmin is never served another's Only mine.
+        key, seen_by = (mine, who.strip().lower() if mine else ""), kept.audience(owners.asking_role(), who)
+        keeps = activity.KEPT_SECONDS
+        if owners.asking_role() == access_levels.MUXXY_DEV:
+            on = (*activity.CHANGED_BY, *activity.READERS_CHANGED_BY)
+            found, renewing = await activity_answers.answer_async(key, seen_by, build, on=on, seconds=keeps), False
+        else:
+            found, renewing = await activity_answers.at_once(
+                "repos activity", key, seen_by, build, on=activity.CHANGED_BY, seconds=keeps
+            )
         answer = await asyncio.to_thread(count, found)
         return {**answer, "renewing": True} if renewing else answer
 

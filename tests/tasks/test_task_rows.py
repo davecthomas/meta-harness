@@ -136,3 +136,5 @@ def test_a_brief_list_holds_each_tasks_own_facts_and_nothing_a_page_adds(api, ev
     assert {ready["id"], queued["id"]} <= found.keys() and set(found[ready["id"]]) == facts | {"ended"}
     assert found[ready["id"]] == {key: full[key] for key in found[ready["id"]]}, "the same facts as the full row"
     assert queued["id"] not in brief(pr=True) and queued["id"] in brief(pr=False)
+    # Sorted by run time the list is read another way. In full, that way would show spend no reader's rule was applied to.
+    assert set(brief(sort="running_time")[ready["id"]]) == facts | {"ended"}

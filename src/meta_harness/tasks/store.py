@@ -65,6 +65,7 @@ COLUMNS = (
     "kind"
 )
 # What a count of many tasks reads of each: which it is, whose, where and when, how it stands, and its pull request.
+# It is served as it is stored, so it holds no spend, which some who read a task may not see (owners.hide_spend).
 BRIEF = "id, goal_id, repo, title, status, pr_url, created_at"
 # A task's short name: at most this many words and characters, so it fits where an id did.
 NAME_WORDS = 4

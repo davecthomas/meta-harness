@@ -15,6 +15,7 @@ from meta_harness.planner import tracker as tracker_module
 from meta_harness.planner.service import create_app
 from meta_harness.planner.tracker import Issue, depends_on
 from meta_harness.tasks.client import TaskApiError
+from meta_harness.tasks.store import BRIEF
 from meta_harness.trackers.base import with_section
 import checks_said
 
@@ -230,6 +231,8 @@ class FakeTasks:
         found = self.list(statuses, goal_id, len(self.tasks))
         if pr is not None:
             found = [task for task in found if bool(task.get("pr_url")) is pr]
+        if brief:
+            found = [{key: task[key] for key in BRIEF.split(", ") if key in task} for task in found]
         return {"tasks": found[offset : offset + limit], "total": len(found), "offset": offset, "limit": limit}
 
 

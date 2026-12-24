@@ -424,7 +424,7 @@ def test_a_dropped_answer_is_served_at_once_while_the_next_is_built_behind_it():
     asyncio.run(run())
 
 
-def test_a_build_behind_the_last_answer_that_fails_is_told_to_the_next_who_asks():
+def test_a_build_behind_the_last_answer_that_fails_is_told_once_and_to_the_next_who_asks(caplog):
     answers = kept.Answers()
     down = False
 
@@ -442,8 +442,11 @@ def test_a_build_behind_the_last_answer_that_fails_is_told_to_the_next_who_asks(
         assert await ask() == ("built", False)
         down = True
         kept.recorded("goal_met")
-        assert await ask() == ("built", True)
+        assert [await ask() for _ in range(5)] == [("built", True)] * 5
         await passes.settled()
+        assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 1, (
+            "one build failed, however many asked"
+        )
         with pytest.raises(ConnectionError):
             await ask()
         down = False

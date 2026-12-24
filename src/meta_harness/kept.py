@@ -106,6 +106,8 @@ class Answers:
         # The last good answer for each audience and key, with the time it stops standing in for a failed build.
         self._last: OrderedDict[tuple, tuple[Any, float]] = OrderedDict()
         self._flights: dict[tuple, _Flight] = {}
+        # The build under way behind each last answer (`at_once`), so many who ask start one.
+        self._behind: dict[tuple, asyncio.Task[Any]] = {}
         self._clears = 0
         self._bumps: dict[str, int] = {}
         self._lock = threading.Lock()
@@ -263,7 +265,10 @@ class Answers:
         (data.ts). With no last answer, the caller waits for the build, as in `answer_async`.
 
         A build behind it that fails takes the last answer with it. So the next who asks waits for a build and is told
-        why it fails, and no page shows an old answer as if it were the newest."""
+        why it fails, and no page shows an old answer as if it were the newest.
+
+        The last answer was built from what `who` could read then. Someone who can lose the right to read part of it
+        asks with `answer_async`, which never serves what a change dropped."""
 
         def built() -> Awaitable[T]:
             return self.answer_async(key, who, build, kinds, seconds, last_good=LAST_SECONDS, on=on)
@@ -281,7 +286,10 @@ class Answers:
         last = self.last(key, who) if kept_now is None else None
         if kept_now is not None or last is None:
             return await built(), False
-        passes.once(name, behind(), everywhere=True)
+        under_way = self._behind.get((who, *key))
+        if under_way is None or under_way.done():
+            self._behind = {of: task for of, task in self._behind.items() if not task.done()}
+            self._behind[(who, *key)] = passes.once(name, behind(), everywhere=True)
         return last, True
 
     def drop(self, *kinds: str) -> None:

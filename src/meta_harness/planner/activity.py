@@ -33,6 +33,8 @@ MERGE_TYPES = ("pull_request_merged",)
 # The events that change what the tab counts (Facts): those it counts, and the making of a task, which may hold a pull
 # request from the start (kinds.ADOPTED). No other event of a task or a goal changes a count, so none drops what is kept.
 CHANGED_BY = (*EVENT_TYPES, "goal_met", "task_created")
+# The events after which someone may no longer read a goal they read before: its repos changed, or its owner's role did.
+READERS_CHANGED_BY = ("goal_changed", "user_role_changed", "user_deprovisioned")
 # The longest the facts are kept with no such event, such as when a task starts over and its pull request leaves it.
 KEPT_SECONDS = 600.0
 
