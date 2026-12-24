@@ -614,7 +614,7 @@ def test_the_task_policy_is_a_kind_whose_parallel_limit_the_vm_caps(client, monk
     refused = client.put("/v1/config/task_policy", json={"document": too_many})
     assert refused.status_code == 422
     assert refused.json()["detail"]["reasons"] == [
-        "max_parallel 13 is more than the 12 task sandboxes the server can run. Set it to 12 or fewer"
+        "max_parallel 13 is more than the 12 task sandboxes the servers can run. Set it to 12 or fewer"
     ]
 
     gone = {**policy, "review": {**policy["review"], "reviewers": ["harness:pi-gone/claude:claude-opus-5-5"]}}
@@ -681,6 +681,62 @@ def test_a_policy_the_vm_outgrew_runs_on_the_room_left_and_says_so_until_it_fits
     assert client.put("/v1/config/task_policy", json={"document": {**policy, "max_parallel": 10}}).status_code == 200
     assert store.max_parallel(report=True) == 10
     assert fallback.DEFAULTED == {} and sent[-1] == {} and len(sent) == 3
+
+
+def test_added_servers_raise_the_limit_and_one_that_stops_lowers_it_and_makes_no_saved_policy_wrong(
+    client, monkeypatch, caplog
+):
+    from meta_harness import fallback
+    from meta_harness.planner import service as planner_service
+    from meta_harness.scheduler import servers
+
+    def added(now: int, every: int) -> None:
+        """The added servers hold this many task sandboxes: those that answer, and all of them."""
+        monkeypatch.setattr(servers, "added_room", lambda: servers.Room(now, every))
+
+    monkeypatch.setenv("MH_CONFIG_SOURCE", "db")
+    monkeypatch.setenv("MH_MAX_SANDBOXES", "12")
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "_resend", lambda: None)
+    policy = client.get("/v1/config/task_policy").json()["document"]
+    added(14, 14)
+    assert client.get("/v1/config").json()["max_sandboxes"] == planner_service.most_sandboxes() == 26
+    refused = client.put("/v1/config/task_policy", json={"document": {**policy, "max_parallel": 27}})
+    assert refused.json()["detail"]["reasons"] == [
+        "max_parallel 27 is more than the 26 task sandboxes the servers can run. Set it to 26 or fewer"
+    ]
+    saved = {**policy, "max_parallel": 20}
+    assert client.put("/v1/config/task_policy", json={"document": saved}).status_code == 200
+    assert store.max_parallel(report=True) == planner_service.system_max_parallel() == 20
+
+    added(7, 14)
+    assert store.max_parallel(report=True) == planner_service.system_max_parallel() == 19, "one stopped answering"
+    assert fallback.DEFAULTED == {}, "its trouble is told by its own name"
+    assert client.put("/v1/config/task_policy", json={"document": saved}).status_code == 200, "a save still fits"
+
+    added(7, 7)
+    assert store.max_parallel(report=True) == 19, "and then it was removed"
+    assert fallback.DEFAULTED["task_policy.max_parallel"]["default"] == "19"
+    assert [r.getMessage() for r in caplog.records if r.name == store.log.name] == [
+        "the task policy asks for 20 task sandboxes at once, more than the 19 the servers can run. "
+        "Set Task sandboxes at once in the task policy (Configuration) to 19 or fewer"
+    ]
+
+    advanced = client.get("/v1/config/advanced").json()["document"]
+    client.put("/v1/config/advanced", json={"document": {**advanced, "autoscale": True}})
+    added(35, 42)
+    assert store.max_parallel(report=True) == 47 and fallback.DEFAULTED == {}, "with auto-scaling, all that answers"
+
+
+def test_a_deployment_that_sets_no_ceiling_still_has_none(client, monkeypatch):
+    from meta_harness.scheduler import servers
+
+    monkeypatch.setenv("MH_CONFIG_SOURCE", "db")
+    monkeypatch.delenv("MH_MAX_SANDBOXES", raising=False)
+    monkeypatch.setattr(servers, "added_room", lambda: servers.Room(7, 7))
+    policy = client.get("/v1/config/task_policy").json()["document"]
+    assert client.put("/v1/config/task_policy", json={"document": {**policy, "max_parallel": 40}}).status_code == 200
+    assert store.max_parallel(report=True) == 40 and kinds.most_sandboxes() is None
 
 
 def test_with_auto_scaling_on_the_limit_is_the_vms_slots_and_every_reader_says_the_same(client, monkeypatch):

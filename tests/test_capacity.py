@@ -21,6 +21,13 @@ def test_a_machine_holds_what_its_memory_leaves_after_the_services_less_one_for_
     assert capacity.slots(8, 6) == 0
 
 
+def test_a_server_that_holds_only_task_sandboxes_keeps_less_and_no_place_for_smoke():
+    # An e2-highmem-8 has 64 GB, and reports a little less.
+    assert capacity.server_room(62.8, 6) == 7
+    assert [capacity.server_room(memory, 6) for memory in (4, 11.9, 12, 125.3)] == [0, 0, 1, 15]
+    assert capacity.server_room(62.8, 10) == 4
+
+
 def test_the_rule_takes_the_largest_profile_cap_and_the_sandboxes_own_limits():
     profiles = {"lean": {"resources": {"memory_gb": 6}}, "plain": {}, "big": {"resources": {"memory_gb": 10}}}
     assert capacity.largest_sandbox_gb(profiles) == 10

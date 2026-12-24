@@ -81,7 +81,7 @@ from meta_harness.config import api as config_api
 from meta_harness.config import programs as config_programs
 from meta_harness.config import kinds
 from meta_harness.config import store as config_store
-from meta_harness.config.kinds import ConfigError, sandbox_ceiling
+from meta_harness.config.kinds import ConfigError, most_sandboxes
 from meta_harness.github_app import GitHubApps
 from meta_harness import code_hosts
 from meta_harness.run_service import base_failures
@@ -401,8 +401,8 @@ class GoalPatch(BaseModel):
 
 
 def system_max_parallel() -> int | None:
-    """The most sandboxes at once, as the scheduler reads it (config/store.py max_parallel): the task policy's, or the
-    VM's slots with auto-scaling on. None when the policy cannot be read."""
+    """The most sandboxes at once, as the scheduler reads it (config/store.py max_parallel): the task policy's, or
+    what the servers hold with auto-scaling on. None when the policy cannot be read."""
     try:
         return config_store.max_parallel()
     except Exception:  # noqa: BLE001 - the scheduler refuses a bad policy at its own startup
@@ -3861,10 +3861,10 @@ def create_app(
 
     @app.get("/v1/limits")
     def limits(who: str = Depends(operator)) -> dict:
-        """The most sandboxes at once, across all goals, and the VM's ceiling on it. A goal's own limit counts its
-        tasks, so neither bounds it."""
+        """The most sandboxes at once, across all goals, and what the servers hold, the ceiling on it. A goal's own
+        limit counts its tasks, so neither bounds it."""
         try:
-            ceiling = sandbox_ceiling()
+            ceiling = most_sandboxes()
         except ConfigError:
             ceiling = None
         return {

@@ -10,6 +10,9 @@ The rule: the machine keeps CONTROL_PLANE_GB for Postgres, Temporal, Redis, the 
 the services. Each run takes its sandbox, at the largest harness profile's memory cap, and its own Postgres
 (DATABASE_GB). A deploy's smoke task runs beside the most runs the scheduler admits, so one run more must fit.
 
+A server that holds only task sandboxes keeps SYSTEM_GB and no place for a smoke task, which runs on the main server
+(`server_room`).
+
 It reads only the standard library, so boot runs it with the system's Python before any release is installed.
 """
 
@@ -23,6 +26,8 @@ from typing import Any
 
 # What the machine keeps for everything but the runs.
 CONTROL_PLANE_GB = 16
+# What a server that holds only task sandboxes keeps: the system, Docker, its sandbox agent and its egress proxy.
+SYSTEM_GB = 4
 # A run's database: its data is in memory, so this is its disk too (run_service/sandbox.py).
 DATABASE_GB = 2
 # A run's sandbox when its harness profile names no memory cap.
@@ -39,6 +44,12 @@ def slots(memory_gib: float, sandbox_gb: float) -> int:
     divided by a run's sandbox and database, less one for a deploy's smoke task. Never below 0."""
     per_run = sandbox_gb + DATABASE_GB
     return max(0, math.floor((memory_gib - CONTROL_PLANE_GB) / per_run) - 1)
+
+
+def server_room(memory_gib: float, sandbox_gb: float) -> int:
+    """The runs a server that holds only task sandboxes runs at once, by the same rule: what the system leaves, divided
+    by a run's sandbox and database. Never below 0."""
+    return max(0, math.floor((memory_gib - SYSTEM_GB) / (sandbox_gb + DATABASE_GB)))
 
 
 def largest_sandbox_gb(profiles: dict[str, Any]) -> float:

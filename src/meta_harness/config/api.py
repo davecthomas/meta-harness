@@ -49,7 +49,7 @@ from meta_harness.config.kinds import (
     MAX_TASK_USD,
     ConfigError,
     default_task_ceiling,
-    sandbox_ceiling,
+    most_sandboxes,
 )
 from meta_harness.config.models import catalog, embedding_catalog
 from meta_harness.planner import repos
@@ -150,7 +150,7 @@ def router(
                 "repos": repos.as_deployment(tuned, listed),
             }
         try:
-            ceiling = sandbox_ceiling()
+            ceiling = most_sandboxes()
         except ConfigError:
             ceiling = None
         return {
