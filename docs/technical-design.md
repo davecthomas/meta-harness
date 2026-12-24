@@ -5153,11 +5153,12 @@ forwards the request with its service key. The receiving service checks the key 
 - **What a sysadmin reads:** every user's goal, with its tasks, events and spend, while their request reads widely
   (`inbound.reads_every_goal`, `Work.reading`, `access_levels.WHILE_READING`). It does when it only reads (`GET`,
   `HEAD` or `OPTIONS`) and is about one goal, task or run (its path or query names `goal_id`, `task_id` or
-  `run_id`), or lists every goal (`@inbound.lists_every_goal`: `GET /v1/goals`, `GET /v1/activity` and `GET /v1/activity/merged`). A service's request reads
+  `run_id`), or lists every goal's work (`@inbound.lists_every_goal`: `GET /v1/goals`, `GET /v1/activity`,
+  `GET /v1/activity/merged` and `GET /v1/costs/scale/servers`). A service's request reads
   widely when the user's request it serves did (`X-MH-For-Reading`). Every other list holds the goals their role
   reads without it: the Tasks page, Search, costs, needs, the Overview and the console's stream of
-  changes. So a goal's page, its Work tab and a task's page read any user's, and only the Goals page and the Repos page's
-  Activity tab list another user's work. Any other request, and Talk with Muxxy, is a change: another user's goal is none of the sysadmin's there,
+  changes. So a goal's page, its Work tab and a task's page read any user's, and only the
+  Goals page, the Repos page's Activity tab and Servers on the Scale and cost page list another user's work. Any other request, and Talk with Muxxy, is a change: another user's goal is none of the sysadmin's there,
   and answers 404. What is one person's own stays theirs: their keys, settings, GitHub connection, Talk lines and
   Overview report. A goal's needs are those of whoever may change it (`needs.for_reader`), and a read writes nothing
   on the reader's keys for a goal they may not change: no update, narrative, next step or plan collecting. Another
@@ -5789,7 +5790,7 @@ both raises an error.
   `costs/vm_use.py`): the sandboxes in use of the most that may be alive, what waits for one (each run that asked for a
   slot and has none, and each queued task held for the limit alone) with when the longest wait began, and the tasks in
   flight. It is a read of its own: every task's change makes it out of date, and the sizes, the demand and the resizes
-  of `GET /v1/costs/scale` are slow to work out. The page counts the wait up itself. While the scheduler drains, it says
+  of `GET /v1/costs/scale` are slow to work out. The page reads it every 15 seconds too, as it does Servers below. The page counts the wait up itself. While the scheduler drains, it says
   who set the drain, why and until when. One line says the most memory a run used of what is kept for it and how many
   sandboxes reached their own limit (`memory`, from `scheduler.sandbox_slot`). Resizes lists each size a person
   or Muxxy asked for and each change of size in the last 90 days, with who asked, how it went and how long no sandbox
@@ -5797,6 +5798,20 @@ both raises an error.
   `kill_switch_changed` events. Who asked is a person, so only a reader of the users is told the name
   (`resizes.unnamed`), and the page then says a sysadmin asked. A resize Muxxy asked for by itself names no person,
   so every viewer is told.
+- **Servers:** under those figures, the page shows each server that runs task sandboxes (`ScaleServers.tsx`,
+  `GET /v1/costs/scale/servers`, `costs/server_use.py`). A block has the server's name, machine type and state, how many
+  of its task sandboxes are in use, and one box for each it can run.
+  - The states are Ready, Starting, Updating, Finishing its tasks, Not answering and Not ready (`servers.shown`). Ready
+    follows the rule that gives runs a server (`servers._takes`). A look that failed and a task sandbox that did not
+    start keep new runs off a server for a while. Muxxy handles both by itself, so the page shows neither. A server
+    whose looks have all failed for a minute reads Not answering.
+  - Only a reader of the users gets the tasks: one row for each task sandbox in use, what waits for one, and why a
+    server is not ready. Others get the blocks and their counts. What waits is in the order the scheduler starts it
+    (`admission.fair_order`): the first 50, with how many wait in all.
+  - The boxes add up to the sandboxes in use above. A server that is gone keeps its block while a run holds a place on
+    it. One transaction reads the places and what waits, so no run is in a box and waiting at once.
+  - The page reads it on each change of a task or of the configuration, and every 15 seconds, as often as the scheduler
+    looks at the servers. No event says that a server stopped, or that another user's task got a task sandbox.
 - **The size the demand calls for:** `costs/sizing.py` works it out from each minute's demand
   (`scheduler.demand_minute`), where demand is the sandboxes alive and the work waiting for one:
   - A day's demand is the most sandboxes wanted for 10 minutes in a row: the lowest minute of each such run of minutes,
