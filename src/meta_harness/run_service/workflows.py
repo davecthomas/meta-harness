@@ -177,6 +177,8 @@ with workflow.unsafe.imports_passed_through():
         ASKED_FINDINGS,
         ASKED_SECURITY,
         ALREADY_DONE_REASON,
+        CANCELED_WITH_ATTEMPTS,
+        CANCELED_WITH_TASK,
         NEEDS_PERSON,
         needs_change,
         needs_person,
@@ -494,6 +496,9 @@ class RunTask:
         self._live: dict[str, str] = {}
         # The runs whose cancel was counted (_record_canceled), so a run is counted once wherever its cancel came.
         self._canceled_runs: set[str] = set()
+        # Whether a parallel attempt failed for good, so the ones beside it were stopped. Each then ends as one its task's
+        # cancel stops does, though the workflow was not canceled (_stop_beside). Data only.
+        self._stopped_beside = False
         # What a retried task's first run goes on from, when the task was sent back after a failure that was not the
         # work's and the run left work (_kept_work). Data only: set where it is decided.
         self._go_on: _GoOn | None = None
@@ -1186,9 +1191,10 @@ class RunTask:
                 raise
 
     def _is_cancel(self, err: BaseException) -> bool:
-        """Whether the error is the workflow's cancel, which the SDK raises bare or as the failure of the activity it
-        ended. A worker that lets go of the workflow raises it bare too, with no cancel to act on."""
-        if workflow.cancellation_reason() is None:
+        """Whether the error is the workflow's cancel, or the stop of an attempt beside one that failed (_stop_beside).
+        The SDK raises both bare or as the failure of the activity they ended. A worker that lets go of the workflow
+        raises it bare too, with no cancel to act on."""
+        if workflow.cancellation_reason() is None and not self._stopped_beside:
             return False
         return isinstance(err, asyncio.CancelledError) or isinstance(getattr(err, "cause", None), CancelledError)
 
@@ -1625,7 +1631,9 @@ class RunTask:
         its paused goal stopped holds, and goes on from its own work once the goal resumes (_attempt).
 
         A cancel ends the wait for them at the first one it stops. Those that had finished are recorded all the same,
-        and so is each one it stops, before it goes on. Behind a patch, asked for only then."""
+        and so is each one it stops, before it goes on. Behind a patch, asked for only then. An attempt whose activity
+        fails for good ends the wait too, and then the task: the ones beside it are stopped and recorded first
+        (_stop_beside). Behind a patch of its own, asked for only then."""
         info = workflow.info()
         # Behind a patch: numbered from 1 again, a sent-back task's attempts took its earlier runs' ids, and the
         # run table and the event service kept the earlier runs and dropped these.
@@ -1650,10 +1658,11 @@ class RunTask:
         try:
             runs = await asyncio.gather(*going)
         except (asyncio.CancelledError, ActivityError) as err:
-            if self._is_cancel(err) and workflow.patched("cancel-meets-parallel"):
-                ended = await asyncio.gather(*going, return_exceptions=True)
-                for record in self._last_records(picked, ended, route_result.tier) if self._task_id else []:
-                    await self._store_canceled(record)
+            if self._is_cancel(err):
+                if workflow.patched("cancel-meets-parallel"):
+                    await self._record_ended(going, picked, route_result.tier)
+            elif isinstance(err, ActivityError) and workflow.patched("failure-meets-parallel"):
+                await self._stop_beside(going, picked, route_result.tier)
             raise
         records = self._last_records(picked, runs, route_result.tier)
         attempts.extend(record.attempt for record in records)
@@ -1687,6 +1696,26 @@ class RunTask:
         candidate, harness = finished[number]
         self._current_run_id = harness.run_id
         return await self._finish(request, prepared, route_result, candidate, harness, number, attempts, limit, spent)
+
+    async def _stop_beside(self, going: "list[asyncio.Future[_LastRun]]", picked: list[Candidate], tier: str) -> None:
+        """Stops the attempts beside one that failed for good, and records every run that has no record yet. The task
+        then fails, so none of them could be picked. A cancel of the task meanwhile waits until they are recorded."""
+        self._stopped_beside = True
+        for attempt in going:
+            attempt.cancel()
+        recorded = asyncio.ensure_future(self._record_ended(going, picked, tier))
+        try:
+            await asyncio.shield(recorded)
+        except asyncio.CancelledError:
+            await recorded
+            raise
+
+    async def _record_ended(self, going: "list[asyncio.Future[_LastRun]]", picked: list[Candidate], tier: str) -> None:
+        """Waits until every parallel attempt has ended, once they were stopped, and records each last run that has no
+        record yet."""
+        ended = await asyncio.gather(*going, return_exceptions=True)
+        for record in self._last_records(picked, ended, tier) if self._task_id else []:
+            await self._store_canceled(record)
 
     def _last_records(
         self, picked: list[Candidate], ended: "Sequence[_LastRun | BaseException]", tier: str
@@ -3903,9 +3932,11 @@ class RunTask:
         self._live[run_id] = kind
 
     def _cancel_came(self) -> bool:
-        """Whether the workflow's cancel has come, for a run that ended on its own as it came. Behind a patch,
-        asked for only once a cancel has come, so a workflow never canceled replays as it ran."""
-        return workflow.cancellation_reason() is not None and workflow.patched("cancel-meets-run-end")
+        """Whether the workflow's cancel has come, or an attempt beside this run failed (_stop_beside), for a run that
+        ended on its own as it came. Behind a patch, asked for only once one has come, so any other workflow replays as
+        it ran."""
+        came = workflow.cancellation_reason() is not None or self._stopped_beside
+        return came and workflow.patched("cancel-meets-run-end")
 
     async def _stop_if_canceled(
         self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None, end: str
@@ -4000,7 +4031,7 @@ class RunTask:
     async def _record_canceled(
         self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None, end: str = ""
     ) -> None:
-        """Counts a run canceled with its workflow, once: cleanup_run stops it and reads what it spent, kept when
+        """Counts a run canceled with its workflow, or stopped beside an attempt that failed, once: cleanup_run stops it and reads what it spent, kept when
         run_harness revoked its grant, and a Task API task records it as its attempt, which its goal's spend adds
         up. A cleanup that fails leaves the cost unknown, so the run counts its whole spend limit. The record
         waits out an outage (RUN_COST_RETRY). A record refused for good is logged, and the task still ends
@@ -4030,7 +4061,7 @@ class RunTask:
             candidate=candidate.label,
             run_id=run_id,
             decision="final",
-            detail="canceled with its task",
+            detail=CANCELED_WITH_ATTEMPTS if self._stopped_beside else CANCELED_WITH_TASK,
             spent_usd=str(spent),
         )
         await self._store_canceled(AttemptRecord(self._task_id, canceled, candidate, None))

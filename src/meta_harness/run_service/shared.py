@@ -347,6 +347,12 @@ class CleanupResult:
     sandbox_left: str = ""
 
 
+# How a canceled run's record reads. Its decision is `final`, which other ends share, so these words tell it apart
+# (tasks/spend.py).
+CANCELED_WITH_TASK = "canceled with its task"
+CANCELED_WITH_ATTEMPTS = "canceled because another attempt failed"
+
+
 @dataclass
 class Attempt:
     """One tier candidate the workflow tried, and how the Decide step read the outcome."""
