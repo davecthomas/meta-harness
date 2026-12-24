@@ -242,14 +242,13 @@ the plan or raising the budget.
   cost by the hour or the day, and narrows to the users picked. It opens on AI costs, and
   **All** adds the Google Cloud bill, totaled by cloud service. A folded section at the
   bottom compares Muxxy's cost with other coding harnesses.
-- **Scale and cost:** the sysadmin's Scale and cost page lists each machine type the VM can run
-  on. For each one it shows how many runs fit at once and its cost per month and per task.
-  Above them it shows the sandboxes in use, how many work wanted on each of the last 28 days,
-  and the size that calls for, with 15% spare room. Sysadmins are told when that is another size
-  than the VM runs. With **Auto-scaling** on, Muxxy moves the VM to that size when no
-  sandbox is alive. A sysadmin can set the smallest and largest size it may use. **Restart with
-  new settings** moves the VM to the size picked and turns that off. The cost charts mark each
-  change of the VM's size.
+- **Scale and cost:** the sysadmin's Scale and cost page shows each server, the task sandboxes in
+  use on it and what it costs per month. It shows how many task sandboxes work wanted on each of
+  the last 28 days, and how many servers that takes with 15% spare room. With **Auto-scaling**
+  on, Muxxy adds and removes servers that hold only task sandboxes, and running tasks keep going.
+  One limit caps what those servers may cost per month, whoever adds them. A sysadmin can also add
+  or remove one by hand. The page compares what Muxxy would cost on each machine type, and the
+  cost charts mark each change of the servers.
 - **Operator console:** live goal boards, task timelines, a streaming terminal, diffs with line comments,
   checks, reviews, versioned configuration with rollback, a command palette and keyboard shortcuts.
   Every page updates from one stream of changes. A button stays busy until the page shows its
@@ -497,7 +496,7 @@ the console's **Configuration** page, which checks them when saved. At startup, 
 | `system_health.json` | Muxxy Health: filing and fixing Muxxy's own defects, when a defect is high, the monthly budget and the fix goals' level |
 | `trust.json` | When a Muxxy dev's changes to Muxxy's own repo merge with no second person |
 | `other_harnesses.json` | The coding harnesses the Costs page compares Muxxy with: each one's model and seat price |
-| `machine_prices.json` | The machine types the Scale and cost page models: each one's CPUs, memory and hourly price |
+| `machine_prices.json` | The machine types the Scale and cost page models: each one's CPUs, memory and hourly price, and the price of a server's disk |
 | `output_limits.json` | The most output tokens a run asks each model for in one reply |
 | `theme_labels.json` | The labels on issues Muxxy files with no goal, such as review follow-ups and security alerts, by the paths each label covers |
 
@@ -558,10 +557,10 @@ A merge deploys nothing when only documentation changed since the commit product
 3. A smoke task runs through the deployed system. A failed boot rolls the VM back, and a failed deploy
    opens an issue to fix it.
 
-A deploy keeps the VM's machine type unless an admin picks another on the Scale and cost page,
-Muxxy asks for one with auto-scaling on, or a manual deploy names one. A new size stops and starts
-the VM, after running tasks get time to finish.
-At boot, the VM's memory sets how many runs it holds at once.
+A deploy adds or removes a server for task sandboxes only when an admin, or Muxxy with auto-scaling
+on, asked for it on the Scale and cost page. It keeps the VM's machine type unless a manual deploy
+names another one. That stops and starts the VM, after running tasks get time to finish.
+At boot, a server's memory sets how many runs it holds at once.
 
 The deployment's own settings are in a git-ignored file and a repository secret, outside the
 repository. [`deploy/README.md`](deploy/README.md) covers setting up a new project, `make platform`,

@@ -2510,7 +2510,7 @@ WAIT = "wait for the VM to boot the commit"
 
 
 def test_a_restart_on_the_commit_the_vm_ran_waits_for_its_new_boot(tmp_path: Path):
-    """The first Restart with new settings on production moved the VM and ended red. The report of the boot before
+    """The first change of machine type on production moved the VM and ended red. The report of the boot before
     read "ok" for the commit, so the wait passed at once, and the smoke task ran one second into the boot."""
     reports = [f"ok {B}", f"ok {B}", "running", "running", f"ok {B}"]
     run, calls = _run_step(tmp_path, WAIT, {"BOOTED": "true"}, reports)
