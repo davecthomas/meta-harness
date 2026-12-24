@@ -31,7 +31,35 @@ test("a leg picks its course once, turns early, rests, then swims back, even aft
   expect(returning.stroke).toBe(1);
 });
 
-test("the arms still flail mid-crossing and clicking the octopus freezes and resumes the same drawing", () => {
+test.each([0, 0.9])("bubbles trail behind the swimmer, rise from their release point and fade at rest (course %s)", (seed) => {
+  let frame!: FrameRequestCallback;
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { frame = cb; return 1; });
+  vi.spyOn(performance, "now").mockReturnValue(0);
+  vi.spyOn(Math, "random").mockReturnValue(seed);
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(80);
+  const page = render(<MantineProvider><Swimmer /></MantineProvider>);
+  const wake = page.container.querySelector(".chat-wake")!;
+  expect(wake.getAttribute("aria-hidden")).toBe("true");
+  const [first, second] = wake.querySelectorAll<HTMLElement>(".splash-bubble");
+  frame(1000);
+  const point = first.style.left;
+  frame(1300);
+  const early = first.style.transform;
+  frame(1600);
+  expect(first.style.left).toBe(point);
+  const distance = parseFloat(second.style.left) - parseFloat(point);
+  const drift = parseFloat(first.style.transform.split("(")[1]);
+  expect(drift * distance).toBeLessThan(0);
+  expect(parseFloat(first.style.transform.split(",")[1])).toBeLessThan(parseFloat(early.split(",")[1]));
+  expect(Number(first.style.opacity)).toBeGreaterThan(0);
+  expect(Number(second.style.opacity)).toBeGreaterThan(0);
+  frame(6500);
+  expect(first.style.opacity).toBe("0");
+  expect(second.style.opacity).toBe("0");
+});
+
+test("clicking the octopus freezes and resumes its stroke and bubble trail on the same frame", () => {
   let frame: FrameRequestCallback | undefined;
   vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => { frame = cb; return 1; });
   vi.stubGlobal("cancelAnimationFrame", () => { frame = undefined; });
@@ -44,9 +72,13 @@ test("the arms still flail mid-crossing and clicking the octopus freezes and res
   const reference = document.createElement("div");
   reference.innerHTML = symbol;
   createOctopus(reference.querySelector("svg")!).draw(10, 1, armSpeed(1) * 10);
+  frame!(9700);
   frame!(10_000);
   const arms = path.getAttribute("d");
   const position = swimmer.style.transform;
+  const bubble = document.querySelector<HTMLElement>(".chat-wake span")!;
+  const trail = bubble.style.cssText;
+  expect(Number(bubble.style.opacity)).toBeGreaterThan(0);
   expect(arms).toBe(reference.querySelector("path")!.getAttribute("d"));
   fireEvent.click(path);
   expect(frame).toBeUndefined();
@@ -55,9 +87,11 @@ test("the arms still flail mid-crossing and clicking the octopus freezes and res
   frame!(40_000);
   expect(swimmer.style.transform).toBe(position);
   expect(path.getAttribute("d")).toBe(arms);
+  expect(bubble.style.cssText).toBe(trail);
   frame!(40_200);
   expect(swimmer.style.transform).not.toBe(position);
   expect(path.getAttribute("d")).not.toBe(arms);
+  expect(bubble.style.cssText).not.toBe(trail);
 });
 
 test("each side of the swimmer reaches well past a resting curl during a stroke", () => {
@@ -133,6 +167,7 @@ test("the switch pauses and resumes, and reduced motion keeps just the still sym
   act(() => change());
   expect(screen.queryByRole("button")).toBeNull();
   expect(page.container.querySelector('.chat-lane[aria-hidden="true"] svg')).toBeTruthy();
+  expect(page.container.querySelector(".chat-wake")).toBeNull();
   reduced = false;
   act(() => change());
   expect(screen.getByRole("button", { name: "Pause motion" })).toBeTruthy();

@@ -6,6 +6,7 @@ waits on another service. The sequence of an entry is the room revision at
 which it appeared, so even two tabs posting at once see the same order.
 """
 
+from typing import LiteralString
 from uuid import uuid4
 
 from psycopg import Connection
@@ -289,7 +290,7 @@ def _sources(conn: Connection, room: dict, post: dict, parent: dict | None) -> N
     if not (source or post["start_event_id"] or post["note_type"]):
         return
     owner = room["owner"]
-    mixed = parent and parent["first_id"]
+    comparison = parent if parent and parent["first_id"] else None
     if not post["seat"]:
         raise errors.YoursToFix("Only an agent can cite a source from a run.")
     if post["start_event_id"]:
@@ -306,16 +307,16 @@ def _sources(conn: Connection, room: dict, post: dict, parent: dict | None) -> N
                 post["visibility"],
             ),
         ).fetchone()
-        if mixed or run != (source.get("task_id"), source.get("run_id"), source.get("role")):
+        if comparison or run != (source.get("task_id"), source.get("run_id"), source.get("role")):
             raise errors.NotNow("This run no longer matches the thread.")
     elif post["note_type"] or source.keys() - {"entries"}:
         raise errors.YoursToFix("Choose a source from this discussion.")
     if not (ids := source.get("entries")):
         return
-    if mixed:
+    if comparison:
         allowed = conn.execute(
             "SELECT id FROM chatroom.chat_entry WHERE owner = %s AND id = ANY(%s) AND (root_id = %s OR id IN (%s, %s))",
-            (owner, ids, parent["root_id"], parent["first_id"], parent["second_id"]),
+            (owner, ids, comparison["root_id"], comparison["first_id"], comparison["second_id"]),
         )
     else:
         allowed = conn.execute(
@@ -530,7 +531,7 @@ def entries(
         "words": words,
         "limit": PAGE + 1,
     }
-    filters = ["e.owner = %(owner)s"]
+    filters: list[LiteralString] = ["e.owner = %(owner)s"]
     searching = not thread_of and words and words.strip()
     proposal_id = None
     if thread_of:
