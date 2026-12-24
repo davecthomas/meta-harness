@@ -59,8 +59,8 @@ _ANSWERS: LiteralString = "answered_at > now() - interval '1 minute'"
 _LOST: LiteralString = "(removed_at IS NOT NULL OR coalesce(silent_at - silent_since >= interval '1 minute', false))"
 # A run holds a place on the server, or one is kept there for a task's first run (slots.py).
 _HOLDS_A_RUN: LiteralString = (
-    "EXISTS (SELECT 1 FROM scheduler.sandbox_slot slot WHERE slot.server = server.name "
-    "AND slot.given_at IS NOT NULL AND slot.released_at IS NULL)"
+    "SELECT 1 FROM scheduler.sandbox_slot slot WHERE slot.server = server.name "
+    "AND slot.given_at IS NOT NULL AND slot.released_at IS NULL"
 )
 
 
@@ -297,7 +297,8 @@ def keep_only(conn: psycopg.Connection, names: Collection[str] | None) -> None:
 def emptied(conn: psycopg.Connection) -> bool:
     """Whether no server that is to be removed holds a run, so a deploy that removes them stops no task."""
     row = conn.execute(
-        f"SELECT 1 FROM scheduler.server WHERE emptying_at IS NOT NULL AND removed_at IS NULL AND {_HOLDS_A_RUN}"
+        f"SELECT 1 FROM scheduler.server WHERE emptying_at IS NOT NULL AND removed_at IS NULL "
+        f"AND EXISTS ({_HOLDS_A_RUN})"
     ).fetchone()
     return row is None
 
@@ -461,7 +462,7 @@ def _silent(name: str, err: str) -> None:
             "UPDATE scheduler.server SET ready = false, silent_at = now(), silent_since = "
             "CASE WHEN silent_at > now() - interval '1 minute' THEN silent_since ELSE now() END "
             f"WHERE name = %s RETURNING {_LOST}, "
-            f"answered_at IS NOT NULL AND (emptying_at IS NULL OR {_HOLDS_A_RUN})",
+            f"answered_at IS NOT NULL AND (emptying_at IS NULL OR EXISTS ({_HOLDS_A_RUN}))",
             (name,),
         ).fetchone()
         if row is None or now is None:

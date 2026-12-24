@@ -95,7 +95,8 @@ export function CloudPage() {
   const links: [string, string, string][] = [
     ...(p
       ? ([
-          ...(where?.zone ? [["The server", `https://console.cloud.google.com/compute/instancesDetail/zones/${where.zone}/instances/mh-vm?project=${p}`, "mh-vm, every control-plane service and the task sandboxes"]] : []),
+          ...(where?.zone ? [["The main server", `https://console.cloud.google.com/compute/instancesDetail/zones/${where.zone}/instances/mh-vm?project=${p}`, "mh-vm: all of Muxxy's services, and task sandboxes"]] : []),
+          ...(where?.zone ? (where.servers ?? []).map((s) => [s.said, `https://console.cloud.google.com/compute/instancesDetail/zones/${where.zone}/instances/${s.name}?project=${p}`, `${s.name}: task sandboxes only`]) : []),
           ...(where?.region ? [["The edge", `https://console.cloud.google.com/run/detail/${where.region}/mh-edge?project=${p}`, "Cloud Run service mh-edge: the console and /v1 routing"]] : []),
           ["Logs", `https://console.cloud.google.com/logs/query?project=${p}`, "Logs Explorer for the project"],
           ["Secrets", `https://console.cloud.google.com/security/secret-manager?project=${p}`, "Secret Manager: provider keys, the service key, GitHub App keys"],

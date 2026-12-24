@@ -216,13 +216,17 @@ test("under All, a cloud bill that cannot be read is said above totals that leav
   expect(screen.getByTestId("cost-stats").textContent).toContain("$4.51");
 });
 
-test("the Google Cloud page links to the console and shows no costs", async () => {
+test("the Google Cloud page links to each server and the console and shows no costs", async () => {
   vi.stubGlobal("fetch", (url: string) => {
-    const body = url.startsWith("/v1/admin/cloud") ? { project: "p-1", region: "us-central1", zone: "us-central1-a" } : {};
+    const servers = [{ name: "mh-server-2", said: "Server 2" }];
+    const body = url.startsWith("/v1/admin/cloud") ? { project: "p-1", region: "us-central1", zone: "us-central1-a", servers } : {};
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(<MantineProvider theme={theme}><MemoryRouter><CloudPage /></MemoryRouter></MantineProvider>);
-  expect(await screen.findByText("The server")).toBeTruthy();
+  const linked = (title: string) => screen.getByText(title).closest("a")?.getAttribute("href");
+  expect(await screen.findByText("The main server")).toBeTruthy();
+  expect(linked("The main server")).toContain("/zones/us-central1-a/instances/mh-vm?project=p-1");
+  expect(linked("Server 2")).toContain("/zones/us-central1-a/instances/mh-server-2?project=p-1");
   expect(screen.queryByText("Cloud costs")).toBeNull();
   expect(screen.queryByTestId("cost-stats")).toBeNull();
 });

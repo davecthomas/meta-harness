@@ -74,6 +74,7 @@ from starlette.background import BackgroundTask
 
 from meta_harness import access_levels, auth, console_links, fallback, said
 from meta_harness import __version__, remote, retrying
+from meta_harness.edge import added_servers
 from meta_harness.edge.directory import Directory
 from meta_harness.edge.slow import SlowReads
 from meta_harness.edge.logs import (
@@ -403,6 +404,8 @@ def create_app(
 ) -> FastAPI:
     # Check the address at startup without making sign-in depend on a running Chatroom.
     fallback.address(environment.MH_CHATROOM_URL)
+    # A bad list of the servers that hold only task sandboxes falls back to none and is logged (fallback.py).
+    added_servers.there()
     app_dir = dist or REPO_ROOT / "console" / "dist"
     allowed = operators if operators is not None else operators_from_env()
     admin_list = admins if admins is not None else admins_from_env()
@@ -809,7 +812,8 @@ def create_app(
 
     @app.get("/v1/admin/cloud")
     def cloud(request: Request) -> Response:
-        """Where the deployment runs: its Google Cloud project, region and zone, for the Google Cloud page's links."""
+        """Where the deployment runs: its Google Cloud project, region and zone, and its servers that hold only task
+        sandboxes, for the Google Cloud page's links."""
         who, denied = signed_in(request)
         if denied:
             return denied
@@ -821,6 +825,7 @@ def create_app(
                     "project": environment.MH_PROJECT() or None,
                     "region": environment.MH_REGION() or None,
                     "zone": environment.MH_ZONE() or None,
+                    "servers": added_servers.there(),
                 }
             )
         )

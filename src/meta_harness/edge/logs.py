@@ -1,6 +1,6 @@
-"""The VM's services' and the edge's logs, read from Cloud Logging for the console's Logs page.
+"""The servers' services' and the edge's logs, read from Cloud Logging for the console's Logs page.
 
-The VM's Ops Agent ships the systemd journal as the log `mh_journald`
+Each server's Ops Agent ships its systemd journal as the log `mh_journald`
 (deploy/vm/ops-agent.yaml); the edge's own output is Cloud Run's. The edge
 reads them with its own service account, which holds roles/logging.viewer,
 through the metadata server's token, so it needs no key and no new library.
@@ -20,6 +20,7 @@ from meta_harness import environment
 from meta_harness import display
 from meta_harness import remote
 from meta_harness import user_keys
+from meta_harness.edge import added_servers
 
 METADATA_TOKEN = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 ENTRIES_LIST = "https://logging.googleapis.com/v2/entries:list"
@@ -45,6 +46,7 @@ UNITS = (
     "mh-temporal",
     "mh-migrate",
     "mh-images",
+    "mh-sandbox-agent",
 )
 EDGE = "edge"
 # The HTTP Gateway's record of each model call: what it cost, the user it was for and its repo. The Ops Agent
@@ -207,8 +209,15 @@ def model_call_line(payload: dict[str, Any], people: dict[str, str]) -> str:
     return ", ".join(parts)
 
 
+def added_server(entry: dict[str, Any]) -> str:
+    """The server that holds only task sandboxes this entry came from, by the name people read. Empty for the main
+    server and the edge. The journal gives each line its host's name, short or with its domain."""
+    return added_servers.said(str((entry.get("jsonPayload") or {}).get("_HOSTNAME") or "").partition(".")[0])
+
+
 def entry_row(entry: dict[str, Any], people: dict[str, str] | None = None) -> dict[str, Any]:
-    """One log entry as the page shows it: time, service, severity and message, with the whole entry. people:
+    """One log entry as the page shows it: time, service, severity and message, with the whole entry. A message from
+    a server that holds only task sandboxes starts with that server's name, since each runs the same services. people:
     each user's email by their id, for a model call's line."""
     payload = entry.get("jsonPayload") or {}
     if payload.get("event") == user_keys.REQUEST_COST:
@@ -226,11 +235,12 @@ def entry_row(entry: dict[str, Any], people: dict[str, str] | None = None) -> di
     status = (entry.get("httpRequest") or {}).get("status")
     if severity in ("DEFAULT", "INFO") and isinstance(status, int) and status >= 500:
         severity = "ERROR"
+    server = added_server(entry)
     return {
         "time": entry.get("timestamp"),
         "service": service,
         "severity": severity,
-        "message": without_tickets(entry_message(entry)),
+        "message": (f"{server}: " if server else "") + without_tickets(entry_message(entry)),
         "entry": without_tickets(entry),
     }
 
