@@ -220,6 +220,10 @@ class FakeTasks:
         ]
         return found[:limit]
 
+    def of_goals(self, goal_ids):
+        # As TaskClient.of_goals does: every task of these goals, in one read.
+        return [t for t in self.tasks.values() if t.get("goal_id") in goal_ids]
+
     def held_by(self, owner, limit=200):
         return [t for t in self.tasks.values() if (t.get("standing") or {}).get("owner") == owner][:limit]
 

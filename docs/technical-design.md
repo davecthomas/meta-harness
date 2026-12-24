@@ -3166,6 +3166,16 @@ work it holds.
 
 For an admin, `GET /v1/needs` keeps System health's part in `kept.py`, dropped by `health` events, so System health is read once between two of them.
 
+`GET /v1/needs` also keeps the whole list for each person in `kept.py` (`needs.served`). A change of a kind the
+console's read is on (`needs`, `config`) drops it, and so does a `health` change. It stands for `needs.WATCH_SECONDS`
+(60 seconds) at most, and only while the planner hears the event stream. So the tabs that read the list after one
+change build it once. The planner's watch builds the list fresh each turn, since it finds the changes no event says.
+A build in which a read failed, such as the Task API's, is served but not kept, so the next read tries again.
+One build reads the open goals' tasks in one Task API read and gives each goal its own, through `membership.current`
+(`needs._tasks_of`). That read names the open goals (`GET /v1/tasks?goal_ids=`, `TaskClient.of_goals`, 200 goals a
+request), so the closed tasks of ended goals are never paged through. It reads each goal's links, latest plan, waits
+and plan suggestion in one session (`needs.goal_rows`).
+
 `GET /v1/needs` serves the held work apart, as `waiting`: each item has a need's shape and `held_by`, the system's
 id. It asks nothing and is not counted. `GET /v1/tasks?has_it=outside` lists the held tasks. Repo health gives each
 repo `held_by` and each of its goals `outside`, and its `failing` count leaves out a held base.

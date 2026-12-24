@@ -417,10 +417,16 @@ def changes(before: dict, after: dict) -> list[str]:
 
 def current(goal_id: str) -> dict | None:
     """The goal's open suggestion for its latest plan version, with what it changes; None when there is none."""
-    with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
-        latest = plans.latest(conn, goal_id)
-        if latest is None:
-            return None
+    with db.session(autocommit=True) as conn:
+        return of_plan(conn, goal_id, plans.latest(conn, goal_id))
+
+
+def of_plan(conn: Any, goal_id: str, latest: dict | None) -> dict | None:
+    """The goal's open suggestion for this plan, its latest version (current), read on the caller's connection. The
+    list of needs reads the plan and the suggestion in one session, so neither is read twice for each goal."""
+    if latest is None:
+        return None
+    with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"SELECT {COLUMNS} FROM planner.plan_suggestion WHERE goal_id = %s AND for_version = %s AND status = 'open'",
             (goal_id, latest["version"]),
