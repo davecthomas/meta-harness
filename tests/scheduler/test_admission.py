@@ -498,7 +498,7 @@ async def test_a_slow_look_at_an_issue_holds_up_no_other_task_and_the_next_pass_
         assert started == [new], "a pass ends its looks in time, and the tasks that need none start"
         assert held == {
             first: "Muxxy could not check the task's issue in time. The scheduler tries again by itself",
-            missed: "The scheduler has not checked the task's issue yet. It does so soon, by itself",
+            missed: "The scheduler has not checked the task's issue yet. It looks at this task first next time",
         }
         second = slow(9)
         held = (await admission.pass_once()).held

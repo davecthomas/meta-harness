@@ -638,7 +638,9 @@ class Admission:
 
     def _not_reached(self, task: dict) -> Hold:
         self._unreached.append(task["id"])
-        return Hold("issue", "The scheduler has not checked the task's issue yet. It does so soon, by itself")
+        return Hold(
+            "issue", "The scheduler has not checked the task's issue yet. It looks at this task first next time"
+        )
 
     def _hold_for_issue(self, task: dict, reason: str) -> Hold:
         hold = Hold("issue", reason)
