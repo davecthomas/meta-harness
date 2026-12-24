@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import importlib.util
+import ipaddress
 import re
 from pathlib import Path
 from types import ModuleType
@@ -88,6 +89,90 @@ def test_the_edge_reaches_chatroom_on_the_vms_private_address() -> None:
     rule = platform.split('resource "google_compute_firewall" "edge" {')[1].split("\n}")[0]
     assert re.search(r"source_ranges\s*=\s*\[var.subnet_range\]", rule)
     assert re.search(r'ports\s*=\s*\["8301-8305"\]', rule)
+
+
+def _stack_blocks(kind: str) -> dict[str, str]:
+    """Each resource of the two Terraform stacks whose type ends with KIND: its name in Terraform, and its text."""
+    stacks = "\n".join(path.read_text() for path in sorted((ROOT / "deploy" / "terraform").glob("*/*.tf")))
+    found = re.findall(rf'^resource "(\w*{kind})" "(\w+)" \{{\n(.*?)^\}}', stacks, re.S | re.M)
+    assert found, f"no stack has a {kind}"
+    return {f"{type_}.{name}": body for type_, name, body in found}
+
+
+def _listed(name: str, body: str) -> list[str]:
+    """The entries of the list NAME is set to in a resource's text, quotes left out."""
+    value = re.search(rf"\b{name}\s*=\s*\[(.*?)\]", body, re.S)
+    return [entry.strip().strip('"') for entry in value[1].split(",")] if value else []
+
+
+def test_the_network_lets_in_these_ports_from_these_places_and_nothing_else() -> None:
+    """Google Cloud refuses a connection in that no rule allows, so the rules are the whole of what is open. An
+    added server runs model-written code: on the VM it reaches the HTTP Gateway, 8080, and no service."""
+    rules = {}
+    for address, body in _stack_blocks("google_compute_firewall").items():
+        assert "direction" in body and '"INGRESS"' in body, address
+        assert re.findall(r"^  (allow|deny|dynamic)\b", body, re.M) == ["allow"], f"{address} is one allow"
+        assert re.findall(r'protocol\s*=\s*"(\w+)"', body) == ["tcp"], address
+        assert "service_accounts" not in body, f"{address} picks its machines by tag"
+        name = re.search(r'name\s*=\s*"([^"]+)"', body)[1]
+        sources = _listed("source_ranges", body) + _listed("source_tags", body)
+        rules[name] = (sources, _listed("target_tags", body), _listed("ports", body))
+    assert rules == {
+        "mh-allow-iap-ssh": (["35.235.240.0/20"], ["mh-vm", "mh-server"], ["22"]),
+        "mh-allow-edge": (["var.subnet_range"], ["mh-vm"], ["8301-8305"]),
+        "mh-allow-server-to-gateway": (["mh-server"], ["mh-vm"], ["8080"]),
+        "mh-allow-vm-to-server": (["mh-vm"], ["mh-server"], ["8306", "8091-8099"]),
+    }
+
+
+def test_added_servers_have_addresses_the_edges_rule_leaves_out_and_a_way_to_the_internet() -> None:
+    variables = (ROOT / "deploy" / "terraform" / "platform" / "variables.tf").read_text()
+    ranges = {
+        name: ipaddress.ip_network(re.search(rf'variable "{name}" \{{.*?default\s*=\s*"([^"]+)"', variables, re.S)[1])
+        for name in ("subnet_range", "server_subnet_range")
+    }
+    # mh-allow-edge admits all of subnet_range to the services' ports. Google Cloud also refuses two subnets that
+    # overlap, which would fail the apply and stop every deploy after it.
+    assert not ranges["subnet_range"].overlaps(ranges["server_subnet_range"])
+    subnet = _stack_blocks("google_compute_subnetwork")["google_compute_subnetwork.servers"]
+    assert re.search(r"ip_cidr_range\s*=\s*var\.server_subnet_range\n", subnet)
+    # No server has a public address: packages and the release come through the NAT, and logs go to Google inside.
+    assert re.search(r"private_ip_google_access\s*=\s*true", subnet)
+    nat = _stack_blocks("google_compute_router_nat")["google_compute_router_nat.nat"]
+    assert re.search(r'source_subnetwork_ip_ranges_to_nat\s*=\s*"ALL_SUBNETWORKS_ALL_IP_RANGES"', nat)
+
+
+def test_an_added_server_reads_no_secret_and_only_the_vm_and_the_deploy_can_read_the_servers_key() -> None:
+    key = _stack_blocks("random_password")["random_password.servers_key"]
+    assert int(re.search(r"length\s*=\s*(\d+)", key)[1]) >= 32
+    secret = _stack_blocks("google_secret_manager_secret")["google_secret_manager_secret.servers_key"]
+    assert 'secret_id = "MH_SERVERS_KEY"' in secret
+    grants = _stack_blocks("_iam_member")
+    # The VM reads it by its grant to every secret but the one its condition names, and the deploy account manages
+    # every secret. vm_user_keys reaches only the secrets that hold users' keys. No grant names the key.
+    readers = {
+        address
+        for address, body in grants.items()
+        if "servers_key" in body
+        or (address.startswith("google_project_iam_member.") and '"roles/secretmanager.' in body)
+    }
+    assert readers == {f"google_project_iam_member.{name}" for name in ("vm_secrets", "vm_user_keys", "deploy")}
+    assert "secrets/aiapi-" in grants["google_project_iam_member.vm_user_keys"]
+    assert "MH_SERVERS_KEY" not in grants["google_project_iam_member.vm_secrets"]
+    given = {
+        address: re.findall(r'"(roles/[^"]+)"', body)
+        for address, body in grants.items()
+        if re.search(r"^  member\s*=.*(local\.server_sa|google_service_account\.server\.)", body, re.M)
+    }
+    assert given == {"google_project_iam_member.server": ["roles/logging.logWriter", "roles/monitoring.metricWriter"]}
+
+
+def test_the_deploy_may_act_as_every_account_a_machine_or_the_edge_runs_as() -> None:
+    """Without it Google Cloud refuses to create the machine, or to let the deploy sign in to it."""
+    accounts = {address.split(".")[1] for address in _stack_blocks("google_service_account")} - {"deploy"}
+    acts_as = _stack_blocks("_iam_member")["google_service_account_iam_member.deploy_acts_as"]
+    assert set(re.findall(r"=\s*google_service_account\.(\w+)\.name", acts_as)) == accounts
+    assert '"roles/iam.serviceAccountUser"' in acts_as and "local.deploy_sa" in acts_as
 
 
 def test_every_tier_candidate_is_a_harness_pair():

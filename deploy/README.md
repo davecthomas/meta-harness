@@ -13,7 +13,7 @@ Two stacks, both under `deploy/terraform`, with state in the settings file's
 
 | Stack | Holds | Applied by |
 |---|---|---|
-| `platform` | network, NAT, firewall, the VM's address and data disk, service accounts and their roles, the GitHub sign-in, the secrets' containers and the generated session key, Artifact Registry, the Firebase Hosting site | CI on every merge, when its plan shows a change and `deploy/platform_guard.py` allows it; by hand, `make platform`, for a new project or a plan the guard refuses |
+| `platform` | network, its two subnets (the VM's and the added servers'), NAT, firewall, the VM's address and data disk, service accounts and their roles, the GitHub sign-in, the secrets' containers and the two generated keys (the console's session key and the added servers' key), Artifact Registry, the Firebase Hosting site | CI on every merge, when its plan shows a change and `deploy/platform_guard.py` allows it; by hand, `make platform`, for a new project or a plan the guard refuses |
 | `release` | the VM at a commit, the edge on Cloud Run from that commit's image, and the Hosting site's rewrite to it | CI on every merge; by hand, `make deploy` |
 
 A deploy replaces the VM. Its boot disk is new every time; the data disk
