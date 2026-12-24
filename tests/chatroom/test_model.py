@@ -11,8 +11,8 @@ import httpx
 import pytest
 
 from meta_harness import ai, charter, errors, outbound, prompts, spend, user_keys, work
-from meta_harness.chatroom import model, tools
-from meta_harness.config import ai_models
+from meta_harness.chatroom import model, tools, voices
+from meta_harness.config import ai_models, skills
 from meta_harness.outbound import credentials, rules
 from meta_harness.planner import user_keys_api
 from meta_harness.run_service import writing
@@ -78,13 +78,28 @@ async def test_a_quiet_turn_uses_the_personal_profile_and_records_the_cost_and_p
     assert request.headers[user_keys.WORKFLOW_HEADER] == "chatroom"
     body = json.loads(request.content)
     assert (body["engine"], body["model"], body["max_response_tokens"]) == ("claude", MODEL, 256)
-    assert body["system_prompt"] == str(rules.after(charter.after(prompts.render("chatroom-turn"))))
+    architects = "\n".join(f"{voice}: {skills.shipped_text(name)}" for voice, name in voices.VOICES.items())
+    turn = prompts.render("chatroom-turn", architects=architects)
+    assert body["system_prompt"] == str(rules.after(charter.after(turn)))
     assert "printer" in body["prompt"] and "printer" not in body["system_prompt"]
     assert len(request.content) <= 8192 and "max_input_tokens" not in body
     [row] = spend_in_memory.rows
     assert row[1:] == ("chatroom", OWNER, f"claude:{MODEL}", Decimal("0.004"))
     assert [p.partition("@")[0] for p in spend_in_memory.prompts[0]] == ["chatroom-turn", "chatroom-input"]
     assert model.status(OWNER)["day"]["remaining_usd"] == 0.996
+
+
+async def test_one_note_can_use_all_four_locked_architects_and_a_full_context(gateway: Gateway) -> None:
+    schema = tools.Invitation([], None, note="A retry printed two copies.").schema()
+    await model.ask(OWNER, "user", REPO, MODEL, "x" * tools.CONTEXT_BYTES, schema)
+    [request] = gateway.seen
+    assert len(request.content) <= 8192
+    system = json.loads(request.content)["system_prompt"]
+    assert "Skeptic: " + skills.shipped_text("chat-skeptic") in system
+    assert "Enthusiast: " + skills.shipped_text("chat-enthusiast") in system
+    assert "Historian: " + skills.shipped_text("chat-historian") in system
+    assert "Minimalist: " + skills.shipped_text("chat-minimalist") in system
+    assert "Only the owner can settle an ADR" in system
 
 
 async def test_naming_draws_from_the_same_budget_without_a_project(gateway: Gateway) -> None:

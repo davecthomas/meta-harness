@@ -10,6 +10,7 @@ from decimal import Decimal
 from jsonschema import Draft202012Validator
 
 from meta_harness import ai, charter, errors, outbound, owners, prompts, spend, user_keys
+from meta_harness.chatroom import voices
 from meta_harness.config import ai_models
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import user_keys_api
@@ -134,7 +135,8 @@ async def ask(owner: str, role: str, repo: str, confirmed_model: str, prompt: st
         if "names" in schema.get("properties", {}):
             system = prompts.render("chatroom-name")
         else:
-            system = prompts.render("chatroom-turn")
+            architects = "\n".join(f"{voice}: {voices.instructions(voice)}" for voice in voices.VOICES)
+            system = prompts.render("chatroom-turn", architects=architects)
         records = prompts.render("chatroom-input", records=prompt)
         try:
             answer = await ai.ask(

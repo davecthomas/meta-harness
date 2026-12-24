@@ -7,6 +7,7 @@ export interface Agent {
   seat: number;
   name: string;
   voice: string;
+  skill?: string;
 }
 
 interface Balance {

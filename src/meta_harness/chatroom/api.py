@@ -93,6 +93,7 @@ def _room(name: str, status: dict) -> dict:
     return {
         **status,
         **overview,
+        "agents": [{**a, "skill": voices.instructions(a["voice"])} for a in status["agents"]],
         "categories": CATEGORIES,
         "tasks": notes.active(name) if status["enabled"] else [],
         "next_check": (datetime.now(UTC) + timedelta(seconds=jobs.INTERVAL)).isoformat(),

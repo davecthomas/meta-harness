@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from psycopg import Connection
 
 from meta_harness.chatroom import changes, model, repos, service
+from meta_harness.config import skills
 from test_agents import LABELS, MODEL, OPENING, REPLY, TICKETS, Room
 from test_notes import REPO, SECRET, Records, records as records
 from test_service import URL, client as client
@@ -51,6 +52,12 @@ def test_only_the_owner_opts_in_and_repeating_consent_never_buys_more_names(clie
     _enable(client, speakers)
     seats = client.put(f"{URL}/agents", json=ON).json()["agents"]
     assert len({s["name"] for s in seats}) == len({s["voice"] for s in seats}) == 4
+    assert {s["voice"]: s["skill"] for s in seats} == {
+        "Skeptic": skills.shipped_text("chat-skeptic"),
+        "Enthusiast": skills.shipped_text("chat-enthusiast"),
+        "Historian": skills.shipped_text("chat-historian"),
+        "Minimalist": skills.shipped_text("chat-minimalist"),
+    }
     other = {"X-MH-Actor": f"other-{speakers.owner}", "X-MH-Role": "admin"}
     room = client.get(f"{URL}/room", headers=other).json()
     assert not room["enabled"] and room["agents"] == []

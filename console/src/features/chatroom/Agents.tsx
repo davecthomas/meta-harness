@@ -29,10 +29,25 @@ export function Agents({ room }: { room: Room }) {
           {phone && <Consent key={`${room.generation}:${room.model}`} room={room} />}
           {room.problem && <Alert color="yellow">{room.problem} {!room.enabled && <Anchor component={Link} to="/settings">Settings</Anchor>}</Alert>}
           {!room.enabled && !room.agents.length && <Text>Turn on agents to meet them.</Text>}
+          {room.agents.length > 0 && (
+            <Stack gap={4}>
+              <Title order={2} size="h4">Your architects</Title>
+              <Text size="sm">They explain what workers and reviewers found, record insights and propose changes. Only you can settle a decision.</Text>
+            </Stack>
+          )}
           {room.agents.map((agent) => (
-            <Group key={agent.seat} gap="sm">
+            <Group key={agent.seat} gap="sm" align="flex-start" wrap="nowrap">
               <Avatar color="initials" name={agent.name} size="sm" />
-              <Text fw={600}>{agent.name} · {agent.voice}</Text>
+              <Stack gap={2}>
+                <Text fw={600}>{agent.name} · {agent.voice}</Text>
+                {agent.skill && (
+                  <details>
+                    <Text component="summary" size="sm" c="var(--mantine-color-anchor)" style={{ cursor: "pointer" }}
+                      aria-label={`How I work: ${agent.name}`}>How I work</Text>
+                    <Text size="sm" mt={4}>{agent.skill}</Text>
+                  </details>
+                )}
+              </Stack>
             </Group>
           ))}
           {room.enabled && !ready(room) && ((room.setup_failed ?? !!room.problem) ? <Retry key={room.generation} room={room} /> : <Text>Agents are choosing names.</Text>)}

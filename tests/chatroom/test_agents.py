@@ -374,6 +374,39 @@ async def test_comparison_gets_only_two_insights_and_cannot_post_after_stop(room
 
 
 @pytest.mark.db
+async def test_an_architect_reframes_a_review_as_a_proposal_only_the_owner_can_settle(room: Room) -> None:
+    await room.enable()
+    room.note("review", "reviewer")
+    room.answers = [
+        {
+            **OPENING,
+            "kind": "proposal",
+            "text": "The reviewer found duplicate tickets. Ask the clerk before reprinting.",
+            "alternative": "Retry every time.",
+            "why": "Asking slows the clerk down. A retry can print a second ticket.",
+        }
+    ]
+    await room.run()
+    assert room.calls[0][1]["sources"][0]["role"] == "reviewer"
+    with db.session() as conn:
+        [proposal] = store.entries(conn, room.owner, view="log")["entries"]
+        assert proposal["state"] == "open" and proposal["source_role"] == "reviewer"
+        assert proposal["alternative"] == "Retry every time."
+        assert proposal["evidence"] == "Reconnect test: two tickets."
+        decision = store.decide(
+            conn,
+            room.owner,
+            proposal["id"],
+            "accept",
+            outbound.trusted("Ask before reprinting."),
+            outbound.trusted("One order needs one ticket."),
+            proposal["seq"],
+            "decision",
+        )["decision"]
+    assert decision["seat"] is None and decision["proposal_id"] == proposal["id"]
+
+
+@pytest.mark.db
 async def test_verified_notes_open_then_join_one_ordinary_thread_once_per_start(room: Room, conn: Connection) -> None:
     room.post("Receipt from another repo", "insight", LABELS)
     room.post("Receipt before transfer", "insight", {**TICKETS, "account_id": "other"})
