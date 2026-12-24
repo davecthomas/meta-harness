@@ -49,7 +49,7 @@ from typing import Any, Protocol
 from psycopg.rows import dict_row
 
 from meta_harness import spend
-from meta_harness import acting, db, errors, fallback, outside, owners, said, shown, user_keys
+from meta_harness import acting, db, errors, fallback, outside, owners, retrying, said, shown, user_keys
 from meta_harness.planner import check_limits, cost_facts, membership, store as goal_store
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError
@@ -1014,8 +1014,7 @@ def _due(decision: Decision, earlier: standing.Standing | None, now: datetime) -
         return False
     if earlier is None or earlier.acted_at is None:
         return True
-    wait = min(RETRY_FIRST * (2 ** max(earlier.attempts - 1, 0)), RETRY_LONGEST)
-    return now - earlier.acted_at >= wait
+    return now - earlier.acted_at >= retrying.wait_after(earlier.attempts, RETRY_FIRST, RETRY_LONGEST)
 
 
 # The data the run recorded of a pull request's check that stopped (run_service/workflows.py _stop_facts), which the
