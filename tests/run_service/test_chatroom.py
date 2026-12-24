@@ -91,6 +91,8 @@ def run(monkeypatch: pytest.MonkeyPatch) -> Run:
     monkeypatch.setattr(activities, "_lease", AsyncMock(return_value=run.box))
     monkeypatch.setattr(activities, "_guidance", AsyncMock(return_value=""))
     monkeypatch.setattr(activities, "_issue_grant", AsyncMock(return_value="grant"))
+    monkeypatch.setattr(activities, "_keep_start", AsyncMock())
+    monkeypatch.setattr(activities, "_keep_end", AsyncMock())
     monkeypatch.setattr(activities, "_revoke_grant", AsyncMock(return_value="0.01"))
     monkeypatch.setattr(activities, "_release", run.release)
     monkeypatch.setattr(activities.disk_watch, "limit_gb", lambda: 10)
@@ -127,7 +129,10 @@ async def test_the_sandbox_exits_before_delivery_and_only_the_first_valid_note_l
         await run.run()
         run.offer.assert_awaited_once_with("task", RUN, "owner/repo")
         assert run.body == {**activities.run_body(run.request, "grant"), "allow_chat_note": True}
-        assert [p["last_event_id"] for p in run.beats] == [0, 1, 2, 3, 4, 5, 6, 7, 9]
+        # Setup and cleanup also heartbeat, but only the stream advances the cursor.
+        streaming = [p["last_event_id"] for p in run.beats if p.get("started") and not p.get("finished")]
+        assert streaming == [0, 1, 2, 3, 4, 5, 6, 7]
+        assert run.beats[-1]["last_event_id"] == run.beats[-1]["finished"]["id"] == 9
         for method in (run.public.record, run.public.forward, run.public.describe):
             assert method.call_count == 1 and method.call_args.args[-1]["type"] == "run_finished"
         assert len(passes.running(chatroom.HANDOFF)) == 1
@@ -137,6 +142,19 @@ async def test_the_sandbox_exits_before_delivery_and_only_the_first_valid_note_l
     run.note.assert_awaited_once_with(OFFER, NOTE)
     assert "RuntimeError" in caplog.text
     assert NOTE not in caplog.text + capsys.readouterr().out + repr(passes.statuses())
+
+
+async def test_recovering_a_finished_run_never_offers_or_delivers_its_note_again(run: Run) -> None:
+    await run.run()
+    await passes.settled()
+    run.env.info = replace(run.env.info, attempt=2, heartbeat_details=(run.beats[-1],))
+    run.status = 200
+    run.body = {}
+    await run.run()
+    await passes.settled()
+    assert run.body == {}
+    run.offer.assert_awaited_once()
+    run.note.assert_awaited_once_with(OFFER, NOTE)
 
 
 async def test_a_late_offer_is_lost_even_if_the_next_start_reuses_the_run_id(
