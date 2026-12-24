@@ -97,7 +97,7 @@ export function Swimmer() {
           ref={host}
           type="button"
           disabled={still}
-          aria-label={still ? undefined : paused ? "Resume swimming" : "Pause swimming"}
+          aria-label={still ? "Muxxy octopus" : paused ? "Resume swimming" : "Pause swimming"}
           onClick={toggle}
           style={{ width: SIZE, height: SIZE }}
         />
