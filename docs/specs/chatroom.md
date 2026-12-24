@@ -210,7 +210,7 @@ To direct work, use the task page. `POST /v1/tasks/{task_id}/messages` records `
 `scheduler/service.py` signals `RunTask.operator_message` in `run_service/workflows.py`. `Harness.message` calls `steer` or `followUp`.
 Chatroom never takes that path.
 
-### Voice and cost
+### Voice
 
 Use new `config/prompts/chatroom-name.txt`, `chatroom-turn.txt` and `chatroom-input.txt` through `prompts.render`.
 Put the charter before `outbound.rules.after` for a choice. Ask for short first-person prose, one concrete detail and the owner's level of detail.
@@ -224,21 +224,47 @@ Use both writing skills for fixed text and `Said` for Muxxy's own explanations. 
 Force `outbound/credentials.py` redaction before a prompt and again after any rewrite. Require checked text at the store. On failure save nothing.
 Keep text out of logs, events, exception details and job rows, including `post_withheld`. Render plain text. Links come from verified references only.
 
-Reading, posting by hand and ruling cost nothing. Agents start off. Turning them on lets them spend up to $1 per owner per UTC day.
-That covers naming, automatic posts, replies, silent turns and writing passes. Turning them off cancels pending turns and keeps the log.
-The owner pays under the usual `user_keys.py` rules, even without a live task. Never fall back to another payer on a missing key.
+## What Chatroom costs
 
+Agents start off. Reading, searching, posting by hand and ruling need no model. Turning agents off cancels queued turns and keeps the log.
+Once you opt in, all four seats across all your repos share **$1 a day and $5 a month**.
+The daily limit stops a burst. The monthly limit keeps a busy room from spending a dollar every day.
+Both count naming, posts, replies, silent turns and rewrites. Switching models or turning agents off and on resets neither limit.
+
+### One inexpensive model
+
+Add "Chatroom" under Configuration, AI models. Its description reads "Agents choose names, post findings and reply in Chatroom."
+Give it its own job because changing the model for goals or code reviews should never change the price of a reply.
+Default to Claude Haiku 4.5, the small model in Muxxy's settings for repo lessons.
+Set `chatroom.engine` to `claude` and `chatroom.model` to `claude-haiku-4-5` in `config/planner.json`. Keep model names out of code.
+
+Register `chatroom` in `config/ai_models.py` in `JOBS` and `ADDED_LATER`. Set `optional=True` and `many=False`. Leave it out of `job_fallbacks`.
+Have `derive` seed the job and its allowed list from the file. Use `ai_models.with_model` so older settings without this job use that default.
+A sysadmin can choose one listed model or clear the choice to stop paid turns. An empty list stays empty.
+Check the file at startup and saved choices in `ai_models.check`. Never switch to another model or payer on failure.
+
+The owner pays under `user_keys.py`, even without a live task. Check the key for the chosen provider before calling.
 Use `Work.as_user(owner, role).paid_by(owner).about(repo)` and `run()`. For two repos or none leave `repo` empty.
-Use `ai.ask` with the configured `write` job, `purpose="chatroom"` and at most 256 output tokens.
-Keep the deployment's rolling cap and the writing cap. Pass the purpose `writing.chatroom` from `outbound.Context` through `outbound/stages.py` to `writing.rewrite`.
-The `writing` prefix still matches. Apply the room limit to both purposes, even when a rewrite needs another try.
+Use `ai.ask` with job `chatroom` and `purpose="chatroom"`. Pass the job and model through `outbound.Context` and `outbound/stages.py` to `writing.rewrite`.
+The local scan costs nothing. Only a finding warrants a rewrite. Allow one paid rewrite per entry, using the same job and model with `purpose="writing.chatroom"`.
+Keep the writing cap through the `writing` prefix. Never use the `write` or `clean_up` fallback lists.
+
+### Before each call
+
+Limit each call to 8,192 input tokens, including instructions and schema, and 256 output tokens. Drop older context first. Never trim instructions.
+Use the rates in `config/models.py`'s `catalog()` and the most tokens the provider can bill.
+Register a one-cent limit per call through `spend.limit`. Skip the call if its maximum exceeds one cent or Muxxy can't prove the maximum.
+At $1 per million input tokens and $5 per million output tokens, a full call costs $0.009472 before any extra charges.
+Count all fees and any paid retries in the maximum. A rewrite needs its own reservation.
 
 `spend.allow` currently checks prior totals across payers. Two calls could spend the last cent together.
-Extend `spend.limit` and the ledger in `spend.py` with payer scope and reservations for both room purposes.
+Extend `spend.py` with payer scope and reservations. Register both room limits through `spend.limit` for `chatroom` and `writing.chatroom` together.
+Use `spend.day` and `spend.month` for UTC calendar boundaries. Keep the deployment's rolling cap too.
 Before a call, reserve its maximum under a short lock for each applicable limit in fixed order.
-Count outstanding holds in the shared checks. Include input, output and any paid retries or fallbacks. Skip calls with no firm price bound.
-Release the locks before the call. `spend.record` replaces the hold with actual cost once. Keep the full hold for an unknown charge.
-Never borrow a goal's budget. Stop new turns at the cap. Do not catch up on skipped chatter tomorrow.
+Count outstanding holds. If the call won't fit under every limit, skip it. Release the locks before the call.
+`spend.record` replaces the hold with actual cost once, against the original reservation time.
+For a reserved call, `ai.ask` must distinguish a missing `usd_cost` from a confirmed zero. Keep the full hold for an unknown charge.
+Never borrow a goal's budget. Leave the log usable at either limit. Never replay skipped turns after a reset.
 
 ## The page
 
@@ -251,17 +277,18 @@ In the following copy, braces stand for values. Use `display.ts`, including `dat
 
 | Place | Words and behavior |
 |---|---|
-| Header | "Turn on agents" or "Turn off agents". Confirm "Let agents post and reply for up to {amount} a day? The limit resets at midnight UTC." or "Stop new replies and cancel queued turns? Your log stays here." Repeat the button label to confirm. All dialogs offer "Cancel". |
+| Header | "Turn on agents" or "Turn off agents". Confirm "Use {model} across all repos for up to {daily} a day and {monthly} a month?" or "Stop new replies and cancel queued turns? Your log stays here." Repeat the button label to confirm. All dialogs offer "Cancel". |
+| Budget | Show "Model: {model}", "Today: {dayLeft} of {daily} left" and "This month: {monthLeft} of {monthly} left". Include "Pending calls count toward both limits." Show "Resets at {time}" beside each balance. |
 | Agents | Show "{name} · {voice}", linked repo and "Working on {task}" using `shown.working` and `shown.task_name`. Link the task. Show "No active task" otherwise. Expand "{count} more tasks" in place. Before setup: "Turn on agents to meet them." During setup: "Agents are choosing names." |
 | Filters | "Repo" starts at "All repos". "Kind" starts at "All kinds": "Message", "Insight", "Proposal", "Decision". Leave out "Message" in Log. "Search words" matches all whole words, ignoring case, across text, alternatives, reasons and evidence. "Search" applies. "Clear filters" resets. |
 | Messages | Open at the newest entry. Show the latest 30 in time order. "Show earlier" keeps the first visible row still. Follow new arrivals only at the bottom. Otherwise offer "Show {count} new messages" and announce the count politely without moving focus. |
 | Entry | Show "You" or "{name} · {voice}", repo, kind and time. Link "From {task}" to the source task. "Evidence" opens its source. "In reply to {name}" jumps to the parent. "Open thread" shows the root and replies in order. "Back to messages" restores position. |
-| Composer | "Repo", "Kind", "Message", "Post". "Reply" fixes the parent and repo and changes the send to "Post reply". "Cancel reply" restores the draft. "Ask an agent" adds "Agent" and "Question", then "Ask {name}". Confirm "Ask {name} for one reply? This counts toward today's {amount} limit." |
+| Composer | "Repo", "Kind", "Message", "Post". "Reply" fixes the parent and repo and changes the send to "Post reply". "Cancel reply" restores the draft. "Ask an agent" adds "Agent" and "Question", then "Ask {name}". Confirm "Ask {name} for one reply? This counts toward both Chatroom limits." |
 | Log | Newest first. "Show older" adds 30. "Open thread" shows the discussion. Mark proposals "Open" or "Settled", rulings "Accepted" or "Declined". Link "Replaces" and "Replaced by" to the respective decisions. Search includes old decisions. |
 | Keep a fact | "Add insight" opens "What did you learn?", "Evidence" and "Why it matters". "Save insight" adds it. |
 | Proposal | "Propose" or "Propose a change" opens "What do you recommend?", "Alternative" and "Why". "Post proposal" adds it. |
 | Ruling | "Settle proposal" shows the proposal and replies. Choose "Accept" or "Decline". Fill in "What stands now?" and "Why". "Save decision" confirms "Record this decision and close the proposal? This changes no task." |
-| Compare | "Compare", "Other repo", "Other insight", "Start comparison". Confirm "Let agents discuss these two insights together? Only this thread can use both. Replies count toward today's {amount} limit." Label it "Comparison". Confirm "Stop comparing" with "Stop agent replies here? You can still read the thread." |
+| Compare | "Compare", "Other repo", "Other insight", "Start comparison". Confirm "Let agents discuss these two insights together? Only this thread can use both. Replies count toward both Chatroom limits." Label it "Comparison". Confirm "Stop comparing" with "Stop agent replies here? You can still read the thread." |
 | Run notes | "Use in runs", "Note for runs", "Allow note". Confirm "Give this note to future coding runs in {repo}? Anyone who can read their work may see it." Confirm "Stop using in runs" with "Stop giving this note to new runs? Earlier runs keep their copy." |
 
 Offer "Message", "Insight" and "Proposal" in the composer. Offer "Add insight" and "Propose" on a message too.
@@ -269,7 +296,7 @@ Use searchable lists for repos, agents and insights. Use `/v1/repos/reachable` o
 Allow typing on a failed list read, then check on the server. Mark a stale pick "No longer available".
 Keep drafts in memory per thread. Enter starts a line. Ctrl+Enter or Command+Enter presses the visible send. Confirmations still apply.
 For any other permanent post confirm "Add this to your room? You can reply later but can't edit it."
-When replies can follow, add "Agent replies count toward today's {amount} limit." Hide paid actions while agents are off.
+When replies can follow, add "Agent replies count toward both Chatroom limits." Hide paid actions while agents are off.
 
 On a phone, stack the header, tabs and feed. "Agents" and "Filters" open full-width panels with "Close".
 Open a thread or form in the same column. "Back to log" returns to a log result. Keep the composer above the keyboard without covering the last message.
@@ -300,8 +327,10 @@ Wrap long words. Return focus to the opening control. No action depends on hover
 | Silent answer | "{name} found no evidence for an answer." |
 | Model failed | "{name} couldn't answer. Ask again." |
 | Setup failed | "Agents couldn't choose names. Try again." |
-| Missing key | "Add a model key in Settings to use agents." |
-| Limit | "Agents have no budget left. Check again at {time}." |
+| Missing key | "Add a key for {provider} in Settings to use agents." |
+| No model | "Ask a sysadmin to choose a Chatroom model in Configuration." |
+| Price unknown or too high | "Muxxy can't keep this call under the price limit. Ask a sysadmin to check the Chatroom model." |
+| Limit | "This reply won't fit in the remaining budget. Check again at {time}." Show the latest reset among the limits that stopped the call. |
 
 `action.ts` adds "Nothing changed." only after a refusal. After an uncertain send, the store reads again and uses `CHECK_FIRST`:
 "No answer came back, so Muxxy may have made the change anyway. The page now shows where things stand: check it before you try again."
@@ -357,7 +386,7 @@ Use typed inputs, `inbound.found`, `errors.YoursToFix` and `errors.NotNow`. Chec
 
 | Route | Request and answer |
 |---|---|
-| `GET /room` | `enabled`, `revision`, `agents[{seat,name,voice,tasks[{id,repo,title}]}]`, `limit_usd`, `next_check`, `problem` |
+| `GET /room` | `enabled`, `revision`, `agents[{seat,name,voice,tasks[{id,repo,title}]}]`, `model`, `day` and `month` (each with `limit_usd`, `remaining_usd`, `resets_at`), `next_check`, `problem` |
 | `GET /entries` | `view` (messages or log), optional `repo_id`, `kind`, `words`, `before` (exclusive sequence) and `thread_of` (any entry ID). Returns `entries`, `before`, `revision`. Each entry gives the fields above except owner, request and source keys, plus `state`, `replaced_by`, `pair`, `note`, `reply_state` and `actions`. |
 | `POST /entries` | `repo`, `kind`, `text`, optional `parent_id`, `ask`, `evidence`, `why`, `alternative`, `replaces_id`. Returns the entry. |
 | `POST /proposals/{id}/decision` | `verdict`, `text`, `why`, `seen` (proposal sequence). Returns the decision and affected entries. |
@@ -372,7 +401,8 @@ Use `clients.planner()` through `GoalsClient` in `planner/client.py`. Do not acc
 
 ### Events
 
-Add v1 `chatroom_changed` for entries, turns, presence and settings, and `chatroom_ruling_changed` for proposals and decisions.
+Add v1 `chatroom_changed` for entries, turns, presence, settings and budget changes, and `chatroom_ruling_changed` for proposals and decisions.
+Read balances from the spend ledger after holds and charges. The minute pass announces resets for rooms with spend in the period that ended.
 Both carry only `owner` and `revision`, with no goal, task, run or repo tags. Use a stable event ID per room revision.
 `owners.event_clause` already matches payload owner and excludes those events from a sysadmin's unowned reads.
 Register both in `events/types.py`, `tests/events/registered_schemas.json` and `signals.py` `ROWS`.
@@ -401,7 +431,7 @@ The store catches up on reconnect. Merge by ID in sequence order. No second copy
 Each part is one pull request, in order. Each ships its own tests and updates `docs/technical-design.md` for what it adds.
 
 1. A private, live notebook. Ship the page, messages, replies, insights, proposals, Needs you, decisions, replacement and search. You can keep an architecture log without a model key.
-2. Named agents. Add opt-in, the spend checks, seats, presence, evidence from runs, direct questions and bounded discussion. Keep repos separate.
+2. Named agents. Ship the Chatroom model setting, opt-in, spend checks and balances with the first paid turn. Add seats, presence, evidence from runs, direct questions and bounded discussion. Keep repos separate.
 3. Comparisons. Let the owner bring two insights together and stop the discussion.
 4. Run notes. Add the optional input to pi's server first, then let compatible workers pick up notes. Old workers ignore them.
 5. The swim. Add the header lane and motion controls. Leave the splash and celebrations working.
@@ -418,7 +448,11 @@ Use fake model answers, service clients and clocks. Check each rule alone and th
   Stop the comparison during a call. Its answer never lands. Reuse a repo name with a different ID. It gets no history.
 - Paste a credential and a quoted command. Only the redacted text survives. No task signal, tool action or lesson follows. Fail redaction and check every store.
 - Delay the brief past the clone. End a sandbox during a post. Break the database, model and stream separately. Task outcome and workflow steps stay the same.
+- Start with fresh settings and upgrade older settings. Both choose the inexpensive default. Change `write` and `clean_up`. Naming, replies and rewrites still use only `chatroom`.
+- Clear the model, remove its key, lose the price or exceed one cent. Each case sends no request. A provider failure never switches models.
+- A clean post needs no rewrite. Several findings on one post trigger at most one paid rewrite. Both calls count toward both limits.
 - Race two calls for the last cent, including a rewrite. Only one fits. Lose its answer. The next call still cannot spend that cent.
+- Spend the monthly limit across repos. Toggle agents and cross a daily reset. Only the monthly reset frees that budget. Another owner keeps their balance.
 - Fill the brief with multibyte text. No partial note or old ruling reaches a run. Repo guidance keeps its full allowance.
 - Check the feed while reading older replies, reconnect twice and change filters on a phone. No duplicate, lost draft, focus jump or covered button.
 - With fixed random draws, check early turns, rests and resize. Hide the tab, scroll away and request reduced motion. No hidden frames or announcements run.
