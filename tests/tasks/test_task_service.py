@@ -1840,3 +1840,14 @@ def test_the_list_takes_only_the_tasks_named_and_none_for_an_empty_list(api):
 
     assert sorted(t["id"] for t in named["tasks"]) == sorted([made[0], made[2]]) and named["total"] == 2
     assert api.get("/v1/tasks?ids=,", headers=_as(CALLER_KEY)).json()["total"] == 0
+
+
+def test_the_list_takes_only_the_tasks_of_the_goals_named_and_none_for_an_empty_list(api):
+    """The planner's list of needs reads its open goals' tasks at once, and no task of a goal it does not name."""
+    a, b, c = (f"g-{uuid.uuid4().hex[:8]}" for _ in range(3))
+    made = {goal: api.post("/v1/tasks", json=_task(goal_id=goal), headers=_as(SERVICE_KEY)).json()["id"] for goal in (a, b, c)}  # fmt: skip
+
+    named = api.get(f"/v1/tasks?goal_ids={a},{c}", headers=_as(SERVICE_KEY)).json()
+
+    assert sorted(t["id"] for t in named["tasks"]) == sorted([made[a], made[c]]) and named["total"] == 2
+    assert api.get("/v1/tasks?goal_ids=,", headers=_as(SERVICE_KEY)).json()["total"] == 0

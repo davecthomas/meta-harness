@@ -595,6 +595,7 @@ def _filtered(
     stages: list[str] | None,
     claimed: list[str] | None,
     ids: list[str] | None,
+    goal_ids: list[str] | None = None,
 ) -> tuple[str, list, str]:
     """The WHERE text, its values and the order of the tasks the filters match (list_tasks says what each
     means). Both the page and the ids of a sort the database cannot do read the same filters."""
@@ -620,6 +621,9 @@ def _filtered(
     if goal_id:
         clauses.append("goal_id = %s")
         params.append(goal_id)
+    if goal_ids is not None:
+        clauses.append("goal_id = ANY(%s)")
+        params.append(goal_ids)
     if stages:
         clauses.append(shown.stage_sql(stages))
     if pr is not None:
@@ -659,6 +663,7 @@ def list_tasks(
     ids: list[str] | None = None,
     sort: str | None = None,
     descending: bool = False,
+    goal_ids: list[str] | None = None,
 ) -> tuple[list[dict], int]:
     """One page of tasks, highest priority then oldest first, and how many match in all.
 
@@ -672,9 +677,12 @@ def list_tasks(
     claimed: the tasks a person has though their record names another owner, since a step the Task Manager claimed
     ran out untaken (moves.has_it): has_it counts them as the operator's and as no one else's.
     ids: only these tasks, such as the ones the planner's list of needs asks about (the Tasks page's Waits on you).
+    goal_ids: only the tasks of these goals, such as the open goals the planner's list of needs reads at once.
     sort: a name in SORTS: the whole list is ordered by it before the page is taken, in place of the order above.
     """
-    where, params, order = _filtered(caller, statuses, goal_id, pr, q, waiting, smoke, has_it, stages, claimed, ids)
+    where, params, order = _filtered(
+        caller, statuses, goal_id, pr, q, waiting, smoke, has_it, stages, claimed, ids, goal_ids
+    )
     if sort:
         order = sorting.order_by(SORTS, sort, descending, TIE_ORDER)
     with conn.cursor(row_factory=dict_row) as cur:
@@ -700,10 +708,13 @@ def matching_ids(
     stages: list[str] | None = None,
     claimed: list[str] | None = None,
     ids: list[str] | None = None,
+    goal_ids: list[str] | None = None,
 ) -> list[str]:
     """The id of every task the filters match (list_tasks says what each means), in TIE_ORDER, for a sort the
     database cannot do."""
-    where, params, _ = _filtered(caller, statuses, goal_id, pr, q, waiting, smoke, has_it, stages, claimed, ids)
+    where, params, _ = _filtered(
+        caller, statuses, goal_id, pr, q, waiting, smoke, has_it, stages, claimed, ids, goal_ids
+    )
     with conn.cursor() as cur:
         cur.execute(cast(LiteralString, f"SELECT id FROM tasks.task {where} ORDER BY {TIE_ORDER}"), params)
         return [row[0] for row in cur.fetchall()]

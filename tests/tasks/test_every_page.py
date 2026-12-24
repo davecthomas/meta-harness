@@ -43,6 +43,19 @@ def test_a_list_with_no_limit_reads_every_page_and_one_with_a_limit_reads_one():
     assert len(tasks.list(None, None, 5)) == 5 and len(asked) == before + 1
 
 
+def test_the_tasks_of_many_goals_are_read_every_page_in_batches_of_goals():
+    """The planner's list of needs reads its open goals' tasks this way: a request names at most GOALS_AT_ONCE."""
+    held = [{"id": f"t-{n}"} for n in range(task_client.PAGE + 1)]
+    tasks, asked = _client(held)
+    goals = [f"g-{n}" for n in range(task_client.GOALS_AT_ONCE + 1)]
+
+    assert len(tasks.of_goals(goals)) == 2 * len(held)
+    batches = [(a["goal_ids"].split(",")[0], len(a["goal_ids"].split(",")), a["offset"]) for a in asked]
+    last = goals[-1]
+    assert batches == [("g-0", 200, "0"), ("g-0", 200, "1000"), (last, 1, "0"), (last, 1, "1000")]
+    assert tasks.of_goals([]) == [] and len(asked) == 4, "no goals, no read"
+
+
 def test_a_list_with_no_tasks_ends():
     tasks, asked = _client([])
     assert tasks.list(None, None, None) == [] and len(asked) == 1
