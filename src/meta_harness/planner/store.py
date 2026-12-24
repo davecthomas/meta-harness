@@ -1947,7 +1947,7 @@ def title_and_statement(conn: psycopg.Connection, goal_id: str) -> dict[str, Any
 
 def every_goal_status(conn: psycopg.Connection) -> list[tuple[str, str]]:
     """Every goal's id and status."""
-    return conn.execute(GOALS_TO_JOIN).fetchall()
+    return conn.execute("SELECT id, status FROM planner.goal").fetchall()
 
 
 def announced_links(conn: psycopg.Connection, statuses: list[str], refs: list[str]) -> list[tuple[Any, ...]]:
