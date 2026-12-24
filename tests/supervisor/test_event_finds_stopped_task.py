@@ -18,7 +18,7 @@ from meta_harness.events import store as event_store
 from meta_harness.health import checks
 from meta_harness.passes import Woken
 from meta_harness.planner import check_limits, github_api, muxxy_devs, store as goal_store, updates, user_keys_api
-from meta_harness.run_service import routing
+from meta_harness.run_service import checks_again, routing
 from meta_harness.supervisor import first_change, ledger
 from meta_harness.supervisor.loop import Supervisor
 from meta_harness.work import Work
@@ -410,6 +410,54 @@ async def test_a_wait_that_cannot_be_saved_moves_no_task_and_says_only_what_kind
     assert "RuntimeError" in caplog.text and PAT not in caplog.text
 
 
+async def test_one_task_whose_wait_cannot_be_named_keeps_no_other_from_being_saved_and_names_nobody_in_the_log(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    from meta_harness.stop_steps import waiting
+
+    first, second = world.two("NoModelKey")
+    payer = waiting._ABOUT["no_model_key"]
+
+    def fails_for_the_first(task: Any, *rest: Any) -> Any:
+        if task.id == first:
+            raise RuntimeError(f"no row for {PAT}")
+        return payer(task, *rest)
+
+    monkeypatch.setitem(waiting._ABOUT, "no_model_key", fails_for_the_first)
+    caplog.set_level("DEBUG", logger="meta_harness")
+
+    await world.supervisor.pass_once()
+
+    assert (_saved(first)["condition"], _saved(first)["about"]) == ("no_model_key", None)
+    assert _saved(second)["about"] == {"people": [SAM]}
+    assert "RuntimeError" in caplog.text and PAT not in caplog.text
+
+
+async def test_a_change_that_cannot_be_read_is_not_saved_as_a_wait_for_no_issue(
+    world: World, monkeypatch: pytest.MonkeyPatch
+):
+    from meta_harness.stop_steps import facts
+
+    def fails(*_: Any) -> None:
+        raise RuntimeError("the links cannot be read")
+
+    task_id = world.stopped(PAT, "needs_work")
+    monkeypatch.setattr(facts, "_change", fails)
+
+    await world.supervisor.pass_once()
+
+    assert (_saved(task_id)["condition"], _saved(task_id)["about"]) == ("change_not_merged", None)
+
+
+async def test_a_check_whose_limit_no_record_gives_waits_for_a_merge_in_its_repo(world: World):
+    task_id = world.stopped(PAT, "check_limit_low", {"check": "ci"}, 11)
+
+    await world.supervisor.pass_once()
+
+    found = _saved(task_id)
+    assert (found["condition"], found["about"]) == ("check_limit_low", {"repos": [world.repos[task_id]]})
+
+
 # Pages hear of new steps.
 
 
@@ -710,3 +758,32 @@ async def test_a_pull_request_that_github_says_is_mended_ends_the_wait(
     world.supervisor._mergeable.clear()
     await world.supervisor.pass_once()
     assert (_saved(first)["answer"]["over"], _saved(second)["answer"]["over"]) == (True, False)
+
+
+async def test_a_closed_pull_request_says_nothing_of_whether_its_conflict_is_over(world: World):
+    task_id = world.stopped(PAT, "conflict_unresolved", {"asked": "conflict"}, 11)
+    world.host.pulls[11] = "closed"
+    world.host.raw[11] = {"mergeable": True, "mergeable_state": "clean"}
+
+    await world.supervisor.pass_once()
+
+    assert (_saved(task_id)["condition"], _saved(task_id)["answer"]) == ("conflict", None)
+
+
+@pytest.mark.parametrize(("behind", "over"), [(True, True), (False, False), (None, None)])
+async def test_a_checks_limit_is_over_once_the_base_has_a_workflow_change_and_unknown_when_that_cannot_be_read(
+    world: World, monkeypatch: pytest.MonkeyPatch, behind: bool | None, over: bool | None
+):
+    async def workflows_behind(repo: str, base: str, head: str, reads: dict, host: Any) -> tuple[bool | None, str]:
+        reads[(repo, base)] = ["c" * 40]
+        return behind, "GitHub is down" if behind is None else ""
+
+    monkeypatch.setattr(checks_again, "workflows_behind", workflows_behind)
+    task_id = world.stopped(PAT, "check_limit_low", LIMIT, 11)
+    world.host.raw[11]["base"] = {"ref": "main"}
+
+    await world.supervisor.pass_once()
+
+    found = _saved(task_id)
+    assert (found["condition"], (found["answer"] or {}).get("over")) == ("check_limit_low", over)
+    assert task_id in world.supervisor._behind or behind is None

@@ -180,3 +180,14 @@ async def test_a_repo_whose_owner_has_no_app_is_not_reached_and_a_github_that_do
     assert await code_hosts.of().app_grants("nobody/repo") is None
     with pytest.raises(code_hosts.CodeHostError):
         await code_hosts.of().app_grants("octo/repo")
+
+
+@pytest.mark.parametrize(("granted", "may"), [("write", True), ("read", False), (None, False)])
+async def test_the_app_may_change_a_workflow_only_where_it_may_write_one(key_file, granted, may):
+    permissions = {"workflows": granted} if granted else {}
+    apps = GitHubApps(
+        {"octo": AppConfig("octo", "1", key_file)},
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"id": 42, "permissions": permissions})),
+    )
+
+    assert await apps.may("octo/repo", "workflows") is may
