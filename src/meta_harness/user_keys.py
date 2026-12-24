@@ -184,7 +184,8 @@ def stamp(request: httpx.Request) -> None:
     that user's keys. Every HTTP client passes here (retrying.py), so no caller names the profile itself.
 
     Left alone: a call to anywhere else, a run's own call under its grant (the grant names the profile), a
-    call with nobody to pay for it, and a call for someone the deployment's keys pay for.
+    call with nobody to pay for it, and a call for someone the deployment's keys pay for. Chatroom requires
+    the owner's own profile, even for an admin, and never takes a job profile with fallback models.
 
     Raises:
         NoKeys: The payer has set no key, and their work is not the deployment's to pay for.
@@ -194,9 +195,27 @@ def stamp(request: httpx.Request) -> None:
     if job is not None:
         del request.headers[JOB_HEADER]
     gateway, key = environment.GATEWAY_URL().rstrip("/"), environment.GATEWAY_API_KEY()
-    if not gateway or not key or not str(request.url).startswith(gateway):
-        return
-    if request.url.path not in PROFILE_PATHS or request.headers.get("Authorization") != f"Bearer {key}":
+    signed = (
+        gateway
+        and key
+        and str(request.url).startswith(gateway)
+        and request.url.path in PROFILE_PATHS
+        and request.headers.get("Authorization") == f"Bearer {key}"
+    )
+    if job == "chatroom":
+        who = payer()
+        if (
+            not signed
+            or not who
+            or owners.is_system(who)
+            or owners.is_service_actor(who)
+            or not enabled()
+            or _resolve is None
+            or _resolve(who) != user_id(who)
+        ):
+            raise NoKeys("Chatroom needs your own model key.", "Add one in Settings.")
+        request.headers[PROFILE_HEADER] = user_id(who)
+    if not signed:
         return
     _attribute(request)
     if _resolve is None or PROFILE_HEADER in request.headers:

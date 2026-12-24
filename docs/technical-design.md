@@ -72,6 +72,7 @@ flowchart TB
     NET <-->|all sandbox traffic| HAR
     NET -->|model turns| GW
     PLAN -->|planning and writing calls| GW
+    CHAT -->|optional speaker turns| GW
     ROUTE -->|classify| PROV
     GW -->|model calls| PROV
 ```
@@ -508,7 +509,7 @@ stores events in Postgres. Current state is in separate tables and is not rebuil
   ([Users](#users)). Admins also see some that belong to nobody, and a sysadmin's read of one goal or task sees its
   events, whoever's it is.
 
-**Connections.** The planner, task service, scheduler and worker send and read events. Chatroom announces room changes. The worker also forwards
+**Connections.** The planner, Chatroom, task service, scheduler and worker send and read events. The worker also forwards
 selected harness events. The console reads history and the live stream through the edge. In the planner and the task
 service one follower reads the live stream for the whole service (`Follower`, `events/following.py`).
 
@@ -727,6 +728,21 @@ so the words stay out of URLs. An account change clears the console's cached rea
 A proposal can stay open indefinitely. Only the owner can settle it in the thread. The service checks the last
 sequence the person read so a new objection gets a hearing. A later decision can replace an acceptance without
 changing the original record. No proposal creates a need or blocks a task.
+
+Speakers start off. Turning them on gives the room four lasting names and voices. A direct question requests one
+answer. A thread has room for three automatic replies and two more after a proposal. A speaker sees one repo.
+A comparison lets speakers read just the two selected insights together and reply in a separate thread.
+Stopping the comparison cancels pending replies there. Turning speakers off cancels pending work across the room.
+
+`chatroom/intake.py` takes offers and notes only from services. `notes.py` checks the owner, repo, run and attempt
+against the task and event history. One turn picks the subject, category, thread and speaker and writes the post.
+It must cite evidence from the attempt. The room checks access again before saving. `jobs.py` recovers missed wakes.
+`agents.py` records dispatch before sending, so a restart cannot buy the same answer twice.
+
+`chatroom/model.py` uses `ai.ask` with the model the owner confirmed and their own provider key. The shared
+spend ledger counts naming and replies across repos. Calls stop at $1 per day or $5 per month, by UTC calendar.
+The limits use reported costs. A pending call can take spending over the limit. The writing check runs locally.
+Reading, searching and posting by hand need no model.
 
 The octopus in the header uses the same eight moving arms as Help and sign-in. It paddles as it crosses the header
 and slows at each turn. Press the octopus or the fixed pause button to freeze it. Press either again to resume.
@@ -5143,7 +5159,7 @@ Each source file lists its routes. A new path prefix also needs an entry in `ROU
 | Service | Source | Who may call it |
 |---|---|---|
 | Task service | `tasks/service.py` | Services, Task API callers and users. Users can't submit tasks |
-| Chatroom | `chatroom/service.py`, `chatroom/api.py` | Users, for their own rooms |
+| Chatroom | `chatroom/service.py`, `chatroom/api.py`, `chatroom/intake.py` | Users for their own rooms. Services for run offers and notes only |
 | Planner | `planner/service.py` and the modules it registers | Services, operator keys and users, each user held to the access table |
 | Configuration, in the planner | `config/api.py` | Every user reads most kinds, the lists a form picks from, and `GET /v1/display`. Admins and operator keys change them |
 | Costs, in the planner | `costs/api.py` | Users see their own model costs. Admins see everything |
@@ -5324,7 +5340,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
 | The server's size changes | `machine_size_changed` | At its next timer turn, the server size plan checks whether the work needs another size. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when auto-scaling resized the server. |
 | A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
-| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: Chatroom announcements, admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, shipped version. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: Chatroom recovery, admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, shipped version. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 

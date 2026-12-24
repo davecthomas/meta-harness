@@ -1,0 +1,348 @@
+"""Invitations, scoped context and the single append a speaker can make. All writes hold the room lock."""
+
+from collections import defaultdict
+from typing import LiteralString
+from uuid import uuid4
+
+from psycopg import Connection
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from meta_harness import errors
+from meta_harness.chatroom import store, tools, voices
+from meta_harness.planner import muxxy_devs
+
+
+def rows(conn: Connection, query: LiteralString, *args: object) -> list[dict]:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(query, args)
+        return cur.fetchall()
+
+
+def queue(conn: Connection, room: dict, kind: str, key: str, seat: int | None, parent: dict | None = None) -> None:
+    """Save the invitation in the transaction that created it."""
+    entry = parent or {}
+    conn.execute(
+        "INSERT INTO chatroom.chat_turn (owner, id, generation, kind, trigger_key, seat, root_id, parent_id, repo_id) "
+        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (owner, trigger_key) DO NOTHING",
+        (
+            room["owner"],
+            uuid4().hex,
+            room["generation"],
+            kind,
+            key,
+            seat,
+            entry.get("root_id"),
+            entry.get("id"),
+            entry.get("repo_id"),
+        ),
+    )
+
+
+def _slots(conn: Connection, owner: str, parent: dict, skip: str = "") -> tuple[int, list[int]]:
+    """Count attempted automatic replies across consent changes, including silence and failed calls."""
+    root = parent["root_id"]
+    used = conn.execute(
+        "SELECT id, seat FROM chatroom.chat_turn WHERE owner = %s AND root_id = %s "
+        "AND (kind = 'auto' OR (kind = 'note' AND parent_id IS NOT NULL)) "
+        "ORDER BY CASE WHEN kind = 'note' THEN claimed_at ELSE due_at END, id",
+        (owner, root),
+    ).fetchall()
+    # Another invitation can arrive while this one is answering. An already
+    # reserved slot stays in the same round, regardless of how many follow it.
+    slot = next((i for i, (job, _) in enumerate(used, 1) if job == skip), len(used) + 1)
+    if slot > 5 or (
+        slot > 3
+        and not conn.execute(
+            "SELECT 1 FROM chatroom.chat_entry WHERE owner = %s AND root_id = %s AND kind = 'proposal' LIMIT 1",
+            (owner, root),
+        ).fetchone()
+    ):
+        return slot, []
+    authors = conn.execute(
+        "SELECT (SELECT seat FROM chatroom.chat_entry WHERE owner = %s AND id = %s), seat "
+        "FROM chatroom.chat_entry WHERE owner = %s AND root_id = %s ORDER BY seq DESC LIMIT 1",
+        (owner, root, owner, root),
+    ).fetchone()
+    if not authors:
+        return slot, []
+    first, last = authors
+    exclude = {last, parent.get("seat")}
+    if slot <= 3:
+        exclude.add(first)
+    exclude.update(s for job, s in (used[:3] if slot <= 3 else used[3:]) if job != skip)
+    return slot, [s for s in voices.SEATS if s not in exclude]
+
+
+def _proposal(conn: Connection, owner: str, parent: dict) -> dict | None:
+    """Only the nearest proposal on this branch can end this discussion."""
+    found = rows(
+        conn,
+        "WITH RECURSIVE branch AS ("
+        " SELECT id, parent_id, kind FROM chatroom.chat_entry WHERE owner = %s AND id = %s"
+        " UNION ALL SELECT e.id, e.parent_id, e.kind FROM branch b JOIN chatroom.chat_entry e"
+        " ON e.owner = %s AND e.id = b.parent_id AND e.root_id = %s WHERE b.kind <> 'proposal')"
+        " SELECT b.id, d.id IS NOT NULL AS settled FROM branch b LEFT JOIN chatroom.chat_entry d"
+        " ON d.owner = %s AND d.proposal_id = b.id WHERE b.kind = 'proposal'",
+        owner,
+        parent["id"],
+        owner,
+        parent["root_id"],
+        owner,
+    )
+    return found[0] if found else None
+
+
+def invite(conn: Connection, owner: str, entry: dict, *, successor: bool = False) -> None:
+    """Invite a named speaker or reserve one automatic slot. Prose never requests a turn."""
+    room = store.lock(conn, owner)
+    if not room["enabled"] or len(voices.seats(conn, owner)) != 4:
+        return
+    pair = entry.get("pair")
+    if (pair and pair.get("stopped_at")) or entry["kind"] == "decision":
+        return
+    if not entry.get("seat") and entry.get("ask") and entry["kind"] == "message":
+        queue(conn, room, "direct", f"direct:{entry['id']}", entry["ask"], entry)
+        return
+    if not successor and entry["kind"] == "message" and (not pair or entry.get("parent_id")):
+        return
+    if (_proposal(conn, owner, entry) or {}).get("settled"):
+        return
+    slot, eligible = _slots(conn, owner, entry)
+    if eligible:
+        seat = entry.get("ask") if entry.get("ask") in eligible else eligible[0]
+        queue(conn, room, "auto", f"auto:{entry['root_id']}:{slot}", seat, entry)
+
+
+def _same(a: dict, b: dict) -> bool:
+    return all(a[k] == b[k] for k in ("repo_id", "account_id", "visibility"))
+
+
+def access(conn: Connection, t: dict) -> list[dict]:
+    """The scopes to recheck outside the lock, including both exact grants for a comparison."""
+    owner = t["owner"]
+    if t["kind"] == "note":
+        run = rows(
+            conn,
+            "SELECT r.repo_id, r.account_id, r.visibility FROM chatroom.chat_run r "
+            "JOIN chatroom.chat_note n USING (owner, start_event_id) "
+            "WHERE r.owner = %s AND r.start_event_id = %s AND r.generation = %s AND n.state = 'pending' "
+            "AND r.task_id = %s AND r.run_id = %s AND r.role = %s AND r.repo_id = %s",
+            owner,
+            t["start_event_id"],
+            t["generation"],
+            t["task_id"],
+            t["run_id"],
+            t["role"],
+            t["repo_id"],
+        )
+        if not run or not t["repo_name"] or not _same(run[0], t):
+            raise errors.NotNow()
+        return [{**run[0], "repo_name": t["repo_name"]}]
+    parent = {"id": t["parent_id"], "root_id": t["root_id"]}
+    scope = store.scope(conn, owner, t["parent_id"])
+    if (
+        scope["repo_id"] != t["repo_id"]
+        or not conn.execute(
+            "SELECT 1 FROM chatroom.chat_entry WHERE owner = %s AND id = %s AND root_id = %s",
+            (owner, t["parent_id"], t["root_id"]),
+        ).fetchone()
+    ):
+        raise errors.NotNow()
+    if t["kind"] == "auto" and (_proposal(conn, owner, parent) or {}).get("settled"):
+        raise errors.NotNow()
+    pair = rows(conn, "SELECT * FROM chatroom.chat_pair WHERE owner = %s AND root_id = %s", owner, t["root_id"])
+    if not pair:
+        return [scope]
+    grant = pair[0]
+    if grant["stopped_at"] or grant["second_repo_id"] == scope["repo_id"]:
+        raise errors.NotNow()
+    scopes = []
+    for key in ("first_id", "second_id"):
+        if not conn.execute(
+            "SELECT 1 FROM chatroom.chat_entry e LEFT JOIN chatroom.chat_pair p USING (owner, root_id) "
+            "WHERE e.owner = %s AND e.id = %s AND e.kind = 'insight' AND p.root_id IS NULL",
+            (owner, grant[key]),
+        ).fetchone():
+            raise errors.NotNow()
+        scopes.append({**store.scope(conn, owner, grant[key]), "insight": grant[key]})
+    if not _same(scope, scopes[0]) or scopes[1]["repo_id"] != grant["second_repo_id"]:
+        raise errors.NotNow()
+    if muxxy_devs.why_not_together(owner, [s["repo_name"] for s in scopes], conn=conn):
+        raise errors.NotNow()
+    return scopes
+
+
+def _history(conn: Connection, t: dict, scope: dict, mixed: bool) -> list[dict]:
+    """Filter by owner and immutable repo scope before scoring, counting or reading any words."""
+    return rows(
+        conn,
+        "SELECT e.* FROM chatroom.chat_entry e LEFT JOIN chatroom.chat_pair p USING (owner, root_id) "
+        "WHERE e.owner = %s AND e.repo_id = %s AND e.account_id = %s AND e.visibility = %s "
+        "AND ((%s AND p.root_id = %s AND p.stopped_at IS NULL) OR (NOT %s AND p.root_id IS NULL)) "
+        "AND (%s OR e.root_id = %s OR e.kind <> 'message') ORDER BY seq DESC",
+        t["owner"],
+        scope["repo_id"],
+        scope["account_id"],
+        scope["visibility"],
+        mixed,
+        t["root_id"],
+        mixed,
+        t["kind"] == "note",
+        t["root_id"],
+    )
+
+
+def _terms(row: dict) -> set[str]:
+    return set(tools.words(" ".join(row.get(k) or "" for k in ("subject", "topic", "text", "why", "alternative"))))
+
+
+def _matches(conn: Connection, t: dict, history: list[dict], sources: list[dict]) -> list[dict]:
+    """Rank ordinary threads by shared words. A common task or path only breaks ties."""
+    wanted = set(tools.words(t["note"] + " " + t["title"]))
+    paths = {s["path"] for s in sources if s.get("path")}
+    by_thread: dict[str, list[dict]] = defaultdict(list)
+    for entry in history:
+        by_thread[entry["root_id"]].append(entry)
+
+    def score(thread: list[dict]) -> tuple[int, bool, bool, int]:
+        shared = set().union(*(_terms(e) & wanted for e in thread))
+        task = any(e["source"].get("task_id") == t["task_id"] for e in thread)
+        file = any(paths.intersection(e["source"].get("files", [])) for e in thread)
+        return len(shared), task, file, thread[0]["seq"]
+
+    matches = []
+    for thread in sorted(by_thread.values(), key=score, reverse=True)[:5]:
+        latest, root = thread[0], thread[-1]
+        if root["parent_id"] or not score(thread)[0]:
+            continue
+        _, eligible = _slots(conn, t["owner"], latest)
+        if (_proposal(conn, t["owner"], latest) or {}).get("settled"):
+            eligible = []
+        matches.append(
+            {
+                "id": latest["id"],
+                "root_id": root["id"],
+                "seq": latest["seq"],
+                "eligible": eligible,
+                "subject": root["subject"],
+                "category": root["category"],
+                "topic": root["topic"],
+                "text": latest["text"],
+            }
+        )
+    return matches
+
+
+def context(conn: Connection, t: dict, scopes: list[dict], evidence: list[dict]) -> tools.Invitation:
+    """Build fresh lookup tables, including only the two referenced insights in a mixed thread."""
+    owner = t["owner"]
+    speakers = voices.seats(conn, owner)
+    if len(speakers) != 4:
+        raise errors.NotNow()
+    mixed = len(scopes) == 2
+    history = _history(conn, t, scopes[0], mixed)
+    if t["kind"] == "note":
+        return tools.Invitation(speakers, None, t["note"], evidence, _matches(conn, t, history, evidence))
+    thread = {e["id"]: e for e in history if e["root_id"] == t["root_id"]}
+    parent, root = thread[t["parent_id"]], thread[t["root_id"]]
+    proposal = _proposal(conn, owner, parent)
+    chosen = {parent["id"]: parent, root["id"]: root}
+    if proposal:
+        chosen[proposal["id"]] = thread[proposal["id"]]
+    if mixed:
+        for scope in scopes:
+            chosen[scope["insight"]] = store.get(conn, owner, scope["insight"])
+    wanted = _terms(root) | _terms(parent)
+    related = [e for e in history if e["id"] not in thread and wanted & _terms(e)]
+    related.sort(key=lambda e: len(wanted & _terms(e)), reverse=True)
+    if t["kind"] == "auto":
+        _, eligible = _slots(conn, owner, parent, t["id"])
+        if not eligible:
+            raise errors.NotNow()
+        preferred = [parent["ask"], *(e["seat"] for e in related), t["seat"]]
+        t["seat"] = next((s for s in preferred if s in eligible), eligible[0])
+        conn.execute(
+            "UPDATE chatroom.chat_turn SET seat = %s WHERE owner = %s AND id = %s", (t["seat"], owner, t["id"])
+        )
+    required = len(chosen)
+    chosen.update(thread)
+    chosen.update({e["id"]: e for e in related})
+    return tools.Invitation(speakers, t["seat"], sources=list(chosen.values()), required=required)
+
+
+def attribution(t: dict, cited: list[dict]) -> tuple[dict, list[str]]:
+    """Keep only verified metadata, never note text or model-provided identifiers."""
+    if t["kind"] != "note":
+        ids = [s["id"] for s in cited]
+        return {"entries": ids}, ids
+    source: dict = {
+        k: tools.excerpt(str(cited[0][k]), 300)
+        for k in ("role", "task_id", "run_id", "goal_id", "model", "at", "issue", "task")
+        if cited[0].get(k)
+    }
+    if t["title"] and not source.get("task"):
+        source["task"] = tools.excerpt(t["title"], 120)
+    source["files"] = list(dict.fromkeys(tools.excerpt(s["path"], 300) for s in cited if s.get("path")))
+    ids = list(dict.fromkeys(str(s["event_id"]) for s in cited if s.get("event_id")))
+    source["event_ids"] = ids
+    return source, ids or [t["start_event_id"]]
+
+
+def publish(
+    conn: Connection, t: dict, scopes: list[dict], invitation: tools.Invitation, answer: dict, fields: dict
+) -> dict:
+    """Check the exact destination and remaining slots again, then save the post and successor together."""
+    owner, scope = t["owner"], scopes[0]
+    parent_id, root_id = t["parent_id"], t["root_id"]
+    if t["kind"] == "note" and "parent" in answer:
+        match = invitation.matches[answer["parent"] - 1]
+        parent_id = match["id"]
+        if conn.execute(
+            "SELECT max(seq) FROM chatroom.chat_entry WHERE owner = %s AND root_id = %s", (owner, match["root_id"])
+        ).fetchone() != (match["seq"],):
+            raise errors.NotNow()
+    if parent_id:
+        parent = store.get(conn, owner, parent_id)
+        root_id = parent["root_id"]
+        target = store.scope(conn, owner, parent_id)
+        if not _same(scope, target) or bool(parent.get("pair")) != (len(scopes) == 2):
+            raise errors.NotNow()
+        if t["kind"] != "direct":
+            if fields["seat"] not in _slots(conn, owner, parent, t["id"])[1]:
+                raise errors.NotNow()
+            if (_proposal(conn, owner, parent) or {}).get("settled"):
+                raise errors.NotNow()
+        scope = target
+    history = _history(conn, t, scope, len(scopes) == 2)
+    if not parent_id and any(
+        tools.words(fields["subject"]) == tools.words(e["subject"] or e["text"]) for e in history if not e["parent_id"]
+    ):
+        raise errors.NotNow()
+    cited = [invitation.sources[i - 1] for i in answer["sources"]]
+    source, ids = attribution(t, cited)
+    if any(
+        tools.words(e["text"]) == tools.words(fields["text"]) and (e["root_id"] == root_id or e["source"] == source)
+        for e in history
+    ):
+        raise errors.NotNow()
+    entry = store.append(
+        conn,
+        owner,
+        {
+            **scope,
+            **fields,
+            "source": source,
+            "parent_id": parent_id,
+            "request_id": f"turn:{t['id']}",
+            "start_event_id": t["start_event_id"],
+        },
+    )
+    conn.execute(
+        "UPDATE chatroom.chat_turn SET root_id = %s, parent_id = %s, seat = %s, source_ids = %s, entry_id = %s "
+        "WHERE owner = %s AND id = %s",
+        (entry["root_id"], parent_id, fields["seat"], Jsonb(ids), entry["id"], owner, t["id"]),
+    )
+    if t["kind"] != "direct" or fields.get("ask") or fields["kind"] == "proposal":
+        invite(conn, owner, entry, successor=True)
+    return entry

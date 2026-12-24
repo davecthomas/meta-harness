@@ -129,7 +129,7 @@ DEPLOYMENT_PAYS = ("similar_goals",)
 
 
 def needed() -> list[str]:
-    """The providers of the models the configured jobs and coding tiers use, for which a user's own keys pay.
+    """The providers whose keys Settings asks for, from the configured jobs and coding tiers.
     A user needs a key for each: a change is reviewed by another model than the one that wrote it, so with one
     of two keys it can be left with no model to review it. Empty when the models cannot be read."""
     from meta_harness.config import ai_models
@@ -138,7 +138,12 @@ def needed() -> list[str]:
 
     try:
         document = config_store.current_document("ai_models")
-        jobs = {name: job for name, job in (document.get("jobs") or {}).items() if name not in DEPLOYMENT_PAYS}
+        # Chatroom asks for its owner's key in the room. Nobody needs it to work on a goal.
+        jobs = {
+            name: job
+            for name, job in (document.get("jobs") or {}).items()
+            if name not in DEPLOYMENT_PAYS and name != "chatroom"
+        }
         # The router's classifiers count too: they run on the user's keys (run_service/owner_route.py).
         models = ai_models.named({"router": document.get("router") or {}, "jobs": jobs})
     except Exception as err:  # noqa: BLE001 - the page then asks for no key by name; a goal still needs one

@@ -174,6 +174,19 @@ def test_a_document_saved_before_the_job_was_added_is_still_accepted(monkeypatch
     assert ai_models.check(document, {"profiles": KINDS["profiles"].seed()}) == []
 
 
+def test_chatroom_has_one_optional_model_and_never_takes_a_second_choice() -> None:
+    job = ai_models.BY_KEY["chatroom"]
+    assert (job.name, job.optional, job.many, job.tool) == ("Chatroom", True, False, "")
+    assert job.key in ai_models.ADDED_LATER
+    file = ai_models.planner_file()
+    assert job.key not in file["job_fallbacks"]
+    first = ["claude:claude-haiku-4-5"]
+    other = "openai-responses:gpt-6-luna"
+    planner = {**file, "job_fallbacks": {job.key: [other]}}
+    jobs = ai_models.derive(TIERS, PLANNING, POLICY, planner)["jobs"]
+    assert jobs[job.key] == {"models": first, "allowed": first}
+
+
 def test_talking_with_muxxy_is_a_job_of_one_speech_model_from_its_own_section():
     job = ai_models.BY_KEY["talk"]
     assert (job.name, job.tool, job.optional, job.many, job.catalog) == ("Talk with Muxxy", "", True, False, "speech")

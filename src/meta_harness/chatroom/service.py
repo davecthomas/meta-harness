@@ -1,56 +1,46 @@
 """Serve private rooms independently of the planner and task workers."""
 
-import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from functools import partial
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from meta_harness import auth, db, inbound, owners, passes, said
-from meta_harness.chatroom import api, changes
-from meta_harness.planner import users
+from meta_harness import auth, clients, db, inbound, passes, prompts, said
+from meta_harness.chatroom import api, intake, jobs, model, voices
+from meta_harness.events import following
 from meta_harness.work import Work
-
-
-def _due() -> list[tuple[str, str]]:
-    """Find owners only. Every read of room content runs under that owner's current role."""
-    with db.session() as conn:
-        rows = conn.execute("SELECT owner FROM chatroom.chat_room WHERE revision > announced_revision").fetchall()
-        if not rows:
-            return []
-        active = conn.execute(
-            "SELECT email FROM planner.console_user WHERE status = 'active' AND email = ANY(%s)",
-            ([name for (name,) in rows],),
-        ).fetchall()
-        return [(name, users.role_of(conn, name)) for (name,) in active]
-
-
-async def _retry() -> None:
-    for owner, role in await asyncio.to_thread(_due):
-        if owner and not owners.is_system(owner) and not owners.is_service_actor(owner):
-            with Work.as_user(owner, role).run():
-                await passes.part("announce Chatroom", partial(changes.announce, owner))
 
 
 def create_app(service_keys: dict[str, str] | None = None, lead: bool = False, follow: bool = False) -> FastAPI:
     services = service_keys if service_keys is not None else auth.keys_from_env("MH_SERVICE_KEYS")
+    voices.check_settings()
+    model.check_settings()
+    prompts.check_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if lead:
             passes.lead("chatroom")
-        retry = None
+        events = clients.events("chatroom") if follow else None
+        started = []
         if follow:
-            retry = passes.every(
-                "Chatroom announcements", 60, _retry, why="A missed announcement leaves no event to wake this pass."
+            started.extend(following.start("chatroom", events, events))
+            started.append(
+                passes.every(
+                    "Chatroom recovery",
+                    jobs.INTERVAL,
+                    jobs.resume,
+                    why="A missed wake, a lost announcement or an expired claim has no event.",
+                )
             )
         try:
             yield
         finally:
-            await passes.ended(retry)
+            await passes.ended(*started)
+            if events:
+                events.close()
             if lead:
                 await passes.resign()
 
@@ -72,5 +62,7 @@ def create_app(service_keys: dict[str, str] | None = None, lead: bool = False, f
             conn.execute("SELECT 1 FROM chatroom.chat_room LIMIT 0")
         return {"status": "ok", "leads": passes.leads()}
 
-    app.include_router(api.routes(inbound.identify(services)))
+    caller = inbound.identify(services)
+    app.include_router(api.routes(caller))
+    app.include_router(intake.routes(caller))
     return app

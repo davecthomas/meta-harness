@@ -131,11 +131,17 @@ JOBS: tuple[Job, ...] = (
         optional=True,
         catalog="speech",
     ),
+    Job(
+        "chatroom",
+        "Chatroom",
+        "Agents choose names, post findings and reply in Chatroom.",
+        optional=True,
+    ),
 )
 BY_KEY = {job.key: job for job in JOBS}
 # The jobs added after documents were saved: a saved document may lack them, and their services keep the file's
 # model until it names one. Every other job must be in a document.
-ADDED_LATER = ("health_issue", "health_check", "talk")
+ADDED_LATER = ("health_issue", "health_check", "talk", "chatroom")
 JOB_KEYS = tuple(BY_KEY)
 
 
@@ -192,10 +198,19 @@ def _tier_models(tier: dict[str, Any]) -> list[str]:
 
 
 def upgraded(document: dict[str, Any]) -> dict[str, Any]:
-    """The document with each allowed list in its router, tiers and jobs. A document with the old top-level
-    `allowed` gets each list filled from the models its job names, and the top-level list is dropped. A list
-    already there stays. A document without the old list comes back as it is."""
-    if not isinstance(document, dict) or "allowed" not in document:
+    """Show the model Chatroom uses for older versions and convert the old top-level `allowed` list.
+    A list already there stays, even when empty."""
+    if not isinstance(document, dict):
+        return document
+    jobs = document.get("jobs")
+    if isinstance(jobs, dict) and "chatroom" not in jobs:
+        # Without the inherited choice the form would say the job was off and offer no way to clear it.
+        section = planner_file().get("chatroom")
+        if isinstance(section, dict):
+            job = _calls(_model(section.get("engine"), section.get("model")))
+            job["allowed"] = list(job["models"])
+            document = {**document, "jobs": {**jobs, "chatroom": job}}
+    if "allowed" not in document:
         return document
     changed = json.loads(json.dumps(document))
     del changed["allowed"]
@@ -253,6 +268,7 @@ def derive(
             "health_issue": _calls(filed("health_issue")),
             "health_check": _calls(filed("health_check")),
             "talk": _calls(filed("talk")),
+            "chatroom": _calls(filed("chatroom")),
             # A planning configuration saved before this setting names none, and uses the deployment's file's.
             "similar_goals": _calls(
                 planned("similar_goals"), ((planner.get("planning") or {}).get("similar_goals") or {}).get("model")
@@ -357,7 +373,7 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[s
     for job in JOBS:
         mine = jobs.get(job.key)
         # A document saved before the job was added has none, and its service keeps the file's model.
-        if mine is None and job.key in ADDED_LATER:
+        if job.key not in jobs and job.key in ADDED_LATER:
             continue
         if not isinstance(mine, dict) or not isinstance(mine.get("models"), list):
             reasons.append(f"{job.name} has no models list. Add at least one model")

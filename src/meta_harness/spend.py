@@ -69,9 +69,20 @@ class Limit:
     # is a setting that fell back to its default, which System health calls fixed once it leaves that list.
     fix_at: str | None = None
     fix_field: str | None = None
+    # A personal budget counts only this payer's calls. Shared caps still count every payer.
+    per_payer: bool = False
 
     def covers(self, purpose: str) -> bool:
         return not self.purposes or any(purpose.startswith(p) for p in self.purposes)
+
+    def total(self, work: Work, now: datetime) -> Decimal:
+        """What counts against this limit now, for both the check and the balance shown to its payer."""
+        since = self.since(now)
+        if self.per_payer:
+            if not work.payer:
+                raise errors.Fault("A personal spend limit needs a payer.")
+            return spent(self.purposes, since, payer=work.payer)
+        return spent(self.purposes, since) + (self.before(since) if self.before else Decimal(0))
 
 
 def day(now: datetime) -> datetime:
@@ -115,8 +126,11 @@ def amount(value: Any) -> Decimal:
 class Ledger:
     """Where each call's cost is kept: the planner's database."""
 
-    def spent(self, purposes: tuple[str, ...], since: datetime) -> Decimal:
+    def spent(self, purposes: tuple[str, ...], since: datetime, *, payer: str | None = None) -> Decimal:
         where, values = "at >= %s", [since]
+        if payer is not None:
+            where += " AND payer = %s"
+            values.append(payer)
         if purposes:
             where += " AND (" + " OR ".join("purpose LIKE %s" for _ in purposes) + ")"
             values += [p.replace("%", r"\%").replace("_", r"\_") + "%" for p in purposes]
@@ -143,12 +157,12 @@ class Memory(Ledger):
         # The prompts each row's call used (Prompt.used), in the rows' order.
         self.prompts: list[tuple[str, ...]] = []
 
-    def spent(self, purposes: tuple[str, ...], since: datetime) -> Decimal:
+    def spent(self, purposes: tuple[str, ...], since: datetime, *, payer: str | None = None) -> Decimal:
         return sum(
             (
                 usd
-                for at, purpose, _, _, usd in self.rows
-                if at >= since and (not purposes or purpose.startswith(purposes))
+                for at, purpose, who, _, usd in self.rows
+                if at >= since and (payer is None or who == payer) and (not purposes or purpose.startswith(purposes))
             ),
             Decimal(0),
         )
@@ -161,9 +175,9 @@ class Memory(Ledger):
 ledger: Ledger = Ledger()
 
 
-def spent(purposes: tuple[str, ...], since: datetime) -> Decimal:
-    """What the calls of these purposes cost since a time."""
-    return ledger.spent(purposes, since)
+def spent(purposes: tuple[str, ...], since: datetime, *, payer: str | None = None) -> Decimal:
+    """What these calls cost since a time, across all payers unless one is named."""
+    return ledger.spent(purposes, since, payer=payer)
 
 
 def allow(work: Work, purpose: str, now: datetime | None = None) -> None:
@@ -181,8 +195,7 @@ def allow(work: Work, purpose: str, now: datetime | None = None) -> None:
         if most is None:
             continue
         try:
-            since = rule.since(at)
-            total = spent(rule.purposes, since) + (rule.before(since) if rule.before else Decimal(0))
+            total = rule.total(work, at)
         except Exception as err:
             raise errors.Fault(
                 f"Muxxy could not read what {rule.says} has spent, so no model was called.",
