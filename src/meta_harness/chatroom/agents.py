@@ -10,7 +10,7 @@ from meta_harness.chatroom import model, notes, repos, store, tools, turns, voic
 
 log = logging.getLogger(__name__)
 CHANGED = "This setting changed. Check it before trying again."
-SETUP_FAILED = "Some agents still need names. Another try counts toward both Chatroom limits."
+SETUP_FAILED = "Some agents still need names. Another try counts toward both Agent Chat limits."
 # A busy room must yield to other owners. A second wake can pick up the rest.
 BATCH = 12
 

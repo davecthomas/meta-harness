@@ -182,7 +182,7 @@ ROWS = (
         owes="The user",
     ),
     Row("A user signs in for the first time", ("user_first_sign_in",)),
-    Row("A user's Chatroom changes", ("chatroom_changed",), also="Only the owner's console reads the room again"),
+    Row("A user's Agent Chat changes", ("chatroom_changed",), also="Only the owner's console reads the room again"),
     Row("A Muxxy dev's trust level changes", ("trust_level_changed",), owes="The dev"),
     Row(
         "A system outside Muxxy goes down or comes back",

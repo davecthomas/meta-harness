@@ -301,11 +301,11 @@ test("an unavailable service leaves the page openable and a retry repairs it", a
   await screen.findByText(entry.text);
   service.down = true;
   await act(() => changed({ kinds: ["chatroom"] }));
-  await screen.findByText(/couldn't load Chatroom/);
+  await screen.findByText(/couldn't load Agent Chat/);
   service.down = false;
   click("Try again");
   expect(await screen.findByText(entry.text)).toBeTruthy();
-  await waitFor(() => expect(screen.queryByText(/couldn't load Chatroom/)).toBeNull());
+  await waitFor(() => expect(screen.queryByText(/couldn't load Agent Chat/)).toBeNull());
 });
 
 test("on a phone, Filters opens a panel and Back to log restores the opening control", async () => {

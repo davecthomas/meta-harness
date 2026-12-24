@@ -83,7 +83,7 @@ def owner() -> str:
     """Reject a deployment or an unnamed caller before opening any connection."""
     name = owners.asking()
     if not name or owners.is_system(name) or owners.is_service_actor(name):
-        raise inbound.NotAllowed("Sign in to open your Chatroom.")
+        raise inbound.NotAllowed("Sign in to open Agent Chat.")
     return name
 
 
@@ -213,7 +213,7 @@ async def stop(root_id: Key) -> dict:
 def routes(caller: Callable) -> APIRouter:
     def signed_in(who: inbound.Caller = Depends(caller)) -> None:
         if not who.from_browser:
-            raise inbound.NotAllowed("Sign in to open your Chatroom.")
+            raise inbound.NotAllowed("Sign in to open Agent Chat.")
         owner()
 
     router = APIRouter(prefix="/v1/chatroom", dependencies=[Depends(signed_in)])

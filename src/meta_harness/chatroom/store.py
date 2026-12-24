@@ -36,7 +36,7 @@ def _owner(conn: Connection, owner: str) -> None:
         or owners.is_service_actor(owner)
         or conn.execute("SELECT planner.muxxy_user()").fetchone() != (owner,)
     ):
-        raise inbound.NotAllowed("Sign in to open your Chatroom.")
+        raise inbound.NotAllowed("Sign in to open Agent Chat.")
 
 
 def lock(conn: Connection, owner: str) -> dict:

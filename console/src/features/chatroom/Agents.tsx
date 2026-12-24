@@ -83,7 +83,7 @@ function Retry({ room }: { room: Room }) {
   const [request, setRequest] = useState(() => crypto.randomUUID());
   return (
     <ConfirmButton label="Retry setup" title="Retry setup?" cancel="Cancel"
-      says="Some agents still need names. Another try counts toward both Chatroom limits."
+      says="Some agents still need names. Another try counts toward both Agent Chat limits."
       onConfirm={async (run) => {
         await run(api.retryChatSetup(room.generation, request));
         setRequest(crypto.randomUUID());
