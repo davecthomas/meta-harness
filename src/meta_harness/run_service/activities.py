@@ -871,18 +871,16 @@ FILES_BACK_SECONDS = 180.0
 
 
 async def _files_back_for_cleanup(tag: str, run_id: str, ref: str) -> None:
-    """_files_back for a run on another server that ended with no result. Files that never can come, and those that did
-    not come on the last try, are logged as lost: the run's grant and sandbox still have to go.
+    """_files_back for a run that ended with no result. Files that never can come, and those that did not come on the
+    last try, are logged as lost: the run's grant and sandbox still have to go.
 
     Raises:
         ApplicationError: They did not come, and cleanup_run is tried again.
     """
     try:
-        if (await run_server.sandboxes(run_id)).here:
-            return
         gb = await asyncio.to_thread(disk_watch.limit_gb)
         await asyncio.wait_for(_files_back(tag, run_id, ref, gb), timeout=FILES_BACK_SECONDS)
-    except (ApplicationError, run_files.OverLimit, run_server.ServerUnknown, TimeoutError) as err:
+    except (ApplicationError, run_files.OverLimit, TimeoutError) as err:
         why = str(err) or f"they did not come within {display.number(FILES_BACK_SECONDS)} seconds"
         if isinstance(err, run_files.OverLimit) or (isinstance(err, ApplicationError) and err.non_retryable):
             activity.logger.error(
@@ -1347,7 +1345,8 @@ async def cleanup_run(run_id: str, grant: str = "") -> CleanupResult:
     """
     ref = ref_for(activity.info().workflow_id)
     tag = f"[{run_id} cleanup]"
-    await _files_back_for_cleanup(tag, run_id, ref)
+    if not (await run_server.sandboxes(run_id)).here:
+        await _files_back_for_cleanup(tag, run_id, ref)
     await _keep_end(tag, run_id)
     spent = await _revoke_grant(tag, grant or run_id)
     return CleanupResult(grant_spent_usd=spent, sandbox_left=await _release(tag, run_id, ref))
@@ -1509,7 +1508,7 @@ async def _lease(
     task_id: the run's task, "" for a sandbox of none.
 
     The scheduler says which server the sandbox goes on, and that is written down before anything goes there. Another
-    one than before means that the run's server stopped, so the run starts again from the files it has here. When the
+    one than before means that the run left its server, so it starts again from the files it has here. When the
     scheduler does not answer, the sandbox goes where the run was, or on the main server."""
     slot = await _ask_slot(run_id, task_id, resources)
     on: sandbox.Sandboxes | None = None
@@ -1518,6 +1517,8 @@ async def _lease(
             await run_server.keep(run_id, slot.server)
         on = await run_server.sandboxes(run_id)
         box = await on.ensure(run_id, ref, image, resources, services)
+        if not on.here:
+            await run_server.mark_started(run_id)
     except sandbox.ImageMissing as err:
         raise ApplicationError(str(err), type="ImageMissing", non_retryable=True) from err
     except run_files.OverLimit as err:
@@ -1526,8 +1527,8 @@ async def _lease(
         # Another server's trouble is its own: it holds no start on this one.
         if on is not None and on.here:
             outside.gave_up("sandbox_host", str(err))
-        elif isinstance(err, sandbox.StartFailed):
-            await _start_failed(run_id, str(err))
+        elif isinstance(err, sandbox.StartFailed) and (err.nothing_there or not await run_server.started(run_id)):
+            await _start_failed(run_id, err)
         raise ApplicationError(str(err), type="SandboxUnavailable", non_retryable=True) from err
     # The sandbox runs and its harness server answered through the egress proxy, so an outage of the task machine
     # is over. Recorded here, the one place the control plane sees it: every task that waited on the machine is
@@ -1588,11 +1589,11 @@ async def _ask_slot(run_id: str, task_id: str, resources: sandbox.Resources) -> 
     return slot
 
 
-async def _start_failed(run_id: str, why: str) -> None:
-    """Tells the scheduler that the run's sandbox did not start on the server it was placed on, so that server gets no
-    other run for a while and this one is placed again as it is taken up again. When the scheduler cannot be told, the
-    run tries the same server again."""
-    _, untold = await _tell_scheduler(lambda scheduler: scheduler.start_failed(run_id, why))
+async def _start_failed(run_id: str, err: sandbox.StartFailed) -> None:
+    """Tells the scheduler that the run's sandbox did not start on the server it was placed on, so this run gives its
+    place there up and is placed on another as it is taken up again. When the scheduler cannot be told, the run tries
+    the same server again."""
+    _, untold = await _tell_scheduler(lambda scheduler: scheduler.start_failed(run_id, str(err), err.servers_fault))
     if untold:
         activity.logger.warning(
             "could not tell the scheduler that the sandbox of run %s did not start: %s",
@@ -1625,8 +1626,8 @@ async def _release(tag: str, run_id: str, ref: str) -> str:
 
     Its slot goes back to the scheduler once it is gone, with its peak memory, which is read while it is there and only
     when there is a scheduler to tell. One left running keeps its slot. Neither step changes what this returns."""
+    on = await run_server.sandboxes(run_id)
     try:
-        on = await run_server.sandboxes(run_id)
         gone = await on.remove(run_id, ref, peaks=clients.has_key(), within=RELEASE_SECONDS)
     except Exception as err:  # noqa: BLE001 - logged, and the caller goes on with what it holds
         why = (
@@ -1754,14 +1755,7 @@ async def _forget_refused_grant(tag: str, run_id: str, fresh_in_store: bool, fre
 
     def forget() -> None:
         with db.session(autocommit=True) as conn:
-            conn.execute(
-                "DELETE FROM run_service.run_cost WHERE run_id = %s AND spent_usd IS NULL AND server IS NULL",
-                (run_id,),
-            )
-            # A run on another server keeps its row, which says where its sandbox is.
-            conn.execute(
-                "UPDATE run_service.run_cost SET no_grant = true WHERE run_id = %s AND spent_usd IS NULL", (run_id,)
-            )
+            conn.execute("DELETE FROM run_service.run_cost WHERE run_id = %s AND spent_usd IS NULL", (run_id,))
 
     try:
         await asyncio.to_thread(forget)
@@ -1859,15 +1853,13 @@ def _write_cost(run_id: str, spent: Decimal | None) -> None:
     with db.session(autocommit=True) as conn:
         if spent is None:
             conn.execute(
-                "INSERT INTO run_service.run_cost AS kept (run_id) VALUES (%s) "
-                "ON CONFLICT (run_id) DO UPDATE SET no_grant = NULL WHERE kept.no_grant",
-                (run_id,),
+                "INSERT INTO run_service.run_cost (run_id) VALUES (%s) ON CONFLICT (run_id) DO NOTHING", (run_id,)
             )
             return
         conn.execute(
             "INSERT INTO run_service.run_cost (run_id, spent_usd, learned_at) VALUES (%s, %s, now()) "
             "ON CONFLICT (run_id) DO UPDATE SET spent_usd = GREATEST(run_cost.spent_usd, EXCLUDED.spent_usd), "
-            "learned_at = now(), no_grant = NULL",
+            "learned_at = now()",
             (run_id, spent),
         )
 
@@ -1920,7 +1912,7 @@ async def _keep_start(tag: str, request: HarnessRequest, ref: str, disk_gb: int,
                 "INSERT INTO run_service.run_cost AS kept (run_id, started_at, base_sha, limits) "
                 "VALUES (%s, now(), %s, %s) ON CONFLICT (run_id) DO UPDATE SET "
                 "started_at = coalesce(kept.started_at + (now() - kept.stopped_at), kept.started_at, now()), "
-                "stopped_at = NULL, no_grant = NULL, "
+                "stopped_at = NULL, "
                 "earlier_turns = CASE WHEN %s OR kept.turns IS NULL THEN kept.earlier_turns "
                 "ELSE coalesce(kept.earlier_turns, 0) + kept.turns END, "
                 "turns = CASE WHEN %s THEN kept.turns END, "
@@ -1973,7 +1965,7 @@ async def _keep_end(
             conn.execute(
                 "UPDATE run_service.run_cost SET turns = GREATEST(turns, %s::integer), "
                 "stopped_at = coalesce(stopped_at, %s::timestamptz, CASE WHEN %s THEN NULL ELSE now() END) "
-                "WHERE run_id = %s AND no_grant IS NOT TRUE",
+                "WHERE run_id = %s",
                 (turns, at, going, run_id),
             )
 
@@ -1994,14 +1986,11 @@ async def _keep_end(
 
 
 async def _kept_cost(tag: str, run_id: str) -> tuple[bool, Decimal | None] | None:
-    """Whether run_cost says that the run had a grant, and the cost kept there. None: the store cannot be read. A row
-    that only names the run's server says of no grant (run_server.keep)."""
+    """Whether run_cost has a row for the run, and the cost kept in it. None: the store cannot be read."""
 
     def read() -> tuple[bool, Decimal | None]:
         with db.session(autocommit=True) as conn:
-            row = conn.execute(
-                "SELECT spent_usd FROM run_service.run_cost WHERE run_id = %s AND no_grant IS NOT TRUE", (run_id,)
-            ).fetchone()
+            row = conn.execute("SELECT spent_usd FROM run_service.run_cost WHERE run_id = %s", (run_id,)).fetchone()
         return (row is not None, Decimal(row[0]) if row and row[0] is not None else None)
 
     try:

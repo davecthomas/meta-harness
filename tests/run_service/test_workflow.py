@@ -611,8 +611,6 @@ def memory_cost_store(rows: dict[str, Decimal | None]):
                 elif spent is not None and (rows[run_id] is None or spent > rows[run_id]):
                     rows[run_id] = spent
                 return Cursor()
-            if sql.startswith("UPDATE"):
-                return Cursor()  # when a run stopped, or that it had no grant: this store keeps only costs
             raise AssertionError(f"unexpected SQL in memory_cost_store: {sql}")
 
     yield Connection()

@@ -1,20 +1,23 @@
 """Where a run's sandbox is: the scheduler says which server it goes on, the Lease step writes that in the run's own row
 before anything goes there, and every later step reads it (run_server.py)."""
 
+import logging
 import uuid
 from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import pytest
 from temporalio.exceptions import ApplicationError
+from temporalio.testing import ActivityEnvironment
 
 from meta_harness import db, outside
-from meta_harness.run_service import activities, run_server, sandbox, worker
-from meta_harness.run_service.shared import HarnessRequest, base_checks_id_for
+from meta_harness.run_service import activities, run_server, sandbox, slot_activities, worker
+from meta_harness.run_service.shared import DeliverRequest, OperatorMessage, base_checks_id_for
 
-from .test_run_cost import CANDIDATE, _cleanup, _issued, _kept, _refused, gateway, store  # noqa: F401 - fixtures
+from .test_run_cost import _cleanup, _refused, gateway, store  # noqa: F401 - fixtures
 from .test_sandbox_slot import NO_RECORD, RESOURCES, Stack, stack  # noqa: F401 - a fixture
 
 pytestmark = [pytest.mark.db, pytest.mark.usefixtures("store")]
@@ -47,7 +50,7 @@ def store_down(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
 
 def _rows(run_id: str) -> int:
     with db.connect(autocommit=True) as conn:
-        row = conn.execute("SELECT count(*) FROM run_service.run_cost WHERE run_id = %s", (run_id,)).fetchone()
+        row = conn.execute("SELECT count(*) FROM run_service.run_server WHERE run_id = %s", (run_id,)).fetchone()
     return row[0] if row else 0
 
 
@@ -64,7 +67,17 @@ async def test_a_run_is_on_the_server_last_written_down_for_it(run_id):
     await run_server.keep(run_id, TWO)
     assert await run_server.of(run_id) == TWO, "it was moved"
     await run_server.keep(run_id, None)
-    assert await run_server.of(run_id) is None, "and then to the main server"
+    assert await run_server.of(run_id) is None and _rows(run_id) == 0, "and then to the main server"
+
+
+async def test_a_run_has_started_on_the_server_its_sandbox_answered_on_and_on_no_other(run_id):
+    await run_server.keep(run_id, ONE)
+    assert not await run_server.started(run_id)
+    await run_server.mark_started(run_id)
+    await run_server.keep(run_id, ONE)
+    assert await run_server.started(run_id), "it is tried again there, and its work may be there"
+    await run_server.keep(run_id, TWO)
+    assert not await run_server.started(run_id)
 
 
 async def test_a_deployment_with_no_other_server_reads_and_writes_nothing_for_it(monkeypatch, store_down, run_id):
@@ -74,24 +87,61 @@ async def test_a_deployment_with_no_other_server_reads_and_writes_nothing_for_it
     assert await run_server.of(run_id) is None
 
 
-async def test_a_store_that_does_not_answer_never_makes_a_run_look_like_one_of_the_main_server(store_down, run_id):
+async def test_with_no_store_a_run_is_where_this_worker_last_knew_it_else_on_the_main_server(
+    store_down, caplog, run_id
+):
     await run_server.keep(run_id, ONE)
     store_down()
-    assert await run_server.of(run_id) == ONE, "this worker knows where it is"
-    with pytest.raises(run_server.ServerUnknown, match="could not read which server run other is on"):
-        await run_server.of("other")
-    with pytest.raises(run_server.ServerUnknown, match=f"could not write down which server run {run_id} goes to"):
-        await run_server.keep(run_id, TWO)
+    await run_server.mark_started(run_id)
+    assert await run_server.of(run_id) == ONE and await run_server.started(run_id)
+    caplog.clear()
+    assert await run_server.of("other") is None
+    [said] = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert said.levelno == logging.WARNING and vars(said)["problem"] == "outside"
+    assert said.getMessage().startswith(
+        "could not read which server run other is on, so Muxxy takes it to be on the main"
+    )
+
+
+async def test_with_no_store_only_a_run_that_is_or_was_on_an_added_server_cannot_be_placed(store_down, caplog, run_id):
+    await run_server.keep(run_id, ONE)
+    store_down()
+    for server in (TWO, None):
+        with pytest.raises(run_server.ServerUnknown, match=f"could not write down which server run {run_id} goes to"):
+            await run_server.keep(run_id, server)
+    with pytest.raises(run_server.ServerUnknown):
+        await run_server.keep("other", ONE)
+    await run_server.keep("other", None)
+    assert "could not write down that run other goes to the main server" in caplog.text
 
 
 async def test_what_a_worker_remembers_of_its_runs_has_an_end(monkeypatch, store_down):
     monkeypatch.setattr(run_server, "_LAST_KNOWN_MAX", 1)
-    await run_server.of("first")
-    await run_server.of("second")
+    await run_server.keep("first", ONE)
+    await run_server.keep("second", ONE)
     store_down()
-    assert await run_server.of("second") is None
-    with pytest.raises(run_server.ServerUnknown):
-        await run_server.of("first")
+    assert await run_server.of("second") == ONE and await run_server.of("first") is None
+
+
+async def test_the_steps_that_read_no_store_before_still_end_when_it_does_not_answer(
+    stack,  # noqa: F811
+    store_down,
+    caplog,
+    run_id,
+):
+    """A worker that started anew under a run of the main server knows nothing of it."""
+    store_down()
+
+    assert await activities._release("[t]", run_id, "ref") == ""
+    assert stack.made() == ["peak", "peak", "destroy", f"/v1/slots/{quote(run_id)}/release"], "removed as ever"
+    assert caplog.text.count("could not read which server run") == 1
+
+    await ActivityEnvironment().run(slot_activities.give_up_run_slot, run_id)
+    assert stack.made()[-2:] == ["inspect", f"/v1/slots/{quote(run_id)}/release"]
+
+    asked = DeliverRequest(run_id=run_id, message=OperatorMessage(message_id=1, text="go on", when="next_turn"))
+    told = await ActivityEnvironment().run(activities.deliver_message, asked)
+    assert told == f"{activities.NOT_TAKEN}: no task sandbox for {run_id} is running"
 
 
 # The Lease step.
@@ -175,6 +225,13 @@ async def test_base_checks_are_on_the_main_server_whatever_the_scheduler_says(st
     _places(stack, ONE)
     await _lease(checks)
     assert started.at == [(sandbox.CONTROL, None)] and _rows(checks) == 0
+
+    # Nor whatever a row says, which none of this code writes.
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO run_service.run_server (run_id, server, server_address) VALUES (%s, %s, %s)",
+            (checks, ONE.name, ONE.address),
+        )
     assert await run_server.of(checks) is None and (await run_server.sandboxes(checks)).here
 
 
@@ -187,34 +244,55 @@ async def test_nothing_starts_on_a_server_that_could_not_be_written_down(stack, 
     assert failed.value.type == "SandboxUnavailable" and started.at == []
 
 
+async def test_a_run_whose_sandbox_answered_on_an_added_server_has_started_there(stack, started, run_id):  # noqa: F811
+    _places(stack, ONE)
+    await _lease(run_id)
+    assert await run_server.started(run_id)
+
+
+HERE, THERE = sandbox.SandboxError("docker run failed"), sandbox.StartFailed("docker run failed")
+NOTHING_THERE = sandbox.StartFailed("docker run failed", nothing_there=True)
+THE_RUNS_FAULT = sandbox.StartFailed("docker run failed", servers_fault=False)
+
+
 @pytest.mark.parametrize(
-    ("server", "fails", "told"),
+    ("server", "had_started", "fails", "told"),
     [
-        pytest.param(ONE, sandbox.StartFailed("docker run failed"), True, id="it did not start there"),
-        pytest.param(ONE, sandbox.SandboxError("no answer"), False, id="the server did not answer, which a look finds"),
-        pytest.param(None, sandbox.SandboxError("docker run failed"), False, id="it did not start on the main server"),
+        pytest.param(ONE, False, THERE, [True], id="it never started there"),
+        pytest.param(ONE, False, THE_RUNS_FAULT, [False], id="nor for a cause of the server's"),
+        pytest.param(ONE, True, THERE, [], id="it started there before, so its work may be there"),
+        pytest.param(ONE, True, NOTHING_THERE, [True], id="and the server holds nothing of it now"),
+        pytest.param(
+            ONE, False, sandbox.ImageMissing("no image"), [], id="the image of its harness profile is missing"
+        ),
+        pytest.param(None, False, HERE, [], id="it did not start on the main server"),
     ],
 )
-async def test_the_scheduler_hears_of_a_sandbox_that_did_not_start_on_an_added_server(
+async def test_a_run_with_no_sandbox_on_its_server_yet_gives_its_place_there_up(
     stack,  # noqa: F811
     started,
     monkeypatch,
     run_id,
     server,
+    had_started,
     fails,
     told,
 ):
     gave_up: list[str] = []
     monkeypatch.setattr(outside, "gave_up", lambda system, why: gave_up.append(system))
     _places(stack, server)
+    if had_started:
+        await _lease(run_id)
     started.fails = fails
+    stack.calls.clear()
 
     with pytest.raises(ApplicationError) as failed:
         await _lease(run_id)
 
-    assert failed.value.type == "SandboxUnavailable", "the run is taken up again, as after any failed start"
+    missing = isinstance(fails, sandbox.ImageMissing)
+    assert failed.value.type == ("ImageMissing" if missing else "SandboxUnavailable"), "which is taken up again"
     after = [(path.rpartition("/")[2], body) for path, body in stack.calls[1:]]
-    assert after == ([("start-failed", {"why": "docker run failed"})] if told else [])
+    assert after == [("start-failed", {"why": "docker run failed", "servers_fault": fault}) for fault in told]
     assert gave_up == ([] if server else ["sandbox_host"]), "that name is the main server's"
 
 
@@ -227,55 +305,11 @@ async def test_a_scheduler_that_cannot_be_told_changes_nothing_of_a_failed_start
     assert f"could not tell the scheduler that the sandbox of run {run_id} did not start" in caplog.text
 
 
-# What the row says of the run's cost: only a run that asked for a grant may have spent.
-
-
-async def test_a_placed_run_that_never_had_a_grant_cost_nothing(gateway, started, run_id):  # noqa: F811
-    await run_server.keep(run_id, ONE)
-    assert Decimal(await _cleanup(run_id) or "unknown") == 0
-
-
 async def test_a_placed_run_whose_grant_was_refused_cost_nothing_and_keeps_its_server(gateway, started, run_id):  # noqa: F811
     await run_server.keep(run_id, ONE)
     assert await _refused(gateway, run_id, 422) == "0"
     assert Decimal(await _cleanup(run_id) or "unknown") == 0
     assert await run_server.of(run_id) == ONE, "its sandbox is still to be removed there"
-
-
-async def test_a_placed_run_with_a_grant_is_counted_as_any_other(gateway, started, run_id):  # noqa: F811
-    await run_server.keep(run_id, ONE)
-    await _issued(gateway, run_id)
-    gateway.spend(run_id, "1.20")
-    # The gateway answers $0 for a grant revoked before, and nobody kept what it cost.
-    gateway.grants.clear()
-    activities._COSTS_HERE.clear()
-    assert await _cleanup(run_id) is None, "nobody knows, which is never $0"
-
-    await _issued(gateway, run_id)
-    gateway.spend(run_id, "2.40")
-    assert Decimal(await _cleanup(run_id) or "unknown") == _kept(run_id) == Decimal("2.40")
-    assert await run_server.of(run_id) == ONE
-
-
-async def test_a_placed_run_that_started_or_was_charged_had_a_grant(run_id):
-    """Also when nobody could write down that its grant was asked for."""
-    await run_server.keep(run_id, ONE)
-    assert await activities._kept_cost("[t]", run_id) == (False, None)
-    activities._write_cost(run_id, Decimal("1.20"))
-    assert await activities._kept_cost("[t]", run_id) == (True, Decimal("1.20"))
-
-    other = f"{run_id}0"
-    await run_server.keep(other, ONE)
-    await activities._keep_start("[t]", HarnessRequest(run_id=other, prompt="p", candidate=CANDIDATE), "ref", 10)
-    assert await activities._kept_cost("[t]", other) == (True, None)
-
-
-async def test_a_placed_run_that_never_started_has_no_end(run_id):
-    await run_server.keep(run_id, ONE)
-    await activities._keep_end("[t]", run_id)
-    with db.connect(autocommit=True) as conn:
-        kept = conn.execute("SELECT stopped_at FROM run_service.run_cost WHERE run_id = %s", (run_id,)).fetchone()
-    assert kept == (None,)
 
 
 # One worker follows every run, on every server.

@@ -35,8 +35,8 @@ async def ask_run_slot(request: SlotRequest) -> bool:
 async def give_up_run_slot(run_id: str) -> None:
     """Gives up the slot of a run that is over or does not start now, or its wait for one. A slot given back already
     stays as it is. A sandbox that could not be removed and still runs keeps its slot, as in activities._release. On
-    another server it does not: the looks there remove what is left of a run that holds no slot
-    (scheduler/servers.py), which a server that stopped does once it is back."""
+    another server it does not: the looks there remove what is left of a run that holds no slot, and until that is gone
+    no other run gets its place (scheduler/servers.py)."""
     if not clients.has_key():
         return
     on = await run_server.sandboxes(run_id)
