@@ -7,13 +7,16 @@ brings the base in first. A clean review is then of a commit that merges at once
 and resolved, before any review is spent on a commit that could not merge.
 """
 
+import asyncio
+
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from meta_harness.run_service import change_gate, provenance
-from meta_harness import code_hosts
+from meta_harness import code_hosts, db
 from meta_harness.said import capped
 from meta_harness.run_service.shared import BaseRequest, MergeResult
+from meta_harness.stop_steps import stops
 
 
 async def same_work(repo: str, base: str, before: str, after: str) -> bool:
@@ -32,6 +35,30 @@ async def same_work(repo: str, base: str, before: str, after: str) -> bool:
             extra={"problem": "outside"},
         )
         return False
+
+
+async def stands_at(task_id: str, repo: str, base: str, pr_url: str, head: str) -> stops.Commits:
+    """Where the task's pull request stands at a head that no workflow of it saw move: its last commit that changed the
+    work is the one the task's row holds, unless the head has moved since and brought more than its base in (same_work).
+    It is the head when the store cannot say, since only the record of a stop reads it."""
+    try:
+        stood = await asyncio.to_thread(_stood_at, task_id, pr_url)
+    except Exception as err:  # noqa: BLE001 - only the record of a later stop is less exact
+        activity.logger.warning(
+            "the last commit that changed the work of %s's pull request could not be read: %s",
+            task_id,
+            err,
+            extra={"problem": "outside"},
+        )
+        stood = None
+    if stood is not None and (stood.head == head or await same_work(repo, base, stood.head, head)):
+        return stops.Commits(head, stood.work)
+    return stops.Commits(head, head)
+
+
+def _stood_at(task_id: str, pr_url: str) -> stops.Commits | None:
+    with db.session(autocommit=True) as conn:
+        return stops.pull_at(conn, task_id, pr_url)
 
 
 @activity.defn

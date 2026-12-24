@@ -300,12 +300,13 @@ async def record_route(record: RouteRecord) -> None:
 def _insert_run(record: AttemptRecord) -> None:
     a, h = record.attempt, record.harness
     with db.session(autocommit=True) as conn, conn.transaction():
-        # When the run worked, what it started from and what it was allowed, kept beside its cost as it started and as it
-        # stopped (activities._keep_start and _keep_end).
+        # When the run worked, what it started from, what it was allowed and the turns it finished, kept beside its cost
+        # as it started and as it stopped (activities._keep_start and _keep_end).
         kept = conn.execute(
-            "SELECT started_at, stopped_at, base_sha, limits FROM run_service.run_cost WHERE run_id = %s", (a.run_id,)
+            "SELECT started_at, stopped_at, base_sha, limits, turns FROM run_service.run_cost WHERE run_id = %s",
+            (a.run_id,),
         ).fetchone()
-        started, stopped, base, limits = kept or (None, None, None, None)
+        started, stopped, base, limits, turns = kept or (None,) * 5
         conn.execute(
             "INSERT INTO run_service.run (id, task_id, attempt_no, route_tier, candidate, harness_profile, model, "
             "decision, detail, status, end_reason, turns, tokens_in, tokens_out, spent_usd, files_changed, pr_review, "
@@ -324,7 +325,7 @@ def _insert_run(record: AttemptRecord) -> None:
                 a.detail,
                 h.status if h else None,
                 h.end_reason if h else None,
-                h.turns if h else record.turns,
+                h.turns if h else turns,
                 h.tokens_in if h else None,
                 h.tokens_out if h else None,
                 Decimal(a.spent_usd),

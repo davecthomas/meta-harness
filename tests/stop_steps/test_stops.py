@@ -16,7 +16,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, migrations
-from meta_harness.run_service import resume_activities
+from meta_harness.run_service import base_activities
 from meta_harness.stop_steps import stops
 from meta_harness.stop_steps.stops import Commits, Ended, Stop
 from meta_harness.supervisor import pulls
@@ -476,12 +476,12 @@ def test_a_stop_keeps_what_the_run_it_ended_used_and_was_allowed(conn):
     assert stop.limits == {last: {"turns": 80, "minutes": 60, "usd": "3", "disk_gb": 10}}
 
 
-def test_a_stop_of_parallel_attempts_keeps_each_of_them(conn):
+def test_a_cancel_of_parallel_attempts_keeps_each_of_them(conn):
     task_id = _running(conn)
     _since(conn, task_id, -60)
     before = _run(conn, task_id, -50, -40)
     both = [_run(conn, task_id, -30, -20, model=f"m{n}") for n in (2, 3)]
-    store.set_status(conn, task_id, "failed", "no attempt finished", reason_kind="no_attempt_finished")
+    store.set_status(conn, task_id, "canceled", "stop", reason_kind="run_canceled")
 
     [stop] = _stops(conn, task_id)
     assert {run["id"] for run in stop.runs} == set(both) == set(stop.limits) and before not in stop.limits
@@ -493,14 +493,15 @@ def test_a_stop_ended_the_runs_its_failure_names(conn):
     _since(conn, attempts, -60)
     first = _run(conn, attempts, -30, -20, end_reason="max_turns")
     second = _run(conn, attempts, -30, -20, started_at=None, stopped_at=None, ended_on="GatewayUnavailable")
-    facts = {"count": 2, "attempts": [1, 2], "attempts_cause": "max_turns"}
-    store.set_status(conn, attempts, "failed", "none", reason_kind="no_attempt_finished", reason_facts=facts)
-    [stop] = _stops(conn, attempts)
-    assert [(run["id"], run["end_reason"]) for run in stop.runs] == [
-        (first, "max_turns"),
-        (second, "GatewayUnavailable"),
-    ]
-    assert (stop.cause, stop.reason_kind) == ("max_turns", "no_attempt_finished"), "what the attempts ended on"
+    facts = {"count": 2, "attempts": [1, 2]}
+    for _ in ("the first report", "the same again"):
+        store.set_status(conn, attempts, "failed", "none", reason_kind="no_attempt_finished", reason_facts=facts)
+        [stop] = _stops(conn, attempts)
+        assert [(run["id"], run["end_reason"]) for run in stop.runs] == [
+            (first, "max_turns"),
+            (second, "GatewayUnavailable"),
+        ]
+        assert (stop.cause, stop.reason_kind) == ("max_turns", "no_attempt_finished"), "what the attempts ended on"
 
     # A review of the base ran after the run that changed nothing, and found the work is not there.
     empty = _running(conn)
@@ -509,6 +510,26 @@ def test_a_stop_ended_the_runs_its_failure_names(conn):
     _run(conn, empty, -10, -5, route_tier="review")
     store.set_status(conn, empty, "failed", "nothing", reason_kind="nothing_changed", reason_facts={"run": 1})
     assert [run["id"] for run in _stops(conn, empty)[0].runs] == [coding]
+
+
+def test_older_parallel_attempts_are_the_last_that_many_and_share_a_cause(conn):
+    """Their stop is from before it named them, and so are its runs, which do not say when they began."""
+    task_id = _running(conn)
+    before = {"turns": 81, "started_at": None, "stopped_at": None, "limits": None}
+    _run(conn, task_id, -90, -80, end_reason="model_error", **before)
+    both = [_run(conn, task_id, -30, -20 + n, end_reason="max_turns", **before) for n in range(2)]
+    said = {"reason_kind": "no_attempt_finished", "reason_facts": {"count": 2}}
+    store.set_status(conn, task_id, "failed", "none of the 2 attempts finished", **said)
+    _unrecorded(conn, task_id)
+
+    [stop] = stops.read(conn, _Events().read, [task_id])[task_id].stops
+    assert ([run["id"] for run in stop.runs], stop.cause) == (both, "max_turns")
+
+    # Canceled since, so that only an event tells of it.
+    _by_old_code(conn, task_id, "canceled")
+    log = _Events(_moved(task_id, -10, "running", "failed", reason="none of the 2 attempts finished", **said))
+    failed, _ = stops.read(conn, log.read, [task_id])[task_id].stops
+    assert failed.cause == "max_turns"
 
 
 def test_a_stop_that_ended_no_run_names_none(conn):
@@ -570,17 +591,24 @@ def test_a_cancel_and_a_failure_that_meet_lose_no_stop_and_write_none_twice(conn
         assert (status, written) == ("canceled", ["failed", "canceled"])
 
 
-def test_a_cancel_that_waited_for_a_failure_comes_after_it(conn):
+@pytest.mark.parametrize("old", (False, True), ids=("by this code", "by code from before the table"))
+def test_a_cancel_that_waited_for_a_failure_comes_after_it(conn, old):
     # Each write is timed by when it began, and the cancel began first.
     task_id = _running(conn)
     with db.connect(autocommit=False) as waits:
         began = waits.execute("SELECT now()").fetchone()[0]
         store.set_status(conn, task_id, "failed", "it broke", reason_kind="sandbox_broke")
-        store.request_cancel(waits, task_id, "stop")
+        if old:
+            _by_old_code(waits, task_id, "canceled")
+        else:
+            store.request_cancel(waits, task_id, "stop")
         waits.commit()
+    story = stops.read(conn, _Events().read, [task_id])[task_id]
+    assert [stop.status for stop in story.stops] == ["failed", "canceled"], "read before anything saves it"
+    pressed = stops.press(conn, task_id, "edit_issue")
     failed, canceled = _stops(conn, task_id)
     assert (failed.status, canceled.status) == ("failed", "canceled") and began < failed.at <= canceled.at
-    assert stops.press(conn, task_id, "edit_issue") == canceled.id, "it is the stop the task is in"
+    assert pressed == canceled.id, "it is the stop the task is in"
 
 
 def test_two_reports_of_one_failure_write_one_stop(conn, again):
@@ -748,37 +776,16 @@ def _moved(task_id: str, minutes: float, was: str, to: str, **said: Any) -> dict
     return _event(task_id, "task_status_changed", minutes, **{"from": was, "to": to}, **said)
 
 
-def test_a_failure_and_a_cancel_that_old_code_wrote_are_both_read(conn):
-    task_id = _failed(conn)
-    store.requeue(conn, task_id, "retry", None, "pat")
-    _by_old_code(conn, task_id, "failed", "sandbox_broke")
-    _by_old_code(conn, task_id, "canceled")
-    log = _Events(
-        _moved(task_id, 1, "failed", "queued"),
-        _moved(task_id, 2, "queued", "running"),
-        _moved(task_id, 3, "running", "failed", reason="it met sandbox_broke", reason_kind="sandbox_broke"),
-        _moved(task_id, 4, "failed", "canceled", reason="stop"),
-    )
-
-    story = stops.read(conn, log.read, [task_id])[task_id]
-    assert [(stop.status, stop.cause) for stop in story.stops] == [
-        ("failed", "max_turns"),
-        ("failed", "sandbox_broke"),
-        ("canceled", None),
-    ]
-    found = stops.standing(*story)
-    assert found is not None and found.cause == "sandbox_broke"
-
-
 def test_the_event_of_a_failure_that_has_its_row_is_no_second_failure(conn):
     # An event is told a moment after its row was written, by a clock that may be ahead of the database's.
     task_id = _failed(conn)
     store.request_cancel(conn, task_id, "stop")
-    failed = _moved(task_id, 0.02, "running", "failed", reason="told late", reason_kind="max_turns")
-    ahead = _moved(task_id, 0.01, "queued", "running")
-    for told in ([failed], [ahead, failed]):
-        story = stops.read(conn, _Events(*told).read, [task_id])[task_id]
-        assert [stop.status for stop in story.stops] == ["failed", "canceled"]
+    log = _Events(
+        _moved(task_id, 0.01, "queued", "running"),
+        _moved(task_id, 0.02, "running", "failed", reason="told late", reason_kind="max_turns"),
+    )
+    story = stops.read(conn, log.read, [task_id])[task_id]
+    assert [stop.status for stop in story.stops] == ["failed", "canceled"]
 
 
 def test_a_failure_that_only_an_event_tells_comes_before_the_cancel_by_any_clock(conn):
@@ -858,19 +865,33 @@ def test_a_canceled_task_is_read_from_its_saved_stops_and_from_what_its_runs_did
     worked = stops.read(conn, log.read, [task_id])[task_id]
     unsaid = stops.read(conn, _Events().read, [task_id])[task_id]
 
-    assert worked.stops == unsaid.stops == _stops(conn, task_id) and len(worked.stops) == 2
+    assert unsaid.stops == _stops(conn, task_id) and len(worked.stops) == 2
     assert [(ran.id, ran.turns, ran.end_reason) for ran in worked.runs] == [(run, 3, "GatewayUnavailable")]
+    assert [(ran["id"], ran["turns"]) for ran in worked.stops[-1].runs] == [(run, 3)], "and its stop says the same"
     assert stops.standing(*worked) is None, "the run got past the sandbox that broke"
     assert stops.standing(*unsaid) == worked.stops[0], "nothing says that it did"
     assert _errors(caplog) == []
 
 
-def test_a_later_run_that_did_its_work_is_read_as_having_met_nothing(conn):
-    task_id = _failed(conn, "publish_failed")
+@pytest.mark.parametrize(
+    ("kind", "end", "stands"),
+    [
+        pytest.param("publish_failed", {"status": "FINISHED", "end_reason": "completed"}, False, id="it did its work"),
+        pytest.param("publish_failed", {"ended_on": "completed"}, False, id="its cancel met its end"),
+        pytest.param("needs_work", {"status": "FINISHED", "end_reason": "needs_work"}, True, id="it named the same"),
+    ],
+)
+def test_a_later_run_that_finished_repeats_the_stop_only_when_it_names_what_is_in_the_way(conn, kind, end, stands):
+    task_id = _running(conn)
+    _run(conn, task_id, -20, -10, **end)
+    store.set_status(conn, task_id, "failed", "it stopped", reason_kind=kind, reason_facts={"run": 1})
     store.requeue(conn, task_id, "retry", None, "pat")
-    _run(conn, task_id, 1, 5, status="FINISHED", end_reason="completed")
+    _run(conn, task_id, 1, 5, **end)
     store.set_status(conn, task_id, "canceled", "stop")
-    assert [ran.end_reason for ran in stops.read(conn, _Events().read, [task_id])[task_id].runs] == [None]
+
+    story = stops.read(conn, _Events().read, [task_id])[task_id]
+
+    assert (stops.standing(*story) == story.stops[0]) == stands
 
 
 def test_a_healthy_task_that_was_canceled_has_no_stop_that_stands(conn):
@@ -982,6 +1003,20 @@ def test_a_cancel_right_after_a_failure_leaves_it_with_no_answer_unless_a_run_en
     assert [stop.answered_at is None for stop in _stops(conn, later)] == [False, True], "it had started again"
 
 
+def test_a_cancel_nobody_recorded_has_no_run_of_the_stop_before_it(conn):
+    task_id = _running(conn)
+    _since(conn, task_id, -60)
+    first = _run(conn, task_id, -20, -10)
+    store.set_status(conn, task_id, "failed", "run 1 stopped", reason_kind="max_turns", reason_facts={"run": 1})
+    # Retried, and canceled before its next run began.
+    _by_old_code(conn, task_id, "queued")
+    _by_old_code(conn, task_id, "canceled", "run_canceled")
+
+    story = stops.read(conn, _Events().read, [task_id])[task_id]
+
+    assert [[run["id"] for run in stop.runs] for stop in story.stops] == [[first], []]
+
+
 def test_deleting_a_task_deletes_its_stops(conn):
     task_id = _failed(conn)
     conn.execute("DELETE FROM tasks.task WHERE id = %s", (task_id,))
@@ -993,6 +1028,15 @@ def test_deleting_a_task_deletes_its_stops(conn):
 
 def test_a_resume_reads_where_this_pull_request_last_stood(conn):
     task_id = _waiting(conn)
-    assert stops.pull_at(conn, task_id, PR) == Commits("head", "work") == resume_activities._stood_at(task_id, PR)
+    assert stops.pull_at(conn, task_id, PR) == Commits("head", "work") == base_activities._stood_at(task_id, PR)
     assert stops.pull_at(conn, task_id, PR + "1") is None, "another one's"
     assert stops.pull_at(conn, _new(conn), PR) is None
+
+
+def test_an_older_pull_request_stands_at_the_commit_it_opened_at(conn):
+    task_id = _waiting(conn)
+    conn.execute("UPDATE tasks.task SET pull_head = NULL, pull_work = NULL WHERE id = %s", (task_id,))
+    _unrecorded(conn, task_id)
+    assert stops.pull_at(conn, task_id, PR) == Commits("opened", "opened")
+    stops.settle(conn, task_id)
+    assert _stands(conn, task_id) == [("opened", "opened")]

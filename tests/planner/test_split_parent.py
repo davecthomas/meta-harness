@@ -15,7 +15,7 @@ import pytest
 
 from meta_harness import db, migrations
 from meta_harness.planner import closing, split_issue, splits, sweep
-from meta_harness.trackers.base import DONE, Moved, TrackerError
+from meta_harness.trackers.base import DONE, TrackerError
 from meta_harness.trackers.router import WithOwn
 from meta_harness.trackers import GitHubTracker, OwnTracker
 
@@ -151,7 +151,7 @@ class Fake:
         if self.fail == "close":
             raise TrackerError("refused")
         self.sent.append(("status", ref, status))
-        return Moved(status, True)
+        return status
 
 
 def _links() -> list[dict]:

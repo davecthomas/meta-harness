@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 
 from meta_harness.planner import epics, specs
 from meta_harness.planner.tracker import Issue, TrackerError
-from meta_harness.trackers.base import Moved
 
 from .test_planner import OPERATOR, REPO, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
 from . import document_reviews
@@ -170,7 +169,7 @@ def test_no_goal_works_on_an_epic_muxxy_made_and_it_is_done_once_its_goal_is_met
         if refusing and ref == tracker.epics[0].ref:
             raise TrackerError("its workflow has no move to Done. Move it in Jira", retryable=False)
         moved.append((ref, status))
-        return Moved(status, True)
+        return status
 
     tracker.set_status = set_status
     goal = _goal(client, modality="feature", create_epic=True)

@@ -72,7 +72,6 @@ from meta_harness.trackers.base import (
     TODO,
     UNSET,
     Issue,
-    Moved,
     Listed,
     Listing,
     Login,
@@ -1217,11 +1216,11 @@ class JiraTracker:
         # What was read before holds the old text.
         self._open.clear()
 
-    async def set_status(self, ref: str, status: str) -> Moved:
+    async def set_status(self, ref: str, status: str) -> str:
         """Moves the issue through its workflow: to the status the site's settings name for ours; else to one
         with the usual name for it (In Progress, Done, any name with "review"); else to one of the matching
-        Jira category. An issue already there stays. Returns the name of the status it is in now, and
-        whether it was moved there.
+        Jira category. An issue already there stays. Returns the name of the status it was moved to, "" when it
+        stayed.
 
         Raises:
             TrackerError: The issue's workflow has no move to such a status from where it is.
@@ -1236,9 +1235,8 @@ class JiraTracker:
         named = site.statuses_of(project).get(status, "").strip().lower()
         category = (now.get("statusCategory") or {}).get("key")
         here = now.get("name", "").lower()
-        stays = Moved(now.get("name", ""), False)
         if named and here == named:
-            return stays
+            return ""
         moves = (await self._call("GET", f"/issue/{key}/transitions")).get("transitions") or []
 
         def to(move: dict) -> tuple[str, str]:
@@ -1255,13 +1253,13 @@ class JiraTracker:
                 return "review" in name if status == IN_REVIEW else name in USUAL[status]
 
             if is_it(here):
-                return stays
+                return ""
             order = {name: i for i, name in enumerate(USUAL.get(status, ()))}
             chosen = sorted((m for m in moves if is_it(to(m)[0])), key=lambda m: order.get(to(m)[0], 0))
             if not chosen:
                 # No status of the usual names: one of the right category will do, and an issue already in it stays.
                 if category == CATEGORY[status] and (status == IN_REVIEW or "review" not in here):
-                    return stays
+                    return ""
                 if status != IN_REVIEW:
                     chosen = [m for m in moves if to(m)[1] == CATEGORY[status] and "review" not in to(m)[0]]
                     chosen = chosen or [m for m in moves if to(m)[1] == CATEGORY[status]]
@@ -1278,7 +1276,7 @@ class JiraTracker:
         await self._call("POST", f"/issue/{key}/transitions", json={"transition": {"id": chosen[0]["id"]}})
         # What was read as open may now be done.
         self._open.clear()
-        return Moved(str((chosen[0].get("to") or {}).get("name") or status), True)
+        return str((chosen[0].get("to") or {}).get("name") or status)
 
     async def ready_status(self) -> Pickup:
         """The goal's project's pick-up status, or UNSET while nobody chose one: a Jira project always has

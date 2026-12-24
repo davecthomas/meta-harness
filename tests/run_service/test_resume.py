@@ -16,7 +16,7 @@ from temporalio.worker import Worker
 from meta_harness import code_hosts, said
 from meta_harness.code_hosts import CodeHostError
 from meta_harness.events.client import stable_event_id
-from meta_harness.run_service import resume_activities
+from meta_harness.run_service import base_activities
 from meta_harness.run_service.resume_activities import ResumeState, author_of
 from meta_harness.run_service.shared import (
     WAITS_FOR_BASE,
@@ -440,13 +440,13 @@ async def test_a_resume_keeps_the_last_commit_of_work_unless_a_newer_one_changed
         asked.append((repo, base, before, after))
         return answered(same)
 
-    monkeypatch.setattr(resume_activities, "_stood_at", lambda task_id, pr_url: answered(stood))
+    monkeypatch.setattr(base_activities, "_stood_at", lambda task_id, pr_url: answered(stood))
     monkeypatch.setattr(code_hosts.GitHub, "same_diff", staticmethod(same_diff))
 
     with caplog.at_level(logging.WARNING):
-        got = await ActivityEnvironment().run(resume_activities._work_at, "t-1", REPO, _open().published)
+        got = await base_activities.stands_at("t-1", REPO, "main", PR, "c5")
 
-    assert got == work
+    assert got == Commits("c5", work)
     assert asked == ([(REPO, "main", "c3", "c5")] if compared else [])
     unread = [said for said in (stood, same) if isinstance(said, Exception)]
     assert all(any(str(said) in r.getMessage() for r in caplog.records) for said in unread), "the log says why"

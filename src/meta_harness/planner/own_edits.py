@@ -20,7 +20,7 @@ import psycopg
 
 from meta_harness import db, errors, outbound
 from meta_harness.planner import copies
-from meta_harness.trackers.base import Issue, Moved, TrackerError, with_section
+from meta_harness.trackers.base import Issue, TrackerError, with_section
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -30,12 +30,19 @@ class Edit:
 
     def __init__(self, writer: Any, ref: str) -> None:
         self._writer, self._ref = writer, ref
-        # What the tracker took: each section added, and whether the issue was written again whole.
+        # What the tracker took: each section added, and whether the issue was written again whole. And a section it may
+        # have taken, since its answer was lost.
         self.sections: list[tuple[str, str]] = []
+        self.unanswered: list[tuple[str, str]] = []
         self.rewritten = False
 
     async def add_section(self, heading: str, text: str) -> None:
-        await self._writer.add_section(self._ref, heading, text)
+        try:
+            await self._writer.add_section(self._ref, heading, text)
+        except TrackerError as err:
+            if err.retryable:
+                self.unanswered = [(heading, text)]
+            raise
         self.sections.append((heading, text))
 
     async def rewrite(self, title: str, body: str) -> None:
@@ -52,7 +59,8 @@ async def edit(writer: Any, ref: str, source: str) -> AsyncIterator[Edit]:
     It saves nothing either when the words before the edit were not ones Muxxy knew: the task's own, or its last edit's.
     A person changed them, and that change still counts. So does one made during the edit: after added sections, the
     issue has to say what it said before with those sections and nothing else. An edit that failed part of the way is
-    saved as far as it got, and one that wrote nothing is not saved.
+    saved as far as it got, with a section whose answer was lost when the issue has it, and one that wrote nothing is
+    not saved.
 
     An issue written again whole is saved as it reads after that, since a tracker may not give a whole body back word for
     word. A person's change in the moment between that write and the read is then taken for Muxxy's.
@@ -70,40 +78,34 @@ async def edit(writer: Any, ref: str, source: str) -> AsyncIterator[Edit]:
 
 async def _keep(writer: Any, ref: str, before: Issue, made: Edit) -> None:
     """Saves the issue's words as Muxxy's own, when what Muxxy wrote is all that changed since before."""
-    if not (made.sections or made.rewritten):
+    if not (made.sections or made.unanswered or made.rewritten):
         return
     now = await _read(writer, ref)
     if now is None:
         return
+    words = copies.issue_words(now.title, now.body)
     body = before.body
     for heading, text in made.sections:
         body = with_section(body, heading, text)
-    words = copies.issue_words(now.title, now.body)
-    if made.rewritten or words == copies.issue_words(before.title, body):
+    ours = [body, *(with_section(body, heading, text) for heading, text in made.unanswered)]
+    if made.rewritten or words in [copies.issue_words(before.title, each) for each in ours]:
         await asyncio.to_thread(_save, ref, "muxxy_words", words)
 
 
 async def move(writer: Any, ref: str, status: str) -> str:
     """Moves the issue to one of the trackers' statuses (trackers/base.py STATUSES), and keeps the status it is in now by
-    the tracker's own name for it. Returns that name, "" when Muxxy did not move the issue there.
+    the tracker's own name for it. Returns that name, "" when the issue was not moved.
 
-    The link says that the move is under way before the tracker is asked. A tracker may make a move and lose its answer.
-    The next try then finds the issue there already, and only that mark says who moved it. Without the mark a person did.
+    A move whose answer was lost is not kept, so it reads as a person's. That error is the safe one: the task is held until
+    somebody presses a step, where a person's move that read as Muxxy's would start it.
 
     Raises:
         TrackerError: The tracker refused the move.
     """
-    asked_before = await asyncio.to_thread(_mark_move, ref, status)
-    try:
-        now: Moved = await writer.set_status(ref, status)
-    except (TrackerError, ValueError) as err:
-        if not getattr(err, "retryable", False):
-            # Refused, so nothing moved. A person's move there later is that person's.
-            await asyncio.to_thread(_save, ref, "moving_to", None)
-        raise
-    ours = now.moved or bool(now.status and asked_before == status)
-    await asyncio.to_thread(_save, ref, *(("moved_to", now.status) if ours else ("moving_to", None)))
-    return now.status if ours else ""
+    now = await writer.set_status(ref, status)
+    if now:
+        await asyncio.to_thread(_save, ref, "moved_to", now)
+    return now
 
 
 async def _read(writer: Any, ref: str) -> Issue | None:
@@ -134,26 +136,11 @@ def _known(ref: str) -> list[str]:
 # The one statement for each column of the link this module writes.
 _SAVES: dict[str, LiteralString] = {
     "muxxy_words": "UPDATE planner.issue_link SET muxxy_words = %s WHERE ref = %s",
-    # Saved with the end of the move, so a mark that is left always means that nobody knows how the move ended.
-    "moved_to": "UPDATE planner.issue_link SET moved_to = %s, moving_to = NULL WHERE ref = %s",
-    "moving_to": "UPDATE planner.issue_link SET moving_to = %s WHERE ref = %s",
+    "moved_to": "UPDATE planner.issue_link SET moved_to = %s WHERE ref = %s",
 }
 
 
-def _mark_move(ref: str, status: str) -> str | None:
-    """Keeps on the issue's link that Muxxy is about to move it to this status, and returns the status of a move that
-    began before and whose end nobody knows."""
-    try:
-        with db.session(autocommit=True) as conn, conn.transaction():
-            row = conn.execute("SELECT moving_to FROM planner.issue_link WHERE ref = %s FOR UPDATE", (ref,)).fetchone()
-            conn.execute(_SAVES["moving_to"], (status, ref))
-    except (psycopg.Error, errors.MuxxyError) as err:
-        _unkept(ref, err)
-        return None
-    return row[0] if row else None
-
-
-def _save(ref: str, column: str, value: str | None) -> None:
+def _save(ref: str, column: str, value: str) -> None:
     try:
         with db.session(autocommit=True) as conn:
             conn.execute(_SAVES[column], (value, ref))

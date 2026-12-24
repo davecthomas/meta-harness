@@ -42,8 +42,6 @@ calls cleanup_run, which revokes the grant and removes the per-run sandbox.
 import asyncio
 import contextlib
 import hashlib
-import math
-import time
 from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
 from pathlib import Path
@@ -55,7 +53,6 @@ from psycopg.types.json import Jsonb
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from meta_harness.events import pages
 from meta_harness.events.types import HARNESS_EVENT_TYPES
 from meta_harness import spend
 from meta_harness import charter, db, display, outbound, outside, said
@@ -580,6 +577,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                         break
             except asyncio.CancelledError:
                 if await _on_cancel(client, tag):
+                    await _keep_end(tag, run_id, progress)
                     await _revoke_grant(tag, run_id)
                     await _beating(progress, _release(tag, run_id, ref))
                 raise
@@ -593,6 +591,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             over = disk.result() if disk.done() and not disk.cancelled() else ""
             if over:
                 # The run is over its disk limit: its container and folders go now, so the disk is free again.
+                await _keep_end(tag, run_id, progress)
                 await _revoke_grant(tag, run_id)
                 await _beating(progress, _release(tag, run_id, ref))
                 freed = disk_watch.free(ref, run_id)
@@ -615,10 +614,13 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 )
             if finished is None:
                 raise ApplicationError("the event stream ended before run_finished", type="HarnessUnavailable")
-            await _keep_end(tag, run_id, finished)
+            await _keep_end(tag, run_id, progress, finished)
             usage = await client.get("/usage", params={"run_id": run_id})
             record = await summaries.fetch(client, run_id)
     except ApplicationError as err:
+        # On its last try too: nothing after this one knows how many turns the run finished. It may be going still.
+        if err.non_retryable or _last_try(info):
+            await _keep_end(tag, run_id, progress, going=not err.non_retryable)
         # No later attempt will re-attach, so nothing needs the per-run sandbox or the grant.
         if err.non_retryable:
             await _revoke_grant(tag, run_id)
@@ -1082,69 +1084,13 @@ async def cleanup_run(run_id: str) -> CleanupResult:
     counts a failed or canceled run's spend too. run_harness has often revoked
     the grant already, so this reads the cost that revoke kept (_revoke_grant).
     None: no one learned it. A sandbox that cannot be removed keeps that cost:
-    the result says why it was left (_release). It counts the turns the run
-    finished too, since such a run has no result to say them.
+    the result says why it was left (_release).
     """
-    began, info = time.monotonic(), activity.info()
-    ref = ref_for(info.workflow_id)
+    ref = ref_for(activity.info().workflow_id)
     tag = f"[{run_id} cleanup]"
+    await _keep_end(tag, run_id)
     spent = await _revoke_grant(tag, run_id)
-    limit = info.start_to_close_timeout.total_seconds() if info.start_to_close_timeout else math.inf
-    # What is left of this activity's own time, with enough of it kept to hand the cost over: a cleanup that times out
-    # loses a cost it has read, and the run then counts its whole spend limit.
-    seconds = min(TURNS_SECONDS, limit - (time.monotonic() - began) - KEPT_SECONDS)
-    left, turns = await asyncio.gather(_release(tag, run_id, ref), _turns_told(tag, run_id, seconds))
-    return CleanupResult(grant_spent_usd=spent, sandbox_left=left, turns=turns)
-
-
-# The longest a cleanup takes to learn a run's turns, and what it keeps of its own time to return what it read.
-TURNS_SECONDS = 15.0
-KEPT_SECONDS = 5.0
-
-
-async def _turns_told(tag: str, run_id: str, seconds: float) -> int | None:
-    """How many turns the run finished, in at most this many seconds: as its result said them, when one was made, else
-    counted from its turn_finished events. A turn it was stopped in is not counted, though the harness server's own
-    count has it: a run stopped in its first turn, as in an outage, did no work.
-
-    None when the count cannot be learned in time, or when this worker still holds events it could not send, which may
-    be more of its turns. The run's record then says no turns, and its task ends as it would have."""
-    until = time.monotonic() + seconds
-
-    def count() -> int | None:
-        kept = _kept_turns(run_id)
-        if kept is not None:
-            return kept
-        client = events.client()
-        # The run's last events may still be waiting to be sent.
-        if not client.flush(max(0.0, until - time.monotonic()) / 2):
-            raise TimeoutError("its last events were not sent in time")
-        with client.reading_within(max(0.1, until - time.monotonic())) as read:
-            return len(pages.every(read, run_id=run_id, event_type="turn_finished"))
-
-    try:
-        if seconds <= 0:
-            raise TimeoutError("the cleanup had no time left for it")
-        return await asyncio.wait_for(asyncio.to_thread(count), seconds)
-    except Exception as err:  # noqa: BLE001 - only the count is missing
-        activity.logger.warning(
-            "%s could not count run %s's turns: %s",
-            tag,
-            run_id,
-            str(err) or "no answer in time",
-            extra={"problem": "outside"},
-        )
-        return None
-
-
-def _kept_turns(run_id: str) -> int | None:
-    """The turns the run's own result said, None when it made none or the store cannot be read."""
-    try:
-        with db.session(autocommit=True) as conn:
-            row = conn.execute("SELECT turns FROM run_service.run_cost WHERE run_id = %s", (run_id,)).fetchone()
-    except Exception:  # noqa: BLE001 - its events still say
-        return None
-    return row[0] if row else None
+    return CleanupResult(grant_spent_usd=spent, sandbox_left=await _release(tag, run_id, ref))
 
 
 async def _guidance(tag: str, request: HarnessRequest, ref: str) -> str:
@@ -1555,10 +1501,7 @@ async def _revoke_grant(tag: str, run_id: str) -> str | None:
     the gateway has none live: the run never had a grant. With the store unread, nothing proves that. The
     gateway answers the same for a grant revoked before, and this worker's copy is gone after a restart, so
     the cost is unknown, and the workflow counts the run's whole spend limit.
-
-    A run whose grant is revoked has stopped, so this keeps when it did, unless the run said so itself.
     """
-    await _keep_end(tag, run_id)
     seen: list[Decimal] = []
     live = await run_grants.get(run_id)
     if live is not None:
@@ -1644,7 +1587,8 @@ async def _keep_start(tag: str, request: HarnessRequest, ref: str, disk_gb: int)
     (task_activities._insert_run), so a run its task's cancel ended has them too. The run goes on without them.
 
     It has its grant by now. The row says so too, and is made here when the store could not take it then. A run that
-    is taken up again keeps what it started from first. It is going again, so how it had stopped is taken away."""
+    is taken up again keeps what it started from first. It is going again, so how it had stopped is taken away, and its
+    start moves on by as long as it stood still: from there to its stop is the time it worked."""
     from meta_harness.run_service import guidance
 
     profile, run_id = request.candidate.profile, request.run_id
@@ -1669,7 +1613,8 @@ async def _keep_start(tag: str, request: HarnessRequest, ref: str, disk_gb: int)
             conn.execute(
                 "INSERT INTO run_service.run_cost AS kept (run_id, started_at, base_sha, limits) "
                 "VALUES (%s, now(), %s, %s) ON CONFLICT (run_id) DO UPDATE SET "
-                "started_at = coalesce(kept.started_at, EXCLUDED.started_at), stopped_at = NULL, turns = NULL, "
+                "started_at = coalesce(kept.started_at + (now() - kept.stopped_at), kept.started_at, now()), "
+                "stopped_at = NULL, turns = NULL, "
                 "base_sha = coalesce(kept.base_sha, EXCLUDED.base_sha), limits = coalesce(kept.limits, EXCLUDED.limits)",
                 (run_id, base, Jsonb(limits)),
             )
@@ -1686,31 +1631,56 @@ async def _keep_start(tag: str, request: HarnessRequest, ref: str, disk_gb: int)
         )
 
 
-async def _keep_end(tag: str, run_id: str, finished: dict[str, Any] | None = None) -> None:
-    """Keeps when the run stopped, in its run_cost row, unless that is kept already. A run with no row had no grant, and
-    is left without one. finished: the run's own last event, which says when it ended and how many turns it took. None
-    for a run that was stopped, which is now."""
-    said = finished or {}
-    at, turns = said.get("time"), (said.get("data") or {}).get("turns")
+# The longest the record of a run's end takes. Past it the run goes on without that.
+KEEP_END_SECONDS = 5.0
+
+
+async def _keep_end(
+    tag: str,
+    run_id: str,
+    progress: dict[str, Any] | None = None,
+    finished: dict[str, Any] | None = None,
+    *,
+    going: bool = False,
+) -> None:
+    """Keeps when the run stopped and the turns it finished, in its run_cost row, before its grant and its sandbox go.
+    What is kept already stays, and a run with no row had no grant and is left without one. The run's record takes both
+    from there (task_activities._insert_run).
+
+    finished: the run's own last event, which says both. A run that was stopped has stopped now, and its turns are those
+    run_harness saw finish. progress: what run_harness has of the run, which this heartbeats with, and which says that
+    its end is kept, so it is written once. A cleanup has none and says no turns: when run_harness could not keep them
+    either, nobody knows how many there were. going: nobody saw the run stop, so only its turns are kept."""
+    known = progress or {}
+    if known.get("end_kept"):
+        return
+    at, turns = None, known.get("turns")
+    if finished is not None:
+        at, turns = finished.get("time"), finished["data"].get("turns")
 
     def write() -> None:
         with db.session(autocommit=True) as conn:
             conn.execute(
-                "UPDATE run_service.run_cost SET stopped_at = coalesce(stopped_at, %s::timestamptz, now()), "
-                "turns = coalesce(turns, %s) WHERE run_id = %s",
-                (at, turns, run_id),
+                "UPDATE run_service.run_cost SET turns = coalesce(turns, %s), "
+                "stopped_at = coalesce(stopped_at, %s::timestamptz, CASE WHEN %s THEN NULL ELSE now() END) "
+                "WHERE run_id = %s",
+                (turns, at, going, run_id),
             )
 
+    writing = asyncio.wait_for(asyncio.to_thread(write), KEEP_END_SECONDS)
     try:
-        await asyncio.to_thread(write)
+        await (writing if progress is None else _beating(progress, writing))
     except Exception as err:  # noqa: BLE001 - only the record of its end is missing
         activity.logger.warning(
             "%s could not keep when run %s stopped in the run service's store: %s",
             tag,
             run_id,
-            err,
+            str(err) or "no answer in time",
             extra={"problem": "outside"},
         )
+        return
+    if progress is not None:
+        progress["end_kept"] = True
 
 
 async def _kept_cost(tag: str, run_id: str) -> tuple[bool, Decimal | None] | None:
@@ -1851,11 +1821,19 @@ async def _on_cancel(client: remote.Remote, tag: str) -> bool:
 
 
 def _progress_from(heartbeat_details: object) -> dict[str, Any]:
-    """What an earlier attempt saw, from its last heartbeat: the last event id, the files and the answer."""
-    progress: dict[str, Any] = {"last_event_id": 0, "files_changed": [], "answer": None}
+    """What an earlier attempt saw, from its last heartbeat: the last event id, the turns finished up to it, the files
+    and the answer. turns: None when that attempt was of code from before they were counted, so nobody knows them."""
+    progress: dict[str, Any] = {"last_event_id": 0, "turns": 0, "files_changed": [], "answer": None}
     if isinstance(heartbeat_details, (list, tuple)) and heartbeat_details and isinstance(heartbeat_details[-1], dict):
-        progress.update(heartbeat_details[-1])
+        seen = heartbeat_details[-1]
+        progress.update({"turns": None} | seen if seen.get("last_event_id") else seen)
     return progress
+
+
+def _last_try(info: activity.Info) -> bool:
+    """Whether Temporal makes no other attempt at this activity once this one fails."""
+    policy = info.retry_policy
+    return policy is not None and 0 < policy.maximum_attempts <= info.attempt
 
 
 # The failure a run ends with when a service it was given stopped under it (sandbox.lost_service).
@@ -1920,6 +1898,8 @@ def _record(progress: dict[str, Any], event: dict[str, Any]) -> None:
         progress["files_changed"].append(data["path"])
     if event["type"] == "turn_finished":
         progress["answer"] = _answer_after(progress.get("answer"), data)
+        if progress.get("turns") is not None:
+            progress["turns"] += 1
 
 
 def _answer_after(current: str | None, data: dict[str, Any]) -> str | None:

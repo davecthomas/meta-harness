@@ -99,14 +99,18 @@ def test_a_run_that_met_what_the_stopped_run_met_is_not_past_it():
 
     # The run did its work, and what stopped the task came after it. So the next one that does its work repeats nothing.
     after_it = _stop(10, "publish_failed", ends=("completed",))
-    assert standing([after_it, _cancel(30)], [_ran(30, 3)]) is None
+    assert standing([after_it, _cancel(30)], [_ran(30, 3, "completed")]) is None
+
+    # One that finished by saying what is in the way did no work past it.
+    asks = _stop(10, "needs_work", ends=("needs_work",))
+    assert standing([asks, _cancel(30)], [_ran(30, 3, "needs_work")]) is asks
 
     odd = _stop(10, "run_ended_for_good", ends=("OddError",))
     assert standing([odd, _cancel(30)], [_ran(30, 3, "OddError")]) is odd, "an error that nothing here knows by name"
 
 
 def test_parallel_attempts_that_all_used_their_turns_are_past_only_a_pull_request():
-    facts = {"count": 2, "attempts": [1, 2], "attempts_cause": "max_turns"}
+    facts = {"count": 2, "attempts": [1, 2]}
     both = _stop(
         10, "max_turns", reason_kind="no_attempt_finished", reason_facts=facts, ends=("max_turns", "max_turns")
     )
@@ -143,6 +147,18 @@ def test_a_review_that_passes_the_same_work_gets_past_nothing():
     assert standing([stop, unsaid], [], [_review(30, "h1")]) is stop
     changed = _told(20, "base_brought_in", head_sha="h2", review_stands=False)
     assert standing([stop, unsaid], [], [changed, _review(30, "h2")]) is None, "the base changed its files"
+
+
+def test_a_stop_from_before_its_commits_were_kept_is_past_only_what_shows_newer_work():
+    # A review had named the work before the stop, and the row holds only the commit the pull request opened at.
+    opened = _parked(10, "fix_rounds_used", head_sha="w0", work_sha="w0")
+    told, later = [_review(5, "w1", "changes")], _cancel(40, pr_url=PR)
+    assert standing([opened, later], [], [*told, _review(30, "w1")]) is opened, "it passed the same work"
+    assert standing([opened, later], [], [*told, _review(30, "w2")]) is None
+
+    unknown = _parked(10, "fix_rounds_used", head_sha=None, work_sha=None)
+    assert standing([unknown, later], [], [_review(30, "w1")]) is unknown, "nothing says that the work changed"
+    assert standing([unknown, later], [], [_fix(20), _review(30, "w1")]) is None
 
 
 def test_failing_checks_are_past_once_they_pass_on_newer_work():

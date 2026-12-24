@@ -26,11 +26,10 @@ from temporalio.exceptions import ApplicationError
 
 from meta_harness import db
 from meta_harness.run_service import events, routing
-from meta_harness.run_service.base_activities import same_work
+from meta_harness.run_service.base_activities import stands_at
 from meta_harness import code_hosts
 from meta_harness.run_service.shared import Attempt, Candidate, PublishResult
 from meta_harness.run_service.task_activities import _task_api_error, _tasks
-from meta_harness.stop_steps import stops
 from meta_harness.supervisor import failures
 from meta_harness.tasks import approvals
 from meta_harness.tasks.client import TaskApiError
@@ -135,32 +134,6 @@ def last_clean_review(task_id: str) -> tuple[str, str]:
     return head, f"review round {payload.get('round')} by {payload.get('reviewer')} came back clean at {head[:12]}"
 
 
-async def _work_at(task_id: str, repo: str, pull: PublishResult) -> str:
-    """The last commit that changed the pull request's work: the one the task's row holds, unless the head has moved since
-    and brought more than its base in (same_work). The head when the store cannot say: the resume needs none of this, and
-    only a later stop's record reads it."""
-    try:
-        stood = await asyncio.to_thread(_stood_at, task_id, pull.pr_url or "")
-    except Exception as err:  # noqa: BLE001 - only the record of a later stop is less exact
-        activity.logger.warning(
-            "resume_state could not read the last commit that changed the work of %s's pull request: %s",
-            task_id,
-            err,
-            extra={"problem": "outside"},
-        )
-        return pull.commit
-    if stood is None:
-        return pull.commit
-    if stood.head == pull.commit or await same_work(repo, pull.base, stood.head, pull.commit):
-        return stood.work
-    return pull.commit
-
-
-def _stood_at(task_id: str, pr_url: str) -> stops.Commits | None:
-    with db.session(autocommit=True) as conn:
-        return stops.pull_at(conn, task_id, pr_url)
-
-
 def _when(event: dict[str, Any] | None) -> datetime | None:
     """When the event service recorded this event, or None when it does not say."""
     try:
@@ -253,5 +226,5 @@ async def resume_state(task_id: str) -> ResumeState:
         clean_head=clean_head,
         clean=clean,
         route_no=route_no,
-        work_sha=await _work_at(task_id, repo, published),
+        work_sha=(await stands_at(task_id, repo, published.base, pr_url, published.commit)).work,
     )

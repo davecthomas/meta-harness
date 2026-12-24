@@ -16,7 +16,7 @@ from meta_harness.trackers import Issue, TrackerError, Trackers
 from meta_harness.trackers import jira as jira_tracker
 from meta_harness.trackers import accounts as tracker_accounts
 from meta_harness.trackers import registry as tracker_registry
-from meta_harness.trackers.base import Account, Moved
+from meta_harness.trackers.base import Account
 
 from .test_planner import OPERATOR, Events, FakeTasks, FakeTracker, _no_title, migrated, registry, spied  # noqa: F401
 
@@ -38,11 +38,11 @@ class FakeJira(FakeTracker):
         # The refs assigned to the meta-harness's Jira account.
         self.assigned: set[str] = set()
 
-    async def set_status(self, ref: str, status: str) -> Moved:
+    async def set_status(self, ref: str, status: str) -> str:
         self.told.append(("status", ref, status))
         if status == "done":
             self.issues[ref].state = "closed"
-        return Moved(status, True)
+        return status
 
     async def link_pull_request(self, ref: str, pr_url: str, title: str) -> None:
         self.told.append(("link", ref, pr_url))
@@ -92,12 +92,12 @@ class FakeJira(FakeTracker):
 class FakeGitHub(FakeTracker):
     scheme = "github"
 
-    async def set_status(self, ref: str, status: str) -> Moved:
+    async def set_status(self, ref: str, status: str) -> str:
         # As the adapter does: done closes the issue.
         self.statuses = [*getattr(self, "statuses", []), (ref, status)]
         if status == "done":
             self.issues[ref].state = "closed"
-        return Moved(status, True)
+        return status
 
     def bound(self, source):
         return self

@@ -33,7 +33,6 @@ from meta_harness.run_service.shared import (
     run_id_for,
 )
 from meta_harness.run_service.workflows import RESUMED, STOPPED_BY_OPERATOR, RunTask
-from meta_harness.supervisor import failures
 
 from . import waits
 from .test_replay import HISTORIES, _public, _task_activities
@@ -490,9 +489,8 @@ async def test_a_pause_while_parallel_attempts_run_stops_each_and_each_goes_on_f
     _record(name, history)
 
 
-async def test_parallel_attempts_that_a_pause_left_with_too_little_to_go_on_end_for_want_of_it(env):  # noqa: F811
-    """Each attempt spent its share before its goal was paused, so neither goes on. They stopped for want of money,
-    and no outage or limit of their own ended them."""
+async def test_parallel_attempts_that_a_pause_left_with_too_little_to_go_on_are_named_in_their_stop(env):  # noqa: F811
+    """Each attempt spent its share before its goal was paused, so neither goes on, and each was recorded then."""
     script = Script(run_cost="4.99")
     statuses: list[TaskStatusRequest] = []
     stop, held = asyncio.Event(), asyncio.Event()
@@ -537,7 +535,7 @@ async def test_parallel_attempts_that_a_pause_left_with_too_little_to_go_on_end_
 
     end = statuses[-1]
     assert (end.status, end.reason_kind) == ("failed", "no_attempt_finished")
-    assert end.reason_facts == {"count": 2, "attempts": [1, 2], "attempts_cause": failures.NO_GRANT}
+    assert end.reason_facts == {"count": 2, "attempts": [1, 2]}
 
 
 async def test_a_pause_after_a_stopped_run_failed_still_stops_the_next_coding_run(env):  # noqa: F811

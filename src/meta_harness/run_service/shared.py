@@ -345,9 +345,6 @@ class CleanupResult:
     # Why the run's per-run sandbox was left in place; "" once it is removed. The grant is revoked first, so a
     # sandbox left behind spends nothing more on models, and the cost read stands.
     sandbox_left: str = ""
-    # How many turns the run finished, from its own events: not one it was stopped in. None when they could not all be
-    # read, and in a result from before the count was carried.
-    turns: int | None = None
 
 
 @dataclass
@@ -469,10 +466,8 @@ class AttemptRecord:
     attempt: Attempt
     candidate: Candidate
     harness: HarnessResult | None = None
-    # Of a run with no harness result: the turns it finished, as its cleanup counted them, None when nobody could. And
-    # what it ended on, "" for a run that only its task's cancel ended: the type of the error, or the end reason of a
-    # result that the cancel met.
-    turns: int | None = None
+    # What a run with no harness result ended on, "" for one that only its task's cancel ended: the type of the error, or
+    # the end reason of a result that the cancel met.
     ended_on: str = ""
 
 

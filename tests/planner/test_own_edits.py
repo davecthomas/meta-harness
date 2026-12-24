@@ -18,7 +18,7 @@ from meta_harness import db, migrations, outbound
 from meta_harness.planner import copies, own_edits, splits, store
 from meta_harness.tasks import store as task_store
 from meta_harness.trackers import github, jira
-from meta_harness.trackers.base import DONE, TODO, Moved, TrackerError, with_section
+from meta_harness.trackers.base import DONE, TODO, TrackerError, with_section
 
 from .test_planner import FakeTracker, _label, _number
 
@@ -38,12 +38,11 @@ class Tracker(FakeTracker):
         self.refuses = False
         # What a person does as soon as the tracker has taken an edit of Muxxy's.
         self.then: Callable[[], None] = lambda: None
-        # The status each issue is in, by Muxxy's name for it, what the tracker calls each, and how the next move fails:
-        # before the tracker made it, or once it had.
+        # Whether the answer to the next edit or move is lost, once the tracker has made it.
+        self.loses_answer = False
+        # The status each issue is in, by Muxxy's name for it, and what the tracker calls each.
         self.at: dict[str, str] = {}
         self.names = {TODO: "To Do", DONE: "Done"}
-        self.refuses_move: TrackerError | None = None
-        self.loses_answer = False
 
     async def read(self, ref: str) -> Any:
         self.reads += 1
@@ -56,6 +55,7 @@ class Tracker(FakeTracker):
             raise TrackerError(f"{ref} could not be written", retryable=False, status=403)
         await super().add_section(ref, heading, text)
         self.then()
+        self._answers()
 
     async def rewrite(self, ref: str, title: str, body: str) -> None:
         if self.refuses:
@@ -63,13 +63,14 @@ class Tracker(FakeTracker):
         # As Jira does, it gives the text back in a layout of its own.
         self.issues[ref] = dataclasses.replace(self.issues[ref], title=title, body=f"{body.strip()} \n\n(edited)\n")
 
-    async def set_status(self, ref: str, status: str) -> Moved:
-        if self.refuses_move:
-            raise self.refuses_move
+    async def set_status(self, ref: str, status: str) -> str:
         moved, self.at[ref] = self.at.get(ref) != status, status
+        self._answers()
+        return self.names[status] if moved else ""
+
+    def _answers(self) -> None:
         if self.loses_answer:
             raise TrackerError("the reply was lost", retryable=True)
-        return Moved(self.names[status], moved)
 
     def person_edits(self, ref: str, body: str) -> None:
         self.issues[ref] = dataclasses.replace(self.issues[ref], body=body)
@@ -105,12 +106,6 @@ def _kept(ref: str) -> tuple[str | None, str | None]:
     """What the issue's link says Muxxy left it as: its words and its status."""
     with db.connect() as conn:
         return conn.execute("SELECT muxxy_words, moved_to FROM planner.issue_link WHERE ref = %s", (ref,)).fetchone()
-
-
-def _moves(ref: str) -> tuple[str | None, str | None]:
-    """The status Muxxy last moved the issue to, and the one of a move whose end nobody knows."""
-    with db.connect() as conn:
-        return conn.execute("SELECT moved_to, moving_to FROM planner.issue_link WHERE ref = %s", (ref,)).fetchone()
 
 
 def _now(tracker: Tracker, ref: str) -> str:
@@ -193,6 +188,22 @@ async def test_an_edit_that_failed_part_of_the_way_is_kept_as_far_as_it_got(held
             await issue.add_section("Outcome", "It is kept.")
 
     assert _kept(ref)[0] == _now(tracker, ref)
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("person", [False, True])
+async def test_a_section_whose_answer_was_lost_is_muxxys_when_the_issue_says_nothing_else_new(held, person):
+    tracker, ref = held
+    if person:
+        tracker.then = lambda: tracker.person_edits(ref, tracker.issues[ref].body.replace("not kept", "not shown"))
+
+    with pytest.raises(TrackerError, match="reply was lost"):
+        async with own_edits.edit(tracker, ref, outbound.GENERATED) as issue:
+            tracker.loses_answer = True
+            await issue.add_section("Paths", "docs")
+
+    assert "docs" in tracker.issues[ref].body
+    assert _kept(ref)[0] == (None if person else _now(tracker, ref))
 
 
 @pytest.mark.db
@@ -282,7 +293,7 @@ async def test_an_edit_and_a_move_stand_when_the_store_is_down(monkeypatch, capl
         assert await own_edits.move(tracker, ref, TODO) == "To Do"
 
     assert "docs" in tracker.issues[ref].body
-    assert len([r for r in caplog.records if ref in r.getMessage()]) == 3, "the edit, and the move's start and end"
+    assert len([r for r in caplog.records if ref in r.getMessage()]) == 2, "one for each"
 
 
 # A move
@@ -293,63 +304,27 @@ async def test_a_move_keeps_the_trackers_own_name_for_the_status(held):
     tracker, ref = held
 
     assert await own_edits.move(tracker, ref, DONE) == "Done"
-    assert _moves(ref) == ("Done", None)
+    assert _kept(ref)[1] == "Done"
 
     assert await own_edits.move(tracker, ref, TODO) == "To Do"
-    assert _moves(ref) == ("To Do", None)
+    assert _kept(ref)[1] == "To Do"
 
     assert await own_edits.move(tracker, ref, TODO) == ""
-    assert _moves(ref) == ("To Do", None), "an issue already there was not moved, so what was kept stands"
+    assert _kept(ref)[1] == "To Do", "an issue already there was not moved, so what was kept stands"
 
 
 @pytest.mark.db
-async def test_an_issue_that_a_person_moved_there_first_is_not_muxxys_move(held):
-    tracker, ref = held
-    tracker.at[ref] = DONE
-
-    assert await own_edits.move(tracker, ref, DONE) == ""
-
-    assert _moves(ref) == (None, None)
-
-
-@pytest.mark.db
-async def test_a_move_whose_answer_was_lost_is_kept_once_its_next_try_finds_the_issue_there(held):
+async def test_an_issue_found_there_already_is_not_muxxys_move(held):
+    """A person moved it, or Muxxy did and lost the answer. Nothing says which, and only a person's holds the task."""
     tracker, ref = held
     tracker.loses_answer = True
     with pytest.raises(TrackerError, match="reply was lost"):
         await own_edits.move(tracker, ref, DONE)
-    assert _moves(ref) == (None, DONE), "nobody knows yet whether it moved"
     tracker.loses_answer = False
-
-    assert await own_edits.move(tracker, ref, DONE) == "Done"
-
-    assert _moves(ref) == ("Done", None)
-
-
-@pytest.mark.db
-async def test_a_move_whose_answer_was_lost_says_nothing_of_a_later_move_to_another_status(held):
-    tracker, ref = held
-    tracker.loses_answer = True
-    with pytest.raises(TrackerError):
-        await own_edits.move(tracker, ref, DONE)
-    tracker.loses_answer, tracker.at[ref] = False, TODO  # A person opened it again.
-
-    assert await own_edits.move(tracker, ref, TODO) == ""
-
-    assert _moves(ref) == (None, None)
-
-
-@pytest.mark.db
-async def test_a_move_the_tracker_refused_leaves_a_later_one_to_the_person_who_makes_it(held):
-    tracker, ref = held
-    tracker.refuses_move = TrackerError("its workflow has no move to Done", retryable=False)
-    with pytest.raises(TrackerError, match="no move to Done"):
-        await own_edits.move(tracker, ref, DONE)
-    tracker.refuses_move, tracker.at[ref] = None, DONE
 
     assert await own_edits.move(tracker, ref, DONE) == ""
 
-    assert _moves(ref) == (None, None)
+    assert _kept(ref)[1] is None
 
 
 @pytest.mark.db
@@ -363,7 +338,7 @@ async def test_the_close_of_an_issue_whose_parts_are_all_done_is_muxxys_move(hel
 
     assert await splits.close_done(tracker, links) == [ref]
 
-    assert _moves(ref) == ("Done", None)
+    assert _kept(ref)[1] == "Done"
 
 
 # The hash of an issue's words

@@ -500,8 +500,9 @@ class RunTask:
         # Where a pull request that was closed before this workflow stood, for a resume that ends with no loop on it: its
         # head and its last commit that changed the work. Data only.
         self._closed_at = ("", "")
-        # How each run that gave no result ended, for its record (_try, _record_attempt). Data only.
-        self._ends: dict[str, _End] = {}
+        # What each run that gave no result ended on, for its record (_try, _record_attempt): its error's type, the reason
+        # it gave, or "" when only its task's cancel ended it. Data only.
+        self._ends: dict[str, str] = {}
         # Whether a run of this workflow stepped up at its turn checkpoint: a workflow steps up once (_may_step_up).
         self._stepped_up = False
 
@@ -1139,10 +1140,9 @@ class RunTask:
     async def _record_attempt(self, record: AttemptRecord) -> None:
         """Records a run as its task's attempt, with what it spent. Every run's record goes through here, so none
         gives up on an outage and drops the run's cost from its task's and goal's spend (RUN_COST_RETRY). A run with no
-        result is recorded with what it ended on and the turns its cleanup counted (_ends)."""
-        end = self._ends.get(record.attempt.run_id)
-        if record.harness is None and end is not None:
-            record = replace(record, turns=end.turns, ended_on=end.on)
+        result is recorded with what it ended on (_ends)."""
+        if record.harness is None:
+            record = replace(record, ended_on=self._ends.get(record.attempt.run_id, ""))
         await self._activity(record_attempt, record, start_to_close_timeout=RECORD_TIMEOUT, retry_policy=RUN_COST_RETRY)
 
     async def _run_loop(self, request: RunTaskInput) -> RunTaskResult:
@@ -1607,10 +1607,7 @@ class RunTask:
         if not finished:
             numbered = sorted(last.number for last in runs)
             self._unclosed_end(attempts[before:], attempts, numbered)
-            cause = failures.attempts_cause(self._ended(last) for last in runs)
-            self._because(
-                "no_attempt_finished", count=len(picked), attempts=numbered, **{failures.ATTEMPTS_CAUSE: cause}
-            )
+            self._because("no_attempt_finished", count=len(picked), attempts=numbered)
             raise _failed(f"none of the {len(picked)} attempts finished", attempts)
         if len(finished) == 1:
             number = next(iter(finished))
@@ -1696,16 +1693,6 @@ class RunTask:
                 )
                 return _LastRun(number, harness, decision, detail, run_spent, recorded=True)
             number = next(numbers)
-
-    def _ended(self, last: "_LastRun") -> tuple[str, int]:
-        """What a parallel attempt that did not finish ended on, and its last run's turns (failures.attempts_cause). One
-        that was paused and never went on ended for want of its share of the spend limit."""
-        if last.recorded:
-            return failures.NO_GRANT, last.harness.turns if last.harness is not None else 0
-        if last.harness is not None:
-            return last.harness.end_reason or "", last.harness.turns
-        end = self._ends[run_id_for(workflow.info().workflow_id, last.number)]
-        return end.on, end.turns or 0
 
     async def _route(self, prompt: str, floor: str, ceiling: str) -> RouteResult:
         """The router's tier and candidates for the task, between floor and ceiling, recorded as the task's next route
@@ -3670,14 +3657,16 @@ class RunTask:
                     # On cancel, wait until the activity has stopped pi before the workflow ends.
                     cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
                 )
-                await self._stop_if_canceled(run_id, candidate, left, attempt, attempt_tier, _End.of(harness))
+                await self._stop_if_canceled(run_id, candidate, left, attempt, attempt_tier, harness.end_reason or "")
                 stopped = harness if harness.end_reason == STOPPED_BY_OPERATOR else None
                 handed = harness if harness.end_reason == STEP_UP else None
                 if harness.status != "FINISHED" and stopped is None:
                     answer = failures.of_run("", harness.end_reason or "", harness.error or "")
                     if self._take_up_again(answer, run_id, restarts):
                         restarts += 1
-                        await self._wait_to_take_up(run_id, candidate, left, attempt, attempt_tier, _End.of(harness))
+                        await self._wait_to_take_up(
+                            run_id, candidate, left, attempt, attempt_tier, harness.end_reason or ""
+                        )
                         continue
                 break
             except asyncio.CancelledError:
@@ -3699,12 +3688,12 @@ class RunTask:
                     if isinstance(err.cause, ApplicationError)
                     else ("TimeoutError" if isinstance(err.cause, TimeoutError) else "")
                 )
-                await self._stop_if_canceled(run_id, candidate, left, attempt, attempt_tier, _End(kind or ""))
+                await self._stop_if_canceled(run_id, candidate, left, attempt, attempt_tier, kind or "")
                 # A failure on Muxxy's side keeps the run, its sandbox and its model: the same run is taken up
                 # again by its run id, and the activity re-attaches to it.
                 if self._take_up_again(failures.of_run(kind, "", str(err.cause or err)), run_id, restarts):
                     restarts += 1
-                    await self._wait_to_take_up(run_id, candidate, left, attempt, attempt_tier, _End(kind or ""))
+                    await self._wait_to_take_up(run_id, candidate, left, attempt, attempt_tier, kind or "")
                     continue
                 # The worker stopped under the run: a deploy restarts it on every merge. That is not the
                 # run's failure. The run goes on in its sandbox, so the same run is taken up again once the
@@ -3732,7 +3721,7 @@ class RunTask:
             err = failed
             detail = f"run_harness failed ({kind}): {err.cause}"
             self._cause = kind
-            self._ends[run_id] = _End(kind or "")
+            self._ends[run_id] = kind or ""
             try:
                 cleanup = await self._activity(
                     cleanup_run, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
@@ -3747,7 +3736,6 @@ class RunTask:
                 self._unclosed.add(run_id)
                 detail = f"{detail}; cleanup_run failed: {unclosed.cause or unclosed}"
                 return None, "final", detail, self._run_cost(run_id, None, left)
-            self._ends[run_id] = _End(kind or "", cleanup.turns)
             run_spent = self._run_cost(run_id, cleanup.grant_spent_usd, left)
             if cleanup.sandbox_left:
                 detail = f"{detail}; its task sandbox was left: {cleanup.sandbox_left}"
@@ -3802,11 +3790,11 @@ class RunTask:
         return True
 
     async def _wait_to_take_up(
-        self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None, end: "_End"
+        self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None, end: str
     ) -> None:
         """Waits before the run is taken up again, and then for a slot when the run gave its own back with its
         sandbox. A cancel in the wait stops the run and counts what it spent, as a cancel during the run does, so a
-        run still going in its sandbox is never left running. end: how the run ended, which it waits out."""
+        run still going in its sandbox is never left running. end: what the run ended on (_ends), which it waits out."""
         kind = self._live[run_id]
         try:
             await workflow.sleep(WORKER_RESTART_WAIT)
@@ -3823,12 +3811,12 @@ class RunTask:
         return workflow.cancellation_reason() is not None and workflow.patched("cancel-meets-run-end")
 
     async def _stop_if_canceled(
-        self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None, end: "_End"
+        self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None, end: str
     ) -> None:
         """Stops the run when the workflow's cancel came as run_harness ended on its own. The SDK hands such a
         cancel to the activity, which never sees it, so the run would go on: taken up again, moved to the next
         candidate or published for a canceled task. It is stopped and counted, as one canceled during the run is,
-        and the cancel goes on. end: how the run ended."""
+        and the cancel goes on. end: what the run ended on (_ends)."""
         if self._cancel_came():
             await self._record_canceled(run_id, candidate, limit, attempt, tier, end)
             raise asyncio.CancelledError
@@ -3881,38 +3869,28 @@ class RunTask:
         )
 
     async def _record_canceled(
-        self,
-        run_id: str,
-        candidate: Candidate,
-        limit: Decimal,
-        attempt: int,
-        tier: str | None,
-        end: "_End | None" = None,
+        self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None, end: str = ""
     ) -> None:
         """Counts a run canceled with its workflow, once: cleanup_run stops it and reads what it spent, kept when
-        run_harness revoked its grant, and how many turns it took. A Task API task records it as its attempt, which
-        its goal's spend adds up. A cleanup that fails leaves the cost unknown, so the run counts its whole spend
-        limit. The record waits out an outage (RUN_COST_RETRY). A record refused for good is logged, and the task
-        still ends canceled. end: how the run had ended by itself when the cancel came, which knows its turns, and
-        its cost when the cleanup does not."""
+        run_harness revoked its grant, and a Task API task records it as its attempt, which its goal's spend adds
+        up. A cleanup that fails leaves the cost unknown, so the run counts its whole spend limit. The record
+        waits out an outage (RUN_COST_RETRY). A record refused for good is logged, and the task still ends
+        canceled. end: what the run had ended on by itself when the cancel came (_ends)."""
         if run_id in self._canceled_runs:
             return
         self._canceled_runs.add(run_id)
+        self._ends[run_id] = end
         try:
             cleanup = await self._activity(
                 cleanup_run, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
             )
-            said, turns = cleanup.grant_spent_usd, cleanup.turns
+            said = cleanup.grant_spent_usd
         except ActivityError as unclosed:
             # Behind a patch, asked for only here: a workflow from before it recorded nothing for the run.
             if not workflow.patched("canceled-cleanup-cost"):
                 self._canceled_unrecorded(run_id, unclosed)
                 return
-            said, turns = None, None
-        if end is not None:
-            said = end.usd if said is None else said
-            turns = turns if end.turns is None else end.turns
-        self._ends[run_id] = _End(end.on if end is not None else "", turns)
+            said = None
         spent = self._run_cost(run_id, said, limit)
         workflow.logger.info("%s: the canceled run spent $%s", self._where(run_id), spent)
         if not self._task_id or attempt <= 0:
@@ -3927,7 +3905,7 @@ class RunTask:
             spent_usd=str(spent),
         )
         try:
-            await self._record_attempt(AttemptRecord(self._task_id, canceled, candidate))
+            await self._record_attempt(AttemptRecord(self._task_id, canceled, candidate, None))
         except ActivityError as unrecorded:
             self._canceled_unrecorded(run_id, unrecorded)
 
@@ -4229,19 +4207,6 @@ class _BaseChecked:
     step: str = ""
     # The change that must merge before the work can be done (needs_change).
     change: str = ""
-
-
-class _End(NamedTuple):
-    """How a run ended, for its record: the reason it gave, or the type of the error it ended with, and "" for one that
-    only its task's cancel ended. The turns it finished and what it spent, each None when that is not known here."""
-
-    on: str
-    turns: int | None = None
-    usd: str | None = None
-
-    @classmethod
-    def of(cls, harness: HarnessResult) -> "_End":
-        return cls(harness.end_reason or "", harness.turns, harness.grant_spent_usd)
 
 
 class _LastRun(NamedTuple):

@@ -800,7 +800,10 @@ def set_status(
         if replaced and pulls.starting_over(row):
             # The run of a task started over opened its new pull request: the start over is done.
             sets.append("resume = NULL")
-        if replaced and pull is None and fields.get("head_sha"):
+        if replaced:
+            # The commit the other one opened at is not this one's.
+            fields.setdefault("head_sha", None)
+        if replaced and pull is None and fields["head_sha"]:
             # It has just opened, so its first commit is all of it.
             pull = stops.Commits(fields["head_sha"], fields["head_sha"])
         # A reason with no kind is cleaned when a person reads it: the kind of an earlier change must not stay.

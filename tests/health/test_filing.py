@@ -18,16 +18,7 @@ from meta_harness.health.settings import LABEL, OLD_LABEL, Settings
 from meta_harness.planner import completing, issue_builder, label_watch, sizing, splits
 from meta_harness.outbound import credentials
 from meta_harness.run_service import writing
-from meta_harness.trackers.base import (
-    CLOSED_DONE,
-    CLOSED_WONT_DO,
-    MOVED,
-    UNSET,
-    Issue,
-    Moved,
-    Ready,
-    TrackerError,
-)
+from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, MOVED, UNSET, Issue, Ready, TrackerError
 
 from planner.test_issue_builder import spied
 from .test_store import NOW, Events, conn, migrated, problem  # noqa: F401
@@ -130,10 +121,10 @@ class Tracker:
         issue = self.issues[ref]
         self.issues[ref] = replace(issue, labels=[name for name in issue.labels if name != label])
 
-    async def set_status(self, ref: str, status: str) -> Moved:
+    async def set_status(self, ref: str, status: str) -> str:
         self.reopened.append(ref)
         self.issues[ref] = replace(self.issues[ref], state="open", closed_as="")
-        return Moved(status, True)
+        return status
 
     async def make_ready(self, ref: str) -> Ready:
         self.ready.append(ref)

@@ -28,7 +28,7 @@ from meta_harness.planner import (
 )
 from meta_harness.run_service.shared import ALREADY_DONE_REASON, NEEDS_PERSON_REASON
 from meta_harness.tasks import kinds
-from meta_harness.trackers.base import DONE, IN_REVIEW, Moved, TrackerError
+from meta_harness.trackers.base import DONE, IN_REVIEW, TrackerError
 
 from . import document_reviews
 from .document_reviews import ASKS, BLOCKS, SPEC
@@ -233,7 +233,7 @@ def test_a_merged_fix_issue_its_tracker_keeps_open_is_told_and_never_planned(wor
 
     async def set_status(self, ref, status):
         told.append((ref, status))
-        return Moved(status, True)
+        return status
 
     async def link_pull_request(self, ref, url, title):
         told.append((ref, url))
@@ -268,7 +268,7 @@ def told(world, monkeypatch) -> dict:  # noqa: F811
         if kept["fails"] is not None:
             raise kept["fails"]
         kept["told"].append((ref, status))
-        return Moved(status, True)
+        return status
 
     async def link_pull_request(self, ref, url, title):
         kept["told"].append((ref, url))

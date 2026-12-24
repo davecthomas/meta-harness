@@ -11,10 +11,9 @@ import asyncio
 import json
 import logging
 import os
-import threading
 import uuid
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
@@ -26,12 +25,14 @@ from psycopg.rows import dict_row
 from temporalio import activity
 from temporalio.activity import _Definition
 from temporalio.client import WorkflowFailureError, WorkflowHistory
+from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 from temporalio.worker import Worker
 
 from meta_harness import db, migrations, outside, remote
-from meta_harness.run_service import activities, guidance, run_grants, sandbox, task_activities, workflows
+from meta_harness.config import advanced
+from meta_harness.run_service import activities, guidance, run_grants, sandbox, task_activities
 from meta_harness.run_service.shared import (
     Attempt,
     AttemptRecord,
@@ -112,32 +113,9 @@ class Gateway:
         return httpx.Response(200, json={"run_id": run_id, "revoked": grant is not None, "spent_usd": spent})
 
 
-class EventService:
-    """The event service that a cleanup counts a run's turns in. read: how it answers a read. sent: whether this
-    worker's events have all reached it. asked: what was asked of it, in order, with the seconds each had."""
-
-    def __init__(self, read: Callable[..., dict] = lambda *place, **filters: {"events": []}, sent: bool = True) -> None:
-        self.read, self.sent = read, sent
-        self.asked: list[tuple[str, float]] = []
-
-    def emit(self, *said: object, **fields: object) -> None:
-        """An event the run service sends as it goes. No test here reads one."""
-
-    def flush(self, timeout: float = 10.0) -> bool:
-        self.asked.append(("flush", timeout))
-        return self.sent
-
-    @contextmanager
-    def reading_within(self, seconds: float) -> Iterator[Callable[..., dict]]:
-        self.asked.append(("read", seconds))
-        yield self.read
-
-
 @pytest.fixture
 def gateway(monkeypatch):
-    """The HTTP Gateway, with a sandbox that is removed at once and an event service that has no events."""
     fake = Gateway()
-    _event_service(monkeypatch)
 
     def client() -> remote.Remote:
         return remote.connect("gateway", "http://gateway", transport=httpx.MockTransport(fake.handle))
@@ -170,15 +148,8 @@ async def _issued(gateway: Gateway, run_id: str, limit: str = "5.00") -> None:
     assert run_id in gateway.grants
 
 
-async def _cleaned(run_id: str) -> CleanupResult:
-    """Cleans up the run in the time the workflow gives a cleanup."""
-    cleanup = ActivityEnvironment()
-    cleanup.info = replace(cleanup.info, start_to_close_timeout=workflows.CLEANUP_TIMEOUT)
-    return await cleanup.run(activities.cleanup_run, run_id)
-
-
 async def _cleanup(run_id: str) -> str | None:
-    return (await _cleaned(run_id)).grant_spent_usd
+    return (await ActivityEnvironment().run(activities.cleanup_run, run_id)).grant_spent_usd
 
 
 def _kept(run_id: str) -> Decimal | None:
@@ -419,7 +390,7 @@ async def _canceled(
     record_attempt fails before it stores the record, as while the database is down. cleanup_fails: cleanup_run
     fails each time it is tried. as_it_ends: how the run ends when it ends on its own as the cancel comes (Script).
     Returns the attempts recorded, the steps in order, the script and the history."""
-    script = test_review_loop.Script(cancel_runs=True, cleanup_cost="2.50", cleanup_turns=4, **as_it_ends)
+    script = test_review_loop.Script(cancel_runs=True, cleanup_cost="2.50", **as_it_ends)
     recorded: list[AttemptRecord] = []
     steps: list[str] = []
     tries = 0
@@ -475,7 +446,6 @@ async def test_a_canceled_run_records_what_it_spent_for_its_task_and_goal(env): 
         ("t-cancel", 1, "2.50", "final")
     ]
     assert recorded[0].attempt.run_id.endswith(":run-1") and recorded[0].attempt.tier == "standard"
-    assert recorded[0].turns == 4, "it has no result to say its turns, so its cleanup does"
     assert recorded[0].ended_on == "", "only the cancel ended it"
     assert steps == ["running", "recorded", "canceled"], "the run is counted before the task is marked canceled"
 
@@ -496,32 +466,32 @@ async def test_a_canceled_run_whose_cleanup_fails_counts_its_whole_spend_limit(e
         )
 
     limit = script.runs[0].spend_limit_usd
-    assert [(r.attempt.attempt, r.attempt.spent_usd, r.turns) for r in recorded] == [(1, limit, None)]
+    assert [(r.attempt.attempt, r.attempt.spent_usd) for r in recorded] == [(1, limit)]
     assert steps == ["running", "recorded", "canceled"]
     assert any(":run-1" in r.getMessage() and "whole spend limit" in r.getMessage() for r in caplog.records)
     if os.environ.get("MH_RECORD_HISTORIES") and not path.exists():
         path.write_text(_public(history.to_json()))
 
 
-@pytest.mark.parametrize(("cleanup_fails", "spent"), [(False, "2.50"), (True, "1.00")])
-async def test_a_cancel_that_meets_a_finished_run_counts_what_its_result_says(
+@pytest.mark.parametrize("cleanup_fails", (False, True))
+@pytest.mark.parametrize(
+    ("as_it_ends", "ended_on"),
+    [({"cancel_finishes": True}, "completed"), ({"cancel_ends_as": "HarnessUnavailable"}, "HarnessUnavailable")],
+)
+async def test_a_cancel_that_meets_a_run_as_it_ends_says_what_that_ended_on(
     env,  # noqa: F811 - the fixture
+    as_it_ends: dict[str, object],
+    ended_on: str,
     cleanup_fails: bool,
-    spent: str,
 ):
-    """The run finished as its task was canceled, so the workflow holds its result: its turns, and what it cost. A
-    cleanup that fails does not make a run whose cost is known count its whole spend limit."""
-    recorded, steps, _, _ = await _canceled(env, cleanup_fails=cleanup_fails, cancel_finishes=True)
+    """What an outage ended is no run that its task's cancel cut short, though both stop as the cancel comes. Its cost is
+    its cleanup's to say, whatever its result said, and its whole spend limit counts when the cleanup cannot: another
+    answer skips a step that the history of a running workflow may hold (RunTask._run_cost)."""
+    recorded, steps, script, _ = await _canceled(env, cleanup_fails=cleanup_fails, **as_it_ends)
 
-    assert [(r.attempt.spent_usd, r.turns, r.ended_on) for r in recorded] == [(spent, 3, "completed")]
+    spent = script.runs[0].spend_limit_usd if cleanup_fails else "2.50"
+    assert [(r.attempt.spent_usd, r.ended_on) for r in recorded] == [(spent, ended_on)]
     assert steps == ["running", "recorded", "canceled"]
-
-
-async def test_a_cancel_that_meets_a_run_that_failed_says_what_it_failed_on(env):  # noqa: F811 - the fixture
-    """What an outage ended is no run that its task's cancel cut short, though both stop as the cancel comes."""
-    recorded, _, _, _ = await _canceled(env, cancel_ends_as="HarnessUnavailable")
-
-    assert [(r.attempt.spent_usd, r.turns, r.ended_on) for r in recorded] == [("2.50", 4, "HarnessUnavailable")]
 
 
 async def test_a_runs_record_waits_out_a_long_outage_and_the_task_goes_on(env):  # noqa: F811 - the fixture
@@ -550,133 +520,14 @@ async def test_a_runs_record_waits_out_a_long_outage_and_the_task_goes_on(env): 
     assert recorded and recorded[0].attempt.run_id.endswith(":run-1"), "the task's own run is counted"
 
 
-def _event_service(monkeypatch, *answers: Callable[..., dict], sent: bool = True) -> EventService:
-    """Puts an event service in place of the real one: with no answer given, it has no events."""
-    fake = EventService(*answers, sent=sent)
-    monkeypatch.setattr(activities.events, "client", lambda: fake)
-    return fake
-
-
-def _three_turns(after: int, limit: int, **filters: str) -> dict:
-    return {"events": [{"position": n} for n in (1, 2, 3)]}
-
-
-async def test_a_cleanup_counts_the_turns_of_its_run_once_its_last_events_are_sent(gateway, no_store, monkeypatch):
-    run_id = _run_id()
-    await _issued(gateway, run_id)
-    wanted: list[dict[str, str]] = []
-
-    def read(after: int, limit: int, **filters: str) -> dict:
-        wanted.append(filters)
-        return _three_turns(after, limit, **filters)
-
-    service = _event_service(monkeypatch, read)
-
-    cleaned = await _cleaned(run_id)
-
-    assert cleaned.turns == 3
-    assert wanted == [{"run_id": run_id, "event_type": "turn_finished"}], "a turn it was stopped in is not counted"
-    assert [what for what, _ in service.asked] == ["flush", "read"], "an event still waiting would not be counted"
-
-
-async def test_a_cleanup_that_could_not_send_the_runs_last_events_counts_no_turns(
-    gateway, no_store, monkeypatch, caplog
-):
-    """The event service answers a read, but this worker still holds events it could not send. Those it has may be
-    fewer than the run's turns, and a count that is too low reads as a run that did no work."""
-    run_id = _run_id()
-    await _issued(gateway, run_id)
-    _event_service(monkeypatch, _three_turns, sent=False)
-
-    with caplog.at_level(logging.WARNING):
-        cleaned = await _cleaned(run_id)
-
-    assert cleaned.turns is None and cleaned.grant_spent_usd == "0"
-    assert any(run_id in r.getMessage() and "were not sent" in r.getMessage() for r in caplog.records)
-
-
-@pytest.mark.parametrize(
-    ("took", "most"),
-    [
-        pytest.param(0, activities.TURNS_SECONDS, id="the whole of it"),
-        pytest.param(50, 5.0, id="what is left once the cost is read"),
-        pytest.param(58, None, id="none is left"),
-    ],
-)
-async def test_a_cleanup_counts_turns_only_in_the_time_it_has_left_after_the_cost(
-    gateway, no_store, monkeypatch, took: int, most: float | None
-):
-    """The cleanup has 60 seconds. Reading the cost may take most of them, and a cleanup that runs out of time loses a
-    cost it has read: the run then counts its whole spend limit."""
-    run_id = _run_id()
-    await _issued(gateway, run_id)
-    gateway.spend(run_id, "2.40")
-    service = _event_service(monkeypatch, _three_turns)
-    revoke, clock = activities._revoke_grant, SimpleNamespace(now=0.0)
-
-    async def slow_revoke(tag: str, run_id: str) -> str | None:
-        spent = await revoke(tag, run_id)
-        clock.now += took
-        return spent
-
-    monkeypatch.setattr(activities, "_revoke_grant", slow_revoke)
-    monkeypatch.setattr(activities, "time", SimpleNamespace(monotonic=lambda: clock.now))
-
-    cleaned = await _cleaned(run_id)
-
-    assert Decimal(cleaned.grant_spent_usd) == Decimal("2.40")
-    assert cleaned.turns == (None if most is None else 3)
-    assert [seconds for _, seconds in service.asked] == ([] if most is None else [most / 2, most])
-
-
-@pytest.mark.db
-async def test_a_cleanup_takes_the_turns_that_the_runs_own_result_said(gateway, store, monkeypatch):
-    """The run ended and said its turns, and its activity failed after that: they are not counted again."""
-    run_id = _run_id()
-    await _issued(gateway, run_id)
-    service = _event_service(monkeypatch, _three_turns)
-    await activities._keep_end("[test]", run_id, {"time": "2026-01-02T03:04:05Z", "data": {"turns": 7}})
-
-    cleaned = await _cleaned(run_id)
-
-    assert cleaned.turns == 7 and service.asked == []
-
-
-@pytest.mark.parametrize("slow", [False, True])
-async def test_an_event_service_that_does_not_answer_costs_a_cleanup_only_the_turns(
-    gateway, no_store, monkeypatch, caplog, slow
-):
-    run_id = _run_id()
-    await _issued(gateway, run_id)
-    gateway.spend(run_id, "2.40")
-    late = threading.Event()
-
-    def read(after: int, limit: int, **filters: str) -> dict:
-        if slow:
-            late.wait(30)
-        raise RuntimeError("the event service is down")
-
-    _event_service(monkeypatch, read)
-    if slow:
-        monkeypatch.setattr(activities, "TURNS_SECONDS", 0.05)
-
-    with caplog.at_level(logging.WARNING):
-        cleaned = await _cleaned(run_id)
-    late.set()
-
-    assert cleaned.turns is None and Decimal(cleaned.grant_spent_usd) == Decimal("2.40")
-    why = "no answer in time" if slow else "the event service is down"
-    assert any(run_id in r.getMessage() and why in r.getMessage() for r in caplog.records)
-
-
 def _started(run_id: str, repo: str = "") -> HarnessRequest:
     return HarnessRequest(run_id=run_id, prompt="p", candidate=CANDIDATE, spend_limit_usd="5.00", repo=repo)
 
 
-def _recorded(run_id: str, turns: int | None = None, ended_on: str = "") -> dict:
+def _recorded(run_id: str, ended_on: str = "") -> dict:
     """Records the run as one its task's cancel ended, and returns its row."""
     canceled = Attempt(1, "standard", CANDIDATE.label, run_id, "final", "canceled", "2.40")
-    task_activities._insert_run(AttemptRecord(f"t-{uuid.uuid4().hex[:8]}", canceled, CANDIDATE, None, turns, ended_on))
+    task_activities._insert_run(AttemptRecord(f"t-{uuid.uuid4().hex[:8]}", canceled, CANDIDATE, None, ended_on))
     with db.connect() as conn, conn.cursor(row_factory=dict_row) as cur:
         return cur.execute(
             "SELECT turns, started_at, stopped_at, base_sha, limits, ended_on, ended_at FROM run_service.run "
@@ -686,10 +537,10 @@ def _recorded(run_id: str, turns: int | None = None, ended_on: str = "") -> dict
 
 
 def _times(run_id: str) -> tuple:
-    """When the run started and when it stopped, as its run_cost row has them now."""
+    """When the run started, when it stopped and the turns it finished, as its run_cost row has them now."""
     with db.connect() as conn:
         return conn.execute(
-            "SELECT started_at, stopped_at FROM run_service.run_cost WHERE run_id = %s", (run_id,)
+            "SELECT started_at, stopped_at, turns FROM run_service.run_cost WHERE run_id = %s", (run_id,)
         ).fetchone()
 
 
@@ -710,9 +561,9 @@ async def test_a_canceled_runs_record_says_what_it_started_from_what_it_was_allo
     await activities._keep_start("[test]", _started(run_id, "owner/repo"), "run-task-test", 16)
     await _cleanup(run_id)
 
-    run = _recorded(run_id, turns=4, ended_on="HarnessUnavailable")
+    run = _recorded(run_id, ended_on="HarnessUnavailable")
 
-    assert (run["turns"], run["base_sha"], run["ended_on"]) == (4, "b1", "HarnessUnavailable")
+    assert (run["turns"], run["base_sha"], run["ended_on"]) == (None, "b1", "HarnessUnavailable")
     assert run["limits"] == {"turns": 10, "minutes": 30, "usd": "5.00", "disk_gb": 8}
     assert run["started_at"] < run["stopped_at"] < run["ended_at"]
 
@@ -723,33 +574,223 @@ async def test_a_run_worked_from_its_agents_start_to_its_first_stop(gateway, sto
     earlier. Neither wait is time that it worked."""
     run_id = _run_id()
     await _issued(gateway, run_id)
-    assert _times(run_id) == (None, None), "it has its grant, and its agent has not started"
+    assert _times(run_id) == (None, None, None), "it has its grant, and its agent has not started"
 
     await activities._keep_start("[test]", _started(run_id), "run-task-test", 8)
-    started, stopped = _times(run_id)
+    started, stopped, _ = _times(run_id)
     assert started is not None and stopped is None
 
-    await activities._keep_end("[test]", run_id, {"time": "2099-01-02T03:04:05Z", "data": {"turns": 7}})
-    said = _times(run_id)[1]
-    assert said.year == 2099, "the run's own last event says when it ended"
+    await activities._keep_end("[test]", run_id, {}, {"time": "2099-01-02T03:04:05Z", "data": {"turns": 7}})
+    ended = _times(run_id)
+    assert ended[0] == started and (ended[1].year, ended[2]) == (2099, 7), "the run's own last event says both"
     await _cleanup(run_id)
-    assert _times(run_id) == (started, said), "its cleanup, which comes later, changes neither"
+    assert _times(run_id) == ended, "its cleanup, which comes later, changes nothing"
 
 
 @pytest.mark.db
-async def test_a_run_taken_up_again_is_going_again(gateway, store):
-    """A failure on Muxxy's side stops a run, and the same run is then taken up again. It started once, and it stops
-    when it stops for good."""
+async def test_a_run_taken_up_again_goes_on_from_the_time_it_had_worked(gateway, store):
+    """A failure on Muxxy's side stops a run, and the same run is taken up again after a wait. It worked 10 minutes
+    before, and the 30 minutes that it stood still are no time that it worked."""
     run_id = _run_id()
     await _issued(gateway, run_id)
     await activities._keep_start("[test]", _started(run_id), "run-task-test", 8)
-    started = _times(run_id)[0]
-    await activities._keep_end("[test]", run_id, {"time": "2026-01-02T03:04:05Z", "data": {"turns": 7}})
+    await activities._keep_end("[test]", run_id, {"turns": 7})
+    with db.connect() as conn:
+        conn.execute(
+            "UPDATE run_service.run_cost SET started_at = now() - interval '40 minutes', "
+            "stopped_at = now() - interval '30 minutes' WHERE run_id = %s",
+            (run_id,),
+        )
 
     await activities._keep_start("[test]", _started(run_id), "run-task-test", 8)
 
-    assert _times(run_id) == (started, None)
-    assert activities._kept_turns(run_id) is None, "nor has it said its turns yet"
+    with db.connect() as conn:
+        now = conn.execute("SELECT now()").fetchone()[0]
+    started, stopped, turns = _times(run_id)
+    assert timedelta(minutes=10) <= now - started < timedelta(minutes=11)
+    assert (stopped, turns) == (None, None), "it is going again, and has not said its turns"
+
+
+class Harness:
+    """What run_harness follows: a harness server that tells of these turns, which are its events 2 and on, and then
+    loses its stream, goes quiet, or says that the run finished."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, run_id: str) -> None:
+        self.run_id, self.turns = run_id, 2
+        self.then = "lost"
+        self.quiet = asyncio.Event()
+        self.beats: list[dict] = []
+        self.env = ActivityEnvironment()
+        self.env.on_heartbeat = lambda progress: self.beats.append(dict(progress))
+
+        async def lease(*args: object, **fields: object) -> SimpleNamespace:
+            return SimpleNamespace(created=True, url="http://box")
+
+        @asynccontextmanager
+        async def client(box: object) -> AsyncIterator[SimpleNamespace]:
+            yield SimpleNamespace(get=answer, post=answer)
+
+        async def answer(path: str, **fields: object) -> dict:
+            return {"failed_calls": 0, "input_tokens": 1, "output_tokens": 1, "usd": "0.01"}
+
+        async def nothing(*args: object, **fields: object) -> None:
+            return None
+
+        monkeypatch.setattr(activities.run_grants, "gateway_key", lambda: "k")
+        monkeypatch.setattr(activities.disk_watch, "limit_gb", lambda: 10)
+        monkeypatch.setattr(activities.disk_watch, "watch", nothing)
+        monkeypatch.setattr(activities.disk_watch, "free", lambda ref, run_id: 0)
+        monkeypatch.setattr(activities.harness_client, "client", client)
+        monkeypatch.setattr(activities.harness_client, "events_after", self._events_after)
+        monkeypatch.setattr(activities.harness_client, "describe", lambda event: None)
+        monkeypatch.setattr(activities.summaries, "fetch", nothing)
+        monkeypatch.setattr(advanced, "value", lambda name: False)
+        for name, fake in (
+            ("_lease", lease),
+            ("_start_or_reattach", nothing),
+            ("_watch_services", nothing),
+            ("_service_lost", lambda *said: None),
+        ):
+            monkeypatch.setattr(activities, name, fake)
+
+    async def _events_after(self, client: object, after: int) -> AsyncIterator[dict]:
+        kinds = ["run_started", *["turn_finished"] * self.turns, *["run_finished"] * (self.then == "finished")]
+        ended = {"status": "FINISHED", "end_reason": "completed", "turns": self.turns}
+        for number, kind in enumerate(kinds, start=1):
+            if number > after:
+                yield {"id": number, "run_id": self.run_id, "type": kind, "data": ended if number > self.turns else {}}
+        self.quiet.set()
+        # Time enough for a watch beside the stream to end.
+        await asyncio.sleep(60 if self.then == "quiet" else 0.01)
+
+    async def follow(self, earlier: dict | None = None, attempt: int = 1) -> HarnessResult:
+        """Runs run_harness as this attempt of three. earlier: the last heartbeat of the attempt before."""
+        self.env.info = replace(
+            self.env.info,
+            heartbeat_details=[earlier] if earlier else [],
+            attempt=attempt,
+            retry_policy=RetryPolicy(maximum_attempts=3),
+        )
+        return await self.env.run(activities.run_harness, _started(self.run_id))
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("way", ("canceled", "over its disk limit", "without its database", "lost on the last try"))
+async def test_a_run_that_is_cut_short_records_the_turns_it_finished(gateway, store, monkeypatch, way):
+    """It has no result to say them. They are kept before its grant goes, since a run with none is cleaned up at once."""
+    run_id, revoke, at_revoke = _run_id(), activities._revoke_grant, []
+    harness = Harness(monkeypatch, run_id)
+
+    async def revoking(tag: str, run_id: str) -> str | None:
+        at_revoke.append(_times(run_id)[2])
+        return await revoke(tag, run_id)
+
+    async def stopped(*args: object, **fields: object) -> str:
+        return "it stopped"
+
+    monkeypatch.setattr(activities, "_revoke_grant", revoking)
+    if way == "canceled":
+        harness.then = "quiet"
+        going = asyncio.create_task(harness.follow())
+        await asyncio.wait_for(harness.quiet.wait(), 10)
+        harness.env.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await going
+    else:
+        if way == "over its disk limit":
+            monkeypatch.setattr(activities.disk_watch, "watch", stopped)
+        if way == "without its database":
+            monkeypatch.setattr(activities, "_watch_services", stopped)
+        with pytest.raises(ApplicationError):
+            await harness.follow(attempt=3)
+
+    assert (_times(run_id)[1] is None) == (way == "lost on the last try"), "nobody saw that one stop"
+    await _cleanup(run_id)
+    run = _recorded(run_id)
+    assert at_revoke[0] == run["turns"] == 2 and run["stopped_at"] is not None
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("turns", "earlier", "counted"),
+    [
+        pytest.param(3, None, 3, id="one attempt saw it all"),
+        pytest.param(3, {"last_event_id": 2, "turns": 1}, 3, id="an attempt goes on from the count of the one before"),
+        pytest.param(3, {"last_event_id": 2}, None, id="code from before the count saw some of them"),
+        pytest.param(0, None, 0, id="it was stopped in its first turn"),
+    ],
+)
+async def test_the_count_of_a_runs_turns_travels_with_its_place_in_the_stream(
+    gateway, store, monkeypatch, turns: int, earlier: dict | None, counted: int | None
+):
+    run_id = _run_id()
+    harness = Harness(monkeypatch, run_id)
+    harness.turns = turns
+    await _issued(gateway, run_id)
+
+    with pytest.raises(ApplicationError):
+        await harness.follow(earlier and {**earlier, "started": True}, attempt=3)
+    await _cleanup(run_id)
+
+    assert _recorded(run_id)["turns"] == counted
+    places = {(beat["last_event_id"], beat["turns"]) for beat in harness.beats}
+    assert places <= {(at, None if counted is None else max(at - 1, 0)) for at in range(turns + 2)}
+
+
+@pytest.mark.db
+async def test_a_run_that_is_tried_again_has_no_end_yet(gateway, store, monkeypatch):
+    run_id = _run_id()
+    with pytest.raises(ApplicationError):
+        await Harness(monkeypatch, run_id).follow(attempt=2)
+
+    assert _times(run_id)[1:] == (None, None), "the next attempt goes on from this one's heartbeat"
+
+
+@pytest.mark.db
+async def test_a_store_that_hangs_as_a_run_finishes_costs_only_the_record_of_its_end(store, monkeypatch, caplog):
+    """It heartbeats meanwhile: past the timeout, Temporal would follow this finished run again, from after its end."""
+    run_id = _run_id()
+    harness = Harness(monkeypatch, run_id)
+    harness.then = "finished"
+
+    async def nothing(*args: object) -> None:
+        return None
+
+    for name in ("_issue_grant", "_revoke_grant", "_release"):
+        monkeypatch.setattr(activities, name, nothing)
+    monkeypatch.setattr(activities, "SETUP_HEARTBEAT_SECONDS", 0.02)
+    monkeypatch.setattr(activities, "KEEP_END_SECONDS", 0.3)
+    with db.connect() as conn:
+        conn.execute("INSERT INTO run_service.run_cost (run_id, started_at) VALUES (%s, now())", (run_id,))
+        conn.commit()
+        conn.execute("SELECT 1 FROM run_service.run_cost WHERE run_id = %s FOR UPDATE", (run_id,))
+        with caplog.at_level(logging.WARNING):
+            follows = harness.follow({"last_event_id": 1, "turns": 0, "started": True})
+            result = await asyncio.wait_for(follows, 20)
+        conn.rollback()
+
+    assert (result.status, result.turns) == ("FINISHED", 2)
+    assert sum(beat["last_event_id"] == 4 for beat in harness.beats) > 3
+    assert any(run_id in r.getMessage() and "no answer in time" in r.getMessage() for r in caplog.records)
+
+
+async def test_the_end_of_a_run_is_written_again_only_when_it_could_not_be_written(monkeypatch):
+    """A run that fails right after it finished passes two ways out, and each keeps its end."""
+    tries: list[int] = []
+
+    @contextmanager
+    def session(**fields: object) -> Iterator[SimpleNamespace]:
+        tries.append(len(tries))
+        if len(tries) == 1:
+            raise RuntimeError("the database is down")
+        yield SimpleNamespace(execute=lambda *said: None)
+
+    monkeypatch.setattr(activities.db, "session", session)
+    progress = {"turns": 2}
+    for _ in range(3):
+        await ActivityEnvironment().run(activities._keep_end, "[test]", "t-1:run-1", progress)
+
+    assert len(tries) == 2
 
 
 @pytest.mark.db
@@ -819,7 +860,7 @@ async def test_a_sandbox_that_cannot_be_removed_keeps_the_cost_cleanup_read(gate
     await activities._revoke_grant("[test]", run_id)
 
     with caplog.at_level(logging.ERROR):
-        cleaned = await _cleaned(run_id)
+        cleaned = await ActivityEnvironment().run(activities.cleanup_run, run_id)
 
     assert Decimal(cleaned.grant_spent_usd) == Decimal("2.40"), "the cost read before the sandbox's removal is kept"
     assert "docker command is not installed" in cleaned.sandbox_left
@@ -839,7 +880,7 @@ async def test_a_sandbox_whose_removal_hangs_keeps_the_cost_cleanup_read(gateway
     monkeypatch.setattr(activities.sandbox, "destroy", destroy)
     monkeypatch.setattr(activities, "RELEASE_SECONDS", 0.05)
 
-    cleaned = await _cleaned(run_id)
+    cleaned = await ActivityEnvironment().run(activities.cleanup_run, run_id)
 
     assert Decimal(cleaned.grant_spent_usd) == Decimal("1.10")
     assert "did not finish within" in cleaned.sandbox_left
@@ -858,7 +899,7 @@ async def test_a_sandbox_removal_that_fails_with_no_message_says_so_and_only_the
     monkeypatch.setattr(activities.sandbox, "destroy", destroy)
 
     with caplog.at_level(logging.ERROR):
-        cleaned = await _cleaned(run_id)
+        cleaned = await ActivityEnvironment().run(activities.cleanup_run, run_id)
 
     assert cleaned.sandbox_left == activities.RELEASE_FAILED
     assert "OSError" not in cleaned.sandbox_left, "the class name is for the log, not the task's reason"
@@ -910,13 +951,11 @@ async def _cleanup_fails(
     attempts: int = 1,
     workflow_id: str = "",
     unclosed: Callable[[str], bool] = lambda run_id: True,
-    ends_on: tuple[str, ...] = (),
 ) -> tuple[list[AttemptRecord], list[TaskStatusRequest], list[str], WorkflowHistory, BaseException | None]:
     """Runs a Task API task whose runs that `fails` picks lose their database. The cleanup of each run `unclosed`
-    picks fails every try, as when Docker does not answer; any other cleanup reads $0.50 and 6 turns. attempts: how
-    many attempts run at once, on the author's and a reviewer's pair. ends_on: the end reason of each run in turn, which
-    then gives a result and loses nothing. Returns the attempts recorded, the statuses
-    written, the runs cleanup was tried on, the history and the workflow's failure (None when it ended well)."""
+    picks fails every try, as when Docker does not answer; any other cleanup reads $0.50. attempts: how many attempts
+    run at once, on the author's and a reviewer's pair. Returns the attempts recorded, the statuses written, the runs
+    cleanup was tried on, the history and the workflow's failure (None when it ended well)."""
     script = test_review_loop.Script(verdicts=[test_review_loop.CLEAN])
     recorded: list[AttemptRecord] = []
     statuses: list[TaskStatusRequest] = []
@@ -938,19 +977,16 @@ async def _cleanup_fails(
 
     @activity.defn(name="run_harness")
     async def run_harness(request: HarnessRequest) -> HarnessResult:
-        if fails(request) and not ends_on:
+        if fails(request):
             raise ApplicationError("the run's database stopped", type="ServiceLost", non_retryable=True)
-        result = await by_name["run_harness"](request)
-        if not fails(request):
-            return result
-        return replace(result, status="ERROR", end_reason=ends_on[int(request.run_id.rsplit("-", 1)[1]) - 1])
+        return await by_name["run_harness"](request)
 
     @activity.defn(name="cleanup_run")
     async def cleanup_run(run_id: str) -> CleanupResult:
         cleaned.append(run_id)
         if unclosed(run_id):
             raise ApplicationError("docker did not answer", type="SandboxError")
-        return CleanupResult(grant_spent_usd="0.50", turns=6)
+        return CleanupResult(grant_spent_usd="0.50")
 
     @activity.defn(name="record_attempt")
     async def record_attempt(record: AttemptRecord) -> None:
@@ -1032,36 +1068,22 @@ async def test_parallel_attempts_that_all_fail_name_the_cleanup_that_failed(env)
         (1, Decimal("0.50")),
         (2, Decimal("5.00")),
     ]
-    assert sorted((r.attempt.attempt, r.turns, r.ended_on) for r in recorded) == [
-        (1, 6, "ServiceLost"),
-        (2, None, "ServiceLost"),
-    ], "a run that failed has no result, so its cleanup says its turns"
+    assert [r.ended_on for r in recorded] == ["ServiceLost"] * 2, "a run that an error ended has no result to say it"
     end = statuses[-1]
     assert (end.status, end.reason_kind, end.reason_facts["run"]) == ("failed", "run_cleanup_failed", 2)
     assert end.reason_facts["attempts"] == [1, 2], "both ended with it"
 
 
-@pytest.mark.parametrize(
-    ("ends_on", "cause"),
-    [
-        pytest.param((), "ServiceLost", id="each on an error"),
-        pytest.param(("max_turns", "max_turns"), "max_turns", id="each with a result"),
-    ],
-)
-async def test_parallel_attempts_that_all_fail_are_named_with_the_cause_they_share(
-    env,  # noqa: F811 - the fixture
-    ends_on: tuple[str, ...],
-    cause: str,
-):
-    """Their stop is read later by what each one ended on, and only this workflow knows which runs they were."""
-    recorded, statuses, _, _, failure = await _cleanup_fails(
-        env, lambda request: True, attempts=2, unclosed=lambda run_id: False, ends_on=ends_on
+async def test_parallel_attempts_that_all_fail_are_named_in_their_stop(env):  # noqa: F811 - the fixture
+    """Only this workflow knows which runs they were, and their stop is read by what each one ended on."""
+    _, statuses, _, _, failure = await _cleanup_fails(
+        env, lambda request: True, attempts=2, unclosed=lambda run_id: False
     )
 
-    assert failure is not None and len(recorded) == 2
+    assert failure is not None
     end = statuses[-1]
     assert (end.status, end.reason_kind) == ("failed", "no_attempt_finished")
-    assert end.reason_facts == {"count": 2, "attempts": [1, 2], "attempts_cause": cause}
+    assert end.reason_facts == {"count": 2, "attempts": [1, 2]}
 
 
 async def test_a_review_run_whose_cleanup_fails_ends_the_task_and_counts_its_whole_limit(env):  # noqa: F811

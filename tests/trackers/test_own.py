@@ -6,7 +6,6 @@ import psycopg
 
 from meta_harness import db, migrations
 from meta_harness.trackers import DONE, IN_PROGRESS, Issue, OwnTracker, Source, TrackerError, Trackers
-from meta_harness.trackers.base import Moved
 from meta_harness.trackers.own import parse_ref
 from meta_harness.trackers.router import WithOwn
 
@@ -70,13 +69,14 @@ async def test_done_closes_the_issue_and_its_progress_is_kept_with_it():
     own = OwnTracker()
     made = await own.create_issue(REPO, "The store", BODY, ["x"])
 
-    assert await own.set_status(made.ref, IN_PROGRESS) == Moved(IN_PROGRESS, True)
-    assert await own.set_status(made.ref, IN_PROGRESS) == Moved(IN_PROGRESS, False), "it is there already"
+    assert await own.set_status(made.ref, IN_PROGRESS) == IN_PROGRESS and not await own.set_status(
+        made.ref, IN_PROGRESS
+    )
     assert (await own.read(made.ref)).state == "open"
     await own.link_pull_request(made.ref, "https://github.com/o/r/pull/9", "The store")
     assert await own.comment(made.ref, "A pull request is open.") == ""
     await own.mark(made.ref)
-    assert await own.set_status(made.ref, DONE) == Moved(DONE, True)
+    assert await own.set_status(made.ref, DONE)
 
     assert (await own.read(made.ref)).state == "closed"
     assert made.ref not in [i.ref for i in await own.list_open(REPO, "x")]
@@ -192,7 +192,7 @@ class Primary:
 
     async def set_status(self, ref, status):
         self.calls.append(("set_status", ref))
-        return Moved(status, True)
+        return status
 
     async def comment(self, ref, body):
         self.calls.append(("comment", ref))
@@ -222,10 +222,12 @@ async def test_a_tracked_goal_reads_and_tells_each_issue_through_the_tracker_its
     await goal.add_section(kept.ref, "Notes", "Kept with the task.")
     assert (await own.read(kept.ref)).body.endswith("## Notes\n\nKept with the task.\n")
     # Its own tasks are told how they go and closed; an outside tracker that shows progress itself is left alone.
-    assert (await goal.set_status(kept.ref, DONE)).moved and (await own.read(kept.ref)).state == "closed"
-    assert await goal.set_status("github:o/r#1", DONE) == Moved(DONE, True)
-    assert await goal.set_status("github:o/r#1", "in_progress") == Moved("", False)
-    assert await goal.comment("github:o/r#1", "x") == ""
+    assert await goal.set_status(kept.ref, DONE) and (await own.read(kept.ref)).state == "closed"
+    assert (
+        await goal.set_status("github:o/r#1", DONE)
+        and not await goal.set_status("github:o/r#1", "in_progress")
+        and await goal.comment("github:o/r#1", "x") == ""
+    )
     assert primary.calls.count(("set_status", "github:o/r#1")) == 1 and ("comment", "github:o/r#1") not in primary.calls
     assert (await goal.create_issue(REPO, "New", "", [])).ref == "github:o/r#2", (
         "a new issue goes to the goal's tracker"

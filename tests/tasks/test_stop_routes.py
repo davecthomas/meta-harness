@@ -316,21 +316,67 @@ def test_a_fix_is_not_marked_on_a_stop_that_the_task_got_past(api, events):  # n
 
 def test_a_fix_gives_a_task_that_stopped_before_the_table_its_row(api, events):  # noqa: F811
     named = f"it met {_unique()}"
-    failed, canceled, another = (_broken(api, person("user"), line) for line in (named, named, "something else"))
+    owner = person("user")
+    failed, canceled, pressed, another = (_broken(api, owner, line) for line in (*[named] * 3, "something else"))
     key = _stops(failed)[0].error_key
-    _move(api, canceled, "canceled", reason="stop")
+    for task_id in (canceled, pressed):
+        _move(api, task_id, "canceled", reason="stop")
     with db.connect(autocommit=True) as conn:
-        conn.execute("DELETE FROM tasks.stop WHERE task_id = ANY(%s)", ([failed, canceled, another],))
+        conn.execute("DELETE FROM tasks.stop WHERE task_id = ANY(%s)", ([failed, canceled, pressed, another],))
+    # Its press gave its cancel a row, and its failure none.
+    sent = api.post(f"/v1/tasks/{pressed}/pressed", json={"step": "edit_issue"}, headers=_for(owner, "user"))
+    assert sent.status_code == 200 and [stop.status for stop in _stops(pressed)] == ["canceled"]
 
-    # Of the canceled one, only its events say that it had failed.
-    assert _fixed(api, key) == sorted([failed, canceled])
+    # Of a canceled one, only its events say that it had failed.
+    assert _fixed(api, key) == sorted([failed, canceled, pressed])
     assert [(stop.status, stop.fixed_at is not None) for stop in _stops(failed)] == [("failed", True)]
-    assert [(stop.status, stop.fixed_at is not None) for stop in _stops(canceled)] == [
-        ("failed", True),
-        ("canceled", False),
-    ]
+    for task_id in (canceled, pressed):
+        assert [(stop.status, stop.fixed_at is not None) for stop in _stops(task_id)] == [
+            ("failed", True),
+            ("canceled", False),
+        ]
     assert _stops(another) == [], "nothing is written for an error that is not this one"
     assert _fixed(api, key) == [], "said once"
+
+
+@pytest.mark.overlapping
+def test_two_admins_who_mark_one_fix_at_once_mark_it_once(api, events, monkeypatch):  # noqa: F811
+    task_id = _broken(api, person("user"), f"it met {_unique()}")
+    key = _stops(task_id)[0].error_key
+    _move(api, task_id, "canceled", reason="stop")
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM tasks.stop WHERE task_id = %s", (task_id,))
+    reads, both = stops.read, threading.Barrier(2)
+
+    def together(*args: Any) -> Any:
+        found = reads(*args)
+        both.wait(10)
+        return found
+
+    monkeypatch.setattr(stops, "read", together)
+    assert sorted(_both(lambda: _fixed(api, key))) == [[], [task_id]]
+    assert [stop.status for stop in _stops(task_id)] == ["failed", "canceled"], "the failure has one row"
+    assert [note["what"] for note in _noted(events, task_id)] == ["fixed"]
+
+
+def test_a_fix_that_fails_midway_marks_nothing_and_the_next_one_marks_every_task(api, events, monkeypatch):  # noqa: F811
+    named = f"it met {_unique()}"
+    tasks = sorted(_broken(api, person("user"), named) for _ in range(2))
+    key, settles = _stops(tasks[0])[0].error_key, stops.settle
+
+    def fails(conn: Any, task_id: str) -> Any:
+        if task_id == tasks[1]:
+            raise RuntimeError("the database is gone")
+        return settles(conn, task_id)
+
+    monkeypatch.setattr(stops, "settle", fails)
+    with pytest.raises(RuntimeError):
+        _fixed(api, key)
+    assert [_stops(task_id)[0].fixed_at for task_id in tasks] == [None, None]
+
+    monkeypatch.setattr(stops, "settle", settles)
+    assert _fixed(api, key) == tasks
+    assert all([note["what"] for note in _noted(events, task_id)] == ["fixed"] for task_id in tasks)
 
 
 def test_a_task_that_starts_as_the_fix_is_marked_is_left_out(api, events, monkeypatch):  # noqa: F811

@@ -127,6 +127,7 @@ def test_another_stop_of_the_tasks_own_still_gets_a_stronger_model(monkeypatch: 
         pytest.param([("max_turns", 40), ("blocked", 12)], "max_turns", id="the one that used the most turns"),
         pytest.param([("model_error", 60), ("blocked", 12)], "blocked", id="an outage says nothing of the work"),
         pytest.param([("", 0), ("max_turns", 40)], "max_turns", id="one that gave no reason"),
+        pytest.param([("stopped_by_operator", 9)] * 2, failures.NO_GRANT, id="paused with no money left to go on"),
         pytest.param([("", 0), ("", 0)], "", id="none gave a reason"),
     ],
 )

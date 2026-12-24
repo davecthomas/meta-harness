@@ -145,7 +145,7 @@ from meta_harness.planner import (
 from meta_harness.planner.tracker import Issue, Tracker, task_text
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError, PullRequest
-from meta_harness.run_service import base_failures
+from meta_harness.run_service import base_activities, base_failures
 from meta_harness.run_service.events import CHECKS_VERSION, checks_id, checks_payload
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
 from meta_harness.stop_steps import stops
@@ -1524,7 +1524,12 @@ async def end_by_pull_request(
         return
     status, reason = pulls.end_of(pull.state)
     await record_pull_request_end(goal, task, pull, events)
-    await asyncio.to_thread(tasks.set_status, task["id"], status, reason)
+    stands: dict[str, str] = {}
+    if status == stops.CANCELED and pull.head_sha:
+        # A person may have pushed since the task's last status, and its stop says what work was closed.
+        at = await base_activities.stands_at(task["id"], pull.repo, pull.base, task["pr_url"], pull.head_sha)
+        stands = {"pull_head": at.head, "work_sha": at.work}
+    await asyncio.to_thread(tasks.set_status, task["id"], status, reason, **stands)
     (result.merged if status == "closed" else result.canceled).append(task["id"])
 
 
