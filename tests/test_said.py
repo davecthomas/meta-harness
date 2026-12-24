@@ -93,6 +93,7 @@ def test_install_scrubber_handles_every_http_error_and_marks_the_app():
 def _service_apps(tmp_path: Path) -> dict:
     """Each service's app as its factory builds it, with stand-ins for what it calls. No lifespan runs, so no
     database is reached."""
+    from meta_harness.chatroom.service import create_app as chatroom
     from meta_harness.edge.app import create_app as edge
     from meta_harness.events.service import create_app as events
     from meta_harness.planner.service import create_app as planner
@@ -106,6 +107,7 @@ def _service_apps(tmp_path: Path) -> dict:
         "planner": planner(None, None, None, operator_keys=keys, service_keys={}, sweep_seconds=0),
         "scheduler": scheduler(None, interval=0, operator_keys=keys, service_keys={}),
         "events": events(database_url="postgresql://unused/unused", service_keys={"svc-key": "planner"}),
+        "chatroom": chatroom(service_keys={"svc-key": "console"}),
     }
 
 

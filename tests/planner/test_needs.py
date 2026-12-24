@@ -198,6 +198,8 @@ RAW_FIELD_RULES_ALLOWED = {
     "features/admin/CostUser.tsx": OTHER + "a user's account: the Costs page's picker lists removed users last",
     "features/admin/UserStatsPage.tsx": OTHER + "a user's account",
     "features/admin/UsersPage.tsx": OTHER + "a user's account",
+    "features/chatroom/Composer.tsx": OTHER + "HTTP 409 when the thread changed before the owner saved a decision",
+    "features/chatroom/pages.tsx": OTHER + "HTTP 403 or 404 when the person cannot open a thread",
     "features/goals/GoalFailures.tsx": DISPLAY
     + "an ended goal's count of what it left unfinished, which asks nothing; what needs the operator is read from the list",
     "features/goals/GoalHistory.tsx": DISPLAY

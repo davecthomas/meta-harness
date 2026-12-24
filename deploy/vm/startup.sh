@@ -95,6 +95,12 @@ fi
 git -C /opt/meta-harness checkout -q -f FETCH_HEAD
 bash /opt/meta-harness/deploy/vm/boot.sh "$REF"
 status=$?
+# A rollback after the smoke task runs the older boot.sh. Before Chatroom it knew nothing of the new
+# slots, so stop them here once the older commit is back. A failed boot may never have installed them.
+if [ "$status" = 0 ] && [ "$MODE" = rollback ] && [ -f /etc/systemd/system/mh-chatroom@.service ] \
+  && [ ! -f /opt/meta-harness/deploy/vm/units/mh-chatroom@.service ]; then
+  systemctl disable --now mh-chatroom@1 mh-chatroom@2 || status=1
+fi
 case $status in
   0) [ "$MODE" != rollback ] || echo "[startup] $FAILED failed ($WHY): back on $REF" ;;
   3) echo "[startup] boot.sh failed and rolled back to $MH_PREVIOUS_COMMIT" ;;

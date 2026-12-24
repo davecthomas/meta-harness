@@ -1,0 +1,132 @@
+import { Alert, Anchor, Avatar, Button, Drawer, Group, Stack, Text, Title } from "@mantine/core";
+import { IconUsers } from "@tabler/icons-react";
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { ConfirmButton } from "../../components/ConfirmButton";
+import { usePhone } from "../../components/ui";
+import { dateTimeWithZone, moneyShort } from "../../display";
+import { chatroomApi as api, type Entry, type Room } from "./api";
+
+export function ready(room: Room) {
+  return room.agents_available && room.enabled && room.agents.length === 4;
+}
+
+export function speaker(room: Room, entry: Entry) {
+  return entry.seat ? room.agents.find((a) => a.seat === entry.seat)?.name ?? "Agent" : "You";
+}
+
+export function Agents({ room }: { room: Room }) {
+  const [open, setOpen] = useState(false);
+  const phone = usePhone();
+  const blocked = [room.day, room.month].filter((balance) => Number(balance.remaining_usd) <= 0);
+  const reset = Math.max(...blocked.map((balance) => Date.parse(balance.resets_at)));
+  return (
+    <Group gap="xs">
+      <Button variant="default" leftSection={<IconUsers size={16} />} onClick={() => setOpen(true)}>Agents</Button>
+      {!phone && <Consent key={`${room.generation}:${room.model}`} room={room} />}
+      <Drawer opened={open} onClose={() => setOpen(false)} position="right" size={phone ? "100%" : "md"} title="Agents" closeButtonProps={{ "aria-label": "Close" }}>
+        <Stack>
+          {phone && <Consent key={`${room.generation}:${room.model}`} room={room} />}
+          {room.problem && <Alert color="yellow">{room.problem} {!room.enabled && <Anchor component={Link} to="/settings">Settings</Anchor>}</Alert>}
+          {!room.enabled && !room.agents.length && <Text>Turn on agents to meet them.</Text>}
+          {room.agents.map((agent) => (
+            <Group key={agent.seat} gap="sm">
+              <Avatar color="initials" name={agent.name} size="sm" />
+              <Text fw={600}>{agent.name} · {agent.voice}</Text>
+            </Group>
+          ))}
+          {room.enabled && !ready(room) && ((room.setup_failed ?? !!room.problem) ? <Retry key={room.generation} room={room} /> : <Text>Agents are choosing names.</Text>)}
+          <Title order={2} size="h4">Active tasks</Title>
+          {!room.tasks.length && <Text size="sm" c="dimmed">No active task</Text>}
+          {[...new Set(room.tasks.map((task) => task.repo))].map((repo) => (
+            <Stack key={repo} gap={4}>
+              <Text size="sm" fw={600}>{repo}</Text>
+              {room.tasks.filter((task) => task.repo === repo).map((task) => (
+                <Anchor key={task.id} component={Link} to={`/tasks/${encodeURIComponent(task.id)}`}>{task.title}</Anchor>
+              ))}
+            </Stack>
+          ))}
+          <Title order={2} size="h4">Estimated budget</Title>
+          <Text size="sm">Model: {room.model || "None"}</Text>
+          <Balance label="Today" value={room.day} />
+          <Balance label="This month" value={room.month} />
+          {blocked.length > 0 && <Text size="sm">The remaining budget won't cover this call. Check again at {dateTimeWithZone(reset)}.</Text>}
+          <Text size="sm" c="dimmed">Muxxy estimates spending from reported charges. Pending calls can take you over budget.</Text>
+        </Stack>
+      </Drawer>
+    </Group>
+  );
+}
+
+function Balance({ label, value }: { label: string; value: Room["day"] }) {
+  return (
+    <div>
+      <Text size="sm" fw={600}>{label}: {moneyShort(value.remaining_usd)} of {moneyShort(value.limit_usd)} left</Text>
+      <Text size="sm" c="dimmed">Resets at {dateTimeWithZone(value.resets_at)}</Text>
+    </div>
+  );
+}
+
+function Consent({ room }: { room: Room }) {
+  const [request] = useState(() => crypto.randomUUID());
+  const label = room.enabled ? "Turn off agents" : "Turn on agents";
+  const says = room.enabled
+    ? "Cancel pending replies? Calls already underway may still cost money. Your log stays here."
+    : `Let agents discuss worker and reviewer notes across your repos? They use ${room.model}. Muxxy estimates spending against a budget of ${moneyShort(room.day.limit_usd)} per day and ${moneyShort(room.month.limit_usd)} per month. Your provider may charge more.`;
+  return (
+    <ConfirmButton label={label} title={`${label}?`} says={says} cancel="Cancel" variant={room.enabled ? "default" : "light"}
+      disabled={!room.enabled && !room.model} onConfirm={(run) => run(api.setChatAgents(room.generation, room.enabled ? null : room.model, request))} />
+  );
+}
+
+function Retry({ room }: { room: Room }) {
+  const [request, setRequest] = useState(() => crypto.randomUUID());
+  return (
+    <ConfirmButton label="Retry setup" title="Retry setup?" cancel="Cancel"
+      says="Some agents still need names. Another try counts toward both Chatroom limits."
+      onConfirm={async (run) => {
+        await run(api.retryChatSetup(room.generation, request));
+        setRequest(crypto.randomUUID());
+      }} />
+  );
+}
+
+export function AnswerState({ entry, room }: { entry: Entry; room: Room }) {
+  const name = room.agents.find((a) => a.seat === entry.ask)?.name;
+  if (!name || !entry.reply_state) return null;
+  const state = entry.reply_state;
+  const message = ["pending", "queued", "claimed"].includes(state) && room.next_check
+    ? `Waiting for ${name}. Next check: ${dateTimeWithZone(room.next_check)}.`
+    : state === "quiet" || state === "silent" ? `${name} found no evidence for an answer.`
+    : state === "failed" ? `${name} couldn't answer. Ask again.` : "";
+  return message && <Text size="sm" c="dimmed">{message}</Text>;
+}
+
+export function Source({ entry }: { entry: Entry }) {
+  const source = entry.source;
+  const run = source?.run_id ? `?run=${encodeURIComponent(source.run_id)}` : "";
+  return (
+    <>
+      {entry.source_role && entry.task_id && (
+        <Anchor component={Link} size="sm" to={`/tasks/${encodeURIComponent(entry.task_id)}${run}`}>
+          From {entry.source_role} · {source?.task || entry.task_id}
+        </Anchor>
+      )}
+      {(entry.evidence || entry.source_role) && (
+        <details className="chat-evidence">
+          <summary>Evidence</summary>
+          <Stack gap={4} mt={6}>
+            {entry.evidence && <Text size="sm" className="chat-text">{entry.evidence}</Text>}
+            {entry.note_type && <Text size="sm">{entry.note_type}</Text>}
+            {source?.model && <Text size="sm">Model: {source.model}</Text>}
+            {source?.at && <Text size="sm">{dateTimeWithZone(source.at)}</Text>}
+            {source?.goal_id && <Anchor component={Link} to={`/goals/${encodeURIComponent(source.goal_id)}`} size="sm">Goal: {source.goal_id}</Anchor>}
+            {source?.issue && <Text size="sm">Issue: {source.issue}</Text>}
+            {source?.files?.map((file) => <Text ff="monospace" size="sm" key={file}>{file}</Text>)}
+            {source?.findings?.map((finding) => <Text size="sm" key={finding}>{finding}</Text>)}
+          </Stack>
+        </details>
+      )}
+    </>
+  );
+}

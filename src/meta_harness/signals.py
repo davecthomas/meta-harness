@@ -10,7 +10,7 @@ and tests/test_signals.py fails when it differs from what this builds. To write 
 
     uv run python -m meta_harness.signals
 
-An event that only changes what a page shows is in `CHANGES` alone, and has no row.
+An event that only changes what a page shows needs no row unless the row explains who sees the change.
 """
 
 import ast
@@ -182,6 +182,7 @@ ROWS = (
         owes="The user",
     ),
     Row("A user signs in for the first time", ("user_first_sign_in",)),
+    Row("A user's Chatroom changes", ("chatroom_changed",), also="Only the owner's console reads the room again"),
     Row("A Muxxy dev's trust level changes", ("trust_level_changed",), owes="The dev"),
     Row(
         "A system outside Muxxy goes down or comes back",

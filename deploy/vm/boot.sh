@@ -12,8 +12,8 @@
 # back to the commit before it the same way (MH_DEPLOY_MODE=rollback): an update to that commit.
 #
 # The VM runs what a developer's machine runs: Postgres, the Temporal dev server (its history in a
-# file on the disk), Redis for run grants, the HTTP Gateway, the event service, task service, planner
-# and scheduler, the run worker, its per-run sandboxes and the egress proxy. Each is a systemd unit
+# file on the disk), Redis for run grants, the HTTP Gateway, the event service, task service, planner,
+# scheduler, Chatroom, the run worker, its per-run sandboxes and the egress proxy. Each is a systemd unit
 # from deploy/vm/units, so it restarts after a crash or a reboot. Each commit runs from a release of its own,
 # /opt/meta-harness-releases/<commit>, with its own virtual environment, and the units start from the link
 # /opt/meta-harness-current (services.sh): a process keeps the tree it started from until it restarts. Secrets come from Secret Manager into
@@ -99,7 +99,7 @@ ops_agent() {
 log "the mh user"
 id mh >/dev/null 2>&1 || useradd --create-home --shell /bin/bash mh
 usermod -aG docker mh
-# The services that answer requests (the HTTP Gateway, the planner, and the task, event and scheduler services)
+# The services that answer requests (the HTTP Gateway, the planner, Chatroom, and the task, event and scheduler services)
 # run as mh-svc, which is outside the docker group: access to Docker is control of this machine, and none of
 # them needs it (VL-14400). It is in the mh group, so it reads the environment file, the repo registry, the
 # GitHub App keys and the checkouts, and writes none of them.
@@ -328,6 +328,8 @@ install_dependencies
 # Before any service starts: a run's sandbox must not reach them on this machine (deploy/vm/host-firewall.sh).
 log "host firewall"
 "$MH/deploy/vm/host-firewall.sh"
+# /run starts empty at every boot. An enabled Chatroom slot must wait for this boot's firewall.
+touch /run/mh-host-firewall-ready
 # Two copies of a service share a port while one replaces the other (src/meta_harness/handover.py). A call waiting
 # to be accepted by the one that stops moves to the other, so no call is dropped as its socket closes.
 echo "net.ipv4.tcp_migrate_req = 1" >/etc/sysctl.d/60-mh-gateway.conf

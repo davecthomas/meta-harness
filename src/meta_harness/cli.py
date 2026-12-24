@@ -562,6 +562,24 @@ def edge_serve(host: str, port: int) -> None:
 
 
 @main.group()
+def chatroom() -> None:
+    """Chatroom: each person's conversations and decisions."""
+
+
+@chatroom.command("serve")
+@click.option("--host", default="127.0.0.1", show_default=True)
+@click.option("--port", default=8305, show_default=True)
+@OWN
+def chatroom_serve(host: str, port: int, own: int | None) -> None:
+    """Run Chatroom. Both copies follow events, but only the lead runs agent turns."""
+    _check_event_key()
+    from meta_harness.chatroom.service import create_app
+
+    _serve_logs("chatroom")
+    _run(create_app(lead=True, follow=True), host, port, own)
+
+
+@main.group()
 def scheduler() -> None:
     """Muxxy's scheduler: admits queued tasks and starts their RunTask workflows."""
 

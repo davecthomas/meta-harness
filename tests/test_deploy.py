@@ -59,13 +59,35 @@ def test_the_scripts_a_deploy_runs_over_ssh_use_the_running_release():
         assert "cd /opt/meta-harness-current 2>/dev/null || cd /opt/meta-harness" in text, script
 
 
-def test_only_the_worker_unit_gets_the_router_models_config():
+def test_only_the_worker_unit_gets_the_router_models_config_and_local_chatroom_address() -> None:
+    from meta_harness import environment
+
     # Relative to the worker's working directory, the release it started from.
-    assert _env_lines("mh-worker.service") == ["Environment=AI_MODELS_CONFIG=config/models.json"]
+    address = environment.MH_CHATROOM_URL
+    assert address.default == "http://127.0.0.1:8305"
+    assert _env_lines("mh-worker.service") == [
+        "Environment=AI_MODELS_CONFIG=config/models.json",
+        f"Environment={address.name}={address.default}",
+    ]
     for unit in UNITS.glob("*.service"):
         if unit.name == "mh-worker.service":
             continue
-        assert not any("AI_MODELS_CONFIG" in line for line in _env_lines(unit.name)), unit.name
+        assert not any("AI_MODELS_CONFIG" in line or address.name in line for line in _env_lines(unit.name)), unit.name
+
+
+def test_no_other_unit_requires_chatroom_to_run() -> None:
+    for unit in UNITS.glob("*.service"):
+        requirements = [line for line in unit.read_text().splitlines() if line.startswith(("Requires=", "Wants="))]
+        assert not any("mh-chatroom" in line for line in requirements), unit.name
+
+
+def test_the_edge_reaches_chatroom_on_the_vms_private_address() -> None:
+    release = (ROOT / "deploy/terraform/release/main.tf").read_text()
+    assert re.search(r'MH_CHATROOM_URL\s*=\s*"http://\$\{local.vm_ip\}:8305"', release)
+    platform = (ROOT / "deploy/terraform/platform/main.tf").read_text()
+    rule = platform.split('resource "google_compute_firewall" "edge" {')[1].split("\n}")[0]
+    assert re.search(r"source_ranges\s*=\s*\[var.subnet_range\]", rule)
+    assert re.search(r'ports\s*=\s*\["8301-8305"\]', rule)
 
 
 def test_every_tier_candidate_is_a_harness_pair():
@@ -142,6 +164,24 @@ def test_a_rollback_after_a_failed_smoke_task_names_the_failed_commit_and_ends_r
     startup = (ROOT / "deploy" / "vm" / "startup.sh").read_text()
     # The commit it goes to is checked before anything is fetched, and the mode reaches boot.sh unchanged.
     assert startup.index("REF=${MH_ROLLBACK_TO:-}") < startup.index("^[0-9a-f]{40}$") < startup.index("fetch -q origin")
+
+
+@pytest.mark.parametrize(("had_chatroom", "status"), [(False, 0), (True, 0), (False, 3)])
+def test_a_smoke_rollback_disables_chatroom_only_once_back_on_a_release_without_it(
+    tmp_path: Path, had_chatroom: bool, status: int
+) -> None:
+    startup = (ROOT / "deploy/vm/startup.sh").read_text()
+    after_boot = startup.split('bash /opt/meta-harness/deploy/vm/boot.sh "$REF"\n')[1].split("case $status in")[0]
+    installed, old = tmp_path / "installed", tmp_path / "old"
+    installed.touch()
+    if had_chatroom:
+        old.touch()
+    after_boot = after_boot.replace("/etc/systemd/system/mh-chatroom@.service", str(installed))
+    after_boot = after_boot.replace("/opt/meta-harness/deploy/vm/units/mh-chatroom@.service", str(old))
+    script = f'MODE=rollback\nsystemctl() {{ echo "$*"; }}\n(exit {status})\n{after_boot}'
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
+    expected = "disable --now mh-chatroom@1 mh-chatroom@2" if not had_chatroom and status == 0 else ""
+    assert result.stdout.strip() == expected
 
 
 def test_a_rollback_goes_to_the_commit_it_is_given_and_reports_the_one_that_failed(tmp_path: Path):
@@ -1420,19 +1460,32 @@ def test_the_sandbox_check_runs_only_for_a_change_to_what_it_proves():
     assert scope.skips(["console/src/api.ts", "AGENTS.md"]) == list(scope.SKIPS["console"])
 
 
-def test_the_vm_and_ci_keep_a_runs_sandbox_off_this_machines_own_services():
+def test_the_vm_and_ci_keep_a_runs_sandbox_off_this_machines_own_services(monkeypatch):
     """VL-14401: a sandbox on its run's internal network could reach the gateway and the control-plane services
     at the network's gateway address. One script holds the rule; the VM's boot and CI's end-to-end check run it,
     and the egress check proves it from inside a sandbox."""
+    from meta_harness.run_service.egress_check import guarded_ports
+
+    monkeypatch.delenv("MH_GUARDED_PORTS", raising=False)
+    services = [8301, 8302, 8303, 8304, 8305]
+    assert guarded_ports() == [8080, *services]
     script = (ROOT / "deploy/vm/host-firewall.sh").read_text()
     assert "-i br-+" in script and "--dst-type LOCAL --limit-iface-in" in script and "-j DROP" in script
-    assert "8080,8301:8304" in script and "iptables -C" in script, "the rule is added once, however often boot runs"
+    assert "8080,8301:8305" in script and "iptables -C" in script, "the rule is added once, however often boot runs"
     boot = (ROOT / "deploy/vm/boot.sh").read_text()
-    assert boot.index("host-firewall.sh") < boot.index("systemctl enable mh-postgres"), (
-        "the rule is in place before a service starts"
-    )
+    marker = "/run/mh-host-firewall-ready"
+    assert (
+        boot.index('"$MH/deploy/vm/host-firewall.sh"')
+        < boot.index(f"touch {marker}")
+        < boot.index("systemctl enable mh-postgres")
+    ), "the rule is in place before a service starts"
+    assert f"ConditionPathExists={marker}" in (UNITS / "mh-chatroom@.service").read_text()
     e2e = (ROOT / ".github/workflows/e2e.yml").read_text()
     assert e2e.index("deploy/vm/host-firewall.sh") < e2e.index("run: make e2e")
+    firewall, checked = re.findall(r'MH_GUARDED_PORTS: "([^"]+)"', e2e)
+    assert firewall == checked
+    monkeypatch.setenv("MH_GUARDED_PORTS", checked)
+    assert guarded_ports() == [8099, *services], "CI uses its fake gateway and the same service ports as the VM"
     check = (ROOT / "src/meta_harness/run_service/egress_check.py").read_text()
     assert "guarded_ports()" in check and "host-firewall.sh" in check
 
@@ -1450,9 +1503,9 @@ def test_only_the_units_that_run_containers_run_as_the_docker_user():
         "mh-worker", "mh-images", "mh-egress", "mh-temporal", "mh-migrate",
     }  # fmt: skip
     assert {name for name, user in users.items() if user == "mh-svc"} == {
-        "mh-planner@", "mh-tasks@", "mh-events@", "mh-scheduler@",
+        "mh-planner@", "mh-tasks@", "mh-events@", "mh-scheduler@", "mh-chatroom@",
     }  # fmt: skip
-    assert users["mh-postgres"] == "root" and len(users) == 11
+    assert users["mh-postgres"] == "root" and len(users) == 12
     assert users["mh-gateway@"] == "root"
     assert "--user ${GATEWAY_USER}" in (UNITS / "mh-gateway@.service").read_text()
     services = (ROOT / "deploy/vm/services.sh").read_text()

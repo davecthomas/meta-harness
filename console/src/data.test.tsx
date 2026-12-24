@@ -62,6 +62,33 @@ test("two parts showing one read share one read, and change together", async () 
   expect(times("/settings")).toBe(2);
 });
 
+test("private searches share only identical bodies, retry like reads and log neither the key nor the body", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const search = (words: string, before?: number) => read<string>("/search", { on: ["chatroom"] }, undefined, { words, before });
+  let fails = true;
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    asked.push(`${init.method} ${path}`);
+    const { words, before } = JSON.parse(String(init.body));
+    if (words === "private" && !before && fails) {
+      fails = false;
+      throw new Error(String(init.body));
+    }
+    return new Response(JSON.stringify(`${words}:${before ?? "first"}`));
+  });
+  render(<>
+    <Shows name="first" of={search("private")} /><Shows name="same" of={search("private")} />
+    <Shows name="older" of={search("private", 20)} /><Shows name="other" of={search("personal")} />
+  </>);
+  await waitFor(() => expect(text("first")).toBe('"private:first"'));
+  expect([text("same"), text("older"), text("other")]).toEqual(['"private:first"', '"private:20"', '"personal:first"']);
+  expect(asked).toEqual(Array(4).fill("POST /search"));
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify([warn.mock.calls, error.mock.calls])).not.toMatch(/private|personal/);
+  warn.mockRestore();
+  error.mockRestore();
+});
+
 const FILE = read<string>("/file", { on: [] });
 
 function Asked({ at }: { at: number }) {
@@ -750,7 +777,9 @@ test("no file sends or hears a window event that says something changed", () => 
 // The store reads again what pages show when the tab comes back into view, and on each read's pace (the timer
 // test below). A page that does either itself keeps a copy the store does not.
 test("only the store reads again when the tab comes back into view", () => {
-  expect(having(/\bvisibilitychange\b/, ["data.ts"]), "give the read a pace, with why (client.ts `every`), and show it with useData (data.ts)").toEqual([]);
+  // The drawing pauses its clock with the tab. It has no access to the service.
+  expect(files["brand/alive.ts"]).not.toMatch(/from ["']\.\.\/|\bfetch\b/);
+  expect(having(/\bvisibilitychange\b/, ["data.ts", "brand/alive.ts"]), "give the read a pace, with why (client.ts `every`), and show it with useData (data.ts)").toEqual([]);
 });
 
 // The text of a call's arguments, from `from`, just past its opening parenthesis, to its closing one.

@@ -22,11 +22,11 @@
 #                 its events from the task service and the run service
 #   admission     two tasks on one repo area, submitted through the Task API: the meta-harness scheduler
 #                 starts them, the second only after the first's pull request is open
-#   planned-goal  a goal with no issue tracker, through the planner: its planning task drafts a plan,
+#   planned-goal  a goal with no issue tracker and Chatroom stopped: its planning task drafts a plan,
 #                 the plan is approved, each of its tasks runs to a pushed branch, and the planner
 #                 writes its update on the goal
 #   service-restart  a task through the Task API while its agent runs: the gateway restarts, then the events,
-#                 tasks, planner and scheduler services, each in deploy order. The task still ends ready with
+#                 tasks, planner, scheduler and Chatroom services, each in deploy order. The task still ends ready with
 #                 one run and no failed turn
 #   stack-restart  the whole stack stops and starts, as when a resize stops the VM, while a task waits between its
 #                 runs with no sandbox alive. The task goes on where it stood and ends ready with one run
@@ -45,6 +45,8 @@ cd "$(dirname "$0")"
 # The zero-cost check never reaches a real code host: every repo it uses is a local bare repo,
 # and with no GitHub App configured, nothing it starts can clone, push or open a pull request.
 unset MH_GITHUB_APPS ANTHROPIC_API_KEY OPENAI_API_KEY GOOGLE_GEMINI_API_KEY GOOGLE_APPLICATION_CREDENTIALS
+# Even the steps without a local Chatroom must never send an offer to one from .env.
+unset MH_CHATROOM_URL
 
 [ "${GATEWAY:-}" = fake ] || { echo "[e2e] run this through make e2e, which uses the fake gateway"; exit 2; }
 
@@ -166,7 +168,7 @@ if wanted fallback; then
   fi
 fi
 
-# The control plane for the task-api step: the event service and task service, on the store above.
+# The control plane for the service checks, on the store above.
 # It stops only what it started, so services from your own `make serve` keep running.
 export MH_TASK_API_KEYS=${MH_TASK_API_KEYS:-local:local-task-key}
 export MH_SERVICE_KEYS=${MH_SERVICE_KEYS:-local-service:local-service-key}
@@ -183,14 +185,18 @@ printf '{"repos": {"%s": {"tracker": "mh", "default_checks": []}}}\n' "$PLANNED_
 export MH_REPOS_CONFIG="$(dirname "$PLANNED_ORIGIN")/repos.json"
 export MH_PLANNER_SWEEP_SECONDS=${MH_PLANNER_SWEEP_SECONDS:-5}
 started_services=
+export E2E_STARTED_CHATROOM=
 control_plane_up() {
-  if ! ../../scripts/services.sh status | grep -q 'tasks: running'; then started_services=1; fi
+  local before
+  before=$(../../scripts/services.sh status) || return 1
+  if [[ "$before" != *"tasks: running"* ]]; then started_services=1; fi
+  if [[ "$before" != *"chatroom: running"* ]]; then E2E_STARTED_CHATROOM=1; fi
   ../../scripts/services.sh start
 }
 
 if { wanted task-api || wanted admission || wanted planned-goal || wanted service-restart || wanted stack-restart; } \
   && ! step control-plane control_plane_up; then
-  fail "control-plane: expected the event, task and planner services and the scheduler to start" control-plane
+  fail "control-plane: expected the events, tasks, planner, scheduler and Chatroom services to start" control-plane
 fi
 if wanted task-api; then
   if step task-api env REF="e2e-$STAMP-task-api" DEMO=task-api ./stack.sh run; then

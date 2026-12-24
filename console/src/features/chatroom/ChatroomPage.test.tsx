@@ -1,0 +1,451 @@
+import { MantineProvider } from "@mantine/core";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, expect, test, vi } from "vitest";
+import { CHECK_FIRST } from "../../action";
+import { changed, streamIs } from "../../data";
+import { theme } from "../../theme";
+import { chatroomApi as api, type Entry, type Room } from "./api";
+import { ChatroomPage } from "./ChatroomPage";
+import { fieldError } from "./Composer";
+
+const at = "2026-12-02T10:00:00Z";
+const ticket = { repo_id: "github:12", repo_name: "kite/tickets" };
+const parcel = { repo_id: "github:13", repo_name: "kite/parcels" };
+const room: Room = {
+  revision: 1, categories: ["Reliability", "Security"], repos: [ticket, parcel], agents_available: false,
+  generation: 3, enabled: false, model: "model-a", next_check: at, tasks: [], agents: [], problem: null,
+  day: { limit_usd: 1, remaining_usd: 0.75, resets_at: at },
+  month: { limit_usd: 5, remaining_usd: 4, resets_at: at },
+};
+const entry: Entry = {
+  ...ticket, id: "a", root_id: "a", parent_id: null, at, seq: 1, kind: "message", subject: "Printing tickets",
+  text: "Did the printer restart?", category: "Reliability", topic: "Receipt loss",
+  evidence: "", alternative: "", why: "", seat: null, ask: null, note_type: null, task_id: null,
+  state: null, verdict: null, verdict_choices: [], proposal_id: null, replaces_id: null, replaced_by: null,
+  pair: null, source_role: null, reply_state: null,
+};
+const proposal: Entry = {
+  ...entry, kind: "proposal", id: "p", parent_id: "a", seq: 2, state: "open", verdict_choices: ["accept", "decline"],
+  text: "Retry once.", alternative: "Ask the clerk.", why: "Most jobs finish.",
+};
+const reply = (seq: number): Entry => ({ ...entry, id: `reply-${seq}`, seq, parent_id: "a", text: `Reply number ${seq}` });
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+const fill = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+async function choose(label: string, name: string) {
+  fireEvent.click(await screen.findByLabelText(label, { selector: "input" }));
+  fireEvent.click(await screen.findByRole("option", { name, hidden: true }));
+}
+const confirm = async (name: string) => {
+  const dialog = await screen.findByRole("dialog");
+  await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name })); });
+};
+
+function show(rows: Entry[] = [entry], options: Partial<Room> = {}) {
+  const state = { ...room, ...options };
+  const paths: string[] = [];
+  const sends: { path: string; body: Record<string, unknown> }[] = [];
+  const searches: Record<string, unknown>[] = [];
+  const service = {
+    rows, paths, sends, searches, state, down: false, writeStatus: 200,
+    respond(path: string, init: RequestInit) {
+      paths.push(path);
+      const url = new URL(path, "http://console.test");
+      const body = JSON.parse(String(init.body ?? "{}"));
+      if (url.pathname === "/v1/repos") return json({ repos: [ticket, parcel].map((repo) => ({ name: repo.repo_name })) });
+      if (url.pathname === "/v1/chatroom/room") return service.down ? json({}, 404) : json(state);
+      const search = url.pathname === "/v1/chatroom/search";
+      if (search) searches.push(body);
+      if (init.method && !search) {
+        sends.push({ path, body });
+        if (service.writeStatus !== 200) return json({ detail: "The post could not be saved." }, service.writeStatus);
+        if (path.endsWith("/decision")) return json({ decision: entry, affected: [] });
+        if (path.endsWith("/agents")) return json({ ...state, enabled: body.enabled, generation: state.generation + 1 });
+        if (path.endsWith("/agents/retry")) return json({ ...state, problem: null, setup_failed: false });
+        return json(entry);
+      }
+      const q = search ? body : Object.fromEntries(url.searchParams);
+      const root = service.rows.find((row) => row.id === q.thread_of)?.root_id;
+      const matches = service.rows.filter((e) => q.thread_of
+        ? e.root_id === root
+        : (!q.repo_id || e.repo_id === q.repo_id) && (!q.category || e.category === q.category)
+          && (!q.kind || e.kind === q.kind) && (q.view !== "log" || e.kind !== "message"));
+      const latest = Math.max(0, ...matches.map((e) => e.seq));
+      const through = Number(q.through ?? latest);
+      let entries = matches.filter((e) => e.seq <= through).sort((a, b) => b.seq - a.seq);
+      if (q.view === "discussions" && !q.thread_of) entries = entries.filter((e, i) => entries.findIndex((other) => e.root_id === other.root_id) === i);
+      entries = entries.filter((e) => !q.before || e.seq < Number(q.before));
+      return json({
+        entries: entries.slice(0, 30), through, before: entries.length > 30 ? entries[29].seq : null,
+        newer_count: matches.filter((e) => e.seq > through).length, thread_seq: latest, revision: latest,
+      });
+    },
+  };
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => service.respond(path, init));
+  render(<MantineProvider theme={theme} env="test"><MemoryRouter><ChatroomPage /></MemoryRouter></MantineProvider>);
+  return service;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+test("repo tabs keep the category and private Log search applies all filters in the body", async () => {
+  const service = show([entry, proposal]);
+  await screen.findByText("Receipt loss", { exact: false });
+  expect(screen.queryByRole("button", { name: "Agents" })).toBeNull();
+  await choose("Category", "Reliability");
+  fireEvent.click(screen.getByRole("tab", { name: ticket.repo_name }));
+  click("Log");
+  fill("Search words", "  LOST   Receipt ");
+  click("Search");
+  await waitFor(() => expect(service.searches).toEqual([{ words: "lost receipt", category: "Reliability", repo_id: ticket.repo_id, view: "log" }]));
+  expect(service.paths.join(" ")).not.toMatch(/lost|receipt/i);
+  expect(api.chatEntries({ view: "log", words: "lost" }).key).toBe(api.chatEntries({ view: "log", words: " LOST " }).key);
+  expect(api.chatEntries({ view: "log", words: "lost" }, 9).key).not.toBe(api.chatEntries({ view: "log", words: "lost" }).key);
+  await screen.findByText("Open thread");
+  await act(async () => { click("Clear filters"); });
+  expect((screen.getByLabelText("Search words") as HTMLInputElement).value).toBe("");
+  expect(screen.getByRole("tab", { name: "All repos" }).getAttribute("aria-selected")).toBe("true");
+});
+
+test("a new thread needs one repo but no labels, and the shortcut still asks first", async () => {
+  const service = show([]);
+  await screen.findByText(/No messages yet/);
+  click("New thread");
+  click("Post");
+  expect(screen.getByText("Choose a listed repo.")).toBeTruthy();
+  expect(screen.getByText("Fill in Message.")).toBeTruthy();
+  await choose("Repo", parcel.repo_name);
+  fill("Message", "Print another?\nCheck first.");
+  fireEvent.keyDown(screen.getByLabelText("Message"), { key: "Enter" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.keyDown(screen.getByLabelText("Message"), { key: "Enter", ctrlKey: true });
+  expect(service.sends).toEqual([]);
+  expect(await screen.findByText(/Add this to your room/)).toBeTruthy();
+  await confirm("Post");
+  expect(service.sends[0]).toEqual({ path: "/v1/chatroom/entries", body: {
+    request_id: expect.any(String), repo: parcel.repo_name, kind: "message", text: "Print another?\nCheck first.",
+  } });
+});
+
+test("switching repos keeps each draft and Reply fixes its parent without moving the original draft", async () => {
+  const service = show([entry, reply(2), { ...entry, ...parcel, id: "b", root_id: "b", subject: "Shipping" }], { repos: undefined });
+  await screen.findByLabelText("Message");
+  fill("Message", "Ticket draft");
+  fireEvent.click(screen.getByRole("tab", { name: parcel.repo_name }));
+  await screen.findByText("Reply · kite/parcels");
+  fill("Message", "Parcel draft");
+  fireEvent.click(screen.getByRole("tab", { name: ticket.repo_name }));
+  await screen.findByDisplayValue("Ticket draft");
+  expect(service.paths.some((path) => new URL(path, "http://console.test").searchParams.get("repo_id") === ticket.repo_id)).toBe(true);
+  const row = screen.getByText("Reply number 2").closest("article")!;
+  fireEvent.click(within(row).getByRole("button", { name: "Reply" }));
+  fill("Message", "Answer to the second post");
+  click("Cancel reply");
+  expect(screen.getByDisplayValue("Ticket draft")).toBeTruthy();
+  fireEvent.click(within(row).getByRole("button", { name: "Reply" }));
+  click("Post reply");
+  await confirm("Post reply");
+  expect(service.sends[0].body).toMatchObject({ repo: ticket.repo_name, parent_id: "reply-2", text: "Answer to the second post" });
+  expect(service.sends[0].body).not.toHaveProperty("category");
+});
+
+test("insights require evidence, proposals require an alternative, and each append has its own request", async () => {
+  const service = show();
+  fireEvent.click(await screen.findByRole("button", { name: "Add insight" }));
+  fill("What did you learn?", "No receipt.");
+  fill("Why it matters", "We might print twice.");
+  click("Save insight");
+  expect(screen.getByText("Fill in Evidence.")).toBeTruthy();
+  fill("Evidence", "Reconnect test");
+  click("Save insight");
+  await confirm("Save insight");
+  await screen.findByLabelText("Message");
+  click("Propose");
+  fill("What do you recommend?", "Show a warning.");
+  fill("Why", "Avoid duplicates.");
+  click("Post proposal");
+  expect(screen.getByText("Fill in Alternative.")).toBeTruthy();
+  fill("Alternative", "Retry automatically.");
+  click("Post proposal");
+  await confirm("Post proposal");
+  expect(service.sends[0].body).toMatchObject({ kind: "insight", evidence: "Reconnect test", parent_id: "a" });
+  expect(service.sends[1].body).toMatchObject({ kind: "proposal", alternative: "Retry automatically.", parent_id: "a" });
+  expect(service.sends[0].body.request_id).not.toBe(service.sends[1].body.request_id);
+});
+
+test("text limits count characters and reject only the first one past the boundary", () => {
+  for (const limit of [60, 80, 300, 600]) {
+    expect(fieldError("🐙".repeat(limit), "Message", limit)).toBeUndefined();
+    expect(fieldError("🐙".repeat(limit + 1), "Message", limit)).toContain(`to ${limit} characters.`);
+  }
+});
+
+test("a lost answer keeps the draft, refreshes and uses the original request on retry", async () => {
+  const service = show();
+  service.writeStatus = 502;
+  await screen.findByLabelText("Message");
+  fill("Message", "Private reply");
+  click("Post reply");
+  await confirm("Post reply");
+  expect(await screen.findByText(CHECK_FIRST)).toBeTruthy();
+  expect(service.sends).toHaveLength(1);
+  expect(screen.getByDisplayValue("Private reply")).toBeTruthy();
+  service.writeStatus = 200;
+  await confirm("Post reply");
+  expect(service.sends[1]).toEqual(service.sends[0]);
+});
+
+test("an optional decision starts unselected, cancels without a send, then settles only its proposal", async () => {
+  const service = show([entry, proposal]);
+  const settle = await screen.findByRole("button", { name: "Settle proposal" });
+  await act(async () => { fireEvent.click(settle); });
+  expect(screen.queryByRole("radio", { checked: true })).toBeNull();
+  click("Cancel");
+  expect(document.activeElement).toBe(settle);
+  expect(service.sends).toEqual([]);
+  click("Settle proposal");
+  fireEvent.click(screen.getByRole("radio", { name: "Accept" }));
+  fill("What stands now?", "Only retry unsent tickets.");
+  fill("Why", "The printer forgets.");
+  click("Save decision");
+  await confirm("Save decision");
+  expect(service.sends).toEqual([{ path: "/v1/chatroom/proposals/p/decision", body: {
+    request_id: expect.any(String), seen: 2, verdict: "accept", text: "Only retry unsent tickets.", why: "The printer forgets.",
+  } }]);
+  await screen.findByLabelText("Message");
+});
+
+test("an objection during a ruling never silently updates the sequence the owner saw", async () => {
+  const service = show([entry, proposal]);
+  const settle = await screen.findByRole("button", { name: "Settle proposal" });
+  await act(async () => { fireEvent.click(settle); });
+  fill("Why", "My reasons");
+  service.rows.push(reply(3));
+  await act(() => changed({ kinds: ["chatroom"] }));
+  expect(await screen.findByText(/This thread changed/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Save decision" })).toBeNull();
+  click("Open thread");
+  await screen.findByText("Reply number 3");
+  click("Settle proposal");
+  expect(await screen.findByDisplayValue("My reasons")).toBeTruthy();
+  expect(service.sends).toEqual([]);
+});
+
+test("a replaced target offers only decline, and the next proposal names the current decision", async () => {
+  const old: Entry = { ...entry, kind: "decision", id: "old", state: "accepted", replaced_by: "current" };
+  const service = show([entry, old, { ...proposal, replaces_id: "old", verdict_choices: ["decline"] },
+    { ...old, id: "current", seq: 4, replaces_id: "old", replaced_by: "newest" },
+    { ...old, id: "newest", seq: 5, replaces_id: "current", replaced_by: null }]);
+  const settle = await screen.findByRole("button", { name: "Settle proposal" });
+  await act(async () => { fireEvent.click(settle); });
+  expect(screen.getByRole("radio", { name: "Decline" })).toBeTruthy();
+  expect(screen.queryByRole("radio", { name: "Accept" })).toBeNull();
+  click("Cancel");
+  await act(async () => { click("View current decision"); });
+  expect(document.activeElement?.id).toBe("chat-newest");
+  click("Propose a change");
+  fill("What do you recommend?", "Stop printing.");
+  fill("Alternative", "Keep printing.");
+  fill("Why", "Save paper.");
+  click("Post proposal");
+  await confirm("Post proposal");
+  expect(service.sends[0].body).toMatchObject({ kind: "proposal", parent_id: "newest", replaces_id: "newest" });
+});
+
+test("a discussion without a subject keeps the opening line even when the first post is off the page", async () => {
+  const title = "Should we stream exports?";
+  const labels = { subject: null, opening_line: title };
+  show([{ ...entry, ...labels, text: `${title}\nSome are large.` },
+    ...Array.from({ length: 30 }, (_, i) => ({ ...reply(i + 2), ...labels }))]);
+  expect(await screen.findByRole("heading", { name: title })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Should we stream exports\?.*Reply number 31/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Show earlier" })).toBeTruthy();
+});
+
+test("a pinned discussion stays put through two reconnects and a burst larger than a page", async () => {
+  const service = show([entry, ...Array.from({ length: 30 }, (_, i) => reply(i + 2))]);
+  fireEvent.click(await screen.findByRole("button", { name: "Show earlier" }));
+  await screen.findByText(entry.text);
+  const feed = screen.getByRole("region", { name: "Messages" });
+  expect(within(feed).getAllByRole("article")).toHaveLength(31);
+  service.rows.push(...Array.from({ length: 45 }, (_, i) => reply(i + 32)));
+  await act(async () => { streamIs(false); streamIs(true); streamIs(false); streamIs(true); });
+  const showNew = await screen.findByRole("button", { name: "Show 45 new messages" });
+  expect(showNew.closest('[role="status"]')).toBeTruthy();
+  expect(within(feed).getAllByRole("article")).toHaveLength(31);
+  fireEvent.click(showNew);
+  await within(feed).findByText("Reply number 76");
+  expect(within(feed).getAllByRole("article")).toHaveLength(30);
+});
+
+test("opening an older proposal from Log shows the intervening replies and settles against the latest sequence", async () => {
+  const service = show([entry, proposal, ...Array.from({ length: 32 }, (_, i) => reply(i + 3))]);
+  await screen.findByText("Reply number 34");
+  click("Log");
+  const settle = await screen.findByRole("button", { name: "Settle proposal" });
+  expect(screen.getByText("Reply number 34")).toBeTruthy();
+  expect(screen.getAllByRole("article")).toHaveLength(34);
+  expect(service.paths.some((path) => path.includes("thread_of=p") && path.includes("before=5"))).toBe(true);
+  fireEvent.click(settle);
+  fireEvent.click(screen.getByRole("radio", { name: "Decline" }));
+  fill("What stands now?", "Keep the original behavior.");
+  fill("Why", "A retry could print another ticket.");
+  fireEvent.keyDown(screen.getByLabelText("Why"), { key: "Enter", metaKey: true });
+  await confirm("Save decision");
+  expect(service.sends[0].body).toMatchObject({ seen: 34, verdict: "decline" });
+});
+
+test("an unavailable service leaves the page openable and a retry repairs it", async () => {
+  const service = show();
+  await screen.findByText(entry.text);
+  service.down = true;
+  await act(() => changed({ kinds: ["chatroom"] }));
+  await screen.findByText(/couldn't load Chatroom/);
+  service.down = false;
+  click("Try again");
+  expect(await screen.findByText(entry.text)).toBeTruthy();
+  await waitFor(() => expect(screen.queryByText(/couldn't load Chatroom/)).toBeNull());
+});
+
+test("on a phone, Filters opens a panel and Back to log restores the opening control", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("max-width"), media: query,
+    addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+  }));
+  show([entry, proposal]);
+  fireEvent.click(await screen.findByRole("button", { name: "Filters" }));
+  const panel = await screen.findByRole("dialog");
+  expect(within(panel).getByLabelText("Search words")).toBeTruthy();
+  fireEvent.click(within(panel).getByText("Close"));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  click("Log");
+  const result = await screen.findByRole("button", { name: /Open thread/ });
+  result.focus();
+  fireEvent.click(result);
+  await screen.findByText(proposal.text);
+  click("Back to log");
+  expect(document.activeElement).toBe(result);
+});
+
+const agents = [
+  { seat: 1, name: "Pip", voice: "Enthusiast" },
+  { seat: 2, name: "Flint", voice: "Skeptic" },
+  { seat: 3, name: "Snip", voice: "Minimalist" },
+  { seat: 4, name: "Quill", voice: "Historian" },
+];
+const active = { agents_available: true, enabled: true, agents };
+
+test("agent consent names the selected model and estimated budget, and only a confirmed press enables it", async () => {
+  const service = show([entry], { agents_available: true });
+  fireEvent.click(await screen.findByRole("button", { name: "Turn on agents" }));
+  expect(await screen.findByText(/model-a.*\$1 per day and \$5 per month.*may charge more/)).toBeTruthy();
+  expect(service.sends).toHaveLength(0);
+  await confirm("Turn on agents");
+  expect(service.sends).toEqual([{ path: "/v1/chatroom/agents", body: { model: "model-a", enabled: true, generation: 3, request_id: expect.any(String) } }]);
+  await screen.findByRole("button", { name: "Turn off agents" });
+  expect(screen.queryByText("Ask an agent")).toBeNull();
+  click("Agents");
+  expect(await screen.findByText("Agents are choosing names.")).toBeTruthy();
+  expect(screen.getByText("Today: $0.75 of $1 left")).toBeTruthy();
+  expect(screen.getByText("This month: $4 of $5 left")).toBeTruthy();
+  expect(screen.getByText("No active task")).toBeTruthy();
+});
+
+test("a partial setup retries only when asked, keeping the same generation", async () => {
+  const service = show([entry], { ...active, agents: agents.slice(0, 2), setup_failed: true, problem: "Some agents still need names." });
+  fireEvent.click(await screen.findByRole("button", { name: "Agents" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry setup" }));
+  const question = await screen.findByText(/Another try counts/);
+  await act(async () => { fireEvent.click(within(question.closest('[role="dialog"]') as HTMLElement).getByRole("button", { name: "Retry setup" })); });
+  await waitFor(() => expect(service.sends).toEqual([{ path: "/v1/chatroom/agents/retry", body: { generation: 3, request_id: expect.any(String) } }]));
+});
+
+test("disabling agents keeps the question private until its author chooses to post it as a message", async () => {
+  const service = show([entry], active);
+  fireEvent.click(await screen.findByLabelText("Ask an agent"));
+  await choose("Agent", "Pip · Enthusiast");
+  fill("Question", "Check this?");
+  click("Turn off agents");
+  expect(await screen.findByText(/Calls already underway may still cost money/)).toBeTruthy();
+  await confirm("Turn off agents");
+  expect(service.sends.map((send) => send.body)).toEqual([{ enabled: false, generation: 3 }]);
+  expect(screen.queryByText("Ask Pip")).toBeNull();
+  expect(screen.queryByLabelText("Ask an agent")).toBeNull();
+  click("Keep as a message");
+  expect(screen.getByDisplayValue("Check this?")).toBe(screen.getByLabelText("Message"));
+  expect(service.sends).toHaveLength(1);
+});
+
+test("the four seats, active task links and reply outcomes change with the room", async () => {
+  const service = show([{ ...entry, ask: 2, reply_state: "pending" }], {
+    ...active, tasks: [{ id: "t-5", title: "Verify the receipt", repo: ticket.repo_name }],
+  });
+  await screen.findByText(/Waiting for Flint. Next check:/);
+  click("Agents");
+  const panel = await screen.findByRole("dialog");
+  for (const person of agents) expect(within(panel).getByText(`${person.name} · ${person.voice}`)).toBeTruthy();
+  expect(within(panel).getByRole("link", { name: "Verify the receipt" }).getAttribute("href")).toBe("/tasks/t-5");
+  fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+  service.rows[0].reply_state = "quiet";
+  await act(() => changed({ kinds: ["chatroom"] }));
+  expect(screen.getByText("Flint found no evidence for an answer.")).toBeTruthy();
+  service.rows[0].reply_state = "failed";
+  await act(() => changed({ kinds: ["chatroom"] }));
+  expect(screen.getByText("Flint couldn't answer. Ask again.")).toBeTruthy();
+});
+
+test("sources link to the actual run, and naming an agent in text alone never requests a turn", async () => {
+  const service = show([{
+    ...entry, seat: 1, task_id: "t-1", source_role: "reviewer", note_type: "Discovery", source: {
+      task: "Receipt test", run_id: "t-1:run-2", goal_id: "g-1", model: "review-a", at, files: ["print.py"], findings: ["No receipt."],
+    },
+  }], active);
+  const source = await screen.findByRole("link", { name: "From reviewer · Receipt test" });
+  expect(source.getAttribute("href")).toBe("/tasks/t-1?run=t-1%3Arun-2");
+  expect(screen.getByText("Pip · Enthusiast")).toBeTruthy();
+  fireEvent.click(screen.getByText("Evidence"));
+  expect(screen.getByText("print.py")).toBeTruthy();
+  expect(screen.getByText("No receipt.")).toBeTruthy();
+  fill("Message", "Pip, are you sure?");
+  click("Post reply");
+  await confirm("Post reply");
+  expect(service.sends[0].body).not.toHaveProperty("ask");
+  fireEvent.click(screen.getByLabelText("Ask an agent"));
+  await choose("Agent", "Pip · Enthusiast");
+  fill("Question", "Which test?");
+  click("Ask Pip");
+  expect(await screen.findByText(/Ask Pip for one reply/)).toBeTruthy();
+  await confirm("Ask Pip");
+  expect(service.sends[1].body).toMatchObject({ kind: "message", ask: 1, text: "Which test?", parent_id: "a" });
+});
+
+test("Compare offers only single-repo insights from elsewhere and sends only the chosen IDs", async () => {
+  const service = show([
+    { ...entry, kind: "insight", seq: 5 },
+    { ...entry, ...parcel, kind: "insight", id: "other", root_id: "other", text: "Timeout buying labels." },
+    { ...entry, ...parcel, id: "mixed", root_id: "mixed", kind: "insight", text: "Already shared.",
+      pair: { first_id: "x", second_id: "y", second_repo_id: ticket.repo_id, second_repo_name: ticket.repo_name, stopped_at: null } },
+  ], active);
+  fireEvent.click(await screen.findByRole("button", { name: "Compare" }));
+  await choose("Other repo", parcel.repo_name);
+  fireEvent.click(screen.getByLabelText("Other insight", { selector: "input" }));
+  expect(screen.queryByRole("option", { name: /Already shared/ })).toBeNull();
+  fireEvent.click(await screen.findByRole("option", { name: /Timeout buying labels/, hidden: true }));
+  click("Start comparison");
+  const question = await screen.findByText(/Only this thread can use both/);
+  await act(async () => { fireEvent.click(within(question.closest('[role="dialog"]') as HTMLElement).getByRole("button", { name: "Start comparison" })); });
+  await waitFor(() => expect(service.sends).toEqual([{ path: "/v1/chatroom/comparisons", body: { first_id: "a", second_id: "other", request_id: expect.any(String) } }]));
+});
+
+test("stopping a comparison keeps both repo names and removes paid actions", async () => {
+  const pair = { first_id: "x", second_id: "y", second_repo_id: parcel.repo_id, second_repo_name: parcel.repo_name, stopped_at: null };
+  const service = show([{ ...entry, pair }], active);
+  fireEvent.click(await screen.findByRole("button", { name: "Stop comparing" }));
+  service.rows[0].pair = { ...pair, stopped_at: at };
+  await confirm("Stop comparing");
+  expect(service.sends[0].path).toBe("/v1/chatroom/comparisons/a/stop");
+  await screen.findByText("Agents can no longer read this comparison.");
+  expect(screen.queryByLabelText("Ask an agent")).toBeNull();
+  expect(screen.getAllByText(/Comparison · kite\/tickets \+ kite\/parcels/).length).toBeGreaterThan(0);
+});

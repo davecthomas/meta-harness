@@ -6,7 +6,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import __version__, access_levels, inbound, retrying
+from meta_harness import __version__, access_levels, fallback, inbound, retrying
 from meta_harness.edge.directory import Directory
 from meta_harness.edge.app import create_app
 
@@ -35,16 +35,42 @@ def _edge(tmp_path, identity="dave@example.com", operators=("dave@example.com",)
     return TestClient(app), seen
 
 
-def test_v1_paths_go_to_their_owning_service_as_the_signed_in_operator(tmp_path):
+def test_v1_paths_go_to_their_owning_service_as_the_signed_in_operator(tmp_path, monkeypatch):
+    monkeypatch.delenv("MH_CHATROOM_URL", raising=False)
     client, seen = _edge(tmp_path)
     assert client.get("/v1/goals?offset=25").json()["path"] == "/v1/goals"
     client.post("/v1/tasks/t-1/cancel", json={"reason": "x"})
     client.get("/v1/kill-switch")
+    client.get("/v1/chatroom/room")
     hosts = [r.url.port for r in seen]
-    assert hosts == [8303, 8302, 8304]
+    assert hosts == [8303, 8302, 8304, 8305]
     assert all(r.headers["authorization"] == "Bearer svc-key" for r in seen)
     assert all(r.headers["x-mh-actor"] == "dave@example.com" for r in seen)
     assert seen[0].url.query == b"offset=25"
+
+
+def test_chatroom_uses_the_configured_address_and_keeps_search_words_in_the_body(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MH_CHATROOM_URL", "http://private-vm:8305/")
+    client, seen = _edge(tmp_path, identity="ann@example.com", operators=OPERATORS, admins=("dave@example.com",))
+    assert client.get("/v1/me").json()["areas"]["chatroom"] == "change"
+    assert client.post("/v1/chatroom/search", json={"words": "receipt"}).status_code == 200
+    [request] = seen
+    assert request.url == "http://private-vm:8305/v1/chatroom/search"
+    assert b"receipt" in request.content
+    assert request.headers["x-mh-role"] == "user" and request.headers["x-mh-actor"] == "ann@example.com"
+
+
+def test_the_edge_checks_the_chatroom_address_at_startup_and_routes_to_the_default_when_bad(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setenv("MH_CHATROOM_URL", "http://host:wrong")
+    client, seen = _edge(tmp_path)
+    assert "MH_CHATROOM_URL" in fallback.DEFAULTED
+    assert client.post("/v1/chatroom/entries", json={}).status_code == 200
+    assert seen[0].url == "http://127.0.0.1:8305/v1/chatroom/entries"
 
 
 def test_every_path_the_console_calls_has_a_route(tmp_path):
@@ -552,6 +578,33 @@ def test_a_service_that_stays_down_is_a_503_saying_the_meta_harness_is_updating(
     assert response.status_code == 503
     assert "updating" in response.json()["detail"] and response.headers["retry-after"] == "5"
     assert response.headers["x-mh-not-sent"] == "1"
+
+
+def test_a_stopped_chatroom_leaves_other_pages_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MH_CHATROOM_URL", raising=False)
+    calls: list[str] = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.port == 8305:
+            raise httpx.ConnectError("connection refused", request=request)
+        return httpx.Response(200, json={})
+
+    client = TestClient(
+        create_app(
+            dist=tmp_path,
+            operators={"ann@example.com"},
+            identity="ann@example.com",
+            service_key="svc-key",
+            transport=httpx.MockTransport(upstream),
+            restart_wait_seconds=0,
+        )
+    )
+    assert client.get("/v1/me").json()["areas"]["chatroom"] == "change"
+    assert client.get("/v1/goals").status_code == 200
+    assert calls == ["/v1/goals"]
+    assert client.get("/v1/chatroom/room").status_code == 503
+    assert client.get("/v1/tasks").status_code == 200
 
 
 def test_an_admin_reads_logs_from_cloud_logging_with_the_edges_own_token(tmp_path, monkeypatch):

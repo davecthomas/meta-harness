@@ -147,6 +147,7 @@ from meta_harness.planner import (
     plan_review,
     review_run,
     reach,
+    repo_access,
     repo_pick,
     lessons,
     lessons_api,
@@ -2050,69 +2051,8 @@ def create_app(
     jira_tracker.check_allowed_hosts()
     draft = drafter or drafting.draft_goal
 
-    # What a console user is told when they start a goal before connecting GitHub. The console draws the
-    # Connect GitHub button beside it.
-    CONNECT_FIRST = (
-        "connect your GitHub account first: a goal works on GitHub as you, in the repos your account can push to. "
-        "Press Connect GitHub, then create the goal again"
-    )
-
-    async def goal_repos(names: list[str], who: str, goal: dict | None = None, together: bool = True) -> list[str]:
-        """The repos a goal may name, each spelled as the registry or GitHub spells it: one in the registry, or
-        one the operator can push to with their own GitHub connection. 422 names each other one and what to do.
-        Muxxy's own repo is named only by a Muxxy dev or an admin (muxxy_devs.may_name): 403 for anyone else.
-        An operator's key is the deployment's own, and may name it. A Muxxy dev's goal adds no repo beside it
-        (muxxy_devs.why_not_together): 422, whoever asks. goal: the goal the repos are for, with its owner and the
-        repos it has; a new goal of the asker's when None. together: False for a list that is no one goal's, such as a
-        person's default repos."""
-        if owners.asking() is not None and not await asyncio.to_thread(muxxy_devs.may_name, names, who):
-            raise inbound.NotAllowed(muxxy_devs.NOT_YOURS.format(repo=muxxy_devs.own_repo()))
-        if together:
-            owner, held = (owners.owner_of(goal), list(goal["repos"])) if goal is not None else (who, [])
-            if why := await asyncio.to_thread(muxxy_devs.why_not_together, owner, names, held):
-                raise errors.YoursToFix(why)
-        found: list[str] = []
-        unknown: list[str] = []
-        reachable: dict[str, str] | None = None
-        # A console user's goal acts on GitHub as them (docs/technical-design.md, "Users"): they connect their own
-        # account first, and name only repos that account can push to. The registry alone does not open a repo
-        # to them. An operator's key and a deployment with no GitHub sign-in set up use the registry, as before.
-        own_access = owners.asking() is not None and github_user.settings() is not None
-        if own_access:
-            if not await asyncio.to_thread(acting.connected, who):
-                raise errors.NotNow(CONNECT_FIRST)
-            reachable = await pushable(who)
-        for name in names:
-            listed = repos.get(name)
-            if own_access:
-                if name.lower() in (reachable or {}) or (listed and listed.name.lower() in (reachable or {})):
-                    found.append(listed.name if listed else (reachable or {})[name.lower()])
-                else:
-                    unknown.append(name)
-                continue
-            if listed:
-                found.append(listed.name)
-                continue
-            if reachable is None:
-                reachable = await pushable(who)
-            if name.lower() in reachable:
-                found.append(reachable[name.lower()])
-            else:
-                unknown.append(name)
-        if unknown:
-            raise errors.YoursToFix(unreached(unknown, who))
-        return list(dict.fromkeys(found))
-
-    async def pushable(who: str, write: bool = True) -> dict[str, str]:
-        """The repos the operator can push to with their own connection, or with write False read, lowercased
-        name to name; none when they have no working connection or GitHub cannot be read."""
-        if not await asyncio.to_thread(acting.connected, who):
-            return {}
-        try:
-            found = await reach.offered(who, transport=github_transport)
-        except github_user.GitHubUserError:
-            return {}
-        return {r["name"].lower(): r["name"] for r in found["repos"] if r["access"] == "write" or not write}
+    goal_repos = functools.partial(repo_access.goal_repos, transport=github_transport)
+    pushable = functools.partial(reach.repos_of, transport=github_transport)
 
     async def readable(names: list[str], who: str) -> list[str]:
         """The repos asked for, spelled as the registry or GitHub spells them, or every registered repo when
@@ -2124,8 +2064,7 @@ def create_app(
         # alone opens none to them: it once did, and a user with no connection read every registered repo's
         # issues and files through the GitHub App. An operator's key, and a deployment with no GitHub sign-in
         # set up, read the registry as before.
-        own_access = owners.asking() is not None and github_user.settings() is not None
-        if own_access:
+        if reach.own_access():
             theirs = await pushable(who, write=False)
             if not names:
                 return [r.name for r in repos.registry().values() if r.name.lower() in theirs]
@@ -2136,26 +2075,15 @@ def create_app(
 
             unknown = [n for n in names if spelled(n) not in theirs]
             if unknown:
-                raise errors.NotThere(unreached(unknown, who).replace("push to", "read", 1))
+                raise errors.NotThere(repo_access.unreached(unknown, who).replace("push to", "read", 1))
             return [theirs[spelled(n)] for n in names]
         if not names:
             return [r.name for r in repos.registry().values()]
         theirs = await pushable(who, write=False) if any(repos.get(n) is None for n in names) else {}
         unknown = [n for n in names if repos.get(n) is None and n.lower() not in theirs]
         if unknown:
-            raise errors.NotThere(unreached(unknown, who).replace("push to", "read", 1))
+            raise errors.NotThere(repo_access.unreached(unknown, who).replace("push to", "read", 1))
         return [repos.get(n).name if repos.get(n) else theirs[n.lower()] for n in names]
-
-    def unreached(names: list[str], who: str) -> str:
-        if not acting.connected(who):
-            return (
-                f"not in the repo registry: {', '.join(names)}. Connect GitHub in Settings to work in any repo you "
-                "can push to"
-            )
-        return (
-            f"your GitHub connection cannot push to {', '.join(names)}. Pick a repo you can push to, or add the "
-            "account that owns it under GitHub in Settings"
-        )
 
     def checked_refs(
         refs: list[str], goal_repos: list[str], scheme: str | None = None, settings: dict | None = None

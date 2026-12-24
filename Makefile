@@ -3,7 +3,7 @@
 #   make up        start Postgres (Docker Compose) and the Temporal dev server
 #   make migrate   apply every component's schema migrations
 #   make serve     build the console, then start the control-plane services in the background: event
-#                  service, task service, planner, scheduler, and the local edge, which serves the
+#                  service, task service, planner, scheduler, Chatroom, and the local edge, which serves the
 #                  console at http://127.0.0.1:8300 and routes /v1 to the services as you
 #   make stop      stop them
 #   make console   build the console web app (React and TypeScript) into console/dist
@@ -23,7 +23,7 @@
 SHELL := /bin/bash
 # Local settings and secrets' locations (see .env.example). Git ignores .env.
 -include .env
-export MH_GITHUB_APPS MH_CONSOLE_OPERATORS MH_CONSOLE_DEV_IDENTITY ANTHROPIC_API_KEY OPENAI_API_KEY GOOGLE_GEMINI_API_KEY GOOGLE_APPLICATION_CREDENTIALS
+export MH_GITHUB_APPS MH_CONSOLE_OPERATORS MH_CONSOLE_DEV_IDENTITY MH_CHATROOM_URL ANTHROPIC_API_KEY OPENAI_API_KEY GOOGLE_GEMINI_API_KEY GOOGLE_APPLICATION_CREDENTIALS
 STACK_DIR := $(CURDIR)/stack
 MH_POSTGRES_PORT ?= 5444
 MH_TEMPORAL_PORT ?= 7233

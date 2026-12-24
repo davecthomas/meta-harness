@@ -1468,6 +1468,20 @@ REGISTRY: list[EventType] = [
             ["owner", "kind", "key"],
         ),
     ),
+    # Only the owner hears that the room changed. No entry or source belongs in the event.
+    EventType(
+        "chatroom_changed",
+        1,
+        {
+            "type": "object",
+            "properties": {
+                "owner": {"type": "string", "minLength": 1},
+                "revision": {"type": "integer", "minimum": 1},
+            },
+            "required": ["owner", "revision"],
+            "additionalProperties": False,
+        },
+    ),
     # A user set or removed their own model provider key. The key itself is never in an event
     EventType("user_key_set", 1, _object({"provider": {"type": "string"}}, ["provider"])),
     EventType("user_key_removed", 1, _object({"provider": {"type": "string"}}, ["provider"])),
@@ -2440,6 +2454,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "budget_hold": ("task", "needs"),
     # Whichever of the three the row found is: a goal, one of its issues, or a task.
     "change_found": ("goal", "task", "issue", "needs"),
+    "chatroom_changed": ("chatroom",),
     "check_limit_raise_started": ("repo", "needs"),
     "compacted": (),
     "config_changed": ("config",),
@@ -2650,6 +2665,8 @@ CHANGED = (
     "health",
     # What the console tells the signed-in person once: a celebration of a milestone, or a notice.
     "notices",
+    # The signed-in person's private room.
+    "chatroom",
 )
 # The kinds every console shows, whoever owns the work. An event that names one reaches every stream that asks
 # for what changed, which is sent no payload (owners.event_clause).

@@ -189,12 +189,12 @@ export function heldKey(commands: readonly Command[], key: string): Command | un
 // The command that opens a page, under the page's name. Every navigation entry is one (commandsOf), and a page
 // with no entry declares its own with this, so every page command reads alike. names: the sends the page's forms
 // run (Command.names).
-export function pageCommand(entry: { label: string; to: string; area?: Area | readonly Area[]; keys?: string; names?: readonly SendName[] }): Command {
+export function pageCommand(entry: { label: string; says?: string; to: string; area?: Area | readonly Area[]; keys?: string; names?: readonly SendName[] }): Command {
   const name = entry.label.toLowerCase().replace(/[^a-z0-9]+/g, "-");
   return {
     id: `pages.${name}`,
     label: entry.label,
-    says: `Opens the ${entry.label} page.`,
+    says: entry.says ?? `Opens the ${entry.label} page.`,
     takes: [],
     changes: false,
     area: entry.area,
