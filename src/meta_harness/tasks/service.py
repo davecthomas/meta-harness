@@ -677,7 +677,7 @@ def create_app(
                     "goal_id is the planner's to set. Leave it out; to add work to a goal, give its issue "
                     "the goal's label"
                 )
-        renewed = None
+        renewed, stopped = None, None
         added: list[trust.Added] = []
         with app.state.pool.connection() as conn:
             new = store.NewTask(**body.model_dump())
