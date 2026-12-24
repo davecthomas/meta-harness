@@ -46,7 +46,7 @@ def test_each_row_names_known_steps_and_a_known_condition():
 
 def _picks_a_step(source: str) -> bool:
     """Whether the code reads the table, its conditions or decide's rules, which only the package may."""
-    inner = {"table", "conditions", "decide", "facts"}
+    inner = {"table", "conditions", "decide", "facts", "past"}
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.ImportFrom) and node.module == "meta_harness.stop_steps":
             if inner & {alias.name for alias in node.names}:
@@ -79,10 +79,41 @@ def test_the_scan_finds_code_that_does():
     assert not _picks_a_step("from meta_harness.stop_steps import steps, stops\nfrom meta_harness import stop_steps")
 
 
+def _reads_what_comes_next(source: str) -> bool:
+    """Whether the code can call `stop_steps.of`, whichever way it imports it."""
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import) and any(
+            alias.name.startswith("meta_harness.stop_steps") for alias in node.names
+        ):
+            return True
+        names = {alias.name for alias in node.names} if isinstance(node, ast.ImportFrom) else set()
+        if isinstance(node, ast.ImportFrom) and (
+            (node.module == "meta_harness" and "stop_steps" in names)
+            or (node.module == "meta_harness.stop_steps" and "of" in names)
+        ):
+            return True
+    return False
+
+
+def test_nothing_a_person_sees_reads_what_comes_next_yet():
+    # Part 3 of docs/specs/actions-that-fix-the-cause.md has the services read it, and changes this test.
+    readers = {
+        str(path.relative_to(SOURCE)) for path in SOURCE.rglob("*.py") if _reads_what_comes_next(path.read_text())
+    }
+    assert readers == {"stop_steps/compare.py", "stop_steps/noted.py"}
+
+
+def test_the_scan_finds_code_that_reads_what_comes_next():
+    assert _reads_what_comes_next("from meta_harness import db, stop_steps")
+    assert _reads_what_comes_next("from meta_harness.stop_steps import of")
+    assert _reads_what_comes_next("import meta_harness.stop_steps as now")
+    assert not _reads_what_comes_next("from meta_harness.stop_steps import noted, stops")
+
+
 def test_no_module_of_the_package_imports_a_store_when_it_loads():
     code = (
         "import sys\n"
-        "from meta_harness.stop_steps import conditions, decide, facts, steps, stops, table\n"
+        "from meta_harness.stop_steps import compare, conditions, decide, facts, noted, past, steps, stops, table\n"
         "print([name for name in sys.modules if name.startswith('meta_harness') and name.endswith(('.store', '.loop'))])"
     )
     loaded = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=60)

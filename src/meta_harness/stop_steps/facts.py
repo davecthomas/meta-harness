@@ -131,7 +131,7 @@ def step_of_move(move: str, has_pull: bool = False) -> str:
 
 
 @dataclass
-class _Task:
+class Known:
     """One task while it is read: its row, its story, and the stop that stands."""
 
     row: dict[str, Any]
@@ -197,7 +197,7 @@ def read(
         found = {}
         measured: dict[str, tuple[Decimal, int, Decimal]] = {}
         for task_id, story in stories.items():
-            task = _task(rows[task_id], story, measured)
+            task = known(rows[task_id], story, measured)
             facts = _facts(task, events, now, holders, unheard=bool(told[1]))
             found[task_id] = (task.stop, facts)
         return found
@@ -218,23 +218,23 @@ def _part[T](name: str, otherwise: T, reads: Callable[[], T]) -> tuple[T, str]:
         return otherwise, name
 
 
-def _task(row: dict[str, Any], story: Story, measured: dict[str, tuple[Decimal, int, Decimal]]) -> _Task:
+def known(row: dict[str, Any], story: Story, measured: dict[str, tuple[Decimal, int, Decimal]]) -> Known:
     """The task with each failure read by the table as it is now, with what the model that reads failures found."""
     readings: dict[int, str] = {}
-    known = []
+    found = []
     for index, stop in enumerate(story.stops):
         if stop.status == stops.CANCELED:
-            known.append(stop)
+            found.append(stop)
             continue
         reads_as = table.reading(stop, row)
         if reads_as == table.UNREAD:
             readings[index] = _part("model", "", lambda stop=stop: _model_read(stop))[0]
             reads_as = table.reading(stop, row, readings[index])
-        known.append(replace(stop, reads_as=reads_as))
-    story = story._replace(stops=known)
+        found.append(replace(stop, reads_as=reads_as))
+    story = story._replace(stops=found)
     stands = stops.standing(*story)
-    model_read = readings.get(known.index(stands), "") if stands else ""
-    return _Task(row, story, stands, stops.streak(*story), model_read, measured)
+    model_read = readings.get(found.index(stands), "") if stands else ""
+    return Known(row, story, stands, stops.streak(*story), model_read, measured)
 
 
 def _model_read(stop: Stop) -> str:
@@ -254,7 +254,7 @@ def _holders(rows: Iterable[dict[str, Any]]) -> dict[str, str]:
         return {ref: goal or goals.ANOTHERS for ref, goal in goals.holders(conn, refs).items()}
 
 
-def _facts(task: _Task, events: Any, now: datetime, holders: tuple[dict[str, str], str], unheard: bool) -> Facts:
+def _facts(task: Known, events: Any, now: datetime, holders: tuple[dict[str, str], str], unheard: bool) -> Facts:
     """Every fact of one task. holders: as `_holders`, with the name of what it could not read. unheard: its events
     could not be read, so what only they say is unread."""
     newest = task.newest
@@ -268,7 +268,7 @@ def _facts(task: _Task, events: Any, now: datetime, holders: tuple[dict[str, str
         ended_by=newest.ended_by or "",
         press=newest.pressed_step or "",
         streak=tuple(task.streak),
-        after=tuple(_after(task)),
+        after=tuple(runs_after(task)),
         ran=bool(task.story.runs) or any(stop.runs for stop in task.story.stops),
         splitting=any(stop.splitting_id and stop.answered_at is None for stop in task.story.stops),
     )
@@ -293,7 +293,7 @@ def _facts(task: _Task, events: Any, now: datetime, holders: tuple[dict[str, str
     return replace(facts, unread=frozenset(unread))
 
 
-def _own_condition(task: _Task) -> tuple[tuple[str, Callable[[], dict[str, Any]]], ...]:
+def _own_condition(task: Known) -> tuple[tuple[str, Callable[[], dict[str, Any]]], ...]:
     """The reads that only the task's own condition needs."""
     if task.stop is None:
         return ()
@@ -312,7 +312,7 @@ def _own_condition(task: _Task) -> tuple[tuple[str, Callable[[], dict[str, Any]]
     return (reads[condition],) if condition in reads else ()
 
 
-def _after(task: _Task) -> list[dict[str, Any]]:
+def runs_after(task: Known) -> list[dict[str, Any]]:
     """The runs since the stop that stands, for a task canceled since: as the cancel kept them, else as their records
     say."""
     if task.stop is None:
@@ -327,7 +327,7 @@ def _after(task: _Task) -> list[dict[str, Any]]:
 # The goal and the issue.
 
 
-def _goal(task: _Task, holders: dict[str, str]) -> dict[str, Any]:
+def _goal(task: Known, holders: dict[str, str]) -> dict[str, Any]:
     from meta_harness import db
     from meta_harness.planner import membership
     from meta_harness.planner import store as goals
@@ -346,7 +346,7 @@ def _goal(task: _Task, holders: dict[str, str]) -> dict[str, Any]:
     }
 
 
-def _issue(task: _Task) -> dict[str, Any]:
+def _issue(task: Known) -> dict[str, Any]:
     from meta_harness import db
     from meta_harness.planner import splits
     from meta_harness.planner import store as goals
@@ -370,7 +370,7 @@ def _issue(task: _Task) -> dict[str, Any]:
 # The pull request.
 
 
-def _pull(task: _Task) -> dict[str, Any]:
+def _pull(task: Known) -> dict[str, Any]:
     from meta_harness import db
     from meta_harness.planner import store as goals
     from meta_harness.tasks import kinds
@@ -387,7 +387,7 @@ def _pull(task: _Task) -> dict[str, Any]:
     return found | {"pull": "merged" if merged else "closed" if closed else "open"}
 
 
-def _reviews(task: _Task) -> dict[str, Any]:
+def _reviews(task: Known) -> dict[str, Any]:
     """What the pull request's reviews and checks came to at its current commit, from its events, and what the task's row
     says changed since the stop: its pull request's work, or the issue's words it was made again from. What the tracker
     says now is in no record."""
@@ -401,10 +401,21 @@ def _reviews(task: _Task) -> dict[str, Any]:
     if not newest.pr_url:
         return {"new_words": new_words}
     head, work = head or newest.head_sha or "", work or newest.work_sha
+    then = stop.work_sha if stop else None
+    return {
+        **reviewed(task.story.told, stop, head),
+        "pushed": None not in (then, work) and then != work,
+        "new_words": new_words,
+    }
+
+
+def reviewed(told: Iterable[Told], stop: Stop | None, head: str) -> dict[str, Any]:
+    """What a pull request's reviews and checks came to at its current commit, from its events. head: that commit, ""
+    when nothing says it."""
     insecure = stop is not None and "insecure_no_round" in (stop.cause, stop.reason_kind)
     insecure = insecure or (stop is not None and stop.reason_kind == "security_refused")
     passed, findings, checked = "", False, ""
-    for each in task.story.told:
+    for each in told:
         at = str(each.says.get("head_sha") or "")
         if each.what == "pull_request_reviewed":
             clean = each.says.get("verdict") == "clean"
@@ -415,14 +426,11 @@ def _reviews(task: _Task) -> dict[str, Any]:
             insecure = each.says.get("passed") is not True
         elif each.what == "pull_request_checks" and stop is not None and each.at > stop.at:
             checked = at if each.says.get("state") == "passed" else ""
-    then = stop.work_sha if stop else None
     return {
         "review_passed": bool(passed) and passed == head,
         "findings_left": findings,
         "insecure": insecure,
         "checks_passed": bool(checked) and checked == head,
-        "pushed": None not in (then, work) and then != work,
-        "new_words": new_words,
         "unread": {"reviews"} if passed and not head else set(),
     }
 
@@ -437,7 +445,7 @@ def _switch() -> dict[str, Any]:
     return {"switch": engaged and not draining}
 
 
-def _systems(task: _Task) -> dict[str, Any]:
+def _systems(task: Known) -> dict[str, Any]:
     from meta_harness import outside
 
     health = outside.observed()
@@ -453,7 +461,7 @@ def _systems(task: _Task) -> dict[str, Any]:
 # What the steps change.
 
 
-def _work(task: _Task, now: datetime) -> dict[str, Any]:
+def _work(task: Known, now: datetime) -> dict[str, Any]:
     """Whether Muxxy still keeps the folder of a canceled task's last run (run_service/run_folders.py)."""
     from meta_harness.config import advanced
 
@@ -461,7 +469,7 @@ def _work(task: _Task, now: datetime) -> dict[str, Any]:
     return {"work_kept": now - ended < timedelta(days=float(advanced.value("closed_run_days")))}
 
 
-def _models(task: _Task, events: Any) -> dict[str, Any]:
+def _models(task: Known, events: Any) -> dict[str, Any]:
     """Whether a stronger model is left to try, and whether the work is too big for one run."""
     from meta_harness import owners
     from meta_harness.run_service import routing, task_activities
@@ -471,8 +479,8 @@ def _models(task: _Task, events: Any) -> dict[str, Any]:
         return {}
     names = routing.tier_names()
     top = task_activities.FLOOR_FOR_COMPLEXITY["high"]
-    given_up = task.newest.status == stops.CANCELED and not stops.tried(task.stop, tuple(_after(task)))
-    routed = _tier_then(task, names, given_up)
+    given_up = task.newest.status == stops.CANCELED and not stops.tried(task.stop, tuple(runs_after(task)))
+    routed = tier_then(task, names, given_up)
     asked = task.row.get("complexity") == "high" and not given_up
     most = str(task.row.get("max_tier") or top)
     owner = owners.owner_of(task.goal) if task.goal else ""
@@ -494,7 +502,7 @@ def _models(task: _Task, events: Any) -> dict[str, Any]:
     }
 
 
-def _tier_then(task: _Task, names: list[str], given_up: bool) -> str:
+def tier_then(task: Known, names: list[str], given_up: bool) -> str:
     """The strongest tier that tried the task in its streak: of the runs its stops ended, and of its routes until then,
     which is where a fix run's author was routed. given_up: the last start was canceled before it was tried, so its route
     does not count."""
@@ -502,7 +510,7 @@ def _tier_then(task: _Task, names: list[str], given_up: bool) -> str:
     first = task.streak[0].at if task.streak else task.stop.at
     ran = [str(run.get("tier") or "") for stop in task.streak for run in stop.runs]
     if not given_up:
-        ran += [str(run.get("tier") or "") for run in _after(task)]
+        ran += [str(run.get("tier") or "") for run in runs_after(task)]
     routes = [each for each in task.story.told if each.what == "task_routed" and _counts(each, task.stop, given_up)]
     before = [each for each in routes if each.at <= first][-1:]
     ran += [str(each.says.get("tier") or "") for each in (*before, *(each for each in routes if each.at > first))]
@@ -514,7 +522,7 @@ def _counts(route: Told, stop: Stop, given_up: bool) -> bool:
     return not given_up or route.at <= stop.at
 
 
-def _limits(task: _Task) -> dict[str, Any]:
+def _limits(task: Known) -> dict[str, Any]:
     """The task's spend limit, and twice that up to the most a task may spend, "" when it is there already."""
     from meta_harness.config import store as config_store
     from meta_harness.run_service import task_activities
@@ -524,7 +532,7 @@ def _limits(task: _Task) -> dict[str, Any]:
     return {"limit_usd": f"{limit:.2f}", "more_usd": f"{more:.2f}" if more > limit else ""}
 
 
-def _room(task: _Task, events: Any) -> dict[str, Any]:
+def _room(task: Known, events: Any) -> dict[str, Any]:
     """Whether the goal covers what the task's last run cost, counting what its running tasks hold."""
     from meta_harness import budget_request, db
     from meta_harness.config import store as config_store
@@ -552,7 +560,7 @@ def _room(task: _Task, events: Any) -> dict[str, Any]:
     }
 
 
-def _tries(task: _Task, events: Any, now: datetime) -> dict[str, Any]:
+def _tries(task: Known, events: Any, now: datetime) -> dict[str, Any]:
     """Muxxy's own steps of the stop's row that today's rules leave a try for."""
     from meta_harness.supervisor import rules
 
@@ -596,7 +604,7 @@ def _left(step: str, then: dict[str, Any], events: Any, drives: bool, recent: bo
 # What only one condition needs.
 
 
-def _key(task: _Task) -> dict[str, Any]:
+def _key(task: Known) -> dict[str, Any]:
     """Whether whoever pays for the task has a key for a model of the tier it ran on, else of the default one."""
     from meta_harness import owners
     from meta_harness.run_service import routing
@@ -606,7 +614,7 @@ def _key(task: _Task) -> dict[str, Any]:
     return {"has_key": routing.runs_on(tier, owners.owner_of(task.goal) if task.goal else "")}
 
 
-def _github(task: _Task) -> dict[str, Any]:
+def _github(task: Known) -> dict[str, Any]:
     """Whether the connection the task uses works, as its last use left it. The GitHub App's own is no person's to
     renew."""
     from meta_harness import acting
@@ -617,13 +625,13 @@ def _github(task: _Task) -> dict[str, Any]:
     return {"has_github": not identity or (row is not None and row["state"] == "connected")}
 
 
-def _dev(task: _Task) -> dict[str, Any]:
+def _dev(task: Known) -> dict[str, Any]:
     from meta_harness.planner import muxxy_devs
 
     return {"muxxy_dev": task.goal is not None and muxxy_devs.may_work(task.goal)}
 
 
-def _limit_raised(task: _Task) -> dict[str, Any]:
+def _limit_raised(task: Known) -> dict[str, Any]:
     """Whether the Task Manager found that a workflow file changed since the check met its time limit."""
     from meta_harness import db
     from meta_harness.supervisor import standing
@@ -639,7 +647,7 @@ def _disk() -> dict[str, Any]:
     return {"disk_gb": disk_watch.limit_gb()}
 
 
-def _change(task: _Task) -> dict[str, Any]:
+def _change(task: Known) -> dict[str, Any]:
     from meta_harness import db
     from meta_harness.supervisor import first_change, loop, rules, standing
     from meta_harness.tasks import store
@@ -677,7 +685,7 @@ def _change(task: _Task) -> dict[str, Any]:
     }
 
 
-def _today(task: _Task) -> dict[str, Any]:
+def _today(task: Known) -> dict[str, Any]:
     return {"today": tuple(today([task.row]).get(task.id, ()))}
 
 

@@ -738,5 +738,25 @@ def events_read(run_id, task_id, event_type, source, from_position, limit) -> No
         click.echo(_line(event))
 
 
+@main.command("stop-steps")
+def stop_steps_compared() -> None:
+    """Print, for each stopped task, the steps that today's rules offer and those that the new table offers. Then
+    print, for each cause, the past starts that the table refuses and how each one ended. It reads closed tasks too. It
+    writes nothing."""
+    from meta_harness import outside
+    from meta_harness.stop_steps import compare
+    from meta_harness.work import Work
+
+    events = clients.events("mh-cli")
+    # It reads what the services saw of the systems outside Muxxy, and tells them of nothing.
+    outside.install(lambda *_, **__: None, events.read)
+    with (
+        Work.for_deployment("comparing the steps of the stopped tasks").run(),
+        db.session(autocommit=True) as conn,
+    ):
+        for line in compare.lines(compare.read(conn, events)):
+            click.echo(line)
+
+
 if __name__ == "__main__":
     main()
