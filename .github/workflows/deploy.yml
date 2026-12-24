@@ -535,7 +535,7 @@ jobs:
           vars=$RUNNER_TEMP/servers.tfvars.json keys=$RUNNER_TEMP/server-keys.json
           stack() { terraform -chdir=deploy/terraform/release "$@"; }
           left() { echo "$1"; echo "$1" >>servers.txt; }
-          again="Read the log of the deploy's step for them, and deploy again."
+          again='Read the log of the step "bring the added servers to the commit", and deploy again.'
           umask 077
           trap 'rm -f "$keys" "$vars" deploy/terraform/release/servers.tfplan' EXIT
           touch "$keys" stays.txt running.txt new.txt
@@ -601,7 +601,7 @@ jobs:
               TERMINATED | STOPPED | STOPPING | SUSPENDED | SUSPENDING) echo "$name is stopped, so it is not updated" && continue ;;
             esac
             echo "$name" >>running.txt
-            if cut -f1 listed.txt | grep -qx "$name"; then updates+=("$name"); else echo "$name" >>new.txt; fi
+            if grep -q "^$name"$'\t' listed.txt; then updates+=("$name"); else echo "$name" >>new.txt; fi
           done <now.txt
           # Updates one server in place, as the main server was.
           move() {
@@ -830,9 +830,9 @@ jobs:
           source deploy/vm_ssh.sh
           left() { echo "$1"; echo "$1" >>servers.txt; }
           touch servers.txt running.txt new.txt
-          again="Read the log of the deploy's step for them, and deploy again."
+          again='Read the log of the step "bring the added servers to the commit", and deploy again.'
           if [ "$WORKED_OUT" = failure ] && ! [ -s servers.txt ]; then
-            left "The deploy could not work out which added servers there should be, so it changed none. $again"
+            left "The deploy could not work out which added servers there should be, so it changed none. Read the log of the step \"work out which added servers there should be\", and deploy again."
           fi
           if [ "$BROUGHT" = failure ]; then
             left "The deploy stopped before every added server was on ${GITHUB_SHA::7}. One on another commit gets no new tasks. $again"

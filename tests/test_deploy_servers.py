@@ -970,7 +970,7 @@ def test_a_servers_step_that_dies_or_runs_out_of_time_is_named_at_the_end(
     deploy = _Deploy(tmp_path, TWO)
     deploy.job()
     (left,) = deploy.left()
-    assert left.endswith("Read the log of the deploy's step for them, and deploy again.")
+    assert left.endswith(f'Read the log of the step "{step}", and deploy again.')
     assert deploy.moved() and deploy.outcomes[CHECK] == "failure"
     by_name = {one.get("name"): one for one in _deploy_steps()}
     assert by_name[step]["timeout-minutes"] and by_name[step]["continue-on-error"] is True

@@ -6,7 +6,9 @@
 #                              this deploy's try. Prints nothing when no ask is open, and while a server the ask
 #                              removes still holds a task sandbox
 #   servers.sh --keys NAMES    prints the key of each, as JSON. Only the main server holds the secret they come from
-#   servers.sh --there JSON    records which there are, each with its address and machine type
+#   servers.sh --there JSON    records which there are, each with its address and machine type. When one that is not
+#                              among them still answers, and no ask removes it, this records nothing, prints why and
+#                              fails
 set -euo pipefail
 set -a
 # shellcheck source=/dev/null
