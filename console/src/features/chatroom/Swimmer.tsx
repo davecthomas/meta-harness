@@ -3,6 +3,8 @@ import { IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import { bringToLife, type Life } from "../../brand/alive";
 import { reducedMotion } from "../../brand/motion";
+import { BUBBLES } from "../../brand/Splash";
+import { cssPercent } from "../../display";
 
 const SIZE = 56;
 // Leave space for the extended arms and the tilt on both sides.
@@ -51,6 +53,37 @@ export function course(random = Math.random) {
   };
 }
 
+// Leave each bubble where the swimmer released it. It keeps rising through a turn, but freezes
+// with the arms when the swimmer's clock stops. Reuse the rings once they've faded.
+function bubbleTrail(lane: HTMLElement) {
+  const rings = Array.from(lane.querySelectorAll<HTMLElement>(".chat-wake span"), (node, i) => ({
+    node, ...BUBBLES[i], born: -Infinity, side: 0,
+  }));
+  let next = 0, release = 0;
+  return (time: number, width: number, { x, y, tilt }: { x: number; y: number; tilt: number }) => {
+    if (rings.length && tilt && time >= release) {
+      const ring = rings[next];
+      ring.born = time;
+      ring.side = -Math.sign(tilt);
+      ring.node.style.left = cssPercent(100 * x / width);
+      ring.node.style.top = `${y + 9}px`;
+      next = (next + 1) % rings.length;
+      release = time + 0.21;
+    }
+    for (const ring of rings) {
+      const t = (time - ring.born) / (ring.rise / 4.5);
+      if (t >= 1) {
+        ring.node.style.opacity = "0";
+        continue;
+      }
+      const drift = ring.side * (14 + 22 * t) + 4 * Math.sin(t * 7 + ring.delay);
+      const rise = 42 * t * t;
+      ring.node.style.transform = `translate(${drift - ring.size / 2}px, ${-rise - ring.size / 2}px) scale(${0.6 + 0.5 * t})`;
+      ring.node.style.opacity = String(Math.min(0.9, t * 8, (1 - t) * 4));
+    }
+  };
+}
+
 export function Swimmer() {
   const lane = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLButtonElement>(null);
@@ -66,11 +99,13 @@ export function Swimmer() {
   useEffect(() => {
     const box = lane.current!, node = host.current!;
     const position = course();
+    const bubbles = bubbleTrail(box);
     let seconds = 0, width = box.clientWidth, height = box.clientHeight;
     const draw = (time: number) => {
       seconds = time;
       const p = position(time, width, height);
       node.style.transform = still ? "" : `translate(${p.x - width / 2}px, ${p.y - height / 2}px) rotate(${p.tilt}deg)`;
+      bubbles(time, width, p);
       return p.stroke;
     };
     const fit = new ResizeObserver(() => {
@@ -93,6 +128,13 @@ export function Swimmer() {
   return (
     <div className="chat-swim">
       <div ref={lane} className="chat-lane" aria-hidden={still || undefined}>
+        {!still && (
+          <div className="chat-wake" aria-hidden="true">
+            {BUBBLES.map(({ size }, i) => (
+              <span key={i} className="splash-bubble" style={{ width: size, height: size }} />
+            ))}
+          </div>
+        )}
         <button
           ref={host}
           type="button"

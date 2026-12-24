@@ -728,9 +728,9 @@ A proposal can stay open indefinitely. Only the owner can settle it in the threa
 sequence the person read so a new objection gets a hearing. A later decision can replace an acceptance without
 changing the original record. No proposal creates a need or blocks a task.
 
-The octopus in the header uses the same eight moving arms as Help and sign-in. It paddles as it crosses the header
-and slows at each turn. Press the octopus or the fixed pause button to freeze it. Press either again to resume.
-The system's reduced-motion setting keeps it still.
+The octopus in the header uses the same eight moving arms and bubbles as Help and sign-in.
+Bubbles trail behind it, rise and fade as it swims. Press the octopus or the fixed pause button to freeze both.
+Press either again to resume. Reduced motion keeps the octopus still and hides the bubbles.
 
 ## Console
 
