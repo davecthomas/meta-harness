@@ -34,6 +34,7 @@ from psycopg.rows import dict_row
 from meta_harness import access_levels, code_hosts, db, display, errors, issue_text, said, work
 from meta_harness.planner import filings, goal_moves, store
 from meta_harness.supervisor import failures
+from meta_harness.tasks import store as task_store
 from meta_harness.trackers.base import TrackerError
 
 log = logging.getLogger("meta_harness.planner")
@@ -186,7 +187,7 @@ def _waiting(repos: list[str] | None) -> list[dict]:
     with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             "SELECT t.id, t.goal_id, t.repo, t.status, t.reason_kind, t.reason_facts, g.status AS goal_status "
-            "FROM tasks.task t LEFT JOIN planner.goal g ON g.id = t.goal_id "
+            f"FROM ({task_store.TASKS_TO_JOIN}) t LEFT JOIN planner.goal g ON g.id = t.goal_id "
             "WHERE t.status = 'review_unresolved' "
             "AND (t.reason_kind = %(cause)s OR t.reason_facts->>'cause' = %(cause)s) "
             f"{where} ORDER BY t.status_changed_at, t.id",

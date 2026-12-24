@@ -21,6 +21,7 @@ from typing import Any
 from meta_harness import db, display, kept, owners
 from meta_harness.costs import machine
 from meta_harness.events.types import CHANGES
+from meta_harness.health import store as health_store
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -159,14 +160,8 @@ def _problems(signatures: set[str]) -> Callable[[dict[str, Any]], dict[str, Any]
     moved: dict[str, dict[str, Any]] = {}
     shared: dict[str, list[dict[str, Any]]] = {}
     if signatures:
-        named = sorted(signatures)
         with db.session(autocommit=True) as conn:
-            rows = conn.execute(
-                "SELECT signature, template_signature, split_from, message, issue_url, issue_ref "
-                "FROM planner.health_problem WHERE signature = ANY(%s) OR split_from = ANY(%s) "
-                "OR template_signature = ANY(%s) ORDER BY last_seen",
-                (named, named, named),
-            ).fetchall()
+            rows = health_store.by_signatures(conn, sorted(signatures))
         for signature, template, split_from, message, issue_url, issue_ref in rows:
             row = {"message": message, "issue_url": issue_url, "issue_ref": issue_ref}
             own[signature] = row

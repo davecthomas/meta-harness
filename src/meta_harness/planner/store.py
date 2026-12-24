@@ -1892,3 +1892,35 @@ def _link(row: dict) -> dict:
     if "planned_at" in row:
         row["planned_at"] = row["planned_at"].isoformat() if row["planned_at"] else None
     return row
+
+
+# The columns of a goal and of an issue link that another package's query joins: the query puts one of these where the
+# table's name would be, and each name in them stays when the table changes.
+GOALS_TO_JOIN: LiteralString = "SELECT id, status FROM planner.goal"
+LINKS_TO_JOIN: LiteralString = "SELECT ref, goal_id, task_id, state, dropped, split_into FROM planner.issue_link"
+
+
+def titles(conn: psycopg.Connection, goal_ids: list[str]) -> list[tuple[str, str]]:
+    """Each of these goals' id and title. A goal with no title yet is left out."""
+    return conn.execute(
+        "SELECT id, title FROM planner.goal WHERE id = ANY(%s) AND title IS NOT NULL", (goal_ids,)
+    ).fetchall()
+
+
+def rename_source(conn: psycopg.Connection, was: tuple[str, str], now: tuple[str, str]) -> None:
+    """Gives each goal made from the source `was` the source `now`: what made it, and which one of those."""
+    conn.execute(
+        "UPDATE planner.goal SET source = ARRAY[%s, %s]::text[] WHERE source = ARRAY[%s, %s]::text[]", (*now, *was)
+    )
+
+
+def open_goals_with(conn: psycopg.Connection, refs: list[str]) -> list[dict[str, Any]]:
+    """Which of these issues an open goal holds: each one's ref with that goal's id, and the audience, watch and label
+    that say whether it is the Self-healing system (goal_types.is_self_healing)."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(
+            "SELECT l.ref, g.id, g.audience, g.watch, g.label FROM planner.issue_link l "
+            "JOIN planner.goal g ON g.id = l.goal_id WHERE l.ref = ANY(%s) AND NOT l.dropped "
+            "AND g.status = ANY(%s)",
+            (refs, list(OPEN_GOAL_STATUSES)),
+        ).fetchall()

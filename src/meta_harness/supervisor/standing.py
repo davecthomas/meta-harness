@@ -9,7 +9,7 @@ the steps of a stopped task read.
 
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, LiteralString
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -242,3 +242,8 @@ def unread() -> dict:
 
 def get(conn: psycopg.Connection, task_id: str, autonomy: str | None = None) -> dict | None:
     return for_tasks(conn, [task_id], {task_id: autonomy} if autonomy else None).get(task_id)
+
+
+# The columns of a standing that another package's query joins: the query puts this where the table's name would be, and
+# each name in it stays when the table changes.
+STANDINGS_TO_JOIN: LiteralString = "SELECT task_id, owner, situation, reason, since FROM supervisor.standing"

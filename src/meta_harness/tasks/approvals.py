@@ -16,7 +16,7 @@ no agent's prompt reads it.
 from collections.abc import Awaitable, Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, LiteralString
 
 import psycopg
 from psycopg.rows import dict_row
@@ -428,3 +428,8 @@ async def standing_for(
     if protected(touched):
         return Held(False, "Muxxy changed a protected file after it was approved.", tuple(sorted(touched)))
     return Held(True)
+
+
+# The columns of an approval that another package's query joins: the query puts this where the table's name would be, and
+# each name in it stays when the table changes.
+APPROVALS_TO_JOIN: LiteralString = "SELECT task_id, steered_by FROM tasks.approval"
