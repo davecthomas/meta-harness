@@ -36,9 +36,9 @@ class CountingTasks(FakeTasks):
         self.calls["list"] += 1
         return super().list(statuses, goal_id, limit)
 
-    def page(self, statuses=None, goal_id=None, limit=25, offset=0):
+    def page(self, statuses=None, goal_id=None, limit=25, offset=0, brief=False, pr=None):
         self.calls["page"] += 1
-        return super().page(statuses, goal_id, limit, offset)
+        return super().page(statuses, goal_id, limit, offset, brief, pr)
 
     def of_goals(self, goal_ids):
         self.calls["of_goals"] += 1

@@ -43,6 +43,13 @@ def test_a_list_with_no_limit_reads_every_page_and_one_with_a_limit_reads_one():
     assert len(tasks.list(None, None, 5)) == 5 and len(asked) == before + 1
 
 
+def test_a_page_asks_for_brief_rows_and_for_pull_requests_only_when_told_to():
+    tasks, asked = _client([])
+    tasks.page()
+    tasks.page(brief=True, pr=True)
+    assert not {"brief", "pr"} & asked[0].keys() and (asked[1]["brief"], asked[1]["pr"]) == ("true", "true")
+
+
 def test_the_tasks_of_many_goals_are_read_every_page_in_batches_of_goals():
     """The planner's list of needs reads its open goals' tasks this way: a request names at most GOALS_AT_ONCE."""
     held = [{"id": f"t-{n}"} for n in range(task_client.PAGE + 1)]

@@ -5,7 +5,7 @@ import { Refreshing, REFRESHING_AFTER_MS } from "./components/Refreshing";
 import { UNREACHED } from "./errorText";
 import { MantineProvider } from "@mantine/core";
 import { theme } from "./theme";
-import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, rowsAre, sent, streamIs, useAsked, useData, useDataEach, useLate } from "./data";
+import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, RENEWED_MS, rowsAre, sent, streamIs, useAsked, useData, useDataEach, useLate } from "./data";
 
 // What the service answers at each path, and every path asked for, in order.
 const answers = new Map<string, () => unknown>();
@@ -303,6 +303,38 @@ test("a read that failed is read again after a while, while a part shows it, and
   page.unmount();
   await act(() => vi.advanceTimersByTimeAsync(10 * READ_AGAIN_MS));
   expect(times("/settings")).toBe(4);
+});
+
+test("an answer whose newer one is being built is read again a moment later, until it is the newest", async () => {
+  vi.useFakeTimers();
+  let answer: unknown = { total: 1, renewing: true };
+  answers.set("/settings", () => answer);
+  const page = render(<Shows name="a" of={SETTINGS} />);
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(text("a")).toBe('{"total":1,"renewing":true}');
+  await act(() => vi.advanceTimersByTimeAsync(RENEWED_MS));
+  expect(times("/settings")).toBe(2);
+  answer = { total: 2 };
+  await act(() => vi.advanceTimersByTimeAsync(RENEWED_MS));
+  expect(text("a")).toBe('{"total":2}');
+  await act(() => vi.advanceTimersByTimeAsync(10 * RENEWED_MS));
+  expect(times("/settings")).toBe(3);
+
+  // A tab out of view reads it when it is looked at, and a page no longer shown never does.
+  answer = { total: 3, renewing: true };
+  await act(() => changed({ kinds: ["config"] }));
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  await act(() => vi.advanceTimersByTimeAsync(10 * RENEWED_MS));
+  expect(times("/settings")).toBe(4);
+  hidden.mockRestore();
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(times("/settings")).toBe(5);
+  page.unmount();
+  await act(() => vi.advanceTimersByTimeAsync(10 * RENEWED_MS));
+  expect(times("/settings")).toBe(5);
 });
 
 test("what is shown says it is being read again until the read lands", async () => {

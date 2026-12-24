@@ -9,13 +9,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db, kept, migrations, passes
-from meta_harness.events.types import CHANGES
 from meta_harness.planner import label_watch, membership
 from meta_harness.planner import service as planner_service
 from meta_harness.planner import tracker as tracker_module
 from meta_harness.planner.service import create_app
 from meta_harness.planner.tracker import Issue, depends_on
 from meta_harness.tasks.client import TaskApiError
+from meta_harness.tasks.store import BRIEF
 from meta_harness.trackers.base import with_section
 import checks_said
 
@@ -58,7 +58,7 @@ class Events:
             event = {"position": position, "event_type": event_type, "payload": payload or {}, **fields}
             self.stored[event_id] = event
             # What the planner's follower does with each event it hears (events/following.py).
-            kept.drop(*CHANGES.get(event_type, ()))
+            kept.recorded(event_type)
         return event_id
 
     def read(self, from_position=0, limit=500, before_position=None, **filters):
@@ -227,8 +227,12 @@ class FakeTasks:
     def held_by(self, owner, limit=200):
         return [t for t in self.tasks.values() if (t.get("standing") or {}).get("owner") == owner][:limit]
 
-    def page(self, statuses=None, goal_id=None, limit=25, offset=0):
+    def page(self, statuses=None, goal_id=None, limit=25, offset=0, brief=False, pr=None):
         found = self.list(statuses, goal_id, len(self.tasks))
+        if pr is not None:
+            found = [task for task in found if bool(task.get("pr_url")) is pr]
+        if brief:
+            found = [{key: task[key] for key in BRIEF.split(", ") if key in task} for task in found]
         return {"tasks": found[offset : offset + limit], "total": len(found), "offset": offset, "limit": limit}
 
 
@@ -1426,11 +1430,8 @@ def test_activity_counts_each_repos_pull_requests(api, parts):
     assert api.get("/v1/activity", params={"tz": "America/Chicago"}, headers=OPERATOR).status_code == 200
 
 
-def test_activity_refuses_a_year_out_of_range_and_keeps_each_years_answer(api, parts, monkeypatch):
+def test_activity_refuses_a_year_out_of_range(api):
     from datetime import datetime, timezone
-
-    from meta_harness import kept
-    from meta_harness.planner import activity as activity_module
 
     bad = api.get("/v1/activity", params={"year": 1999}, headers=OPERATOR)
     assert bad.status_code == 422 and "1999" in bad.text and "Pick a year" in bad.text
@@ -1438,32 +1439,8 @@ def test_activity_refuses_a_year_out_of_range_and_keeps_each_years_answer(api, p
     bad = api.get("/v1/activity", params={"year": future}, headers=OPERATOR)
     assert bad.status_code == 422 and str(future) in bad.text
 
-    monkeypatch.setattr(kept, "_heard", time.monotonic())
-    built = []
-    real = activity_module.activity
 
-    def counting(*args, **kwargs):
-        built.append(kwargs.get("year"))
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(activity_module, "activity", counting)
-    this = datetime.now(timezone.utc).year
-    params = {"year": this, "tz": "UTC"}
-    first = api.get("/v1/activity", params=params, headers=OPERATOR).json()
-    assert api.get("/v1/activity", params=params, headers=OPERATOR).json() == first
-    assert built == [this], "two reads of the same year and zone build the answer once"
-    kept.drop("task")
-    api.get("/v1/activity", params=params, headers=OPERATOR)
-    assert built == [this, this], "a task change drops the current year's answer"
-    before = {"year": this - 1, "tz": "UTC"}
-    api.get("/v1/activity", params=before, headers=OPERATOR)
-    api.get("/v1/activity", params=before, headers=OPERATOR)
-    kept.drop("task", "goal")
-    api.get("/v1/activity", params=before, headers=OPERATOR)
-    assert built == [this, this, this - 1], "an earlier year's answer names no kind"
-
-
-def test_merged_pull_requests_count_each_repos_merges_and_are_kept_until_a_task_changes(api, parts, monkeypatch):
+def test_both_activity_answers_count_one_kept_read_until_an_event_they_count(api, parts, monkeypatch):
     from datetime import datetime, timezone
 
     from meta_harness.planner import activity as activity_module
@@ -1484,29 +1461,49 @@ def test_merged_pull_requests_count_each_repos_merges_and_are_kept_until_a_task_
     for task_id in ("t-a", "t-c"):
         events.emit("pull_request_merged", {"pr_url": tasks.tasks[task_id]["pr_url"]}, task_id=task_id, time_utc=now)
 
-    monkeypatch.setattr(kept, "_heard", time.monotonic())
-    built = []
-    real = activity_module.merged
+    reads = []
+    real = activity_module.facts
 
-    def counting(*args, **kwargs):
-        built.append(kwargs.get("tz"))
+    def reading(*args, **kwargs):
+        reads.append(1)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(activity_module, "merged", counting)
-    params = {"tz": "UTC"}
-    shown = api.get("/v1/activity/merged", params=params, headers=OPERATOR).json()
+    monkeypatch.setattr(activity_module, "facts", reading)
 
-    today = datetime.now(timezone.utc).date().isoformat()
+    def merged(**params) -> dict:
+        return api.get("/v1/activity/merged", params={"tz": "UTC", **params}, headers=OPERATOR).json()
+
+    def of_year(year: int) -> dict:
+        return api.get("/v1/activity", params={"tz": "UTC", "year": year}, headers=OPERATOR).json()
+
+    shown = merged()
+    this = datetime.now(timezone.utc)
+    today = this.date().isoformat()
     assert (shown["total"], shown["bucket"], shown["buckets"], shown["to"]) == (2, "day", [today], today)
     assert sorted((r["repo"], r["total"], r["merged"]) for r in shown["repos"]) == [
         (REPO, 1, [1]),
         ("someone/unlisted", 1, [1]),
     ]
-    assert api.get("/v1/activity/merged", params=params, headers=OPERATOR).json() == shown
-    assert built == ["UTC"], "two reads in the same zone build the answer once"
-    kept.drop("task")
-    api.get("/v1/activity/merged", params=params, headers=OPERATOR)
-    assert built == ["UTC", "UTC"], "a task change drops it"
+    assert of_year(this.year)["total"] == 3 and of_year(this.year - 1)["total"] == 0
+    merged(tz="America/Chicago")
+    assert merged() == shown and len(reads) == 1, "every year and zone, and both answers, count one read"
+
+    for unrelated in ("task_names_written", "task_status_changed", "attempt_finished", "run_prompt"):
+        events.emit(unrelated, {}, task_id="t-a")
+    assert merged() == shown and len(reads) == 1, "an event that changes no count drops nothing"
+
+    events.emit("pull_request_merged", {"pr_url": tasks.tasks["t-b"]["pr_url"]}, task_id="t-b", time_utc=now)
+    assert merged() == {**shown, "renewing": True}, "the last answer at once, and that a newer one is on its way"
+    newest = merged()
+    assert newest["total"] == 3 and "renewing" not in newest and len(reads) == 2
+
+    # A read behind the page that fails is not hidden: the next who asks is told why.
+    monkeypatch.setattr(activity_module, "facts", lambda *_: 1 / 0)
+    events.emit("goal_met", {"goal_id": goal["id"]}, goal_id=goal["id"])
+    assert merged()["renewing"] is True
+    failed = api.get("/v1/activity/merged", params={"tz": "UTC"}, headers=OPERATOR)
+    assert failed.status_code == 502 and "could not read the tasks" in failed.text
+
     bad = api.get("/v1/activity/merged", params={"tz": "Mars/Olympus"}, headers=OPERATOR)
     assert bad.status_code == 422 and "Mars/Olympus" in bad.text and "Reload the page" in bad.text
 

@@ -57,7 +57,7 @@ class Tasks:
         assert goal_id == GOAL
         return [t for t in self.tasks.values() if not statuses or t["status"] in statuses][:limit]
 
-    def page(self, statuses=None, goal_id=None, limit=25, offset=0):
+    def page(self, statuses=None, goal_id=None, limit=25, offset=0, brief=False, pr=None):
         found = self.list(statuses, goal_id, len(self.tasks))
         return {"tasks": found[offset : offset + limit], "total": len(found), "offset": offset, "limit": limit}
 

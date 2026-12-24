@@ -364,3 +364,92 @@ def test_an_answer_the_build_says_not_to_keep_is_not_kept():
         return len(calls), False
 
     assert answers.answer(("k",), "admin", build) == 1 and answers.answer(("k",), "admin", build) == 2
+
+
+def test_an_answer_that_names_event_types_is_dropped_by_those_and_stands_through_the_rest_of_their_kind():
+    stream = Stream()
+    _follow(stream)
+    answers = kept.Answers()
+    builds = []
+
+    def ask() -> int:
+        return answers.answer(("k",), "admin", lambda: (builds.append(1) or len(builds), True), on=("goal_met",))
+
+    assert ask() == 1
+    stream.add("goal_titled")  # the same kind, goal, and nothing this answer is made from
+    _follow(stream)
+    assert ask() == 1
+    stream.add("goal_met")
+    _follow(stream)
+    assert ask() == 2
+    kept.lost(ConnectionError("down"))
+    assert ask() == 3, "with the stream unread, one that names a type may be out of date, as one that names a kind"
+
+
+def test_an_answer_cannot_name_an_event_type_that_no_service_hears():
+    for unheard in ("goal_mett", "debug_ping"):  # not registered, and one that changes nothing
+        with pytest.raises(kept.NotHeard, match=unheard):
+            kept.Answers().answer(("k",), "admin", lambda: (1, True), on=(unheard,))
+
+
+def test_no_event_type_is_named_as_a_kind_is():
+    assert not kept.EVENT_KINDS & kept.CHANGES.keys(), "a drop names both in one list"
+
+
+def test_a_dropped_answer_is_served_at_once_while_the_next_is_built_behind_it():
+    answers = kept.Answers()
+    gate = asyncio.Event()
+    builds = []
+
+    async def build() -> tuple[int, bool]:
+        builds.append(1)
+        if len(builds) > 1:
+            await gate.wait()
+        return len(builds), True
+
+    async def ask(who: str = "admin") -> tuple[int, bool]:
+        return await answers.at_once("test answer", ("k",), who, build, on=("goal_met",))
+
+    async def run() -> None:
+        kept.heard()
+        assert await ask() == (1, False), "the first asker waits for the build"
+        assert await ask() == (1, False) and len(builds) == 1
+        kept.recorded("goal_met")
+        assert await ask() == (1, True) and await ask() == (1, True), "nobody waits, however many ask"
+        gate.set()
+        await passes.settled()
+        assert await ask() == (2, False) and len(builds) == 2, "built once for all of them"
+        assert await ask("own:ana") == (3, False), "one person is never served another's last answer"
+
+    asyncio.run(run())
+
+
+def test_a_build_behind_the_last_answer_that_fails_is_told_once_and_to_the_next_who_asks(caplog):
+    answers = kept.Answers()
+    down = False
+
+    async def build() -> tuple[str, bool]:
+        if down:
+            raise ConnectionError("the event service is down")
+        return "built", True
+
+    async def ask() -> tuple[str, bool]:
+        return await answers.at_once("test answer", ("k",), "admin", build, on=("goal_met",))
+
+    async def run() -> None:
+        nonlocal down
+        kept.heard()
+        assert await ask() == ("built", False)
+        down = True
+        kept.recorded("goal_met")
+        assert [await ask() for _ in range(5)] == [("built", True)] * 5
+        await passes.settled()
+        assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 1, (
+            "one build failed, however many asked"
+        )
+        with pytest.raises(ConnectionError):
+            await ask()
+        down = False
+        assert await ask() == ("built", False)
+
+    asyncio.run(run())

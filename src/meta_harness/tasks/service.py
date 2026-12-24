@@ -803,6 +803,7 @@ def create_app(
         smoke: bool,
         has_it: str | None,
         filters: dict,
+        brief: bool = False,
     ) -> tuple[list[dict], int]:
         """One page of the tasks the filters match, sorted by the seconds each has run. The event service holds
         run times, so the whole matching list is ordered here, then only the page's rows are read in full."""
@@ -816,7 +817,7 @@ def create_app(
         now = datetime.now(timezone.utc)
         ordered = sorting.by_value(matched, lambda i: run_times.seconds_run(read.get(i), now), descending)
         page = ordered[offset : offset + limit]
-        found, _ = store.list_tasks(conn, owner, None, None, max(len(page), 1), smoke=True, ids=page)
+        found, _ = store.list_tasks(conn, owner, None, None, max(len(page), 1), smoke=True, ids=page, brief=brief)
         by_id = {task["id"]: task for task in found}
         return [by_id[i] for i in page if i in by_id], len(matched)
 
@@ -838,6 +839,7 @@ def create_app(
         sort: Literal["title", "status", "why_waiting", "repo", "pull_request", "running_time", "last_updated"]
         | None = None,
         descending: bool = False,
+        brief: bool = False,
         who: Caller = Depends(caller),
     ) -> dict:
         owner = None if who.service else who.label
@@ -859,7 +861,20 @@ def create_app(
             }
             if sort == store.RUN_TIME_SORT:
                 tasks, total = by_run_time(
-                    conn, owner, statuses, goal_id, limit, offset, descending, pr, q, waiting, smoke, has_it, filters
+                    conn,
+                    owner,
+                    statuses,
+                    goal_id,
+                    limit,
+                    offset,
+                    descending,
+                    pr,
+                    q,
+                    waiting,
+                    smoke,
+                    has_it,
+                    filters,
+                    brief,
                 )
             else:
                 tasks, total = store.list_tasks(
@@ -876,9 +891,12 @@ def create_app(
                     has_it,
                     sort=sort,
                     descending=descending,
+                    brief=brief,
                     **filters,
                 )
-        return {"tasks": rows(tasks), "total": total, "offset": offset, "limit": limit}
+        # brief: each task's own facts alone, for a service that counts many, not what a page adds to a task (rows).
+        # rows also leaves out the spend a reader may not see, so a brief task holds none (store.BRIEF).
+        return {"tasks": tasks if brief else rows(tasks), "total": total, "offset": offset, "limit": limit}
 
     @app.get("/v1/tasks/unnamed")
     def unnamed(limit: int = Query(60, ge=1, le=200), who: Caller = Depends(service_only)) -> dict:

@@ -121,3 +121,20 @@ def test_a_task_is_still_shown_and_a_send_still_answers_when_the_event_service_d
         assert listed.status_code == 200 and task["id"] in [row["id"] for row in listed.json()["tasks"]]
         canceled = client.post(f"/v1/tasks/{task['id']}/cancel", json={"reason": "no"}, headers=_as(CALLER_KEY))
         assert canceled.status_code == 200 and canceled.json()["status"] == "canceled"
+
+
+def test_a_brief_list_holds_each_tasks_own_facts_and_nothing_a_page_adds(api, events):  # noqa: F811
+    """A count of every task read them all in full, megabytes with each one's run events, to use seven fields."""
+    ready, queued = _ended(api, "ready"), api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
+
+    def brief(**params) -> dict[str, dict]:
+        asked = {"limit": 1000, "brief": True, **params}
+        return {t["id"]: t for t in api.get("/v1/tasks", params=asked, headers=_as(SERVICE_KEY)).json()["tasks"]}
+
+    found, full = brief(), _listed(api, ready["id"])
+    facts = {"id", "goal_id", "repo", "title", "status", "pr_url", "created_at"}
+    assert {ready["id"], queued["id"]} <= found.keys() and set(found[ready["id"]]) == facts | {"ended"}
+    assert found[ready["id"]] == {key: full[key] for key in found[ready["id"]]}, "the same facts as the full row"
+    assert queued["id"] not in brief(pr=True) and queued["id"] in brief(pr=False)
+    # Sorted by run time the list is read another way. In full, that way would show spend no reader's rule was applied to.
+    assert set(brief(sort="running_time")[ready["id"]]) == facts | {"ended"}
