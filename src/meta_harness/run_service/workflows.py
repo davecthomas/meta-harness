@@ -1697,7 +1697,9 @@ class RunTask:
         self._current_run_id = harness.run_id
         return await self._finish(request, prepared, route_result, candidate, harness, number, attempts, limit, spent)
 
-    async def _stop_beside(self, going: "list[asyncio.Future[_LastRun]]", picked: list[Candidate], tier: str) -> None:
+    async def _stop_beside(
+        self, going: "Sequence[asyncio.Future[_LastRun]]", picked: list[Candidate], tier: str
+    ) -> None:
         """Stops the attempts beside one that failed for good, and records every run that has no record yet. The task
         then fails, so none of them could be picked. A cancel of the task meanwhile waits until they are recorded."""
         self._stopped_beside = True
@@ -1710,7 +1712,9 @@ class RunTask:
             await recorded
             raise
 
-    async def _record_ended(self, going: "list[asyncio.Future[_LastRun]]", picked: list[Candidate], tier: str) -> None:
+    async def _record_ended(
+        self, going: "Sequence[asyncio.Future[_LastRun]]", picked: list[Candidate], tier: str
+    ) -> None:
         """Waits until every parallel attempt has ended, once they were stopped, and records each last run that has no
         record yet."""
         ended = await asyncio.gather(*going, return_exceptions=True)
