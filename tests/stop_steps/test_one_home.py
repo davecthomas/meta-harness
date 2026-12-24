@@ -47,21 +47,21 @@ def test_each_row_names_known_steps_and_a_known_condition():
 def _reached(source: str, package: str) -> set[str]:
     """The full name of everything the code imports, and of what it then reads from an imported name with a dot.
     package: the one the code is in, which a relative import starts from."""
-    bound: dict[str, str] = {}
+    # Two functions may give one name to two things, so each name has all of them.
+    bound: dict[str, set[str]] = {}
     found: set[str] = set()
     tree = ast.parse(source)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                bound[alias.asname or alias.name.split(".")[0]] = (
-                    alias.name if alias.asname else alias.name.split(".")[0]
-                )
+                name = alias.name if alias.asname else alias.name.split(".")[0]
+                bound.setdefault(alias.asname or name, set()).add(name)
                 found.add(alias.name)
         elif isinstance(node, ast.ImportFrom):
             above = package.split(".")[: len(package.split(".")) - node.level + 1] if node.level else []
             for alias in node.names:
                 name = ".".join([*above, *filter(None, [node.module]), alias.name])
-                bound[alias.asname or alias.name] = name
+                bound.setdefault(alias.asname or alias.name, set()).add(name)
                 found.add(name)
     for node in ast.walk(tree):
         path: list[str] = []
@@ -69,7 +69,7 @@ def _reached(source: str, package: str) -> set[str]:
             path.insert(0, node.attr)
             node = node.value
         if path and isinstance(node, ast.Name) and node.id in bound:
-            found.add(".".join([bound[node.id], *path]))
+            found |= {".".join([name, *path]) for name in bound[node.id]}
     return found
 
 
@@ -103,6 +103,8 @@ def test_the_scan_finds_code_that_does():
     assert _picks_a_step("from .stop_steps import table", "meta_harness")
     assert _picks_a_step("from meta_harness.stop_steps import stops\nstops.table.ROWS")
     assert _picks_a_step("from meta_harness import stop_steps as now\nnow.stops.table.ROWS")
+    twice = "def a():\n    from meta_harness.stop_steps import stops as x\n    x.table.ROWS\n"
+    assert _picks_a_step(twice + "def b():\n    from meta_harness import errors as x\n    x.YoursToFix\n")
     assert not _picks_a_step("from meta_harness.stop_steps import steps, stops\nfrom meta_harness import stop_steps")
     assert not _picks_a_step("from meta_harness.stop_steps import stops\nstops.standing([])\nplan.table.rows")
 

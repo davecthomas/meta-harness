@@ -16,6 +16,7 @@ import asyncio
 import dataclasses
 import re
 from decimal import Decimal
+from typing import NamedTuple
 
 from psycopg.types.json import Jsonb
 from temporalio import activity
@@ -103,22 +104,38 @@ def _task_api_error(err: TaskApiError) -> ApplicationError:
     return ApplicationError(str(err), type="TaskApiError", non_retryable=err.status in (401, 403, 404, 409, 422))
 
 
-def _spend_limit(task: dict) -> str:
-    """The task's spend limit as its workflow starts: its own, else Task spend limit with no size on the Advanced
-    settings, and never more than the task policy's ceiling for one task. Under the budget policy `track` a task's
-    own limit does not stop it, so it gets the ceiling: no task runs without a spend limit."""
+class Limits(NamedTuple):
+    """What the configuration says of a task's spend limit: the most one task may spend, the limit of a task with none of
+    its own, and whether the budget policy only tracks what is spent."""
+
+    ceiling: Decimal
+    no_size: Decimal
+    tracks: bool
+
+
+def limits() -> Limits:
     from meta_harness.config import advanced
     from meta_harness.config import store as config_store
 
-    ceiling = config_store.task_spend_ceiling()
     # Read for every task, so a fallback the worker listed clears at the next task it loads after a fix.
-    no_size = advanced.no_size_limit()
-    if config_store.budget_policy(fresh=True) == "track":
-        return f"{ceiling:.2f}"
+    ceiling, no_size = config_store.task_spend_ceiling(), advanced.no_size_limit()
+    return Limits(ceiling, no_size, config_store.budget_policy(fresh=True) == "track")
+
+
+def limit_of(task: dict, said: Limits) -> str:
+    """The task's spend limit as its workflow starts: its own, else Task spend limit with no size on the Advanced
+    settings, and never more than the task policy's ceiling for one task. Under the budget policy `track` a task's
+    own limit does not stop it, so it gets the ceiling: no task runs without a spend limit."""
+    if said.tracks:
+        return f"{said.ceiling:.2f}"
     if not task["max_usd"]:
-        return f"{no_size:.2f}"
+        return f"{said.no_size:.2f}"
     own = Decimal(str(task["max_usd"]))
-    return f"{min(own, ceiling):.2f}" if own > ceiling else str(task["max_usd"])
+    return f"{min(own, said.ceiling):.2f}" if own > said.ceiling else str(task["max_usd"])
+
+
+def _spend_limit(task: dict) -> str:
+    return limit_of(task, limits())
 
 
 def _less_carried(limit: str, task: dict) -> str:

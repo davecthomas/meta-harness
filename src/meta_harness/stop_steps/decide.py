@@ -9,6 +9,7 @@ that would be useless, refused by its route or paid for twice.
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from typing import Any
 
 from meta_harness.stop_steps import conditions, steps, stops, table
 from meta_harness.stop_steps.conditions import OVER, UNREADABLE
@@ -368,14 +369,20 @@ def _may_merge(facts: Facts) -> bool:
 # What was tried.
 
 
-def _used(stop: Stop, facts: Facts) -> set[str]:
-    """The steps used once already in the streak: at this commit of the work, for a stop on a pull request. A start that
-    was canceled counts only when it was tried (stops.tried)."""
-    again = [each for each in facts.streak if each.id != stop.id or each.at != stop.at]
-    if stops.tried(stop, facts.after):
+def tries(stop: Stop, streak: Sequence[Stop], after: Sequence[dict[str, Any]]) -> list[Stop]:
+    """The stops of the streak that something was tried after: at this commit of the work, for a stop on a pull request.
+    A start that was canceled counts only when it was tried (stops.tried). after: the runs since the stop."""
+    again = [each for each in streak if each.id != stop.id or each.at != stop.at]
+    if stops.tried(stop, after):
         again.append(stop)
     if stop.pr_url:
         again = [each for each in again if None in (each.work_sha, stop.work_sha) or each.work_sha == stop.work_sha]
+    return again
+
+
+def _used(stop: Stop, facts: Facts) -> set[str]:
+    """The steps used once already in the streak."""
+    again = tries(stop, facts.streak, facts.after)
     used = {steps.FIX_AGAIN, steps.RESOLVE_AND_MERGE, steps.SPEND_AGAIN} if again else set()
     if any(each.answered_at is not None and each.answered_who != stops.MUXXY for each in again):
         used |= {steps.RUN_AGAIN, steps.RERUN_CHECK, steps.REVIEW_AGAIN}

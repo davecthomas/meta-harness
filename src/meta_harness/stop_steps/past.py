@@ -14,30 +14,48 @@ from decimal import Decimal
 from typing import Any, NamedTuple
 
 from meta_harness.stop_steps import conditions, decide, steps, stops, table
-from meta_harness.stop_steps.facts import Change, Facts, Known
+from meta_harness.stop_steps.facts import Change, Facts, Known, runs_since
 from meta_harness.stop_steps.stops import Stop, Story, Told
 
-# How a start ended: it stopped on the same thing or on another, its pull request was ready or merged, it closed with no
-# merge of its own, somebody canceled it, or it still goes on.
-SAME, OTHER, PASSED, CLOSED, CANCELED, GOING = "same", "other", "passed", "closed", "canceled", "going"
+# How a start ended: it stopped on the same thing, or on another or further on, a review passed its pull request or Muxxy
+# merged that, its pull request was left with no review that passed on record, it closed another way, somebody canceled
+# it, or it still goes on.
+SAME, OTHER, PASSED, WAITS = "same", "other", "passed", "waits"
+CLOSED, CANCELED, GOING = "closed", "canceled", "going"
 # What was asked for when that is no one request of the Task API (steps.STEPS): an old event that does not say which kind
 # of retry it was, an issue that was taken in again with the words it had by then, and nothing on record.
 AGAIN, TAKEN_IN, UNSAID = "again", "taken_in", "unsaid"
-# The requests that an old event tells alike.
+# The requests that an old event tells alike: a person's, and Muxxy's, which never raises a limit.
 _RETRIES = (steps.RETRY, steps.HIGH, steps.MORE)
+_OWN_RETRIES = (steps.RETRY, steps.HIGH)
+# Who started a task when no record says.
+UNKNOWN = "unknown"
+# Why a task is left ready when a review passed its pull request, and why one closes when its run merged it. A task is
+# ready too when no model could review it, or when GitHub or a security review refused its merge.
+_REVIEW_PASSED = (
+    "ready_for_merge",
+    "ready_no_goal",
+    "ready_off_hours",
+    "held_for_operator",
+    "held_for_approval",
+    "improve_held",
+    "base_failing",
+    "base_pending",
+)
+_MERGED = "merged"
 # The events read beside those `stops.history` reads.
 ALSO = ("pull_request_merged", "plan_updated")
 
-# What the table says of a kind of start: it never offers it, or only once what stopped the task is over, or it does.
-# EITHER: that depends on which kind of retry it was.
-NEVER, AFTER, OFFERED, EITHER = "never", "after", "offered", "either"
+# What the table says of a kind of start: it never offers it, or only after a change, such as the end of what stopped the
+# task, or it does. EITHER: that depends on what no record says. KEEPS: the row keeps the steps of today's rules.
+NEVER, AFTER, OFFERED, EITHER, KEEPS = "never", "after", "offered", "either", "keeps"
 
 
 class Kind(NamedTuple):
     """One kind of start. reads_as: what the stop that stood reads as, "" when nothing was in the way. request: a request
-    of the Task API, or one of the three above. who: stops.MUXXY or stops.PERSON. before: who had started the task on
-    this same thing already, a person before Muxxy, "" when nobody had. With nothing in the way, only request and who are
-    said."""
+    of the Task API, or one of the three above. who: stops.MUXXY, stops.PERSON or UNKNOWN. before: who had started the
+    task on this same thing already, a person before Muxxy, "" when nobody had. With nothing in the way, only request and
+    who are said."""
 
     reads_as: str
     has_pull: bool
@@ -67,12 +85,13 @@ def starts(task: Known) -> list[Start]:
         if request is None:
             continue
         then = stops.until(task.story, at)
-        stood, before = stops.standing(*then), stops.streak(*then)[:-1]
-        who = stops.MUXXY if stop.answered_who == stops.MUXXY else stops.PERSON
+        stood = stops.standing(*then)
+        who = _who(stop.answered_who)
         kind = Kind("", False, request, who)
         if stood is not None:
-            kind = Kind(stood.reads_as or "", bool(stood.pr_url), request, who, _who_before(before))
-        until, ended = _ended(task, stood, at, request)
+            tries = decide.tries(stood, stops.streak(*then), runs_since(then, stood))
+            kind = Kind(stood.reads_as or "", bool(stood.pr_url), request, who, _who_before(tries))
+        until, ended = _ended(task, stood, at)
         spent = (run.usd for run in task.story.runs if at < run.ended_at and (until is None or run.ended_at <= until))
         found.append(Start(kind, at, ended, sum((usd for usd in spent if usd), Decimal(0)), stop.was_offered))
     return found
@@ -90,7 +109,10 @@ def _asked(story: Story, stop: Stop, at: datetime) -> str | None:
     if not stop.answered_by:
         return UNSAID
     if stop.id is not None:
-        return stops.asked(stop)
+        return stops.asked(stop.answered_by, stop.answered_who)
+    if stop.answered_who == stops.MUXXY and stop.answered_by == steps.RUN_AGAIN:
+        # One on a stronger model begins from the base, so this went on from its work with what it had.
+        return steps.RETRY
     return {steps.MERGE: steps.MERGES, steps.START_OVER: steps.RESTART}.get(stop.answered_by, AGAIN)
 
 
@@ -102,34 +124,52 @@ def _reopens(each: Told) -> bool:
     return each.what == "task_status_changed" and each.says.get("from") == "closed"
 
 
-def _who_before(streak: list[Stop]) -> str:
-    """Who had started the task on the same thing before, as the table counts it (decide)."""
-    if any(stop.answered_at is not None and stop.answered_who != stops.MUXXY for stop in streak):
-        return stops.PERSON
-    return stops.MUXXY if streak else ""
+def _who(answered_who: str | None) -> str:
+    if not answered_who:
+        return UNKNOWN
+    return stops.MUXXY if answered_who == stops.MUXXY else stops.PERSON
 
 
-def _ended(task: Known, stood: Stop | None, at: datetime, request: str) -> tuple[datetime | None, str]:
-    """When the work of a start ended, and how: at the task's next stop, or once its pull request was ready or merged.
-    A merge that a person made by hand passed nothing."""
+def _who_before(tries: list[Stop]) -> str:
+    """Who had started the task on the same thing before, as the table counts it (decide.tries)."""
+    who = {_who(stop.answered_who) for stop in tries if stop.answered_at is not None}
+    return next((each for each in (stops.PERSON, UNKNOWN, stops.MUXXY) if each in who), "")
+
+
+def _ended(task: Known, stood: Stop | None, at: datetime) -> tuple[datetime | None, str]:
+    """When the work of a start ended, and how: at the task's next stop, or once its pull request was ready or the task
+    closed."""
     story = task.story
     later = next((stop for stop in story.stops if stop.at > at), None)
     since = [each for each in story.told if each.at > at and (later is None or each.at < later.at)]
     for each in since:
         to = each.says.get("to") if each.what == "task_status_changed" else ""
-        if to == "ready":
-            return each.at, PASSED
-        if to == "closed":
-            # A merge that was asked for may need no run. An older event of a merge by hand does not say so.
-            worked = request == steps.MERGES or any(at < run.ended_at <= each.at for run in story.runs)
-            merged = [other for other in since if other.what == "pull_request_merged"]
-            by_hand = any(other.says.get("merged_by") for other in merged)
-            return each.at, PASSED if worked and merged and not by_hand else CLOSED
+        if to in ("ready", "closed"):
+            told = [other for other in since if other.at <= each.at]
+            return each.at, _came_to(to, each.says.get("reason_kind"), told)
     if later is None:
-        return None, {"ready": PASSED, "closed": CLOSED}.get(str(task.row["status"]), GOING)
+        status = str(task.row["status"])
+        return None, _came_to(status, task.row.get("reason_kind"), since) if status in ("ready", "closed") else GOING
     if later.status == stops.CANCELED:
         return later.at, CANCELED
-    return later.at, SAME if stood is not None and later.reads_as == stood.reads_as else OTHER
+    return later.at, SAME if stood is not None and _stopped_again(story, stood, later) else OTHER
+
+
+def _came_to(status: str, why: str | None, told: list[Told]) -> str:
+    """What a start came to whose task was left ready or closed for this reason. told: its events until then."""
+    if status == "ready":
+        return PASSED if why in _REVIEW_PASSED else WAITS
+    # The workflow says that it merged. Before it did, its event told of that. The planner tells of a merge it found.
+    ours = not why and any(each.what == "pull_request_merged" and each.says.get("source") == "run" for each in told)
+    return PASSED if why == _MERGED or ours else CLOSED
+
+
+def _stopped_again(story: Story, stood: Stop, later: Stop) -> bool:
+    """Whether the task stopped here as it had before, with nothing in between that got past it."""
+    if (later.reads_as, bool(later.pr_url)) != (stood.reads_as, bool(stood.pr_url)):
+        return False
+    then = stops.until(story, later.at)
+    return any((stop.at, stop.id) == (stood.at, stood.id) for stop in stops.streak(*then)[:-1])
 
 
 # What the table says of a kind of start.
@@ -139,11 +179,20 @@ def says(kind: Kind) -> str:
     """What the table says of this kind of start, by the rules that decide a stopped task's steps. Everything but the
     stop is in the start's favor: its goal runs and has room, and nothing else is in the way. AFTER covers a failure that
     nothing had read yet too, which has no step until something has."""
-    if kind.request != AGAIN:
-        return _says(kind)
-    requests = (*_RETRIES, steps.REVIEW) if kind.who == stops.MUXXY and kind.has_pull else _RETRIES
-    found = {_says(kind._replace(request=request)) for request in requests}
+    if table.row(kind.reads_as, kind.has_pull).condition == conditions.HELD:
+        return KEEPS
+    found = {_says(each) for each in _may_be(kind)}
     return found.pop() if len(found) == 1 else EITHER
+
+
+def _may_be(kind: Kind) -> Iterator[Kind]:
+    """Every kind of start that one with something left unsaid may be."""
+    for who in (stops.MUXXY, stops.PERSON) if kind.who == UNKNOWN else (kind.who,):
+        for before in (stops.MUXXY, stops.PERSON) if kind.before == UNKNOWN else (kind.before,):
+            requests = (kind.request,)
+            if kind.request == AGAIN:
+                requests = _RETRIES if who != stops.MUXXY else (*_OWN_RETRIES, *((steps.REVIEW,) * kind.has_pull))
+            yield from (kind._replace(who=who, before=before, request=request) for request in requests)
 
 
 @functools.cache
@@ -162,20 +211,28 @@ def _offers(kind: Kind, stop: Stop, facts: Facts) -> str:
         return AFTER if over and steps.among(kind.request, (over,)) else NEVER
     if not steps.among(kind.request, filter(None, named)):
         return NEVER
-    stands = comes.condition != conditions.NOTHING and comes.state == conditions.OVER
-    return AFTER if stands or comes.reads_as != kind.reads_as else OFFERED
+    changed = comes.condition != conditions.NOTHING and comes.state == conditions.OVER
+    changed = changed or (facts.pull == "closed" and kind.reads_as != _LEFT_CLOSED)
+    return AFTER if changed or comes.reads_as != kind.reads_as else OFFERED
 
 
 _AT = datetime(2026, 1, 1, tzinfo=UTC)
+_LEFT_CLOSED = "pull_left_closed"
 
 
 def _cases(kind: Kind) -> Iterator[tuple[Stop, Facts]]:
     """The stop in every case that changes what is offered: while what stopped the task holds and once it is over, with
-    and without a stronger model left, and by what the pull request's review came to."""
+    and without a stronger model left, by what the pull request's review came to and whether a person closed that since,
+    and with every try of Muxxy's own left or only the one it took."""
     own = kind.who == stops.MUXXY
     parked = ("review_unresolved", "failed") if kind.has_pull else ("failed",)
     reviews = ("", "findings", "passed") if kind.has_pull else ("",)
-    for over, status, stronger, review in itertools.product((False, True), parked, (True, False), reviews):
+    pulls = ("",) if not kind.has_pull else ("closed",) if kind.reads_as == _LEFT_CLOSED else ("open", "closed")
+    every = [frozenset(steps.STEPS), *(frozenset({step}) for step in steps.STEPS if steps.among(kind.request, (step,)))]
+    left = every if own else [frozenset[str]()]
+    for over, status, stronger, review, pull, own_left in itertools.product(
+        (False, True), parked, (True, False), reviews, pulls, left
+    ):
         stop = Stop(
             "",
             _AT,
@@ -218,7 +275,7 @@ def _cases(kind: Kind) -> Iterator[tuple[Stop, Facts]]:
                 merges=True,
                 issue=True,
                 work_kept=True,
-                pull=("closed" if kind.reads_as == "pull_left_closed" else "open") if kind.has_pull else "",
+                pull=pull,
                 muxxys=True,
                 review_passed=review == "passed",
                 findings_left=review == "findings",
@@ -231,8 +288,7 @@ def _cases(kind: Kind) -> Iterator[tuple[Stop, Facts]]:
                 share=None,
                 limit_usd="1",
                 more_usd="2",
-                own_left=frozenset(steps.STEPS) if own else frozenset(),
-                today=tuple(steps.STEPS),
+                own_left=own_left,
                 **gone,
             ),
         )

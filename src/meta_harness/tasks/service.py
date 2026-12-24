@@ -20,7 +20,6 @@ fix tasks and set any task's status. Each change appends an event.
 """
 
 from meta_harness import errors
-import asyncio
 import json
 import logging
 
@@ -652,13 +651,9 @@ def create_app(
 
     @app.post("/v1/tasks", status_code=201)
     async def submit(body: TaskIn, response: Response, who: Caller = Depends(caller)) -> dict:
-        task, stopped = await asyncio.to_thread(take_in, body, response, who)
-        noted.after(events, stopped)
-        return task
+        return await noted.started(events, lambda: take_in(body, response, who))
 
-    def take_in(body: TaskIn, response: Response, who: Caller) -> tuple[dict, dict | None]:
-        """The task of what is submitted, and its row before that when it had stopped and goes on with the same words.
-        New words are what the table of a stopped task's steps waits for, so nothing asks whether it offered those."""
+    def take_in(body: TaskIn, response: Response, who: Caller) -> dict:
         within_ceiling(body.max_usd)
         check_repos(body)
         if not who.service:
@@ -677,19 +672,18 @@ def create_app(
                     "goal_id is the planner's to set. Leave it out; to add work to a goal, give its issue "
                     "the goal's label"
                 )
-        renewed, stopped = None, None
+        renewed = None
         added: list[trust.Added] = []
         with app.state.pool.connection() as conn:
             new = store.NewTask(**body.model_dump())
             task, created = store.create(conn, who.label, new, internal=who.service)
-        # The issue has a task already. One that ended with no pull request is made over from what
-        # is submitted now, for a control-plane service (the planner taking the issue in again).
-        if not created and who.service:
-            stopped = noted.row_before(task["id"])
-            with app.state.pool.connection() as conn, conn.transaction():
-                renewed = store.renew(conn, task["id"], new, who.actor, person_asking(who))
-                if renewed:
-                    added = approving.left(conn, task["id"], who.actor)
+            # The issue has a task already. One that ended with no pull request is made over from what
+            # is submitted now, for a control-plane service (the planner taking the issue in again).
+            if not created and who.service:
+                with conn.transaction():
+                    renewed = store.renew(conn, task["id"], new, who.actor, person_asking(who))
+                    if renewed:
+                        added = approving.left(conn, task["id"], who.actor)
         if renewed:
             trust.tell(events, added)
             task, previous = renewed
@@ -707,8 +701,7 @@ def create_app(
                 actor=who.actor,
             )
             response.status_code = 200
-            same = stopped is not None and new.words is not None and stopped["words"] == new.words
-            return task, stopped if same else None
+            return task
         if created:
             events.emit(
                 "task_created",
@@ -725,7 +718,7 @@ def create_app(
             )
         else:
             response.status_code = 200
-        return task, None
+        return task
 
     @app.post("/v1/tasks/{task_id}/reopen")
     def reopen(task_id: str, body: TaskIn, who: Caller = Depends(service_only)) -> dict:
@@ -1034,7 +1027,7 @@ def create_app(
             within_ceiling(body.max_usd)
             return requeue(task_id, action, body.max_usd, who, body.complexity)
 
-        return await noted.started(events, task_id, start)
+        return await noted.started(events, start)
 
     @app.post("/v1/tasks/{task_id}/restart", status_code=202)
     async def restart(task_id: str, body: RetryIn | None = None, who: Caller = Depends(caller)) -> dict:
@@ -1060,7 +1053,7 @@ def create_app(
         if who.service and owners.asking() is None:
             return requeue(task_id, "merge", None, who)
         press = await approving.pressing(task_id, who, approval_api.MERGE, (body or approval_api.PressIn()).head)
-        return await noted.started(events, task_id, lambda: requeue(task_id, "merge", None, who, None, press))
+        return await noted.started(events, lambda: requeue(task_id, "merge", None, who, None, press))
 
     approval_api.register(app, events, caller, approving, row, emit_status)
 
@@ -1370,7 +1363,7 @@ def create_app(
         """The supervisor's move for a ready or review_unresolved task it can move on: back to the queue for
         its pull request's merge, or through its review loop, with what it spent carried over. 409 for a task
         in any other status, one with no pull request, or one already sent back as often as allowed."""
-        return await noted.started(events, task_id, lambda: driven(task_id, body, who))
+        return await noted.started(events, lambda: driven(task_id, body, who))
 
     def driven(task_id: str, body: DriveIn, who: Caller) -> dict:
         with app.state.pool.connection() as conn, conn.transaction():
@@ -1383,12 +1376,11 @@ def create_app(
             ended = approving.ended_by(conn, task_id, who, "started it over") if over else ""
         approving.tell_ended(task_id, ended, who.actor)
         emit_status(task, previous, who.actor)
-        events.emit(
-            "task_driven",
-            {"action": body.action, "why": body.why, "drives": task["drives"], "resume": task["resume"]},
-            task_id=task_id,
-            actor=who.actor,
-        )
+        sent = {"action": body.action, "why": body.why, "drives": task["drives"]}
+        if task["resume"]:
+            # The event takes no null, and one that starts from the base has nowhere to go on from.
+            sent["resume"] = task["resume"]
+        events.emit("task_driven", sent, task_id=task_id, actor=who.actor)
         return task
 
     @app.post("/v1/tasks/{task_id}/name")

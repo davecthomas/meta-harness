@@ -242,6 +242,18 @@ def test_only_a_later_pass_of_the_same_change_clears_a_security_refusal():
     assert not insecure("fix_rounds_used", (1, "workflow:c", False), (5, "pull:a", True))
 
 
+def test_a_fix_of_what_a_security_review_refused_that_changed_nothing_leaves_it_refused():
+    # The verdict's own event may come later than the stop, or never.
+    def insecure(asked: str, *told: Told) -> bool:
+        stop = stopped(
+            "fix_changed_nothing", True, 10, reason_kind="fix_changed_nothing", reason_facts={"asked": asked}
+        )
+        return reviewed(told, stop, "h")["insecure"]
+
+    assert insecure("security") and not insecure("findings")
+    assert not insecure("security", _told(15, "security_reviewed", subject="pull:b", passed=True))
+
+
 def test_the_verdict_of_a_person_who_took_the_review_over_stands():
     stop = stopped("fix_rounds_used", True, 10)
     clean = _told(1, "pull_request_reviewed", head_sha="h", verdict="clean", round=1, findings=0)
@@ -263,6 +275,11 @@ def test_the_verdict_of_a_person_who_took_the_review_over_stands():
     assert passed(clean, claimed, released) == (True, False)
     dismissed = [_told(3, "finding_dismissed", round=1, finding=number) for number in (1, 2)]
     assert passed(found, dismissed[0]) == (False, True) and passed(found, *dismissed) == (True, False)
+    # A follow-up never held the merge, so dismissing one clears nothing. Neither does a number that names no finding.
+    one = _told(1, "pull_request_reviewed", head_sha="h", verdict="changes", round=1, findings=1, follow_ups=[1])
+    assert passed(one, dismissed[0]) == (False, True) and passed(one, dismissed[1]) == (True, False)
+    unknown = _told(3, "finding_dismissed", round=1, finding=9)
+    assert passed(one, unknown) == (False, True)
 
 
 def test_a_split_under_way_cannot_be_canceled_and_a_canceled_task_only_to_take_a_press_back():

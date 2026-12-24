@@ -6,6 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db, migrations
+from meta_harness.events import store as event_store
+from meta_harness.events.client import new_event
 from meta_harness.tasks.service import create_app
 import goal_rows
 
@@ -39,6 +41,31 @@ class RecordedEvents:
         return {"events": found[:limit]}
 
 
+class CheckedEvents:
+    """What the service under test tells, each checked against its schema: the event service drops one that its schema
+    refuses, and says so only in its log. An event a test writes itself may name only what the test needs."""
+
+    def __init__(self, events: RecordedEvents) -> None:
+        self.recorded = events
+
+    # Refused today and still to fix: the event of a person's Pause or Resume of a run, whose schema lists only the
+    # messages an agent is given (events/types.py operator_message).
+    REFUSED = (("operator_message", "pause"), ("operator_message", "resume"))
+
+    def emit(self, event_type: str, payload: dict | None = None, **fields: object) -> str:
+        told = new_event(event_type, "test", payload)
+        if (event_type, told["payload"].get("when")) not in self.REFUSED:
+            event_store.validate(
+                event_store.NewEvent(
+                    uuid.uuid4(), event_type, told["schema_version"], datetime.now(UTC), "test", payload=told["payload"]
+                )
+            )
+        return self.recorded.emit(event_type, payload, **fields)
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self.recorded, name)
+
+
 @pytest.fixture(scope="module", autouse=True)
 def migrated():
     try:
@@ -62,7 +89,7 @@ def events() -> RecordedEvents:
 @pytest.fixture
 def api(events):
     app = create_app(
-        events,
+        CheckedEvents(events),
         caller_keys={CALLER_KEY: "ops", OTHER_KEY: "someone"},
         service_keys={SERVICE_KEY: "run-service"},
     )

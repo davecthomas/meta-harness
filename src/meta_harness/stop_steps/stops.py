@@ -18,7 +18,9 @@ error only when the task has older rows, since then a writer was missed.
 import logging
 import re
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -294,39 +296,57 @@ def revise(conn: psycopg.Connection, task_id: str) -> None:
     )
 
 
-def answer(conn: psycopg.Connection, task_id: str, step: str, who: str) -> None:
+class Answered(NamedTuple):
+    """A start that was just saved: the stops it answered, the step it was and who took it (as a stop keeps them), and
+    the task's row just before it."""
+
+    stops: list[int]
+    at: datetime
+    step: str
+    who: str
+    before: dict[str, Any]
+
+
+# Where `answer` leaves what the starts of this piece of work answered, None when nobody asked (`answers`).
+_given: ContextVar[list[Answered] | None] = ContextVar("the starts of this piece of work", default=None)
+
+
+@contextmanager
+def answers() -> Iterator[list[Answered]]:
+    """What the starts made inside answered, once they are saved: a list that `answer` adds to."""
+    given: list[Answered] = []
+    token = _given.set(given)
+    try:
+        yield given
+    finally:
+        _given.reset(token)
+
+
+def answer(conn: psycopg.Connection, task_id: str, step: str, who: str, before: dict[str, Any] | None = None) -> None:
     """Records what started the task again, on every stop of it that nothing has answered: the one it was in, and the
-    failure before it when that is a cancel. `settle` has closed those it left before. who: MUXXY, or the person who
-    pressed the step."""
-    conn.execute(
-        "UPDATE tasks.stop SET answered_by = %s, answered_who = %s, answered_at = greatest(now(), at) "
-        "WHERE task_id = %s AND answered_at IS NULL",
-        (step, who, task_id),
-    )
+    failure before it when that is a cancel. All get one time. `settle` has closed those it left before. who: MUXXY, or
+    the person who pressed the step. before: the task's row as the start found it under its lock, None when nobody needs to know what
+    was offered for it (stop_steps/noted.py)."""
+    rows = conn.execute(
+        "UPDATE tasks.stop SET answered_by = %s, answered_who = %s, "
+        "answered_at = greatest(now(), (SELECT max(at) FROM tasks.stop WHERE task_id = %s)) "
+        "WHERE task_id = %s AND answered_at IS NULL RETURNING id, answered_at",
+        (step, who, task_id, task_id),
+    ).fetchall()
+    given = _given.get()
+    if given is not None and before is not None and rows:
+        given.append(Answered([row[0] for row in rows], rows[0][1], step, who, before))
 
 
-def left(conn: psycopg.Connection, task: dict[str, Any]) -> Stop | None:
-    """The stop the task was in when this row of it was read, None when it has none that it has left since."""
-    since = datetime.fromisoformat(task["status_changed_at"])
-    known = saved(conn, [task["id"]]).get(task["id"], [])
-    then = next((stop for stop in known if stop.at >= since and stop.status == task["status"]), None)
-    return then if then is not None and then.answered_at is not None else None
+def note(conn: psycopg.Connection, start: Answered, was_offered: bool) -> None:
+    """Notes whether the table offered the step that started the task again, on the stops which that start answered."""
+    conn.execute("UPDATE tasks.stop SET was_offered = %s WHERE id = ANY(%s)", (was_offered, start.stops))
 
 
-def note(conn: psycopg.Connection, start: Stop, was_offered: bool) -> None:
-    """Notes whether the table offered the step that started the task again, on every stop which that start answered.
-    start: one of them."""
-    conn.execute(
-        "UPDATE tasks.stop SET was_offered = %s WHERE task_id = %s AND answered_at = %s AND answered_by IS NOT NULL",
-        (was_offered, start.task_id, start.answered_at),
-    )
-
-
-def asked(stop: Stop) -> str:
-    """The request that started the task again after this stop (steps.STEPS). The Task Manager's review of a pull request
-    is a request of its own, which may resolve a conflict too."""
-    step = stop.answered_by or ""
-    return steps.REVIEW if step == steps.REVIEW_AGAIN and stop.answered_who == MUXXY else steps.STEPS[step].request
+def asked(step: str, who: str | None) -> str:
+    """The request that started a task again by this step (steps.STEPS), as a stop keeps the two. The Task Manager's review
+    of a pull request is a request of its own, which may resolve a conflict too."""
+    return steps.REVIEW if step == steps.REVIEW_AGAIN and who == MUXXY else steps.STEPS[step].request
 
 
 def switched(conn: psycopg.Connection, task_id: str) -> None:
@@ -614,7 +634,7 @@ _REVIEWED = (
 )
 # What each start of a task is told as.
 STARTS = ("task_restarted", "task_retried", "task_driven")
-# What a canceled task's events say of the work since it stopped, and what an older run's say it used.
+# What a canceled task's events say of the work since it stopped, and (USED) what an older run's say it used.
 TOLD = (
     "pull_request_opened",
     "pull_request_reviewed",
@@ -625,7 +645,7 @@ TOLD = (
     *STARTS,
     *_REVIEWED,
 )
-_USED = ("turn_finished", "run_prompt", "run_guidance", "run_finished")
+USED = ("turn_finished", "run_prompt", "run_guidance", "run_finished")
 
 
 def saved(conn: psycopg.Connection, task_ids: Iterable[str]) -> dict[str, list[Stop]]:
@@ -680,21 +700,18 @@ def read(
     canceled = [task_id for task_id, task in tasks.items() if task["status"] == CANCELED]
     heard = list(tasks) if also else canceled
     runs = runs_of(conn, heard)
-    unsaid = [task_id for task_id in heard if any(run.turns is None for run in runs.get(task_id, []))]
+    unsaid = [task_id for task_id in heard if unsaid_turns(runs.get(task_id, ()))]
     unsaid += [task_id for task_id, ran in unsaved.items() if any(_lacks(run) for run in ran)]
     old = {run["id"]: run for run in _named(conn, list(lacking)) if _lacks(run)}
     unsaid += [lacking[run_id] for run_id in old]
-    used = _used_by(events_of(events, unsaid, _USED))
-
-    def turns(run_id: str, said: int | None) -> int | None:
-        return used.get(run_id, {}).get("turns") if said is None else said
+    used = _used_by(events_of(events, unsaid, USED))
 
     for task_id, known in stops.items():
         for index, stop in enumerate(known):
             runs_then = [
                 _used(_filled(old[run["id"]], used))
                 if run["id"] in old
-                else run | {"turns": turns(run["id"], run["turns"])}
+                else run | {"turns": _turns(run["id"], run["turns"], used)}
                 for run in stop.runs
             ]
             known[index] = replace(stop, runs=runs_then)
@@ -703,7 +720,7 @@ def read(
     told = events_of(events, heard, tuple(dict.fromkeys((*TOLD, *also))))
     found = {}
     for task_id, known in stops.items():
-        ran = [run._replace(turns=turns(run.id, run.turns)) for run in runs.get(task_id, [])]
+        ran = _with_turns(runs.get(task_id, []), used)
         failure = _untold(tasks[task_id], known, told.get(task_id, []), ran) if task_id in canceled else None
         if failure is not None:
             # The stop the task is in stays the last, whatever its event's time says.
@@ -715,19 +732,21 @@ def read(
 def events_of(
     read: Callable[..., dict[str, Any]], task_ids: list[str], types: tuple[str, ...]
 ) -> dict[str, list[Told]]:
-    """These tasks' events of these types, oldest first."""
+    """These tasks' events of these types, oldest first by their own time: two services that tell of one task may be
+    heard in another order."""
     found: dict[str, list[Told]] = {}
     for event in pages.for_tasks(read, task_ids, event_type=",".join(types)):
-        says = {**(event.get("payload") or {}), "run_id": event.get("run_id")}
+        says = {**(event.get("payload") or {}), "run_id": event.get("run_id"), "source": event.get("source")}
         at = datetime.fromisoformat(str(event["time_utc"]))
         found.setdefault(event["task_id"], []).append(Told(event["event_type"], at, says))
-    return found
+    return {task_id: sorted(told, key=lambda each: each.at) for task_id, told in found.items()}
 
 
 def settled(told: Iterable[Told]) -> list[Told]:
     """The events, each review with the verdict that stood. A person who took a review over decides its round, whatever
-    the agent said of it, and a round whose every finding they dismissed is clean (run_service/workflows.py). A round
-    they held and gave no verdict on has none, "", since nothing says what they found."""
+    the agent said of it, and a round whose every finding they dismissed is clean (run_service/workflows.py). Its
+    follow-ups are none of those: they never held the merge. A round they held and gave no verdict on has none, "", since
+    nothing says what they found."""
     found: list[Told] = []
     last, held, dismissed = -1, False, set[Any]()
 
@@ -749,7 +768,11 @@ def settled(told: Iterable[Told]) -> list[Told]:
             came_to(str(each.says.get("verdict")), (each.says.get("kept") or 0) + (each.says.get("findings") or 0))
         elif each.what == "finding_dismissed" and last >= 0 and each.says.get("round") == found[last].says.get("round"):
             dismissed.add(each.says.get("finding"))
-            if len(dismissed) == found[last].says.get("findings"):
+            review = found[last].says
+            holding, follow_ups = review.get("findings") or 0, set(review.get("follow_ups") or ())
+            # The findings are numbered from 1, with the follow-ups among them.
+            numbered = set(range(1, holding + len(follow_ups) + 1))
+            if holding and numbered - follow_ups <= dismissed:
                 came_to("clean", 0)
         elif each.what in STARTS and held:
             # The start took the review from whoever held it.
@@ -805,15 +828,17 @@ def history(
 ) -> dict[str, Story]:
     """Every stop of each of these tasks, whatever their status is now: those with a row, and before the first of them
     each that an event told. An event says no more than why the task stopped, so such a stop has no id, runs, limits or
-    words. What started the task after it is the first start that an event told. events and also: as `read`."""
+    words. What started the task after it is what the events tell of it (`_answered`). events and also: as `read`, which
+    also says what an older run used."""
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(f"SELECT {_TASK} FROM tasks.task WHERE id = ANY(%s)", (list(task_ids),))
         tasks = {row["id"]: row for row in cur.fetchall()}
     rows, runs = saved(conn, tasks), runs_of(conn, list(tasks))
+    used = _used_by(events_of(events, [each for each in tasks if unsaid_turns(runs.get(each, ()))], USED))
     told = events_of(events, list(tasks), tuple(dict.fromkeys((*TOLD, *also))))
     found = {}
     for task_id, task in tasks.items():
-        known, ran, heard = rows.get(task_id, []), runs.get(task_id, []), told.get(task_id, [])
+        known, ran, heard = rows.get(task_id, []), _with_turns(runs.get(task_id, []), used), told.get(task_id, [])
         before = [
             _as_told(task, each, heard, ran)
             for each in heard
@@ -827,25 +852,31 @@ def history(
 
 
 def _answered(before: Sequence[Stop], saved: Sequence[Stop], told: Sequence[Told]) -> list[Stop]:
-    """Stops that only events told, each with the start after it. saved: the first stop with a row, if any. A failure
-    after a stop says that its start was missed, and a close that whatever started the task later opened it again. A
-    cancel is no start: what started the task after it answered the stop before it too."""
+    """Stops that only events told, each with the start after it. saved: the first stop with a row, if any. A cancel is no
+    start: what started the task after it answered the stop before it too. Once the task runs, is ready, stops or closes
+    again, whatever started it did so before, so a later start is another stop's. A start that no event told, but that a
+    task left its stop for the queue by, is one that nobody knows more of."""
     found = []
     later = (*before, *saved)
     for index, stop in enumerate(before):
+        since = [each for each in told if each.at > stop.at]
         ends = [each.at for each in later[index + 1 :] if each.status != CANCELED]
-        ends += [each.at for each in told if _moved(each) == "closed" and each.at > stop.at]
+        ends += [each.at for each in since if _moved(each) in ("running", "ready", "closed")]
         until = min(ends, default=None)
-        start = next((each for each in told if each.what in STARTS and each.at > stop.at), None)
-        canceled = [each for each in saved if each.status == CANCELED and each.answered_at is not None]
-        if canceled and (until is None or canceled[0].at < until) and (start is None or start.at > canceled[0].at):
-            by = canceled[0]
+        since = [each for each in since if until is None or each.at < until]
+        start = next((each for each in since if each.what in STARTS), None)
+        left = next((each for each in since if _moved(each) in ("queued", "blocked")), None)
+        first = min((each.at for each in (start, left) if each is not None), default=None)
+        by = next((each for each in saved if each.status == CANCELED and each.answered_at is not None), None)
+        if by is not None and (until is None or by.at < until) and (first is None or first > by.at):
             stop = replace(stop, answered_by=by.answered_by, answered_who=by.answered_who, answered_at=by.answered_at)
-        elif start is not None and (until is None or start.at < until):
+        elif start is not None:
             # The planner takes an issue in again by itself, and then no person asked.
             own = start.what == "task_driven" or bool(start.says.get("renewed"))
             who = MUXXY if own else PERSON
             stop = replace(stop, answered_by=_step_told(start), answered_who=who, answered_at=start.at)
+        elif left is not None:
+            stop = replace(stop, answered_at=left.at)
         found.append(stop)
     return found
 
@@ -921,6 +952,19 @@ def _used_by(told: dict[str, list[Told]]) -> dict[str, dict[str, Any]]:
         else:
             run["base_sha"] = each.says.get("base")
     return found
+
+
+def unsaid_turns(runs: Iterable[Ran]) -> bool:
+    """Whether the record of one of these runs does not say how many turns it finished."""
+    return any(run.turns is None for run in runs)
+
+
+def _turns(run_id: str, said: int | None, used: dict[str, dict[str, Any]]) -> int | None:
+    return used.get(run_id, {}).get("turns") if said is None else said
+
+
+def _with_turns(runs: Iterable[Ran], used: dict[str, dict[str, Any]]) -> list[Ran]:
+    return [run._replace(turns=_turns(run.id, run.turns, used)) for run in runs]
 
 
 def _filled(run: dict[str, Any], used: dict[str, dict[str, Any]]) -> dict[str, Any]:

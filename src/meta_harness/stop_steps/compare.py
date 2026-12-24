@@ -37,8 +37,9 @@ _CHECKLIST = {
 
 _ENDED = {
     past.SAME: "stopped the same way",
-    past.OTHER: "stopped on something else",
+    past.OTHER: "stopped on something else, or further on",
     past.PASSED: "passed",
+    past.WAITS: "left its pull request with no review that passed on record",
     past.CLOSED: "closed another way",
     past.CANCELED: "was canceled",
     past.GOING: "still runs",
@@ -54,17 +55,19 @@ _ASKED = {
     past.TAKEN_IN: "the issue again",
     past.UNSAID: "a start with no record of what it was",
 }
-_WHO = {stops.MUXXY: "Muxxy", stops.PERSON: "a person"}
+_WHO = {stops.MUXXY: "Muxxy", stops.PERSON: "a person", past.UNKNOWN: "someone the records do not name"}
 _BEFORE = {
     "": "the first",
     stops.MUXXY: "after a try of Muxxy's own",
     stops.PERSON: "after a person's try",
+    past.UNKNOWN: "after a try with no record of whose",
 }
 _SAYS = {
     past.NEVER: "The table never offers it",
     past.AFTER: "The table offers it only after a change, such as the end of what stopped the task",
     past.OFFERED: "The table offers it",
-    past.EITHER: "The table offers it for some kinds of retry, and the record does not say which it was",
+    past.EITHER: "The table offers it in some cases only, and the record does not say which this was",
+    past.KEEPS: "The table keeps the steps of today's rules for it",
 }
 
 
@@ -125,10 +128,15 @@ def _add(
     report: Report, conn: psycopg.Connection, events: Any, rows: dict[str, dict[str, Any]], now: datetime | None
 ) -> None:
     """Counts these tasks in the report."""
+    from meta_harness.tasks import store
+
     stories = stops.history(conn, events.read, rows, also=past.ALSO)
     stopped = {task_id: row for task_id, row in rows.items() if row["status"] in stops.STOPPED}
     current = stop_steps.of(stopped.values(), events, now)
     today = facts.today(stopped.values())
+    # One that stopped again meanwhile has steps of two stops, so it is left out.
+    since = {task_id: row["status_changed_at"] for task_id, row in store.rows_of(conn, list(stopped)).items()}
+    current = {id_: found for id_, found in current.items() if since.get(id_) == stopped[id_]["status_changed_at"]}
     for task_id, row in rows.items():
         task = facts.known(row, stories[task_id])
         starts = past.starts(task)

@@ -89,7 +89,7 @@ def _starts(*stops_then: Stop, told: tuple[Told, ...] = (), runs: tuple[Ran, ...
 )
 def test_a_start_with_a_row_says_what_was_asked_for_and_by_whom(step, who, asked):
     [start] = _starts(_answered(0, "max_turns", step, who, has_pull=True))
-    who = stops.MUXXY if who == stops.MUXXY else stops.PERSON
+    who = {stops.MUXXY: stops.MUXXY, "pat": stops.PERSON}.get(who, past.UNKNOWN)
     assert start.kind == Kind("max_turns", True, asked, who)
 
 
@@ -106,6 +106,16 @@ def test_a_start_that_only_an_event_told_names_no_kind_of_retry(step, asked):
     # The event is the same for a stronger model, a higher limit and a plain retry.
     [start] = _starts(replace(_answered(0, "max_turns", step, has_pull=True), id=None))
     assert start.kind.request == asked
+
+
+def test_a_retry_of_muxxys_that_went_on_from_its_work_is_a_plain_one():
+    # One on a stronger model begins from the base, and Muxxy raises no limit with a retry.
+    def asked(step: str, who: str) -> str:
+        [start] = _starts(replace(_answered(0, "WorkerShutdown", step, who), id=None))
+        return start.kind.request
+
+    assert asked(steps.RUN_AGAIN, stops.MUXXY) == steps.RETRY
+    assert asked(steps.RUN_AGAIN, stops.PERSON) == past.AGAIN == asked(steps.RUN_FROM_START, stops.MUXXY)
 
 
 def test_a_start_that_answered_a_cancel_and_the_failure_before_it_is_one_start_after_the_failure():
@@ -134,6 +144,34 @@ def test_who_started_it_on_the_same_thing_before_is_counted_and_a_person_goes_be
     found = _starts(again(0), again(10), again(20, "pat"), again(30), again(40, reading="NoModelKey"))
     assert [start.kind.before for start in found] == ["", stops.MUXXY, stops.MUXXY, stops.PERSON, ""]
 
+    # What nothing tells of a start before is that nobody knows whose it was, and with no start at all there was no try.
+    def after(**answer: Any) -> str:
+        first = replace(_answered(0, "sandbox_broke", steps.RUN_AGAIN), **answer)
+        return _starts(first, again(10))[-1].kind.before
+
+    assert after(answered_by=None, answered_who=None) == past.UNKNOWN
+    assert after(answered_by=None, answered_who=None, answered_at=None) == ""
+
+
+def test_a_start_that_was_canceled_counts_as_a_try_once_it_used_as_much_as_the_run_before_it():
+    def second(usd: str) -> Kind:
+        runs = [{"id": "r-1", "turns": 40, "usd": "2"}]
+        parked = _answered(0, "fix_spend_used", steps.RUN_AGAIN, has_pull=True, runs=runs)
+        canceled = _canceled(9, pr_url=PR, runs=[{"id": "r-2", "turns": 40, "usd": usd}])
+        canceled = replace(canceled, answered_by=steps.RUN_AGAIN, answered_who="pat", answered_at=_at(12))
+        return _starts(parked, canceled)[-1].kind
+
+    assert (second("2").before, second("1").before) == (stops.PERSON, "")
+    assert (past.says(second("2")), past.says(second("1"))) == (past.NEVER, past.OFFERED)
+
+
+def test_a_try_at_other_work_of_the_pull_request_is_none_at_this():
+    def before(work: str) -> str:
+        first = _answered(0, "merge_conflict", steps.RUN_AGAIN, stops.MUXXY, has_pull=True, work_sha=work)
+        return _starts(first, _answered(10, "merge_conflict", steps.RUN_AGAIN, stops.MUXXY, has_pull=True))[-1].kind[4]
+
+    assert (before("w"), before("other")) == (stops.MUXXY, "")
+
 
 def test_a_closed_issue_that_was_opened_again_is_no_start_of_the_stopped_task():
     stop = _answered(0, "max_turns", steps.RUN_AGAIN)
@@ -157,32 +195,59 @@ def test_an_issue_that_was_taken_in_again_is_counted_apart_since_its_words_may_h
 
 def test_how_a_start_ended_is_the_first_thing_that_came_after_it():
     stop = _answered(0, "max_turns", steps.STRONGER)
-    merged, closed = _told(7, "pull_request_merged"), _moved(8, "closed")
+    closed, passed = _moved(8, "closed"), _moved(7, "ready", reason_kind="ready_for_merge")
     ends = {
         "same": _starts(stop, stopped("max_turns", False, 10)),
         "other": _starts(stop, stopped("NoModelKey", False, 10)),
         "canceled": _starts(stop, _canceled(10), told=(_moved(20, "ready"),)),
-        "passed": _starts(stop, _canceled(10), told=(_moved(7, "ready"),)),
+        "passed": _starts(stop, _canceled(10), told=(passed,)),
+        "waits": _starts(stop, _canceled(10), told=(_moved(7, "ready"),)),
         "closed": _starts(stop, told=(closed,)),
         "going": _starts(stop, status="running"),
     }
     assert {name: start.ended for name, [start] in ends.items()} == {name: name for name in ends}
-    assert [start.ended for start in _starts(stop, told=(merged, closed), runs=(_ran(6),))] == [past.PASSED]
 
 
-def test_a_merge_passed_a_start_only_when_the_start_led_to_it():
-    merged, closed = _told(7, "pull_request_merged"), _moved(8, "closed")
-    by_hand = _told(7, "pull_request_merged", merged_by="pat")
+@pytest.mark.parametrize(
+    "status, why, ended",
+    (
+        ("ready", "ready_for_merge", past.PASSED),
+        ("ready", "ready_no_goal", past.PASSED),
+        ("ready", "held_for_approval", past.PASSED),
+        ("ready", "base_failing", past.PASSED),
+        ("ready", "unreviewed", past.WAITS),
+        ("ready", "security_refused", past.WAITS),
+        ("ready", "merge_refused_by_github", past.WAITS),
+        ("ready", None, past.WAITS),
+        ("closed", "merged", past.PASSED),
+        ("closed", "merged_before", past.CLOSED),
+        ("closed", "needs_person", past.CLOSED),
+        ("closed", "already_done", past.CLOSED),
+    ),
+)
+def test_a_start_passed_only_when_a_review_passed_or_its_run_merged_it(status: str, why: str | None, ended: str):
+    stop = _answered(0, "fix_rounds_used", steps.RUN_AGAIN, has_pull=True)
+    [told] = _starts(stop, told=(_moved(8, status, reason_kind=why),))
+    [by_its_row] = _starts(stop, status=status, reason_kind=why)
+    assert (told.ended, by_its_row.ended) == (ended, ended)
 
-    def ended(step: str, *told: Told, runs: tuple[Ran, ...] = ()) -> str:
-        [start] = _starts(_answered(0, "merge_conflict", step, has_pull=True), told=told, runs=runs)
+
+def test_an_older_close_passed_only_when_the_run_told_of_its_merge_before_it():
+    def ended(minute: int, source: str) -> str:
+        told = (_told(minute, "pull_request_merged", source=source), _moved(8, "closed"), _moved(9, "queued"))
+        [start] = _starts(_answered(0, "merge_conflict", steps.MERGE, has_pull=True), told=told)
         return start.ended
 
-    assert ended(steps.RUN_AGAIN, merged, closed) == past.CLOSED, "no run of it had ended"
-    assert ended(steps.RUN_AGAIN, merged, closed, runs=(_ran(4),)) == past.CLOSED, "that run came before it"
-    assert ended(steps.RUN_AGAIN, by_hand, closed, runs=(_ran(6),)) == past.CLOSED, "a person merged it"
-    assert ended(steps.MERGE, merged, closed) == past.PASSED, "a merge may need no run"
-    assert ended(steps.MERGE, by_hand, closed) == past.CLOSED
+    assert ended(7, "run") == past.PASSED
+    assert ended(7, "planner") == past.CLOSED, "the planner only found it"
+    assert ended(12, "run") == past.CLOSED, "that one is of the work after it was opened again"
+
+
+def test_a_task_that_got_past_a_stop_did_not_stop_the_same_way_again():
+    stop = _answered(0, "max_turns", steps.STRONGER)
+    assert [start.ended for start in _starts(stop, stopped("max_turns", True, 10))] == [past.OTHER]
+    opened = _told(7, "pull_request_opened", pr_url=PR)
+    assert [start.ended for start in _starts(stop, stopped("max_turns", False, 10), told=(opened,))] == [past.OTHER]
 
 
 def test_a_start_costs_what_its_own_runs_did():
@@ -226,6 +291,17 @@ def test_a_start_costs_what_its_own_runs_did():
         (Kind("fix_rounds_used", True, steps.HIGH, stops.MUXXY), past.OFFERED),
         (Kind("fix_rounds_used", True, steps.RESTART, stops.PERSON), past.OFFERED),
         (Kind("pull_left_closed", True, steps.RETRY, stops.PERSON), past.NEVER),
+        # A person may close the pull request, and Muxxy may have a later step left and not the one before it.
+        (Kind("check_stopped", True, steps.RESTART, stops.PERSON), past.AFTER),
+        (Kind("pull_left_closed", True, steps.RESTART, stops.PERSON), past.OFFERED),
+        (Kind("conflict_unresolved", True, steps.RESTART, stops.MUXXY), past.OFFERED),
+        # A task that is held keeps the steps of today's rules.
+        (Kind("sent_back", True, steps.MORE, stops.PERSON), past.KEEPS),
+        # What no record says may be anything, unless that comes to one answer.
+        (Kind("sandbox_broke", False, steps.RETRY, past.UNKNOWN), past.OFFERED),
+        (Kind("sandbox_broke", False, steps.RETRY, stops.MUXXY, past.UNKNOWN), past.EITHER),
+        (Kind(table.UNKNOWN, False, steps.RETRY, past.UNKNOWN), past.EITHER),
+        (Kind("fix_rounds_used", True, past.AGAIN, stops.MUXXY), past.EITHER),
     ),
 )
 def test_the_table_says_of_each_kind_of_start_what_its_own_rules_do(kind: Kind, says: str):
@@ -263,6 +339,46 @@ def test_stops_from_before_the_table_are_read_from_their_events_with_the_start_a
         ("canceled", None, steps.RUN_AGAIN, stops.PERSON, None),
         ("review_unresolved", "fix_rounds_used", steps.START_OVER, stops.PERSON, PR),
     ]
+
+
+def test_a_start_that_no_event_told_is_known_by_the_task_leaving_its_stop(conn):
+    """The Task Manager's retry from the base told of itself with a null that the event service refused, until today."""
+    task_id = _new(conn)
+    changed = "task_status_changed"
+    failed = _event(task_id, changed, 1, **{"from": "running", "to": "failed", "reason_kind": "max_turns"})
+    queued = _event(task_id, changed, 2, **{"from": "failed", "to": "queued"})
+    ran = _event(task_id, changed, 3, **{"from": "queued", "to": "running"})
+    ready = _event(task_id, changed, 4, **{"from": "running", "to": "ready"})
+    merge = _event(task_id, "task_retried", 5, action="merge", resume="merge", retries=1)
+
+    def answered(*events: dict[str, Any]) -> tuple[Any, ...]:
+        [stop] = _history(conn, task_id, *events).stops
+        return stop.answered_by, stop.answered_who, stop.answered_at is not None
+
+    assert answered(failed, queued, ran, ready, merge) == (None, None, True)
+    assert answered(failed, ran, ready, merge) == (None, None, False), "and that merge was asked of a later one"
+    assert answered(failed, queued, _event(task_id, "task_driven", 2.1, action="retry", why="w", drives=1)) == (
+        steps.RUN_FROM_START,
+        stops.MUXXY,
+        True,
+    )
+
+
+def test_a_cancels_answer_is_not_given_to_a_failure_the_task_had_left_before_it(conn):
+    task_id = _new(conn)
+    store.set_status(conn, task_id, "canceled", "stopped by hand")
+    store.requeue(conn, task_id, "retry", None, "pat")
+    changed = "task_status_changed"
+    failed = _event(task_id, changed, -9, **{"from": "running", "to": "failed", "reason_kind": "max_turns"})
+    queued = _event(task_id, changed, -8, **{"from": "failed", "to": "queued"})
+    assert [stop.answered_by for stop in _history(conn, task_id, failed, queued).stops] == [None, steps.RUN_FROM_START]
+
+
+def test_the_turns_of_an_older_run_are_read_from_its_events_for_a_past_stop_too(conn):
+    task_id = _new(conn)
+    run_id = _run(conn, task_id, 1, 2, turns=None)
+    turns = [_event(task_id, "turn_finished", 1 + n / 10, run_id) for n in range(3)]
+    assert [run.turns for run in _history(conn, task_id, *turns).runs] == [3]
 
 
 def test_a_failure_with_no_start_told_before_it_is_never_given_the_next_ones(conn):
@@ -341,7 +457,7 @@ def test_each_kind_of_start_is_printed_with_how_it_ended_and_what_the_table_says
         "    passed: 1\n"
         "    noted as not offered, and it passed: 1\n"
         "  Muxxy asked for a stronger model, after a try of Muxxy's own: 1. The table offers it\n"
-        "    stopped on something else: 1\n"
+        "    stopped on something else, or further on: 1\n"
     ) in printed
 
 
@@ -471,6 +587,23 @@ def test_a_task_that_moves_while_the_command_reads_hides_no_other(conn, monkeypa
     found = compare.read(conn, _asks_events(monkeypatch))
     assert sorted(each for batch in read for each in batch) == sorted(tasks) and len(read) == 2
     assert {each.task_id for each in found.tasks} == set(tasks) - {read[0][0]}, "that one is stopped no more"
+
+
+def test_a_task_that_stops_again_while_the_command_reads_is_not_compared(conn, monkeypatch):
+    conn.execute("TRUNCATE tasks.task CASCADE")
+    task_id = _new(conn)
+    store.set_status(conn, task_id, "running")
+    store.set_status(conn, task_id, "failed", "it ran out", reason_kind="max_turns")
+    events, today = _asks_events(monkeypatch), facts.today
+    assert [each.task_id for each in compare.read(conn, events).tasks] == [task_id]
+
+    def moves(rows: Any) -> Any:
+        found = today(rows)
+        store.set_status(conn, task_id, "canceled", "stopped by hand")
+        return found
+
+    monkeypatch.setattr(facts, "today", moves)
+    assert compare.read(conn, events).tasks == [], "its steps would be of two stops"
 
 
 def test_a_read_that_would_write_fails_and_writes_nothing(conn, monkeypatch):

@@ -1,5 +1,6 @@
 """Remedies: every one the rules can name has a module, and every try is recorded in one fixed shape."""
 
+import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
@@ -493,3 +494,33 @@ async def test_a_send_back_for_its_review_says_whether_a_review_follows():
         "sent it back for another review",
         "its checks and review run again, and a fix run fixes what they find",
     ), "with no facts, the words are as before"
+
+
+def test_the_record_as_of_a_moment_leaves_out_what_was_written_since():
+    """What a task had left before a start is worked out after it, when the start's own try may be on record."""
+    task_id, ref = f"t-{uuid.uuid4().hex[:8]}", f"VL-{uuid.uuid4().hex[:8]}"
+    record = {"task_id": task_id, "ref": ref, "goal_id": "g-as-of", "situation": "s", "because": "it ran out"}
+    record |= {"remedy": "split", "try": 1, "of": 3, "outcome": "failed", "did": "d", "next": "n"}
+    refused = record | {"error": f"{ledger.REFUSED}00: no"}
+
+    def counts() -> tuple[int, int, int, str | None]:
+        return (
+            ledger.tries(task_id, "split"),
+            ledger.refused_in_a_row(task_id, "split"),
+            ledger.tries_for_issue(ref, "split"),
+            ledger.finding(task_id, "split", "it ran out"),
+        )
+
+    ledger.write(refused | {"finding": "before"})
+    ledger.write(record | {"outcome": "started", "error": None, "finding": "before"})
+    ledger.write(refused | {"finding": "before"})
+    with db.connect(autocommit=True) as conn:
+        at = conn.execute("SELECT clock_timestamp()").fetchone()[0]
+    ledger.write(refused | {"finding": "since"})
+    ledger.write(record | {"outcome": "started", "error": None, "finding": "since"})
+    ledger.write(refused | {"finding": "since"})
+    ledger.write(refused | {"finding": "since"})
+
+    with ledger.as_of(at):
+        assert counts() == (1, 1, 3, "before")
+    assert counts() == (2, 2, 7, "since"), "and outside it the record is read as it is now"

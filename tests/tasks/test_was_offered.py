@@ -16,6 +16,7 @@ from meta_harness.tasks import store
 from .test_read_only_tasks import _for
 from .test_stop_routes import PR, _move, _of, _stops, nobody_asking  # noqa: F401
 from .test_task_service import SERVICE_KEY, _as, _task, api, events, migrated  # noqa: F401
+import goal_rows
 from read_only import person
 
 pytestmark = pytest.mark.db
@@ -140,7 +141,7 @@ def test_the_model_that_the_start_itself_was_sent_to_is_not_one_the_task_had_tri
 
 def test_a_start_of_a_task_that_had_not_stopped_is_left_alone(api, told, monkeypatch):  # noqa: F811
     asked = []
-    monkeypatch.setattr(noted, "_note", lambda _, before: asked.append(before["status"]))
+    monkeypatch.setattr(noted, "_note", lambda _, start: asked.append(start.before["status"]))
     owner = person("user")
     task_id = _of(owner, api, "running")
     _move(api, task_id, "ready", pr_url=PR, head_sha="opened")
@@ -148,12 +149,68 @@ def test_a_start_of_a_task_that_had_not_stopped_is_left_alone(api, told, monkeyp
     assert asked == []
 
 
-def test_a_try_that_muxxy_took_counts_as_one_it_had(api, told, monkeypatch):  # noqa: F811
-    """The Task Manager writes a try down right after it, so its own list may be ahead of what is worked out here."""
-    monkeypatch.setattr(facts, "_tries", lambda task, together: {"own_left": frozenset()})
+def test_a_try_that_muxxy_took_is_offered_only_when_today_s_rules_left_it_one(api, told):  # noqa: F811
+    """The Task Manager writes a try down right after its start, so the record may name it by the time this is asked."""
+    from meta_harness.supervisor import ledger
+
+    def noted(remedy: str, before: bool) -> bool | None:
+        task_id = _parked(api, person("user"))
+        with db.connect(autocommit=True) as conn:
+            goal_id = store.get(conn, task_id)["goal_id"]
+        record = {"situation": "s", "because": "b", "did": "d", "next": "n", "error": None, "outcome": "started"}
+        ledger.write({"task_id": task_id, "goal_id": goal_id, "remedy": remedy, "try": 1, "of": 1, **record})
+        if not before:
+            with db.connect(autocommit=True) as conn:
+                conn.execute(
+                    "UPDATE supervisor.remedy SET created_at = now() + interval '1 hour' WHERE task_id = %s", (task_id,)
+                )
+        _send(api, task_id, "drive", _as(SERVICE_KEY), why="it can", action="restart")
+        return _last(task_id).was_offered
+
+    assert (noted("start_over", before=False), noted("start_over", before=True)) == (True, False)
+
+
+def test_a_retry_of_muxxys_long_after_the_stop_is_not_taken_for_one_the_table_offers(api, told):  # noqa: F811
     task_id = _of(person("user"), api)
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE tasks.task SET status_changed_at = now() - interval '25 hours' WHERE id = %s", (task_id,))
+        conn.execute("UPDATE tasks.stop SET at = now() - interval '25 hours' WHERE task_id = %s", (task_id,))
     _drive(api, task_id, "retry")
-    assert _last(task_id).was_offered is True
+    assert _last(task_id).was_offered is False
+
+
+def test_a_start_reads_nothing_for_the_note_until_it_is_saved(api, told, monkeypatch):  # noqa: F811
+    order = []
+    requeue, session = store.requeue, db.session
+    monkeypatch.setattr(store, "requeue", lambda *args, **kwargs: (requeue(*args, **kwargs), order.append("saved"))[0])
+    monkeypatch.setattr(db, "session", lambda *args, **kwargs: (order.append("read"), session(*args, **kwargs))[1])
+    owner = person("user")
+    task_id = _of(owner, api)
+    order.clear()
+    _send(api, task_id, "retry", _for(owner, "user"))
+    assert _last(task_id).was_offered is not None and order.index("saved") < order.index("read")
+
+
+def test_a_start_is_noted_on_the_stops_it_answered_and_on_no_other_requests(api, offers, monkeypatch):  # noqa: F811
+    """A service takes the issue in again with new words, and the task is canceled, while a retry waits for its turn."""
+    owner = person("user")
+    with db.connect(autocommit=True) as conn:
+        body = _task(words="a", goal_id=goal_rows.insert(conn, owner, label=None))
+    task_id = api.post("/v1/tasks", json=body, headers=_as(SERVICE_KEY)).json()["id"]
+    _move(api, task_id, "running")
+    _move(api, task_id, "failed", reason="it broke", reason_kind="sandbox_broke")
+    offers(steps.RUN_AGAIN)
+    requeue = store.requeue
+
+    def waits(*args: Any, **kwargs: Any) -> Any:
+        monkeypatch.setattr(store, "requeue", requeue)
+        assert api.post("/v1/tasks", json=body | {"words": "b"}, headers=_as(SERVICE_KEY)).status_code == 200
+        _move(api, task_id, "canceled")
+        return requeue(*args, **kwargs)
+
+    monkeypatch.setattr(store, "requeue", waits)
+    _send(api, task_id, "retry", _for(owner, "user"))
+    assert [(stop.status, stop.was_offered) for stop in _stops(task_id)] == [("failed", None), ("canceled", True)]
 
 
 def test_a_cancel_and_the_failure_before_it_have_one_answer_and_an_earlier_stop_keeps_its_own(api, offers):  # noqa: F811
@@ -244,6 +301,30 @@ def test_a_limit_is_raised_from_the_one_a_task_with_none_of_its_own_runs_with(ap
     assert found == [(steps.SPEND_MORE, True), (steps.RUN_FROM_START, False)]
 
 
+def test_the_settings_that_say_whether_a_limit_went_up_are_read_before_the_task_is_locked(api, offers, monkeypatch):  # noqa: F811
+    from meta_harness.run_service import task_activities
+
+    limits, stood = task_activities.limits, []
+
+    def reads() -> task_activities.Limits:
+        with db.connect() as conn:
+            conn.execute("SELECT 1 FROM tasks.task WHERE id = %s FOR UPDATE NOWAIT", (task_id,))
+            stood.append(store.get(conn, task_id)["status"])
+        return limits()
+
+    monkeypatch.setattr(task_activities, "limits", reads)
+    offers(steps.SPEND_MORE)
+    owner = person("user")
+    task_id = _of(owner, api)
+    _set(task_id, "max_usd", 5)
+    _send(api, task_id, "retry", _for(owner, "user"), max_usd=7)
+    assert stood[0] == "failed" and _last(task_id).answered_by == steps.SPEND_MORE
+    task_id = _parked(api, owner)
+    stood.clear()
+    _send(api, task_id, "restart", _for(owner, "user"), max_usd=7)
+    assert "review_unresolved" not in stood, "a start over is one whatever its limit"
+
+
 @pytest.mark.parametrize(
     "body, own",
     (
@@ -332,15 +413,6 @@ def test_a_table_that_fails_stops_no_start_and_is_no_problem_of_muxxys(api, even
     said = [message for level, message in _logged(caplog) if "was not noted" in message and level == logging.INFO]
     assert len(said) == 2 and task_id in said[0] and "RuntimeError: the table broke" in said[0]
     assert not [each for each in caplog.records if each.name.startswith("meta_harness.passes")]
-
-
-def test_a_task_that_cannot_be_read_first_is_started_all_the_same(api, monkeypatch, caplog):  # noqa: F811
-    monkeypatch.setattr(store, "rows_of", _breaks)
-    owner = person("user")
-    task_id = _of(owner, api)
-    with caplog.at_level(logging.INFO):
-        _send(api, task_id, "retry", _for(owner, "user"))
-    assert _last(task_id).answered_by == steps.RUN_AGAIN and _last(task_id).was_offered is None
 
 
 def test_one_more_than_are_worked_out_at_once_is_left_out(api, offers, monkeypatch, caplog):  # noqa: F811

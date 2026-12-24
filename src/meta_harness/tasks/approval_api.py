@@ -541,7 +541,7 @@ def register(
         when it changes a protected file, and then the merge. It waits for the sysadmin again when that fails."""
         press = await approving.pressing(task_id, who, YOLO, (body or PressIn()).head)
         assert press is not None
-        return await noted.started(events, task_id, lambda: queue(task_id, press, who, True))
+        return await noted.started(events, lambda: queue(task_id, press, who, True))
 
     @app.post("/v1/tasks/{task_id}/approval/review", status_code=202)
     async def review_again(
@@ -550,7 +550,7 @@ def register(
         """Send the change through one more review round, at the same commit too. It then waits again."""
         press = await approving.pressing(task_id, who, REVIEW, (body or PressIn()).head)
         assert press is not None
-        return await noted.started(events, task_id, lambda: queue(task_id, press, who, False))
+        return await noted.started(events, lambda: queue(task_id, press, who, False))
 
     @app.post("/v1/tasks/{task_id}/approval/send-back", status_code=202)
     async def send_back(task_id: str, body: SendBackIn, who: inbound.Caller = Depends(caller)) -> dict[str, Any]:

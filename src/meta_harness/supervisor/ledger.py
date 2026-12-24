@@ -4,6 +4,10 @@ Both carry the same fixed record (remedies/__init__.py), with its three sentence
 page, the planner's update, a model) learns why a task was stuck, what was done and what comes next.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import datetime
 from typing import Any
 
 from psycopg.rows import dict_row
@@ -15,6 +19,20 @@ COLUMNS = "task_id, ref, goal_id, situation, remedy, try, of, outcome, because, 
 # The remedy the model that reads failures is recorded under (supervisor/loop.py _failure, diagnose.py): its finding is
 # what it read the failure as, keyed by the failure's reason (`because`).
 DIAGNOSE = "diagnose"
+
+# The moment the record is read as of, None for now (`as_of`).
+_until: ContextVar[datetime | None] = ContextVar("the record of remedies as of", default=None)
+
+
+@contextmanager
+def as_of(at: datetime) -> Iterator[None]:
+    """Counts and finds, inside, what was on record just before this moment. The Task Manager writes a try down after the
+    start it made, so what was left before that start is read without it."""
+    token = _until.set(at)
+    try:
+        yield
+    finally:
+        _until.reset(token)
 
 
 def write(record: dict[str, Any]) -> None:
@@ -58,8 +76,9 @@ def tries(task_id: str, remedy: str) -> int:
     """How many times the remedy was applied to the task: its tries that did not fail to be applied."""
     with db.session(autocommit=True) as conn:
         found = conn.execute(
-            "SELECT count(*) FROM supervisor.remedy WHERE task_id = %s AND remedy = %s AND outcome <> 'failed'",
-            (task_id, remedy),
+            "SELECT count(*) FROM supervisor.remedy WHERE task_id = %s AND remedy = %s AND outcome <> 'failed' "
+            "AND created_at < coalesce(%s::timestamptz, 'infinity')",
+            (task_id, remedy, _until.get()),
         ).fetchone()
     return int(found[0])
 
@@ -84,8 +103,9 @@ def refused_in_a_row(task_id: str, remedy: str) -> int:
     with db.session(autocommit=True) as conn:
         rows = conn.execute(
             "SELECT outcome, error FROM supervisor.remedy WHERE task_id = %s AND remedy = %s "
-            "AND created_at > now() - make_interval(hours => %s) ORDER BY id DESC LIMIT %s",
-            (task_id, remedy, REFUSED_WITHIN_HOURS, REFUSALS + 1),
+            "AND created_at > now() - make_interval(hours => %s) AND created_at < coalesce(%s::timestamptz, 'infinity') "
+            "ORDER BY id DESC LIMIT %s",
+            (task_id, remedy, REFUSED_WITHIN_HOURS, _until.get(), REFUSALS + 1),
         ).fetchall()
     count = 0
     for outcome, error in rows:
@@ -118,7 +138,9 @@ def tries_for_issue(ref: str, remedy: str) -> int:
     failing on an issue stops at its limit instead of trying each pass."""
     with db.session(autocommit=True) as conn:
         found = conn.execute(
-            "SELECT count(*) FROM supervisor.remedy WHERE ref = %s AND remedy = %s", (ref, remedy)
+            "SELECT count(*) FROM supervisor.remedy WHERE ref = %s AND remedy = %s "
+            "AND created_at < coalesce(%s::timestamptz, 'infinity')",
+            (ref, remedy, _until.get()),
         ).fetchone()
     return int(found[0])
 
@@ -128,8 +150,8 @@ def finding(task_id: str, remedy: str, because: str) -> str | None:
     with db.session(autocommit=True) as conn:
         found = conn.execute(
             "SELECT finding FROM supervisor.remedy WHERE task_id = %s AND remedy = %s AND because = %s "
-            "ORDER BY id DESC LIMIT 1",
-            (task_id, remedy, because),
+            "AND created_at < coalesce(%s::timestamptz, 'infinity') ORDER BY id DESC LIMIT 1",
+            (task_id, remedy, because, _until.get()),
         ).fetchone()
     return found[0] if found else None
 

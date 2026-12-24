@@ -2,7 +2,7 @@
 
 import logging
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -205,6 +205,33 @@ def test_a_merge_comes_first_only_at_the_commit_a_review_passed(conn):
     assert not {steps.MERGE, steps.MERGE_AS_IS} & set(names), "its security review did not pass"
 
 
+def test_the_verdict_of_a_person_stands_though_their_event_was_heard_before_the_agents(conn):
+    """Two services tell of a review, so what they told arrives in either order."""
+    _, _, task_id = _held(conn)
+    _parks(conn, task_id)
+    found = _review(task_id, 1, "head", "clean", round=1, findings=0)
+    theirs = [
+        _event(task_id, "operator_review_claimed", 2),
+        _event(task_id, "operator_review_submitted", 3, verdict="changes", kept=0, findings=1),
+    ]
+    assert not _facts(conn, task_id, *theirs, found).review_passed
+    assert _facts(conn, task_id, found).review_passed
+
+
+def test_a_review_that_an_approver_asked_to_have_again_passed_nothing(conn, monkeypatch):
+    from meta_harness.tasks import approvals
+
+    _, _, task_id = _held(conn)
+    _parks(conn, task_id)
+    asked = {"round_asked_at": test_stops.NOW - timedelta(minutes=5)}
+    monkeypatch.setattr(approvals.muxxy_devs, "holds_changes", lambda: True)
+    monkeypatch.setattr(approvals, "get", lambda conn, id_: asked)
+    assert not _facts(conn, task_id, _review(task_id, -10, "head")).review_passed
+    assert _facts(conn, task_id, _review(task_id, -1, "head")).review_passed
+    asked["round_asked_at"] = test_stops.NOW
+    assert _facts(conn, task_id, _review(task_id, -10, "head")).review_passed, "that start is what this is asked of"
+
+
 def test_work_pushed_since_the_stop_is_reviewed_first(conn):
     _, _, task_id = _held(conn)
     _parks(conn, task_id)
@@ -305,6 +332,51 @@ def test_a_task_that_was_just_started_again_takes_no_room_from_itself(conn):
     assert room is not None and facts.just_before(before, _Events(spent_since), stop.answered_at)[1].share == room
 
 
+def test_what_a_goals_other_tasks_did_after_a_start_is_none_of_what_was_known_before_it(conn, monkeypatch):
+    from meta_harness.supervisor import first_change
+
+    monkeypatch.setattr(first_change, "due", lambda goal, task: False)
+    goal_id, _, task_id = _held(conn, max_usd=10)
+    other = _new(conn, goal_id=goal_id)
+    store.set_status(conn, other, "running")
+    store.set_status(conn, other, "ready", pr_url=PR)
+    conn.execute("UPDATE tasks.task SET repo = 'o/after' WHERE id = ANY(%s)", ([other, task_id],))
+    _needs(conn, task_id)
+    before = store.rows_of(conn, [task_id])[task_id]
+    _again(conn, task_id)
+    store.set_status(conn, other, "closed", "its pull request merged", reason_kind="merged")
+    [stop] = [each for each in stops.saved(conn, [task_id])[task_id] if each.answered_at]
+
+    assert stop.answered_at is not None
+
+    def known(at: datetime) -> tuple[bool, Decimal | None]:
+        told = _event(other, "pull_request_merged", 0), _event(other, "attempt_finished", 0, spent_usd="3")
+        events = _Events(*(each | {"time_utc": at.isoformat()} for each in told))
+        found = facts.just_before(before, events, stop.answered_at)[1]
+        return found.change.merged, found.share
+
+    while_stopped = stop.at + (stop.answered_at - stop.at) / 2
+    (merged, left), (merged_since, left_then) = known(while_stopped), known(stop.answered_at)
+    assert (merged, merged_since) == (True, False)
+    assert (left, left_then) == (Decimal(8), Decimal(10)), "a tenth over its budget, less what was spent by then"
+
+
+def test_a_task_of_the_same_goal_that_started_meanwhile_holds_its_share(conn):
+    """Both were stopped when the page asked for both."""
+    goal_id, _, task_id = _held(conn, max_usd=10)
+    _ends(conn, task_id, "sandbox_broke")
+    beside = _new(conn, goal_id=goal_id)
+    store.set_status(conn, beside, "running")
+    _ends(conn, beside, "sandbox_broke")
+    asked = [store.get(conn, each) for each in (task_id, beside)]
+    alone = facts.read(asked, _Events(), test_stops.NOW)[task_id][1].share
+    _again(conn, beside)
+    goal_grants.reserve(conn, beside, goal_id, Decimal(6))
+    found = facts.read(asked, _Events(), test_stops.NOW)
+    assert list(found) == [task_id] and alone is not None
+    assert found[task_id][1].share is not None and found[task_id][1].share < alone
+
+
 # What only a person can give.
 
 
@@ -349,6 +421,28 @@ def test_an_unread_failure_waits_from_when_a_model_could_first_read_it(conn, mon
     outside.gave_up("model_provider")
     outside.gave_up("model_provider")
     assert _of(conn, task_id, later=360).reads_as == "unread", "no model answers now"
+
+
+def test_a_key_counts_for_an_unread_failure_only_when_a_model_that_reads_those_runs_on_it(conn, monkeypatch):
+    from meta_harness.config import ai_models
+    from meta_harness.planner import user_keys_api
+
+    _, _, task_id = _held(conn)
+    store.set_status(conn, task_id, "failed", "something new went wrong", reason_kind="new_code")
+
+    def at(minutes: float) -> dict[str, str]:
+        return {"set_at": (test_stops.NOW + timedelta(minutes=minutes)).isoformat()}
+
+    held = {"openai": at(-900)}
+    monkeypatch.setattr(ai_models, "call_models", lambda job: ["claude:claude-haiku-5-5"] if job == "report" else None)
+    monkeypatch.setattr(user_keys_api, "standing", lambda email: user_keys_api.PROFILE)
+    monkeypatch.setattr(user_keys_api, "held", lambda email: held)
+    assert _of(conn, task_id, later=300).names == (steps.ADD_MODEL_KEY,), "that key pays for another provider's models"
+    held["anthropic"] = at(200)
+    since = _facts(conn, task_id).readable_since
+    assert since is not None and since.isoformat() == held["anthropic"]["set_at"]
+    held["openai"] = at(290)
+    assert _facts(conn, task_id).readable_since == since, "a key for something else changes nothing"
 
 
 def test_a_task_that_used_no_connection_says_nothing_of_one(conn):
@@ -451,6 +545,22 @@ def test_a_merge_counts_from_when_it_was_told_and_not_from_when_its_task_closed(
     assert _of(conn, task_id, _event(other, "pull_request_merged", 5)).own == steps.RUN_AGAIN
 
 
+def test_a_merge_that_the_stopped_run_began_from_is_no_news_to_it(conn, monkeypatch):
+    """The planner may find a merge made by hand long after it, and tells of it then."""
+    from meta_harness.supervisor import first_change
+
+    monkeypatch.setattr(first_change, "due", lambda goal, task: False)
+    _, _, other = _held(conn)
+    store.set_status(conn, other, "ready", pr_url=PR)
+    _, _, task_id = _held(conn)
+    conn.execute("UPDATE tasks.task SET repo = 'o/found' WHERE id = ANY(%s)", ([other, task_id],))
+    _run(conn, task_id, 1, 2, base_sha="m1")
+    _needs(conn, task_id)
+    store.set_status(conn, other, "closed", "its pull request merged", reason_kind="merged")
+    assert _of(conn, task_id, _event(other, "pull_request_merged", 5, merge_sha="m1")).own == ""
+    assert _of(conn, task_id, _event(other, "pull_request_merged", 5, merge_sha="m2")).own == steps.RUN_AGAIN
+
+
 def test_a_task_that_stops_again_while_it_is_read_is_read_again(conn, monkeypatch):
     _, _, task_id = _held(conn)
     _, first, _ = _held(conn)
@@ -475,6 +585,28 @@ def test_a_task_that_stops_again_while_it_is_read_is_read_again(conn, monkeypatc
 
     monkeypatch.setattr(store, "rows_of", moves)
     assert _of(conn, task_id).reads_as == "sandbox_broke" and len(reads) == 2
+
+
+def test_the_events_of_a_task_that_stops_again_while_it_is_read_are_read_again_too(conn):
+    """Its second run may have spent what the goal had left."""
+    _, _, task_id = _held(conn, max_usd=10)
+    _ends(conn, task_id, "sandbox_broke")
+    then = store.get(conn, task_id)
+    events = _Events()
+
+    class Moves:
+        """The event service, whose first answer is from before the task ran again and stopped."""
+
+        def read(self, *args: Any, **filters: str) -> dict[str, Any]:
+            page = events.read(*args, **filters)
+            if not events.events:
+                _again(conn, task_id)
+                _ends(conn, task_id, "sandbox_broke")
+                events.events.append({"position": 1, **_event(task_id, "attempt_finished", 0, spent_usd="11")})
+            return page
+
+    found = facts.read([then], Moves(), test_stops.NOW)[task_id][1]
+    assert found.share == 0 and len(found.streak) == 2
 
 
 def test_two_tasks_that_wait_for_each_other_each_offer_the_goal(conn):
@@ -599,10 +731,11 @@ def test_with_no_events_a_canceled_task_offers_nothing_and_says_so(conn, caplog)
     _, _, task_id = _held(conn)
     _ends(conn, task_id)
     store.request_cancel(conn, task_id, "stop", ended=Ended("person", "pat"))
-    with caplog.at_level(logging.WARNING):
+    with caplog.at_level(logging.INFO):
         found = _of(conn, task_id, client=_Down())
     assert (found.says, found.names, found.unread) == ("not_read", (), ("stops",))
-    assert "does not answer" in caplog.text
+    said = [each for each in caplog.records if "does not answer" in each.getMessage()]
+    assert said and {each.levelno for each in said} == {logging.INFO}, "nothing acts on it yet, so it is no problem"
 
 
 def test_with_no_events_a_failed_task_offers_no_run_and_names_what_is_missing(conn):

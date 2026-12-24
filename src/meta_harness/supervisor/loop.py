@@ -125,14 +125,18 @@ UNREAD = "unread"
 NO_KEY = "no_key"
 
 
+# Reads where a closed pull request stood, None when that cannot be known.
+type Stands = Callable[[], Awaitable[Commits | None]]
+
+
 class Workflows(Protocol):
     async def state(self, task_id: str) -> str:
         """running, ended, none or unknown (rules.WORKFLOWS)."""
         ...
 
-    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str, stood: Commits | None) -> bool:
+    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str, stands: Stands | None) -> bool:
         """Stops the task's run because its pull request ended outside Muxxy, and the run ends the task as that end.
-        stood: where the pull request stood then, None when that is not known. False when no workflow is running to
+        stands: reads where the pull request stood then, None for one that merged. False when no workflow is running to
         stop. Raises WorkflowUnreachable when Temporal does not answer."""
         ...
 
@@ -193,11 +197,14 @@ class TemporalWorkflows:
         outside.worked("temporal")
         return "running" if described.status in (None, WorkflowExecutionStatus.RUNNING) else "ended"
 
-    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str, stood: Commits | None) -> bool:
+    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str, stands: Stands | None) -> bool:
         """Cancels the task's RunTask workflow with a reason that names its pull request's end (pulls.cancel_reason).
         The run stops and is counted as for any cancel, and the workflow ends the task as merged or as closed. Where
         the pull request stood goes ahead of the cancel as a signal of its own: a worker from before it ignores that
-        one, and still reads the reason. The cancel goes out whatever becomes of that signal."""
+        one, and still reads the reason. The cancel goes out whatever becomes of that signal.
+
+        Reading and telling it take a while, and a task that starts again has a workflow of the same id. So both go to
+        the run that was there before the read, and never to one that began since."""
         from temporalio.service import RPCError, RPCStatusCode
 
         from meta_harness.run_service import start
@@ -206,8 +213,11 @@ class TemporalWorkflows:
             if self._client is None:
                 self._client = await start.client()
             workflow = self._client.get_workflow_handle(task_id)
-            if stood is not None:
-                await _say_stood(workflow, stood)
+            if stands is not None:
+                run_id = (await workflow.describe()).run_id
+                workflow = self._client.get_workflow_handle(task_id, run_id=run_id)
+                if (stood := await stands()) is not None:
+                    await _say_stood(workflow, stood)
             await workflow.cancel(reason=pulls.cancel_reason(state, pr_url))
         except RPCError as err:
             if err.status == RPCStatusCode.NOT_FOUND:

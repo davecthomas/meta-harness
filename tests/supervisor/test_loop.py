@@ -130,9 +130,9 @@ class Workflows:
     async def state(self, task_id):
         return self.states.get(task_id, "none")
 
-    async def end_at_pull_request(self, task_id, state, pr_url, stood):
+    async def end_at_pull_request(self, task_id, state, pr_url, stands):
         self.stopped.append((task_id, state, pr_url))
-        self.stood = stood
+        self.stood = await stands() if stands is not None else None
         return self.states.get(task_id) == "running"
 
 
@@ -1073,46 +1073,84 @@ async def test_a_run_stopped_at_a_closed_pull_request_is_told_where_that_stood(w
     assert workflows.stopped == [(closed["id"], "closed", closed["pr_url"])] and workflows.stood == Commits("abc", "w1")
 
 
-class _Handle:
-    """A task's workflow, as the Task Manager's Temporal client reaches it."""
+class _Temporal:
+    """Temporal with one task's workflows, which share an id, as the Task Manager's client reaches them. ran: the run ids,
+    the newest last. sent: what each was sent."""
 
-    def __init__(self) -> None:
-        self.sent: list[tuple[str, Any]] = []
+    def __init__(self, tell: Any = None) -> None:
+        self.ran = ["run-1"]
+        self.sent: list[tuple[str, str, Any]] = []
+        self.tell = tell
 
-    async def signal(self, name: str, *, args: list[str]) -> None:
-        self.sent.append((name, args))
+    def get_workflow_handle(self, task_id: str, *, run_id: str | None = None) -> Any:
+        async def signal(name: str, *, args: list[str]) -> None:
+            if self.tell is not None:
+                await self.tell()
+            self.sent.append((run_id or self.ran[-1], name, args))
 
-    async def cancel(self, *, reason: str) -> None:
-        self.sent.append(("cancel", reason))
+        async def cancel(*, reason: str) -> None:
+            if run_id not in (None, self.ran[-1]):
+                raise RPCError("that run has ended", RPCStatusCode.NOT_FOUND, b"")
+            self.sent.append((run_id or self.ran[-1], "cancel", reason))
+
+        async def describe() -> Any:
+            return SimpleNamespace(run_id=self.ran[-1])
+
+        return SimpleNamespace(signal=signal, cancel=cancel, describe=describe)
+
+
+def _reached(monkeypatch: pytest.MonkeyPatch, temporal: _Temporal) -> TemporalWorkflows:
+    workflows = TemporalWorkflows()
+    monkeypatch.setattr(workflows, "_client", temporal)
+    return workflows
+
+
+async def _stands() -> Commits:
+    return Commits("h1", "w1")
+
+
+_CLOSED = f"https://github.com/{REPO}/pull/61"
 
 
 async def test_where_the_pull_request_stood_reaches_the_workflow_before_its_cancel(monkeypatch):
-    handle = _Handle()
-    workflows = TemporalWorkflows()
-    monkeypatch.setattr(workflows, "_client", SimpleNamespace(get_workflow_handle=lambda task_id: handle))
-    url = f"https://github.com/{REPO}/pull/61"
-    cancel = ("cancel", pulls.cancel_reason("closed", url))
-    assert await workflows.end_at_pull_request("t-1", "closed", url, Commits("h1", "w1"))
-    assert handle.sent == [("pull_stood", ["h1", "w1"]), cancel]
-    assert await workflows.end_at_pull_request("t-1", "closed", url, None)
-    assert handle.sent[2:] == [cancel], "nothing is said when it is not known"
+    async def unknown() -> None:
+        return None
+
+    cancel = ("run-1", "cancel", pulls.cancel_reason("closed", _CLOSED))
+    sent = []
+    for stands in (_stands, unknown, None):
+        temporal = _Temporal()
+        assert await _reached(monkeypatch, temporal).end_at_pull_request("t-1", "closed", _CLOSED, stands)
+        sent.append(temporal.sent)
+    assert sent == [[("run-1", "pull_stood", ["h1", "w1"]), cancel], [cancel], [cancel]]
+
+
+@pytest.mark.parametrize("when", ["it is read", "it is told"])
+async def test_a_run_that_began_since_is_never_canceled_for_the_pull_request_of_the_one_before(monkeypatch, when: str):
+    async def begins_again() -> None:
+        temporal.ran.append("run-2")
+
+    async def reads() -> Commits:
+        if when == "it is read":
+            await begins_again()
+        return await _stands()
+
+    temporal = _Temporal(begins_again if when == "it is told" else None)
+    assert not await _reached(monkeypatch, temporal).end_at_pull_request("t-1", "closed", _CLOSED, reads)
+    assert [each for each in temporal.sent if each[0] == "run-2" or each[1] == "cancel"] == []
 
 
 @pytest.mark.parametrize("fails", ["it raises", "it hangs"])
 async def test_a_run_is_canceled_when_it_cannot_be_told_where_its_pull_request_stood(monkeypatch, fails: str):
-    class Deaf(_Handle):
-        async def signal(self, name: str, *, args: list[str]) -> None:
-            if fails == "it hangs":
-                await asyncio.Event().wait()
-            raise RPCError("the signal was refused", RPCStatusCode.UNAVAILABLE, b"")
+    async def deaf() -> None:
+        if fails == "it hangs":
+            await asyncio.Event().wait()
+        raise RPCError("the signal was refused", RPCStatusCode.UNAVAILABLE, b"")
 
-    handle = Deaf()
-    workflows = TemporalWorkflows()
-    monkeypatch.setattr(workflows, "_client", SimpleNamespace(get_workflow_handle=lambda task_id: handle))
+    temporal = _Temporal(deaf)
     monkeypatch.setattr(pulls, "STOOD_SECONDS", 0.05)
-    url = f"https://github.com/{REPO}/pull/61"
-    assert await workflows.end_at_pull_request("t-1", "closed", url, Commits("h1", "w1"))
-    assert handle.sent == [("cancel", pulls.cancel_reason("closed", url))]
+    assert await _reached(monkeypatch, temporal).end_at_pull_request("t-1", "closed", _CLOSED, _stands)
+    assert temporal.sent == [("run-1", "cancel", pulls.cancel_reason("closed", _CLOSED))]
 
 
 @pytest.mark.parametrize("fails", ["it raises", "it hangs"])
