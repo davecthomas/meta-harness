@@ -96,6 +96,23 @@ def test_a_run_uses_only_models_of_a_provider_its_owner_has_a_key_for():
     assert "Add one in Settings, under Model keys" in str(none.value), "it says what to do"
 
 
+def test_a_pinned_pair_runs_only_with_a_key_for_its_own_provider(monkeypatch):
+    from meta_harness.planner import user_keys_api
+    from meta_harness.run_service import routing
+    from meta_harness.run_service.shared import Candidate
+
+    def pair(engine: str, model: str) -> Candidate:
+        return Candidate(label=f"{engine}:{model}", profile_name="p", engine=engine, model=model, profile={})
+
+    monkeypatch.setattr(routing, "candidate", pair)
+    monkeypatch.setattr(user_keys_api, "standing", lambda email: "profile")
+    monkeypatch.setattr(user_keys_api, "providers_of", lambda email: ["openai"])
+    assert not routing.pin_runs_on("claude:m", "ana@example.com")
+    assert routing.pin_runs_on("claude:m, openai-responses:m", "ana@example.com"), "one of the pairs is enough"
+    monkeypatch.setattr(user_keys_api, "standing", lambda email: "none")
+    assert not routing.pin_runs_on("openai-responses:m", "ana@example.com")
+
+
 def test_the_route_asks_who_the_task_is_for_and_gets_their_models_and_providers(monkeypatch, tmp_path):
     monkeypatch.setenv(user_keys.SETTING, f"file:{tmp_path}")
     answer = {"owner": "ana@example.com", "profile_id": "u-abc", "models": {"standard": ["x"]}, "providers": ["openai"]}

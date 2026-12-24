@@ -2,13 +2,14 @@
 
 from typing import Any
 
+import jsonschema
 import pytest
 
 from meta_harness.events.client import stable_event_id
 from meta_harness.events.types import by_key
 from meta_harness.planner import progress, sweep
-from meta_harness.run_service import events as run_events
-from meta_harness import code_hosts
+from meta_harness.run_service import base_activities, events as run_events
+from meta_harness import code_hosts, remote
 from meta_harness import said
 from meta_harness.code_hosts import (
     CANCELED,
@@ -21,6 +22,7 @@ from meta_harness.code_hosts import (
     CodeHostError,
     PullRequest,
 )
+from meta_harness.stop_steps.stops import Commits
 from meta_harness.supervisor import pulls
 from meta_harness.tasks.client import TaskApiError
 import checks_said
@@ -55,7 +57,7 @@ class Tasks:
         assert goal_id == GOAL
         return [t for t in self.tasks.values() if not statuses or t["status"] in statuses][:limit]
 
-    def page(self, statuses=None, goal_id=None, limit=25, offset=0):
+    def page(self, statuses=None, goal_id=None, limit=25, offset=0, brief=False, pr=None):
         found = self.list(statuses, goal_id, len(self.tasks))
         return {"tasks": found[offset : offset + limit], "total": len(found), "offset": offset, "limit": limit}
 
@@ -63,8 +65,12 @@ class Tasks:
         if only_from and self.tasks[task_id]["status"] != only_from:
             raise TaskApiError(409, f"the task is {self.tasks[task_id]['status']} now, not {only_from}")
         self.moves.append((task_id, status, reason))
+        self.said = fields
         self.tasks[task_id]["status"] = status
         return self.tasks[task_id]
+
+    def pull_stands(self, task_id, pr_url, head, work_sha):
+        self.stands = (task_id, pr_url, head, work_sha)
 
 
 @pytest.fixture(autouse=True)
@@ -140,7 +146,13 @@ async def test_a_merged_pull_request_closes_its_task_with_the_workflows_event_id
     assert result.merged == ["t-1"] and not result.errors
     [event] = events.events
     assert event["event_type"] == "pull_request_merged"
-    assert event["payload"] == {"pr_url": f"https://github.com/{REPO}/pull/11", "head_sha": "abc123", "merge_sha": "m1"}
+    assert event["payload"] == {
+        "pr_url": f"https://github.com/{REPO}/pull/11",
+        "repo": REPO,
+        "head_sha": "abc123",
+        "merge_sha": "m1",
+    }
+    jsonschema.validate(event["payload"], by_key()[("pull_request_merged", event["schema_version"])].json_schema)
     assert event["task_id"] == "t-1" and event["tags"] == {"goal_id": GOAL}
     # One fact, one event, whoever saw it: the RunTask workflow's merge activity makes the same id.
     assert event["event_id"] == run_events.stable_id("t-1", "pull_request_merged", f"https://github.com/{REPO}/pull/11")
@@ -160,15 +172,87 @@ async def test_each_pull_request_of_a_task_has_its_end_recorded_once():
     assert ids[2] == run_events.stable_id("t-r", "pull_request_merged", f"https://github.com/{REPO}/pull/42")
 
 
-async def test_a_pull_request_closed_without_merging_cancels_its_task():
+@pytest.mark.parametrize(
+    ("same", "work"), [(True, "w1"), (False, "abc123")], ids=["its base was brought in", "its work changed"]
+)
+async def test_a_pull_request_closed_without_merging_cancels_its_task(monkeypatch, same: bool, work: str):
+    """A person pushed to it since the task's last status, and no workflow saw that head: the cancel says it."""
+
+    async def compared(repo: str, base: str, before: str, after: str) -> bool | None:
+        assert (repo, base, before, after) == (REPO, "main", "h1", "abc123")
+        return same
+
+    monkeypatch.setattr(base_activities, "_stood_at", lambda task_id, pr_url: Commits("h1", "w1"))
+    monkeypatch.setattr(base_activities, "_compared", compared)
     tasks = Tasks(_task("t-2", 12, status="review_unresolved"))
     result, events = await _watch(tasks, Host({12: _pull(12, "closed")}))
 
     assert tasks.moves == [("t-2", "canceled", "its pull request was closed without merging")]
+    assert tasks.said == {"pull_head": "abc123", "work_sha": work}
     assert result.canceled == ["t-2"]
     [event] = events.events
     assert event["event_type"] == "pull_request_closed"
     assert event["event_id"] == stable_event_id("t-2", "pull_request_closed", f"https://github.com/{REPO}/pull/12")
+
+
+@pytest.mark.parametrize(
+    ("same", "work"), [(True, "w1"), (False, "h2")], ids=["its base was brought in", "its work changed"]
+)
+async def test_the_checks_a_sweep_records_say_which_work_they_ran_on(monkeypatch, same: bool, work: str):
+    """A person pushed to a parked task's pull request. The next stop of the task, such as a cancel, says that work."""
+
+    async def compared(repo: str, base: str, before: str, after: str) -> bool | None:
+        return same
+
+    monkeypatch.setattr(base_activities, "_stood_at", lambda task_id, pr_url: Commits("h1", "w1"))
+    monkeypatch.setattr(base_activities, "_compared", compared)
+    tasks = Tasks(_task("t-3", 13, status="review_unresolved"))
+    host = Host({13: _pull(13, "open", head="h2")}, {"h2": [_run("lint", status="in_progress", ended=None)]})
+    await _watch(tasks, host)
+    assert not hasattr(tasks, "stands"), "checks that have not ended say nothing yet"
+
+    host.runs["h2"] = [_run("lint")]
+    await _watch(tasks, host)
+    assert tasks.stands == ("t-3", _url(13), "h2", work) and tasks.moves == [], "its status stays"
+
+
+async def test_a_head_that_nobody_could_compare_is_not_kept_and_the_next_sweep_tries_again(monkeypatch):
+    """Kept as new work, it would never be compared again, and a pass there would get past the older failure."""
+    says: list[bool | None] = [None]
+
+    async def compared(repo: str, base: str, before: str, after: str) -> bool | None:
+        return says[0]
+
+    monkeypatch.setattr(base_activities, "_stood_at", lambda task_id, pr_url: Commits("h1", "w1"))
+    monkeypatch.setattr(base_activities, "_compared", compared)
+    tasks = Tasks(_task("t-3", 13, status="review_unresolved"))
+    result, events = await _watch(tasks, Host({13: _pull(13, "open", head="h2")}, {"h2": [_run("lint")]}))
+    assert not hasattr(tasks, "stands") and not result.errors
+    assert [each["event_type"] for each in events.events] == ["pull_request_checks"], "the checks are told as before"
+
+    says[0] = True
+    await _watch(tasks, Host({13: _pull(13, "open", head="h2")}, {"h2": [_run("lint")]}))
+    assert tasks.stands == ("t-3", _url(13), "h2", "w1")
+
+    says[0] = None
+    await _watch(tasks, Host({13: _pull(13, "closed")}))
+    assert tasks.moves[-1][1] == "canceled" and tasks.said == {}, "its stop says the last work the row knows"
+
+
+@pytest.mark.parametrize(
+    "refused", [TaskApiError(503, "no"), remote.Unreachable("tasks", "POST /x")], ids=["refused", "no answer"]
+)
+async def test_a_sweep_that_cannot_keep_where_a_pull_request_stands_goes_on_as_if_it_had(monkeypatch, refused):
+    class Refusing(Tasks):
+        def pull_stands(self, task_id, pr_url, head, work_sha):
+            raise refused
+
+    monkeypatch.setattr(base_activities, "_stood_at", lambda task_id, pr_url: Commits("h2", "w1"))
+    tasks = Refusing(_task("t-3", 13, status="review_unresolved"), _task("t-4", 14, status="review_unresolved"))
+    host = Host({13: _pull(13, "open", head="h2"), 14: _pull(14, "merged", merge="m1")}, {"h2": [_run("lint")]})
+    result, events = await _watch(tasks, host)
+    assert not result.errors and result.merged == ["t-4"], "the tasks after it are watched"
+    assert [each["event_type"] for each in events.events] == ["pull_request_checks", "pull_request_merged"]
 
 
 async def _watch_canceled(tasks, host, events):
@@ -226,7 +310,8 @@ async def test_a_failed_tasks_pull_request_a_person_merged_closes_the_task_as_me
     task whose pull request merged holds its work on the base: it closes as merged, its timeline names who merged it,
     and nobody is asked. One whose pull request closed without merging stays failed."""
     tasks = Tasks(_task("t-f", 31, "failed"), _task("t-x", 32, "failed"))
-    merged = PullRequest(REPO, 31, _url(31), "merged", "h31", "m31", base="main", merged_by="rob-gh")
+    at = "2026-12-20T10:00:00Z"
+    merged = PullRequest(REPO, 31, _url(31), "merged", "h31", "m31", base="main", merged_by="rob-gh", ended_at=at)
     host = Host({31: merged, 32: _pull(32, "closed")})
     events = Events()
 
@@ -237,6 +322,7 @@ async def test_a_failed_tasks_pull_request_a_person_merged_closes_the_task_as_me
     assert result.merged == ["t-f"] and result.ended == ["t-x"]
     [found] = [e for e in events.events if e["task_id"] == "t-f"]
     assert found["event_type"] == "pull_request_merged" and found["payload"]["merged_by"] == "rob-gh"
+    assert found["payload"]["merged_at"] == at, "the event's own time is when it was found"
 
 
 async def test_a_failed_task_whose_merge_was_recorded_already_closes_without_reading_github_again(ends):

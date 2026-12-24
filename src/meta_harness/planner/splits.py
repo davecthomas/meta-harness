@@ -30,7 +30,7 @@ from meta_harness import outbound
 from meta_harness import charter
 from meta_harness import prompts
 from meta_harness.outbound import rules as writing_rules
-from meta_harness.planner import assignees, closing, split_rule
+from meta_harness.planner import assignees, closing, own_edits, split_rule
 from meta_harness.issue_text import acceptance_checks, issue_paths
 from meta_harness.run_service.provenance import COMMENT, Provenance
 from meta_harness.scheduler.admission import areas_for, conflicts
@@ -452,7 +452,7 @@ async def close_done(tracker: Tracker, links: list[dict], goal: dict | None = No
                 link,
                 said,
                 partial(outbound.for_tracker, said, ref, outbound.COMMENT, outbound.FIXED, provenance=signed),
-                partial(tracker.set_status, ref, DONE),
+                partial(own_edits.move, tracker, ref, DONE),
             ):
                 continue
         except TrackerError as err:

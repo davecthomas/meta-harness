@@ -163,13 +163,26 @@ async def test_a_picker_entry_cannot_override_changed_or_missing_host_facts(host
     assert host.reads == [(OWNER, NAME), (OWNER, NAME)]
 
 
-async def test_a_rename_keeps_the_scope_and_leaves_the_posting_name_alone(host: Host) -> None:
+@pytest.mark.parametrize("keep_old_name", [False, True])
+async def test_a_rename_keeps_the_scope_and_leaves_the_posting_name_alone(host: Host, keep_old_name: bool) -> None:
     saved = await repos.resolve(NAME)
     host.answer["full_name"] = "Kiteyard/Receipts"
-    host.offers.append({"name": "kiteyard/receipts", "access": "write"})
+    if not keep_old_name:
+        host.offers.clear()
+    host.offers.append({"id": 12, "name": "kiteyard/receipts", "access": "write"})
     assert await repos.check(saved) is None
+    assert host.reads[-1] == (OWNER, NAME if keep_old_name else "kiteyard/receipts")
     assert saved == SCOPE
     assert await repos.resolve("kiteyard/receipts") == {**SCOPE, "repo_name": "Kiteyard/Receipts"}
+
+
+@pytest.mark.parametrize("change", [{"id": 13}, {"owner": {"id": 8}}, {"visibility": "public"}, {"archived": True}])
+async def test_a_renamed_repo_still_needs_the_saved_scope_and_current_access(host: Host, change: dict) -> None:
+    host.offers = [{"id": 12, "name": "kiteyard/receipts", "access": "write"}]
+    host.answer.update(full_name="Kiteyard/Receipts", **change)
+    with pytest.raises(errors.NotNow):
+        await repos.check(SCOPE)
+    assert host.reads == [(OWNER, "kiteyard/receipts")]
 
 
 @pytest.mark.parametrize("key", list(SCOPE))

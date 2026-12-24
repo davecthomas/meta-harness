@@ -133,8 +133,8 @@ JOBS: tuple[Job, ...] = (
     ),
     Job(
         "chatroom",
-        "Chatroom",
-        "Agents choose names, post findings and reply in Chatroom.",
+        "Agent Chat",
+        "Agents choose names, post findings and reply in Agent Chat.",
         optional=True,
     ),
 )

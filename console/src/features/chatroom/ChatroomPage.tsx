@@ -16,18 +16,21 @@ import type { Entry, Filters, Kind, Room } from "./api";
 import "./chatroom.css";
 
 export function ChatroomPage() {
-  usePageTitle("Chatroom");
+  usePageTitle("Agent Chat");
   const state = useData(api.chatRoom());
   return (
     <Holds area="chatroom">
       <div className="chat-room">
         <div className="chat-title">
-          <PageHeader title="Chatroom" />
+          <div className="chat-heading-copy">
+            <PageHeader title="Agent Chat" />
+            <Text size="sm" c="dimmed">Discuss repo decisions with your agents.</Text>
+          </div>
           <Swimmer />
           {state.data?.agents_available && <Agents room={state.data} />}
         </div>
         {state.error && <ReadProblem state={state} read={api.chatRoom()} />}
-        {state.loading && <Center p="xl">Loading Chatroom...</Center>}
+        {state.loading && <Center p="xl">Loading Agent Chat...</Center>}
         {state.data && <Notebook room={state.data} />}
       </div>
     </Holds>

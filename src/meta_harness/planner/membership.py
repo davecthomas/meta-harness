@@ -15,6 +15,8 @@ from typing import Any, Literal
 from meta_harness import db, errors, inbound, shown, work
 from meta_harness.events.client import Events
 from meta_harness.planner import store
+from meta_harness.stop_steps import stops
+from meta_harness.stop_steps.stops import EndedBy
 from meta_harness.tasks.client import TaskApiError, TaskClient
 
 # What happens to a live task whose pull request is open, by why its issue leaves:
@@ -24,9 +26,12 @@ from meta_harness.tasks.client import TaskApiError, TaskClient
 PullRequest = Literal["refuse", "cancel", "keep"]
 
 
-def end_task(tasks: TaskClient, task: dict, why: str, who: str, pull_request: PullRequest = "refuse") -> str | None:
+def end_task(
+    tasks: TaskClient, task: dict, why: str, who: str, ended_by: EndedBy, pull_request: PullRequest = "refuse"
+) -> str | None:
     """Ends the task of an issue that leaves its goal, by the one rule: every task but a closed or canceled one is
-    canceled, and those keep their status. Returns the id of the task canceled, or None.
+    canceled, and those keep their status. Returns the id of the task canceled, or None. ended_by: what the task's
+    record says ended it, which decides who may start it again.
 
     Raises:
         NotNow: The task's pull request is open and `pull_request` is "refuse".
@@ -42,7 +47,7 @@ def end_task(tasks: TaskClient, task: dict, why: str, who: str, pull_request: Pu
             "issue cancels the task and leaves the pull request open. Reload the page, then remove it again"
         )
     try:
-        tasks.cancel(task["id"], why, who)
+        tasks.cancel(task["id"], why, who, ended_by=ended_by)
     except TaskApiError as err:
         raise errors.OutsideError(f"could not cancel the issue's task: {err}. Try again") from err
     return task["id"]
@@ -54,14 +59,17 @@ def left(events: Events, goal_id: str, refs: list[str], who: str) -> None:
         events.emit("issue_dropped", {"ref": ref, "goal_id": goal_id}, actor=who, tags={"goal_id": goal_id})
 
 
-def leave(goal_id: str, ref: str, force: bool, who: str, tasks: TaskClient, events: Events) -> dict:
+def leave(
+    goal_id: str, ref: str, force: bool, who: str, tasks: TaskClient, events: Events, ended_by: EndedBy = stops.PERSON
+) -> dict:
     """Takes an issue out of the goal, whether or not it has a task yet: its task is ended by `end_task`, its
     link is marked removed, the leaving is recorded, and a plan that waits stops deciding on it.
 
     The goal holds the issue no longer: its label never takes it in again, it does not count toward the goal
     being met, and another goal may take it. Nothing changes on the tracker. A task with a pull request open is
     refused (409) unless `force` is set; with it the task is canceled and the pull request is left open for the
-    person. Adding the issue back (`POST /v1/goals/{id}/issues`, `store.add_refs`) holds it again."""
+    person. Adding the issue back (`POST /v1/goals/{id}/issues`, `store.add_refs`) holds it again. ended_by: what takes
+    the issue out, which is a person unless the caller is Muxxy itself."""
     # planning imports the sweep, which imports this module.
     from meta_harness.planner import planning
 
@@ -74,7 +82,7 @@ def leave(goal_id: str, ref: str, force: bool, who: str, tasks: TaskClient, even
         with inbound.reading("the issue's task", "Try again"):
             task = tasks.get(link["task_id"])
         why = f"its issue was removed from goal {goal_id}"
-        ended = end_task(tasks, task, why, who, "cancel" if force else "refuse")
+        ended = end_task(tasks, task, why, who, ended_by, "cancel" if force else "refuse")
     with db.session(work.current(), autocommit=True) as conn:
         store.drop_ref(conn, goal_id, ref)
     left(events, goal_id, [ref], who)

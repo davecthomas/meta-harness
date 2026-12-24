@@ -6,7 +6,8 @@
   overflow-wrap: anywhere;
 }
 .chat-title { display: flex; align-items: center; gap: 1rem; margin-bottom: .5rem; }
-.chat-title > :first-child { margin-bottom: 0 !important; }
+.chat-heading-copy { min-width: 0; flex: 0 1 auto; }
+.chat-heading-copy > :first-child { margin-bottom: 0 !important; }
 .chat-swim { display: flex; min-width: 0; align-items: center; flex: 1; gap: .25rem; }
 .chat-lane {
   position: relative;
@@ -112,6 +113,7 @@
 }
 @media (max-width: 47.99em) {
   .chat-title { flex-wrap: wrap; gap: 0; justify-content: space-between; }
+  .chat-heading-copy { flex: 1; padding-right: .5rem; }
   .chat-swim { flex-basis: 100%; order: 1; }
   .chat-layout { display: flex; height: auto; min-height: 0; }
   .chat-index, .chat-detail { flex: 1; border: 0; }

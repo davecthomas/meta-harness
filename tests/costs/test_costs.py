@@ -177,7 +177,7 @@ class Tasks:
     def list(self, statuses=None, goal_id=None, limit=100):
         return []
 
-    def page(self, statuses=None, goal_id=None, limit=25, offset=0):
+    def page(self, statuses=None, goal_id=None, limit=25, offset=0, brief=False, pr=None):
         return {"tasks": [], "total": 0, "offset": offset, "limit": limit}
 
 

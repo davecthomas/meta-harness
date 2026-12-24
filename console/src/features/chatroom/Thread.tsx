@@ -27,7 +27,7 @@ export function repoLabel(entry: Entry) {
 }
 
 export function subject(entry: Entry) {
-  return entry.subject || entry.text.split("\n")[0];
+  return entry.subject || entry.opening_line || entry.text.split("\n")[0];
 }
 
 export interface Selection {
@@ -168,7 +168,7 @@ export function Thread({ selected, room, drafts, open, back, log }: {
         }}>
         {feed.loading && <Loader size="sm" m="md" />}
         {more && <Button variant="default" size="xs" m="sm" onClick={earlier}>Show earlier</Button>}
-        {!last && !feed.notice && !feed.loading && <Text p="md">Muxxy couldn't find this thread. Go back to Chatroom.</Text>}
+        {!last && !feed.notice && !feed.loading && <Text p="md">Muxxy couldn't find this thread. Go back to Agent Chat.</Text>}
         {entries.map((entry) => {
           const name = speaker(room, entry);
           const voice = room.agents.find((a) => a.seat === entry.seat)?.voice;

@@ -36,7 +36,7 @@ def _owner(conn: Connection, owner: str) -> None:
         or owners.is_service_actor(owner)
         or conn.execute("SELECT planner.muxxy_user()").fetchone() != (owner,)
     ):
-        raise inbound.NotAllowed("Sign in to open your Chatroom.")
+        raise inbound.NotAllowed("Sign in to open Agent Chat.")
 
 
 def lock(conn: Connection, owner: str) -> dict:
@@ -109,7 +109,7 @@ def _row(conn: Connection, owner: str, entry_id: str, *, for_update: bool = Fals
 PUBLIC = """
     SELECT e.id, e.seq, e.at, e.repo_id, e.repo_name, e.root_id, e.parent_id,
            e.kind, e.text, e.evidence, e.why, e.alternative, e.verdict, e.proposal_id, e.replaces_id,
-           e.seat, e.ask, e.note_type, e.source, root.subject, root.category, root.topic,
+           e.seat, e.ask, e.note_type, e.source, root.subject, root.text AS root_text, root.category, root.topic,
            run.task_id, run.role AS source_role, run.run_id,
            answer.id AS settled_by, successor.id AS replaced_by, other.id AS target_replaced_by,
            pair.first_id, pair.second_id, pair.second_repo_id, pair.second_repo_name, pair.stopped_at,
@@ -135,6 +135,7 @@ PUBLIC = """
 def _public(row: dict) -> dict:
     """Show each proposal as it stands now without rewriting it or its earlier decisions."""
     row["at"] = row["at"].isoformat()
+    row["opening_line"] = row.pop("root_text").strip().splitlines()[0]
     settled, replaced = row.pop("settled_by"), row.pop("target_replaced_by")
     row["verdict_choices"] = []
     row["state"] = None

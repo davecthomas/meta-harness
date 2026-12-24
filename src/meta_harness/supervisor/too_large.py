@@ -20,14 +20,17 @@ def _out_of_run(task: dict) -> bool:
     return task.get("status") == "failed" and not task.get("pr_url") and failures.of(task).out_of_run
 
 
-def _larger(task: dict, events: Any) -> bool:
-    """Whether the task is larger than one run: of high complexity, last routed to the complex tier, or past
-    its size's turns on any tier."""
+def larger(task: dict, events: Any, strongest: bool = False) -> bool:
+    """Whether the task's work is larger than one run, whatever its status: of high complexity, last routed to the complex
+    tier, or past its size's turns on any tier. strongest: its last run was on the strongest tier it may use, which a
+    task held to its pair or to a lower tier reaches below the complex one. Only stop_steps/facts.py says so yet: the
+    routes that split an issue refuse such a task until part 3 of docs/specs/actions-that-fix-the-cause.md."""
     # Imported here: the supervisor's loop imports this module.
     from meta_harness.supervisor import loop
 
     return (
-        task.get("complexity") == "high"
+        strongest
+        or task.get("complexity") == "high"
         or loop.last_tier(events, task["id"]) == "complex"
         or loop.over_turns(events, task)
     )
@@ -36,7 +39,7 @@ def _larger(task: dict, events: Any) -> bool:
 def larger_than_a_run(task: dict, events: Any) -> bool:
     """Whether the failed task has no pull request, stopped at a turn or time limit, and is larger than one
     run. Its issue may then be split into smaller ones that run in its place, whoever splits it."""
-    return _out_of_run(task) and _larger(task, events)
+    return _out_of_run(task) and larger(task, events)
 
 
 def tries_left(ref: str) -> bool:
@@ -52,7 +55,7 @@ def too_large(task: dict, events: Any, ref: str | None = None) -> bool:
     ref = ref or task.get("external_ref") or ""
     if not ref or not _out_of_run(task) or not tries_left(ref):
         return False
-    return _larger(task, events)
+    return larger(task, events)
 
 
 async def recorded(events: Any, record: dict[str, Any]) -> None:

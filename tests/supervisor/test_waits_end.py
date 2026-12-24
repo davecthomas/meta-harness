@@ -18,6 +18,7 @@ from meta_harness.supervisor import explain, failures, first_change, ledger, loo
 from meta_harness.supervisor.loop import WAIT_LONGEST, Supervisor
 from meta_harness.supervisor.rules import Facts, decide
 
+from .kept import keep
 from .test_loop import Events, Host, Tasks, Workflows, _goal, _standing
 
 CHANGE = "the pagination API that issue 412 adds"
@@ -336,6 +337,7 @@ async def test_a_task_that_waits_for_an_issue_goes_on_when_it_closes_and_the_eve
     with db.connect(autocommit=True) as conn:
         goal_store.save_link(conn, first, goal_id, "o/r", "open", [], None)
         goal_store.save_link(conn, task["external_ref"], goal_id, "o/r", "open", [], task["id"])
+    keep(task)
     supervisor = Supervisor(tasks, events, workflows, BaseHost("b" * 40))
     start = datetime.now(UTC)
     await supervisor.pass_once(start)
@@ -543,6 +545,7 @@ async def test_a_task_that_stops_again_still_waits_for_the_issue_its_plan_names(
     with db.connect(autocommit=True) as conn:
         goal_store.add_plan_wait(conn, waits.goal_id, waits.task["external_ref"], waits.first)
     waits.task["waits_on"] = None
+    keep(waits.task)
     waits.supervisor.host.head = "b" * 40
 
     assert (await waits.stands(0))["situation"] == "waits_for_issue" and waits.tasks.driven == []
@@ -573,6 +576,7 @@ async def test_a_wait_with_nothing_closed_runs_nothing_again(waits: Waits):
 @pytest.mark.db
 async def test_the_closes_event_reaches_the_task_after_the_planner_took_the_issue_off_it(waits: Waits):
     waits.link()
+    keep(waits.task)
     await waits.stands(0)
     waits.link("closed")
     waits.task["waits_on"] = []

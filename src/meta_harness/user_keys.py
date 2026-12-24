@@ -184,7 +184,7 @@ def stamp(request: httpx.Request) -> None:
     that user's keys. Every HTTP client passes here (retrying.py), so no caller names the profile itself.
 
     Left alone: a call to anywhere else, a run's own call under its grant (the grant names the profile), a
-    call with nobody to pay for it, and a call for someone the deployment's keys pay for. Chatroom requires
+    call with nobody to pay for it, and a call for someone the deployment's keys pay for. Agent Chat requires
     the owner's own profile, even for an admin, and never takes a job profile with fallback models.
 
     Raises:
@@ -213,7 +213,7 @@ def stamp(request: httpx.Request) -> None:
             or _resolve is None
             or _resolve(who) != user_id(who)
         ):
-            raise NoKeys("Chatroom needs your own model key.", "Add one in Settings.")
+            raise NoKeys("Agent Chat needs your own model key.", "Add one in Settings.")
         request.headers[PROFILE_HEADER] = user_id(who)
     if not signed:
         return

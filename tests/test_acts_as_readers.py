@@ -22,6 +22,7 @@ OF_THE_WORK = {
     "trackers/github.py": "asks acting.for_repo for each repo it searches",
     "planner/label_watch.py": "asks only whether the goal has an account to search as",
     "planner/branch_checks.py": "keeps each answer apart by whose access read it",
+    "supervisor/loop.py": "asks acting.for_repo, and keeps what GitHub did not answer apart by whose access asked",
     "run_service/acting_interceptor.py": "says in words what it sets",
     "run_service/merge_as.py": "asks acting.for_repo whether an approver's merge is theirs already",
 }

@@ -69,16 +69,16 @@ def test_chatroom_can_be_cleared_but_cannot_use_two_models_or_an_unlisted_model(
     job = document["jobs"]["chatroom"] = {"allowed": allowed, "models": []}
     assert ai_models.check(document, OTHERS) == []
     job["models"] = allowed
-    assert any(r.startswith("Chatroom takes one model") for r in ai_models.check(document, OTHERS))
+    assert any(r.startswith("Agent Chat takes one model") for r in ai_models.check(document, OTHERS))
     job["models"] = ["claude:claude-opus-5-5"]
-    assert any("Chatroom uses" in r and "not in its allowed" in r for r in ai_models.check(document, OTHERS))
+    assert any("Agent Chat uses" in r and "not in its allowed" in r for r in ai_models.check(document, OTHERS))
 
 
 @pytest.mark.parametrize("job", [None, {}, {"allowed": []}])
 def test_an_incomplete_chatroom_job_cannot_stand_in_for_an_older_document(job: dict | None) -> None:
     document = made()
     document["jobs"]["chatroom"] = job
-    assert any(r.startswith("Chatroom has no models list") for r in ai_models.check(document, OTHERS))
+    assert any(r.startswith("Agent Chat has no models list") for r in ai_models.check(document, OTHERS))
 
 
 def test_a_completion_model_in_the_embedding_jobs_list_is_refused():

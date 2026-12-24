@@ -1526,6 +1526,32 @@
     ],
     "type": "object"
   },
+  "pull_request_merged v2": {
+    "type": "object",
+    "properties": {
+      "pr_url": {
+        "type": "string"
+      },
+      "repo": {
+        "type": "string"
+      },
+      "head_sha": {
+        "type": "string"
+      },
+      "merge_sha": {
+        "type": "string"
+      },
+      "merged_at": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "pr_url",
+      "repo",
+      "head_sha"
+    ],
+    "additionalProperties": true
+  },
   "pull_request_opened v1": {
     "additionalProperties": true,
     "properties": {
@@ -3980,6 +4006,22 @@
       "summary"
     ],
     "type": "object"
+  },
+  "task_stop_changed v1": {
+    "type": "object",
+    "properties": {
+      "stop": {
+        "type": "string"
+      },
+      "what": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "stop",
+      "what"
+    ],
+    "additionalProperties": true
   },
   "task_standing v5": {
     "type": "object",

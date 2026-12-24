@@ -97,6 +97,10 @@ class GrantMissing(CodeHostSettingError):
         self.permissions = dict(permissions or {})
         self.fix_at = app_place(self.permissions)
 
+    @property
+    def facts(self) -> dict[str, Any]:
+        return {"permissions": self.permissions} if self.permissions else {}
+
 
 class RepoNotInstalled(CodeHostSettingError):
     """The GitHub App's installation does not include the repo. A sysadmin adds it to the installation's
@@ -385,6 +389,10 @@ class CodeHost(Protocol):
     # Why a goal's access may not push a change to the repo's workflow files, and what to do about it. "" when it
     # may. A goal acts as its operator, or as the GitHub App when it has none (acting.py).
     async def why_no_workflows(self, repo: str) -> str: ...
+
+    # What the GitHub App may do in the repo now: each permission's level, by its name. None when its installation does
+    # not include the repo.
+    async def app_grants(self, repo: str) -> dict[str, str] | None: ...
 
     # Raises CodeHostError unless repo is owner/name with a GitHub App, or a local bare git repo the deployment allows.
     def check_repo(self, repo: str) -> None: ...

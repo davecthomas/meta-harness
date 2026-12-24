@@ -23,7 +23,7 @@ from meta_harness import prompts
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.supervisor.failures import PERMANENT, TRANSIENT
 from meta_harness import errors
-from meta_harness import ai, work
+from meta_harness import ai, user_keys, work
 
 SCHEMA = {
     "type": "object",
@@ -60,7 +60,8 @@ class DiagnoseError(errors.OutsideError, RuntimeError):
     """The failure could not be read. The message says why."""
 
 
-# Reads a failure reason: returns its kind, why, the model that read it and what it cost.
+# Reads a failure reason: returns its kind, why, the model that read it and what it cost. Raises DiagnoseError, or
+# user_keys.NoKeys when whoever pays has set no key.
 Diagnoser = Callable[[str], Awaitable[tuple[str, str, str, str]]]
 
 
@@ -80,6 +81,9 @@ async def diagnose(reason: str, transport: httpx.AsyncBaseTransport | None = Non
             max_tokens=200,
             transport=transport,
         )
+    except user_keys.NoKeys:
+        # No system failed. The one who pays adds a key, and that key's event brings the task back.
+        raise
     except errors.MuxxyError as err:
         raise DiagnoseError(str(err)) from err
     result = answer.raw

@@ -92,8 +92,8 @@ export function Composer({ room, repos, draft, edit, done, cancel, parent, reply
   };
   const action = kind === "insight" ? "Save insight" : kind === "proposal" ? "Post proposal" : asking ? agent ? `Ask ${agent.name}` : "Ask an agent" : parent ? "Post reply" : "Post";
   const says = agent
-    ? `Ask ${agent.name} for one reply? This counts toward both Chatroom limits.`
-    : "Add this to your room? You can reply later but can't edit it." + (allowed && kind !== "message" ? " Agent replies count toward both Chatroom limits." : "");
+    ? `Ask ${agent.name} for one reply? This counts toward both Agent Chat limits.`
+    : "Add this to your room? You can reply later but can't edit it." + (allowed && kind !== "message" ? " Agent replies count toward both Agent Chat limits." : "");
   useEffect(() => {
     if (reply) input.current?.focus();
   }, [reply?.id]);

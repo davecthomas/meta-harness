@@ -253,6 +253,16 @@ test("a replaced target offers only decline, and the next proposal names the cur
   expect(service.sends[0].body).toMatchObject({ kind: "proposal", parent_id: "newest", replaces_id: "newest" });
 });
 
+test("a discussion without a subject keeps the opening line even when the first post is off the page", async () => {
+  const title = "Should we stream exports?";
+  const labels = { subject: null, opening_line: title };
+  show([{ ...entry, ...labels, text: `${title}\nSome are large.` },
+    ...Array.from({ length: 30 }, (_, i) => ({ ...reply(i + 2), ...labels }))]);
+  expect(await screen.findByRole("heading", { name: title })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Should we stream exports\?.*Reply number 31/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Show earlier" })).toBeTruthy();
+});
+
 test("a pinned discussion stays put through two reconnects and a burst larger than a page", async () => {
   const service = show([entry, ...Array.from({ length: 30 }, (_, i) => reply(i + 2))]);
   fireEvent.click(await screen.findByRole("button", { name: "Show earlier" }));
@@ -291,11 +301,11 @@ test("an unavailable service leaves the page openable and a retry repairs it", a
   await screen.findByText(entry.text);
   service.down = true;
   await act(() => changed({ kinds: ["chatroom"] }));
-  await screen.findByText(/couldn't load Chatroom/);
+  await screen.findByText(/couldn't load Agent Chat/);
   service.down = false;
   click("Try again");
   expect(await screen.findByText(entry.text)).toBeTruthy();
-  await waitFor(() => expect(screen.queryByText(/couldn't load Chatroom/)).toBeNull());
+  await waitFor(() => expect(screen.queryByText(/couldn't load Agent Chat/)).toBeNull());
 });
 
 test("on a phone, Filters opens a panel and Back to log restores the opening control", async () => {
@@ -320,7 +330,7 @@ test("on a phone, Filters opens a panel and Back to log restores the opening con
 
 const agents = [
   { seat: 1, name: "Pip", voice: "Enthusiast" },
-  { seat: 2, name: "Flint", voice: "Skeptic" },
+  { seat: 2, name: "Flint", voice: "Skeptic", skill: "Ask for the missing test." },
   { seat: 3, name: "Snip", voice: "Minimalist" },
   { seat: 4, name: "Quill", voice: "Historian" },
 ];
@@ -365,6 +375,18 @@ test("disabling agents keeps the question private until its author chooses to po
   click("Keep as a message");
   expect(screen.getByDisplayValue("Check this?")).toBe(screen.getByLabelText("Message"));
   expect(service.sends).toHaveLength(1);
+});
+
+test("each architect can show the skill from the room without an edit control or another call", async () => {
+  const service = show([entry], active);
+  fireEvent.click(await screen.findByRole("button", { name: "Agents" }));
+  const panel = within(await screen.findByRole("dialog"));
+  expect(panel.getByRole("heading", { name: "Your architects" })).toBeTruthy();
+  const before = service.paths.length;
+  fireEvent.click(panel.getByLabelText("How I work: Flint"));
+  expect(panel.getByText("Ask for the missing test.").closest("details")?.open).toBe(true);
+  expect(panel.queryByRole("textbox")).toBeNull();
+  expect(service.paths).toHaveLength(before);
 });
 
 test("the four seats, active task links and reply outcomes change with the room", async () => {

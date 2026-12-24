@@ -32,17 +32,31 @@ class EventReader(Protocol):
 
 class TaskPages(Protocol):
     def page(
-        self, statuses: list[str] | None = None, goal_id: str | None = None, limit: int = 25, offset: int = 0
+        self,
+        statuses: list[str] | None = None,
+        goal_id: str | None = None,
+        limit: int = 25,
+        offset: int = 0,
+        brief: bool = False,
+        pr: bool | None = None,
     ) -> dict: ...
 
 
-def every_task(tasks: TaskPages, goal_id: str | None = None, statuses: list[str] | None = None) -> list[dict]:
+def every_task(
+    tasks: TaskPages,
+    goal_id: str | None = None,
+    statuses: list[str] | None = None,
+    brief: bool = False,
+    pr: bool | None = None,
+) -> list[dict]:
     """Every task the Task API holds, of the goal and in the statuses when given, page after page: one page is
-    only the first thousand, by priority then age, and leaves out the newest once there are more."""
+    only the first thousand, by priority then age, and leaves out the newest once there are more. brief: each task's
+    own facts alone (tasks/store.py BRIEF), which a count of every task reads: in full, every task is megabytes. pr:
+    only the tasks with a pull request, or only those without."""
     found: dict[str, dict] = {}
     offset = 0
     while True:
-        page = tasks.page(statuses, goal_id, TASKS_PER_PAGE, offset)
+        page = tasks.page(statuses, goal_id, TASKS_PER_PAGE, offset, brief=brief, pr=pr)
         batch = page.get("tasks") or []
         for task in batch:
             found.setdefault(task["id"], task)

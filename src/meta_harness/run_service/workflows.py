@@ -79,7 +79,11 @@ cleanup_run reads off its grant, and so does a run canceled with its workflow (b
 patch). A run whose cost no one could learn counts its whole spend limit (behind the unknown-run-cost patch), and
 so does a canceled run whose cleanup failed (behind the canceled-cleanup-cost patch). So does a failed run whose
 cleanup failed, which then ends the task as run_cleanup_failed, a person's to retry (behind the failed-cleanup-cost
-patch). A run's record is tried until it is stored (RUN_COST_RETRY), so an outage never drops its cost.
+patch). A run's record is tried until it is stored (RUN_COST_RETRY), so an outage never drops its cost. A run that had
+ended when the cancel came is counted too: in its cleanup (behind the cancel-meets-cleanup patch), while its record is
+stored (cancel-meets-record), or while a parallel attempt beside it goes on (cancel-meets-parallel). One whose own result
+said what it spent counts that when its cleanup knows less (known-run-cost). A run that is started again once its grant
+is closed spends from there on another one, with what is left of its limit, and counts both (run-goes-add-up).
 
 When a task's pull request merges or closes outside Muxxy, the Task Manager cancels its workflow with a reason
 that says so (supervisor/pulls.py). The run stops and is counted as for any cancel, and the task ends as that end:
@@ -103,7 +107,7 @@ from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from decimal import Decimal
 from functools import wraps
-from typing import Any, Concatenate, cast
+from typing import Any, Concatenate, NamedTuple, cast
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
@@ -174,6 +178,8 @@ with workflow.unsafe.imports_passed_through():
         ASKED_FINDINGS,
         ASKED_SECURITY,
         ALREADY_DONE_REASON,
+        CANCELED_WITH_ATTEMPTS,
+        CANCELED_WITH_TASK,
         NEEDS_PERSON,
         needs_change,
         needs_person,
@@ -189,6 +195,7 @@ with workflow.unsafe.imports_passed_through():
         OperatorMessage,
         ChecksRequest,
         ChecksResult,
+        CleanupResult,
         LoopPromptRequest,
         MergeChecksRequest,
         ref_for,
@@ -348,7 +355,7 @@ APPROVAL_HOLD = timedelta(hours=24)
 # How often a task held for its goal's budget looks again, so raising the goal's budget lets its tasks go on.
 BUDGET_RECHECK = timedelta(minutes=5)
 # The least a run is started with. A run given less ends on its spend limit before it can do anything.
-MIN_RUN_USD = Decimal("0.10")
+MIN_RUN_USD = budget_request.MIN_RUN_USD
 CODE_HOST_TIMEOUT = timedelta(minutes=2)
 # The base's checks, in a sandbox of their own: a clone, the sandbox's start, and each check at its own limit.
 BASE_CHECKS_TIMEOUT = timedelta(hours=2)
@@ -459,6 +466,8 @@ class RunTask:
         # Why the last run that never ended stopped: the type of the error run_harness raised, or, for a run that got
         # no grant to start with, failures.NO_GRANT or GOAL_BUDGET_ENDED (_stopped_by, _no_grant).
         self._cause = ""
+        # What that error says beside its type (_error_facts), for the stop it is the cause of. Data only.
+        self._cause_facts: dict[str, dict] = {}
         # The cause of the last run's failure on Muxxy's side, once taking the run up again did not get it past
         # (failures.of_run); "" for any other end. Data only, set and read in the same step.
         self._outside = ""
@@ -491,9 +500,32 @@ class RunTask:
         self._live: dict[str, str] = {}
         # The runs whose cancel was counted (_record_canceled), so a run is counted once wherever its cancel came.
         self._canceled_runs: set[str] = set()
+        # Whether a parallel attempt failed for good, so the ones beside it were stopped. Each then ends as one its task's
+        # cancel stops does, though the workflow was not canceled (_stop_beside). Data only.
+        self._stopped_beside = False
         # What a retried task's first run goes on from, when the task was sent back after a failure that was not the
         # work's and the run left work (_kept_work). Data only: set where it is decided.
         self._go_on: _GoOn | None = None
+        # The loop on the task's pull request, once there is one: a status write says where the pull request stands.
+        # Data only.
+        self._loop: _Loop | None = None
+        # Where a pull request that was closed before this workflow stood, for a resume that ends with no loop on it: its
+        # head and its last commit that changed the work. Data only.
+        self._closed_at = ("", "")
+        # The same as the Task Manager saw it when the pull request ended as this ran. Empty in a history from before.
+        self._stood = ("", "")
+        # What each run that gave no result ended on, for its record (_try, _record_attempt): its error's type, the reason
+        # it gave, or "" when only its task's cancel ended it. Data only.
+        self._ends: dict[str, str] = {}
+        # The most each run's results said its grant had spent (_run_cost), and the runs taken up again since the last
+        # result that said it: what such a run spent after it is not known from here. Data only.
+        self._heard_costs: dict[str, Decimal] = {}
+        self._spending_again: set[str] = set()
+        # What each earlier go of a run spent, for a run started again once its grant was closed: each go has a grant of
+        # its own (_grant_name). Data only.
+        self._goes: dict[str, list[Decimal]] = {}
+        # The parallel attempts that are recording a run they stopped (_record_canceled). Data only.
+        self._recording: set[asyncio.Task[Any] | None] = set()
         # Whether a run of this workflow stepped up at its turn checkpoint: a workflow steps up once (_may_step_up).
         self._stepped_up = False
 
@@ -538,6 +570,12 @@ class RunTask:
                 self._review_words.append(message.text)
             return
         self._messages.append((message, ""))
+
+    @workflow.signal
+    def pull_stood(self, head: str, work: str) -> None:
+        """Where the task's pull request stood as it ended outside Muxxy: its head, and its last commit that changed the
+        work. The Task Manager sends it just before the cancel for that end (supervisor/loop.py)."""
+        self._stood = (head, work)
 
     @workflow.signal
     def slot_given(self, run_id: str) -> None:
@@ -649,6 +687,12 @@ class RunTask:
         attempts run, which name no run, the first still going."""
         return self._current_run_id or next(iter(self._live), None)
 
+    @workflow.query
+    def current_grant(self) -> str | None:
+        """The name of the grant that run spends on, so `make status` finds what it has spent."""
+        run_id = self.current_run_id()
+        return self._grant_name(run_id) if run_id else None
+
     @workflow.run
     async def run(self, request: RunTaskInput) -> RunTaskResult:
         """A task from the Task API, or a task the caller's REF and text describe.
@@ -753,6 +797,7 @@ class RunTask:
         Behind a patch, asked for only on the Task Manager's cancel, so every other workflow replays as it ran."""
         state, pr_url = pulls.ended_outside(workflow.cancellation_reason())
         if state and workflow.patched("pr-ended-outside"):
+            self._take_stood()
             status, reason = pulls.end_of(state)
             # The task's own state, which a person changed on the code host: INFO, and no System health problem.
             workflow.logger.info("%s: its pull request %s outside Muxxy, so it ends %s", self._where(), state, status)
@@ -765,9 +810,20 @@ class RunTask:
             return
         await self._task_status("canceled", "the task was canceled", kind="run_canceled")
 
+    def _take_stood(self) -> None:
+        """Has the task's last status say where its pull request stood as it ended, when the Task Manager saw a commit
+        there that this workflow did not (pull_stood). For the head the workflow knows, it knows the work better: it
+        saw each commit come in."""
+        head, work = self._stood
+        if head and self._loop is None:
+            self._closed_at = (head, work)
+        elif head and self._loop is not None and head != self._loop.head:
+            self._loop.head, self._loop.work = head, work
+
     def _because(self, kind: str, **facts: Any) -> None:
         """Records the kind and facts of how the task ends (said.py KINDS), for the status the workflow writes
         when it does."""
+        facts = {**self._cause_facts.get(str(facts.get("cause")), {}), **facts}
         self._why = (kind, {key: value for key, value in facts.items() if value not in (None, "", [], ())})
 
     def _stopped_by(self, harness: HarnessResult | None) -> str:
@@ -813,7 +869,7 @@ class RunTask:
                     goal_budget, goal_id, start_to_close_timeout=TASK_API_TIMEOUT, retry_policy=TASK_API_RETRY
                 )
                 share = goal.share()
-                if not why and share is not None and share < need:
+                if not why and not budget_request.room(share, need):
                     why = budget_request.goal_why(
                         goal_id, goal.spent_usd, goal.max_usd, share, goal.running, goal.granted_usd
                     )
@@ -1107,6 +1163,7 @@ class RunTask:
 
     async def _set_status(self, status: str, said: "_Said", retry: RetryPolicy, waiting_on: str | None = None) -> None:
         """Writes the task's status. waiting_on: what it waits on from now, "" for nothing, None to leave that."""
+        head, work = (self._loop.head, self._loop.work) if self._loop is not None else self._closed_at
         await self._activity(
             set_task_status,
             TaskStatusRequest(
@@ -1117,6 +1174,8 @@ class RunTask:
                 reason_kind=said.kind,
                 reason_facts=said.facts,
                 waiting_on=waiting_on,
+                pull_head=head,
+                work_sha=work,
             ),
             start_to_close_timeout=TASK_API_TIMEOUT,
             retry_policy=retry,
@@ -1127,8 +1186,65 @@ class RunTask:
 
     async def _record_attempt(self, record: AttemptRecord) -> None:
         """Records a run as its task's attempt, with what it spent. Every run's record goes through here, so none
-        gives up on an outage and drops the run's cost from its task's and goal's spend (RUN_COST_RETRY)."""
+        gives up on an outage and drops the run's cost from its task's and goal's spend (RUN_COST_RETRY). A run with no
+        result is recorded with what it ended on (_ends).
+
+        A cancel that comes meanwhile ends the wait for the record, which may not be stored yet, as during an outage.
+        So the run is recorded again before the cancel goes on, and the store keeps one record of a run. Behind a
+        patch, asked for only there."""
+        try:
+            await self._store_attempt(record)
+        except (asyncio.CancelledError, ActivityError) as err:
+            if self._is_cancel(err) and workflow.patched("cancel-meets-record"):
+                await self._store_canceled(record)
+            raise
+
+    async def _store_attempt(self, record: AttemptRecord) -> None:
+        """Stores a run's record as _record_attempt says, with no more to do when a cancel cuts it short."""
+        if record.harness is None:
+            record = replace(record, ended_on=self._ends.get(record.attempt.run_id, ""))
         await self._activity(record_attempt, record, start_to_close_timeout=RECORD_TIMEOUT, retry_policy=RUN_COST_RETRY)
+
+    async def _store_canceled(self, record: AttemptRecord) -> None:
+        """Stores the record of a run that ended, once its task's cancel has come. A record refused for good is logged,
+        and the task still ends canceled."""
+        try:
+            await self._store_attempt(record)
+        except ActivityError as unrecorded:
+            self._canceled_unrecorded(record.attempt.run_id, unrecorded)
+
+    async def _record_beside(self, records: list[AttemptRecord]) -> None:
+        """Records parallel attempts that have all ended, in turn. A cancel meanwhile leaves none out, and nor does a
+        record that is refused for good, which fails the task once the others are stored. Each behind a patch, asked for
+        only there."""
+        for place, record in enumerate(records, start=1):
+            try:
+                await self._record_attempt(record)
+            except (asyncio.CancelledError, ActivityError) as err:
+                if self._is_cancel(err):
+                    if workflow.patched("cancel-meets-parallel"):
+                        await self._store_each(records[place:])
+                elif isinstance(err, ActivityError) and workflow.patched("failure-meets-parallel"):
+                    await self._uncut(self._store_each(records[place:]))
+                raise
+
+    def _is_cancel(self, err: BaseException) -> bool:
+        """Whether the error is the workflow's cancel, or the stop of an attempt beside one that failed (_stop_beside).
+        The SDK raises both bare or as the failure of the activity they ended. A worker that lets go of the workflow
+        raises it bare too, with no cancel to act on."""
+        if workflow.cancellation_reason() is None and not self._stopped_beside:
+            return False
+        return isinstance(err, asyncio.CancelledError) or isinstance(getattr(err, "cause", None), CancelledError)
+
+    def _next_number(self, attempts: list[Attempt]) -> int:
+        """The number of the task's next run: one after the highest its runs have. Their count is no guide: an attempt
+        that was never recorded leaves a gap, and the next run would take the id of one that exists, whose record and
+        events are then kept in place of its own. Behind a patch, asked for only when the two differ, so a workflow
+        whose runs have no gap replays as it ran."""
+        highest = max((attempt.attempt for attempt in attempts), default=0)
+        if highest != len(attempts) and workflow.patched("numbers-after-highest"):
+            return highest + 1
+        return len(attempts) + 1
 
     async def _run_loop(self, request: RunTaskInput) -> RunTaskResult:
         info = workflow.info()
@@ -1203,8 +1319,9 @@ class RunTask:
                     self._base_asked = True
                     if workflow.patched("base-checks"):
                         await self._ask_base(request, prepared, candidate)
+                attempt = self._next_number(attempts)
                 left, limit = await self._grant(
-                    request.goal_id, limit, spent, _need(attempts, "task"), f"run {len(attempts) + 1}"
+                    request.goal_id, limit, spent, _need(attempts, "task"), f"run {attempt}"
                 )
                 if left is None:
                     cause, spent_words = self._no_grant(limit)
@@ -1216,7 +1333,6 @@ class RunTask:
                     raise _failed(
                         f"the task spent its {display.money(limit)} spend limit after {len(attempts)} runs", attempts
                     )
-                attempt = len(attempts) + 1
                 run_id = run_id_for(info.workflow_id, attempt)
                 self._current_run_id = run_id
                 from_run, told = (go_on.from_run, go_on.told) if go_on is not None else ("", "")
@@ -1329,7 +1445,8 @@ class RunTask:
         """Reads what is kept of the repo's standing checks on its base, so the task's runs are told what
         already fails there, and starts the checks with no result beside the first run: the task waits on
         none of them, and its reviews read how they ended. A base that cannot be asked about is no reason to
-        hold the task: it runs untold."""
+        hold the task: it runs untold. The task's cancel is: no run starts after it. Behind a patch, asked for only
+        when it came."""
         asked = BaseChecksRequest(
             repo=prepared.repo,
             task_id=self._task_id,
@@ -1342,6 +1459,8 @@ class RunTask:
                 known_base_checks, asked, start_to_close_timeout=CODE_HOST_TIMEOUT, retry_policy=PREPARE_RETRY
             )
         except ActivityError as err:
+            if self._is_cancel(err) and workflow.patched("no-run-after-cancel"):
+                raise
             workflow.logger.warning(
                 "%s: the base's checks could not be read: %s",
                 self._where(),
@@ -1366,12 +1485,15 @@ class RunTask:
 
     async def _base_failing(self) -> list[str]:
         """The standing checks that fail on the base, for a review: waits for the base's checks when they are
-        still running. One that could not be run tells the review nothing."""
+        still running. One that could not be run tells the review nothing. The task's cancel in that wait ends the
+        task, and no review starts (_ask_base)."""
         if self._base_run is not None:
             running, self._base_run = self._base_run, None
             try:
                 self._base = await running
             except ActivityError as err:
+                if self._is_cancel(err) and workflow.patched("no-run-after-cancel"):
+                    raise
                 workflow.logger.warning(
                     "%s: the base's checks did not run: %s",
                     self._where(),
@@ -1515,7 +1637,7 @@ class RunTask:
         outcome, reason = "", ""
         if published is not None and request.review:
             thinking = route_result.thinking if route_result is not None and not prepared.pinned else None
-            loop = _Loop(request, prepared, candidate, published, limit, spent, attempts, thinking)
+            loop = self._loop = _Loop(request, prepared, candidate, published, limit, spent, attempts, thinking)
             outcome, reason = await self._review_loop(loop)
             # Behind a patch: workflows started before it end closed at the merge, and replay as they ran.
             if outcome == "merged" and loop.merge_sha and workflow.patched("merge-checks"):
@@ -1544,12 +1666,17 @@ class RunTask:
         each in its own sandbox and workspace. The finished ones wait for an operator to pick one, whose changes
         publish as the pull request; the others are never pushed. earlier: the task's runs before it was sent back,
         which these are numbered after, so no run takes an earlier run's id, its record or its events. An attempt
-        its paused goal stopped holds, and goes on from its own work once the goal resumes (_attempt)."""
+        its paused goal stopped holds, and goes on from its own work once the goal resumes (_attempt).
+
+        A cancel ends the wait for them at the first one it stops. Those that had finished are recorded all the same,
+        and so is each one it stops, before it goes on. Behind a patch, asked for only then. An attempt whose activity
+        fails for good ends the wait too, and then the task: the ones beside it are stopped and recorded first
+        (_stop_beside). Behind a patch of its own, asked for only then."""
         info = workflow.info()
         # Behind a patch: numbered from 1 again, a sent-back task's attempts took its earlier runs' ids, and the
         # run table and the event service kept the earlier runs and dropped these.
         attempts: list[Attempt] = list(earlier or []) if earlier and workflow.patched("parallel-runs-number-on") else []
-        first = len(attempts) + 1
+        first = self._next_number(attempts)
         route_result = await self._route(prepared.prompt, request.floor, request.ceiling)
         picked = route_result.candidates[: request.attempts]
         share = (limit / len(picked)).quantize(Decimal("0.0001"))
@@ -1562,36 +1689,33 @@ class RunTask:
         # The numbers an attempt that goes on after a pause takes, after every attempt's first run.
         numbers = itertools.count(first + len(picked))
         before = len(attempts)
-        runs = await asyncio.gather(
-            *(
-                self._attempt(prepared, route_result, candidate, share, number, attempts, numbers)
-                for number, candidate in enumerate(picked, start=first)
-            )
-        )
-        finished: dict[int, tuple[Candidate, HarnessResult]] = {}
-        for candidate, last in zip(picked, runs):
-            if last is None:
-                continue
-            number, harness, decision, detail, run_spent = last
-            attempts.append(
-                Attempt(
-                    attempt=number,
-                    tier=route_result.tier,
-                    candidate=candidate.label,
-                    run_id=run_id_for(info.workflow_id, number),
-                    decision=decision,
-                    detail=detail,
-                    spent_usd=str(run_spent),
-                )
-            )
-            if self._task_id:
-                await self._record_attempt(AttemptRecord(self._task_id, attempts[-1], candidate, harness))
-            if decision == "finished" and harness is not None:
-                finished[number] = (candidate, harness)
+        going = [
+            asyncio.ensure_future(self._attempt(prepared, route_result, candidate, share, number, attempts, numbers))
+            for number, candidate in enumerate(picked, start=first)
+        ]
+        try:
+            runs = await asyncio.gather(*going)
+        except (asyncio.CancelledError, ActivityError) as err:
+            if self._is_cancel(err):
+                if workflow.patched("cancel-meets-parallel"):
+                    await self._record_ended(going, picked, route_result.tier)
+            elif isinstance(err, ActivityError) and workflow.patched("failure-meets-parallel"):
+                await self._stop_beside(going, picked, route_result.tier)
+            raise
+        records = self._last_records(picked, runs, route_result.tier)
+        attempts.extend(record.attempt for record in records)
+        if self._task_id:
+            await self._record_beside(records)
+        finished: dict[int, tuple[Candidate, HarnessResult]] = {
+            record.attempt.attempt: (record.candidate, record.harness)
+            for record in records
+            if record.attempt.decision == "finished" and record.harness is not None
+        }
         spent = sum((Decimal(a.spent_usd) for a in attempts[before:]), Decimal(0))
         if not finished:
-            self._unclosed_end(attempts[before:], attempts)
-            self._because("no_attempt_finished", count=len(picked))
+            numbered = sorted(last.number for last in runs)
+            self._unclosed_end(attempts[before:], attempts, numbered)
+            self._because("no_attempt_finished", count=len(picked), attempts=numbered)
             raise _failed(f"none of the {len(picked)} attempts finished", attempts)
         if len(finished) == 1:
             number = next(iter(finished))
@@ -1611,6 +1735,64 @@ class RunTask:
         self._current_run_id = harness.run_id
         return await self._finish(request, prepared, route_result, candidate, harness, number, attempts, limit, spent)
 
+    async def _stop_beside(
+        self, going: "Sequence[asyncio.Future[_LastRun]]", picked: list[Candidate], tier: str
+    ) -> None:
+        """Stops the attempts beside one that failed for good, and records every run that has no record yet. The task
+        then fails, so none of them could be picked. A cancel of the task meanwhile waits until they are recorded."""
+        self._stopped_beside = True
+        for attempt in going:
+            # One that is recording its run already ends by itself once that is stored.
+            if attempt not in self._recording:
+                attempt.cancel()
+        await self._uncut(self._record_ended(going, picked, tier))
+
+    async def _uncut(self, work: "Coroutine[Any, Any, None]") -> None:
+        """Waits for work that a cancel of the task must not cut short. The cancel goes on once it is done."""
+        doing = asyncio.ensure_future(work)
+        try:
+            await asyncio.shield(doing)
+        except asyncio.CancelledError:
+            await doing
+            raise
+
+    async def _record_ended(
+        self, going: "Sequence[asyncio.Future[_LastRun]]", picked: list[Candidate], tier: str
+    ) -> None:
+        """Waits until every parallel attempt has ended, once they were stopped, and records each last run that has no
+        record yet."""
+        ended = await asyncio.gather(*going, return_exceptions=True)
+        await self._store_each(self._last_records(picked, ended, tier) if self._task_id else [])
+
+    async def _store_each(self, records: list[AttemptRecord]) -> None:
+        """Stores the records of runs that ended, each whether or not the one before it was refused."""
+        for record in records:
+            await self._store_canceled(record)
+
+    def _last_records(
+        self, picked: list[Candidate], ended: "Sequence[_LastRun | BaseException]", tier: str
+    ) -> list[AttemptRecord]:
+        """The record of each parallel attempt's last run that has none yet, in the attempts' order. One that ended in
+        an error has no run left to record: a cancel's own was recorded where it was stopped (_record_canceled)."""
+        return [
+            AttemptRecord(
+                self._task_id,
+                Attempt(
+                    attempt=last.number,
+                    tier=tier,
+                    candidate=candidate.label,
+                    run_id=run_id_for(workflow.info().workflow_id, last.number),
+                    decision=last.decision,
+                    detail=last.detail,
+                    spent_usd=str(last.spent),
+                ),
+                candidate,
+                last.harness,
+            )
+            for candidate, last in zip(picked, ended)
+            if isinstance(last, _LastRun) and not last.recorded
+        ]
+
     async def _attempt(
         self,
         prepared: PreparedRun,
@@ -1620,13 +1802,13 @@ class RunTask:
         number: int,
         attempts: list[Attempt],
         numbers: Iterator[int],
-    ) -> tuple[int, HarnessResult | None, str, str, Decimal] | None:
+    ) -> "_LastRun":
         """One of a task's parallel attempts: a run on its candidate with its share of the spend limit. A run its
         paused goal stopped after its turn is recorded with its spend and its work kept, and the attempt holds.
         Once the goal resumes, the attempt goes on from that work in a new run, numbered after every other, told it
-        was paused, with what is left of its share. Returns its last run's number, result, decision, why and spend
-        for its caller to record, or None when its last run was paused and recorded and too little of its share is
-        left to go on. Behind a patch, asked for only when a run was paused, which only that patch's stop does."""
+        was paused, with what is left of its share. Returns its last run for its caller to record. That run is recorded
+        already when it was paused and too little of its share is left to go on. Behind a patch, asked for only when a
+        run was paused, which only that patch's stop does."""
         info = workflow.info()
         prompt, from_run, follows, left = prepared.prompt, "", "", share
         while True:
@@ -1646,7 +1828,7 @@ class RunTask:
                 attempt=number,
             )
             if decision != "paused" or not workflow.patched("every-run-in-progress"):
-                return number, harness, decision, detail, run_spent
+                return _LastRun(number, harness, decision, detail, run_spent)
             attempts.append(
                 Attempt(
                     attempt=number,
@@ -1675,7 +1857,7 @@ class RunTask:
                     candidate.label,
                     left,
                 )
-                return None
+                return _LastRun(number, harness, decision, detail, run_spent, recorded=True)
             number = next(numbers)
 
     async def _route(self, prompt: str, floor: str, ceiling: str) -> RouteResult:
@@ -2017,6 +2199,8 @@ class RunTask:
             # is made. One closed without merging ends the task canceled, with no run.
             if state.pr_state != "open" or state.published is None:
                 pr_url = state.published.pr_url if state.published is not None else ""
+                if state.published is not None:
+                    self._closed_at = (state.published.commit, state.work_sha or state.published.commit)
                 self._because("pull_closed_before")
                 closed = f"its pull request {pr_url} was closed without merging"
                 return result(CLOSED_UNMERGED, closed, state.published, Decimal(0)), attempts
@@ -2050,7 +2234,8 @@ class RunTask:
         if self._adopts:
             # No run of Muxxy's wrote it, so the route's first pair makes its fix runs, and never reviews it.
             fixer, thinking, routed = await self._adopted_fixer(request, prepared)
-            loop = _Loop(request, prepared, fixer, published, limit, Decimal(0), attempts, thinking)
+            loop = _Loop(request, prepared, fixer, published, limit, Decimal(0), attempts, thinking, state.work_sha)
+            self._loop = loop
             await self._task_status(
                 "running",
                 "its pull request is open, and Muxxy waits for its checks",
@@ -2059,7 +2244,8 @@ class RunTask:
             )
         else:
             author = cast(Candidate, state.author)
-            loop = _Loop(request, prepared, author, published, limit, Decimal(0), attempts, None)
+            loop = _Loop(request, prepared, author, published, limit, Decimal(0), attempts, None, state.work_sha)
+            self._loop = loop
             fixes_by, fixes, routed = await self._fix_author(loop, request, prepared, state)
             await self._task_status(
                 "running",
@@ -2085,7 +2271,7 @@ class RunTask:
                 # The head moved, a security review did not pass it, or it conflicts with its base: checks, review and fixes come first. A conflict
                 # is resolved before anything else: a review of a head that cannot merge only finds more to fix,
                 # and the loop reaches the merge, and its conflict fix, only through a clean review.
-                loop.head = merged.head_sha or loop.head
+                loop.move(merged.head_sha or loop.head, same_work=merged.same_diff)
                 conflict = merged.state == "conflict" and workflow.patched("conflict-first")
                 # The base came in without changing the pull request's own diff: the merge asked for stands, and
                 # the new head's checks are all that run before it.
@@ -2324,7 +2510,7 @@ class RunTask:
                             loop.published.base,
                             brought.head_sha[:12],
                         )
-                        loop.head = brought.head_sha
+                        loop.move(brought.head_sha, same_work=brought.same_diff)
                     elif brought.state == "conflict":
                         if resolves >= policy.max_rounds:
                             self._because(
@@ -2370,7 +2556,8 @@ class RunTask:
                 if checks.state == "replaced":
                     log.info("%s: a newer commit holds the checks: %s", info.workflow_id, checks.head[:12])
                     # A new commit gets its own review: a clean verdict on the old one no longer stands.
-                    loop.head, standing, clean_blocked = checks.head, "", ""
+                    loop.move(checks.head, same_work=checks.same_diff)
+                    standing, clean_blocked = "", ""
                     continue
                 # A check that fails on the base too is the base's, not the change's (base_failures.py): wait_checks
                 # leaves it out of failed and lists it in inherited. So a pull request whose every failure is the
@@ -2395,7 +2582,7 @@ class RunTask:
                     clean, standing = f"{standing}, and its checks passed at {loop.head[:12]}", ""
                     merged = await self._merge(loop, clean, asked_for=asked_for)
                     if merged.state == "head_changed":
-                        loop.head = merged.head_sha
+                        loop.move(merged.head_sha, same_work=merged.same_diff)
                         standing = self._still_clean(merged, clean, loop)
                         continue
                     if merged.state == "unchecked":
@@ -2524,7 +2711,7 @@ class RunTask:
                         merged = await self._merge(loop, clean, asked_for=asked_for)
                         if merged.state == "head_changed":
                             log.info("%s: a commit landed after the review: %s", info.workflow_id, merged.head_sha)
-                            loop.head = merged.head_sha
+                            loop.move(merged.head_sha, same_work=merged.same_diff)
                             standing = self._still_clean(merged, clean, loop)
                             continue
                         if merged.state == "unchecked":
@@ -2634,7 +2821,7 @@ class RunTask:
                 await workflow.sleep(WORKER_RESTART_WAIT)
                 # The loop brings the base in first, which finds a conflict that is still there.
                 return await self._review_loop(loop, False, standing, asked_for, restarts + 1)
-            self._because("review_loop_stopped", cause=stopped_by)
+            self._because("review_loop_stopped", cause=stopped_by, **_error_facts(err.cause))
             return "review_unresolved", capped(f"the review loop stopped: {err.cause or err}")
 
     async def _after_merge(self, loop: "_Loop", reason: str) -> tuple[str, str]:
@@ -2788,7 +2975,7 @@ class RunTask:
             if self._task_id:
                 await self._record(record_published, PublishedRecord(self._task_id, published))
             loop.published = published
-            loop.head = published.commit
+            loop.move(published.commit)
             loop.merge_sha = ""
             loop.merge_fix = True
             outcome, reason = await self._review_loop(loop)
@@ -2799,8 +2986,13 @@ class RunTask:
                 # task, at every level, and the Task Manager spends no try on it.
                 if not (self._why and self._why[0] in ("security_refused", *failures.HELD_KINDS.values())):
                     # The cause the fix's own loop ended on, which the table reads (failures.RECORDS_CAUSE).
-                    cause = failures.wrapped_cause(*(self._why or ("", {})))
-                    self._because("merge_fix_unresolved", checks=failed, cause=cause, **_pr_facts(merged_pr))
+                    why, facts = self._why or ("", {})
+                    cause = failures.wrapped_cause(why, facts)
+                    # What a fix that changed nothing was asked for: a refusal of the security review still stands.
+                    asked = facts.get("asked") if cause == "fix_changed_nothing" else None
+                    self._because(
+                        "merge_fix_unresolved", checks=failed, cause=cause, asked=asked, **_pr_facts(merged_pr)
+                    )
                 return outcome, f"the fix for {names} after {merged_pr}: {reason}"
 
     async def _review_hold(self, loop: "_Loop", round_no: int, findings: list[dict], minutes: int) -> list[dict]:
@@ -3308,7 +3500,7 @@ class RunTask:
                 return ""
             self._because("fix_changed_nothing", round=round_no, **({"asked": asked} if asked else {}))
             return f"fix round {round_no} changed nothing"
-        loop.head = republished.commit
+        loop.move(republished.commit)
         return ""
 
     async def _loop_run(
@@ -3376,7 +3568,7 @@ class RunTask:
     ) -> tuple[HarnessResult | None, str]:
         """One review or fix run, once the task and its goal have the budget for it."""
         info = workflow.info()
-        attempt = len(loop.attempts) + 1
+        attempt = self._next_number(loop.attempts)
         # A budget hold names what the run is for, so the person raising the limit knows what it buys.
         what = f"{purpose} ({kind} run {attempt})" if purpose else f"{kind} run {attempt}"
         grant, loop.limit = await self._grant(
@@ -3602,6 +3794,14 @@ class RunTask:
             _through_stops(run_harness, HARNESS_RETRY) if workflow.patched("run-stop-keeps-tries") else HARNESS_RETRY
         )
         while True:
+            if run_id in self._heard_costs:
+                # Its result said what it spent, and its grant is closed. What it spends from here is on another one, so
+                # the two add up. Behind a patch, asked for only here and where nothing is left (_spent_out): a workflow
+                # from before it kept the greater of the two, and its run could spend the whole limit twice.
+                if workflow.patched("run-goes-add-up"):
+                    self._goes.setdefault(run_id, []).append(self._heard_costs.pop(run_id))
+                else:
+                    self._spending_again.add(run_id)
             try:
                 harness = await workflow.execute_activity(
                     run_harness,
@@ -3609,7 +3809,8 @@ class RunTask:
                         run_id=run_id,
                         prompt=prompt,
                         candidate=candidate,
-                        spend_limit_usd=str(left),
+                        spend_limit_usd=format(left - self._spent_before(run_id), "f"),
+                        grant=self._grant_name(run_id) if run_id in self._goes else "",
                         repo=repo,
                         task_id=self._task_id,
                         thinking=thinking,
@@ -3636,14 +3837,23 @@ class RunTask:
                     # On cancel, wait until the activity has stopped pi before the workflow ends.
                     cancellation_type=workflow.ActivityCancellationType.WAIT_CANCELLATION_COMPLETED,
                 )
-                await self._stop_if_canceled(run_id, candidate, left, attempt, attempt_tier)
+                self._heard_cost(run_id, harness.grant_spent_usd)
+                await self._stop_if_canceled(run_id, candidate, left, attempt, attempt_tier, harness.end_reason or "")
                 stopped = harness if harness.end_reason == STOPPED_BY_OPERATOR else None
                 handed = harness if harness.end_reason == STEP_UP else None
                 if harness.status != "FINISHED" and stopped is None:
                     answer = failures.of_run("", harness.end_reason or "", harness.error or "")
+                    if answer.step == failures.TAKE_UP_AGAIN and self._spent_out(run_id, left):
+                        # It ends as a run at its spend limit does, which a person can raise.
+                        ended = (harness.error or "its harness failed").rstrip(".")
+                        said = f"{ended}. Nothing is left of its {display.money(left)} spend limit to start it again"
+                        harness = replace(harness, end_reason="spend_limit", error=said)
+                        break
                     if self._take_up_again(answer, run_id, restarts):
                         restarts += 1
-                        await self._wait_to_take_up(run_id, candidate, left, attempt, attempt_tier)
+                        await self._wait_to_take_up(
+                            run_id, candidate, left, attempt, attempt_tier, harness.end_reason or ""
+                        )
                         continue
                 break
             except asyncio.CancelledError:
@@ -3659,18 +3869,18 @@ class RunTask:
                     if workflow.patched("canceled-run-cost"):
                         await self._record_canceled(run_id, candidate, left, attempt, attempt_tier)
                     raise
-                await self._stop_if_canceled(run_id, candidate, left, attempt, attempt_tier)
                 # A timeout keeps its name: the Task Manager reads it as one that passes (supervisor/failures.py).
                 kind = (
                     err.cause.type
                     if isinstance(err.cause, ApplicationError)
                     else ("TimeoutError" if isinstance(err.cause, TimeoutError) else "")
                 )
+                await self._stop_if_canceled(run_id, candidate, left, attempt, attempt_tier, kind or "")
                 # A failure on Muxxy's side keeps the run, its sandbox and its model: the same run is taken up
                 # again by its run id, and the activity re-attaches to it.
                 if self._take_up_again(failures.of_run(kind, "", str(err.cause or err)), run_id, restarts):
                     restarts += 1
-                    await self._wait_to_take_up(run_id, candidate, left, attempt, attempt_tier)
+                    await self._wait_to_take_up(run_id, candidate, left, attempt, attempt_tier, kind or "")
                     continue
                 # The worker stopped under the run: a deploy restarts it on every merge. That is not the
                 # run's failure. The run goes on in its sandbox, so the same run is taken up again once the
@@ -3689,7 +3899,11 @@ class RunTask:
                         WORKER_RESTARTS,
                         extra={"problem": "outside"},
                     )
-                    await workflow.sleep(WORKER_RESTART_WAIT)
+                    try:
+                        await workflow.sleep(WORKER_RESTART_WAIT)
+                    except asyncio.CancelledError as cancel:
+                        await self._record_cut_short(cancel, run_id, candidate, left, attempt, attempt_tier, kind)
+                        raise
                     continue
                 failed = err
                 break
@@ -3697,15 +3911,19 @@ class RunTask:
             self._live.pop(run_id, None)
             err = failed
             detail = f"run_harness failed ({kind}): {err.cause}"
-            self._cause = kind
+            self._cause, self._cause_facts = kind, {kind: _error_facts(err.cause)}
+            self._ends[run_id] = kind or ""
             try:
-                cleanup = await self._activity(
-                    cleanup_run, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
-                )
-            except ActivityError as unclosed:
+                cleanup = await self._cleanup(run_id)
+            except (asyncio.CancelledError, ActivityError) as unclosed:
+                await self._record_cut_short(unclosed, run_id, candidate, left, attempt, attempt_tier, kind or "")
                 # Behind a patch, asked for only here: a workflow from before it failed the task with the cleanup's
                 # error, and recorded nothing for the run.
-                if isinstance(unclosed.cause, CancelledError) or not workflow.patched("failed-cleanup-cost"):
+                if (
+                    isinstance(unclosed, asyncio.CancelledError)
+                    or isinstance(unclosed.cause, CancelledError)
+                    or not workflow.patched("failed-cleanup-cost")
+                ):
                     raise
                 # No one read what the run spent, so it counts its whole spend limit. Its caller records it, and the
                 # task ends then (_unclosed_end): a next run would start into a limit the guess used up.
@@ -3766,35 +3984,37 @@ class RunTask:
         return True
 
     async def _wait_to_take_up(
-        self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None
+        self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None, end: str
     ) -> None:
         """Waits before the run is taken up again, and then for a slot when the run gave its own back with its
         sandbox. A cancel in the wait stops the run and counts what it spent, as a cancel during the run does, so a
-        run still going in its sandbox is never left running."""
+        run still going in its sandbox is never left running. end: what the run ended on (_ends), which it waits out."""
         kind = self._live[run_id]
         try:
             await workflow.sleep(WORKER_RESTART_WAIT)
             await self._take_slot(run_id, kind, again=True)
         except (asyncio.CancelledError, ActivityError):
             # The only failure of an activity that _take_slot lets out is the workflow's cancel.
-            await self._record_canceled(run_id, candidate, limit, attempt, tier)
+            await self._record_canceled(run_id, candidate, limit, attempt, tier, end)
             raise
         self._live[run_id] = kind
 
     def _cancel_came(self) -> bool:
-        """Whether the workflow's cancel has come, for a run that ended on its own as it came. Behind a patch,
-        asked for only once a cancel has come, so a workflow never canceled replays as it ran."""
-        return workflow.cancellation_reason() is not None and workflow.patched("cancel-meets-run-end")
+        """Whether the workflow's cancel has come, or an attempt beside this run failed (_stop_beside), for a run that
+        ended on its own as it came. Behind a patch, asked for only once one has come, so any other workflow replays as
+        it ran."""
+        came = workflow.cancellation_reason() is not None or self._stopped_beside
+        return came and workflow.patched("cancel-meets-run-end")
 
     async def _stop_if_canceled(
-        self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None
+        self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None, end: str
     ) -> None:
         """Stops the run when the workflow's cancel came as run_harness ended on its own. The SDK hands such a
         cancel to the activity, which never sees it, so the run would go on: taken up again, moved to the next
         candidate or published for a canceled task. It is stopped and counted, as one canceled during the run is,
-        and the cancel goes on."""
+        and the cancel goes on. end: what the run ended on (_ends)."""
         if self._cancel_came():
-            await self._record_canceled(run_id, candidate, limit, attempt, tier)
+            await self._record_canceled(run_id, candidate, limit, attempt, tier, end)
             raise asyncio.CancelledError
 
     def _decide(self, answer: failures.RunFailure, earlier: str) -> str:
@@ -3809,11 +4029,52 @@ class RunTask:
             return "final"
         return answer.step
 
+    def _grant_name(self, run_id: str) -> str:
+        """The name of the grant the run spends on: its id, and with a number once an earlier one is closed. The HTTP
+        Gateway counts each grant from nothing and forgets a closed one, so under one name nobody could tell what two of
+        them spent together."""
+        goes = len(self._goes.get(run_id, ()))
+        return f"{run_id}.go{goes + 1}" if goes else run_id
+
+    def _spent_before(self, run_id: str) -> Decimal:
+        """What the run spent on its closed grants (_goes)."""
+        return sum(self._goes.get(run_id, ()), Decimal(0))
+
+    def _spent_out(self, run_id: str, limit: Decimal) -> bool:
+        """Whether the run, whose result is in hand, has nothing left of its spend limit to be started again with."""
+        spent = self._spent_before(run_id) + self._heard_costs.get(run_id, Decimal(0))
+        return spent >= limit and workflow.patched("run-goes-add-up")
+
+    async def _cleanup(self, run_id: str) -> CleanupResult:
+        """Closes a run (cleanup_run) with the grant it spends on, which is named only when that is not its first."""
+        given = [run_id, self._grant_name(run_id)] if run_id in self._goes else [run_id]
+        return await self._activity(
+            cleanup_run, args=given, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
+        )
+
+    def _heard_cost(self, run_id: str, said: str | None) -> None:
+        """Keeps the most a run's results said its grant had spent (_run_cost). None: this one could not say."""
+        if said is None:
+            return
+        self._heard_costs[run_id] = max(Decimal(said), self._heard_costs.get(run_id, Decimal(0)))
+        self._spending_again.discard(run_id)
+
     def _run_cost(self, run_id: str, said: str | None, limit: Decimal) -> Decimal:
         """What a run counts against its task and goal: what its grant spent, or its whole spend limit when no
-        one could learn that. Behind a patch: a workflow from before it counted an unknown cost as nothing."""
-        if said is not None:
-            return Decimal(said)
+        one could learn that. Behind a patch: a workflow from before it counted an unknown cost as nothing.
+
+        said: the last answer. The run's own result can know more (_heard_cost), since a cleanup on another worker may
+        find a store that was down when the cost was kept. The greater one counts. A run taken up again after that
+        result has spent more since, so its result alone is not its cost. Behind a patch of its own, asked for only
+        when the result decides: a cleanup that knew no cost asked for the other one, which running workflows hold.
+        What the run spent on its closed grants is added (_goes)."""
+        before = self._spent_before(run_id)
+        cost, heard = None if said is None else Decimal(said), self._heard_costs.get(run_id)
+        unknown = cost is None and run_id in self._spending_again
+        if heard is not None and not unknown and (cost is None or heard > cost) and workflow.patched("known-run-cost"):
+            return before + heard
+        if cost is not None:
+            return before + cost
         if not workflow.patched("unknown-run-cost"):
             return Decimal(0)
         # Reached when the HTTP Gateway or the store could not say what the run spent.
@@ -3826,40 +4087,66 @@ class RunTask:
         )
         return limit
 
-    def _unclosed_end(self, runs: list[Attempt], attempts: list[Attempt]) -> None:
+    def _unclosed_end(self, runs: list[Attempt], attempts: list[Attempt], beside: Sequence[int] = ()) -> None:
         """Ends the task once one of these recorded runs failed and its cleanup failed too (_try). Such a run counts
         its whole spend limit, which uses up what the task had left. A next run would then hold for budget, or end
         as out of budget, and hide the real cause. So the task fails here, wherever the run ran: its own run, a
         review or fix run, or one of its parallel attempts once none of them finished. The kind names the cleanup,
         and the Task Manager leaves the task to a person (supervisor/failures.py CAUSES), whose Retry gives it its
-        spend limit again."""
+        spend limit again. beside: the numbers of the parallel attempts that ended with it."""
         run = next((a for a in runs if a.run_id in self._unclosed), None)
         if run is None:
             return
         spent = display.money(run.spent_usd)
-        self._because("run_cleanup_failed", run=run.attempt, usd=spent)
+        self._because("run_cleanup_failed", run=run.attempt, attempts=list(beside), usd=spent)
         raise _failed(
             f"run {run.attempt} on {run.candidate} failed and its cleanup failed too, so it counts its whole {spent} "
             f"spend limit: {run.detail}",
             attempts,
         )
 
-    async def _record_canceled(
-        self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None
+    async def _record_cut_short(
+        self,
+        err: BaseException,
+        run_id: str,
+        candidate: Candidate,
+        limit: Decimal,
+        attempt: int,
+        tier: str | None,
+        end: str,
     ) -> None:
-        """Counts a run canceled with its workflow, once: cleanup_run stops it and reads what it spent, kept when
-        run_harness revoked its grant, and a Task API task records it as its attempt, which its goal's spend adds
-        up. A cleanup that fails leaves the cost unknown, so the run counts its whole spend limit. The record
-        waits out an outage (RUN_COST_RETRY). A record refused for good is logged, and the task still ends
-        canceled."""
+        """Counts a run that had ended by itself (end) when the workflow's cancel came in the wait that followed it,
+        for its cleanup or for a restarted worker. Does nothing for any other error, which its caller handles. Behind a
+        patch, asked for only there: a workflow from before it ended with nothing recorded for the run."""
+        if self._is_cancel(err) and workflow.patched("cancel-meets-cleanup"):
+            await self._record_canceled(run_id, candidate, limit, attempt, tier, end)
+
+    async def _record_canceled(
+        self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None, end: str = ""
+    ) -> None:
+        """Counts a run canceled with its workflow, or stopped beside an attempt that failed, once: cleanup_run stops it
+        and reads what it spent, kept when run_harness revoked its grant, and a Task API task records it as its attempt,
+        which its goal's spend adds up. A cleanup that fails leaves the cost unknown, so the run counts its whole spend
+        limit. The record waits out an outage (RUN_COST_RETRY). A record refused for good is logged, and the task still
+        ends as it was to. end: what the run had ended on by itself when it was stopped (_ends)."""
         if run_id in self._canceled_runs:
             return
         self._canceled_runs.add(run_id)
+        self._ends[run_id] = end
+        # Not to be cut short by an attempt that fails beside it (_stop_beside): the run is not counted a second time.
+        attempt_of = asyncio.current_task()
+        self._recording.add(attempt_of)
         try:
-            cleanup = await self._activity(
-                cleanup_run, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
-            )
-            said = cleanup.grant_spent_usd
+            await self._count_canceled(run_id, candidate, limit, attempt, tier)
+        finally:
+            self._recording.discard(attempt_of)
+
+    async def _count_canceled(
+        self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None
+    ) -> None:
+        """Stops a canceled run and records what it spent, as _record_canceled says."""
+        try:
+            said = (await self._cleanup(run_id)).grant_spent_usd
         except ActivityError as unclosed:
             # Behind a patch, asked for only here: a workflow from before it recorded nothing for the run.
             if not workflow.patched("canceled-cleanup-cost"):
@@ -3876,13 +4163,10 @@ class RunTask:
             candidate=candidate.label,
             run_id=run_id,
             decision="final",
-            detail="canceled with its task",
+            detail=CANCELED_WITH_ATTEMPTS if self._stopped_beside else CANCELED_WITH_TASK,
             spent_usd=str(spent),
         )
-        try:
-            await self._record_attempt(AttemptRecord(self._task_id, canceled, candidate, None))
-        except ActivityError as unrecorded:
-            self._canceled_unrecorded(run_id, unrecorded)
+        await self._store_canceled(AttemptRecord(self._task_id, canceled, candidate, None))
 
     def _canceled_unrecorded(self, run_id: str, err: ActivityError) -> None:
         """Logs a canceled run whose cost was not recorded. The task still ends canceled: a failure here does not
@@ -4051,7 +4335,15 @@ def _own_outcome(kind: str) -> bool:
 def _error_kind(err: BaseException) -> tuple[str, dict]:
     """The kind of a failure the workflow did not decide itself (said.py KINDS), from its type."""
     cause = getattr(err, "type", None) or ""
-    return ERROR_KINDS.get(cause, UNKNOWN_ERROR), ({"cause": cause} if cause else {})
+    return ERROR_KINDS.get(cause, UNKNOWN_ERROR), ({"cause": cause, **_error_facts(err)} if cause else {})
+
+
+def _error_facts(err: BaseException | None) -> dict[str, Any]:
+    """What a stop keeps of the error that caused it, beside its type: the permissions the GitHub App lacked, which its
+    activity's failure carries (errors_interceptor.as_activity). Nothing for any other error, or one from before."""
+    sent = next(iter(getattr(err, "details", None) or ()), None)
+    lacked = sent.get("permissions") if isinstance(sent, dict) else None
+    return {"permissions": lacked} if isinstance(lacked, dict) else {}
 
 
 def _pull_named(pr_url: str) -> str:
@@ -4184,6 +4476,17 @@ class _BaseChecked:
     change: str = ""
 
 
+class _LastRun(NamedTuple):
+    """The last run of a parallel attempt. recorded: it is among the task's attempts already."""
+
+    number: int
+    harness: HarnessResult | None
+    decision: str
+    detail: str
+    spent: Decimal
+    recorded: bool = False
+
+
 class _Loop:
     """What the review loop carries between its steps: the pull request, its head, and the task's spend."""
 
@@ -4197,6 +4500,7 @@ class _Loop:
         spent: Decimal,
         attempts: list[Attempt],
         thinking: str | None,
+        work: str = "",
     ) -> None:
         self.request = request
         self.prepared = prepared
@@ -4205,7 +4509,10 @@ class _Loop:
         self.author = author
         self.writer = author
         self.published = published
+        # The pull request's head, and its last commit that changed the work (move). work: that commit, where a resume
+        # found a pull request whose head only brought the base in.
         self.head = published.commit
+        self.work = work or published.commit
         self.limit = limit
         self.spent = spent
         self.attempts = attempts
@@ -4223,6 +4530,13 @@ class _Loop:
 
     def left(self) -> Decimal:
         return self.limit - self.spent
+
+    def move(self, head: str, *, same_work: bool = False) -> None:
+        """Goes on at the pull request's new head. same_work: the head only brings the base in and leaves the pull
+        request's own change as it was, so the last commit that changed the work stays."""
+        if head != self.head and not same_work:
+            self.work = head
+        self.head = head
 
     def prompt_request(self, kind: str, **fields) -> LoopPromptRequest:
         return LoopPromptRequest(
@@ -4254,8 +4568,7 @@ def version_kind(task_type: str, adopted: bool = False) -> str:
 def _need(attempts: list[Attempt], kind: str) -> Decimal:
     """What a run of this kind (task, review or fix) is likely to need: what the task's last run of that kind
     spent, or nothing when it has made none."""
-    same = [a for a in attempts if (a.tier if a.tier in ("review", "fix") else "task") == kind]
-    return Decimal(same[-1].spent_usd) if same else Decimal(0)
+    return budget_request.last_cost([(attempt.tier, attempt.spent_usd) for attempt in attempts], kind)
 
 
 def _raised(answer: str | None, limit: Decimal) -> Decimal:

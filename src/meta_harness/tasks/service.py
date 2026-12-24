@@ -8,6 +8,10 @@
     POST /v1/tasks/{id}/review/claim, /release, /verdict   an operator takes a review over, gives it back, or
                                          gives their verdict
     POST /v1/tasks/{id}/status           a control-plane service moves a task (service keys only)
+    POST /v1/tasks/{id}/pull_stands      the planner says where a parked task's pull request is (service keys only)
+    POST /v1/tasks/{id}/pressed          note a step a person pressed on a stopped task, which starts it later
+    POST /v1/tasks/{id}/splitting        the planner starts or ends a split of the task's issue (service keys only)
+    POST /v1/stops/fixed                 a sysadmin says an error is fixed, for every task it stopped
     GET  /health
 
 Callers authenticate with a Task API key (MH_TASK_API_KEYS). Control-plane
@@ -16,7 +20,6 @@ fix tasks and set any task's status. Each change appends an event.
 """
 
 from meta_harness import errors
-import asyncio
 import json
 import logging
 
@@ -37,6 +40,7 @@ from meta_harness import code_hosts
 from meta_harness.planner import trust
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import explain, failures, ledger, moves, pulls, rules, standing
+from meta_harness.stop_steps import noted, stops
 from meta_harness.supervisor.goals import GoalEnd
 from meta_harness.tasks import (
     approval_api,
@@ -54,6 +58,7 @@ from meta_harness.tasks import (
 )
 from meta_harness.events import following, pages
 from meta_harness.events.client import Events
+from meta_harness.work import Work
 
 
 Caller = inbound.Caller
@@ -85,6 +90,9 @@ class TaskIn(BaseModel):
     # For the review and fix, or the review alone, of a pull request Muxxy did not open (kinds.ADOPTED): that pull
     # request's URL, the task's from the moment it is made. Only a control-plane service sends one, with such a kind.
     pr_url: str | None = Field(default=None, min_length=1, max_length=300)
+    # The hash of its issue's title and body as the tracker returned them (planner/copies.py issue_words), from the
+    # planner, which sends it whenever it sends the text.
+    words: str | None = Field(default=None, max_length=64)
 
 
 # A task left with its pull request open and no workflow watching it; an operator clears it.
@@ -115,6 +123,9 @@ class CancelIn(BaseModel):
     reason: str = "canceled through the Task API"
     # How its goal ended, when that is why the task is canceled: nobody decided about this task itself.
     goal_ended: GoalEnd = ""
+    # What cancels it, as one of Muxxy's services knows it. Left out: its goal when goal_ended says so, else Muxxy. A
+    # request a person makes themselves is always the person's, whatever it says here.
+    ended_by: stops.EndedBy | None = None
 
 
 class StatusIn(BaseModel):
@@ -130,6 +141,12 @@ class StatusIn(BaseModel):
     reason_facts: dict | None = None
     # The status the move is for: a task that has left it since is not moved (store.StatusChanged).
     only_from: str | None = None
+    # What canceled it, for a move to canceled by a service that knows.
+    ended_by: stops.EndedBy | None = None
+    # Where its pull request stands, for its stop: the head, and the last commit that changed the work, which one that
+    # only brings the base in does not. Sent together.
+    pull_head: str | None = Field(default=None, min_length=1, max_length=64)
+    work_sha: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class NameIn(BaseModel):
@@ -139,6 +156,30 @@ class NameIn(BaseModel):
 class WaitsOnIn(BaseModel):
     # None: the task waits on no issue. Empty: every issue it waited for closed.
     refs: list[str] | None = Field(max_length=200)
+
+
+class PullStandsIn(BaseModel):
+    # The pull request it is about, its head, and its last commit that changed the work.
+    pr_url: str = Field(min_length=1, max_length=500)
+    pull_head: str = Field(min_length=1, max_length=64)
+    work_sha: str = Field(min_length=1, max_length=64)
+
+
+class PressedIn(BaseModel):
+    # The step the person pressed: one of stops.NOTED.
+    step: str = Field(min_length=1, max_length=64)
+
+
+class SplittingIn(BaseModel):
+    # start: a split of the task's issue begins. end: it has ended.
+    action: Literal["start", "end"]
+    # For end: the attempt that began it, as its start answered.
+    splitting_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class FixedIn(BaseModel):
+    # The error that is fixed, as each stop it caused names it (stops.error_key).
+    error_key: str = Field(min_length=1, max_length=600)
 
 
 class FindingIn(BaseModel):
@@ -309,6 +350,16 @@ def with_claims(task: dict, record: dict | None) -> dict:
     task["budget_request"] = requested(task)
     task["retry"] = retry_coming(task, record)
     return task
+
+
+def stands(task: dict, record: dict | None, autonomy: str | None) -> dict | None:
+    """The task's standing with the moves a person who may change it is offered, as its page and `mh stop-steps` read
+    them. It puts on the task what they rest on. record: the Task Manager's record of the task. autonomy: its goal's."""
+    _at_level(task, autonomy)
+    # What the Task Manager says it is about to do comes first. Once such a step is 2 minutes late, the moves read these
+    # same answers and give the step back to the person (moves.claim_passed).
+    with_claims(task, record)
+    return moves.served(record, task, autonomy)
 
 
 def claims_passed(conn: psycopg.Connection) -> list[str]:
@@ -535,6 +586,15 @@ def create_app(
             raise errors.NotThere("no such task")
         return task
 
+    def person_asking(who: Caller) -> str | None:
+        """The person a request is made by or for: the console user it names, or a caller's own key. None for a service
+        acting for itself."""
+        return owners.asking() or (None if who.service else who.actor)
+
+    def tell_stop(task_id: str, stop: int, what: str, actor: str) -> None:
+        """Says that something was noted on a task's stop, once that is saved."""
+        events.emit("task_stop_changed", {"stop": str(stop), "what": what}, task_id=task_id, actor=actor)
+
     def emit_status(task: dict, previous: str, actor: str) -> None:
         if task["status"] != previous:
             if task["status"] in LOGGED_STATUSES:
@@ -590,7 +650,10 @@ def create_app(
                 raise errors.YoursToFix(f"{other} and {read} would be read in the same folder: name one of them")
 
     @app.post("/v1/tasks", status_code=201)
-    def submit(body: TaskIn, response: Response, who: Caller = Depends(caller)) -> dict:
+    async def submit(body: TaskIn, response: Response, who: Caller = Depends(caller)) -> dict:
+        return await noted.started(events, lambda: take_in(body, response, who))
+
+    def take_in(body: TaskIn, response: Response, who: Caller) -> dict:
         within_ceiling(body.max_usd)
         check_repos(body)
         if not who.service:
@@ -618,7 +681,7 @@ def create_app(
             # is submitted now, for a control-plane service (the planner taking the issue in again).
             if not created and who.service:
                 with conn.transaction():
-                    renewed = store.renew(conn, task["id"], new, who.actor)
+                    renewed = store.renew(conn, task["id"], new, who.actor, person_asking(who))
                     if renewed:
                         added = approving.left(conn, task["id"], who.actor)
         if renewed:
@@ -697,15 +760,11 @@ def create_app(
                 )
                 task["held"] = held.get(task["id"])
                 task["starts"] = _starts(task)
-                _at_level(task, level[task["id"]])
-                # What the Task Manager says it is about to do comes first. Once such a step is 2 minutes late, the
-                # moves read these same answers and give the step back to the person (moves.claim_passed).
-                with_claims(task, standings.get(task["id"]))
                 # Whether the reader may change it: whoever may change its goal, and for a task of no goal whoever reads
                 # it, an admin or a service.
                 task["mine"] = task["access"] == access_levels.CHANGE
                 task["approval"] = waits.get(task["id"])
-                served = moves.served(standings.get(task["id"]), task, level[task["id"]])
+                served = stands(task, standings.get(task["id"]), level[task["id"]])
                 task["standing"] = _approvers_only(_sysadmins_step(_for_reader(served, task), served), task)
                 # Its run ended at its pull request, so Clear takes it off the lists (the route's own rule).
                 task["clearable"] = task["status"] in CLEARABLE
@@ -744,6 +803,7 @@ def create_app(
         smoke: bool,
         has_it: str | None,
         filters: dict,
+        brief: bool = False,
     ) -> tuple[list[dict], int]:
         """One page of the tasks the filters match, sorted by the seconds each has run. The event service holds
         run times, so the whole matching list is ordered here, then only the page's rows are read in full."""
@@ -757,7 +817,7 @@ def create_app(
         now = datetime.now(timezone.utc)
         ordered = sorting.by_value(matched, lambda i: run_times.seconds_run(read.get(i), now), descending)
         page = ordered[offset : offset + limit]
-        found, _ = store.list_tasks(conn, owner, None, None, max(len(page), 1), smoke=True, ids=page)
+        found, _ = store.list_tasks(conn, owner, None, None, max(len(page), 1), smoke=True, ids=page, brief=brief)
         by_id = {task["id"]: task for task in found}
         return [by_id[i] for i in page if i in by_id], len(matched)
 
@@ -773,11 +833,13 @@ def create_app(
         smoke: bool = False,
         has_it: Literal["operator", "supervisor", "workflow", "scheduler", "planner", "outside"] | None = None,
         ids: str | None = Query(default=None, max_length=8000),
+        goal_ids: str | None = Query(default=None, max_length=8000),
         limit: int = Query(100, ge=1, le=1000),
         offset: int = Query(0, ge=0),
         sort: Literal["title", "status", "why_waiting", "repo", "pull_request", "running_time", "last_updated"]
         | None = None,
         descending: bool = False,
+        brief: bool = False,
         who: Caller = Depends(caller),
     ) -> dict:
         owner = None if who.service else who.label
@@ -794,10 +856,25 @@ def create_app(
                 "claimed": claimed,
                 # Comma-separated task ids: only these. Empty: none.
                 "ids": [i for i in ids.split(",") if i] if ids is not None else None,
+                # Comma-separated goal ids: only their tasks. Empty: none.
+                "goal_ids": [i for i in goal_ids.split(",") if i] if goal_ids is not None else None,
             }
             if sort == store.RUN_TIME_SORT:
                 tasks, total = by_run_time(
-                    conn, owner, statuses, goal_id, limit, offset, descending, pr, q, waiting, smoke, has_it, filters
+                    conn,
+                    owner,
+                    statuses,
+                    goal_id,
+                    limit,
+                    offset,
+                    descending,
+                    pr,
+                    q,
+                    waiting,
+                    smoke,
+                    has_it,
+                    filters,
+                    brief,
                 )
             else:
                 tasks, total = store.list_tasks(
@@ -814,9 +891,12 @@ def create_app(
                     has_it,
                     sort=sort,
                     descending=descending,
+                    brief=brief,
                     **filters,
                 )
-        return {"tasks": rows(tasks), "total": total, "offset": offset, "limit": limit}
+        # brief: each task's own facts alone, for a service that counts many, not what a page adds to a task (rows).
+        # rows also leaves out the spend a reader may not see, so a brief task holds none (store.BRIEF).
+        return {"tasks": tasks if brief else rows(tasks), "total": total, "offset": offset, "limit": limit}
 
     @app.get("/v1/tasks/unnamed")
     def unnamed(limit: int = Query(60, ge=1, le=200), who: Caller = Depends(service_only)) -> dict:
@@ -845,10 +925,17 @@ def create_app(
     def cancel(task_id: str, body: CancelIn | None = None, who: Caller = Depends(caller)) -> dict:
         asked = body or CancelIn()
         reason = asked.reason
+        person = person_asking(who)
+        by = asked.ended_by or (stops.GOAL if asked.goal_ended else stops.MUXXY)
+        if who.from_browser or not who.service:
+            by = stops.PERSON
+        # The person who canceled it, or who canceled or paused its goal.
+        named = person or who.actor if by == stops.PERSON else person if by == stops.GOAL else None
+        ended = stops.Ended(by, named)
         with app.state.pool.connection() as conn:
             visible(store.get_to_change(conn, task_id), who)
             with conn.transaction():
-                task, previous = store.request_cancel(conn, task_id, reason, asked.goal_ended)
+                task, previous = store.request_cancel(conn, task_id, reason, asked.goal_ended, ended)
                 added = approving.left(conn, task_id, who.actor)
         trust.tell(events, added)
         if task["status"] == "canceled":
@@ -953,23 +1040,26 @@ def create_app(
         events.emit("task_retried", retried, task_id=task_id, actor=who.actor)
         return row(task)
 
+    async def sent_back(task_id: str, action: str, body: RetryIn, who: Caller) -> dict:
+        def start() -> dict:
+            within_ceiling(body.max_usd)
+            return requeue(task_id, action, body.max_usd, who, body.complexity)
+
+        return await noted.started(events, start)
+
     @app.post("/v1/tasks/{task_id}/restart", status_code=202)
-    def restart(task_id: str, body: RetryIn | None = None, who: Caller = Depends(caller)) -> dict:
+    async def restart(task_id: str, body: RetryIn | None = None, who: Caller = Depends(caller)) -> dict:
         """Start a task with a pull request over: back to the queue, where its workflow closes the pull request
         with a comment, deletes its branch and runs the task fresh from the current base. From ready,
         review_unresolved, failed or canceled. Its runs start from nothing spent, against max_usd when given."""
-        body = body or RetryIn()
-        within_ceiling(body.max_usd)
-        return requeue(task_id, "restart", body.max_usd, who, body.complexity)
+        return await sent_back(task_id, "restart", body or RetryIn(), who)
 
     @app.post("/v1/tasks/{task_id}/retry", status_code=202)
-    def retry(task_id: str, body: RetryIn | None = None, who: Caller = Depends(caller)) -> dict:
+    async def retry(task_id: str, body: RetryIn | None = None, who: Caller = Depends(caller)) -> dict:
         """Send a ready, review_unresolved, failed or canceled task back to the queue. With a pull request it resumes
         at the review loop (or closes, when the pull request has merged); without one it starts a new first run.
         Its runs start from nothing spent, against max_usd when given. complexity high: on a stronger model."""
-        body = body or RetryIn()
-        within_ceiling(body.max_usd)
-        return requeue(task_id, "retry", body.max_usd, who, body.complexity)
+        return await sent_back(task_id, "retry", body or RetryIn(), who)
 
     @app.post("/v1/tasks/{task_id}/merge", status_code=202)
     async def merge(task_id: str, body: approval_api.PressIn | None = None, who: Caller = Depends(caller)) -> dict:
@@ -981,7 +1071,7 @@ def create_app(
         if who.service and owners.asking() is None:
             return requeue(task_id, "merge", None, who)
         press = await approving.pressing(task_id, who, approval_api.MERGE, (body or approval_api.PressIn()).head)
-        return await asyncio.to_thread(requeue, task_id, "merge", None, who, None, press)
+        return await noted.started(events, lambda: requeue(task_id, "merge", None, who, None, press))
 
     approval_api.register(app, events, caller, approving, row, emit_status)
 
@@ -1256,7 +1346,8 @@ def create_app(
         else:
             status, reason = "canceled", f"cleared by {who.actor} with pull request #{number} not merged"
         with app.state.pool.connection() as conn, conn.transaction():
-            task, previous = store.set_status(conn, task_id, status, reason)
+            ended = stops.Ended(stops.PERSON, person_asking(who))
+            task, previous = store.set_status(conn, task_id, status, reason, ended=ended)
             added = [] if merged else approving.left(conn, task_id, who.actor)
         trust.tell(events, added)
         emit_status(task, previous, who.actor)
@@ -1286,10 +1377,13 @@ def create_app(
             return {"marked": store.mark_stopped_by_switch(conn, task_id, body.retries)}
 
     @app.post("/v1/tasks/{task_id}/drive", status_code=202)
-    def drive(task_id: str, body: DriveIn, who: Caller = Depends(service_only)) -> dict:
+    async def drive(task_id: str, body: DriveIn, who: Caller = Depends(service_only)) -> dict:
         """The supervisor's move for a ready or review_unresolved task it can move on: back to the queue for
         its pull request's merge, or through its review loop, with what it spent carried over. 409 for a task
         in any other status, one with no pull request, or one already sent back as often as allowed."""
+        return await noted.started(events, lambda: driven(task_id, body, who))
+
+    def driven(task_id: str, body: DriveIn, who: Caller) -> dict:
         with app.state.pool.connection() as conn, conn.transaction():
             task, previous = store.drive(
                 conn, task_id, body.action, body.why, body.spent_usd, body.counted, body.complexity, body.after_restart
@@ -1300,12 +1394,11 @@ def create_app(
             ended = approving.ended_by(conn, task_id, who, "started it over") if over else ""
         approving.tell_ended(task_id, ended, who.actor)
         emit_status(task, previous, who.actor)
-        events.emit(
-            "task_driven",
-            {"action": body.action, "why": body.why, "drives": task["drives"], "resume": task["resume"]},
-            task_id=task_id,
-            actor=who.actor,
-        )
+        sent = {"action": body.action, "why": body.why, "drives": task["drives"]}
+        if task["resume"]:
+            # The event takes no null, and one that starts from the base has nowhere to go on from.
+            sent["resume"] = task["resume"]
+        events.emit("task_driven", sent, task_id=task_id, actor=who.actor)
         return task
 
     @app.post("/v1/tasks/{task_id}/name")
@@ -1317,8 +1410,65 @@ def create_app(
     @app.post("/v1/tasks/{task_id}/waits_on")
     def set_waits_on(task_id: str, body: WaitsOnIn, who: Caller = Depends(service_only)) -> dict:
         """Record the issues a blocked or stopped task still waits for: the planner's sweep writes it."""
+        with app.state.pool.connection() as conn, conn.transaction():
+            before = store.hold(conn, task_id)
+            task = store.set_waits_on(conn, task_id, body.refs)
+            stop = stops.settle(conn, task_id) if before["waits_on"] != task["waits_on"] else None
+        if stop is not None:
+            tell_stop(task_id, stop, "waits", who.actor)
+        return task
+
+    @app.post("/v1/tasks/{task_id}/pull_stands")
+    def pull_stands(task_id: str, body: PullStandsIn, who: Caller = Depends(service_only)) -> dict:
+        """Keep where a parked task's pull request stands, as the planner's sweep saw it. It tells nobody: only a later
+        stop of the task reads it."""
         with app.state.pool.connection() as conn:
-            return store.set_waits_on(conn, task_id, body.refs)
+            pull = stops.Commits(body.pull_head, body.work_sha)
+            return {"kept": store.pull_stands(conn, task_id, body.pr_url, pull)}
+
+    @app.post("/v1/tasks/{task_id}/pressed")
+    def pressed(task_id: str, body: PressedIn, who: Caller = Depends(caller)) -> dict:
+        """Note a step a person pressed that starts the task later, as the console opens the page it leads to. 409 for a
+        task that is not stopped."""
+        if person_asking(who) is None:
+            raise inbound.NotAllowed(f"only a person can press a step, and {who.actor!r} is a service")
+        with app.state.pool.connection() as conn:
+            visible(store.get_to_change(conn, task_id), who)
+            stop = stops.press(conn, task_id, body.step)
+        tell_stop(task_id, stop, "pressed", who.actor)
+        return {"stop": str(stop), "step": body.step}
+
+    @app.post("/v1/tasks/{task_id}/splitting")
+    def splitting(task_id: str, body: SplittingIn, who: Caller = Depends(service_only)) -> dict:
+        """Start or end a split of the task's issue, for the planner, asked by someone who may change the task. A start
+        answers with the attempt's id, and only an end that names it ends the split. 409 for a start while another split
+        has not ended, however old it is, and for an end of a split that is not the one under way: neither changes
+        anything."""
+        if body.action == "end" and not body.splitting_id:
+            raise errors.YoursToFix("say which split ended. Send the splitting_id its start answered with")
+        attempt = body.splitting_id or ""
+        with app.state.pool.connection() as conn:
+            store.get_to_change(conn, task_id)
+            if body.action == "start":
+                stop, attempt = stops.start_split(conn, task_id)
+            else:
+                stop = stops.end_split(conn, task_id, attempt)
+        tell_stop(task_id, stop, "splitting" if body.action == "start" else "split_ended", who.actor)
+        return {"stop": str(stop), "splitting_id": attempt}
+
+    @app.post("/v1/stops/fixed")
+    def fixed(body: FixedIn, who: Caller = Depends(caller)) -> dict:
+        """A sysadmin says that what caused an error is fixed, for every task it stopped, whoever's they are. Answers
+        with those tasks."""
+        person = owners.asking()
+        if person is None or not owners.asking_admin():
+            raise inbound.NotAllowed("only a sysadmin can say that an error is fixed. Ask a sysadmin")
+        everyones = Work.for_deployment("an error a sysadmin says is fixed")
+        with everyones.run(), app.state.pool.connection() as conn:
+            marked = stops.fix(conn, events.read, body.error_key)
+        for stop, task_id in marked:
+            tell_stop(task_id, stop, "fixed", who.actor)
+        return {"tasks": sorted({task_id for _, task_id in marked})}
 
     @app.post("/v1/tasks/{task_id}/status")
     def set_status(task_id: str, body: StatusIn, who: Caller = Depends(service_only)) -> dict:
@@ -1327,7 +1477,11 @@ def create_app(
         with app.state.pool.connection() as conn:
             before = store.get(conn, task_id)
             with conn.transaction():
-                task, previous = store.set_status(conn, task_id, body.status, body.reason, body.only_from, **fields)
+                ended = stops.Ended(body.ended_by) if body.ended_by else None
+                pull = stops.Commits(body.pull_head, body.work_sha) if body.pull_head and body.work_sha else None
+                task, previous = store.set_status(
+                    conn, task_id, body.status, body.reason, body.only_from, ended, pull, **fields
+                )
                 task, waits = approving.parked(conn, task)
                 # Its pull request was closed on GitHub, or its cancel ended its run.
                 added = approving.left(conn, task_id, who.actor) if task["status"] == "canceled" else []

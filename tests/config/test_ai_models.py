@@ -176,7 +176,7 @@ def test_a_document_saved_before_the_job_was_added_is_still_accepted(monkeypatch
 
 def test_chatroom_has_one_optional_model_and_never_takes_a_second_choice() -> None:
     job = ai_models.BY_KEY["chatroom"]
-    assert (job.name, job.optional, job.many, job.tool) == ("Chatroom", True, False, "")
+    assert (job.name, job.optional, job.many, job.tool) == ("Agent Chat", True, False, "")
     assert job.key in ai_models.ADDED_LATER
     file = ai_models.planner_file()
     assert job.key not in file["job_fallbacks"]
