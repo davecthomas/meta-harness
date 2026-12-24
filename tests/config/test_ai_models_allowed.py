@@ -63,14 +63,16 @@ def test_an_embedding_model_in_a_coding_tiers_list_is_refused():
     assert any("tier standard" in r and "openai:text-embedding-3-small" in r for r in reasons)
 
 
-def test_chatroom_can_be_cleared_but_cannot_use_two_models_or_an_unlisted_model() -> None:
+def test_chatroom_accepts_ordered_fallbacks_or_none_but_not_duplicates_or_unlisted_models() -> None:
     document = made()
     allowed = ["claude:claude-haiku-4-5", "openai-responses:gpt-6-luna"]
     job = document["jobs"]["chatroom"] = {"allowed": allowed, "models": []}
     assert ai_models.check(document, OTHERS) == []
     job["models"] = allowed
-    assert any(r.startswith("Agent Chat takes one model") for r in ai_models.check(document, OTHERS))
-    job["models"] = ["claude:claude-opus-5-5"]
+    assert ai_models.check(document, OTHERS) == []
+    job["models"] = [allowed[0], allowed[0]]
+    assert any(r.startswith("Agent Chat names a model twice") for r in ai_models.check(document, OTHERS))
+    job["models"] = [allowed[0], "claude:claude-opus-5-5"]
     assert any("Agent Chat uses" in r and "not in its allowed" in r for r in ai_models.check(document, OTHERS))
 
 

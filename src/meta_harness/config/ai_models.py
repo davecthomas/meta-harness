@@ -134,8 +134,9 @@ JOBS: tuple[Job, ...] = (
     Job(
         "chatroom",
         "Agent Chat",
-        "Agents choose names, post findings and reply in Agent Chat.",
+        "Agents choose names, post findings and reply. They try models in order, skipping providers you have no key for.",
         optional=True,
+        many=True,
     ),
 )
 BY_KEY = {job.key: job for job in JOBS}
@@ -171,6 +172,28 @@ def _calls(*models: Any) -> dict[str, Any]:
     """A job of single calls: the first model its settings name."""
     first = next((str(m).strip() for m in models if str(m or "").strip() not in ("", "none")), "")
     return {"models": [first] if first else []}
+
+
+def _with_fallbacks(key: str, models: list[str], planner: dict[str, Any]) -> list[str]:
+    """Append the file's fallbacks without turning on a job that has no first model."""
+    if not models or not BY_KEY[key].many:
+        return models
+    more = (planner.get("job_fallbacks") or {}).get(key, [])
+    return [*models, *(str(m) for m in more if str(m) not in models)]
+
+
+def _defaults(key: str, planner: dict[str, Any]) -> list[str]:
+    """The order a job uses with files or a saved version from before the job existed."""
+    section = planner.get(key)
+    if not isinstance(section, dict):
+        return []
+    first = _calls(_model(section.get("engine"), section.get("model")))
+    return _with_fallbacks(key, first["models"], planner)
+
+
+def chatroom_defaults(planner: dict[str, Any]) -> list[str]:
+    """Use the same Agent Chat order for file-only deployments as for older saved versions."""
+    return _defaults("chatroom", planner)
 
 
 def classifiers(router: dict[str, Any]) -> list[str]:
@@ -210,11 +233,8 @@ def upgraded(document: dict[str, Any]) -> dict[str, Any]:
         planner = planner_file() if missing else {}
         added = {}
         for key in missing:
-            section = planner.get(key)
-            if isinstance(section, dict):
-                job = _calls(_model(section.get("engine"), section.get("model")))
-                if job["models"]:
-                    added[key] = {**job, "allowed": list(job["models"])}
+            if models := _defaults(key, planner):
+                added[key] = {"models": models, "allowed": list(models)}
         if added:
             document = {**document, "jobs": {**jobs, **added}}
     if "allowed" not in document:
@@ -282,11 +302,8 @@ def derive(
             ),
         },
     }
-    # The file's second models for the jobs of single calls (`job_fallbacks`), after each job's first.
-    for key, more in (planner.get("job_fallbacks") or {}).items():
-        job = document["jobs"].get(key)
-        if job and job["models"] and BY_KEY[key].many:
-            job["models"] += [str(m) for m in more if str(m) not in job["models"]]
+    for key, job in document["jobs"].items():
+        job["models"] = _with_fallbacks(key, job["models"], planner)
     return with_allowed(document)
 
 

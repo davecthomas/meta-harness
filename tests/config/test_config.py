@@ -1022,6 +1022,22 @@ def test_an_older_models_version_shows_each_added_jobs_default_and_an_admin_can_
     assert ai_models.call_models(job) == shipped["models"]
 
 
+def test_an_admin_can_remove_and_reorder_agent_chat_fallbacks(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(store.SOURCE_ENV, "db")
+    path = "/v1/config/ai_models"
+    document = client.get(path).json()["document"]
+    job = document["jobs"]["chatroom"]
+    first, second = job["models"]
+    job["models"] = [first]
+    assert client.put(path, json={"document": document}).status_code == 200
+    assert ai_models.call_models("chatroom") == [first]
+    job["models"] = [second, first]
+    assert client.put(path, json={"document": document}).status_code == 200
+    assert ai_models.call_models("chatroom") == [second, first]
+
+
 def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monkeypatch):
     monkeypatch.setenv(store.SOURCE_ENV, "db")
     from meta_harness.planner import sizing
