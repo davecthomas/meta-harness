@@ -86,6 +86,7 @@ QUEUED_HOLDS = {
     "system_parallel": Ends(asked="how many tasks run"),
     "goal_unread": Ends(asked="the goal, until it can be read"),
     "repo_area": Ends(asked="whether another task still holds the same files"),
+    "issue": Ends(asked="the task's issue, once a minute"),
     "kill_switch": Ends(person="turns the kill switch off", asked="whether the kill switch is on"),
     "draining": Ends(asked="whether the deploy has ended"),
     "start_failed": Ends(asked="the start of the task's run, again"),

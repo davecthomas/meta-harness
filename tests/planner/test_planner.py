@@ -15,6 +15,7 @@ from meta_harness.planner import service as planner_service
 from meta_harness.planner import tracker as tracker_module
 from meta_harness.planner.service import create_app
 from meta_harness.planner.tracker import Issue, depends_on
+from meta_harness.stop_steps.checked import Seen
 from meta_harness.tasks.client import TaskApiError
 from meta_harness.trackers.base import with_section
 import checks_said
@@ -197,6 +198,14 @@ class FakeTasks:
         if reason is not None:
             # As the Task API does: the reason the status changed is kept as its status_reason.
             self.tasks[task_id]["status_reason"] = reason
+        return self.tasks[task_id]
+
+    def take_text(self, task_id, seen, own=False, **text):
+        # As the Task API does: a task that moved since it was read keeps the text it has.
+        if seen.moved(Seen.of(self.tasks[task_id])):
+            raise TaskApiError(409, "the task moved")
+        self.tasks[task_id].update(text)
+        self.texts = [*getattr(self, "texts", []), (task_id, own)]
         return self.tasks[task_id]
 
     def set_waits_on(self, task_id, refs):

@@ -30,7 +30,7 @@ from meta_harness.run_service.change_facts import Change
 from meta_harness.stop_steps import checked, noted, steps
 from meta_harness.stop_steps.checked import Seen
 from meta_harness.supervisor import failures
-from meta_harness.tasks import approvals, reviews, store
+from meta_harness.tasks import approvals, refreshing, reviews, store
 from meta_harness.tasks.approvals import ApprovalError, Approver
 from meta_harness.work import Work
 
@@ -511,6 +511,9 @@ def register(
     the task moved."""
 
     def queue(task_id: str, press: Press, who: inbound.Caller, yolo: bool) -> dict[str, Any]:
+        with app.state.pool.connection() as conn:
+            found = store.get_to_approve(conn, task_id)
+        refreshing.ahead(found, steps.REVIEW, person=True)
         with app.state.pool.connection() as conn, conn.transaction():
             # The task's row first, as every press takes it: a press that landed while this one read GitHub has moved
             # the task, and this one then changes nothing.

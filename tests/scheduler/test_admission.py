@@ -59,11 +59,21 @@ class Goals:
         self.goals = {}
         # Goals that cannot be read, as when the planner does not answer.
         self.unreadable: set[str] = set()
+        # What a look at a task's issue finds, by task, and each look with the start it was for.
+        self.issues: dict[str, dict | Exception] = {}
+        self.refreshed: list[tuple[str, bool, bool]] = []
 
     def get(self, goal_id):
         if goal_id in self.unreadable:
             raise ConnectionError("the planner did not answer")
         return self.goals[goal_id]
+
+    def refresh(self, task_id, anew, person):
+        self.refreshed.append((task_id, anew, person))
+        found = self.issues.get(task_id, {})
+        if isinstance(found, Exception):
+            raise found
+        return {"state": "go", "why": "", "waits": [], "written": False} | found
 
 
 class Events:

@@ -147,7 +147,7 @@ _WITH_NONE = {"create", "recover", "reopen", "renew_decided"}
 
 def _starts(source: str) -> dict[str, bool]:
     """Each public function of a task store that puts a task in the queue, and whether it takes a Checked."""
-    queues = re.compile(r"""status = 'queued'|"queued"|\b_(remake|renew)\(""")
+    queues = re.compile(r"""status = 'queued'|"queued"|\b_(remake|renew|goes_to)\(""")
     return {
         node.name: any(
             isinstance(arg.annotation, ast.Name) and arg.annotation.id == "Checked" for arg in node.args.args

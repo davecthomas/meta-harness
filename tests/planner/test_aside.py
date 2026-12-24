@@ -2,7 +2,7 @@
 
 import pytest
 
-from meta_harness.planner import aside, sweep
+from meta_harness.planner import aside, issue_task
 
 from .test_goal_met import Tasks, Tracker, _check, _goal, _issue, store  # noqa: F401 - a fixture
 
@@ -100,7 +100,7 @@ def test_access_only_a_person_can_give_is_asked_for_and_never_set_aside():
     from pathlib import Path
 
     assert aside.why(_link(held_reason=f"it changes ci.yml, and {aside.ACCESS}: reconnect"), None, YOLO) is None
-    assert aside.ACCESS in Path(sweep.__file__).read_text(), "the hold's words and this must stay the same"
+    assert aside.ACCESS in Path(issue_task.__file__).read_text(), "the hold's words and this must stay the same"
 
 
 async def test_a_goal_is_met_without_what_it_set_aside_and_says_how_much(store):  # noqa: F811

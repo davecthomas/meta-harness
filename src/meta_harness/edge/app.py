@@ -193,8 +193,8 @@ def sysadmins_from_env() -> set[str]:
 
 # Calls only a control-plane service makes. The edge forwards with its service key, so it refuses these from a
 # browser: appending events (which would forge the audit record and a goal's counted spend), setting a task's
-# status, recovery or drive, and reading a document fix's seed, the whole document its run service commits.
-SERVICE_ONLY_TASK_CALLS = ("status", "recover", "drive", "name", "seed")
+# status, recovery, drive or text, and reading a document fix's seed, the whole document its run service commits.
+SERVICE_ONLY_TASK_CALLS = ("status", "recover", "drive", "name", "seed", "text")
 # How soon a console is told to ask again while the edge has not yet read who may use it.
 NOT_READY_RETRY_SECONDS = 2
 

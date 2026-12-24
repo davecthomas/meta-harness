@@ -46,6 +46,11 @@ class GoalsClient:
         (planner/change_authors.py Standing). For a service's own work: a person's request is refused."""
         return self._call("GET", f"/v1/trust/changes/{task_id}")
 
+    def refresh(self, task_id: str, anew: bool, person: bool) -> dict:
+        """Has the task take its issue's text as it is now, and says whether it may start (planner/refresh.py Found).
+        anew: the start runs the issue's work again. person: a person asked for it. For a service's own work."""
+        return self._call("POST", f"/v1/refresh/{task_id}", json={"anew": anew, "person": person})
+
     def repo_guidance_seen(self, repo: str, blob: str, text: str, task_id: str = "") -> list[dict]:
         """Keeps the repo's AGENTS.md as a coding run read it; returns the rules waiting to go into it, with the ones
         already proposed with the run's task."""

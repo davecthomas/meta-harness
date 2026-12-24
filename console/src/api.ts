@@ -411,7 +411,7 @@ export interface TaskApproval {
 export interface TaskHold {
   reason: string;
   // system_parallel: every sandbox the task policy's max_parallel allows is in use (the name is older than the slots).
-  kind: "goal_budget" | "goal_status" | "goal_parallel" | "system_parallel" | "goal_unread" | "repo_area" | "kill_switch" | "draining" | "start_failed";
+  kind: "goal_budget" | "goal_status" | "goal_parallel" | "system_parallel" | "goal_unread" | "repo_area" | "issue" | "kill_switch" | "draining" | "start_failed";
   since: string;
   last_checked: string;
   detail: Record<string, unknown>;

@@ -1,6 +1,7 @@
 """The task service's Postgres store and the task state machine."""
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, LiteralString, cast
@@ -105,7 +106,7 @@ class TaskError(errors.NotNow, ValueError):
 
 
 class StatusChanged(TaskError):
-    """A move asked for from one status found the task in another: someone moved it first (set_status only_from)."""
+    """A move asked for from the task as somebody read it found it moved since (set_status only_from and seen)."""
 
 
 class Invalid(TaskError):
@@ -287,6 +288,57 @@ def set_waits_on(conn: psycopg.Connection, task_id: str, refs: list[str] | None)
         if row is None:
             raise NotFound(task_id)
         return _jsonable(row)
+
+
+# A task in one of these runs next from the text it has then, so an edit of its issue still counts.
+TAKES_TEXT = (*RETRYABLE, "queued", "blocked")
+
+
+@dataclass(frozen=True)
+class IssueText:
+    """What a task says from what its issue says (planner/issue_task.py), with every issue it waits for and the hash of the
+    issue's words. own: the words are ones Muxxy wrote in the issue itself, which ask for nothing new."""
+
+    title: str
+    description: str
+    acceptance_checks: list[str]
+    paths: list[str]
+    depends_on: list[str]
+    words: str
+    own: bool
+
+
+def take_text(conn: psycopg.Connection, task_id: str, seen: Seen, text: IssueText) -> tuple[dict, int | None]:
+    """Gives a task that is not running its issue's text as it is now, for its next run. Its size, spend limit and tier
+    stay: a step may have set them. Returns the task and the stop it is in when the issue's words changed, which keeps
+    the hash of the words its run had.
+
+    Raises:
+        StatusChanged: The task moved since it was read, or it runs or has closed.
+    """
+    with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
+        row = _moving(conn, task_id, "status, status_changed_at, retries, pr_url, words")
+        if row is None:
+            raise NotFound(task_id)
+        if row["status"] not in TAKES_TEXT or seen.moved(Seen.of(row)):
+            raise StatusChanged("the task moved after it was read, so it keeps the text it has")
+        cur.execute(
+            "UPDATE tasks.task SET title = %s, description = %s, acceptance_checks = %s, paths = %s, depends_on = %s, "
+            f"words = %s, updated_at = now() WHERE id = %s RETURNING {COLUMNS}",
+            (
+                text.title,
+                text.description,
+                Jsonb(text.acceptance_checks),
+                text.paths,
+                text.depends_on,
+                text.words,
+                task_id,
+            ),
+        )
+        taken = cur.fetchone()
+        if text.words == row["words"]:
+            return _jsonable(taken), None
+        return _jsonable(taken), stops.reworded(conn, task_id, row["words"], text.words if text.own else None)
 
 
 def pull_stands(conn: psycopg.Connection, task_id: str, pr_url: str, pull: stops.Commits) -> bool:
@@ -1087,12 +1139,18 @@ def _answers(resume: str | None, complexity: str | None = None, more: bool = Fal
     return steps.RUN_AGAIN if resume == failures.GOES_ON else steps.RUN_FROM_START
 
 
+def _goes_to(waits: Sequence[str]) -> tuple[str, list[str] | None]:
+    """The status of a task that starts again and the issues it waits for: the queue, or blocked by those still open."""
+    return ("blocked", list(waits)) if waits else ("queued", None)
+
+
 def requeue(
     conn: psycopg.Connection,
     start: Checked,
     max_usd: Decimal | None = None,
     complexity: str | None = None,
     limits: "Limits | None" = None,
+    waits: Sequence[str] = (),
 ) -> tuple[dict, str]:
     """Sends a task whose workflow ended back to the queue, for a new RunTask workflow. start: whose step is one of the
     actions below, checked in this transaction.
@@ -1108,6 +1166,7 @@ def requeue(
     review_unresolved, with a pull request, which goes back through its review loop: an approver's press on a change
     to Muxxy's own repo (approval_api.py). limits: the limits a task runs with (task_activities.limits), which the
     caller reads before it takes the lock. A retry with a new max_usd needs them, to record whether its limit went up.
+    waits: the open issues it has to wait for first, by its issue as it is now (refreshing.py): it is blocked by them.
     """
     if complexity is not None and complexity not in COMPLEXITIES:
         raise TaskError(f"complexity {complexity!r} is not one of {sorted(COMPLEXITIES)}")
@@ -1144,13 +1203,13 @@ def requeue(
             # A new round is its reviewer's: a claim left on an earlier one would hold it for that person's verdict.
             carries += "review_claimed_by = NULL, "
         cur.execute(
-            "UPDATE tasks.task SET status = 'queued', status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = %s, resume_by = 'operator', "
+            "UPDATE tasks.task SET status = %s, waits_on = %s, status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = %s, resume_by = 'operator', "
             f"{carries}"
             "retries = retries + 1, person_retries = person_retries + 1, stopped_by_switch = false, "
             f"goal_ended = '', {NOT_CANCELED}waiting_on = NULL, max_usd = coalesce(%s, max_usd), updated_at = now(), "
             "status_changed_at = now(), spent_carried_usd = 0, drives = 0, restart_retries = 0, security_fixes = 0, security_fix_subject = NULL, complexity = coalesce(%s, complexity) "
             f"WHERE id = %s RETURNING {COLUMNS}",
-            (f"{actor} {what}", resume, max_usd, complexity, task_id),
+            (*_goes_to(waits), f"{actor} {what}", resume, max_usd, complexity, task_id),
         )
         sent = cur.fetchone()
         # Its own limit, or the one a task with none runs with.
@@ -1167,6 +1226,7 @@ def drive(
     counted: bool = True,
     complexity: str | None = None,
     after_restart: bool | None = None,
+    waits: Sequence[str] = (),
 ) -> tuple[dict, str]:
     """Sends a parked task back to the queue for the supervisor: a `ready` or `review_unresolved` task whose
     workflow ended with its pull request open, which the supervisor found it can move on. start: whose step is one of
@@ -1183,7 +1243,7 @@ def drive(
     restart, so it adds to restart_retries, which the supervisor caps at MAX_RESTART_RETRIES (rules.retries); the
     spend it carries also bounds it. after_restart None, from a supervisor that does not say, as during a deploy:
     every uncounted retry adds to restart_retries, as before. complexity: set on the task, so its next runs route
-    to a stronger tier (high: complex). Returns (task, previous status).
+    to a stronger tier (high: complex). waits: as `requeue` takes them. Returns (task, previous status).
     """
     task_id, action, row = start.task_id, start.step, start.row
     if action not in ("merge", "review", "retry", "restart"):
@@ -1213,7 +1273,7 @@ def drive(
         resume, carries = _next_work(row, action if action != "retry" else retried_from(row, complexity))
         restarted = (not counted and action == "retry") if after_restart is None else after_restart
         cur.execute(
-            "UPDATE tasks.task SET status = 'queued', status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = %s, resume_by = 'supervisor', "
+            "UPDATE tasks.task SET status = %s, waits_on = %s, status_reason = %s, reason_kind = NULL, reason_facts = NULL, reason_author = NULL, resume = %s, resume_by = 'supervisor', "
             f"{carries}"
             "retries = retries + 1, "
             "drives = CASE WHEN %s THEN 0 ELSE drives + %s END, "
@@ -1222,6 +1282,7 @@ def drive(
             "complexity = coalesce(%s, complexity), "
             f"updated_at = now(), status_changed_at = now() WHERE id = %s RETURNING {COLUMNS}",
             (
+                *_goes_to(waits),
                 f"{why}, so the Task Manager {what} "
                 + (
                     "(once)"

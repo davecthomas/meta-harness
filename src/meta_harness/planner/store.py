@@ -1368,6 +1368,14 @@ def set_link_held(
         )
 
 
+def set_link_waits(conn: psycopg.Connection, ref: str, goal_id: str, waits: list[str]) -> None:
+    """Record every issue the goal's issue waits for, which the sweep frees its blocked task by."""
+    conn.execute(
+        "UPDATE planner.issue_link SET depends_on = %s WHERE ref = %s AND goal_id = %s AND NOT dropped",
+        (waits, ref, goal_id),
+    )
+
+
 def set_link_status(conn: psycopg.Connection, ref: str, goal_id: str, status: str | None, awaits: str | None) -> None:
     """Record the status the goal's issue is in and the one it waits for, or with None that it waits for none.
     Then a choice to leave it out goes too, since it is in that status now. A choice to include it stays."""

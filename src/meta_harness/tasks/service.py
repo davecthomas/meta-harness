@@ -49,6 +49,7 @@ from meta_harness.tasks import (
     leaderboard,
     performance,
     questions,
+    refreshing,
     reviewers,
     reviews,
     run_times,
@@ -183,6 +184,22 @@ class NameIn(BaseModel):
 class WaitsOnIn(BaseModel):
     # None: the task waits on no issue. Empty: every issue it waited for closed.
     refs: list[str] | None = Field(max_length=200)
+
+
+class TextIn(BaseModel):
+    """What a task's issue says now, as the planner builds the task's text from it (planner/issue_task.py)."""
+
+    title: str = Field(min_length=1, max_length=300)
+    description: str
+    acceptance_checks: list[str]
+    paths: list[str] | None = None
+    # Every issue the task waits for, whether or not it has closed.
+    depends_on: list[str] = Field(max_length=200)
+    words: str = Field(min_length=1, max_length=64)
+    # Whether the words are Muxxy's own edit of the issue (planner/own_edits.py).
+    own: bool = False
+    # The task as the planner read it.
+    seen: SeenIn
 
 
 class PullStandsIn(BaseModel):
@@ -1037,13 +1054,14 @@ def create_app(
                 raise errors.NotNow(said.FIX_TASK_LEFT)
         # Everything that reads another system or the settings comes before the lock.
         limits = task_activities.limits() if action == steps.RETRY and max_usd is not None else None
+        waits = refreshing.ahead(found, action, person=True)
         added: list[trust.Added] = []
         ended = ""
         with app.state.pool.connection() as conn:
             with conn.transaction():
                 seen = press.seen if press is not None else Seen.of(found)
                 start = checked.check(conn, task_id, action, who.actor, seen)
-                task, previous = store.requeue(conn, start, max_usd, complexity, limits)
+                task, previous = store.requeue(conn, start, max_usd, complexity, limits, waits)
                 if press is not None:
                     press.keep(conn)
                 elif action == "restart":
@@ -1408,11 +1426,13 @@ def create_app(
 
     def driven(task_id: str, body: DriveIn, who: Caller) -> dict:
         with app.state.pool.connection() as conn:
-            seen = _seen(body.seen) or Seen.of(store.get(conn, task_id))
+            found = store.get(conn, task_id)
+        seen = _seen(body.seen) or Seen.of(found)
+        waits = refreshing.ahead(found, body.action, person=False)
         with app.state.pool.connection() as conn, conn.transaction():
             start = checked.check(conn, task_id, body.action, stops.MUXXY, seen)
             task, previous = store.drive(
-                conn, start, body.why, body.spent_usd, body.counted, body.complexity, body.after_restart
+                conn, start, body.why, body.spent_usd, body.counted, body.complexity, body.after_restart, waits
             )
             # A start over is new work, which nobody has read. Its author asked for none of it, so nothing counts as
             # withdrawn.
@@ -1442,6 +1462,18 @@ def create_app(
             stop = stops.settle(conn, task_id) if before["waits_on"] != task["waits_on"] else None
         if stop is not None:
             tell_stop(task_id, stop, "waits", who.actor)
+        return task
+
+    @app.post("/v1/tasks/{task_id}/text")
+    def take_text(task_id: str, body: TextIn, who: Caller = Depends(service_only)) -> dict:
+        """Give a task that is not running its issue's text as it is now, for its next run (planner/refresh.py). 409 for
+        one that moved since the planner read it, and for one that runs or has closed."""
+        given = body.model_dump(exclude={"seen", "paths"})
+        with app.state.pool.connection() as conn:
+            text = store.IssueText(**given, paths=body.paths or [])
+            task, stop = store.take_text(conn, task_id, Seen.of(body.seen.model_dump()), text)
+        if stop is not None:
+            tell_stop(task_id, stop, "new_words", who.actor)
         return task
 
     @app.post("/v1/tasks/{task_id}/pull_stands")

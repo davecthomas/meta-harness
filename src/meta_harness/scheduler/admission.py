@@ -37,6 +37,11 @@ Every MH_ADMISSION_SECONDS the meta-harness scheduler runs one admission pass:
    directory above the other. A task with none takes no area and runs beside
    the others, since each run has its own clone and branch and the merge step
    turns a conflict into a fix run.
+   A task sent back to the queue, or freed of an issue it waited for, then
+   takes its issue's text as it is now (planner/refresh.py), once nothing
+   else holds it. So an edit made while it waited reaches its run. An issue
+   that somebody moved, or that cannot be read, holds it as `issue`, and one
+   that waits for another issue again is blocked by it.
 4. It locks the task's areas and starts its RunTask workflow.
 
 While the kill switch is draining, as a deploy that replaces the VM sets it,
@@ -56,6 +61,7 @@ dependencies close.
 
 import asyncio
 import logging
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -64,7 +70,7 @@ from typing import Any, Awaitable, Callable
 
 import psycopg
 
-from meta_harness import db, local_repos, outside, passes, said, shown
+from meta_harness import db, errors, local_repos, outside, passes, said, shown
 from meta_harness.tasks import kinds
 from meta_harness.tasks import spend as spend_sum
 from meta_harness.events.client import stable_event_id
@@ -72,6 +78,7 @@ from meta_harness import display
 from meta_harness.scheduler import drain, holds, slots
 from meta_harness.supervisor import pulls
 from meta_harness.scheduler.holds import Hold
+from meta_harness.tasks.client import TaskApiError
 
 log = logging.getLogger("meta_harness.scheduler")
 # An area no current task takes: a lock from before tasks with no paths took no area, which excludes every
@@ -87,11 +94,21 @@ DAY_SECONDS = 86400.0
 # The statuses of a task that ended with its pull request open. A goal sweep watches that pull request and moves the
 # task on when it merges (closed) or closes unmerged (canceled): planner/sweep.py.
 AT_PULL_REQUEST = ("ready", "review_unresolved")
+# How often a pass has the issue of a task it holds for its issue read again: every read is one of its tracker.
+ASK_ISSUE_SECONDS = 60.0
 # How a task sent back to the queue goes on at its open pull request: to merge it, or through its review loop.
 BACK_TO_PULL_REQUEST = pulls.BACK_TO_PULL_REQUEST
 # What a running task records just before its next run starts. It keeps the slot it started with then. Any other wait
 # (shown.WAITING_KINDS) may last, so its slot goes to someone who can use it now.
 BEFORE_A_RUN = ("back_to_review", "back_to_checks", "conflict_resolved", "waiting_for_sandbox")
+
+
+def takes_issue(task: dict) -> bool:
+    """Whether the task takes its issue's text before it starts: one that was made some time ago, so its issue may have
+    been edited since. A new one was made from its issue a moment ago. A merge writes no code, and the planner knows
+    which tasks have a text of their own."""
+    waited = bool(task.get("retries") or task.get("depends_on"))
+    return waited and bool(task.get("goal_id")) and not kinds.of(task) and task.get("resume") != "merge"
 
 
 @dataclass
@@ -206,6 +223,9 @@ class Admission:
         self._canceling: set[str] = set()
         # Tasks the kill switch is stopping whose record of it is not saved yet, each with the try it stopped.
         self._unmarked: dict[str, int] = {}
+        # Tasks held for their issue, each with its hold and when the issue is read again.
+        self._issue_holds: dict[str, tuple[Hold, float]] = {}
+        self.clock: Callable[[], float] = time.monotonic
 
     async def pass_once(self) -> AdmissionResult:
         result = AdmissionResult()
@@ -266,7 +286,16 @@ class Admission:
             if hold is None:
                 hold = self._goal_parallel_hold(task, goals, per_goal)
             if hold is None:
-                hold = await self._take_areas(task, opened, goals, take=not full)
+                hold = await self._take_areas(task, opened, goals, take=not full and not takes_issue(task))
+            if hold is None and not full and takes_issue(task):
+                taken = await self._take_issue(task)
+                if taken is None:
+                    return False
+                if isinstance(taken, Hold):
+                    hold = taken
+                else:
+                    task = taken
+                    hold = await self._take_areas(task, opened, goals)
             if hold is None and full:
                 hold = _limit_hold(limit)
             if hold is not None:
@@ -339,6 +368,7 @@ class Admission:
                 )
             elif started and not smoke:
                 took(task["id"])
+        self._issue_holds = {task_id: kept for task_id, kept in self._issue_holds.items() if task_id in found}
         await self._save_holds(found, result, limit)
         return result
 
@@ -526,6 +556,37 @@ class Admission:
             hold.detail["goals"] = goal_of
         if reviewed:
             hold.detail["pull_requests"] = {holder: opened[holder]["pr_url"] for holder in sorted(reviewed)}
+        return hold
+
+    async def _take_issue(self, task: dict) -> Hold | dict | None:
+        """Has the task take its issue's text as it is now, and returns the task as it then is, or why its issue holds
+        it. None for a task that is not queued any more: an issue it waits for blocks it now, or somebody ended it."""
+        known = self._issue_holds.get(task["id"])
+        if known is not None and self.clock() < known[1]:
+            return known[0]
+        self._issue_holds.pop(task["id"], None)
+        anew = task.get("resume") not in BACK_TO_PULL_REQUEST
+        by_person = task.get("resume_by") == "operator"
+        try:
+            found = await asyncio.to_thread(self.goals.refresh, task["id"], anew, by_person)
+        except TaskApiError as err:
+            if err.status == 404:
+                # A planner from before it could be asked, as during a deploy: the task runs from the text it has.
+                return task
+            return self._hold_for_issue(task, f"{err.detail} The scheduler tries again by itself")
+        except errors.OutsideError as err:
+            return self._hold_for_issue(
+                task, f"Muxxy could not check the task's issue: {err}. The scheduler tries again by itself"
+            )
+        if found["state"] == "held":
+            return self._hold_for_issue(task, f"The task has not started: {found['why']}")
+        if found["state"] != "go":
+            return None
+        return await asyncio.to_thread(self.tasks.get, task["id"]) if found["written"] else task
+
+    def _hold_for_issue(self, task: dict, reason: str) -> Hold:
+        hold = Hold("issue", reason)
+        self._issue_holds[task["id"]] = (hold, self.clock() + ASK_ISSUE_SECONDS)
         return hold
 
     async def _name(self, task_id: str, task: dict | None, goals: dict) -> str:

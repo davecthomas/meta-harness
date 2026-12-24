@@ -103,10 +103,10 @@ import asyncio
 import logging
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
-from meta_harness import acting, db, errors, goal_repos, outbound, outside, remote
+from meta_harness import acting, db, errors, goal_repos, outbound, remote
 from meta_harness.config import store as config_store
 from meta_harness.events.client import stable_event_id
 from meta_harness.trackers import jira
@@ -130,10 +130,10 @@ from meta_harness.planner import (
     link_changes,
     membership,
     muxxy_devs,
+    issue_task,
     own_edits,
     plan_holds,
     pull_request_goal,
-    repos,
     sizing,
     ready,
     splits,
@@ -142,7 +142,7 @@ from meta_harness.planner import (
     tracker_replies,
     watch,
 )
-from meta_harness.planner.tracker import Issue, Tracker, task_text
+from meta_harness.planner.tracker import Issue, Tracker
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CodeHostError, PullRequest
 from meta_harness.run_service import base_activities, base_failures
@@ -157,7 +157,6 @@ from meta_harness.tasks.client import TaskApiError, TaskClient
 from meta_harness import shown, work
 from meta_harness.events.client import Events
 
-TASK_TYPES = {"bug", "feature", "refactor", "dependency", "test", "security", "docs"}
 # The goals no sweep covers, which a follow-up looks at instead, and how often.
 # A watching goal in one of these has a timed sweep, which leaves out its ended closed issues.
 SWEPT_WATCHING_STATUSES = ("active", "budget_exhausted")
@@ -207,14 +206,6 @@ class SweepResult:
     met: bool = False
 
 
-def task_type_for(issue: Issue) -> str:
-    for label in issue.labels:
-        kind = label.removeprefix("type:")
-        if label.startswith("type:") and kind in TASK_TYPES:
-            return kind
-    return "bug"
-
-
 async def sweep_goal(
     goal: dict,
     tracker: Tracker,
@@ -243,6 +234,8 @@ async def sweep_goal(
     # would leave an issue that nothing holds and nothing plans until then.
     await asyncio.to_thread(plan_holds.release_ended, goal["id"], events)
     seen: set[str] = set()
+    # Each issue as this sweep read it, so its task takes its text from here and not from a read of its own.
+    read: dict[str, Issue] = {}
     for repo in goal["repos"]:
         try:
             # A goal with no label lists none by label: listing with no label would list every open issue in
@@ -259,13 +252,16 @@ async def sweep_goal(
             if issue.ref in seen:
                 continue
             seen.add(issue.ref)
+            read[issue.ref] = issue
             await _take_in(goal, issue, tracker, tasks, events, result, sizer)
     await _take_in_added(goal, seen, tracker, tasks, events, result, sizer)
     await _watch_pull_requests(goal, tasks, events, host or code_hosts.of(), result)
     await _watch_canceled_pull_requests(goal, tasks, events, host or code_hosts.of(), result)
-    await _record_closed(goal, seen, tracker, events, result, tasks)
+    await _record_closed(goal, seen, tracker, events, result, tasks, read)
     await _cancel_for_closed_issues(goal, tasks, result)
-    await _release_unblocked(goal, tracker, tasks, events, result)
+    # The issue builder may have written into an issue after this sweep read it, and its task was made from that.
+    made = set(result.joined)
+    await _refresh(goal, {ref: issue for ref, issue in read.items() if ref not in made}, tracker, tasks, events, result)
     # Before the replies: an issue held for a person is told the step there.
     await _hold_for_people(goal, tracker, tasks, events, result)
     result.replied = await tracker_replies.write(goal, tracker, result.errors)
@@ -391,7 +387,7 @@ async def follow_up_goal(
             # One that cannot be read keeps the labels it had.
             result.errors.append(f"{link['ref']}: {err}")
             continue
-        await _refresh(link, issue)
+        await _refresh_link(link, issue)
     # A task that ended after its goal did (a merge, a cancel) is still told to its issue's tracker.
     result.told = await tracker_progress.write(goal, goal_tracker(tracker, goal), tasks, result.errors)
     # A met goal is not swept, so a split issue whose close was refused is retried here; refresh_states
@@ -712,6 +708,8 @@ async def _take_in_one(
     sizer: sizing.Sizer | None = None,
 ):
     existing = await asyncio.to_thread(_link, issue.ref)
+    # Whether the issue comes from another goal, whose task of it this one's starts again.
+    other_goal = False
     if existing and existing.get("dropped"):
         # An operator removed the issue from its goal. That goal never takes it in again by its label;
         # another goal takes it as an issue it has not seen.
@@ -719,6 +717,7 @@ async def _take_in_one(
             return
         await asyncio.to_thread(_forget_link, issue.ref)
         existing = None
+        other_goal = True
     title = issue.title[:300]
     labels = list(dict.fromkeys(issue.labels))
     if existing and existing["goal_id"] == goal["id"] and existing.get("title") != title:
@@ -731,6 +730,7 @@ async def _take_in_one(
         if not await asyncio.to_thread(_release_from_ended_goal, issue.ref):
             return
         existing = None
+        other_goal = True
     if existing and existing.get("held_kind") == person_steps.HOLD and not existing["task_id"]:
         # The plan left it for a person: it stays held with their step until they close it.
         result.held.append(issue.ref)
@@ -752,19 +752,11 @@ async def _take_in_one(
     # An outsider's issue an operator let run is run as they read it. Its author can edit it afterwards: then
     # it waits to be read again, and no task is made, made over or split from the new text.
     if existing and not await still_as_read(issue, existing, outsider):
-        who = (
-            "who is not a Muxxy dev" if muxxy_devs.works_on_muxxy(goal) else f"who has no write access to {issue.repo}"
-        )
-        reason = (
-            f"{issue.author or 'its author'}, {who}, changed it after an operator read it. Read the issue again, "
-            "including its raw text, then press Run as written"
-        )
-        if reason != existing.get("held_reason"):
-            await asyncio.to_thread(_hold, events, issue.ref, reason, "reread")
+        await hold_to_reread(goal, issue, existing, events)
         result.held.append(issue.ref)
         return
     if existing and existing["task_id"]:
-        await _retake(existing["task_id"], goal, issue, tasks, result, existing.get("split_undone"))
+        await _retake(existing, goal, issue, tracker, tasks, result)
         return
     if existing and existing.get("split_into") is not None and not existing.get("run_anyway"):
         # Split by an operator or by Muxxy: it stays held, saying what it was split into, and is neither sized nor
@@ -835,7 +827,7 @@ async def _take_in_one(
         return
     # An issue in another status than its project asks for stays where it is, until it is in that status: the goal's
     # owner's Include moves it there. After the look at who wrote it: a choice about its status never stands for that.
-    part = bool(issue.awaits_status) and await asyncio.to_thread(_split_part, goal["id"], issue.ref)
+    part = bool(issue.awaits_status) and await asyncio.to_thread(split_part, goal["id"], issue.ref)
     # An issue Muxxy filed waits until it is moved, whatever its plan or its split recorded: the retry list says.
     unmoved = ready.recorded_only(issue, existing, part) and await asyncio.to_thread(ready.unmoved, events, issue.ref)
     if ready.waits(issue, existing, part, unmoved):
@@ -857,29 +849,9 @@ async def _take_in_one(
     # A part may have been seen before its split was recorded, and kept as one that waits.
     if (part or not issue.awaits_status) and (existing or {}).get("awaits_status"):
         await asyncio.to_thread(_set_status, issue.ref, goal["id"], None, None)
-    # An issue that changes a workflow file runs only where the goal's access may push one: without it the task
-    # would run to the end and fail at the push. No answer lifts this hold. The access it names does, at the next
-    # sweep. A person still approves the change itself before it is pushed (tasks/workflow_changes.py).
-    # The push asks the same rule (code_hosts.workflow_files): a local action needs no such permission.
-    workflow_files = code_hosts.workflow_files(issue.paths)
-    try:
-        refused = await code_hosts.of().why_no_workflows(issue.repo) if workflow_files else ""
-        unread = None
-    except code_hosts.CodeHostError as err:
-        # The code host did not answer: nothing says the access is missing, so no person is asked for it. The
-        # issue waits on the system that did not answer, and the next sweep asks again (outside.py).
-        unread = outside.classify(err) or outside.BY_ID["github_api"]
-        outside.gave_up(unread, str(err))
-        refused = f"whether Muxxy may change a workflow file here could not be read yet ({err})"
-    if refused:
-        reason = (
-            f"it changes {', '.join(workflow_files[:3])}, and {refused}"
-            if unread is not None
-            else (
-                f"it changes {', '.join(workflow_files[:3])}, and Muxxy may not change a workflow file: {refused}. "
-                "Or take the workflow file out of its Paths if the rest stands without it"
-            )
-        )
+    # No answer lifts this hold. The access it names does, at the next sweep, and so does the system that did not answer.
+    reason, unread = await issue_task.no_access(issue.repo, issue.paths)
+    if reason:
         if not existing:
             await asyncio.to_thread(
                 _save, events, issue.ref, goal["id"], issue.repo, "open", issue.depends_on, None, None, title, labels
@@ -946,8 +918,7 @@ async def _take_in_one(
         return
     # An issue refused before is looked at again each sweep, so one given its acceptance checks since, or
     # whose repo was given default checks, becomes a task without anyone dropping and adding it.
-    # The repo's checks as the goal's owner set them, else the registry's (repos.settings).
-    checks = issue.checks or repos.settings(issue.repo).default_checks
+    checks = issue_task.checks_of(issue, issue.repo)
     found = await _size(goal, issue, existing, tracker, sizer, events)
     if found is None:
         return
@@ -998,16 +969,10 @@ async def _take_in_one(
             goal,
             issue.ref,
             repo=issue.repo,
-            task_type=task_type_for(issue),
-            title=task_text(issue.title)[:300],
-            # An issue whose split a person undid names the parts done already, so its task does not redo them.
-            description=splits.with_done_parts(
-                task_text(issue.body).strip() or task_text(issue.title), (existing or {}).get("split_undone")
-            ),
-            acceptance_checks=checks,
+            task_type=issue_task.task_type_for(issue),
+            **issue_task.text_of(issue, issue.repo, existing),
             depends_on=open_deps or None,
-            paths=issue.paths or None,
-            words=copies.issue_words(issue.title, issue.body),
+            renews=_renews(existing, other_goal),
             **optional,
         )
     except (TaskApiError, Unplanned) as err:
@@ -1157,8 +1122,15 @@ def _ran_for_person(events: Events, goal_id: str, ref: str, task_id: str, step: 
     return held
 
 
+def _renews(link: dict | None, other_goal: bool) -> str:
+    """Why the task of an issue the goal takes in starts again, when the issue had one (tasks/service.py TaskIn)."""
+    if other_goal:
+        return "other_goal"
+    return "undo_split" if (link or {}).get("split_undone") else "taken_back"
+
+
 async def _retake(
-    task_id: str, goal: dict, issue: Issue, tasks: TaskClient, result: SweepResult, done: list[dict] | None = None
+    link: dict, goal: dict, issue: Issue, tracker: Tracker, tasks: TaskClient, result: SweepResult
 ) -> None:
     """An open issue the goal still holds whose task was canceled goes back to work, so the goal does not wait
     on an issue nothing works on. Its task is submitted again as the issue is now, which makes the task over
@@ -1166,8 +1138,11 @@ async def _retake(
     goal. Its size and spend limit stay. An operator who wants it left alone removes it from
     the goal instead (Remove from goal), which this sweep never takes in again. A failed task is not retaken:
     the supervisor retries a failure that was the system's, and any other is an operator's, since running it
-    again unasked could fail the same way at the same cost. done: the parts of its undone split that were done
-    already, which its brief names."""
+    again unasked could fail the same way at the same cost. One that waits for an open issue is blocked by it. What else
+    its issue says of the start is asked as the queue reaches it (scheduler/admission.py)."""
+    from meta_harness.planner import refresh  # not at module level: it reads from here
+
+    task_id = link["task_id"]
     try:
         task = await asyncio.to_thread(tasks.get, task_id)
         if task["status"] != "canceled":
@@ -1185,19 +1160,21 @@ async def _retake(
             # from the issue (document_improve.again).
             return
         repo = issue.repo or task["repo"]
-        registered = repos.settings(repo)
+        waits = refresh.waits_for(issue, link)
+        open_waits = [ref for ref in waits if await is_open(ref, tracker)]
+        if open_waits:
+            # The sweep frees a blocked task by its link's.
+            await asyncio.to_thread(set_waits, issue.ref, goal["id"], waits)
         await new_task(
             tasks,
             goal,
             issue.ref,
             ran_before=True,
             repo=repo,
-            task_type=task_type_for(issue),
-            title=task_text(issue.title)[:300],
-            description=splits.with_done_parts(task_text(issue.body).strip() or task_text(issue.title), done),
-            acceptance_checks=issue.checks or registered.default_checks,
-            paths=issue.paths or None,
-            words=copies.issue_words(issue.title, issue.body),
+            task_type=issue_task.task_type_for(issue),
+            **issue_task.text_of(issue, repo, link),
+            depends_on=open_waits or None,
+            renews="retake",
         )
     except (TaskApiError, Unplanned) as err:
         result.errors.append(f"{issue.ref}: its canceled task {task_id} could not be sent back to work: {err}")
@@ -1271,16 +1248,23 @@ async def _follow_up_ended(goal: dict, tracker: Tracker, tasks: TaskClient, resu
         except (TrackerError, ValueError) as err:
             result.errors.append(f"{link['ref']}: {err}")
             continue
-        await _refresh(link, issue)
+        await _refresh_link(link, issue)
 
 
 async def _record_closed(
-    goal: dict, seen: set[str], tracker: Tracker, events: Events, result: SweepResult, tasks: TaskClient
+    goal: dict,
+    seen: set[str],
+    tracker: Tracker,
+    events: Events,
+    result: SweepResult,
+    tasks: TaskClient,
+    read: dict[str, Issue] | None = None,
 ) -> None:
     """Record each held issue the label's listing left out that has closed, and refresh the title and labels
     of every one the listing left out: one taken in already, one closed, one an operator added by ref. Costs by
     label read them (cost_facts.py), so a relabel shows even after the issue was taken in or closed. A
-    watching goal's sweep leaves out the closed issues whose task ended: the follow-up refreshes those."""
+    watching goal's sweep leaves out the closed issues whose task ended: the follow-up refreshes those. read: takes each
+    issue read here, for the sweep's next steps."""
     unended = await _unended_task_ids(goal, tasks, result) if watch.watching(goal) else None
     for link in await asyncio.to_thread(_links, goal["id"]):
         if link["ref"] in seen or (link["state"] != "open" and not link["task_id"]):
@@ -1294,12 +1278,14 @@ async def _record_closed(
             if link["state"] == "open":
                 result.errors.append(f"{link['ref']}: {err}")
             continue
-        await _refresh(link, issue)
+        if read is not None:
+            read[issue.ref] = issue
+        await _refresh_link(link, issue)
         if link["state"] == "open" and issue.state == "closed" and await _closed(link, events):
             result.closed.append(link["ref"])
 
 
-async def _refresh(link: dict, issue: Issue) -> None:
+async def _refresh_link(link: dict, issue: Issue) -> None:
     """Save the issue's title and labels on its link where they changed."""
     title = issue.title[:300]
     labels = list(dict.fromkeys(issue.labels))
@@ -1340,37 +1326,76 @@ async def _cancel_for_closed_issues(goal: dict, tasks: TaskClient, result: Sweep
             result.stale.append(ended)
 
 
-async def _release_unblocked(goal: dict, tracker: Tracker, tasks: TaskClient, events: Events, result: SweepResult):
-    for link in await asyncio.to_thread(_links, goal["id"]):
-        if not link["task_id"] or not link["depends_on"] or link["state"] != "open":
+async def _refresh(
+    goal: dict, read: dict[str, Issue], tracker: Tracker, tasks: TaskClient, events: Events, result: SweepResult
+) -> None:
+    """Gives each stopped or blocked task of the goal its issue's text as this sweep read it, and queues each blocked one
+    whose every issue has closed. read: those issues, by ref. A task whose issue is not among them keeps its text, and is
+    freed by what its link says it waits for."""
+    links = {link["task_id"]: link for link in await asyncio.to_thread(_links, goal["id"]) if link["state"] == "open"}
+    links.pop(None, None)
+    if not links:
+        return
+    try:
+        found = await asyncio.to_thread(cost_facts.every_task, tasks, goal["id"], [*stops.STOPPED, "blocked"])
+    except TaskApiError as err:
+        result.errors.append(f"{goal['id']}: {err}")
+        return
+    for task in found:
+        if (link := links.get(task["id"])) is None:
             continue
         try:
-            task = await asyncio.to_thread(tasks.get, link["task_id"])
+            await _refresh_one(goal, link, task, read, tracker, tasks, events, result)
         except TaskApiError as err:
-            result.errors.append(f"{link['task_id']}: {err}")
-            continue
-        if task["status"] != "blocked":
-            continue
-        still_open = [ref for ref in link["depends_on"] if await is_open(ref, tracker)]
-        if still_open:
-            # Record what it still waits for, so a closed issue stops being counted. Only a change is written.
-            known = task.get("waits_on") if task.get("waits_on") is not None else link["depends_on"]
-            if still_open != known:
-                try:
-                    await asyncio.to_thread(tasks.set_waits_on, link["task_id"], still_open)
-                except TaskApiError as err:
-                    result.errors.append(f"{link['task_id']}: {err}")
-            continue
-        await asyncio.to_thread(tasks.set_status, link["task_id"], "queued", "every issue it depends on is closed")
-        events.emit(
-            "task_unblocked",
-            {"ref": link["ref"]},
-            task_id=link["task_id"],
-            actor="planner",
-            # When its wait began: a task a person retried waits again, and its next release is a new event.
-            event_id=stable_event_id("task_unblocked", link["task_id"], since=task.get("status_changed_at")),
-        )
-        result.unblocked.append(link["ref"])
+            result.errors.append(f"{task['id']}: {err}")
+
+
+async def _refresh_one(
+    goal: dict,
+    link: dict,
+    task: dict,
+    read: dict[str, Issue],
+    tracker: Tracker,
+    tasks: TaskClient,
+    events: Events,
+    result: SweepResult,
+) -> None:
+    from meta_harness.planner import refresh  # not at module level: it reads from here
+
+    issue = read.get(link["ref"])
+    waits = link["depends_on"] or []
+    if issue is not None and refresh.from_issue(task, link):
+        taken = await refresh.take(goal, link, task, issue, tracker, tasks, events)
+        if taken is None:
+            return
+        waits = taken.waits
+    elif not waits:
+        return
+    if task["status"] != "blocked":
+        return
+    still_open = [ref for ref in waits if await is_open(ref, tracker, read)]
+    if still_open:
+        # Record what it still waits for, so a closed issue stops being counted. Only a change is written.
+        known = task.get("waits_on") if task.get("waits_on") is not None else waits
+        if still_open != known:
+            await asyncio.to_thread(tasks.set_waits_on, task["id"], still_open)
+        return
+    try:
+        why = "every issue it depends on is closed" if waits else "its issue waits for no other issue any more"
+        await asyncio.to_thread(tasks.set_status, task["id"], "queued", why, seen=Seen.of(task))
+    except TaskApiError as err:
+        if err.status == 409 and not await still_there(tasks, task):
+            return
+        raise
+    events.emit(
+        "task_unblocked",
+        {"ref": link["ref"]},
+        task_id=task["id"],
+        actor="planner",
+        # When its wait began: a task a person retried waits again, and its next release is a new event.
+        event_id=stable_event_id("task_unblocked", task["id"], since=task.get("status_changed_at")),
+    )
+    result.unblocked.append(link["ref"])
 
 
 async def _watch_pull_requests(
@@ -1622,11 +1647,14 @@ def goal_tracker(tracker: Tracker, goal: dict) -> Tracker:
     return tracker.for_goal(goal) if hasattr(tracker, "for_goal") else tracker
 
 
-async def is_open(ref: str, tracker: Tracker) -> bool:
-    """Whether the issue is still open: by the goal's own record once it closed, else as its tracker says now."""
+async def is_open(ref: str, tracker: Tracker, read: Mapping[str, Issue] | None = None) -> bool:
+    """Whether the issue is still open: by the goal's own record once it closed, else as its tracker says now. read: the
+    issues the caller has read already, by ref."""
     known = await asyncio.to_thread(_link, ref)
     if known and known["state"] == "closed":
         return False
+    if read is not None and ref in read:
+        return read[ref].state == "open"
     try:
         return (await tracker.read(ref)).state == "open"
     except (TrackerError, ValueError):
@@ -1634,7 +1662,7 @@ async def is_open(ref: str, tracker: Tracker) -> bool:
         return True
 
 
-def _split_part(goal_id: str, ref: str) -> bool:
+def split_part(goal_id: str, ref: str) -> bool:
     with db.session(autocommit=True) as conn:
         return store.split_part(conn, goal_id, ref)
 
@@ -1680,6 +1708,17 @@ def _set_content(ref: str, goal_id: str, content: str) -> None:
         store.set_link_content(conn, ref, goal_id, content)
 
 
+async def hold_to_reread(goal: dict, issue: Issue, link: dict, events: Events) -> None:
+    """Holds an outsider's issue that changed after an operator let it run (still_as_read), until one reads it again."""
+    who = "who is not a Muxxy dev" if muxxy_devs.works_on_muxxy(goal) else f"who has no write access to {issue.repo}"
+    reason = (
+        f"{issue.author or 'its author'}, {who}, changed it after an operator read it. Read the issue again, "
+        "including its raw text, then press Run as written"
+    )
+    if reason != link.get("held_reason"):
+        await asyncio.to_thread(_hold, events, issue.ref, reason, "reread")
+
+
 async def still_as_read(issue: Issue, link: dict, outsider: bool) -> bool:
     """Whether an issue an operator let run still says what it said then. True for one that is no outsider's
     (outsider, as muxxy_devs.outsider says), and for one no operator has let run: neither was approved by its text.
@@ -1701,6 +1740,11 @@ def _set_approved(ref: str, approved: str) -> None:
 def _earlier_copy(goal_id: str, ref: str, content: str) -> str | None:
     with db.session(autocommit=True) as conn:
         return store.earlier_copy(conn, goal_id, ref, content)
+
+
+def set_waits(ref: str, goal_id: str, waits: list[str]) -> None:
+    with db.session(autocommit=True) as conn:
+        store.set_link_waits(conn, ref, goal_id, waits)
 
 
 def _set_status(ref: str, goal_id: str, status: str | None, awaits: str | None) -> None:

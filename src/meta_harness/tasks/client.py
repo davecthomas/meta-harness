@@ -258,6 +258,11 @@ class TaskClient:
         body = {"status": status, "reason": reason, **fields} | ({"seen": seen.sent()} if seen is not None else {})
         return self._call("POST", f"/v1/tasks/{task_id}/status", json=body)
 
+    def take_text(self, task_id: str, seen: Seen, **text: Any) -> dict:
+        """Give a task that is not running its issue's text as it is now (service.py TextIn). A 409 when the task moved
+        since it was read."""
+        return self._call("POST", f"/v1/tasks/{task_id}/text", json=text | {"seen": seen.sent()})
+
     def pull_stands(self, task_id: str, pr_url: str, head: str, work_sha: str) -> None:
         """Keep where a parked task's pull request stands now: its head, and its last commit that changed the work
         (tasks/store.py pull_stands)."""

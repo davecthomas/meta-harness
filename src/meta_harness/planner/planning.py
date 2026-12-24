@@ -530,6 +530,7 @@ async def start(
             repo=goal_repos.run_repos(goal["repos"])[0],
             reads=goal_repos.run_repos(goal["repos"])[1],
             task_type="plan",
+            renews="plan",
             priority=goal["priority"],
             title=f"Plan: {goal.get('title') or goal['statement']}"[:300],
             description=prompt(
