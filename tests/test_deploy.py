@@ -256,7 +256,7 @@ def test_a_smoke_rollback_disables_chatroom_only_once_back_on_a_release_without_
     tmp_path: Path, had_chatroom: bool, status: int
 ) -> None:
     startup = (ROOT / "deploy/vm/startup.sh").read_text()
-    after_boot = startup.split('bash /opt/meta-harness/deploy/vm/boot.sh "$REF"\n')[1].split("case $status in")[0]
+    after_boot = startup.split('bash "/opt/meta-harness/deploy/vm/$BOOT" "$REF"\n')[1].split("case $status in")[0]
     installed, old = tmp_path / "installed", tmp_path / "old"
     installed.touch()
     if had_chatroom:
@@ -745,7 +745,8 @@ def test_an_update_keeps_the_databases_running_and_swaps_services_one_at_a_time(
     assert "systemctl start mh-postgres mh-temporal" in update
     assert update.index("swap_services") < update.index("restart mh-worker")
     # A gateway or egress restart disturbs running sandbox model calls, so each restarts only when it changed.
-    assert "if changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile" in update
+    assert "changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile" in services
+    assert "if egress_changed || ! verify_egress; then\n    restart mh-egress" in update
     assert "verify_egress" in update
     assert 'if gateway_changed; then\n    swap_gateway "$GW_REL"' in update
     startup = (ROOT / "deploy" / "vm" / "startup.sh").read_text()
@@ -1618,7 +1619,7 @@ def test_only_the_units_that_run_containers_run_as_the_docker_user():
     services = (ROOT / "deploy/vm/services.sh").read_text()
     assert '"$(id -u mh-svc)" "$(id -g mh-svc)"' in services, "the container's user is mh-svc"
     boot = (ROOT / "deploy/vm/boot.sh").read_text()
-    assert "usermod -aG mh mh-svc" in boot and "usermod -aG docker mh\n" in boot
+    assert "usermod -aG mh mh-svc" in boot and "usermod -aG docker mh\n" in services and "\nmh_user\n" in boot
     assert "docker mh-svc" not in boot.replace("gpasswd -d mh-svc docker", ""), "nothing adds mh-svc to docker"
     assert "grep -qx docker" in boot, "a boot stops when mh-svc is in the docker group"
 
@@ -1628,6 +1629,8 @@ def test_nothing_starts_the_sandbox_agent_on_the_main_server():
     server that holds only task sandboxes, and that server's own boot starts it."""
     agent = "mh-sandbox-agent"
     for script in (ROOT / "deploy/vm").glob("*.sh"):
+        if script.name == "boot-server.sh":
+            continue
         text = script.read_text()
         assert agent not in text, f"{script.name} names the agent"
         assert not re.search(r"systemctl [^\n]*mh-[\w-]*\*", text), f"{script.name} starts units by a pattern"
@@ -2219,7 +2222,9 @@ def test_local_stage_names_are_not_taken_for_outside_images(tmp_path):
 
 
 def _boot_lines() -> list[str]:
-    text = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
+    """What a boot runs, on the main server or on one that holds only task sandboxes, and the functions both use."""
+    names = ("boot.sh", "boot-server.sh", "services.sh")
+    text = "\n".join((ROOT / "deploy" / "vm" / name).read_text() for name in names)
     return [line for line in text.splitlines() if not line.lstrip().startswith("#")]
 
 

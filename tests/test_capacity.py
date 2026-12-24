@@ -3,7 +3,10 @@
 import json
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
+
+import pytest
 
 from meta_harness import capacity
 from meta_harness.run_service import sandbox
@@ -41,10 +44,12 @@ def test_the_machines_memory_is_read_from_memtotal():
     assert round(capacity.machine_gib(meminfo), 1) == 125.3
 
 
-def test_run_as_a_script_it_prints_this_machines_slots():
-    """boot.sh runs it this way, with the system's Python, isolated from the folder it sits in."""
+@pytest.mark.parametrize(("args", "rule"), [([], capacity.slots), (["server"], capacity.server_room)])
+def test_run_as_a_script_it_prints_this_machines_slots(args: list[str], rule: Callable[[float, float], int]) -> None:
+    """boot.sh runs it this way, with the system's Python, isolated from the folder it sits in, and boot-server.sh for
+    a server that holds only task sandboxes."""
     printed = subprocess.run(
-        [sys.executable, "-I", str(ROOT / "src" / "meta_harness" / "capacity.py")],
+        [sys.executable, "-I", str(ROOT / "src" / "meta_harness" / "capacity.py"), *args],
         capture_output=True,
         text=True,
         check=False,
@@ -54,4 +59,16 @@ def test_run_as_a_script_it_prints_this_machines_slots():
         return
     profiles = json.loads((ROOT / "config" / "harness_profiles.json").read_text())["profiles"]
     memory = capacity.machine_gib(Path("/proc/meminfo").read_text())
-    assert printed.stdout.strip() == str(capacity.slots(memory, capacity.largest_sandbox_gb(profiles)))
+    assert printed.stdout.strip() == str(rule(memory, capacity.largest_sandbox_gb(profiles)))
+
+
+def test_the_script_answers_each_server_by_its_own_rule(monkeypatch, tmp_path, capsys) -> None:
+    """Where there is no /proc/meminfo, the test above says nothing."""
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal:       65850000 kB\n")
+    monkeypatch.setattr(capacity, "MEMINFO", meminfo)
+    largest = capacity.largest_sandbox_gb(json.loads(capacity.PROFILES.read_text())["profiles"])
+    memory = capacity.machine_gib(meminfo.read_text())
+    assert capacity.main() == 0 and capacity.main("server") == 0
+    slots, room = map(int, capsys.readouterr().out.split())
+    assert (slots, room) == (capacity.slots(memory, largest), capacity.server_room(memory, largest)) and slots < room

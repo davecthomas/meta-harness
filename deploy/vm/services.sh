@@ -1,6 +1,6 @@
 # Functions boot.sh uses to install the checked-out code and restart its services, and to roll an
-# in-place update back to the commit it replaced. boot.sh sources this file; so does
-# tests/test_deploy_rollback.py, with stand-ins for systemctl and curl.
+# in-place update back to the commit it replaced. boot.sh sources this file, and so does boot-server.sh, for a server
+# that holds only task sandboxes; so does tests/test_deploy_rollback.py, with stand-ins for systemctl and curl.
 #
 # The caller sets MH and GW (the two clones), REL (the release of the commit MH has checked out), GW_REL (the
 # gateway's release: the image deploy/vm/gateway.ref names), PREVIOUS (the commit an update replaces) and defines log.
@@ -47,9 +47,14 @@ shared_port() {
     planner) echo 8303 ;;
     scheduler) echo 8304 ;;
     chatroom) echo 8305 ;;
+    sandbox-agent) echo 8306 ;;
   esac
   return 0
 }
+
+# Where a unit's /health answers. The one unit of an added server that has a port, its sandbox agent, listens on that
+# server's private address alone, which boot-server.sh gives here.
+HEALTH_ADDRESS=${HEALTH_ADDRESS:-127.0.0.1}
 
 # own_port NAME SLOT: the slot's own port, on loopback, where an update reads its /health: the shared one may
 # answer from the other slot. The gateway's are 8081 and 8082. A service's put the slot after its port's first two
@@ -70,6 +75,73 @@ port_of() {
   esac
 }
 
+# --- What every server does first ---
+
+# fetch_archive URL SHA256 FILE: downloads a release archive to FILE and checks its SHA-256 against the hash
+# written in this repo. A wrong hash stops the boot, and the log names the file that failed. The archive is
+# unpacked by the caller, never run.
+fetch_archive() {
+  local url=$1 sha=$2 file=$3
+  curl -sSfL --retry 3 -o "$file" "$url"
+  if ! echo "$sha  $file" | sha256sum --check --status; then
+    log "the SHA-256 of $file does not match the hash in deploy/vm (downloaded from $url). Nothing was installed."
+    return 1
+  fi
+}
+
+UV_VERSION=0.12.5
+UV_SHA256=68a509da24b06b4223a1c0175fb5eb5bc79342b76cbeff0cfe51ac3f5b17b6b2
+# install_uv: uv, once. The caller made the folder TOOLS_TMP.
+install_uv() {
+  [ ! -x /usr/local/bin/uv ] || return 0
+  fetch_archive "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" \
+    "$UV_SHA256" "$TOOLS_TMP/uv.tar.gz"
+  tar -xzf "$TOOLS_TMP/uv.tar.gz" -C /usr/local/bin --strip-components=1 \
+    uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx
+}
+
+# mh_user: the user that owns the code and the runs' files, and may use Docker.
+mh_user() {
+  id mh >/dev/null 2>&1 || useradd --create-home --shell /bin/bash mh
+  usermod -aG docker mh
+}
+
+# checkout DIR URL REF: the repo at that ref, cloned first when it is not there.
+checkout() {
+  local dir=$1 url=$2 ref=$3
+  [ -d "$dir/.git" ] || git clone -q "$url" "$dir"
+  git -C "$dir" fetch -q origin "$ref"
+  git -C "$dir" checkout -q -f FETCH_HEAD
+  chown -R mh:mh "$dir"
+}
+
+# The Ops Agent ships the journal, every mh-* unit's output, to Cloud Logging for the console's Logs page.
+# Installed from Google's signed apt repository, pinned to major version 2. Logs are a convenience: a failure here is logged and never stops a boot or
+# an update. It runs near the end, once this commit is checked out.
+ops_agent() {
+  if ! systemctl list-unit-files google-cloud-ops-agent.service >/dev/null 2>&1; then
+    local key=/usr/share/keyrings/google-cloud-ops-agent.gpg codename
+    # Google's signing key, in a keyring file that only this repository's entry trusts (signed-by=).
+    curl -fsSL --retry 3 -o "$TOOLS_TMP/ops-agent-key" https://packages.cloud.google.com/apt/doc/apt-key.gpg || return 1
+    if grep -q "BEGIN PGP" "$TOOLS_TMP/ops-agent-key"; then
+      gpg --dearmor -o "$key" <"$TOOLS_TMP/ops-agent-key" || return 1
+    else
+      install -m 0644 "$TOOLS_TMP/ops-agent-key" "$key" || return 1
+    fi
+    codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+    echo "deb [signed-by=$key] https://packages.cloud.google.com/apt google-cloud-ops-agent-$codename-all main" \
+      >/etc/apt/sources.list.d/google-cloud-ops-agent.list || return 1
+    apt-get update -q || return 1
+    apt-get install -y -q 'google-cloud-ops-agent=2.*' || return 1
+  fi
+  if ! cmp -s "$MH/deploy/vm/ops-agent.yaml" /etc/google-cloud-ops-agent/config.yaml; then
+    install -m 0644 "$MH/deploy/vm/ops-agent.yaml" /etc/google-cloud-ops-agent/config.yaml
+    systemctl restart google-cloud-ops-agent
+  fi
+}
+
+# --- What an update and its rollback use ---
+
 # changed PATH...: true when the meta-harness changed under PATH since the commit being replaced, or that
 # commit is unknown.
 changed() {
@@ -81,7 +153,7 @@ changed() {
 # answer /health. The worker has no port: it is healthy once it polls (worker_polls).
 healthy() {
   for _ in $(seq 1 "$HEALTH_TRIES"); do
-    if systemctl is-active -q "$1" && { [ -z "${2:-}" ] || curl -fs "http://127.0.0.1:$2/health" >/dev/null; }; then
+    if systemctl is-active -q "$1" && { [ -z "${2:-}" ] || curl -fs "http://$HEALTH_ADDRESS:$2/health" >/dev/null; }; then
       [ "$1" != mh-worker ] || worker_polls
       return $?
     fi
@@ -223,14 +295,19 @@ gateway_image() { [[ "$1" == "$GATEWAY_IMAGE_REPO":* ]]; }
 gateway_ready() { docker image inspect "$1" >/dev/null 2>&1; }
 
 # prepare_gateway_release: pulls GW_REL, the gateway's image, once. It is pulled by its digest, so the VM runs the
-# image the gateway's CI built and nothing is built here. A pull that fails is tried again, three times in all:
-# the registry has brief outages.
+# image the gateway's CI built and nothing is built here.
 prepare_gateway_release() {
-  local try
   gateway_ready "$GW_REL" && return 0
+  pull_image "the gateway image" "$GW_REL"
+}
+
+# pull_image WHAT IMAGE: pulls IMAGE. A pull that fails is tried again, three times in all: the registry has brief
+# outages.
+pull_image() {
+  local try
   for try in 1 2 3; do
-    docker pull -q "$GW_REL" >/dev/null && return 0
-    log "pulling the gateway image $GW_REL failed (try $try of 3)"
+    docker pull -q "$2" >/dev/null && return 0
+    log "pulling $1 $2 failed (try $try of 3)"
     [ "$try" -lt 3 ] && sleep $((try * 10))
   done
   return 1
@@ -577,6 +654,16 @@ retire_egress() {
     || log "could not remove the replaced egress proxies: the next update tries again"
 }
 
+# images_changed: true when the sandbox images' sources changed under this update.
+images_changed() {
+  changed images samples/temporal-run-task/Makefile samples/temporal-run-task/egress-proxy deploy/vm/units/mh-images.service
+}
+
+# egress_changed: true when the egress proxy's sources changed under this update.
+egress_changed() {
+  changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile deploy/vm/units/mh-egress.service
+}
+
 # An in-place update. Postgres and Temporal keep running, the migrations are applied beside the running
 # services (a migration only adds, so the old code runs against the new schema), the sandbox images are
 # rebuilt only when their sources changed, and a new HTTP Gateway starts beside the old one only when it changed
@@ -596,7 +683,7 @@ update_services() {
   # Units start from this commit's release from here on. Not before the migrations: a unit that crashed and
   # restarted then would run code a rollback does not restart.
   use_release "$REL"
-  if changed images samples/temporal-run-task/Makefile samples/temporal-run-task/egress-proxy deploy/vm/units/mh-images.service; then
+  if images_changed; then
     log "the sandbox images changed: rebuilding (running sandboxes keep their images)"
     restart mh-images
   fi
@@ -611,8 +698,7 @@ update_services() {
   # every proxy off a finished run's network. start_egress starts a new proxy beside one whose image or allowlist
   # differs. A proxy that differs with no change to its sources (an image rebuilt from a cleaned cache) is
   # replaced too: nothing else restarts it now that its unit only wants the images.
-  if changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile deploy/vm/units/mh-egress.service \
-    || ! verify_egress; then
+  if egress_changed || ! verify_egress; then
     restart mh-egress
   fi
   verify_egress

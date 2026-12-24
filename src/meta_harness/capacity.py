@@ -1,6 +1,7 @@
 """How many runs the machine holds at once, worked out from its memory: the one place that rule lives.
 
-    python3 -I src/meta_harness/capacity.py      the run slots of the machine it runs on
+    python3 -I src/meta_harness/capacity.py           the run slots of the machine it runs on
+    python3 -I src/meta_harness/capacity.py server    the same for a server that holds only task sandboxes
 
 The VM's boot (deploy/vm/boot.sh) runs it and writes the answer into MH_MAX_SANDBOXES, the most runs the scheduler
 admits. So a change of machine type in deploy/terraform/release/variables.tf is the one edit a resize needs: no
@@ -11,7 +12,7 @@ the services. Each run takes its sandbox, at the largest harness profile's memor
 (DATABASE_GB). A deploy's smoke task runs beside the most runs the scheduler admits, so one run more must fit.
 
 A server that holds only task sandboxes keeps SYSTEM_GB and no place for a smoke task, which runs on the main server
-(`server_room`).
+(`server_room`). Its boot is deploy/vm/boot-server.sh.
 
 It reads only the standard library, so boot runs it with the system's Python before any release is installed.
 """
@@ -67,12 +68,14 @@ def machine_gib(meminfo: str) -> float:
     raise ValueError("/proc/meminfo has no MemTotal line")
 
 
-def main() -> int:
-    """Prints the run slots of this machine, for boot.sh."""
+def main(kind: str = "") -> int:
+    """Prints the run slots of this machine, for boot.sh, or with "server" the room of one that holds only task
+    sandboxes, for boot-server.sh."""
     profiles = json.loads(PROFILES.read_text())["profiles"]
-    print(slots(machine_gib(MEMINFO.read_text()), largest_sandbox_gb(profiles)))
+    rule = server_room if kind == "server" else slots
+    print(rule(machine_gib(MEMINFO.read_text()), largest_sandbox_gb(profiles)))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(*sys.argv[1:2]))
