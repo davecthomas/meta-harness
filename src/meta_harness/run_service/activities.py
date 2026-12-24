@@ -44,6 +44,7 @@ import contextlib
 import hashlib
 from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from typing import Any
@@ -422,14 +423,16 @@ SETUP_HEARTBEAT_SECONDS = 3.0
 
 
 async def _beating(progress: dict[str, Any], work: Awaitable[Any]) -> Any:
-    """Awaits work, heartbeating meanwhile. The clone and the sandbox start can each take longer than the
-    activity's heartbeat timeout, and a second attempt started over a live first one removes its clone."""
+    """Awaits work, heartbeating as it starts and then meanwhile. The clone and the sandbox start can each take longer
+    than the activity's heartbeat timeout, and so can several short waits in a row. A second attempt started over a live
+    first one removes its clone."""
 
     async def beat() -> None:
         while True:
             await asyncio.sleep(SETUP_HEARTBEAT_SECONDS)
             activity.heartbeat(progress)
 
+    activity.heartbeat(progress)
     beating = passes.once("activity heartbeat", beat())
     try:
         return await work
@@ -458,6 +461,10 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
 
     ref = ref_for(info.workflow_id)
     image = str(request.candidate.profile["image"])
+    # An earlier attempt saw why the run must stop: no server that lost the run may start it again.
+    await _end_stopped(tag, request, ref, progress)
+    if progress.get("finished"):
+        return await _go_on_from_end(tag, request, ref, image, progress)
     if request.repo:
         # A conflict fix's clean merge is a commit the meta-harness makes, so it says where it came from.
         signed = provenance.Provenance(
@@ -544,20 +551,35 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
     try:
         grant_key = await _beating(progress, _issue_grant(tag, request, info.workflow_id))
         if not progress.get("started"):
-            await _beating(progress, _keep_start(tag, request, ref, int(progress["disk_limit_gb"])))
+            # A sandbox that was there already may hold the server that ran the run before.
+            keep = _keep_start if box.created else partial(_keep_start, same_server=True)
+            await _beating(progress, keep(tag, request, ref, int(progress["disk_limit_gb"])))
         async with harness_client.client(box) as client:
             reattached = await _start_or_reattach(client, tag, request, grant_key, progress, box.url, told)
+            if reattached is False and (progress.get("started") or not box.created):
+                await _go_again(tag, request, ref, progress)
             progress["started"] = True
             activity.heartbeat(progress)
-            finished: dict[str, Any] | None = None
             heartbeats = 1
             # Watches the services the run was given. When one stops, the run is stopped: its agent is not
             # told its database is gone, and went on paying for turns against nothing (2026-11-29).
             # A run's own watches, in the worker, which runs one copy and never bids to lead.
-            watching = passes.awaited("service watch", _watch_services(client, tag, run_id, services), everywhere=True)
+            # Each keeps what it saw before it asks for the stop: the run's last event can be read before the answer.
+            watching = passes.awaited(
+                "service watch",
+                _watch_services(client, tag, run_id, services, partial(_keep_cause, progress, SERVICE_LOST)),
+                everywhere=True,
+            )
             disk = passes.awaited(
                 "disk watch",
-                disk_watch.watch(client, tag, run_id, ref, int(progress["disk_limit_gb"])),
+                disk_watch.watch(
+                    client,
+                    tag,
+                    run_id,
+                    ref,
+                    int(progress["disk_limit_gb"]),
+                    partial(_keep_cause, progress, disk_watch.DISK_LIMIT),
+                ),
                 everywhere=True,
             )
             try:
@@ -570,80 +592,118 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                         line = harness_client.describe(event)
                         if line:
                             print(f"{tag} #{event['id']} {line}", flush=True)
+                        if event["type"] == "run_finished":
+                            # With its place in the stream: the next attempt would wait after it for no event.
+                            progress["finished"] = event
                     activity.heartbeat(progress)
                     heartbeats += 1
-                    if event["run_id"] == run_id and event["type"] == "run_finished":
-                        finished = event
+                    if progress.get("finished"):
                         break
             except asyncio.CancelledError:
                 if await _on_cancel(client, tag):
+                    await _end_stopped(tag, request, ref, progress)
                     await _keep_end(tag, run_id, progress)
-                    await _revoke_grant(tag, run_id)
+                    await _beating(progress, _revoke_grant(tag, run_id))
                     await _beating(progress, _release(tag, run_id, ref))
                 raise
             except (remote.Unreachable, remote.Refused) as err:
-                raise ApplicationError(
-                    f"lost the harness server's event stream: {err}", type="HarnessUnavailable"
-                ) from err
+                # A run that Muxxy stopped ends for what the watch saw, whether or not its last event was read.
+                if not progress.get("stopped_for"):
+                    raise ApplicationError(
+                        f"lost the harness server's event stream: {err}", type="HarnessUnavailable"
+                    ) from err
             finally:
                 watching.cancel()
                 disk.cancel()
-            over = disk.result() if disk.done() and not disk.cancelled() else ""
-            if over:
-                # The run is over its disk limit: its container and folders go now, so the disk is free again.
-                await _keep_end(tag, run_id, progress)
-                await _revoke_grant(tag, run_id)
-                await _beating(progress, _release(tag, run_id, ref))
-                freed = disk_watch.free(ref, run_id)
-                print(f"{tag} {over}. Removed its container and {freed} bytes of its folders", flush=True)
-                raise ApplicationError(
-                    f"Muxxy stopped the run because {over}. It removed the run's task sandbox and folders and starts "
-                    "no other model. Make the task write less. A sysadmin can raise Disk per run",
-                    type=disk_watch.DISK_LIMIT,
-                    non_retryable=True,
-                )
-            lost = watching.result() if watching.done() and not watching.cancelled() else ""
-            if lost:
-                _service_lost(request.task_id, run_id, lost)
-                # Not tried again as it is: the next candidate gets a sandbox and services of its own.
-                raise ApplicationError(
-                    f"the run was stopped because {lost}. Its task sandbox is removed, and the task's next model "
-                    "starts in a new one",
-                    type=SERVICE_LOST,
-                    non_retryable=True,
-                )
-            if finished is None:
+            for cause, watched in ((disk_watch.DISK_LIMIT, disk), (SERVICE_LOST, watching)):
+                if watched.done() and not watched.cancelled() and watched.result():
+                    _keep_cause(progress, cause, watched.result())
+            await _end_stopped(tag, request, ref, progress)
+            if not progress.get("finished"):
                 raise ApplicationError("the event stream ended before run_finished", type="HarnessUnavailable")
-            await _keep_end(tag, run_id, progress, finished)
-            usage = await client.get("/usage", params={"run_id": run_id})
-            record = await summaries.fetch(client, run_id)
+            await _keep_end(tag, run_id, progress, progress["finished"])
+            usage = await _beating(progress, _usage(client, info, progress["finished"]))
+            record = await _beating(progress, summaries.fetch(client, run_id))
     except ApplicationError as err:
         # On its last try too: nothing after this one knows how many turns the run finished. It may be going still.
         if err.non_retryable or _last_try(info):
             await _keep_end(tag, run_id, progress, going=not err.non_retryable)
         # No later attempt will re-attach, so nothing needs the per-run sandbox or the grant.
         if err.non_retryable:
-            await _revoke_grant(tag, run_id)
+            await _beating(progress, _revoke_grant(tag, run_id))
             await _beating(progress, _release(tag, run_id, ref))
         raise
 
-    # The run has ended, so its grant key and its per-run sandbox have nothing left to do.
-    grant_spent = await _revoke_grant(tag, run_id)
-    # It heartbeats: past the timeout, Temporal would start this finished run again.
+    activity.logger.info("run_harness attempt %d: run %s ended, %d heartbeats sent", info.attempt, run_id, heartbeats)
+    return await _result(tag, request, ref, progress, usage, record, reattached)
+
+
+async def _go_on_from_end(
+    tag: str, request: HarnessRequest, ref: str, image: str, progress: dict[str, Any]
+) -> HarnessResult:
+    """The result of a run whose last event an earlier attempt read, and which then could not read the rest. The event
+    is in this one's progress, so no agent starts and no event is waited for. A harness server that is gone leaves what
+    the event says of the run, without the server's record of it."""
+    run_id, finished = request.run_id, progress["finished"]
+    print(f"{tag} run {run_id} had ended at event {finished['id']}. Going on from there", flush=True)
+    await _keep_end(tag, run_id, progress, finished)
+    profile = request.candidate.profile
+    services = sandbox.services_for(profile, bool(progress.get("sandbox_services")))
+    resources = sandbox.Resources.from_profile(profile)
+    record: dict[str, Any] | None = None
+    try:
+        box = await _beating(progress, _lease(tag, run_id, ref, image, resources, services, task_id=request.task_id))
+    except ApplicationError:
+        usage = finished["data"].get("usage")
+        if not isinstance(usage, dict):
+            raise
+    else:
+        async with harness_client.client(box) as client:
+            usage = await _beating(progress, _usage(client, activity.info(), finished))
+            record = await _beating(progress, summaries.fetch(client, run_id))
+    return await _result(tag, request, ref, progress, usage, record, reattached=True)
+
+
+async def _usage(client: remote.Remote, info: activity.Info, finished: dict[str, Any]) -> dict[str, Any]:
+    """What the run used, from its harness server, or from its last event, which says the same, when the server does not
+    know the run or does not answer on the last try."""
+    try:
+        return await client.get("/usage", params={"run_id": finished["run_id"]})
+    except errors.OutsideError as err:
+        told = finished["data"].get("usage")
+        if isinstance(told, dict) and (isinstance(err, remote.Refused) or _last_try(info)):
+            return told
+        raise
+
+
+async def _result(
+    tag: str,
+    request: HarnessRequest,
+    ref: str,
+    progress: dict[str, Any],
+    usage: dict[str, Any],
+    record: dict[str, Any] | None,
+    reattached: bool,
+) -> HarnessResult:
+    """What a run that ended comes to, once its grant and its sandbox are gone. usage and record: what its harness server
+    said of it."""
+    info, run_id = activity.info(), request.run_id
+    # The run has ended, so its grant key and its per-run sandbox have nothing left to do. Each wait heartbeats: past
+    # the timeout, Temporal would start this finished run again.
+    grant_spent = await _beating(progress, _revoke_grant(tag, run_id))
     await _beating(progress, _release(tag, run_id, ref))
-    data = finished["data"]
+    data = progress["finished"]["data"]
     answer, source = summaries.choose(progress["answer"], record, progress["files_changed"])
     if source == "recorded":
         activity.logger.info("run_harness: run %s left no usable summary, so one is written from its record", run_id)
     elif source == "none":
         activity.logger.info("run_harness: run %s left no usable summary, and no record to write one from", run_id)
     activity.logger.info(
-        "run_harness attempt %d: run %s ended %s (%s), %d heartbeats sent, returning the result to Temporal",
+        "run_harness attempt %d: run %s ended %s (%s), returning the result to Temporal",
         info.attempt,
         run_id,
         data["status"],
         data["end_reason"],
-        heartbeats,
     )
     return HarnessResult(
         attempt=info.attempt,
@@ -666,6 +726,52 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
         blocked=data.get("blocked"),
         needs_work=data.get("needs_work"),
         plan=[dict(step) for step in (record or {}).get("plan") or [] if isinstance(step, dict)],
+    )
+
+
+def _keep_cause(progress: dict[str, Any], cause: str, why: str) -> None:
+    """Keeps why Muxxy stops the run (DISK_LIMIT or SERVICE_LOST) in its progress, and heartbeats it, so this attempt or
+    the next ends the run for that. The first cause seen stays, but for a full disk, which replaces a lost service: its
+    folders must go, and no other model starts."""
+    kept = progress.get("stopped_for")
+    if not kept or (cause == disk_watch.DISK_LIMIT and kept["cause"] != cause):
+        progress["stopped_for"] = {"cause": cause, "why": why}
+        activity.heartbeat(progress)
+
+
+async def _end_stopped(tag: str, request: HarnessRequest, ref: str, progress: dict[str, Any]) -> None:
+    """Ends a run that Muxxy stopped (_keep_cause) with that cause. Does nothing for any other run, nor for one whose
+    last event says it had finished by itself before the stop reached it: its work is done and paid for.
+
+    Raises:
+        ApplicationError: The run was stopped. It is not tried again, and its grant and its sandbox are gone.
+    """
+    stopped, finished = progress.get("stopped_for"), progress.get("finished")
+    if not stopped or (finished and finished["data"]["status"] == "FINISHED"):
+        return
+    run_id = request.run_id
+    await _keep_end(tag, run_id, progress, finished)
+    await _beating(progress, _revoke_grant(tag, run_id))
+    await _beating(progress, _release(tag, run_id, ref))
+    # Read now: the disk watch can see a full disk while a canceled run is closed.
+    cause, why = progress["stopped_for"]["cause"], progress["stopped_for"]["why"]
+    if cause == disk_watch.DISK_LIMIT:
+        # The run is over its disk limit: its container and folders go now, so the disk is free again.
+        freed = disk_watch.free(ref, run_id)
+        print(f"{tag} {why}. Removed its container and {freed} bytes of its folders", flush=True)
+        raise ApplicationError(
+            f"Muxxy stopped the run because {why}. It removed the run's task sandbox and folders and starts "
+            "no other model. Make the task write less. A sysadmin can raise Disk per run",
+            type=disk_watch.DISK_LIMIT,
+            non_retryable=True,
+        )
+    _service_lost(request.task_id, run_id, why)
+    # Not tried again as it is: the next candidate gets a sandbox and services of its own.
+    raise ApplicationError(
+        f"the run was stopped because {why}. Its task sandbox is removed, and the task's next model "
+        "starts in a new one",
+        type=SERVICE_LOST,
+        non_retryable=True,
     )
 
 
@@ -1581,14 +1687,28 @@ def _write_cost(run_id: str, spent: Decimal | None) -> None:
         )
 
 
-async def _keep_start(tag: str, request: HarnessRequest, ref: str, disk_gb: int) -> None:
+async def _go_again(tag: str, request: HarnessRequest, ref: str, progress: dict[str, Any]) -> None:
+    """Notes that a harness server which did not know the run has started it anew: the one that knew it is gone. The turns
+    counted so far are an earlier go's, and the new server numbers its events from 1."""
+    if progress.get("started"):
+        await _keep_end(tag, request.run_id, progress, going=True)
+    progress.update(last_event_id=0, turns=0, answer=None)
+    progress.pop("end_kept", None)
+    await _beating(progress, _keep_start(tag, request, ref, int(progress["disk_limit_gb"])))
+
+
+async def _keep_start(tag: str, request: HarnessRequest, ref: str, disk_gb: int, *, same_server: bool = False) -> None:
     """Keeps when the run started, what it started from and what it may use, in its run_cost row: the base commit of its
     clone, and its turns, minutes, dollars and disk. The run's record takes them when it is written, after the run
     (task_activities._insert_run), so a run its task's cancel ended has them too. The run goes on without them.
 
     It has its grant by now. The row says so too, and is made here when the store could not take it then. A run that
     is taken up again keeps what it started from first. It is going again, so how it had stopped is taken away, and its
-    start moves on by as long as it stood still: from there to its stop is the time it worked."""
+    start moves on by as long as it stood still: from there to its stop is the time it worked.
+
+    The turns kept are those of the harness server it runs on. A new server counts from none, so the turns kept so far
+    go to those of the run's earlier goes. same_server: the server it had is still there, which tells every turn again
+    from the first, so what is kept of them stays where it is."""
     from meta_harness.run_service import guidance
 
     profile, run_id = request.candidate.profile, request.run_id
@@ -1614,9 +1734,12 @@ async def _keep_start(tag: str, request: HarnessRequest, ref: str, disk_gb: int)
                 "INSERT INTO run_service.run_cost AS kept (run_id, started_at, base_sha, limits) "
                 "VALUES (%s, now(), %s, %s) ON CONFLICT (run_id) DO UPDATE SET "
                 "started_at = coalesce(kept.started_at + (now() - kept.stopped_at), kept.started_at, now()), "
-                "stopped_at = NULL, turns = NULL, "
+                "stopped_at = NULL, "
+                "earlier_turns = CASE WHEN %s OR kept.turns IS NULL THEN kept.earlier_turns "
+                "ELSE coalesce(kept.earlier_turns, 0) + kept.turns END, "
+                "turns = CASE WHEN %s THEN kept.turns END, "
                 "base_sha = coalesce(kept.base_sha, EXCLUDED.base_sha), limits = coalesce(kept.limits, EXCLUDED.limits)",
-                (run_id, base, Jsonb(limits)),
+                (run_id, base, Jsonb(limits), same_server, same_server),
             )
 
     try:
@@ -1644,8 +1767,9 @@ async def _keep_end(
     going: bool = False,
 ) -> None:
     """Keeps when the run stopped and the turns it finished, in its run_cost row, before its grant and its sandbox go.
-    What is kept already stays, and a run with no row had no grant and is left without one. The run's record takes both
-    from there (task_activities._insert_run).
+    A stop that is kept already stays, and so does a higher count of turns: one server tells its turns from the first
+    again to an attempt that comes back to it. A run with no row had no grant and is left without one. The run's record
+    takes both from there (task_activities._insert_run).
 
     finished: the run's own last event, which says both. A run that was stopped has stopped now, and its turns are those
     run_harness saw finish. progress: what run_harness has of the run, which this heartbeats with, and which says that
@@ -1661,7 +1785,7 @@ async def _keep_end(
     def write() -> None:
         with db.session(autocommit=True) as conn:
             conn.execute(
-                "UPDATE run_service.run_cost SET turns = coalesce(turns, %s), "
+                "UPDATE run_service.run_cost SET turns = GREATEST(turns, %s::integer), "
                 "stopped_at = coalesce(stopped_at, %s::timestamptz, CASE WHEN %s THEN NULL ELSE now() END) "
                 "WHERE run_id = %s",
                 (turns, at, going, run_id),
@@ -1822,7 +1946,8 @@ async def _on_cancel(client: remote.Remote, tag: str) -> bool:
 
 def _progress_from(heartbeat_details: object) -> dict[str, Any]:
     """What an earlier attempt saw, from its last heartbeat: the last event id, the turns finished up to it, the files
-    and the answer. turns: None when that attempt was of code from before they were counted, so nobody knows them."""
+    and the answer. turns: None when that attempt was of code from before they were counted, so nobody knows them.
+    finished: the run's last event, once it was read. stopped_for: why Muxxy stopped the run, once a watch saw it."""
     progress: dict[str, Any] = {"last_event_id": 0, "turns": 0, "files_changed": [], "answer": None}
     if isinstance(heartbeat_details, (list, tuple)) and heartbeat_details and isinstance(heartbeat_details[-1], dict):
         seen = heartbeat_details[-1]
@@ -1840,9 +1965,16 @@ def _last_try(info: activity.Info) -> bool:
 SERVICE_LOST = "ServiceLost"
 
 
-async def _watch_services(client: remote.Remote, tag: str, run_id: str, services: tuple[str, ...]) -> str:
+async def _watch_services(
+    client: remote.Remote,
+    tag: str,
+    run_id: str,
+    services: tuple[str, ...],
+    saw: Callable[[str], None] | None = None,
+) -> str:
     """Looks at the run's services until one has stopped, then stops the run and returns why. The harness
-    server ends the run when asked, which ends the event stream the activity follows."""
+    server ends the run when asked, which ends the event stream the activity follows. saw: told why before the server is
+    asked, as disk_watch.watch does."""
     while True:
         await asyncio.sleep(sandbox.SERVICE_WATCH_SECONDS)
         try:
@@ -1856,6 +1988,8 @@ async def _watch_services(client: remote.Remote, tag: str, run_id: str, services
         if not lost:
             continue
         print(f"{tag} stopping the run: {lost}", flush=True)
+        if saw is not None:
+            saw(lost)
         try:
             await client.post("/cancel")
         except errors.OutsideError as err:

@@ -384,13 +384,15 @@ async def _canceled(
     record_fails: int = 0,
     cleanup_fails: bool = False,
     workflow_id: str = "",
+    cleanup_cost: str | None = "2.50",
     **as_it_ends: object,
 ) -> tuple[list[AttemptRecord], list[str], test_review_loop.Script, WorkflowHistory]:
     """Starts a task whose run goes on until it is canceled, and cancels it. record_fails: how many times
     record_attempt fails before it stores the record, as while the database is down. cleanup_fails: cleanup_run
-    fails each time it is tried. as_it_ends: how the run ends when it ends on its own as the cancel comes (Script).
-    Returns the attempts recorded, the steps in order, the script and the history."""
-    script = test_review_loop.Script(cancel_runs=True, cleanup_cost="2.50", **as_it_ends)
+    fails each time it is tried. cleanup_cost: what it says the run spent. as_it_ends: how the run ends when it
+    ends on its own as the cancel comes (Script). Returns the attempts recorded, the steps in order, the script and the
+    history."""
+    script = test_review_loop.Script(cancel_runs=True, cleanup_cost=cleanup_cost, **as_it_ends)
     recorded: list[AttemptRecord] = []
     steps: list[str] = []
     tries = 0
@@ -484,13 +486,39 @@ async def test_a_cancel_that_meets_a_run_as_it_ends_says_what_that_ended_on(
     ended_on: str,
     cleanup_fails: bool,
 ):
-    """What an outage ended is no run that its task's cancel cut short, though both stop as the cancel comes. Its cost is
-    its cleanup's to say, whatever its result said, and its whole spend limit counts when the cleanup cannot: another
-    answer skips a step that the history of a running workflow may hold (RunTask._run_cost)."""
+    """What an outage ended is no run that its task's cancel cut short, though both stop as the cancel comes. A run that
+    completed said what it spent, and that counts when its cleanup cannot say. Nobody knows the other's cost then."""
     recorded, steps, script, _ = await _canceled(env, cleanup_fails=cleanup_fails, **as_it_ends)
 
-    spent = script.runs[0].spend_limit_usd if cleanup_fails else "2.50"
-    assert [(r.attempt.spent_usd, r.ended_on) for r in recorded] == [(spent, ended_on)]
+    unknown = script.run_cost if ended_on == "completed" else script.runs[0].spend_limit_usd
+    assert [(r.attempt.spent_usd, r.ended_on) for r in recorded] == [(unknown if cleanup_fails else "2.50", ended_on)]
+    assert steps == ["running", "recorded", "canceled"]
+
+
+@pytest.mark.parametrize(
+    ("result", "cleanup", "counted"),
+    [
+        pytest.param("9.50", None, "9.50", id="the cleanup knows no cost"),
+        pytest.param("9.50", "0", "9.50", id="the cleanup read less"),
+        pytest.param("9.50", "10.00", "10.00", id="the cleanup read more, which is less as text"),
+        pytest.param(None, None, "10.00", id="neither knows, so its limit counts"),
+    ],
+)
+async def test_a_cancel_that_meets_a_finished_run_counts_the_most_that_anyone_knows(
+    env,  # noqa: F811 - the fixture
+    result: str | None,
+    cleanup: str | None,
+    counted: str,
+):
+    name = "patched-known-run-cost" if (result, cleanup) == ("9.50", None) else f"known-cost-{uuid.uuid4().hex[:8]}"
+    recorded, steps, _, history = await _canceled(
+        env, workflow_id=f"run-task-{name}", cleanup_cost=cleanup, cancel_finishes=True, run_cost=result
+    )
+
+    path = HISTORIES / f"{name}.json"
+    if name.startswith("patched-") and os.environ.get("MH_RECORD_HISTORIES") and not path.exists():
+        path.write_text(_public(history.to_json()))
+    assert [r.attempt.spent_usd for r in recorded] == [counted]
     assert steps == ["running", "recorded", "canceled"]
 
 
@@ -580,7 +608,8 @@ async def test_a_run_worked_from_its_agents_start_to_its_first_stop(gateway, sto
     started, stopped, _ = _times(run_id)
     assert started is not None and stopped is None
 
-    await activities._keep_end("[test]", run_id, {}, {"time": "2099-01-02T03:04:05Z", "data": {"turns": 7}})
+    last = {"time": "2099-01-02T03:04:05Z", "data": {"turns": 7}}
+    await ActivityEnvironment().run(activities._keep_end, "[test]", run_id, {}, last)
     ended = _times(run_id)
     assert ended[0] == started and (ended[1].year, ended[2]) == (2099, 7), "the run's own last event says both"
     await _cleanup(run_id)
@@ -594,7 +623,7 @@ async def test_a_run_taken_up_again_goes_on_from_the_time_it_had_worked(gateway,
     run_id = _run_id()
     await _issued(gateway, run_id)
     await activities._keep_start("[test]", _started(run_id), "run-task-test", 8)
-    await activities._keep_end("[test]", run_id, {"turns": 7})
+    await ActivityEnvironment().run(activities._keep_end, "[test]", run_id, {"turns": 7})
     with db.connect() as conn:
         conn.execute(
             "UPDATE run_service.run_cost SET started_at = now() - interval '40 minutes', "
