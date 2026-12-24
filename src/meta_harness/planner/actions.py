@@ -44,6 +44,7 @@ from meta_harness.planner import (
     yolo,
 )
 from meta_harness import code_hosts
+from meta_harness.stop_steps.stops import STOPPED
 from meta_harness.supervisor import failures, moves, rules
 from meta_harness.supervisor.goals import COUNTS_AS, FINISHED
 
@@ -354,6 +355,19 @@ def person_only_hold(goal: dict, link: dict, task: dict | None, shared: Collecti
     if failures.hold_of(link) not in HOLD_BUTTONS or lifts_itself(goal, link):
         return False
     return bool(own_lift(link, shared))
+
+
+def edit_waits(goal: dict, link: dict, task: dict | None) -> bool:
+    """Whether an outsider's edit of the issue waits to be read while its task has stopped or is blocked: the task
+    keeps the words that were read until a person presses Run as written. Not until the Task Manager has looked at the
+    task as it stands, since it may ask about the task itself. Not for a task whose cancel answered for the issue, nor in
+    a goal that asks nobody (aside.py)."""
+    if task is None or link.get("state") != "open" or aside.canceled(task):
+        return False
+    if aside.asks_nobody(goal) or failures.hold_of(link) != "reread" or not lifted_by(link):
+        return False
+    standing = task.get("standing")
+    return task.get("status") in (*STOPPED, "blocked") and bool(standing) and not moves.behind(standing, task)
 
 
 def waits_for_another(task: dict | None) -> bool:
@@ -1103,6 +1117,12 @@ def for_goal(
     # goal that still watches its label waits for the next issue instead.
     if asks_all and not goal_moves.watching(goal) and len(canceled) == sum(not splits.is_replaced(k) for k in links):
         found.append(canceled_need(canceled))
+    # An outsider's edit of an issue that has a task, when nothing else asks about that issue. It names the issue and no
+    # task: the issue's card says what holds it and has its buttons, and the task's page has neither.
+    asked = {need["ref"] for need in found}
+    for link in links:
+        if link["ref"] not in asked and edit_waits(goal, link, by_id.get(link.get("task_id") or "")):
+            found.append({"what": "", "ref": link["ref"], "action": LIFTS["reread"], "task_id": "", "pr_url": ""})
     # Open issues that nothing moves on, in a goal that asks nothing: Muxxy has no next step for them.
     if stuck := stuck_issues(goal, links, tasks, found, plan, now or datetime.now(UTC)):
         found.append(stuck_need(stuck, tasks))
@@ -2485,6 +2505,9 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         or held_open
     ):
         why = _held_said(link)
+        if (link or {}).get("task_id"):
+            # Only an outsider's edit holds an issue that has a task (edit_waits).
+            return f"{name} keeps the text it had. {why}"
         return (
             f"{name} has not started. {why}"
             if why[:1].isupper()

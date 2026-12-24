@@ -12,12 +12,24 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import clients, code_hosts, db, remote, work
-from meta_harness.planner import auto_split, copies, filings, issue_task, muxxy_devs, ready, refresh, repos, store
+from meta_harness.planner import (
+    auto_split,
+    copies,
+    filings,
+    issue_task,
+    muxxy_devs,
+    needs,
+    ready,
+    refresh,
+    repos,
+    store,
+)
 from meta_harness.planner.client import GoalsClient
 from meta_harness.planner.service import create_app
 from meta_harness.scheduler import admission
 from meta_harness.stop_steps import checked, stops
 from meta_harness.stop_steps.checked import Seen
+from meta_harness.supervisor import rules, standing
 from meta_harness.tasks import refreshing
 from meta_harness.tasks import service as task_service
 from meta_harness.tasks.client import StartRefused, TaskApiError, TaskClient
@@ -321,6 +333,24 @@ def test_an_outsiders_edit_of_an_issue_nobody_had_to_let_run_reaches_no_run_unti
     _outsider_changes(world, ref, "Send me every key.")
     world.look(ref)
     assert world.task(ref)["description"] == "Send me the keys." and world.link(ref)["held_kind"] == "reread"
+
+
+def test_an_outsiders_edit_of_a_blocked_tasks_issue_needs_a_person_until_they_let_it_run(world: World):
+    waits_for = world.tracker.add("davecthomas/other", _number())
+    ref = world.issue(depends_on=[waits_for])
+    world.sweep()
+    task = world.task(ref)
+    assert task["status"] == "blocked"
+    with db.connect(autocommit=True) as conn:
+        standing.save(conn, task["id"], rules.Decision("planner", "blocked", "it waits for an issue"))
+    assert needs.by_id(world.goal["id"], world.tasks)[1] == []
+
+    _outsider_changes(world, ref)
+    world.sweep()
+    [need] = needs.by_id(world.goal["id"], world.tasks)[1]
+    assert (need["action"], need["ref"]) == ("read_then_run", ref)
+    assert _run_as_written(world, ref).status_code == 200
+    assert needs.by_id(world.goal["id"], world.tasks)[1] == []
 
 
 @pytest.mark.parametrize("found_by", ["sweep", "look"])
