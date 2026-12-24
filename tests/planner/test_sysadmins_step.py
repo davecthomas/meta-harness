@@ -172,8 +172,8 @@ def test_what_is_the_owners_own_is_still_asked_of_them(client, tasks):  # noqa: 
 
 def test_what_waits_for_a_sysadmin_costs_the_list_no_read_of_the_task_api(client, tasks, monkeypatch):  # noqa: F811
     """Whoever reads the list, it reads once what a person has, once what an outside system has, and once the tasks of
-    each goal of theirs. A goal outside a sysadmin's list that waits for one adds nothing."""
-    dev_goal, _ = _stopped(tasks, PAT, OWN, "github_app_permission")
+    every goal of theirs (needs._tasks_of). A goal outside a sysadmin's list that waits for one adds nothing."""
+    _stopped(tasks, PAT, OWN, "github_app_permission")
     outside, _ = _stopped(tasks, ANA, OTHER, "github_app_permission", acts_as=None)
     read: list[str] = []
     for name in ("page", "list", "held_by"):
@@ -184,16 +184,12 @@ def test_what_waits_for_a_sysadmin_costs_the_list_no_read_of_the_task_api(client
             return _real(*args, **more)
 
         monkeypatch.setattr(tasks, name, counted)
-    for who, role, theirs, other in (
-        (ROOT, "admin", dev_goal, outside),
-        (PAT, "muxxy_dev", dev_goal, outside),
-        (ANA, "user", outside, dev_goal),
-    ):
+    for who, role in ((ROOT, "admin"), (PAT, "muxxy_dev"), (ANA, "user")):
         read.clear()
         asked = _asked(client, who, role)
         assert len(read) == len(set(read)), f"{who}: nothing is read twice"
         assert {one for one in read if one.startswith("held")} == {"held by operator", "held by outside"}
-        assert f"the tasks of {theirs}" in read and f"the tasks of {other}" not in read, who
+        assert [one for one in read if one.startswith("the tasks")] == ["the tasks of None"], who
         assert (outside in [need["goal_id"] for need in asked]) == (who == ROOT)
 
 
