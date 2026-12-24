@@ -1163,9 +1163,13 @@ agent_up() { curl -fsS "http://127.0.0.1:8306/health" >/dev/null 2>&1; }
 start_agent() {
   ! agent_up || { log "a sandbox agent already answers on port 8306. Stop it and run this again"; exit 1; }
   log "starting the sandbox agent on port 8306, log: $PWD/sandbox-agent.log"
+  local secrets
+  secrets=$("$PY" -c 'from meta_harness import environment; print(*(one.name for one in environment.secrets()))')
   set -m
   (
-    unset MH_DATABASE_URL GATEWAY_API_KEY MH_SERVICE_KEY MH_SERVERS_KEY
+    # One name each.
+    # shellcheck disable=SC2086
+    unset $secrets
     export RUNS_DIR=$1 MH_SERVICE_KEYS="control:$2"
     exec nohup "$PY" -m meta_harness.cli sandbox-agent serve
   ) >sandbox-agent.log 2>&1 </dev/null &

@@ -11,7 +11,7 @@ Wants=network-online.target mh-egress.service
 User=mh
 WorkingDirectory=/opt/meta-harness-current
 # On an added server this file holds no secret but the agent's own key. With one of the main server's the agent stops
-# as it starts (sandbox_agent.py MUST_NOT_HOLD).
+# as it starts (sandbox_agent.py check_settings).
 EnvironmentFile=/etc/meta-harness/env
 # The server's private address, which the main server reaches. With none, the agent would listen on every address.
 ExecStartPre=/bin/sh -c 'test -n "$$MH_SERVER_ADDRESS"'

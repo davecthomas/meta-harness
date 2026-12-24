@@ -54,7 +54,8 @@ class Servers:
         """The workspace comes back, and where it is."""
         self.on("other")
         with tempfile.TemporaryFile() as tar:
-            await run_files.pack_back(tar, REF, RUN, limit)
+            async for piece in run_files.pack_back(REF, RUN, limit):
+                tar.write(piece)
             workspace = self.on("main")
             run_files.unpack_back(tar, REF, RUN, limit)
         return workspace
@@ -203,6 +204,90 @@ async def test_files_past_the_disk_limit_are_not_packed(servers: Servers):
     servers.send(limit=3 * MB)
 
 
+async def test_what_stops_a_tar_is_said_before_its_first_piece(servers: Servers):
+    """The agent answers with it then. Once a piece has gone, all it can do is stop."""
+    servers.on("main").mkdir()
+    there = servers.send()
+    (there / "a").write_bytes(b"a" * run_files.PIECE_BYTES * 3)
+    (there / "b").write_bytes(b"b" * MB)
+    with pytest.raises(run_files.OverLimit):
+        await anext(run_files.pack_back(REF, RUN, 4 * MB - 1))
+    (there / "b").unlink()
+    (there / "/".join(["d"] * (run_files.DEEPEST + 1))).mkdir(parents=True)
+    (there / "/".join(["d"] * (run_files.DEEPEST + 1)) / "file").write_text("x")
+    with pytest.raises(run_files.Unpackable, match="inside more than 256 folders. Make the task put"):
+        await anext(run_files.pack_back(REF, RUN, 4 * MB))
+
+
+async def test_a_tar_is_packed_as_it_is_sent_and_takes_no_disk(servers: Servers, monkeypatch: pytest.MonkeyPatch):
+    servers.on("main").mkdir()
+    there = servers.send()
+    (there / "big").write_bytes(b"x" * 8 * run_files.PIECE_BYTES)
+
+    def file(*args: object, **fields: object) -> None:
+        pytest.fail("it was written to a file first")
+
+    monkeypatch.setattr(tempfile, "TemporaryFile", file)
+    sizes = [len(piece) async for piece in run_files.pack_back(REF, RUN, 100 * MB)]
+    assert len(sizes) > 8 and max(sizes) < 3 * run_files.PIECE_BYTES
+
+
+@pytest.mark.parametrize("change", ("shorter", "longer than the limit"))
+async def test_files_that_change_on_the_way_never_make_a_whole_tar(servers: Servers, change: str):
+    """A process the run left may still write. What was sent by then must not read as all the run left."""
+    servers.on("main").mkdir()
+    there = servers.send()
+    for name in "abcd":
+        (there / name).write_bytes(name.encode() * 2 * run_files.PIECE_BYTES)
+    sent = io.BytesIO()
+    pieces = run_files.pack_back(REF, RUN, 9 * MB)
+    sent.write(await anext(pieces))
+    for name in "abcd":
+        if change == "shorter":
+            os.truncate(there / name, 10)
+        else:
+            os.truncate(there / name, 8 * MB)
+    with pytest.raises(run_files.FilesError, match="got shorter while" if change == "shorter" else "over the limit"):
+        async for piece in pieces:
+            sent.write(piece)
+
+    servers.on("main")
+    with pytest.raises(run_files.FilesError, match="were cut short on their way"):
+        run_files.unpack_back(sent, REF, RUN, 100 * MB)
+
+
+async def test_a_tar_nobody_reads_to_its_end_leaves_no_file_open(servers: Servers):
+    servers.on("main").mkdir()
+    there = servers.send()
+    (there / "big").write_bytes(b"x" * 8 * run_files.PIECE_BYTES)
+    before = len(os.listdir("/dev/fd"))
+    pieces = run_files.pack_back(REF, RUN, 100 * MB)
+    await anext(pieces)
+    assert len(os.listdir("/dev/fd")) > before
+    await pieces.aclose()
+    assert len(os.listdir("/dev/fd")) == before
+
+
+@pytest.mark.parametrize("cap", ("MOST_MEMBERS", "NAMES_BYTES"))
+async def test_a_run_that_left_more_files_than_a_tar_may_hold_is_told_so(
+    diverged: Path,  # noqa: F811
+    servers: Servers,
+    monkeypatch: pytest.MonkeyPatch,
+    cap: str,
+):
+    await code_hosts.of().clone(str(diverged), servers.on("main"), sandbox.git_dir_for(REF, RUN))
+    there = servers.send()
+    listed = sum(1 for _ in there.iterdir()) - 1
+    # As many as there are, and room for the names of those. Then one more file.
+    monkeypatch.setattr(
+        run_files, cap, listed if cap == "MOST_MEMBERS" else sum(len(p.name) + 1 for p in there.iterdir())
+    )
+    assert [piece async for piece in run_files.pack_back(REF, RUN, MB)]
+    (there / "one-more-file").write_text("x")
+    with pytest.raises(run_files.Unpackable, match="more files than Muxxy can take. Make the task write fewer files."):
+        await anext(run_files.pack_back(REF, RUN, MB))
+
+
 def _member(
     name: str, kind: bytes = tarfile.REGTYPE, link: str = "", size: int = 0, pax: dict[str, str] | None = None
 ) -> tarfile.TarInfo:
@@ -304,6 +389,9 @@ def reader(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> N
         (lambda: _tar(_member("d", tarfile.DIRTYPE, size=512)), "has a size no file has"),
         (lambda: _tar(_member("to", tarfile.SYMTYPE, "a", size=512)), "has a size no file has"),
         (lambda: _tar(_member("a" * (run_files.LONGEST_NAME + 1))), "has a size no file has"),
+        (lambda: _tar(_member("a/" + "b" * 256 + "/c")), "is a longer name than a disk takes"),
+        (lambda: _tar(_member("é" * 128)), "is a longer name than a disk takes"),
+        (lambda: _tar(_member("d/" * (run_files.DEEPEST + 1) + "f")), "is inside more folders than Muxxy can take"),
         (lambda: _tar(_member("to", tarfile.SYMTYPE, "a" * (run_files.LONGEST_NAME + 1))), "has a size no file has"),
         # What a pax header says of a member is what tarfile unpacks, whatever the member's own header says.
         (lambda: _tar(_member("a", pax={"path": "../out"}), format=PAX), "'../out', which is no path inside"),
@@ -313,7 +401,7 @@ def reader(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> N
         (lambda: _tar(_member("a", pax={"size": "1024"}), _member("b", size=512), format=PAX), "is not a file, a fol"),
         (lambda: _tar(_member("a", pax={"GNU.sparse.map": "9,1", "GNU.sparse.size": "10"}), format=PAX), "is not a f"),
         (lambda: _tar(_member("a", pax={"comment": "x"}), format=PAX), "is not a file, a folder"),
-        (lambda: _tar(_member("é" * 200), format=PAX), "is not a file, a folder"),
+        (lambda: _tar(_member("é" * 100), format=PAX), "is not a file, a folder"),
         # Each ends early, or is broken on the way: read as whole, it would delete the files it no longer names.
         (lambda: _cut(_tar(_member("a", size=600), _member("b")), 1024), "were cut short on their way"),
         (lambda: _cut(_tar(_member("a", size=512), _member("b")), 1024), "were cut short on their way"),
@@ -384,6 +472,86 @@ def test_what_a_header_claims_is_not_read_into_memory(servers: Servers, tar: Cal
     with pytest.raises(run_files.FilesError, match="were cut short on their way"):
         run_files.unpack_back(watched, REF, RUN, 100 * MB)
     assert watched.taken <= run_files.HEADER_BYTES
+
+
+def test_the_longest_name_and_the_most_folders_a_tar_may_have_are_unpacked(servers: Servers):
+    servers.on("main").mkdir()
+    names = "a" * run_files.LONGEST_PART, "d/" * run_files.DEEPEST + "f"
+    run_files.unpack_back(_tar(*(_member(name) for name in names)), REF, RUN, MB)
+    assert all((sandbox.workspace_for(REF, RUN) / name).is_file() for name in names)
+
+
+def test_an_error_of_the_disks_does_not_repeat_a_whole_name(servers: Servers, monkeypatch: pytest.MonkeyPatch):
+    def fails(*args: object, **fields: object) -> None:
+        raise OSError(28, "No space left on device", "/runs/" + "n" * 4000)
+
+    servers.on("main").mkdir()
+    monkeypatch.setattr(tarfile.TarFile, "extractall", fails)
+    with pytest.raises(run_files.FilesError, match="could not be unpacked: .*No space left on device") as failed:
+        run_files.unpack_back(_tar(_member("a")), REF, RUN, MB)
+    assert len(str(failed.value)) < 400
+
+
+def _half_swapped(monkeypatch: pytest.MonkeyPatch, raises: BaseException) -> None:
+    """The second rename of a swap, which puts the new workspace in place, raises this."""
+    rename = Path.rename
+
+    def renames(self: Path, target: Path) -> Path:
+        if self.name.startswith(".new-"):
+            raise raises
+        return rename(self, target)
+
+    monkeypatch.setattr(Path, "rename", renames)
+
+
+def test_a_swap_whose_second_half_fails_puts_the_workspace_back(servers: Servers, monkeypatch: pytest.MonkeyPatch):
+    workspace = servers.on("main")
+    workspace.mkdir()
+    (workspace / "kept").write_text("as it was")
+    with monkeypatch.context() as failing:
+        _half_swapped(failing, OSError(5, "Input/output error"))
+        with pytest.raises(run_files.FilesError, match="Input/output error"):
+            run_files.unpack_back(_tar(_member("new")), REF, RUN, MB)
+    assert (workspace / "kept").read_text() == "as it was"
+    assert [path.name for path in run_files.folder_of(REF, RUN).iterdir()] == ["workspace"]
+
+
+def test_a_workspace_a_stopped_process_left_aside_is_put_back_first(servers: Servers, monkeypatch: pytest.MonkeyPatch):
+    class Killed(BaseException):
+        """What no code of ours answers, as a process that is killed."""
+
+    workspace = servers.on("main")
+    workspace.mkdir()
+    (workspace / "kept").write_text("as it was")
+    with monkeypatch.context() as failing:
+        _half_swapped(failing, Killed())
+        with pytest.raises(Killed):
+            run_files.unpack_back(_tar(_member("new")), REF, RUN, MB)
+    assert not workspace.exists(), "it waits beside its place"
+
+    # A tar that is refused changes nothing, so what is there after it was put back.
+    with pytest.raises(run_files.FilesError):
+        run_files.unpack_back(_tar(_member("../out")), REF, RUN, MB)
+    assert (workspace / "kept").read_text() == "as it was"
+    assert [path.name for path in run_files.folder_of(REF, RUN).iterdir()] == ["workspace"]
+
+    run_files.unpack_back(_tar(_member("new")), REF, RUN, MB)
+    assert [path.name for path in workspace.iterdir()] == ["new"]
+
+
+def test_files_that_went_out_are_there_only_once_all_of_them_are(servers: Servers, monkeypatch: pytest.MonkeyPatch):
+    for folder in (servers.on("main"), sandbox.reads_dir_for(REF, RUN), sandbox.git_dir_for(REF, RUN)):
+        folder.mkdir(parents=True)
+    swap, seen = run_files._swap, []
+
+    def swaps(new: Path, final: Path) -> None:
+        seen.append((final.name, run_files.are_here(REF, RUN)))
+        swap(new, final)
+
+    monkeypatch.setattr(run_files, "_swap", swaps)
+    servers.send()
+    assert seen == [("repos", False), ("git", False), ("repos-git", False), ("workspace", False)]
+    assert run_files.are_here(REF, RUN)
 
 
 def test_names_beside_a_link_are_not_under_it(servers: Servers):

@@ -479,6 +479,20 @@ async def exists(run_id: str) -> bool:
     return bool(out.strip())
 
 
+async def runs_with_containers() -> set[str]:
+    """The id of each run that has a container on this machine, as its containers carry it.
+
+    Raises:
+        SandboxError: Docker did not say.
+    """
+    label = "meta-harness.run_id"
+    asked = ("ps", "--all", "--filter", f"label={label}", "--format", f'{{{{.Label "{label}"}}}}')
+    code, out, err = await _docker(*asked)
+    if code != 0:
+        raise SandboxError(f"docker could not list the containers of any run: {err.strip() or out.strip()}")
+    return set(out.split())
+
+
 async def writable_layer(run_id: str) -> int:
     """The bytes the run's container has written outside its mounts (Docker's SizeRw).
 

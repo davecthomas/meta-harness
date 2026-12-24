@@ -5,28 +5,31 @@ through the real client."""
 
 import asyncio
 import hashlib
+import hmac
 import json
-import os
-import time
 from collections import namedtuple
-from collections.abc import Awaitable, Callable, MutableMapping
+from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 import pytest
 import settling
 from click.testing import CliRunner
 from fastapi import FastAPI
+from starlette.requests import ClientDisconnect
 
-from meta_harness import cli, clients, code_hosts, environment, errors
+from meta_harness import cli, clients, code_hosts, environment, errors, remote
 from meta_harness.config import kinds
 from meta_harness.costs import machine
 from meta_harness.run_service import disk_watch, run_files, run_server, sandbox, sandbox_agent, worker
 from meta_harness.run_service.remote_sandbox import RemoteSandboxes
 from meta_harness.run_service.sandbox_agent_client import SandboxAgentClient
+from meta_harness.run_service.shared import ref_for, run_id_for, workflow_id_for
 
-REF, RUN = "t-1", "run-task-t-1:run-1"
+# A run as production names one (tasks/store.py makes the task's id, shared.run_id_for the run's), and as the sample does.
+REF, RUN = "t-0123456789ab", "t-0123456789ab:run-1"
+SAMPLE = "run-task-t-1:run-1"
 SECRET = "a secret of the main server's, long enough"
 SERVER = sandbox.Server("mh-server-1", "10.10.1.2")
 SMALL = sandbox.Resources(cpus=2, memory_gb=4)
@@ -53,6 +56,8 @@ class Docker:
         match args[0]:
             case "image":
                 return (0, "sha256:1", "") if last in self.images else (1, "", "No such image")
+            case "ps" if "label=meta-harness.run_id" in args:
+                return 0, "".join(f"{run_id}\n" for run_id in self.runs()), ""
             case "ps" if "name=^" in last:
                 found = last.removeprefix("name=^").removesuffix("$") in self.containers
                 return 0, "4b1d\n" if found else "", ""
@@ -82,6 +87,12 @@ class Docker:
                 return 1, "", "No such network"
         return 0, "", ""
 
+    def runs(self) -> list[str]:
+        """The run each container is of, by the label it was started with, for those still there."""
+        started = {args[args.index("--name") + 1]: args for args in self.ran("run")}
+        labels = [part for name, args in started.items() if name in self.containers for part in args]
+        return [part.partition("=")[2] for part in labels if part.startswith("meta-harness.run_id=")]
+
     def ran(self, command: str) -> list[tuple[str, ...]]:
         return [args for args in self.commands if args[0] == command]
 
@@ -98,7 +109,7 @@ class Agent:
         self.size: machine.Size | None = machine.Size("e2-standard-8", 7)
         self.monkeypatch = monkeypatch
         self.calls: list[str] = []
-        key = hashlib.sha256(f"{SECRET}:{SERVER.name}".encode()).hexdigest()
+        key = hmac.new(SECRET.encode(), SERVER.name.encode(), hashlib.sha256).hexdigest()
         self.app: FastAPI = sandbox_agent.create_app({key: "control"}, size=lambda: self.size)
 
     async def __call__(
@@ -113,6 +124,10 @@ class Agent:
 
     def folder(self, run_id: str = RUN) -> Path:
         return self.runs / run_id.removeprefix("run-task-").replace(":", "/")
+
+    def has(self, run_id: str) -> tuple[bool, bool]:
+        """Whether the run's sandbox is there, and whether its folder is."""
+        return sandbox.container_name(run_id) in self.docker.containers, self.folder(run_id).is_dir()
 
     async def ask(self, method: str, path: str, key: str = "", **fields: Any) -> httpx.Response:
         """A request the client does not make."""
@@ -151,6 +166,39 @@ def agent(main_docker: Docker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(clients, "sandbox_agent", client)
     return agent
+
+
+@pytest.fixture
+def at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No pause between two tries of a call."""
+
+    async def no_pause(seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr("meta_harness.retrying.asyncio.sleep", no_pause)
+
+
+@pytest.fixture
+def waits(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
+    """Set once a call has to wait for a lock that another holds."""
+    waits = asyncio.Event()
+
+    class Lock(asyncio.Lock):
+        async def acquire(self) -> Literal[True]:
+            if self.locked():
+                waits.set()
+            return await super().acquire()
+
+    monkeypatch.setattr(sandbox_agent.asyncio, "Lock", Lock)
+    return waits
+
+
+async def _is_kept_waiting(call: asyncio.Task[Any], waits: asyncio.Event) -> bool:
+    """Whether the call has to wait for a lock. False when it ended without."""
+    waiting = asyncio.create_task(waits.wait())
+    await asyncio.wait({call, waiting}, return_when=asyncio.FIRST_COMPLETED)
+    waiting.cancel()
+    return not call.done()
 
 
 async def test_a_run_goes_its_whole_course_on_another_server(agent: Agent, main_docker: Docker):
@@ -201,25 +249,48 @@ async def test_a_run_that_is_taken_up_again_never_has_its_work_written_over(agen
     assert not box.created and work.read_text() == "x = 2\n"
     assert agent.calls == ["GET runs/RUN", "POST runs/RUN/start"], "no file is sent"
 
-    # The agent holds the same rule itself, also for a sandbox that stopped.
-    for runs in (True, False):
-        agent.docker.containers[box.name] = runs
+    # The agent holds the same rule itself, also for a sandbox that stopped, and for one that is gone.
+    for state in (True, False, None):
+        agent.docker.containers[box.name] = bool(state)
+        if state is None:
+            del agent.docker.containers[box.name]
         async with clients.sandbox_agent(SERVER) as asked, run_files.spool(REF, RUN) as tar:
             run_files.pack_out(tar, REF, RUN, MB)
             await asked.send_files(RUN, run_files.pieces(tar), MB)
         assert work.read_text() == "x = 2\n"
-    with pytest.raises(sandbox.SandboxError, match="mh-server-1: the harness server in .* exited with code 137"):
-        await there.find(RUN)
-    with pytest.raises(sandbox.SandboxError, match="exited with code 137"):
-        await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
+        if state is False:
+            with pytest.raises(sandbox.SandboxError, match="mh-server-1: the harness server in .* exited with code 13"):
+                await there.find(RUN)
+            with pytest.raises(sandbox.SandboxError, match="exited with code 137"):
+                await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
+
+    # As on the main server, a sandbox that is gone is started again on the workspace the first one left.
+    agent.calls.clear()
+    assert (await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ())).created
+    assert work.read_text() == "x = 2\n" and agent.calls == ["GET runs/RUN", "POST runs/RUN/start"]
 
 
-async def test_files_are_not_written_when_docker_cannot_say_whether_the_sandbox_is_there(agent: Agent):
+async def test_files_that_did_not_all_arrive_are_sent_again(agent: Agent):
+    there = sandbox.at(SERVER)
+    async with clients.sandbox_agent(SERVER) as asked:
+
+        async def half() -> AsyncIterator[bytes]:
+            yield bytes(512)
+
+        with pytest.raises(remote.Refused, match="were cut short on their way"):
+            await asked.send_files(RUN, half(), MB)
+        assert not (await asked.run(RUN))["files"]
+
+    assert (await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ())).created
+    assert (agent.folder() / "workspace/app.py").read_text() == "x = 1\n"
+
+
+async def test_files_are_not_written_when_docker_cannot_say_whether_the_sandbox_is_there(agent: Agent, at_once: None):
     await sandbox.at(SERVER).ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
     (agent.folder() / "workspace/app.py").write_text("x = 2\n")
     agent.docker.answers = False
 
-    with pytest.raises(sandbox.SandboxError, match="mh-server-1: docker could not list the containers"):
+    with pytest.raises(sandbox.SandboxError, match="mh-server-1: .*Cannot connect to the Docker daemon"):
         await sandbox.at(SERVER).ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
 
     assert (agent.folder() / "workspace/app.py").read_text() == "x = 2\n"
@@ -235,6 +306,17 @@ async def test_a_removal_sent_again_answers_the_same_until_the_next_look(agent: 
         assert (await asked.remove(RUN))["existed"] is False
 
 
+async def test_the_agent_keeps_the_answers_of_the_last_removals_only(agent: Agent, monkeypatch: pytest.MonkeyPatch):
+    """Each holds a whole log, and no look may come for a long time."""
+    monkeypatch.setattr(sandbox_agent, "REMOVALS_KEPT", 2)
+    runs = [f"{REF}:run-{number}" for number in (1, 2, 3)]
+    async with clients.sandbox_agent(SERVER) as asked:
+        for run_id in runs:
+            await asked.start(run_id, sandbox.IMAGE, 2, 4, ())
+            assert (await asked.remove(run_id))["existed"]
+        assert [(await asked.remove(run_id))["existed"] for run_id in reversed(runs)] == [True, True, False]
+
+
 async def test_a_sandbox_docker_did_not_remove_keeps_its_folder(agent: Agent):
     there = sandbox.at(SERVER)
     await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
@@ -246,6 +328,22 @@ async def test_a_sandbox_docker_did_not_remove_keeps_its_folder(agent: Agent):
 
     agent.docker.keeps_containers = False
     assert (await there.remove(RUN, REF, peaks=True)).existed and not agent.folder().exists()
+
+
+async def test_a_removal_that_hangs_there_is_given_up_on_in_time(agent: Agent, monkeypatch: pytest.MonkeyPatch):
+    async def hangs(run_id: str, ref: str) -> bool:
+        await asyncio.sleep(60)
+        return True
+
+    there = sandbox.at(SERVER)
+    await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
+    monkeypatch.setattr(sandbox, "destroy", hangs)
+    removing = asyncio.create_task(there.remove(RUN, REF, peaks=True, within=0.05))
+    ended, _ = await asyncio.wait({removing}, timeout=10)
+    assert ended
+    with pytest.raises(TimeoutError):
+        await removing
+    assert agent.docker.ran("rm") == []
 
 
 async def test_the_agent_pulls_no_image_and_names_the_one_that_is_missing(agent: Agent):
@@ -280,7 +378,92 @@ async def test_an_error_there_is_the_one_the_same_call_raises_here(agent: Agent)
     assert (sandbox.workspace_for(REF, RUN) / "app.py").read_text() == "x = 1\n"
 
 
-async def test_a_server_that_does_not_answer_is_named(main_docker: Docker, monkeypatch: pytest.MonkeyPatch):
+async def test_files_that_change_on_their_way_back_are_not_taken_and_the_run_can_go(agent: Agent, monkeypatch, caplog):
+    """The agent has answered by then, so all it can do is stop. A tar that ended well would delete the rest here."""
+    there = sandbox.at(SERVER)
+    await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
+    for name in "abc":
+        (agent.folder() / "workspace" / name).write_bytes(b"x" * 2 * run_files.PIECE_BYTES)
+    pack_back = run_files.pack_back
+
+    async def changes(*args: Any) -> AsyncIterator[bytes]:
+        async for piece in pack_back(*args):
+            yield piece
+            for name in "abc":
+                (agent.folder() / "workspace" / name).write_bytes(b"x")
+
+    with monkeypatch.context() as changing:
+        changing.setattr(run_files, "pack_back", changes)
+        with pytest.raises(sandbox.SandboxError, match="^The run's files were cut short on their way."):
+            await there.bring_back(RUN, REF, 10 * MB)
+    assert f"the files of run {RUN} stopped on their way: The run's files could not be packed" in caplog.text
+    assert [path.name for path in sandbox.workspace_for(REF, RUN).iterdir()] == ["app.py"]
+
+    assert await there.bring_back(RUN, REF, 10 * MB), "the next try takes them as they are now"
+    assert (await there.remove(RUN, REF, peaks=True)).existed
+
+
+async def _files_sent_to(agent: Agent, send: Send) -> None:
+    """The run's files asked of the agent by a caller that takes each part of the answer with `send`. This whole process
+    is the other server from now on, since another call comes while this one goes on."""
+
+    async def asks() -> dict[str, Any]:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    agent.monkeypatch.setattr(sandbox, "RUNS_DIR", agent.runs)
+    agent.monkeypatch.setattr(sandbox, "_docker", agent.docker)
+    path = f"/v1/runs/{RUN}/files"
+    headers = [(b"authorization", f"Bearer {clients.server_key(SERVER.name)}".encode())]
+    scope = {"type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"}, "http_version": "1.1", "method": "GET"}
+    scope |= {"path": path, "raw_path": path.encode(), "query_string": b"limit_bytes=99999999", "headers": headers}
+    await agent.app(scope, asks, send)
+
+
+def _asked(agent: Agent) -> SandboxAgentClient:
+    """The agent's client, for a call that comes while another goes on."""
+    return SandboxAgentClient(SERVER.address, clients.server_key(SERVER.name), httpx.ASGITransport(app=agent.app))
+
+
+async def test_a_caller_that_stops_reading_the_files_leaves_the_run_free_for_the_next_call(agent: Agent):
+    await sandbox.at(SERVER).ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
+    (agent.folder() / "workspace/big").write_bytes(b"x" * 8 * run_files.PIECE_BYTES)
+
+    async def hangs_up(message: Any) -> None:
+        if message.get("body"):
+            raise OSError("the caller has gone")
+
+    # What it raised is kept, and with it all that was open then: nothing here is closed by being forgotten.
+    with pytest.raises(ClientDisconnect) as gone:
+        await _files_sent_to(agent, hangs_up)
+    async with _asked(agent) as asked:
+        assert (await asyncio.wait_for(asked.remove(RUN), 10))["existed"], "it waits for no lock"
+    assert gone.value
+
+
+async def test_a_run_is_not_removed_while_its_files_are_sent(agent: Agent, waits: asyncio.Event):
+    """Files that are gone are left out of the tar, so it would end well and delete them on the main server."""
+    await sandbox.at(SERVER).ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
+    (agent.folder() / "workspace/big").write_bytes(b"x" * 8 * run_files.PIECE_BYTES)
+    first, go, sent = asyncio.Event(), asyncio.Event(), bytearray()
+
+    async def slowly(message: Any) -> None:
+        sent.extend(message.get("body", b""))
+        if sent:
+            first.set()
+            await go.wait()
+
+    sending = asyncio.create_task(_files_sent_to(agent, slowly))
+    await first.wait()
+    async with _asked(agent) as asked:
+        remove = asyncio.create_task(asked.remove(RUN))
+        assert await _is_kept_waiting(remove, waits)
+        go.set()
+        await sending
+        assert len(sent) > 8 * run_files.PIECE_BYTES and (await remove)["existed"]
+
+
+@pytest.mark.usefixtures("main_docker", "at_once")
+async def test_a_server_that_does_not_answer_is_named(monkeypatch: pytest.MonkeyPatch):
     def refuses(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused", request=request)
 
@@ -288,11 +471,7 @@ async def test_a_server_that_does_not_answer_is_named(main_docker: Docker, monke
         made = SandboxAgentClient(server.address, "k", httpx.MockTransport(refuses))
         return made
 
-    async def at_once(seconds: float) -> None:
-        return None
-
     monkeypatch.setattr(clients, "sandbox_agent", client)
-    monkeypatch.setattr("meta_harness.retrying.asyncio.sleep", at_once)
     with pytest.raises(
         sandbox.SandboxError, match="mh-server-1: the server that holds the task sandbox did not answer"
     ):
@@ -312,7 +491,8 @@ async def test_a_grant_key_goes_through_no_proxy_but_the_servers_own(agent: Agen
 def test_each_server_has_a_key_of_its_own(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("MH_SERVERS_KEY", SECRET)
     key = clients.server_key("mh-server-1")
-    assert key == hashlib.sha256(f"{SECRET}:mh-server-1".encode()).hexdigest() != clients.server_key("mh-server-2")
+    assert key == hmac.new(SECRET.encode(), b"mh-server-1", hashlib.sha256).hexdigest()
+    assert key != clients.server_key("mh-server-2")
     asked = clients.sandbox_agent(SERVER)
     assert asked.http.http.headers["Authorization"] == f"Bearer {key}"
     assert asked.base_url == "http://10.10.1.2:8306"
@@ -373,11 +553,21 @@ async def test_the_agent_opens_to_its_own_key_and_to_no_other(agent: Agent):
 @pytest.mark.parametrize(
     ("method", "path", "body"),
     [
-        ("GET", "/v1/runs/t-1:run-1", None),
+        ("GET", "/v1/runs/..:run-1", None),
         ("GET", "/v1/runs/run-task-..:run-1", None),
-        ("DELETE", "/v1/runs/run-task-t-1:..", None),
-        ("DELETE", "/v1/runs/run-task-t-1:.new-x", None),
-        ("GET", "/v1/runs/run-task-t%201:run-1", None),
+        ("GET", "/v1/runs/run-task-:run-1", None),
+        ("GET", "/v1/runs/.t-1:run-1", None),
+        ("GET", "/v1/runs/-t-1:run-1", None),
+        ("GET", "/v1/runs/t-1%2F..%2Ft-2:run-1", None),
+        ("GET", "/v1/runs/t-1:run-1:run-2", None),
+        ("GET", "/v1/runs/t-1", None),
+        ("GET", "/v1/runs/t-1:run-", None),
+        ("DELETE", "/v1/runs/t-1:..", None),
+        ("DELETE", "/v1/runs/t-1:.new-x", None),
+        ("DELETE", "/v1/runs/t-1:run-1%2F..%2F..", None),
+        ("GET", "/v1/runs/t%201:run-1", None),
+        ("POST", "/v1/look", {"runs": ["../t-1:run-1"]}),
+        ("POST", "/v1/look", {}),
         ("POST", "/start", {"image": "--privileged"}),
         ("POST", "/start", {"image": "harness-pi:dev --volume /:/host"}),
         ("POST", "/start", {"cpus": 0}),
@@ -391,16 +581,33 @@ async def test_the_agent_opens_to_its_own_key_and_to_no_other(agent: Agent):
 async def test_the_agent_takes_nothing_that_names_a_path_or_an_argument_of_dockers(
     agent: Agent, method: str, path: str, body: dict | None
 ):
-    given = {"image": sandbox.IMAGE, "cpus": 2, "memory_gb": 4, **body} if body else None
+    given = {"image": sandbox.IMAGE, "cpus": 2, "memory_gb": 4, **body} if path == "/start" and body else body
     answer = await agent.ask(method, path if path.startswith("/v1") else f"/v1/runs/{RUN}{path}", json=given)
-    assert answer.status_code == 422, answer.text
+    assert answer.status_code in (404, 422) if "%2F" in path else answer.status_code == 422, answer.text
     assert agent.docker.commands == [] and not agent.runs.exists()
 
 
-@pytest.mark.parametrize("name", [setting.name for setting in sandbox_agent.MUST_NOT_HOLD])
-def test_the_agent_does_not_start_with_a_secret_of_the_main_servers(monkeypatch: pytest.MonkeyPatch, name: str):
-    for setting in sandbox_agent.MUST_NOT_HOLD:
+@pytest.mark.parametrize(
+    "run_id", (RUN, SAMPLE, run_id_for("t-0123456789ab", 12), run_id_for(workflow_id_for("e2e-1"), 3))
+)
+async def test_the_agent_takes_every_run_id_muxxy_makes(agent: Agent, run_id: str):
+    ref = ref_for(run_id.rsplit(":", 1)[0])
+    (sandbox.workspace_for(ref, run_id)).mkdir(parents=True, exist_ok=True)
+    there = sandbox.at(SERVER)
+    await there.ensure(run_id, ref, sandbox.IMAGE, SMALL, ())
+    assert agent.has(run_id) == (True, True)
+    assert (await there.remove(run_id, ref, peaks=False)).existed and agent.has(run_id) == (False, False)
+
+
+@pytest.fixture
+def no_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    for setting in environment.secrets():
         monkeypatch.delenv(setting.name, raising=False)
+
+
+@pytest.mark.parametrize("name", [setting.name for setting in environment.secrets()])
+@pytest.mark.usefixtures("no_secret")
+def test_the_agent_does_not_start_with_a_secret_of_the_main_servers(monkeypatch: pytest.MonkeyPatch, name: str):
     monkeypatch.setenv("MH_SERVICE_KEYS", "control:its-own")
     sandbox_agent.create_app()
 
@@ -409,31 +616,19 @@ def test_the_agent_does_not_start_with_a_secret_of_the_main_servers(monkeypatch:
         sandbox_agent.create_app()
 
 
-def test_the_secrets_the_agent_may_not_hold():
-    assert {setting.name for setting in sandbox_agent.MUST_NOT_HOLD} == {
-        "MH_DATABASE_URL",
-        "GATEWAY_API_KEY",
-        "MH_SERVICE_KEY",
-        "MH_SERVERS_KEY",
-    }
-    assert environment.MH_SERVERS_KEY.name == "MH_SERVERS_KEY"
-
-
 @pytest.mark.parametrize("keys", ("", "control:one,planner:two"))
+@pytest.mark.usefixtures("no_secret")
 def test_the_agent_takes_exactly_one_key(monkeypatch: pytest.MonkeyPatch, keys: str):
-    for setting in sandbox_agent.MUST_NOT_HOLD:
-        monkeypatch.delenv(setting.name, raising=False)
     monkeypatch.setenv("MH_SERVICE_KEYS", keys)
     with pytest.raises(sandbox_agent.AgentSettings, match="and the task sandbox agent takes one"):
         sandbox_agent.create_app()
 
 
+@pytest.mark.usefixtures("no_secret")
 def test_the_command_that_starts_the_agent_says_why_it_will_not(monkeypatch: pytest.MonkeyPatch):
     served = []
     monkeypatch.setattr(cli, "_run", lambda app, *where: served.append(where))
     monkeypatch.setattr(cli, "_journal_logs", lambda tag: None)
-    for setting in sandbox_agent.MUST_NOT_HOLD:
-        monkeypatch.delenv(setting.name, raising=False)
     monkeypatch.setenv("MH_SERVICE_KEYS", "control:its-own")
     started = CliRunner().invoke(cli.main, ["sandbox-agent", "serve", "--host", "10.10.1.2"])
     assert started.exit_code == 0 and served == [("10.10.1.2", 8306, None)], started.output
@@ -493,30 +688,66 @@ async def test_a_look_goes_on_without_a_machine_type_and_asks_for_it_again(agent
     assert (await _look())["room"] == kinds.sandbox_ceiling()
 
 
-def _aged(folder: Path, seconds: float) -> None:
-    then = time.time() - seconds
-    os.utime(folder, (then, then))
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The agent's clock, in seconds, as its one item."""
+    now = [1000.0]
+    monkeypatch.setattr(sandbox_agent.time, "monotonic", lambda: now[0])
+    return now
 
 
-async def test_a_look_removes_what_is_left_of_a_run_that_is_not_placed_there(agent: Agent):
-    other, young = "run-task-t-2:run-3", "run-task-t-3:run-1"
-    for run_id in (RUN, other, young):
-        sandbox.workspace_for(run_id.removeprefix("run-task-").split(":")[0], run_id).mkdir(parents=True, exist_ok=True)
-        await sandbox.at(SERVER).ensure(run_id, run_id[9:12], sandbox.IMAGE, SMALL, ())
-    for run_id in (RUN, other):
-        _aged(agent.folder(run_id), sandbox_agent.LEFT_OVER_SECONDS + 60)
+async def _started(*runs: str) -> None:
+    for run_id in runs:
+        ref = ref_for(run_id.rsplit(":", 1)[0])
+        sandbox.workspace_for(ref, run_id).mkdir(parents=True, exist_ok=True)
+        await sandbox.at(SERVER).ensure(run_id, ref, sandbox.IMAGE, SMALL, ())
+
+
+async def test_a_look_removes_a_run_that_every_look_left_out_for_five_minutes(agent: Agent, clock: list[float]):
+    other = "t-ba9876543210:run-3"
+    await _started(RUN, other, SAMPLE)
 
     await _look(RUN)
+    clock[0] += sandbox_agent.LEFT_OVER_SECONDS - 1
+    await _look(RUN)
+    assert [agent.has(run_id) for run_id in (RUN, other, SAMPLE)] == [(True, True)] * 3, "not for long enough"
 
-    left = {run_id for run_id in (RUN, other, young) if sandbox.container_name(run_id) in agent.docker.containers}
-    assert left == {RUN, young}, "one is placed there, and the other may only just have been"
-    assert agent.folder(RUN).is_dir() and agent.folder(young).is_dir() and not agent.folder(other).parent.exists()
+    clock[0] += 1
+    await _look(RUN)
+    assert agent.has(RUN) == (True, True)
+    assert agent.has(other) == agent.has(SAMPLE) == (False, False), "each by the id its container carries"
+    assert not agent.folder(other).parent.exists()
 
 
-async def test_a_left_over_run_that_cannot_be_removed_leaves_the_others_to_go(agent: Agent, monkeypatch):
+async def test_one_wrong_list_removes_no_sandbox(agent: Agent, clock: list[float]):
+    """However old the run is, and however long ago the list was wrong."""
+    await _started(RUN)
+    for wrong in range(3):
+        clock[0] += 2 * sandbox_agent.LEFT_OVER_SECONDS
+        await _look()
+        assert agent.has(RUN) == (True, True), wrong
+        clock[0] += 15
+        await _look(RUN)
+    clock[0] += 15
+    await _look()
+    assert agent.has(RUN) == (True, True), "it counts from the first look that left it out again"
+
+
+async def test_a_look_that_cannot_ask_docker_whose_the_containers_are_removes_nothing(agent: Agent, clock: list[float]):
+    await _started(SAMPLE)
+    await _look()
+    clock[0] += sandbox_agent.LEFT_OVER_SECONDS
+    agent.docker.answers = False
+    await _look()
+    assert agent.folder(SAMPLE).is_dir()
+    agent.docker.answers = True
+    await _look()
+    assert agent.has(SAMPLE) == (False, False)
+
+
+async def test_a_left_over_run_that_cannot_be_removed_leaves_the_others_to_go(agent: Agent, clock, monkeypatch):
     for name in ("t-1/run-1", "t-2/run-1"):
         (agent.runs / name).mkdir(parents=True)
-        _aged(agent.runs / name, sandbox_agent.LEFT_OVER_SECONDS + 60)
     delete = run_files.delete
 
     def fails(folder: Path) -> None:
@@ -525,6 +756,8 @@ async def test_a_left_over_run_that_cannot_be_removed_leaves_the_others_to_go(ag
         delete(folder)
 
     monkeypatch.setattr(run_files, "delete", fails)
+    await _look()
+    clock[0] += sandbox_agent.LEFT_OVER_SECONDS
     assert (await _look())["ready"]
     assert (agent.runs / "t-1/run-1").is_dir() and not (agent.runs / "t-2").exists()
 
@@ -604,7 +837,7 @@ async def test_the_control_listener_is_reached_where_docker_says_it_is(monkeypat
         assert await sandbox.control_proxy() == address
 
 
-async def test_two_calls_about_one_run_do_not_meet(agent: Agent, monkeypatch: pytest.MonkeyPatch):
+async def test_two_calls_about_one_run_do_not_meet(agent: Agent, waits: asyncio.Event, monkeypatch: pytest.MonkeyPatch):
     """The main server gave up on a start and asked for the removal, and the start is still going."""
     going, go = asyncio.Event(), asyncio.Event()
     ensure = sandbox.ensure
@@ -618,12 +851,11 @@ async def test_two_calls_about_one_run_do_not_meet(agent: Agent, monkeypatch: py
     monkeypatch.setattr(sandbox, "RUNS_DIR", agent.runs)
     monkeypatch.setattr(sandbox, "_docker", agent.docker)
     monkeypatch.setattr(sandbox, "ensure", slow)
-    transport = httpx.ASGITransport(app=agent.app)
-    async with SandboxAgentClient(SERVER.address, clients.server_key(SERVER.name), transport) as asked:
+    async with _asked(agent) as asked:
         start = asyncio.create_task(asked.start(RUN, sandbox.IMAGE, 2, 4, ()))
         await going.wait()
         remove = asyncio.create_task(asked.remove(RUN))
-        await asyncio.sleep(0)
+        assert await _is_kept_waiting(remove, waits) and agent.docker.commands == [], "it does nothing meanwhile"
         go.set()
         await start
         assert (await remove)["existed"], "it waited for the sandbox to be there, and then removed it"

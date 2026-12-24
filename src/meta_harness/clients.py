@@ -10,6 +10,7 @@ gives it, signed with the service key. No caller reads the key, builds the clien
 from __future__ import annotations
 
 import hashlib
+import hmac
 from typing import TYPE_CHECKING
 
 from meta_harness import environment, errors
@@ -109,7 +110,7 @@ def server_key(name: str) -> str:
             "Muxxy.",
         )
     check_servers_key()
-    return hashlib.sha256(f"{secret}:{name}".encode()).hexdigest()
+    return hmac.new(secret.encode(), name.encode(), hashlib.sha256).hexdigest()
 
 
 def check_servers_key() -> None:

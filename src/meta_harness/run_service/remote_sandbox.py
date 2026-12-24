@@ -69,8 +69,8 @@ class RemoteSandboxes:
             OverLimit: The run's files are past its disk limit already.
         """
         async with self._agent() as agent:
-            found = await agent.run(run_id)
-            if found["sandbox"] is None and not found["why"]:
+            # Once they are there, the run's agent may have changed them, whether or not its sandbox still runs.
+            if not (await agent.run(run_id))["files"]:
                 limit = await asyncio.to_thread(disk_watch.limit_bytes)
                 async with run_files.spool(ref, run_id) as tar:
                     await asyncio.to_thread(run_files.pack_out, tar, ref, run_id, limit)

@@ -19,7 +19,7 @@ SLOW_SECONDS = 150.0
 
 class SandboxAgentClient:
     """Asks one server's agent for what a run needs of its sandbox there. Each call can be sent twice and change nothing
-    the second time, so one whose answer was lost is sent again; an upload is sent again by its caller.
+    the second time, so one whose answer was lost is sent again. An upload is sent once (remote.Remote.upload).
 
     Its errors are `remote.Unreachable` and `remote.Refused`. Use it in an `async with`."""
 
@@ -40,7 +40,7 @@ class SandboxAgentClient:
         return f"/v1/runs/{quote(run_id, safe='')}{part}"
 
     async def send_files(self, run_id: str, tar: AsyncIterable[bytes], limit_bytes: int) -> None:
-        """Puts the run's files on the server. Changes nothing when its sandbox is there already."""
+        """Puts the run's files on the server. Changes nothing when they are there already."""
         await self.http.upload(
             self._run(run_id, "/files"), tar, params={"limit_bytes": limit_bytes}, timeout=SLOW_SECONDS
         )

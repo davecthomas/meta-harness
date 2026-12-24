@@ -16,7 +16,8 @@ A tar is treated as hostile, since a run may have written what is in it, or trie
 - Every check reads the members tarfile lists, which are the ones it then unpacks, or the bytes of the tar. None is a
   method tarfile is to call: which of those it calls changes between Python's patch releases.
 
-Neither holds a file whole in memory. The tar waits in a file with no name (`spool`), which goes when it is closed.
+Neither holds a file whole in memory. A tar that arrived waits in a file with no name (`spool`), which goes when it is
+closed. The one that comes back is sent as it is packed, so the run's server needs no disk for it.
 """
 
 from __future__ import annotations
@@ -32,9 +33,9 @@ import shutil
 import stat
 import tarfile
 import tempfile
-from collections.abc import AsyncIterable, AsyncIterator, Collection, Iterable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Collection, Generator, Iterable, Iterator
 from pathlib import Path, PurePosixPath
-from typing import IO, Self
+from typing import IO
 
 from meta_harness import code_hosts, errors
 from meta_harness.run_service import disk_watch, sandbox
@@ -47,14 +48,20 @@ MOST_MEMBERS = 1_000_000
 NAMES_BYTES = 128 * 1024 * 1024
 # The longest name a member of a tar may have, link targets included. Linux allows 4,096 bytes.
 LONGEST_NAME = 8 * 1024
+# The longest name of one file or folder a disk takes, in bytes, and the most folders a file may be inside: Python makes
+# a file's folders with a call inside a call for each, and stops at about a thousand.
+LONGEST_PART = 255
+DEEPEST = 256
 # The most bytes of headers tarfile may read before it gives a member: its own, and its long name and link target.
 HEADER_BYTES = 1024 * 1024
 # A tar is made of blocks of this many bytes. What a file holds is filled up to a whole one with zeros.
 BLOCK = 512
 PLAIN = (tarfile.REGTYPE, tarfile.AREGTYPE)
 TAKEN = (*PLAIN, tarfile.DIRTYPE, tarfile.SYMTYPE)
-# How much of a refused member's name its error shows.
+# How much of a name, or of what the system said of one, an error shows.
 NAME_SHOWN = 200
+# The folder an old one waits in while a new one takes its place (_swap).
+OLD = ".old-"
 
 
 class FilesError(errors.OutsideError):
@@ -87,18 +94,17 @@ def _counted(ref: str, run_id: str) -> set[str]:
 @contextlib.asynccontextmanager
 async def spool(ref: str, run_id: str) -> AsyncIterator[IO[bytes]]:
     """An empty file on the run's disk for its tar. It has no name, so nothing is left of it once it is closed."""
-    file = await asyncio.to_thread(open_spool, ref, run_id)
+
+    def opened() -> IO[bytes]:
+        folder = folder_of(ref, run_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        return tempfile.TemporaryFile(dir=folder)
+
+    file = await asyncio.to_thread(opened)
     try:
         yield file
     finally:
         file.close()
-
-
-def open_spool(ref: str, run_id: str) -> IO[bytes]:
-    """`spool`, for a caller that closes it itself."""
-    folder = folder_of(ref, run_id)
-    folder.mkdir(parents=True, exist_ok=True)
-    return tempfile.TemporaryFile(dir=folder)
 
 
 async def pieces(file: IO[bytes]) -> AsyncIterator[bytes]:
@@ -141,21 +147,18 @@ def delete(folder: Path) -> None:
 
 
 class _Packer:
-    """Writes paths under one open folder into a tar, following no link. The tar is in GNU's format, whose long names are
-    members of their own, so it never holds a pax header."""
+    """Gives the paths under one open folder as members of a tar, following no link: each member's header, then what its
+    file holds. The headers are in GNU's format, whose long names are members of their own, so none is a pax header.
 
-    def __init__(self, into: IO[bytes], limit: int) -> None:
-        self.tar = tarfile.open(fileobj=into, mode="w", format=tarfile.GNU_FORMAT, encoding="utf-8")
-        self.limit, self.size = limit, 0
+    content: whether a file's bytes are given too. Without them this only reads what the headers say, which finds a file
+    that cannot be read and files past the limit."""
 
-    def __enter__(self) -> Self:
-        return self
+    def __init__(self, limit: int, content: bool = True) -> None:
+        self.limit, self.content, self.size = limit, content, 0
 
-    def __exit__(self, kind: object, *rest: object) -> None:
-        if kind is None:
-            self.tar.close()
-
-    def tree(self, root: Path, under: str = "", counted: bool = True, leave_out: Collection[str] = ()) -> None:
+    def tree(
+        self, root: Path, under: str = "", counted: bool = True, leave_out: Collection[str] = ()
+    ) -> Iterator[bytes]:
         """Everything in a folder, or in the one named under it, by its path from the folder. leave_out: names that do
         not go, wherever they are."""
         found = [under] if under else []
@@ -163,20 +166,26 @@ class _Packer:
             folders[:] = [name for name in folders if name not in leave_out]
             names = (*folders, *(name for name in files if name not in leave_out))
             found += [os.path.relpath(os.path.join(place, name), root) for name in names]
-        self.paths(root, found, counted)
+        yield from self.paths(root, found, counted)
 
-    def paths(self, folder: Path, paths: Iterable[str], counted: bool = True) -> None:
+    def paths(self, folder: Path, paths: Iterable[str], counted: bool = True) -> Iterator[bytes]:
         """Each path under the folder that is there. One that is gone, or reached only through a link, is left out, and
         so is one that is no file, folder or symlink."""
         root = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
         try:
             for path in paths:
-                self._add(root, path, counted)
+                yield from self._member(root, path, counted)
         finally:
             os.close(root)
 
-    def _add(self, root: int, path: str, counted: bool) -> None:
+    def _member(self, root: int, path: str, counted: bool) -> Iterator[bytes]:
         *folders, last = path.split("/")
+        shown = path[:NAME_SHOWN]
+        if len(folders) > DEEPEST:
+            raise Unpackable(
+                f"The run left {shown!r} inside more than {DEEPEST} folders.",
+                "Make the task put its files in fewer folders.",
+            )
         with contextlib.ExitStack() as opened:
             try:
                 parent = root
@@ -194,7 +203,7 @@ class _Packer:
             except (FileNotFoundError, NotADirectoryError):
                 return
             except PermissionError as err:
-                raise Unpackable(f"The run left {path!r} with no right to read it.", "Retry the task.") from err
+                raise Unpackable(f"The run left {shown!r} with no right to read it.", "Retry the task.") from err
             except OSError as err:
                 if err.errno == errno.ELOOP:
                     # A link where a file or a folder was asked for.
@@ -213,7 +222,30 @@ class _Packer:
                     _hold(self.size, self.limit)
             else:
                 return
-            self.tar.addfile(member, file)
+            yield member.tobuf(tarfile.GNU_FORMAT, "utf-8", "surrogateescape")
+            if file is None or not self.content:
+                return
+            left = member.size
+            while left:
+                piece = file.read(min(left, PIECE_BYTES))
+                if not piece:
+                    raise OSError(f"{shown!r} got shorter while it was read")
+                left -= len(piece)
+                yield piece
+            yield bytes(-member.size % BLOCK)
+
+
+def _tar(members: Iterable[bytes]) -> Generator[bytes, None, None]:
+    """What a _Packer gives as a whole tar, in pieces of about PIECE_BYTES. Its end comes only after the last member, so
+    a tar whose packing stopped on the way is read as cut short (_members)."""
+    piece = bytearray()
+    for part in itertools.chain(members, (bytes(2 * BLOCK),)):
+        piece += part
+        if len(piece) >= PIECE_BYTES:
+            yield bytes(piece)
+            piece.clear()
+    if piece:
+        yield bytes(piece)
 
 
 def _raise(err: OSError) -> None:
@@ -234,21 +266,25 @@ def pack_out(into: IO[bytes], ref: str, run_id: str, limit: int) -> None:
         OverLimit: The files that count toward its disk limit are past it already.
         FilesError: A file could not be read.
     """
-    counted = _counted(ref, run_id)
-    with _packing(), _Packer(into, limit) as packer:
-        for folder in disk_watch.folders_of(ref, run_id):
-            if folder.is_dir():
-                packer.tree(folder.parent, folder.name, folder.name in counted)
+    counted, packer = _counted(ref, run_id), _Packer(limit)
+    there = [folder for folder in disk_watch.folders_of(ref, run_id) if folder.is_dir()]
+    trees = (packer.tree(folder.parent, folder.name, folder.name in counted) for folder in there)
+    with _packing():
+        for piece in _tar(itertools.chain.from_iterable(trees)):
+            into.write(piece)
 
 
-async def pack_back(into: IO[bytes], ref: str, run_id: str, limit: int) -> None:
-    """The run's workspace as it left it: every file git tracks or would add, that is still there. What git ignores
-    stays, and so does the git folder, which the run could only read. A run with no repo has no git to ask, so all of
-    its workspace goes but a repository it made there.
+async def pack_back(ref: str, run_id: str, limit: int) -> AsyncGenerator[bytes, None]:
+    """The run's workspace as it left it, a tar in pieces, packed as it is sent: every file git tracks or would add,
+    that is still there. What git ignores stays, and so does the git folder, which the run could only read. A run with
+    no repo has no git to ask, so all of its workspace goes but a repository it made there.
+
+    Each error is raised before the first piece, unless a process the run left changes its files while they are read. The
+    pieces then stop with no end to the tar, which `unpack_back` reads as cut short.
 
     Raises:
-        Unpackable: The run left a git repository inside its workspace, which Muxxy runs no git in, more files than a
-            tar may hold, or one that cannot be read.
+        Unpackable: The run left a git repository inside its workspace, which Muxxy runs no git in, more files or
+            folders than a tar may hold, or a file that cannot be read.
         OverLimit: The files hold more than its disk limit.
         FilesError: git did not answer, or a file could not be read.
     """
@@ -266,14 +302,24 @@ async def pack_back(into: IO[bytes], ref: str, run_id: str, limit: int) -> None:
         if cut or len(listed) > MOST_MEMBERS:
             raise Unpackable("The run left more files than Muxxy can take.", "Make the task write fewer files.")
 
-    def pack() -> None:
-        with _packing(), _Packer(into, limit) as packer:
-            if listed is None:
-                packer.tree(workspace, leave_out={".git"})
-            else:
-                packer.paths(workspace, listed)
+    def members(content: bool) -> Iterator[bytes]:
+        packer = _Packer(limit, content)
+        return packer.tree(workspace, leave_out={".git"}) if listed is None else packer.paths(workspace, listed)
 
-    await asyncio.to_thread(pack)
+    def packed() -> Generator[bytes, None, None]:
+        with _packing():
+            for _ in members(content=False):
+                pass
+            yield from _tar(members(content=True))
+
+    tar = packed()
+    try:
+        while piece := await asyncio.to_thread(next, tar, b""):
+            yield piece
+    finally:
+        # A caller that went away can leave a thread still making a piece. The tar closes itself once that ends.
+        with contextlib.suppress(ValueError):
+            tar.close()
 
 
 @contextlib.contextmanager
@@ -282,7 +328,12 @@ def _packing() -> Iterator[None]:
     try:
         yield
     except (OSError, tarfile.TarError, ValueError) as err:
-        raise FilesError(f"The run's files could not be packed: {err}.", "Muxxy tries again.") from err
+        raise FilesError(f"The run's files could not be packed: {_said(err)}.", "Muxxy tries again.") from err
+
+
+def _said(err: Exception) -> str:
+    """What the system said of a file, cut: it repeats the file's whole name, which the run chose."""
+    return str(err)[:NAME_SHOWN]
 
 
 class _Bounded(io.BufferedIOBase):
@@ -373,8 +424,9 @@ def _checked(
         names += sum(lengths)
         if len(taken) == MOST_MEMBERS:
             raise _refused(member.name, "is one file more than Muxxy can take")
-        # Its type, since tarfile's isfile() is true of a file with holes too, whose size is not what the tar holds.
-        if member.type not in TAKEN or member.sparse is not None:
+        # Its type, since tarfile's isfile() is true of a file with holes too, whose size is not what the tar holds. A pax
+        # header can give holes to a plain file.
+        if member.type not in TAKEN or member.issparse():
             raise _refused(member.name, "is not a file, a folder or a symlink")
         if max(lengths) > LONGEST_NAME or (member.size and member.type not in PLAIN):
             raise _refused(member.name, "has a size no file has")
@@ -382,6 +434,10 @@ def _checked(
             raise _refused(member.name, "is one name more than Muxxy can take")
         if not path.parts or path.is_absolute() or ".." in path.parts or str(path) != member.name:
             raise _refused(member.name, "is no path inside its workspace")
+        if max(len(os.fsencode(part)) for part in path.parts) > LONGEST_PART:
+            raise _refused(member.name, "is a longer name than a disk takes")
+        if len(path.parts) - 1 > DEEPEST:
+            raise _refused(member.name, "is inside more folders than Muxxy can take")
         if not git and ".git" in path.parts:
             raise _refused(member.name, "is a git repository's own")
         if member.name in taken:
@@ -408,8 +464,10 @@ def _unpacked(
     tar: IO[bytes], beside: Path, limit: int, counted: Collection[str] | None = None, git: bool = False
 ) -> Iterator[Path]:
     """The tar unpacked into a new folder beside the run's own, which goes with the block."""
-    new = Path(tempfile.mkdtemp(prefix=".new-", dir=beside))
+    new: Path | None = None
     try:
+        _put_back(beside)
+        new = Path(tempfile.mkdtemp(prefix=".new-", dir=beside))
         bounded = _Bounded(tar)
         with _reading():
             archive = tarfile.open(fileobj=bounded, mode="r:", encoding="utf-8")
@@ -419,20 +477,35 @@ def _unpacked(
             archive.extractall(new, members=members, filter="tar")
         yield new
     except (OSError, tarfile.TarError, ValueError, OverflowError, RecursionError) as err:
-        raise FilesError(f"The run's files could not be unpacked: {err}.", "Muxxy tries again.") from err
+        raise FilesError(f"The run's files could not be unpacked: {_said(err)}.", "Muxxy tries again.") from err
     finally:
-        shutil.rmtree(new, ignore_errors=True)
+        if new is not None:
+            shutil.rmtree(new, ignore_errors=True)
 
 
 def _swap(new: Path, final: Path) -> None:
-    """Puts a new folder where an old one is, and deletes the old one. With no new one, only that."""
-    old = Path(tempfile.mkdtemp(prefix=".old-", dir=final.parent))
+    """Puts a new folder where an old one is, then deletes the old one. With no new one, only that. The old one is there
+    until the new one is in its place: a swap that fails puts it back, and one that was cut off leaves it for the next
+    unpacking to put back (_put_back)."""
+    old = Path(tempfile.mkdtemp(prefix=OLD, dir=final.parent))
     try:
         if final.exists():
             final.rename(old / final.name)
         if new.is_dir():
             new.rename(final)
-    finally:
+    except OSError:
+        _put_back(final.parent)
+        raise
+    delete(old)
+
+
+def _put_back(beside: Path) -> None:
+    """Ends each swap that was left half done: the folder it moved aside goes back when nothing took its place, and is
+    deleted when something did."""
+    for old in beside.glob(f"{OLD}*"):
+        for folder in old.iterdir():
+            if not (beside / folder.name).exists():
+                folder.rename(beside / folder.name)
         delete(old)
 
 
@@ -442,6 +515,11 @@ def _point(workspace: Path, git_dir: Path) -> None:
         pointer = workspace / ".git"
         pointer.unlink(missing_ok=True)
         pointer.write_text(f"gitdir: {git_dir}\n", encoding="utf-8")
+
+
+def are_here(ref: str, run_id: str) -> bool:
+    """Whether a run's files are on this server, all of them: `unpack_out` puts its workspace in place last."""
+    return sandbox.workspace_for(ref, run_id).is_dir()
 
 
 def unpack_out(tar: IO[bytes], ref: str, run_id: str, limit: int) -> None:
@@ -462,7 +540,7 @@ def unpack_out(tar: IO[bytes], ref: str, run_id: str, limit: int) -> None:
         for found in (new / reads_git.name).glob("*/*"):
             repo = found.relative_to(new / reads_git.name)
             _point(new / reads.name / repo, reads_git / repo)
-        for folder in folders:
+        for folder in sorted(folders, key=lambda folder: folder == workspace):
             _swap(new / folder.name, folder)
 
 

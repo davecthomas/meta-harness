@@ -16,7 +16,6 @@ what did not.
 import asyncio
 import os
 import sys
-import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -24,13 +23,14 @@ from temporalio.testing import ActivityEnvironment
 
 from meta_harness import clients, code_hosts, remote
 from meta_harness.config.kinds import seed_tiers
-from meta_harness.run_service import activities, routing, run_server, sandbox, sandbox_agent
+from meta_harness.run_service import activities, routing, run_server, sandbox
 from meta_harness.run_service.fake_gateway import EXPECTED_TEXT
 from meta_harness.run_service.sandbox_agent_client import SandboxAgentClient
 from meta_harness.run_service.shared import HarnessRequest, run_id_for, workflow_id_for
 
 GB = 1024**3
-LOOK_SECONDS = 60
+# More than an agent takes to act on a look.
+LOOK_SECONDS = 3
 # What the run's agent would do in its workspace: a new file, one that is run, a twin of it, and one deleted.
 CHANGES = "echo made >made.txt && printf '#!/bin/sh\\n' >tool && chmod +x tool && ln tool twin && rm README.md"
 
@@ -94,14 +94,13 @@ async def each_call(server: sandbox.Server, ref: str, other_runs: Path, origin: 
 
     left = run_id_for(workflow_id_for(ref), 2)
     await there.ensure(left, ref, sandbox.IMAGE, small, ())
-    old = time.time() - sandbox_agent.LEFT_OVER_SECONDS - 60
-    os.utime(other_runs / ref / "run-2", (old, old))
+    expect(left in await sandbox.runs_with_containers(), "docker to say which run each container is of")
     async with clients.sandbox_agent(server) as agent:
         await agent.look([])
-    deadline = time.monotonic() + LOOK_SECONDS
-    while await there.is_running(left) and time.monotonic() < deadline:
-        await asyncio.sleep(1)
-    expect(not await there.is_running(left), "a look to remove the sandbox of a run that is not placed there")
+        await asyncio.sleep(LOOK_SECONDS)
+    expect(await there.is_running(left), "one look that leaves a run out to keep its sandbox")
+    await there.remove(left, ref, peaks=False)
+    expect(not (other_runs / ref / "run-2").exists(), "that run's folder there to be gone")
 
 
 async def one_run(server: sandbox.Server, ref: str, other_runs: Path, origin: str) -> None:

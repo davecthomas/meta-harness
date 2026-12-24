@@ -1,18 +1,18 @@
 """The sandbox agent: what the main server asks of a server that holds only task sandboxes.
 
     PUT    /v1/runs/{run_id}/files   the run's files, a tar of its workspace, its clone's git folder and the repos it
-                                     reads (run_files.py). Changes nothing when the run's sandbox is there already, so
-                                     a run that is taken up again never loses its work
+                                     reads (run_files.py). Changes nothing when they are here already, with or without
+                                     its sandbox, so a run that is taken up again never loses its work
     POST   /v1/runs/{run_id}/start   {"image", "cpus", "memory_gb", "services"}: starts the run's sandbox or finds it.
                                      Answers its name, url, token and proxy
     GET    /v1/runs/{run_id}         the run's sandbox, whether it runs, why it cannot be used, whether its files are here
     GET    /v1/runs/{run_id}/watch   why the run cannot go on, when a service it was given stopped, and what it holds on
                                      disk (?services=, ?disk=)
-    GET    /v1/runs/{run_id}/files   the run's workspace, a tar (?limit_bytes=)
+    GET    /v1/runs/{run_id}/files   the run's workspace, a tar sent as it is packed (?limit_bytes=)
     DELETE /v1/runs/{run_id}         removes the sandbox and the run's folder. Answers the harness server's log and the
                                      peak memory of both containers
     POST   /v1/look                  {"runs": [...]}, every run placed on this server: whether it is ready, its room and
-                                     its disk. Removes what is here of any other run
+                                     its disk. Removes what is here of a run that every look has left out for a while
     GET    /health
 
 Each call can be sent twice: the second changes nothing more and answers the same. The Docker work is sandbox.py's, as
@@ -20,7 +20,7 @@ on the main server. This module adds the calls, the lock that keeps two calls ab
 
 It is called with this server's own key and no other's (MH_SERVICE_KEYS, clients.server_key). It calls no other Muxxy
 service, takes no command, mount or Docker argument, and pulls no image. It stops at startup when it is given a secret
-that would let whoever takes over this server do more than run its sandboxes (MUST_NOT_HOLD).
+that would let whoever takes over this server do more than run its sandboxes (environment.secrets).
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ import logging
 import re
 import shutil
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import asdict, dataclass
 from functools import partial
 from pathlib import Path
@@ -42,32 +42,27 @@ from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.requests import ClientDisconnect
+from starlette.types import Receive, Scope, Send
 
 from meta_harness import auth, environment, errors, inbound, passes, said
 from meta_harness.config import kinds
 from meta_harness.costs import machine
 from meta_harness.run_service import run_files, run_folders, sandbox
 from meta_harness.run_service.paths import deployed_commit
-from meta_harness.run_service.shared import WORKFLOW_ID_PREFIX, ref_for, workflow_id_for
+from meta_harness.run_service.shared import WORKFLOW_ID_PREFIX, ref_for
 
 log = logging.getLogger("meta_harness.run_service.sandbox_agent")
 
-# The secrets only the main server holds: its database's, the HTTP Gateway's, the services' own and the one every
-# server's key is made from.
-MUST_NOT_HOLD = (
-    environment.MH_DATABASE_URL,
-    environment.GATEWAY_API_KEY,
-    environment.MH_SERVICE_KEY,
-    environment.MH_SERVERS_KEY,
-)
-# A run's id, <workflow id>:<name> (shared.run_id_for). The task's ref in the first part and the name are the run's two
-# folders, so neither may lead out of one.
-RUN_ID = re.compile(rf"{WORKFLOW_ID_PREFIX}[A-Za-z0-9][A-Za-z0-9._-]*:[A-Za-z0-9][A-Za-z0-9._-]*")
+# A run's id, as shared.run_id_for makes it: its task's workflow id, which is the task's id or the sample's
+# run-task-<ref>, and its number. The ref and run-<number> are its two folders, so neither may lead out of one.
+RUN_ID = re.compile(rf"(?:{WORKFLOW_ID_PREFIX})?(?P<ref>[A-Za-z0-9][A-Za-z0-9._-]*):run-[0-9]+")
 # An image's name, which Docker is given as an argument: it starts with no dash and holds no space.
 IMAGE_NAME = r"^[a-z0-9][A-Za-z0-9._/:@-]*$"
-# How old a run's folder is before a look that does not name its run removes it: a run is placed here, and its files
-# arrive, just after the list of a look was made.
+# How long every look must have left a run out before what is here of it is removed. One list can be wrong, or older
+# than a run that has just been placed here.
 LEFT_OVER_SECONDS = 300.0
+# How many removals' answers are kept for a call that is sent again. Each holds a whole log.
+REMOVALS_KEPT = 20
 
 
 class AgentSettings(errors.SettingError):
@@ -81,7 +76,7 @@ def check_settings() -> dict[str, str]:
         AgentSettings: It holds a secret of the main server's, or not exactly one key.
         ConfigError: MH_MAX_SANDBOXES is not a positive whole number.
     """
-    if held := [setting.name for setting in MUST_NOT_HOLD if setting()]:
+    if held := [setting.name for setting in environment.secrets() if setting()]:
         raise AgentSettings(
             f"The task sandbox agent does not start while {' and '.join(held)} is set: only the main server may hold it.",
             "Take it out of this server's environment, then start the agent again.",
@@ -109,9 +104,11 @@ class Run:
 
 
 def _run(run_id: str) -> Run:
-    if not RUN_ID.fullmatch(run_id):
-        raise errors.YoursToFix(f"{run_id!r} is not a run's id.", "Send it as run-task-<ref>:run-<number>.")
-    return Run(run_id, ref_for(run_id.rpartition(":")[0]))
+    # The ref is read as every part of the run service reads it (shared.ref_for), then held to the pattern.
+    ref = ref_for(run_id.rpartition(":")[0])
+    if not (found := RUN_ID.fullmatch(run_id)) or found["ref"] != ref:
+        raise errors.YoursToFix(f"{run_id!r} is not a run's id.", "Send it as <task id>:run-<number>.")
+    return Run(run_id, ref)
 
 
 class StartIn(BaseModel):
@@ -124,7 +121,7 @@ class StartIn(BaseModel):
 
 
 class LookIn(BaseModel):
-    """Every run placed on this server."""
+    """Every run placed on this server. The list has no default: one that was left out is not an empty one."""
 
     runs: list[str]
 
@@ -140,6 +137,9 @@ def create_app(
     locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
     # What each DELETE answered, until the next look, so one that is sent again answers the same.
     removed: dict[str, dict[str, Any]] = {}
+    # When each run here that the last look left out was first left out, by its folder. In memory, so an agent that
+    # starts again counts from its first look.
+    missing: dict[Path, float] = {}
     # What does not change while the agent runs, once a look has read it.
     known: dict[str, str] = {}
 
@@ -167,10 +167,19 @@ def create_app(
             "database_peak_bytes": gone.database_peak,
         }
 
-    async def remove_left_over(placed: set[str]) -> None:
-        """Removes what is here of each run that is not placed on this server and whose folder is old enough. A run that
-        a call is about is left for the next look."""
-        for run in await asyncio.to_thread(_left_over, placed):
+    async def remove_left_over(placed: set[Path]) -> None:
+        """Removes what is here of each run that every look has left out for LEFT_OVER_SECONDS. A run that a call is
+        about is left for the next look. placed: the folders of the runs placed on this server."""
+        now = time.monotonic()
+        here = await asyncio.to_thread(_folders)
+        for folder in [folder for folder in missing if folder in placed or folder not in here]:
+            del missing[folder]
+        over = [folder for folder in here - placed if now - missing.setdefault(folder, now) >= LEFT_OVER_SECONDS]
+        # A folder does not say whether its run's id has the sample's prefix, and the run's containers are named by it.
+        ids = await sandbox.runs_with_containers() if over else set()
+        runs = {run.folder: run for run in map(_run, filter(RUN_ID.fullmatch, ids))}
+        for folder in over:
+            run = runs.get(folder) or _run(f"{folder.parent.name}:{folder.name}")
             lock = one_at_a_time(run.id)
             if lock.locked():
                 continue
@@ -189,7 +198,7 @@ def create_app(
     @api.put("/runs/{run_id}/files")
     async def put_files(request: Request, limit_bytes: Limit, run: Run = Depends(_run)) -> dict:
         async with one_at_a_time(run.id):
-            if await sandbox.exists(run.id):
+            if run_files.are_here(run.ref, run.id):
                 async for _ in request.stream():
                     pass
                 return {"kept": False}
@@ -225,7 +234,7 @@ def create_app(
             "sandbox": asdict(box) if box else None,
             "running": await sandbox.at().is_running(run.id),
             "why": why,
-            "files": sandbox.workspace_for(run.ref, run.id).is_dir(),
+            "files": run_files.are_here(run.ref, run.id),
         }
 
     @api.get("/runs/{run_id}/watch")
@@ -240,33 +249,32 @@ def create_app(
 
     @api.get("/runs/{run_id}/files")
     async def get_files(limit_bytes: Limit, run: Run = Depends(_run)) -> StreamingResponse:
-        async with one_at_a_time(run.id):
-            workspace = sandbox.workspace_for(run.ref, run.id)
-            inbound.found(workspace if workspace.is_dir() else None, "run")
-            tar = await asyncio.to_thread(run_files.open_spool, run.ref, run.id)
-            with contextlib.ExitStack() as undo:
-                undo.callback(tar.close)
-                await run_files.pack_back(tar, run.ref, run.id, limit_bytes)
-                undo.pop_all()
+        async def packed() -> AsyncGenerator[bytes, None]:
+            # Until the last piece has gone: a removal in between would send a tar with files left out, and whole.
+            async with one_at_a_time(run.id):
+                inbound.found(run if run_files.are_here(run.ref, run.id) else None, "run")
+                async with contextlib.aclosing(run_files.pack_back(run.ref, run.id, limit_bytes)) as pieces:
+                    async for piece in pieces:
+                        yield piece
 
-        async def sending() -> AsyncIterator[bytes]:
-            with tar:
-                async for piece in run_files.pieces(tar):
-                    yield piece
-
-        return StreamingResponse(sending(), media_type="application/x-tar")
+        tar = packed()
+        # What the files cannot come back for is found before the first piece, so it is this call's own answer.
+        return _Sent(await anext(tar), tar, run.id)
 
     @api.delete("/runs/{run_id}")
     async def delete(run: Run = Depends(_run)) -> dict:
         async with one_at_a_time(run.id):
             if run.id not in removed:
                 removed[run.id] = await remove(run)
+                for oldest in list(removed)[:-REMOVALS_KEPT]:
+                    del removed[oldest]
             return removed[run.id]
 
     @api.post("/look")
     async def look(body: LookIn) -> dict:
+        placed = {_run(run_id).folder for run_id in body.runs}
         removed.clear()
-        passes.once("left over task sandboxes", remove_left_over(set(body.runs)))
+        passes.once("left over task sandboxes", remove_left_over(placed))
         if "commit" not in known:
             known["commit"] = await asyncio.to_thread(deployed_commit) or ""
         if "machine_type" not in known:
@@ -292,6 +300,27 @@ def create_app(
     return app
 
 
+class _Sent(StreamingResponse):
+    """A run's tar, sent as it is packed, and closed however the sending ends, since the run's lock is held until then.
+    Files that change while they are read stop it with no end to the tar, which the main server reads as cut short."""
+
+    def __init__(self, first: bytes, rest: AsyncGenerator[bytes, None], run_id: str) -> None:
+        async def pieces() -> AsyncIterator[bytes]:
+            yield first
+            try:
+                async for piece in rest:
+                    yield piece
+            except run_files.FilesError as err:
+                log.warning("the files of run %s stopped on their way: %s", run_id, err, extra={"problem": "work"})
+
+        super().__init__(pieces(), media_type="application/x-tar")
+        self.rest = rest
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async with contextlib.aclosing(self.rest):
+            await super().__call__(scope, receive, send)
+
+
 def _disk() -> Path:
     """A folder on the disk the runs' files are on, before the first run made theirs too."""
     folder = sandbox.RUNS_DIR
@@ -315,15 +344,10 @@ def _delete(folder: Path) -> None:
         folder.parent.rmdir()
 
 
-def _left_over(placed: set[str]) -> list[Run]:
-    """Each run whose folder is here, is older than LEFT_OVER_SECONDS and is not among the runs placed here."""
-    before = time.time() - LEFT_OVER_SECONDS
-    found = []
-    for folder in sandbox.RUNS_DIR.glob("*/*"):
-        run_id = f"{workflow_id_for(folder.parent.name)}:{folder.name}"
-        if run_id in placed or not RUN_ID.fullmatch(run_id):
-            continue
-        with contextlib.suppress(OSError):
-            if folder.is_dir() and folder.stat().st_mtime < before:
-                found.append(_run(run_id))
-    return found
+def _folders() -> set[Path]:
+    """The folder of each run that has one here."""
+    return {
+        folder
+        for folder in sandbox.RUNS_DIR.glob("*/*")
+        if folder.is_dir() and RUN_ID.fullmatch(f"{folder.parent.name}:{folder.name}")
+    }
