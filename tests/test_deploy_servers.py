@@ -666,7 +666,7 @@ def test_a_server_whose_update_fails_is_named_and_leaves_the_rest_of_the_deploy_
         ({"actions": {"mh-server-1": ["delete", "create"]}}, 'the plan replaces google_compute_instance.server["mh-'),
         ({"actions": {"mh-server-1": ["delete"]}}, 'the plan deletes google_compute_instance.server["mh-server-1"]'),
         ({"actions": {"mh-server-1": ["create"]}}, "Delete mh-server-1 in Google Cloud"),
-        ({"fails": {"plan": 3}}, "could not be planned"),
+        ({"fails": {"plan": 3}}, "could not plan their move"),
     ],
     ids=["replaced", "removed", "made twice", "no plan"],
 )
@@ -674,7 +674,7 @@ def test_a_plan_that_does_more_than_the_ask_is_never_applied(tmp_path: Path, say
     deploy = _Deploy(tmp_path, TWO, **says)
     deploy.passes(LIST, WANTED, BRING)
     (left,) = deploy.left()
-    assert left.startswith("No added server was changed") and reads in left and "deploy again." in left
+    assert left.startswith("The deploy changed no added server") and reads in left and "deploy again." in left
     assert not deploy.calls("terraform", "apply") and not deploy.calls("systemd-run")
 
 

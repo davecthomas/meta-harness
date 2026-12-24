@@ -20,8 +20,9 @@ ExecStartPre=-/usr/bin/docker rm -f mh-gateway-%i
 # the worker's AI_MODELS_CONFIG: that file's router names `harness` candidates, and the gateway's completions
 # factory refuses them ("Unsupported COMPLETIONS engine: 'harness'") on the first model call.
 # On the host's network, as a process of the VM would be: the egress proxy container reaches it through the Docker
-# bridge, it reaches Redis on loopback, and two slots share port 8080 (src/meta_harness/handover.py). No firewall rule
-# admits port 8080 from outside the VM. Each slot also listens on a port of its own on loopback, 8081 or 8082, where
+# bridge, it reaches Redis on loopback, and two slots share port 8080 (src/meta_harness/handover.py). From outside the
+# VM the firewall admits port 8080 to the servers that hold only task sandboxes, whose runs call the gateway here
+# (deploy/terraform/platform). Each slot also listens on a port of its own on loopback, 8081 or 8082, where
 # an update reads its /health. The launcher is the slot's own copy (services.sh puts it beside the slot's file), so
 # a slot never reads the meta-harness release it started beside. --init passes the stop signal on to it.
 # A stop waits for running model calls. The harness sets no limit on a model turn, so 600 seconds is the bound:

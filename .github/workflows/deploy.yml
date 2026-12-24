@@ -534,9 +534,9 @@ jobs:
             [ "$try" = 3 ] || sleep 20
           done
           if [ -z "$planned" ]; then
-            left "No added server was changed, since their move to ${GITHUB_SHA::7} could not be planned. $again"
+            left "The deploy changed no added server, since it could not plan their move to ${GITHUB_SHA::7}. $again"
           elif ! refused=$(stack show -json servers.tfplan | python3 deploy/added_servers.py guard servers.json); then
-            left "No added server was changed. ${refused:-The plan for them could not be read}. $again"
+            left "The deploy changed no added server. ${refused:-It could not read the plan for them}. $again"
           else
             moved=true
             stack apply -input=false servers.tfplan ||
