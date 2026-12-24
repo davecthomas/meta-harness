@@ -14,6 +14,7 @@ import uuid
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -26,6 +27,7 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from meta_harness import db, outside, remote, said, user_keys
+from meta_harness.code_hosts import GrantMissing
 from meta_harness.planner import client as planner_client
 from meta_harness.run_service import activities, run_grants, workflows
 from meta_harness.run_service.shared import (
@@ -42,6 +44,7 @@ from meta_harness.run_service.shared import (
     TaskSpec,
     TaskStatusRequest,
 )
+from meta_harness.run_service.errors_interceptor import ErrorsInterceptor
 from meta_harness.run_service.prompt_activities import RunPromptRecord
 from meta_harness.run_service.workflows import HARNESS_GRACE, WORKER_RESTARTS, RunTask
 from meta_harness.supervisor import failures
@@ -282,6 +285,36 @@ async def test_a_run_that_ends_on_a_limit_ends_the_task(env):
 
     assert "ended for good" in str(failure.value.cause)
     assert len(script.runs) == 1
+
+
+@pytest.mark.parametrize(
+    ("step", "kind"), [("prepare", "run_error"), ("run_harness", "run_ended_for_good")], ids=["prepare", "run_harness"]
+)
+async def test_a_stop_says_which_permission_the_github_app_lacked(env, step, kind):
+    """So the task goes on once the App holds that one (supervisor/loop.py _app_back)."""
+    script = Script(ends={})
+
+    @activity.defn(name=step)
+    async def lacks_one(_: Any) -> None:
+        raise GrantMissing("Resource not accessible by integration", {"workflows": "write"})
+
+    others = [
+        each
+        for each in (*script.activities(), *script.task_activities())
+        if _Definition.from_callable(each).name != step
+    ]
+    queue, interceptors = f"test-lacks-{uuid.uuid4().hex[:8]}", [ErrorsInterceptor()]
+    async with Worker(
+        env.client, task_queue=queue, workflows=[RunTask], activities=[*others, lacks_one], interceptors=interceptors
+    ):
+        with pytest.raises(WorkflowFailureError):
+            await env.client.execute_workflow(
+                RunTask.run, RunTaskInput(task="", task_id="t-lacks"), id=queue, task_queue=queue
+            )
+
+    end = script.statuses[-1]
+    assert (end.status, end.reason_kind, end.reason_facts["cause"]) == ("failed", kind, "GrantMissing")
+    assert end.reason_facts["permissions"] == {"workflows": "write"}
 
 
 async def test_a_used_up_tier_escalates_once_with_the_higher_tier_thinking_and_timeout(env):

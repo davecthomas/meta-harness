@@ -110,24 +110,26 @@ def test_the_scan_finds_code_that_does():
 
 
 def _reads_what_comes_next(source: str, package: str = "meta_harness.tasks") -> bool:
-    """Whether the code can call `stop_steps.of`, whichever way it reaches the package or the function."""
-    ways = {"meta_harness.stop_steps", "meta_harness.stop_steps.of"}
+    """Whether the code can call `stop_steps.of` or `offers`, whichever way it reaches the package or the function."""
+    ways = {"meta_harness.stop_steps", "meta_harness.stop_steps.of", "meta_harness.stop_steps.offers"}
     return bool(ways & _reached(source, package)) or "import meta_harness.stop_steps" in source
 
 
 def test_nothing_a_person_sees_reads_what_comes_next_yet():
-    # Part 3 of docs/specs/actions-that-fix-the-cause.md has the services read it, and changes this test.
+    # waiting.py saves the steps for the Task Manager, which tells the pages of a change and acts on none. Part 4 of
+    # docs/specs/actions-that-fix-the-cause.md has the services read it, and changes this test.
     readers = {
         str(path.relative_to(SOURCE))
         for path in SOURCE.rglob("*.py")
         if _reads_what_comes_next(path.read_text(), _package(path))
     }
-    assert readers == {"stop_steps/compare.py"}
+    assert readers == {"stop_steps/compare.py", "stop_steps/waiting.py"}
 
 
 def test_the_scan_finds_code_that_reads_what_comes_next():
     assert _reads_what_comes_next("from meta_harness import db, stop_steps")
     assert _reads_what_comes_next("from meta_harness.stop_steps import of")
+    assert _reads_what_comes_next("from meta_harness.stop_steps import offers")
     assert _reads_what_comes_next("import meta_harness.stop_steps as now")
     assert _reads_what_comes_next("from ..stop_steps import of")
     assert _reads_what_comes_next("from .. import stop_steps")
@@ -137,7 +139,7 @@ def test_the_scan_finds_code_that_reads_what_comes_next():
 def test_no_module_of_the_package_imports_a_store_when_it_loads():
     code = (
         "import sys\n"
-        "from meta_harness.stop_steps import compare, conditions, decide, facts, noted, past, steps, stops, table\n"
+        "from meta_harness.stop_steps import compare, conditions, decide, facts, noted, past, steps, stops, table, waiting\n"
         "print([name for name in sys.modules if name.startswith('meta_harness') and name.endswith(('.store', '.loop'))])"
     )
     loaded = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=60)

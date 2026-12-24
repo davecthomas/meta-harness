@@ -4149,6 +4149,7 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
             "pull_request_merged",
             {
                 "pr_url": request.pr_url,
+                "repo": request.repo,
                 "head_sha": request.head_sha,
                 "merge_sha": sha,
                 # A local repo's merge only moves its base, so only a code host's merge commit carries trailers.
@@ -4158,6 +4159,7 @@ async def merge_pr(request: MergeRequest) -> MergeResult:
             # One per pull request: a task reopened after its pull request merged merges a second one. The goal
             # sweep makes the same id for a merge it finds (planner/sweep.py _emit_end).
             event_id=events.stable_id(request.task_id, "pull_request_merged", request.pr_url),
+            schema_version=2,
         )
         merge_as.tell(made, request)
     activity.logger.info("merge_pr: %s at %s: %s %s", request.pr_url, request.head_sha[:12], state, detail)

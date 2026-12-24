@@ -55,7 +55,7 @@ from urllib.parse import quote
 
 from meta_harness import acting, display, errors, github_app, local_repos, logins, outbound, passes, remote
 from meta_harness import work as _work
-from meta_harness.github_app import GRAPHQL, GitHubAppError, GitHubApps, git_auth_env
+from meta_harness.github_app import GRAPHQL, AppNotSet, GitHubAppError, GitHubApps, git_auth_env
 from meta_harness.said import capped
 from meta_harness.run_service.provenance import Provenance, commit_message, stamp
 from meta_harness.code_hosts.base import (
@@ -1217,6 +1217,22 @@ class GitHub:
         return (
             "the GitHub App is not allowed to. Give it Workflows: read and write on GitHub, and accept it for the repo"
         )
+
+    async def app_grants(self, repo: str) -> dict[str, str] | None:
+        """What the GitHub App may do in the repo now: each permission's level, by its name. None when its installation
+        does not include the repo. It is asked afresh, since a sysadmin changes it on GitHub, which sends no event.
+
+        Raises:
+            CodeHostError: GitHub could not be asked.
+        """
+        try:
+            return await apps().grants(repo)
+        except AppNotSet:
+            return None
+        except GitHubAppError as err:
+            if err.status == 404:
+                return None
+            raise CodeHostError(str(err), retryable=err.retryable, status=err.status) from err
 
     def check_repo(self, repo: str) -> None:
         """Raises CodeHostError unless repo is owner/name with a GitHub App, or a local bare git repo the

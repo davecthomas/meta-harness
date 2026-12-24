@@ -1607,7 +1607,7 @@ def create_app(
             return
         started = datetime.now(UTC)
         try:
-            found = await supervisor.pass_once()
+            found = await supervisor.pass_once(woken=woken)
         except Exception as err:
             last = getattr(app.state, "supervised", None) or {}
             app.state.supervised = {**last, "failed_at": started.isoformat(), "error": f"the pass failed: {err}"}
@@ -1776,13 +1776,23 @@ def create_app(
                         supervise_turn,
                         on=(
                             "task_status_changed",
+                            "task_stop_changed",
                             "pull_request_merged",
+                            "pull_request_closed",
                             "issue_closed",
+                            "issue_added",
+                            "issue_dropped",
+                            "issue_split",
+                            "issue_split_undone",
                             "base_check_ran",
                             "config_changed",
+                            "user_key_set",
+                            "github_connected",
+                            "user_role_changed",
                             "change_found",
+                            passes.On("kill_switch_changed", wakes.switch_changed),
                             passes.On("outside_observed", outside.changed),
-                            passes.On("goal_changed", wakes.status_changed),
+                            passes.On("goal_changed", wakes.moves_tasks),
                         ),
                     )
                 )

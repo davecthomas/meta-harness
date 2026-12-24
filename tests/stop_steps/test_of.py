@@ -9,6 +9,7 @@ from typing import Any
 import goal_rows
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from meta_harness import db, outside, stop_steps
 from meta_harness.planner import store as goals
@@ -225,7 +226,7 @@ def test_a_review_that_an_approver_asked_to_have_again_passed_nothing(conn, monk
     _parks(conn, task_id)
     asked = {"round_asked_at": test_stops.NOW - timedelta(minutes=5)}
     monkeypatch.setattr(approvals.muxxy_devs, "holds_changes", lambda: True)
-    monkeypatch.setattr(approvals, "get", lambda conn, id_: asked)
+    monkeypatch.setattr(approvals, "for_tasks", lambda conn, ids: dict.fromkeys(ids, asked))
     assert not _facts(conn, task_id, _review(task_id, -10, "head")).review_passed
     assert _facts(conn, task_id, _review(task_id, -1, "head")).review_passed
     asked["round_asked_at"] = test_stops.NOW
@@ -243,7 +244,7 @@ def test_a_review_asked_for_before_the_start_that_is_looked_back_at_counts_when_
     row, at = store.rows_of(conn, [task_id])[task_id], test_stops.NOW + timedelta(minutes=1)
     held = [True]
     monkeypatch.setattr(approvals.muxxy_devs, "holds_changes", lambda: held[0])
-    monkeypatch.setattr(approvals, "get", lambda conn, id_: {"round_asked_at": at})
+    monkeypatch.setattr(approvals, "for_tasks", lambda conn, ids: dict.fromkeys(ids, {"round_asked_at": at}))
 
     def passed(*events: dict[str, Any]) -> bool:
         return facts.just_before(row, _Events(_review(task_id, -10, "head"), *events), at)[1].review_passed
@@ -496,22 +497,30 @@ def test_a_task_that_used_no_connection_says_nothing_of_one(conn):
     assert (found.own, found.names) == ("", (steps.RECONNECT_GITHUB,)) and "github" in found.unread
 
 
-def test_a_check_limit_counts_as_raised_only_when_it_was_seen_since_the_stop(conn):
+def test_what_github_said_counts_only_for_the_stop_and_the_condition_it_was_asked_of(conn):
     _, _, task_id = _held(conn)
     _parks(conn, task_id, "check_limit_low")
+    stopped = _of(conn, task_id).stop
+    conn.execute(
+        "INSERT INTO supervisor.standing (task_id, owner, situation, reason) VALUES (%s, 'supervisor', 'x', 'x')",
+        (task_id,),
+    )
 
-    def own(minutes: int) -> tuple[str, bool]:
-        conn.execute("DELETE FROM supervisor.standing WHERE task_id = %s", (task_id,))
-        conn.execute(
-            "INSERT INTO supervisor.standing (task_id, owner, situation, reason, checked_at) "
-            "VALUES (%s, 'supervisor', 'check_limit_raised', 'x', now() + make_interval(mins => %s))",
-            (task_id, minutes),
-        )
+    def own(at: datetime, condition: str, over: bool, minutes_ago: int = 1) -> tuple[str, bool]:
+        asked_at = test_stops.NOW - timedelta(minutes=minutes_ago)
+        said = {"stop": at.isoformat(), "condition": condition, "over": over, "at": asked_at.isoformat()}
+        conn.execute("UPDATE supervisor.standing SET answer = %s WHERE task_id = %s", (Jsonb(said), task_id))
         found = _of(conn, task_id)
-        return found.own, "limit" in found.unread
+        return found.own, "answer" in found.unread
 
-    assert "limit" in _of(conn, task_id).unread
-    assert own(-5) == ("", True) and own(5) == (steps.RERUN_CHECK, False)
+    assert "answer" in _of(conn, task_id).unread, "GitHub was not asked yet"
+    assert own(stopped.at, "check_limit_low", True) == (steps.RERUN_CHECK, False)
+    assert own(stopped.at, "check_limit_low", False) == ("", False)
+    assert own(stopped.at - timedelta(minutes=5), "check_limit_low", True) == ("", True)
+    assert own(stopped.at, "conflict", True) == ("", True)
+    assert own(stopped.at, "check_limit_low", True, minutes_ago=14) == (steps.RERUN_CHECK, False)
+    assert own(stopped.at, "check_limit_low", True, minutes_ago=16) == ("", True), "GitHub was not asked for a while"
+    assert own(stopped.at, "check_limit_low", False, minutes_ago=16) == ("", False)
 
 
 def test_a_github_connection_that_works_again_starts_the_task(conn, monkeypatch):
@@ -721,7 +730,7 @@ def test_many_tasks_are_read_together(conn, monkeypatch):
         _ends(conn, task_id)
     counts: dict[str, int] = {}
     for module, name in (
-        (goals, "get"),
+        (goals, "get_all"),
         (goals, "links_of"),
         (membership, "gone"),
         (admission, "kill_switch_state"),

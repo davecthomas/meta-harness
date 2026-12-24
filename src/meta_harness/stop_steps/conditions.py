@@ -3,7 +3,8 @@ Conditions).
 
 A condition is judged against the stop that stands. `state` answers HOLDS, OVER or UNREADABLE, from what Muxxy has
 recorded: the stop itself says that the condition held, and it holds until a record since then says otherwise. No
-condition reads GitHub, a tracker or a provider. What Muxxy cannot read is UNREADABLE and never OVER.
+condition reads GitHub, a tracker or a provider: the Task Manager asks GitHub on its pass and saves what it said
+(stop_steps/waiting.py). What Muxxy cannot read is UNREADABLE and never OVER.
 """
 
 from collections.abc import Callable
@@ -64,9 +65,10 @@ def _holds(_stop: "Stop", _facts: "Facts") -> str:
     return HOLDS
 
 
-def _unreadable(_stop: "Stop", _facts: "Facts") -> str:
-    """No record says it, and only the Task Manager may ask GitHub."""
-    return UNREADABLE
+def _unless_answered(_stop: "Stop", facts: "Facts") -> str:
+    """It stands until GitHub said since the stop that it does not. What the Task Manager could not ask changes nothing:
+    the person's step stays."""
+    return OVER if facts.answered_over else HOLDS
 
 
 def _fixed(stop: "Stop", _facts: "Facts") -> str:
@@ -92,7 +94,8 @@ def _disk(stop: "Stop", facts: "Facts") -> str:
 
 
 _system = _when("systems", lambda facts: not facts.system_down)
-_limit = _when("limit", lambda facts: facts.limit_raised)
+# Only GitHub says these, and only the Task Manager asks it. Nothing says them until it has (facts.with_answer).
+_asked = _when("answer", lambda facts: facts.answered_over)
 _key = _when("key", lambda facts: facts.has_key)
 _github = _when("github", lambda facts: facts.has_github)
 _dev = _when("dev", lambda facts: facts.muxxy_dev)
@@ -110,13 +113,13 @@ CONDITIONS: dict[str, Condition] = {
         (steps.FIND_CHANGE, steps.RUN_AGAIN, steps.REVIEW_AGAIN, steps.EDIT_ISSUE, steps.RUN_NEW_TEXT, steps.OPEN_GOAL),
         words=True,
     ),
-    CHECK_LIMIT_LOW: Condition(_limit, (steps.RERUN_CHECK,)),
+    CHECK_LIMIT_LOW: Condition(_asked, (steps.RERUN_CHECK,)),
     TOO_BIG: Condition(_holds, (steps.STRONGER, steps.SPLIT, steps.EDIT_ISSUE, steps.RUN_NEW_TEXT), words=True),
     ISSUE_TEXT: Condition(_holds, (steps.STRONGER, steps.SPLIT, steps.EDIT_ISSUE, steps.RUN_NEW_TEXT), words=True),
     DISK_FULL: Condition(_disk, (steps.RAISE_DISK, steps.EDIT_ISSUE, steps.RUN_NEW_TEXT), words=True),
     NO_MODEL_KEY: Condition(_key, (steps.ADD_MODEL_KEY,)),
     NO_GITHUB: Condition(_github, (steps.RECONNECT_GITHUB,)),
-    APP_MISSING: Condition(_unreadable, (steps.INSTALL_APP,)),
+    APP_MISSING: Condition(_asked, (steps.INSTALL_APP,)),
     SANDBOX_REFUSES: Condition(
         _fixed, (steps.ALLOW_IN_SANDBOX, steps.SETTING_FIXED, steps.EDIT_ISSUE, steps.RUN_NEW_TEXT), words=True
     ),
@@ -128,10 +131,10 @@ CONDITIONS: dict[str, Condition] = {
     FINDINGS: Condition(_reviewed, (steps.FIX_STRONGER, steps.FIX_AGAIN, steps.MERGE_AS_IS, steps.START_OVER)),
     FIX_UNFINISHED: Condition(_reviewed, (steps.FIX_STRONGER, steps.REVIEW_AGAIN, steps.MERGE_AS_IS, steps.START_OVER)),
     # Whether a pull request conflicts is GitHub's to say. A fix that resolved it ends the stop itself (stops.standing).
-    CONFLICT: Condition(_holds, (steps.RESOLVE_AND_MERGE, steps.START_OVER)),
+    CONFLICT: Condition(_unless_answered, (steps.RESOLVE_AND_MERGE, steps.START_OVER)),
     CHECK_FAILING: Condition(_checks, (steps.RERUN_CHECK, steps.FIX_STRONGER, steps.FIX_AGAIN, steps.MERGE_AS_IS)),
-    # A reopen on GitHub is not recorded. Muxxy's own reopen starts the task.
-    PULL_CLOSED: Condition(_holds, (steps.REOPEN_PULL_REQUEST, steps.START_OVER)),
+    # A reopen on GitHub is no event. Muxxy's own reopen starts the task.
+    PULL_CLOSED: Condition(_unless_answered, (steps.REOPEN_PULL_REQUEST, steps.START_OVER, steps.RERUN_CHECK)),
     MERGED: Condition(_over, (steps.END_MERGED,)),
     HELD: Condition(_holds, ()),
 }
