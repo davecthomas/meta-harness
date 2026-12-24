@@ -83,11 +83,11 @@ changed since the first read (`seen`), it refuses. Then the store writes in that
 under the lock. The Task API cannot read some conditions, such as a person's model keys, which only the planner can. For
 those the press uses the answer the Task Manager saved, with its time.
 
-**`Checked` is the choke point.** `store.requeue`, `drive`, `renew` and the close after a split take a `Checked` where
-they take an action's name now, and only `check` makes one. The outbound adapters refuse a plain string in the same way.
-A `Checked` never crosses HTTP. The planner, the Task Manager, Unstick and the pages send a step's name, and the Task
-API makes the `Checked`. The planner's own API passes a `NotOffered` on with its body, so every page gets the current
-steps.
+**`Checked` is the choke point.** `store.requeue`, `drive` and `renew` take a `Checked` where they take an action's name
+now, and only `check` makes one. The close after a split needs that split's mark (see A split). The outbound adapters
+refuse a plain string in the same way. A `Checked` never crosses HTTP. The planner, the Task Manager, Unstick and the
+pages send a step's name, and the Task API makes the `Checked`. The planner's own API passes a `NotOffered` on with its
+body, so every page gets the current steps.
 
 These start a task with no `Checked`, and a test names them:
 
@@ -694,9 +694,9 @@ split of an issue now works that way, through one home, `planner/splitting.py`.
 **It is saved first.** A new table, `planner.split`, holds one row for each split: its id, the issue, the goal, who
 asked, its state, and the original's task with what it looked like then (`checked.Seen`), when it has one. For each part
 it keeps the title, the text, the sizing, the filing key, when the tracker was last asked for it, its issue, whether
-that issue's move to its pick-up status was tried, and what an undo decided about it. It also keeps the tracker's last
-answer, when a part was last filed, and why the split ended. The table goes in `row_rules.py`. An issue has at most one
-split in `filing`, `done` or `undoing`. `split_into` stays as what other code reads, written from the row in the same
+that issue reached its pick-up status, and what an undo decided about it. It also keeps the tracker's last answer, when
+a part was last filed, and why the split ended. The table goes in `row_rules.py`. An issue has at most one split in
+`filing`, `done` or `undoing`. `split_into` stays as what other code reads, written from the row in the same
 transaction.
 
 | State | Means |
@@ -731,10 +731,12 @@ says is missing, so each step can run twice.
    the text goes out as composed, since it had its writing pass. Today that pass is paid for again at each try. As soon
    as the issue exists, one transaction saves it on the row, in `split_into` and as a link of the goal, with or without
    a label.
-5. `finish` on the same route closes the task with the reason `split`, answers the stop and lifts the mark, in one
-   write. Sent again, it gives the first answer. `TRANSITIONS` does not change, so nothing else closes a canceled task.
-6. `issue_split` goes out with an id made from the split's, and the original gets its comment as today. Then the split
-   is `done`. A planner that stops between the comment and that write posts the comment twice, which we accept.
+5. Once every part has its issue, `finish` on the same route closes the task with the reason `split`, answers the stop
+   and lifts the mark, in one write. The mark with this id is what allows it, since no step is offered during a split.
+   Sent again, it gives the first answer. `TRANSITIONS` does not change, so nothing else closes a canceled task.
+6. Once each part has also reached its pick-up status, `issue_split` goes out with an id made from the split's, the
+   original gets its comment as today, and the split is `done`. A planner that stops between the comment and that write
+   posts the comment twice, which we accept.
 
 An issue held before it had a task skips steps 3 and 5.
 
@@ -742,10 +744,10 @@ An issue held before it had a task skips steps 3 and 5.
 `ended`. A paid try that fails before the row is saved is counted as today. A refusal that was not counted would have
 `auto_split` pay for new drafts at every sweep.
 
-**A part starts only from its pick-up status.** Until the row says that the move was tried, the sweep starts no task for
-the part, and the pass makes that move first when it goes on. From then on the list of issues whose move failed holds
-it, as today (`filings.recheck`, `ready.waits`). So a planner that stops before the move leaves nothing to start from
-Draft.
+**A part starts only from its pick-up status.** Until the row says that the part reached it, the sweep starts no task
+for the part, and the pass tries the move at each turn. A part that a person closed, or whose tracker has no statuses,
+needs no move. A refused move also goes on the list of issues whose move failed, as today, and that list asks a person
+(`filings.unmoved`).
 
 **Nothing else moves a marked task.** Under its lock, the store refuses every start, cancel and new status. It refuses
 every submit of its issue too, whatever `renews` says and also with none. Only `finish` and `end` with the split's id
@@ -775,7 +777,8 @@ offers Undo split, or says which part at work to wait for.
   goal's cancel leaves out the marked task, which has stopped anyway, and closes no part of the split, so that a reopen
   can go on with them.
 - **Another goal takes the original** from one that had ended. It is refused while a part has a task that has not ended.
-  Otherwise the split ends, and the new goal starts afresh.
+  Otherwise the split ends and the new goal starts afresh. The parts that are not done leave the old goal with the
+  original, so a reopen of that goal starts none of them.
 - **A person closed the original** in its tracker. The split ends and the parts so far go on. The sweep records the
   close and leaves the task to the pass, which lifts the mark and then cancels it as it would for any closed issue. The
   page names the parts never made.
@@ -807,10 +810,11 @@ sweep starts none of them, and `refresh` holds every other start of one. The pas
    added to those of an earlier undo.
 
 The sweep then submits the original with `renews: undo_split` and the split's id. The Task API makes the task over for
-it once: only while the newest stop has that id in `splits_ended`, and for a closed task only when its reason is
-`split`. Any other submit gets the task as it stands. So a submit sent twice never starts over what failed or was
-canceled since. `split_undone` then serves only the task's text. The comment has words for taking back no part, where
-`splits._names` fails today.
+it once. A closed task needs the reason `split` and the id in its newest stop's `splits_ended`. A stopped one needs a
+stop with that id that nothing has answered, and no cancel by a person since. The start answers them all. Any other
+submit gets the task as it stands. So a submit sent twice never starts over what failed or was canceled since.
+`split_undone` then serves only the task's text. The comment has words for taking back no part, where `splits._names`
+fails today.
 
 A part that was split itself is not done because its own split closed its task. `part_stands` asks for its split first.
 
