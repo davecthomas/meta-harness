@@ -59,6 +59,7 @@ from meta_harness.said import capped
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
     change_gate,
+    chatroom,
     disk_watch,
     earlier_rounds,
     owner_route,
@@ -456,7 +457,10 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
 
     ref = ref_for(info.workflow_id)
     image = str(request.candidate.profile["image"])
+    offer = None
     if request.repo:
+        fresh = info.attempt == 1 and not progress.get("started") and not progress["last_event_id"]
+        checking = chatroom.check(request) if fresh else None
         # A conflict fix's clean merge is a commit the meta-harness makes, so it says where it came from.
         signed = provenance.Provenance(
             provenance.COMMIT, task=request.task_id, run=run_id, model=request.candidate.label
@@ -476,6 +480,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 else None,
             ),
         )
+        offer = chatroom.ready(checking)
         if request.task_id and not request.branch and not request.from_run:
             # The fix of a document Muxxy read from an epic, an issue or an upload adds it as a file: its first commit
             # holds the document as Muxxy read it, the task's seed, made here by the control plane
@@ -542,7 +547,13 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
     try:
         grant_key = await _beating(progress, _issue_grant(tag, request, info.workflow_id))
         async with harness_client.client(box) as client:
-            reattached = await _start_or_reattach(client, tag, request, grant_key, progress, box.url, told)
+            if not box.created:
+                offer = None
+            reattached = await _start_or_reattach(
+                client, tag, request, grant_key, progress, box.url, told, allow_chat_note=offer is not None
+            )
+            if reattached:
+                offer = None
             progress["started"] = True
             activity.heartbeat(progress)
             finished: dict[str, Any] | None = None
@@ -558,8 +569,15 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             )
             try:
                 async for event in harness_client.events_after(client, progress["last_event_id"]):
+                    if event["type"] == "chat_note" and (
+                        type(event.get("id")) is not int or event["id"] <= progress["last_event_id"]
+                    ):
+                        continue
                     progress["last_event_id"] = event["id"]
-                    if event["run_id"] == run_id:
+                    if event["type"] == "chat_note":
+                        if offer and chatroom.send(offer, event):
+                            offer = None
+                    elif event["run_id"] == run_id:
                         _record(progress, event)
                         if request.task_id:
                             _forward(request.task_id, event)
@@ -568,7 +586,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                             print(f"{tag} #{event['id']} {line}", flush=True)
                     activity.heartbeat(progress)
                     heartbeats += 1
-                    if event["run_id"] == run_id and event["type"] == "run_finished":
+                    if event["type"] == "run_finished" and event["run_id"] == run_id:
                         finished = event
                         break
             except asyncio.CancelledError:
@@ -1592,7 +1610,9 @@ async def _kept_cost(tag: str, run_id: str) -> tuple[bool, Decimal | None] | Non
         return None
 
 
-def run_body(request: HarnessRequest, grant_key: str, guidance: str = "") -> dict[str, Any]:
+def run_body(
+    request: HarnessRequest, grant_key: str, guidance: str = "", *, allow_chat_note: bool = False
+) -> dict[str, Any]:
     """The POST /run body: the prompt, the harness profile's run limits and bash allowlist, the thinking level,
     the skills the profile names, the repository's guidance for the system prompt, and whether the run is offered
     the needs_work tool: only a coding task's run and a fix run of its review loop are, since the workflow reads that
@@ -1630,6 +1650,8 @@ def run_body(request: HarnessRequest, grant_key: str, guidance: str = "") -> dic
         body["guidance"] = guidance
     if request.needs_work:
         body["needs_work"] = True
+    if allow_chat_note:
+        body["allow_chat_note"] = True
     return body
 
 
@@ -1657,9 +1679,11 @@ async def _start_or_reattach(
     progress: dict[str, Any],
     harness_url: str,
     guidance: str = "",
+    *,
+    allow_chat_note: bool = False,
 ) -> bool:
     """POST /run. Returns True when the run already existed, so this attempt re-attached to it."""
-    body = run_body(request, grant_key, guidance)
+    body = run_body(request, grant_key, guidance, allow_chat_note=allow_chat_note)
     try:
         status, answer = await client.answered("POST", "/run", json=body)
     except remote.Unreachable as err:

@@ -11,7 +11,7 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
 # Where the service key may be read: this class's module, the event client that signs with it, and the edge,
 # which signs what it forwards.
 KEY_READERS = {"clients.py", "environment.py", "events/client.py", "edge/app.py"}
-BUILDS = re.compile(r"\b(TaskClient|GoalsClient|EventClient|SchedulerClient)\(")
+BUILDS = re.compile(r"\b(TaskClient|GoalsClient|EventClient|SchedulerClient|ChatroomClient)\(")
 
 
 def test_a_service_with_no_key_is_refused_by_name_where_the_call_is_needed(monkeypatch):
@@ -22,6 +22,8 @@ def test_a_service_with_no_key_is_refused_by_name_where_the_call_is_needed(monke
     assert isinstance(raised.value, errors.SettingError)
     assert raised.value.code() == "HarnessConfigError", "the type activities have always failed with"
     assert "Set MH_SERVICE_KEY" in str(raised.value)
+    with pytest.raises(clients.NoServiceKey):
+        clients.chatroom()
     clients.tasks()  # a local stack that uses no service keys
 
 
@@ -52,11 +54,12 @@ def test_only_this_class_builds_a_client():
 
 
 def test_only_the_clients_and_the_edge_reach_a_sibling_service():
-    reaches = re.compile(r"""connect(_sync)?\(\s*["'](tasks|planner|events|scheduler)["']""")
+    reaches = re.compile(r"""connect(_sync)?\(\s*["'](tasks|planner|events|scheduler|chatroom)["']""")
     found = sorted(
         str(path.relative_to(SRC)) for path in SRC.rglob("*.py") if reaches.search(path.read_text(encoding="utf-8"))
     )
     assert found == [
+        "chatroom/client.py",
         "edge/app.py",
         "edge/directory.py",
         "events/client.py",
