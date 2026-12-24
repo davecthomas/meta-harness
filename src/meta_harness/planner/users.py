@@ -478,3 +478,20 @@ def register(
                 user["email"], type(err).__name__, err, extra={"problem": "outside"},
             )  # fmt: skip
         return user
+
+
+def email_kept(conn: psycopg.Connection, email: str) -> list[dict[str, str]]:
+    """The email as the console spells it, of a user who may still sign in. Empty when no such user has it."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(
+            "SELECT email FROM planner.console_user WHERE lower(email) = lower(%s) AND status <> 'deprovisioned'",
+            (email,),
+        )
+        return cur.fetchall()
+
+
+def emails_that_sign_in(conn: psycopg.Connection) -> list[dict[str, str]]:
+    """The email of each user who may still sign in, in order."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT email FROM planner.console_user WHERE status <> 'deprovisioned' ORDER BY email", ())
+        return cur.fetchall()

@@ -25,6 +25,7 @@ from psycopg.rows import dict_row
 from meta_harness import outbound
 from meta_harness import db
 from meta_harness.issue_text import acceptance_checks, issue_paths
+from meta_harness.planner import users
 from meta_harness.trackers.base import (
     ASSIGNEE,
     DONE,
@@ -129,6 +130,11 @@ class OwnTracker:
         with self.connect() as conn, conn.cursor(row_factory=dict_row) as cur:
             cur.execute(query, params)
             return cur.fetchall() if cur.description else []
+
+    def _users(self, read: Callable[..., list[dict[str, str]]], *asked: str) -> list[dict[str, str]]:
+        """The console's users that a read of the planner's gives (planner/users.py)."""
+        with self.connect() as conn:
+            return read(conn, *asked)
 
     def _one(self, ref: str) -> dict[str, Any]:
         found = self._all(f"SELECT {COLUMNS} FROM planner.own_issue WHERE id = %s", (parse_ref(ref),))
@@ -291,8 +297,7 @@ class OwnTracker:
         """Assigns an issue that has no assignee to a console user, by email in any case. A deprovisioned user
         or an email the console does not know is refused before anything is written."""
         issue_id = self._id(ref)
-        query = "SELECT email FROM planner.console_user WHERE lower(email) = lower(%s) AND status <> 'deprovisioned'"
-        found = await asyncio.to_thread(self._all, query, (person.strip(),))
+        found = await asyncio.to_thread(self._users, users.email_kept, person.strip())
         if not found:
             raise unknown_person(ref, person, "the console's users")
         email = found[0]["email"]
@@ -308,8 +313,8 @@ class OwnTracker:
 
     async def people(self, repo: str) -> list[dict[str, str]]:
         """The console's users who may sign in, by email: any of them can be assigned an issue of any repo."""
-        query = "SELECT email FROM planner.console_user WHERE status <> 'deprovisioned' ORDER BY email"
-        return [{"value": row["email"], "label": row["email"]} for row in await asyncio.to_thread(self._all, query, ())]
+        found = await asyncio.to_thread(self._users, users.emails_that_sign_in)
+        return [{"value": row["email"], "label": row["email"]} for row in found]
 
     async def choices(self, setting: str, scope: dict[str, str] | None = None) -> list[dict[str, str]]:
         """What the console offers for a setting: for `assignee`, the console's users who may sign in, by email."""

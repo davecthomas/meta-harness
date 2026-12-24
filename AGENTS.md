@@ -148,6 +148,13 @@ is. Its Classes section lists the main classes.
   that counts every user's work reads as `Work.for_deployment`. A new table that names a goal or a task goes in
   `row_rules.py`. Only `mh migrate` works as the tables' owner (`db.as_owner`). Connections are reused, and
   leaving the `with` block gives one back. `tests/test_db_session.py` fails code that opens one another way.
+- Each table has one owner: the package its schema is named after. `OWNER_EXCEPTIONS` in
+  `tests/test_table_owners.py` names the few other owners. Only the owner's files hold SQL that names the table,
+  besides migrations and the access checks (`owners.py`, `row_rules.py`). Other code calls a function of the owner's
+  and gives it the connection. The function goes in the owner's module that holds that table's queries, or in the
+  owner's `rows.py` when the caller cannot import that module without a loop. A join across owners uses a piece: a
+  constant of the owner's that selects one table's columns. The same test lists each piece and fails code that names
+  another owner's table.
 - Every text written for people to a tracker or the code host goes through
   `outbound.prepare` (`src/meta_harness/outbound/`): it redacts credentials
   when the task policy turns that on, runs
