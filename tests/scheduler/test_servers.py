@@ -818,3 +818,74 @@ def test_a_deployment_with_no_key_for_other_servers_reads_none(monkeypatch):
     monkeypatch.delenv("MH_SERVERS_KEY")
     monkeypatch.setattr(db, "session", lambda *a, **k: pytest.fail("the store was read"))
     assert servers.added_room() == (0, 0, 0)
+
+
+# What a person is shown.
+
+
+DISK = "why = 'its disk is almost full'"
+
+
+@pytest.mark.parametrize(
+    ("columns", "then", "state", "why"),
+    [
+        pytest.param({}, None, "ready", "", id="ready"),
+        pytest.param({"ready": False}, DISK, "not_ready", "its disk is almost full", id="not ready"),
+        pytest.param({"ready": False, "answered": 20}, f"why = '{servers.NO_ANSWER}'", "not_ready", servers.NO_ANSWER,
+                     id="one look failed"),
+        pytest.param({"answered": 61}, None, "not_ready", servers.NOT_HEARD, id="no look was made for a minute"),
+        pytest.param({"commit": "older", "ready": False}, DISK, "updating", "", id="updating, whatever it lacks"),
+        pytest.param({"answered": None, "commit": "", "ready": False}, None, "starting", "", id="it never answered"),
+        pytest.param({"commit": "older", "emptying_at": "2027-01-01"}, None, "finishing", "",
+                     id="being removed, on another commit"),
+        pytest.param({"answered": None, "emptying_at": "2027-01-01"}, None, "finishing", "",
+                     id="being removed before it ever answered"),
+        pytest.param({"commit": "older", "emptying_at": "2027-01-01"}, LOST, "not_answering", "",
+                     id="lost, whatever else it is"),
+    ],
+)  # fmt: skip
+def test_a_server_is_shown_in_the_first_state_that_holds(columns, then, state, why):
+    _server(ONE, **columns)
+    if then:
+        _set(ONE, then)
+    with db.connect(autocommit=True) as conn:
+        main, one = servers.shown(conn)
+    assert (main.name, main.state) == ("Main server", "ready")
+    assert (one.key, one.name, one.state, one.why) == (ONE, "Server 1", state, why)
+
+
+def test_a_server_whose_looks_fail_before_it_ever_answered_is_still_starting():
+    _server(ONE, answered=None, ready=False)
+    _set(ONE, LOST)
+    _set(ONE, "answered_at = NULL")
+    with db.connect(autocommit=True) as conn:
+        assert servers.lost(conn) == [ONE], "no run stays on it"
+        assert [server.state for server in servers.shown(conn)] == ["ready", "starting"]
+
+
+def test_the_servers_are_shown_the_main_one_first_then_by_number_without_the_removed():
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM scheduler.server")
+        assert servers.shown(conn) == [servers.Shown(CONTROL, "Main server", "", 2, "ready", "")], (
+            "before its first look it is what a pass takes it for"
+        )
+    _server("mh-server-10")
+    _server(TWO, room=None)
+    _server(ONE, removed_at="2027-01-01")
+    _server(CONTROL, room=2, address=None, ready=False)
+    _set(
+        CONTROL, "why = 'task sandboxes do not start on it', machine_type = 'e2-highmem-16', answered_at = '2026-01-01'"
+    )
+    with db.connect(autocommit=True) as conn:
+        assert servers.shown(conn) == [
+            servers.Shown(CONTROL, "Main server", "e2-highmem-16", 2, "not_ready", "task sandboxes do not start on it"),
+            servers.Shown(TWO, "Server 2", "", None, "ready", ""),
+            servers.Shown("mh-server-10", "Server 10", "", 7, "ready", ""),
+        ]
+
+
+async def test_what_docker_said_of_a_sandbox_that_did_not_start_is_not_shown():
+    _server(ONE)
+    with db.connect(autocommit=True) as conn:
+        servers.start_failed(conn, ONE, "mh-server-1: the container mh-sandbox-t-1-run-1 is already in use")
+        assert servers.shown(conn)[1].why == servers.NOT_STARTED

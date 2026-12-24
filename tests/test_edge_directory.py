@@ -347,6 +347,7 @@ AREA_REQUESTS = [
     ("POST", "/v1/costs/sizes"),
     ("GET", "/v1/costs/scale"),
     ("GET", "/v1/costs/scale/now"),
+    ("GET", "/v1/costs/scale/servers"),
     ("POST", "/v1/costs/scale/restart"),
     ("POST", "/v1/costs/scale/move-now"),
     ("POST", "/v1/costs/scale/try-again"),
@@ -375,6 +376,7 @@ USER_READS = {
     ("GET", "/v1/sysadmin/health-brief"),
     ("GET", "/v1/costs/scale"),
     ("GET", "/v1/costs/scale/now"),
+    ("GET", "/v1/costs/scale/servers"),
 }
 # A Muxxy dev reads those, and what steers the goals that fix Muxxy: System health's settings, Muxxy Health's
 # problems and the Self-healing system goal.

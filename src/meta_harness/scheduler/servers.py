@@ -24,7 +24,7 @@ import logging
 import math
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
-from typing import Any, LiteralString, NamedTuple
+from typing import Any, Literal, LiteralString, NamedTuple
 
 import psycopg
 from pydantic import BaseModel, ValidationError
@@ -72,6 +72,25 @@ class Listed:
     lost: bool = False
     # The runs that have something on it, whether or not they still hold a place there.
     holds: Collection[str] = ()
+
+
+# How a server stands, for people (shown).
+State = Literal["ready", "starting", "updating", "finishing", "not_answering", "not_ready"]
+# Why a server that was ready takes no run when no look was made for a minute, as while the scheduler is down.
+NOT_HEARD = "Muxxy has not heard from it for a minute"
+
+
+class Shown(NamedTuple):
+    """One server as a person reads it. key: its name in the slots (slots.Held.server). why: said only when it is not
+    ready, "" for every other state."""
+
+    key: str
+    name: str
+    machine_type: str
+    # None: no limit, for a main server that sets none, or not said yet, for one that is starting.
+    room: int | None
+    state: State
+    why: str
 
 
 class Room(NamedTuple):
@@ -143,6 +162,57 @@ def places(held: Mapping[str, Collection[str]], limit: int) -> Places:
             takes = ready and counts and runs == commit != ""
             listed.append(Listed(name, room, ready, counts, takes=takes, lost=lost, holds=holds))
     return Places(listed, held, limit)
+
+
+def shown(conn: psycopg.Connection) -> list[Shown]:
+    """Each server that is not removed, for people: the main server first, then the others by number.
+
+    A server has one state, the first of these that holds, so a state is never said while one before it makes it
+    untrue:
+
+    1. Not answering: it is lost (_LOST), so its runs start again elsewhere, whatever its row last said of it. One that
+       has never answered is not said to have stopped: its looks fail while it starts.
+    2. Finishing its tasks: it is being removed, and gets no new run whatever else it is.
+    3. Starting: it has never answered.
+    4. Updating: it runs another commit than the main server. What it lacks meanwhile is part of the update.
+    5. Not ready, with why.
+    6. Ready: a new run may start on it, by the rule `places` gives runs by.
+
+    The main server is only ready or not. Before its first look it has no row, and is shown as `places` reads it."""
+    rows = conn.execute(
+        "SELECT name, machine_type, room, commit, ready, why, answered_at IS NOT NULL, emptying_at IS NOT NULL, "
+        f"{_LOST}, coalesce({_ANSWERS}, false) FROM scheduler.server WHERE removed_at IS NULL "
+        # A longer number is a larger one, so Server 10 comes after Server 9.
+        "ORDER BY name <> %s, length(name), name",
+        (CONTROL,),
+    ).fetchall()
+    if not rows or rows[0][0] != CONTROL:
+        rows.insert(0, (CONTROL, "", kinds.sandbox_ceiling(), "", True, "", True, False, False, True))
+    found = []
+    for name, machine_type, room, commit, ready, why, has_answered, emptying, is_lost, answers in rows:
+        state: State = "ready"
+        if is_lost and has_answered:
+            state = "not_answering"
+        elif emptying:
+            state = "finishing"
+        elif not has_answered:
+            state = "starting"
+        elif commit != rows[0][3]:
+            state = "updating"
+        elif not ready or not (answers or name == CONTROL):
+            state = "not_ready"
+        # What Docker said of a sandbox that did not start is in System health, and may name the run.
+        said_why = NOT_STARTED if why.startswith(NOT_STARTED) else why or NOT_HEARD
+        found.append(Shown(name, _name_said(name), machine_type, room, state, said_why if state == "not_ready" else ""))
+    return found
+
+
+def _name_said(name: str) -> str:
+    """A server's name for people: "Main server", or "Server 2" for mh-server-2."""
+    if name == CONTROL:
+        return "Main server"
+    number = name.rpartition("-")[2]
+    return f"Server {number}" if number.isdecimal() else name
 
 
 def add(name: str, address: str) -> bool:
