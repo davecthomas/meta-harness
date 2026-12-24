@@ -32,7 +32,8 @@
 #                 runs with no sandbox alive. The task goes on where it stood and ends ready with one run
 #   egress      the per-run sandbox network rules (stack.sh egress-check)
 #   server      a run whose sandbox is on another server, through a sandbox agent with its own folder of runs: each
-#                 call in a run's order, then a whole run whose change comes back (stack.sh server-check)
+#                 call in a run's order, then a whole run whose change comes back (stack.sh server-check). Then a whole
+#                 task, submitted through the Task API, which the scheduler places on that server
 #   cleanup       no per-run sandbox container or network is left
 #
 # The Makefile sets GATEWAY=fake and the fake's port. Each step's output goes
@@ -186,6 +187,10 @@ mkdir -p "$(dirname "$PLANNED_ORIGIN")"
 printf '{"repos": {"%s": {"tracker": "mh", "default_checks": []}}}\n' "$PLANNED_ORIGIN" >"$(dirname "$PLANNED_ORIGIN")/repos.json"
 export MH_REPOS_CONFIG="$(dirname "$PLANNED_ORIGIN")/repos.json"
 export MH_PLANNER_SWEEP_SECONDS=${MH_PLANNER_SWEEP_SECONDS:-5}
+# For the server step: the key a second server's agent is called with, and a main server that holds fewer task sandboxes
+# than that one does, so the scheduler places a task there. No other step has a second server.
+MH_SERVERS_KEY=$("$PY" -c 'import secrets; print(secrets.token_hex(32))')
+export MH_SERVERS_KEY MH_MAX_SANDBOXES=${MH_MAX_SANDBOXES:-12}
 started_services=
 export E2E_STARTED_CHATROOM=
 control_plane_up() {
@@ -196,7 +201,7 @@ control_plane_up() {
   ../../scripts/services.sh start
 }
 
-if { wanted task-api || wanted admission || wanted planned-goal || wanted service-restart || wanted stack-restart; } \
+if { wanted task-api || wanted admission || wanted planned-goal || wanted service-restart || wanted stack-restart || wanted server; } \
   && ! step control-plane control_plane_up; then
   fail "control-plane: expected the events, tasks, planner, scheduler and Chatroom services to start" control-plane
 fi
@@ -236,7 +241,6 @@ if wanted stack-restart; then
     fail "stack-restart: expected a task between its runs to wait through the restart and end ready with one run" stack-restart
   fi
 fi
-[ -z "$started_services" ] || ../../scripts/services.sh stop >/dev/null
 
 if wanted egress; then
   if step egress ./stack.sh egress-check; then
@@ -252,7 +256,13 @@ if wanted server; then
   else
     fail "server" server
   fi
+  if step server-task env REF="e2e-$STAMP-server-task" DEMO=server ./stack.sh run; then
+    pass "server: the scheduler placed a task on another server, whose runs were there, and it became ready with its branch"
+  else
+    fail "server: expected the scheduler to place a task's runs on another server and the task to end ready" server-task
+  fi
 fi
+[ -z "$started_services" ] || ../../scripts/services.sh stop >/dev/null
 
 containers=$(docker ps --all --quiet --filter label=meta-harness.sample=1 | wc -l | tr -d ' ')
 networks=$(docker network ls --quiet --filter label=meta-harness.sample=1 | wc -l | tr -d ' ')

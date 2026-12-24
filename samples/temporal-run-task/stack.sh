@@ -630,6 +630,7 @@ cmd_run() {
   stop_all() {
     [ -z "$worker_pid" ] || stop_group "$worker_pid" worker
     [ -z "$tail_pid" ] || { sleep 1; kill "$tail_pid" 2>/dev/null || true; wait "$tail_pid" 2>/dev/null || true; }
+    [ -z "$agent_pid" ] || { "$PY" placed_task.py remove || true; stop_group "$agent_pid" "sandbox agent"; }
     remove_sandboxes "$REF"
     local other
     for other in $extra_refs; do remove_sandboxes "$other"; done
@@ -810,6 +811,25 @@ cmd_run() {
         || { log "expected no branch pushed to $reads, a repo the task only reads"; exit 1; }
       check_task_events "$task_id"
       log "task $task_id is ready, branch mh/$task_id holds hello.txt, it read $reads, and the event service has its events"
+      ;;
+    server)
+      # A whole task on another server, where the scheduler (make serve at the repo root) places it: that server has
+      # room for more task sandboxes than the main one. This machine plays both, as in server-check.
+      local origin="$RUNS_DIR/$REF/origin.git" other_runs="$RUNS_DIR/$REF/other-server" task_id
+      make_origin "$origin"
+      start_agent "$other_runs" "$("$PY" -c 'from meta_harness import clients; print(clients.server_key("mh-server-1"))')" 20
+      "$PY" placed_task.py add 127.0.0.1:8306
+      task_id=$("$PY" -m meta_harness.cli task create --ref "$REF" --repo "$origin" --path hello.txt \
+        --title "Create hello.txt" --description "Create hello.txt containing one short friendly greeting." \
+        --check "test -s hello.txt" | awk '{print $1}')
+      [ -n "$task_id" ] || { log "the Task API did not create the task"; exit 1; }
+      extra_refs=$task_id
+      log "the Task API created $task_id; waiting for the scheduler to run it"
+      wait_for_status "$task_id" ready
+      git --git-dir "$origin" cat-file -e "mh/$task_id:hello.txt" \
+        || { log "expected branch mh/$task_id with hello.txt in $origin"; exit 1; }
+      "$PY" placed_task.py ran "$task_id" "$other_runs"
+      log "the scheduler placed $task_id on another server, and its change came back and is on branch mh/$task_id"
       ;;
     admission)
       # Two tasks on one repo area, submitted through the Task API and started by nobody here: the
@@ -1158,8 +1178,8 @@ cmd_egress_check() {
 
 agent_up() { curl -fsS "http://127.0.0.1:8306/health" >/dev/null 2>&1; }
 
-# start_agent RUNS KEY: the sandbox agent of another server, whose part this machine plays: with its own folder of runs
-# and its own key, and none of the main server's secrets.
+# start_agent RUNS KEY [ROOM]: the sandbox agent of another server, whose part this machine plays: with its own folder of
+# runs, its own key and room for ROOM task sandboxes, and none of the main server's secrets.
 start_agent() {
   ! agent_up || { log "a sandbox agent already answers on port 8306. Stop it and run this again"; exit 1; }
   log "starting the sandbox agent on port 8306, log: $PWD/sandbox-agent.log"
@@ -1170,7 +1190,7 @@ start_agent() {
     # One name each.
     # shellcheck disable=SC2086
     unset $secrets
-    export RUNS_DIR=$1 MH_SERVICE_KEYS="control:$2"
+    export RUNS_DIR=$1 MH_SERVICE_KEYS="control:$2" MH_MAX_SANDBOXES=${3:-1}
     exec nohup "$PY" -m meta_harness.cli sandbox-agent serve
   ) >sandbox-agent.log 2>&1 </dev/null &
   agent_pid=$!
