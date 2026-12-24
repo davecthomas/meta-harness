@@ -35,18 +35,18 @@ TRUSTED_SECONDS = 30.0
 # What a connection was opened for, which it is lent again for: the process, the database, whether it is autocommit, and
 # the most seconds of a statement when it only reads (reads_only).
 Home = tuple[int, str, bool, float | None]
-_reading: ContextVar[float | None] = ContextVar("reading", default=None)
+_only_reads: ContextVar[float | None] = ContextVar("only_reads", default=None)
 
 
 @contextmanager
 def reads_only(statement_seconds: float) -> Iterator[None]:
     """Work that must change nothing. Every connection opened inside it, those that its reads open for themselves too,
     is read-only in Postgres, so a read that would write fails and says so. So does a statement that takes longer."""
-    token = _reading.set(statement_seconds)
+    token = _only_reads.set(statement_seconds)
     try:
         yield
     finally:
-        _reading.reset(token)
+        _only_reads.reset(token)
 
 
 class Lent(psycopg.Connection):
@@ -122,7 +122,7 @@ def connect(url: str | None = None, *, autocommit: bool = False) -> psycopg.Conn
     is not there is said at once. Leaving its `with` block or closing it gives it back; a block that is not
     autocommit commits as it ends, and rolls back when it raises."""
     # A forked child keeps its own: a connection is never shared between processes.
-    home = (os.getpid(), url or database_url(), autocommit, _reading.get())
+    home = (os.getpid(), url or database_url(), autocommit, _only_reads.get())
     now = time.monotonic()
     while True:
         with _keeping:
