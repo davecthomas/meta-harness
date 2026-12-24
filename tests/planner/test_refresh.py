@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import clients, code_hosts, db, remote, work
-from meta_harness.planner import copies, issue_task, muxxy_devs, ready, refresh, repos, store
+from meta_harness.planner import copies, filings, issue_task, muxxy_devs, ready, refresh, repos, store
 from meta_harness.planner.client import GoalsClient
 from meta_harness.planner.service import create_app
 from meta_harness.scheduler import admission
@@ -497,15 +497,14 @@ def test_a_closed_issue_starts_no_new_work_and_its_open_pull_request_goes_on(wor
         ("Ready", "", "In Progress", False, False),
         ("In Progress", "Ready", "In Progress", True, False),
         ("In Review", "Ready", "In Progress", True, True),
-        ("In Review", "Ready", None, True, False),
-        ("Backlog", "Ready", None, False, True),
+        ("In Review", "Ready", "", True, False),
+        ("Backlog", "Ready", "", False, True),
     ],
     ids=["in its pick-up status", "where Muxxy left it", "moved on", "no record, under way", "no record, moved back"],
 )
 def test_which_status_says_somebody_moved_the_issue(world: World, status, awaits, moved_to, in_progress, away):
     ref = world.issue(status=status, awaits_status=awaits, in_progress=in_progress)
-    link = {"task_id": "t-1", "moved_to": moved_to}
-    assert ready.moved_away(world.tracker.issues[ref], link) is away
+    assert ready.moved_away(world.tracker.issues[ref], moved_to) is away
 
 
 def test_a_workflow_file_the_goal_may_not_change_refuses_the_press_and_says_why(world: World, monkeypatch):

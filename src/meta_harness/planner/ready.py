@@ -59,17 +59,16 @@ def waits(issue: Issue, link: dict[str, Any] | None, part: bool = False, unmoved
     return not (part or link.get("planned_at"))
 
 
-def moved_away(issue: Issue, link: dict[str, Any], part: bool = False) -> bool:
+def moved_away(issue: Issue, moved_to: str) -> bool:
     """Whether somebody moved the issue out of the way of its task, which Muxxy then starts no more by itself: a person's
     press still does. Muxxy moves an issue along as its task works and leaves it there when the task stops, so one in the
-    status Muxxy last put it in (`moved_to`, own_edits.py) stays in work, as does one in its pick-up status. For a link
-    from before Muxxy kept that, any status its tracker counts as work under way does, and so does one that the goal
-    would take in from where it is (`waits`). A project whose pick-up status nobody chose says nothing about a move."""
+    status Muxxy last put it in (moved_to, own_edits.py) stays in work, as does one in its pick-up status. With no
+    moved_to, as for a task from before Muxxy kept it, any status its tracker counts as work under way does. A project
+    whose pick-up status nobody chose says nothing about a move, and neither does an issue that Muxxy itself still has to
+    move (`unmoved`), which the caller asks about."""
     if not issue.awaits_status or unchosen(issue):
         return False
-    if link.get("moved_to"):
-        return issue.status != link["moved_to"]
-    return not issue.in_progress and waits(issue, {**link, "task_id": None}, part)
+    return issue.status != moved_to if moved_to else not issue.in_progress
 
 
 def recorded_only(issue: Issue, link: dict[str, Any] | None, part: bool = False) -> bool:

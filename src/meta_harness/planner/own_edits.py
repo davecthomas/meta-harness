@@ -108,6 +108,12 @@ async def move(writer: Any, ref: str, status: str) -> str:
     return now
 
 
+def starts_from(ref: str, status: str) -> None:
+    """Keeps the status a person's press found the issue in, in place of the one Muxxy last moved it to: the press answers
+    for the move made before it, so the task may start from there. A later move is one more that nobody answered for."""
+    _save(ref, "moved_to", status)
+
+
 async def _read(writer: Any, ref: str) -> Issue | None:
     """The issue as its tracker has it now, None when it cannot be read."""
     try:

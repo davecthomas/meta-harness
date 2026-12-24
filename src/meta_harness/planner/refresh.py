@@ -11,8 +11,9 @@ The text is written as the intake writes it (issue_task.py), with what the plan 
 for (store.waits_of). Its size, spend limit and tier stay. An outsider's edit is held to be read, and until then the
 task keeps the text that was read. An edit starts nothing here, whoever made it.
 
-What the issue then says about a start: the goal's access must reach the workflow files it names, nobody may have moved
-the issue out of the way (ready.moved_away), and the issues it waits for must be closed. A task that goes on at its open
+What the issue then says about a start: it must be open, the goal's access must reach the workflow files it names, nobody
+may have moved it out of the way (ready.moved_away), and the issues it waits for must be closed. A person's press answers
+for a move made before it, and for no later one. A task that goes on at its open
 pull request is asked for none of these, since its work is done and only that pull request is left."""
 
 import asyncio
@@ -25,7 +26,7 @@ from pydantic import BaseModel
 
 from meta_harness import db, errors, inbound, owners, work
 from meta_harness.events.client import Events
-from meta_harness.planner import goal_moves, issue_task, muxxy_devs, ready, store, sweep
+from meta_harness.planner import filings, goal_moves, issue_task, muxxy_devs, own_edits, ready, store, sweep
 from meta_harness.planner.tracker import Issue, Tracker
 from meta_harness.stop_steps.checked import Seen
 from meta_harness.tasks import kinds
@@ -123,23 +124,27 @@ async def refresh(
     person: bool,
 ) -> Found:
     """Gives the task its issue's text and says whether it may start. anew: the start runs the issue's work, where one
-    that goes on at an open pull request does not. person: a person asked for the start, so an issue somebody moved
-    holds nothing."""
+    that goes on at an open pull request does not. person: a person asks for the start now, so an issue somebody moved
+    holds nothing, and its task may start from where the issue is until somebody moves it again."""
     taken = await take(goal, link, task, issue, tracker, tasks, events)
     if taken is None:
         return Found(MOVED)
     if not anew:
         return Found(written=taken.written)
+    if issue.state != "open":
+        return Found(HELD, "its issue is closed. Reopen the issue to start it", written=taken.written)
     if taken.issue is not None:
         why, _ = await issue_task.no_access(task["repo"], issue.paths)
         if why:
             return Found(HELD, why, written=taken.written)
     moved_to = await asyncio.to_thread(_moved_to, issue.ref)
-    part = bool(issue.awaits_status) and await asyncio.to_thread(sweep.split_part, goal["id"], issue.ref)
-    if not person and ready.moved_away(issue, {**link, "moved_to": moved_to}, part):
-        back = moved_to or issue.awaits_status
-        why = f"somebody moved its issue to {issue.status}. Move the issue back to {back} to start it"
-        return Found(HELD, why, written=taken.written)
+    if ready.moved_away(issue, moved_to):
+        if person:
+            await asyncio.to_thread(own_edits.starts_from, issue.ref, issue.status)
+        elif not await asyncio.to_thread(_still_to_move, issue.ref, events):
+            back = moved_to or issue.awaits_status
+            why = f"somebody moved its issue to {issue.status}. Move the issue back to {back} to start it"
+            return Found(HELD, why, written=taken.written)
     # A goal that has ended is swept no more, so nothing would free a task it blocked.
     if goal["status"] not in goal_moves.ENDED:
         waits = [ref for ref in taken.waits if await sweep.is_open(ref, tracker)]
@@ -253,8 +258,21 @@ def _words(task_id: str) -> _Words:
     return _Words(*row) if row else _Words(None, None)
 
 
+def _still_to_move(ref: str, events: Events) -> bool:
+    """Whether the issue is where Muxxy filed it, since its move to the pick-up status failed and is tried again. Nobody
+    moved it then.
+
+    Raises:
+        Unread: The list of those issues could not be read, so who moved this one is not known.
+    """
+    try:
+        return ref in filings.waiting_refs(events)
+    except Exception as err:  # noqa: BLE001 - said as what it is, whatever the event service raised
+        raise Unread("Muxxy could not read which issues it still has to move.") from err
+
+
 def _moved_to(ref: str) -> str:
-    """The status Muxxy last moved the issue to (own_edits.move), "" when it has moved it to none."""
+    """The status the issue's task may start from beside its pick-up status (own_edits.py), "" when none is kept."""
     with db.session(autocommit=True) as conn:
         row = conn.execute("SELECT moved_to FROM planner.issue_link WHERE ref = %s", (ref,)).fetchone()
     return (row[0] if row else None) or ""
