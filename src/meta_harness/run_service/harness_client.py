@@ -45,7 +45,7 @@ async def follow(box: sandbox.Sandbox, run_id: str, prefix: str) -> dict[str, An
     async with client(box) as http:
         try:
             async for event in events_after(http, 0):
-                if event["run_id"] != run_id:
+                if event["type"] == "chat_note" or event["run_id"] != run_id:
                     continue
                 line = describe(event)
                 if line:
@@ -102,7 +102,9 @@ async def follow_task(handle: Any, prefix: str) -> None:
 
 
 def describe(event: dict[str, Any]) -> str | None:
-    """One readable line per event. Heartbeats are not printed."""
+    """One readable line per public event. Heartbeats and private frames are not printed."""
+    if event["type"] == "chat_note":
+        return None
     d = event["data"]
     match event["type"]:
         case "turn_started":

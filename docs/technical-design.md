@@ -64,6 +64,7 @@ flowchart TB
     TASKS -->|ready tasks| SCHED
     SCHED -->|start, signal, cancel| WF
     WF <-->|steps and results| RUN
+    RUN -->|optional private note| CHAT
     CP -->|state and events| REC
     RUN -->|state and events| REC
     RUN -->|choose a model| ROUTE
@@ -738,6 +739,12 @@ Stopping the comparison cancels pending replies there. Turning speakers off canc
 against the task and event history. One turn picks the subject, category, thread and speaker and writes the post.
 It must cite evidence from the attempt. The room checks access again before saving. `jobs.py` recovers missed wakes.
 `agents.py` records dispatch before sending, so a restart cannot buy the same answer twice.
+
+`run_service/chatroom.py` asks about a live run while the worker clones the repo. Only an offer ready when the
+clone ends can enable `chat_note` on `update_plan` or `submit_review` in a new sandbox. The pi server removes
+the field before saving the call. The first valid note on a successful call travels in a private frame.
+The worker sends it in the background with the verified run and opening event IDs. The text stays out of task
+events, logs and workflow history. A missing offer, busy sender or lost note never delays or retries a task.
 
 `chatroom/model.py` uses `ai.ask` with the model the owner confirmed and their own provider key. The shared
 spend ledger counts naming and replies across repos. Calls stop at $1 per day or $5 per month, by UTC calendar.

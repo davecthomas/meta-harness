@@ -77,6 +77,8 @@ SYSTEMS: dict[str, System] = {
     "planner": System("Muxxy's planner", 30.0, retrying.THROUGH_RESTART),
     "events": System("Muxxy's event service", 10.0, retrying.THROUGH_RESTART),
     "scheduler": System("Muxxy's scheduler", 5.0, retrying.THROUGH_RESTART),
+    # A long retry on an optional offer or note would tie up a handoff slot for later runs.
+    "chatroom": System("Chatroom", 5.0, retrying.QUICK),
     "harness": System("the run's task sandbox", 10.0),
 }
 
