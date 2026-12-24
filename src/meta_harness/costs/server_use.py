@@ -110,7 +110,7 @@ def with_tasks(tasks: Any) -> dict[str, Any]:
         else (turn["id"], turn["id"], use.queued[turn["id"]])
         for turn in _next_first(use.runs, queued, owner_of, use.held)
     ]
-    # What is not known of a task the task service leaves out says no turn, so it comes last.
+    # A task the task service leaves out has no priority or owner to give it a turn by, so it comes last.
     unread = sorted((since, task_id) for task_id, since in use.queued.items() if task_id not in rows)
     line += [(task_id, task_id, since) for since, task_id in unread]
     return {
