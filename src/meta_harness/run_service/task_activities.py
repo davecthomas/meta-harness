@@ -303,10 +303,13 @@ def _insert_run(record: AttemptRecord) -> None:
         # When the run worked, what it started from, what it was allowed and the turns it finished, kept beside its cost
         # as it started and as it stopped (activities._keep_start and _keep_end).
         kept = conn.execute(
-            "SELECT started_at, stopped_at, base_sha, limits, turns FROM run_service.run_cost WHERE run_id = %s",
+            "SELECT started_at, stopped_at, base_sha, limits, turns, earlier_turns "
+            "FROM run_service.run_cost WHERE run_id = %s",
             (a.run_id,),
         ).fetchone()
-        started, stopped, base, limits, turns = kept or (None,) * 5
+        started, stopped, base, limits, turns, earlier = kept or (None,) * 6
+        # A run taken up again on a new harness server counts from none there, and its result says only those turns.
+        goes = [count for count in (h.turns if h else turns, earlier) if count is not None]
         conn.execute(
             "INSERT INTO run_service.run (id, task_id, attempt_no, route_tier, candidate, harness_profile, model, "
             "decision, detail, status, end_reason, turns, tokens_in, tokens_out, spent_usd, files_changed, pr_review, "
@@ -325,7 +328,7 @@ def _insert_run(record: AttemptRecord) -> None:
                 a.detail,
                 h.status if h else None,
                 h.end_reason if h else None,
-                h.turns if h else turns,
+                sum(goes) if goes else None,
                 h.tokens_in if h else None,
                 h.tokens_out if h else None,
                 Decimal(a.spent_usd),
