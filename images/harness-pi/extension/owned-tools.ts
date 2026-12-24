@@ -42,12 +42,12 @@ const NOTE_INSTRUCTIONS =
 	" If you made a design choice, found a surprise or have a question worth keeping, add a chat note. " +
 	"Say what happened and why it matters. Skip routine progress. Never make another call just to send a note.";
 
-export type NoteTool = "update_plan" | "submit_review";
+export type NoteTool = "update_plan" | "submit_review" | "plan_summary";
 
-/** Only the chosen tool's declaration for this run changes. pi still validates the checklist or review alone. */
+/** Only the chosen tool's declaration for this run changes. pi still validates the original arguments. */
 export function offerChatNote(tool: Tool, selected?: NoteTool): Tool {
 	if (tool.name !== selected) return tool;
-	const schema = selected === "submit_review" ? ReviewSchema : PlanSchema;
+	const schema = { submit_review: ReviewSchema, update_plan: PlanSchema, plan_summary: PlanSummarySchema }[selected];
 	return {
 		...tool,
 		description: tool.description + NOTE_INSTRUCTIONS,

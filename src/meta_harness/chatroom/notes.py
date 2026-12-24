@@ -23,11 +23,28 @@ from meta_harness.tasks import store as tasks
 from meta_harness.work import Work, current
 
 START = (*performance.RUN_EVENT_TYPES, run_provenance.EVENT_TYPE)
-SOURCES = ("file_changed", "review_submitted", "pull_request_summary")
+SOURCES = ("file_changed", "review_submitted", "pull_request_summary", "plan_summarized")
 # The last tool can finish before its private frame arrives. Use the same window as agents._later.
 GRACE = timedelta(minutes=2)
 # A security review and an already-done check both use kind "review" too.
 TEMPLATES = {"task": ("repo-task-v", "document-improve-v"), "fix": ("fix-v",), "review": ("review-v",)}
+# All three are "task" runs of type "plan". Only the kind and matching prompt distinguish their work.
+PLANNING = {
+    "": ("plan-v1", "planner"),
+    kinds.PLAN_REVIEW: ("plan-review-v1", "plan reviewer"),
+    kinds.DOCUMENT_REVIEW: ("document-review-v1", "document reviewer"),
+}
+
+
+def _role(task: dict, run_kind: str, template: str) -> str | None:
+    """Only a matching task and recorded prompt can say who sent the note."""
+    kind = kinds.of(task)
+    if task["task_type"] == "plan":
+        expected = PLANNING.get(kind)
+        return expected[1] if run_kind == "task" and expected and template == expected[0] else None
+    if kind in (kinds.PLAN_REVIEW, kinds.DOCUMENT_REVIEW) or not template.startswith(TEMPLATES.get(run_kind, ())):
+        return None
+    return "reviewer" if run_kind == "review" else "worker"
 
 
 def _active_user(conn: Connection, owner: str) -> bool:
@@ -76,10 +93,7 @@ def _owned(conn: Connection, owner: str, ids: list[str]) -> dict[str, dict]:
     return {
         row["id"]: {**row, **rooms[0]}
         for row in rows
-        if row["reads"] == []
-        and goals.get(row["goal_id"]) == [row["repo"]]
-        and row["task_type"] not in ("plan", "smoke")
-        and kinds.of(row) not in (kinds.PLAN_REVIEW, kinds.DOCUMENT_REVIEW)
+        if row["reads"] == [] and goals.get(row["goal_id"]) == [row["repo"]] and row["task_type"] != "smoke"
     }
 
 
@@ -205,13 +219,10 @@ def _attempt(task_id: str, run_id: str, target: dict, *, collect: bool = False) 
         and e["position"] < opening["position"]
         and stable_event_id(run_id, "run_prompt", e["payload"]["workflow"]) == start
     ]
-    if (
-        prompt["run_id"] != run_id
-        or span.kind not in TEMPLATES
-        or not isinstance(prompt["template"], str)
-        or not prompt["template"].startswith(TEMPLATES[span.kind])
-        or len(origins) != 1
-    ):
+    if prompt["run_id"] != run_id or not isinstance(prompt["template"], str) or len(origins) != 1:
+        return None
+    role = _role(task, span.kind, prompt["template"])
+    if not role:
         return None
     origin = origins[0]["payload"]
     run_provenance.check(origin, task_id)
@@ -224,7 +235,6 @@ def _attempt(task_id: str, run_id: str, target: dict, *, collect: bool = False) 
         or (span.ended and any(span.ended["payload"].get(k) != origin[k] for k in ("attempt", "candidate")))
     ):
         return None
-    role = "reviewer" if span.kind == "review" else "worker"
     sources = list(_sources(events, opening, span, len(spans) == 1)) if collect else []
     return Attempt(task, goal, start, span.started, span.ended_at, role, origin, sources)
 
@@ -389,12 +399,30 @@ async def receive(task_id: str, run_id: str, start_event_id: str, generation: in
     return None
 
 
+def _plan_items(events: list[dict]) -> Iterator[tuple[dict, str, str]]:
+    """Each plan_summary replaces the previous one. Keep the plan distinct from its open questions."""
+    latest = next((e for e in reversed(events) if e["event_type"] == "plan_summarized"), None)
+    if not latest:
+        return
+    summary = latest["payload"].get("summary")
+    if isinstance(summary, str) and summary.strip():
+        yield latest, "", summary
+    gaps = latest["payload"].get("gaps")
+    if isinstance(gaps, list):
+        for gap in gaps:
+            if isinstance(gap, str) and gap.strip():
+                yield latest, "", f"Open gap: {gap}"
+
+
 def _items(run: Attempt) -> Iterator[tuple[dict, str, str]]:
-    """Only a worker's recorded edits or a reviewer's findings can supply a path. Never open one."""
+    """Read only the records the verified sender produces. Never open a path or read a draft."""
+    if run.role == "planner":
+        yield from _plan_items(run.sources)
+        return
     paths = {}
     for event in run.sources:
         data = event["payload"]
-        if run.role == "reviewer" and event["event_type"] == "review_submitted":
+        if run.role in ("reviewer", "plan reviewer", "document reviewer") and event["event_type"] == "review_submitted":
             for finding in data.get("findings") or []:
                 if not isinstance(finding, dict):
                     continue

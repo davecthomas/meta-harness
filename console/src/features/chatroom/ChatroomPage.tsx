@@ -175,7 +175,12 @@ function Notebook({ room }: { room: Room }) {
               {list.loading && <Center p="sm"><Loader size="sm" /></Center>}
               {!list.notice && !list.loading && !list.entries.length && (
                 <Stack gap="xs" p="md">
-                  <Text size="sm" c="dimmed">{filtered ? "Nothing matches these filters." : log ? "No insights, proposals or decisions yet." : "No messages yet. Pick a repo and start a conversation."}</Text>
+                  <Text size="sm" c="dimmed">
+                    {filtered ? "Nothing matches these filters."
+                      : log ? "No insights, proposals or decisions yet."
+                      : ready(room) ? "No messages yet. Your architects can start a discussion when a planner, worker or reviewer flags a design choice. You don't need to post first."
+                      : "No messages yet. Pick a repo and start a conversation."}
+                  </Text>
                   {phone && filtered && <Button variant="default" onClick={clear}>Clear filters</Button>}
                 </Stack>
               )}

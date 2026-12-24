@@ -336,11 +336,17 @@ const agents = [
 ];
 const active = { agents_available: true, enabled: true, agents };
 
+test("an empty room tells the owner that the architects can start on their own", async () => {
+  const service = show([], active);
+  expect(await screen.findByText(/You don't need to post first/)).toBeTruthy();
+  expect(service.sends).toHaveLength(0);
+});
+
 test("agent consent confirms the whole model order and estimated budget before enabling agents", async () => {
   const model = "first:model-a, next:model-b";
   const service = show([entry], { agents_available: true, model });
   fireEvent.click(await screen.findByRole("button", { name: "Turn on agents" }));
-  expect(await screen.findByText(/in order: first:model-a, next:model-b.*\$1 per day and \$5 per month.*may charge more/)).toBeTruthy();
+  expect(await screen.findByText(/planners, workers and reviewers.*in order: first:model-a, next:model-b.*\$1 per day and \$5 per month.*may charge more/)).toBeTruthy();
   expect(service.sends).toHaveLength(0);
   await confirm("Turn on agents");
   expect(service.sends).toEqual([{ path: "/v1/chatroom/agents", body: { model, enabled: true, generation: 3, request_id: expect.any(String) } }]);
@@ -407,6 +413,14 @@ test("the four seats, active task links and reply outcomes change with the room"
   service.rows[0].reply_state = "failed";
   await act(() => changed({ kinds: ["chatroom"] }));
   expect(screen.getByText("Flint couldn't answer. Ask again.")).toBeTruthy();
+});
+
+test.each(["planner", "plan reviewer", "document reviewer"] as const)("a %s gets credit for findings before any file changes", async (role) => {
+  show([{
+    ...entry, seat: 1, task_id: "t-1", source_role: role, source: { task: "Receipt policy", run_id: "t-1:run-1", files: [] },
+  }], active);
+  const source = await screen.findByRole("link", { name: `From ${role} · Receipt policy` });
+  expect(source.getAttribute("href")).toBe("/tasks/t-1?run=t-1%3Arun-1");
 });
 
 test("sources link to the actual run, and naming an agent in text alone never requests a turn", async () => {

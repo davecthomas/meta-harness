@@ -38,8 +38,8 @@ def check(request: HarnessRequest) -> asyncio.Task[Offer | None] | None:
         or not request.repo
         or not request.guidance
         or request.reads
-        or request.task_type in ("plan", "smoke")
-        or request.task_kind in (kinds.PLAN_REVIEW, kinds.DOCUMENT_REVIEW)
+        or request.task_type == "smoke"
+        or (request.task_type != "plan" and request.task_kind in (kinds.PLAN_REVIEW, kinds.DOCUMENT_REVIEW))
         or not clients.has_key()
     ):
         return None

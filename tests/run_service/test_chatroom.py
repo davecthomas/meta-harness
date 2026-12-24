@@ -221,15 +221,25 @@ async def test_missing_offers_and_reattachments_cannot_deliver_a_replayed_note(
     run.note.assert_not_called()
 
 
+@pytest.mark.parametrize("kind", ["", "plan_review", "document_review"])
+async def test_planning_runs_can_send_a_note_before_any_code_changes(run: Run, kind: str) -> None:
+    run.request = replace(run.request, task_type="plan", task_kind=kind)
+    await run.run()
+    await passes.settled()
+    run.offer.assert_awaited_once_with("task", RUN, "owner/repo")
+    assert run.body["allow_chat_note"] is True
+    run.note.assert_awaited_once_with(OFFER, NOTE)
+
+
 @pytest.mark.parametrize(
     "changes",
     [
         {"task_id": ""},
         {"repo": ""},
-        {"task_type": "plan"},
         {"task_type": "smoke"},
         {"task_kind": "plan_review"},
         {"task_kind": "document_review"},
+        {"task_type": "plan", "reads": ["another/repo"]},
         {"reads": ["another/repo"]},
         {"guidance": False},  # Security review
     ],
