@@ -406,10 +406,18 @@ async def test_woken_turns_start_apart_and_the_timers_turn_answers_a_wake(monkey
     async with Turns("issue_closed") as pass_:
         passes.hear(_event())
         await passes.settled()
-        passes.hear(_event())
+        passes.hear(_event(payload={"repo": "o/r"}))
+        passes.hear(_event("issue_closed", None, actor="pat@example.com", payload={"email": "pat@example.com"}))
         clock.ahead = 3601
         await passes.settled()
-    assert [woken.everything for woken in pass_.woken] == [True, False, True]
+    assert [(woken.everything, woken.by_timer) for woken in pass_.woken] == [(True, True), (False, False), (True, True)]
+    # What the wake named is still said: it changed just now, and no other turn is told.
+    last = pass_.woken[-1]
+    assert (last.goals, last.repos, last.people) == ({"g-1"}, {"o/r"}, {"pat@example.com"})
+    assert {(each.repos, each.people) for each in last.apart} == {
+        (frozenset({"o/r"}), frozenset()),
+        (frozenset(), frozenset({"pat@example.com"})),
+    }
 
 
 async def test_steady_events_do_not_delay_the_timers_turn():
@@ -518,7 +526,7 @@ async def test_a_pass_that_keeps_waking_itself_is_stopped_however_many_timer_tur
             clock.ahead += 3601
             passes.hear(_event(goal="g-2"))
             await passes.settled()
-            assert pass_.woken[-1] == EVERYTHING
+            assert pass_.woken[-1].by_timer
             turns = len(pass_.woken)
             await events.comes_back()
             assert len(pass_.woken) == turns and len(_stops(caplog)) == 2, "it still does it, so it stops at once"
@@ -1248,7 +1256,9 @@ async def test_a_copy_that_does_not_lead_is_not_woken_and_its_first_turn_once_it
             lead.taken, _ = 2, lead.now.set()
             passes.hear(_event())
             await passes.settled()
-            assert pass_.woken == [EVERYTHING, EVERYTHING], "the first turn of each lead looks at everything"
+            assert [woken.by_timer for woken in pass_.woken] == [True, True], (
+                "the first turn of each lead looks at everything"
+            )
 
 
 async def test_a_pass_that_says_neither_what_wakes_it_nor_why_no_event_can_or_both_is_refused_by_name():

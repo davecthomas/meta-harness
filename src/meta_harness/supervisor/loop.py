@@ -295,16 +295,16 @@ class Supervisor:
     async def pass_once(self, now: datetime | None = None, woken: Woken | None = None) -> PassResult:
         """Look at every open task once. Raises only when the tasks cannot be listed at all.
 
-        woken: what an event named, on a turn an event started. That turn decides, saves and acts only for the tasks
-        the event reaches (`reached`), less those left to the timer's turn (`left_to_timer`). It still lists every open
-        task, since where a task stands depends on the tasks it waits for. Every other task keeps its standing, with
-        its tries, and what was read of its pull request."""
+        woken: what events named. What is kept in memory of that is read again on any turn. A turn an event started
+        decides, saves and acts only for the tasks the event reaches (`reached`), less those left to the timer's turn
+        (`left_to_timer`). It still lists every open task, since where a task stands depends on the tasks it waits for.
+        Every other task keeps its standing, with its tries, and what was read of its pull request."""
         now = now or datetime.now(UTC)
         result = PassResult()
         self._workflow_reads, self._raising = {}, {}
         self._health = await self._read_health()
-        if woken is not None:
-            self._forget_named(woken)
+        woken = woken or Woken.on_time(None)
+        self._forget_named(woken)
         found = await asyncio.to_thread(cost_facts.every_task, self.tasks, None, list(OPEN_STATUSES))
         before = await asyncio.to_thread(_standings)
         admitted = await asyncio.to_thread(_admitted)
@@ -313,10 +313,10 @@ class Supervisor:
         # The tasks whose issue left their goal: for each of them, its goal has ended (rules.GOALS "left").
         left = await asyncio.to_thread(membership.gone, found)
         look = found
-        if woken is not None:
+        if not woken.by_timer:
             ids = await asyncio.to_thread(reached, woken, found, before)
             look = [task for task in found if task["id"] in ids and not left_to_timer(task, before.get(task["id"]))]
-            self._forget_stale(woken, look)
+        self._forget_stale(woken, look)
         # Where this pass found each task, and those whose pages it told.
         decided: dict[str, tuple[Decision, str]] = {}
         told: set[str] = set()
@@ -372,7 +372,7 @@ class Supervisor:
             if decision.action and _due(decision, earlier if not changed else None, now):
                 await self._act(task, goal, pull, decision, result, facts)
         await self._save_waits(look, decided, told, now)
-        if woken is not None:
+        if not woken.by_timer:
             return result
         await asyncio.to_thread(_forget, [task["id"] for task in found])
         self._asked = {key: kept for key, kept in self._asked.items() if time.monotonic() - kept[0] < PULL_SECONDS}

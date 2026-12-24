@@ -26,7 +26,7 @@ from meta_harness import ai, db, passes
 from meta_harness.events import client as events_client
 from meta_harness.events import following
 from meta_harness.events.following import Follower
-from meta_harness.planner import plan_holds, reach, repo_pick, service, sizing, store, wakes
+from meta_harness.planner import plan_holds, reach, repo_pick, service, sizing, store, user_keys_api, wakes
 from meta_harness.planner.service import create_app
 from meta_harness.supervisor import diagnose, standing
 from meta_harness.trackers.base import TrackerError
@@ -690,6 +690,20 @@ def test_an_events_turn_of_the_task_manager_leaves_what_the_timers_turn_found(wo
     assert _standing(second) == stood
     assert world.client.app.state.supervised is supervised  # type: ignore[attr-defined]
     assert _turns(TASK_MANAGER)[0] == timers
+
+
+def test_the_timers_turn_reads_again_what_the_event_it_answers_named(world, quiet, monkeypatch):
+    """An event that comes just before the timer is due has no turn of its own."""
+    pat, sam = "pat@example.com", "sam@example.com"
+    monkeypatch.setattr(user_keys_api, "_standing", {each: (9e9, "none") for each in (pat, sam)})
+    world.log.hears = True
+    timers, events = _turns(TASK_MANAGER)
+
+    world.clock.ahead += HOUR + 1
+    world.says("user_key_set", {"provider": "openai"}, actor=pat)
+
+    assert _turns(TASK_MANAGER) == (timers + 1, events)
+    assert set(user_keys_api._standing) == {sam}, "nobody's key but the one the event named"
 
 
 @pytest.fixture

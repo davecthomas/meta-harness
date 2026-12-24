@@ -487,8 +487,9 @@ def _people(event: dict[str, Any]) -> frozenset[str]:
 @dataclass(frozen=True)
 class Woken:
     """Why a pass's turn runs, which the turn of a pass that names event types (`on`) takes. `everything` on the
-    timer's turn, and for an event that names nothing. Otherwise the goals, tasks, issues (their refs), repos and people
-    (their emails) the waking events named: where to look. What to do there is read from the current records."""
+    timer's turn, and for an event that names nothing. The goals, tasks, issues (their refs), repos and people (their
+    emails) are those the waking events named: where to look, or, on a turn that looks at everything, what changed just
+    now. What to do there is read from the current records."""
 
     everything: bool = False
     goals: frozenset[str] = frozenset()
@@ -496,7 +497,7 @@ class Woken:
     issues: frozenset[str] = frozenset()
     repos: frozenset[str] = frozenset()
     people: frozenset[str] = frozenset()
-    # The types of the events that woke it. None on the timer's turn.
+    # The types of the events that woke it. None on the timer's turn, though `several` keeps those of a wake it answers.
     types: frozenset[str] = frozenset()
     # The fields that changed, for an event that says so, such as `status` for a goal's.
     fields: frozenset[str] = frozenset()
@@ -541,6 +542,14 @@ class Woken:
     def by_timer(self) -> bool:
         """Whether the timer started the turn. An event that names nothing means everything too, and is an event."""
         return self.everything and not self.types
+
+    @classmethod
+    def on_time(cls, answers: Woken | None) -> Woken:
+        """The timer's turn: everything, with what the events named that wait for it (answers). The turn answers them, so
+        whatever a pass keeps in memory of what they name is as old for it as for a turn of their own."""
+        if answers is None:
+            return cls(everything=True)
+        return replace(answers, everything=True, types=frozenset(), several=answers.apart)
 
     @property
     def items(self) -> frozenset[Item]:
@@ -810,7 +819,8 @@ class _Wakes:
         if wake is None and not by_timer:
             # Its wake was dropped before the turn began: this copy no longer runs the turns the events asked for.
             return
-        woken = Woken(everything=True) if by_timer or wake is None else wake.woken
+        said = wake.woken if wake is not None else None
+        woken = Woken.on_time(said) if by_timer or said is None else said
         known.by_timer, known.by_event = known.by_timer + by_timer, known.by_event + (not by_timer)
         running = _Turn(self, by_timer, None if by_timer else wake)
         before = _turning.set(running)

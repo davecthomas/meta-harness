@@ -1607,7 +1607,7 @@ def create_app(
             return
         started = datetime.now(UTC)
         try:
-            found = await supervisor.pass_once()
+            found = await supervisor.pass_once(woken=woken)
         except Exception as err:
             last = getattr(app.state, "supervised", None) or {}
             app.state.supervised = {**last, "failed_at": started.isoformat(), "error": f"the pass failed: {err}"}
