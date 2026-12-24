@@ -41,6 +41,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness.config import advanced
 from meta_harness.costs import machine, scale
+from meta_harness.scheduler import slots as sandbox_slots
 
 # What a plan says of the size it picks, beside the one the VM runs (Plan.case).
 KEEP, LARGER, SMALLER, LATER = "keep", "larger", "smaller", "later"
@@ -341,15 +342,7 @@ def read_days(conn: psycopg.Connection, by: Rule, today: date) -> list[Day]:
     has recorded today's first minute, yesterday is the last: today would read as a day with no record, and a smaller
     size would be put off for those seconds each day."""
     first = today - timedelta(days=by.days)
-    wanted = "FILTER (WHERE by_sandbox AND alive + waiting > 0)"
-    rows = conn.execute(
-        "SELECT (minute AT TIME ZONE 'UTC')::date, bool_or(by_sandbox), max(slots), "
-        "count(*) FILTER (WHERE by_sandbox AND waiting > 0), "
-        f"array_agg((extract(epoch FROM minute) / 60)::integer ORDER BY minute) {wanted}, "
-        f"array_agg(alive ORDER BY minute) {wanted}, array_agg(waiting ORDER BY minute) {wanted} "
-        "FROM scheduler.demand_minute WHERE minute >= %s AND minute < %s GROUP BY 1",
-        (_start(first), _start(today + timedelta(days=1))),
-    ).fetchall()
+    rows = sandbox_slots.demand_by_day(conn, _start(first), _start(today + timedelta(days=1)))
     found = {}
     for day, recorded, slots, waited, at, alive, waiting in rows:
         level = held_level(map(Minute, at or [], alive or [], waiting or []), by.minutes)

@@ -1439,3 +1439,20 @@ def titles(conn: psycopg.Connection, task_ids: list[str], with_names: bool = Fal
     """Each of these tasks' id and title. with_names: its short name follows its title."""
     column: LiteralString = "concat_ws(' · ', title, name)" if with_names else "title"
     return conn.execute(f"SELECT id, {column} FROM tasks.task WHERE id = ANY(%s)", (task_ids,)).fetchall()
+
+
+def name_and_title(conn: psycopg.Connection, task_id: str) -> dict[str, Any] | None:
+    """What a task is named from (shown.task_name): its id, its short name and its title."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT id, name, title FROM tasks.task WHERE id = %s", (task_id,))
+        return cur.fetchone()
+
+
+def announced_tasks(
+    conn: psycopg.Connection, left_out: list[str], task_ids: list[str]
+) -> list[tuple[str, str, str | None]]:
+    """The id, status and goal of each task whose status is none of left_out, and of each of task_ids whatever its
+    status."""
+    return conn.execute(
+        "SELECT id, status, goal_id FROM tasks.task WHERE NOT status = ANY(%s) OR id = ANY(%s)", (left_out, task_ids)
+    ).fetchall()

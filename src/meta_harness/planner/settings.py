@@ -5,7 +5,7 @@ defaults among them. A user reads and writes only their own row.
 """
 
 from decimal import Decimal
-from typing import Literal
+from typing import Any, Literal
 
 import psycopg
 from psycopg.types.json import Jsonb
@@ -102,3 +102,10 @@ def write(conn: psycopg.Connection, identity: str, settings: UserSettings) -> Us
             (identity, Jsonb(settings.model_dump(mode="json"))),
         )
     return settings
+
+
+def saved_overrides(conn: psycopg.Connection, identity: str) -> tuple[Any] | None:
+    """The user's overrides as saved, with no default filled in (overrides.of)."""
+    return conn.execute(
+        "SELECT settings->'overrides' FROM planner.user_settings WHERE identity = %s", (identity,)
+    ).fetchone()

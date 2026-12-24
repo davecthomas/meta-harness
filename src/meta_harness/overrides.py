@@ -25,6 +25,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from meta_harness import db, display, user_keys
+from meta_harness.planner import settings
 
 SIZES = ("small", "medium", "large")
 REPO_NAME = re.compile(r"^[\w.-]+/[\w.-]+$")
@@ -53,9 +54,7 @@ def of(user: str | None) -> dict[str, Any]:
         return kept[1]
     try:
         with db.session(autocommit=True) as conn:
-            row = conn.execute(
-                "SELECT settings->'overrides' FROM planner.user_settings WHERE identity = %s", (who,)
-            ).fetchone()
+            row = settings.saved_overrides(conn, who)
     except Exception:  # noqa: BLE001 - the defaults apply; the next read asks again
         return {}
     found = row[0] if row and isinstance(row[0], dict) else {}

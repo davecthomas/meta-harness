@@ -1162,3 +1162,7 @@ def _newer(stop: Stop, later: Sequence[Stop], passed: Told, told: Sequence[Told]
         return True
     fixes = [each for each in since if each.what == "pull_request_summary" and each.says.get("changed") is True]
     return any(fix.at <= passed.at for fix in fixes)
+
+
+# What is noted on a stop after it was written, for a join another owner writes.
+STOPS_TO_JOIN: LiteralString = "SELECT id, task_id, pressed_step, splitting_at, fixed_at FROM tasks.stop"

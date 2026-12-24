@@ -302,3 +302,29 @@ def delete_old() -> None:
         conn.execute(
             "DELETE FROM scheduler.sandbox_slot WHERE released_at < now() - make_interval(days => %s)", (KEPT_DAYS,)
         )
+
+
+def demand_by_day(conn: psycopg.Connection, start: datetime, end: datetime) -> list[tuple[Any, ...]]:
+    """Each UTC day's demand from start until end, for the days with a record: the day, whether any minute counted
+    sandboxes, the most slots, how many minutes had work waiting, and, for each minute that wanted a sandbox, the minute
+    (since the epoch), the sandboxes alive and the work waiting, as three lists in order."""
+    wanted = "FILTER (WHERE by_sandbox AND alive + waiting > 0)"
+    return conn.execute(
+        "SELECT (minute AT TIME ZONE 'UTC')::date, bool_or(by_sandbox), max(slots), "
+        "count(*) FILTER (WHERE by_sandbox AND waiting > 0), "
+        f"array_agg((extract(epoch FROM minute) / 60)::integer ORDER BY minute) {wanted}, "
+        f"array_agg(alive ORDER BY minute) {wanted}, array_agg(waiting ORDER BY minute) {wanted} "
+        "FROM scheduler.demand_minute WHERE minute >= %s AND minute < %s GROUP BY 1",
+        (start, end),
+    ).fetchall()
+
+
+def memory_used(conn: psycopg.Connection, since: datetime) -> tuple[int, int | None, int] | None:
+    """Of the runs that asked for a slot since then and have their memory recorded: how many, the most one used (its
+    sandbox's peak and its database's), and how many sandboxes' peak reached their own limit."""
+    return conn.execute(
+        "SELECT count(*), max(sandbox_peak_bytes + coalesce(database_peak_bytes, 0)), "
+        "count(*) FILTER (WHERE sandbox_peak_bytes >= sandbox_limit_bytes) "
+        "FROM scheduler.sandbox_slot WHERE sandbox_peak_bytes IS NOT NULL AND asked_at >= %s",
+        (since,),
+    ).fetchone()
