@@ -46,6 +46,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, TypeVar, overload
 
 from meta_harness import db, display, errors, said
+from meta_harness.events.types import CHANGES, OWN
 from meta_harness.work import Work
 
 A = TypeVar("A")
@@ -475,24 +476,37 @@ def _one(value: object) -> frozenset[str]:
     return frozenset({str(value)}) if value else frozenset()
 
 
+def _people(event: dict[str, Any]) -> frozenset[str]:
+    """The emails an event names, in lower case: whoever did it, when it changed something of their own (types.OWN),
+    and whoever its payload says it is about, such as the person whose role changed."""
+    theirs = set(CHANGES.get(str(event.get("event_type") or ""), ())) & set(OWN)
+    named = (event.get("actor") if theirs else "", (event.get("payload") or {}).get("email"))
+    return frozenset(str(each).strip().lower() for each in named if each)
+
+
 @dataclass(frozen=True)
 class Woken:
     """Why a pass's turn runs, which the turn of a pass that names event types (`on`) takes. `everything` on the
-    timer's turn, and for an event that names nothing. Otherwise the goals, tasks, issues (their refs) and repos the
-    waking events named: where to look. What to do there is read from the current records."""
+    timer's turn, and for an event that names nothing. Otherwise the goals, tasks, issues (their refs), repos and people
+    (their emails) the waking events named: where to look. What to do there is read from the current records."""
 
     everything: bool = False
     goals: frozenset[str] = frozenset()
     tasks: frozenset[str] = frozenset()
     issues: frozenset[str] = frozenset()
     repos: frozenset[str] = frozenset()
+    people: frozenset[str] = frozenset()
     # The types of the events that woke it. None on the timer's turn.
     types: frozenset[str] = frozenset()
+    # The fields that changed, for an event that says so, such as `status` for a goal's.
+    fields: frozenset[str] = frozenset()
+    # What each event named by itself, when it holds several (`apart`).
+    several: frozenset[Woken] = field(default=frozenset(), compare=False, repr=False)
 
     @classmethod
     def by(cls, event: dict[str, Any]) -> Woken:
-        """What one event names, as the event service's tail gives it. One that names no goal, task, issue or repo
-        means everything. So does one that names a task and has no `goal_id` key: an event service from before the
+        """What one event names, as the event service's tail gives it. One that names no goal, task, issue, repo or
+        person means everything. So does one that names a task and has no `goal_id` key: an event service from before the
         tail gave it answered, and which goal the task is in is not known."""
         payload = event.get("payload") or {}
         types = frozenset({str(event.get("event_type") or "")})
@@ -503,7 +517,9 @@ class Woken:
             tasks=_one(event.get("task_id")),
             issues=_one(payload.get("ref")),
             repos=_one(payload.get("repo")),
+            people=_people(event),
             types=types,
+            fields=frozenset(payload.get("changes") or {}) if isinstance(payload.get("changes"), dict) else frozenset(),
         )
         return found if found.items else replace(found, everything=True)
 
@@ -517,6 +533,7 @@ class Woken:
             tasks=_one(event.get("task_id")),
             issues=_one(payload.get("ref")),
             repos=_one(payload.get("repo")),
+            people=_people(event),
         )
         return found if found.items else replace(found, everything=True)
 
@@ -530,8 +547,20 @@ class Woken:
         """Each thing it names, with its kind; for `everything`, that alone."""
         if self.everything:
             return frozenset({("everything", "")})
-        kinds = {"goal": self.goals, "task": self.tasks, "issue": self.issues, "repo": self.repos}
+        kinds = {
+            "goal": self.goals,
+            "task": self.tasks,
+            "issue": self.issues,
+            "repo": self.repos,
+            "person": self.people,
+        }
         return frozenset((kind, name) for kind, names in kinds.items() for name in names)
+
+    @property
+    def apart(self) -> frozenset[Woken]:
+        """What each of its events named, by itself: a pass that acts on what an event of one type names must not take
+        it from an event of another."""
+        return self.several or frozenset({self})
 
     def __or__(self, other: Woken) -> Woken:
         """What the two name together."""
@@ -541,7 +570,10 @@ class Woken:
             self.tasks | other.tasks,
             self.issues | other.issues,
             self.repos | other.repos,
+            self.people | other.people,
             self.types | other.types,
+            self.fields | other.fields,
+            self.apart | other.apart,
         )
 
 
@@ -650,7 +682,10 @@ class _Wakes:
                 "again until its timer does. To fix: make its turn record an event only when it changed something",
                 self.name,
                 SELF_WAKES,
-                " and ".join(sorted(f"{kind} {name}".strip() for kind, name in over)),
+                # A person's email stays out of the log.
+                " and ".join(
+                    sorted("a person" if kind == "person" else f"{kind} {name}".strip() for kind, name in over)
+                ),
                 ", ".join(sorted(frozenset().union(*over.values()))),
                 extra={"problem": "defect"},
             )

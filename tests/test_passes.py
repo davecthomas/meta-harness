@@ -344,6 +344,32 @@ async def test_an_event_that_names_nothing_or_a_task_whose_goal_is_not_known_mea
     assert passes.Woken.by(of_no_goal) == passes.Woken(tasks=frozenset({"t-1"}), types=frozenset({"issue_closed"}))
 
 
+def test_an_event_names_the_person_who_changed_something_of_their_own_and_the_one_it_is_about():
+    def people(event_type: str, actor: str | None, **payload: Any) -> frozenset[str]:
+        return passes.Woken.by(_event(event_type, None, actor=actor, payload=payload)).people
+
+    assert people("user_key_set", " Pat@Example.com ", provider="openai") == {"pat@example.com"}
+    assert people("github_connected", "pat@example.com", login="pat") == {"pat@example.com"}
+    # The sysadmin who changed the role waits for nothing.
+    assert people("user_role_changed", "ada@example.com", email="Pat@example.com", to="muxxy_dev") == {
+        "pat@example.com"
+    }
+    assert people("issue_closed", "pat@example.com", ref="o/r#1") == frozenset()
+    key = _event("user_key_set", None, actor="pat@example.com", payload={"provider": "openai"})
+    assert not passes.Woken.by(key).everything, "one new key is no reason to look at every task"
+
+
+def test_what_several_events_name_together_is_told_apart_by_event():
+    """A merge in one repo beside a base check in another must not reach every task in the first."""
+    merge = passes.Woken.by(_event("pull_request_merged", None, task_id="t-1", payload={"repo": "o/a"}))
+    check = passes.Woken.by(_event("base_check_ran", None, payload={"repo": "o/b"}))
+    goal = passes.Woken.by(_event("goal_changed", "g-1", payload={"changes": {"max_usd": {"to": 5}}}))
+
+    assert merge.apart == {merge}
+    assert (merge | check | goal).apart == {merge, check, goal}
+    assert (merge | check | goal).repos == {"o/a", "o/b"} and (merge | goal).fields == {"max_usd"}
+
+
 async def test_ten_events_during_a_turn_make_one_more_turn():
     release, started = asyncio.Event(), asyncio.Event()
 
