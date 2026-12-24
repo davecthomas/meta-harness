@@ -161,6 +161,10 @@ is. Its Classes section lists the main classes.
   on a string that breaks either skill. A warning or error log message keeps
   its words once merged, since System health knows a problem by them
   (`problems.signature`).
+- Every pull request description goes through the speak-simply skill
+  (`config/skills/speak-simply/`) before the pull request opens, and again
+  each time the description changes: run the skill on it and use the rewrite.
+  Keep the file, function and setting names a reviewer needs.
 - A call to the code host goes through `code_hosts.of(work)` (`src/meta_harness/code_hosts/`): one interface,
   `CodeHost`, and its GitHub adapter, which reads whose access to use from `Work.acts_as`. A test replaces a
   method on `code_hosts.GitHub`. No other code calls GitHub's API except the GitHub tracker and the two token
