@@ -8,10 +8,11 @@ from typing import Any
 
 import pytest
 
-from meta_harness import db, errors
+from meta_harness import db, errors, remote
 from meta_harness.stop_steps import checked, stops
 from meta_harness.stop_steps.checked import Seen
 from meta_harness.tasks import refreshing, store
+from meta_harness.tasks.client import TaskApiError
 
 from .test_read_only_tasks import _for
 from .test_stop_routes import PR, _move, _of, _stops, nobody_asking  # noqa: F401
@@ -281,6 +282,34 @@ def test_only_a_persons_press_is_refused_for_what_its_issue_says(api, monkeypatc
     refused = _press(api, task_id, owner)
     assert (refused.status_code, refused.json()["detail"]) == (409, "Nothing was started: somebody moved its issue")
     assert _drive(api, task_id).status_code == 202
+
+
+@pytest.mark.parametrize("start", ["press", "drive"])
+def test_a_start_is_refused_while_the_planner_does_not_answer(api, monkeypatch, start: str):  # noqa: F811
+    owner = person("user")
+    task_id = _of(owner, api)
+
+    def down(*_: Any) -> dict[str, Any]:
+        raise remote.Unreachable("planner", "/v1/refresh")
+
+    monkeypatch.setattr(refreshing, "ask", down)
+    refused = _press(api, task_id, owner) if start == "press" else _drive(api, task_id)
+    assert refused.status_code == 502
+    assert refused.json()["detail"] == (
+        "Muxxy could not check the task's issue, so nothing was started. Try again in a minute"
+    )
+    assert (_read(api, task_id)["status"], _read(api, task_id)["retries"]) == ("failed", 0)
+
+
+def test_a_planner_from_before_the_refresh_starts_the_task_with_the_text_it_has(api, monkeypatch):  # noqa: F811
+    owner = person("user")
+    task_id = _of(owner, api)
+
+    def unknown(*_: Any) -> dict[str, Any]:
+        raise TaskApiError(404, "Not Found")
+
+    monkeypatch.setattr(refreshing, "ask", unknown)
+    assert _press(api, task_id, owner).status_code == 202
 
 
 # An issue submitted again

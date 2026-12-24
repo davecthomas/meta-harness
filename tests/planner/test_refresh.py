@@ -9,13 +9,14 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import code_hosts, db, remote, work
+from meta_harness import clients, code_hosts, db, remote, work
 from meta_harness.planner import copies, issue_task, muxxy_devs, ready, repos, store
 from meta_harness.planner.service import create_app
-from meta_harness.stop_steps import stops
+from meta_harness.stop_steps import checked, stops
+from meta_harness.stop_steps.checked import Seen
 from meta_harness.tasks import refreshing
 from meta_harness.tasks import service as task_service
-from meta_harness.tasks.client import TaskClient
+from meta_harness.tasks.client import StartRefused, TaskClient
 from meta_harness.trackers.base import TrackerError
 
 from tasks.test_task_service import CheckedEvents
@@ -33,6 +34,8 @@ from .test_planner import (  # noqa: F401
 )
 
 pytestmark = pytest.mark.db
+
+ASK = refreshing.ask  # as deployed: conftest.py replaces it for every test
 
 SERVICE = {"Authorization": "Bearer svc"}
 PERSON = {**SERVICE, "X-MH-Actor": "dave", "X-MH-Role": "admin"}
@@ -112,8 +115,7 @@ class World:
 
     def look(self, ref: str, anew: bool = True, person: bool = False) -> dict[str, Any]:
         """The scheduler's look at a queued task, before it starts."""
-        with refreshing.READS.run():
-            return refreshing.ask(self.task(ref)["id"], anew, person)
+        return refreshing.ask(self.task(ref)["id"], anew, person)
 
     def told(self, ref: str) -> list[str]:
         """What was noted on the stops of the issue's task."""
@@ -164,7 +166,8 @@ def world(monkeypatch) -> Iterator[World]:
         sweep_seconds=0,
         titler=_no_title,
     )
-    monkeypatch.setattr(refreshing, "ask", lambda task_id, anew, person: goals.refresh(task_id, anew, person))
+    monkeypatch.setattr(clients, "planner", lambda: goals)
+    monkeypatch.setattr(refreshing, "ask", ASK)
     with TestClient(task_app, raise_server_exceptions=False) as task_api:
         monkeypatch.setattr(tasks.http, "call", _through(task_api, "tasks"))
         with TestClient(planner_app, raise_server_exceptions=False) as planner:
@@ -439,6 +442,69 @@ def test_a_task_whose_issue_is_gone_from_its_tracker_starts_with_the_text_it_has
     world.tracker.fails = TrackerError("no such issue", retryable=False, status=404)
     assert world.press(ref).status_code == 202
     assert (world.task(ref)["status"], world.task(ref)["description"]) == ("queued", "It breaks.")
+
+
+# A task that moves while its issue is looked at
+
+
+def _cancels_before(world: World, monkeypatch: pytest.MonkeyPatch, call: str) -> None:
+    """A person cancels the task after the planner read it and just before this call of the planner's reaches it."""
+    plain = getattr(world.tasks, call)
+    end = world.tasks.set_status
+
+    def moved(task_id: str, *args: Any, **said: Any) -> Any:
+        end(task_id, "canceled", "a person canceled it")
+        return plain(task_id, *args, **said)
+
+    monkeypatch.setattr(world.tasks, call, moved)
+
+
+def test_the_task_managers_start_says_what_it_read_and_is_refused_once_the_task_moved(world: World):
+    task = world.failed(world.issue())
+    seen = Seen.of(task)
+    assert world.tasks.drive(task["id"], "retry", "it is fixed", seen=seen)["status"] == "queued"
+    with pytest.raises(StartRefused) as refused:
+        world.tasks.drive(task["id"], "retry", "it is fixed", seen=seen)
+    assert (str(refused.value), refused.value.next, refused.value.answers()) == (checked.CHANGED, [], 409)
+
+
+def test_a_task_canceled_as_its_new_text_arrives_keeps_its_text_and_stays_canceled(world: World, monkeypatch):
+    swept, asked = world.issue(), world.issue()
+    world.failed(swept)
+    world.tracker.change(swept, body="Fix the cap instead.")
+    _cancels_before(world, monkeypatch, "take_text")
+    assert world.sweep()["errors"] == []
+    assert (world.task(swept)["status"], world.task(swept)["description"]) == ("canceled", "It breaks.")
+    world.tracker.change(asked, body="Fix the cap instead.")
+    assert world.look(asked)["state"] == "moved"
+    assert (world.task(asked)["status"], world.task(asked)["description"]) == ("canceled", "It breaks.")
+
+
+def test_a_task_canceled_as_it_is_blocked_or_freed_stays_canceled(world: World, monkeypatch):
+    held, freed, other = world.issue(), world.issue(), world.issue()
+    waits = f"It breaks.\n\nDepends on: #{other.rsplit('#', 1)[1]}"
+    world.tracker.change(freed, body=waits)
+    world.sweep()
+    assert world.task(freed)["status"] == "blocked"
+    world.tracker.change(held, body=waits)
+    with monkeypatch.context() as patch:
+        _cancels_before(world, patch, "set_status")
+        assert world.look(held)["state"] == "blocked" and world.task(held)["status"] == "canceled"
+        world.tracker.change(other, state="closed")
+        swept = world.sweep()
+    assert (swept["errors"], swept["unblocked"]) == ([], [])
+    assert world.task(freed)["status"] == "canceled"
+
+
+def test_a_canceled_task_taken_up_again_waits_for_what_its_issue_names_now_and_is_freed(world: World):
+    ref, other = world.issue(), world.issue()
+    world.sweep()
+    world.tasks.set_status(world.task(ref)["id"], "canceled", "its goal was paused")
+    world.tracker.change(ref, body=f"It breaks.\n\nDepends on: #{other.rsplit('#', 1)[1]}")
+    assert world.sweep()["errors"] == []
+    assert (world.task(ref)["status"], world.link(ref)["depends_on"]) == ("blocked", [other])
+    world.tracker.change(other, state="closed")
+    assert ref in world.sweep()["unblocked"] and world.task(ref)["status"] == "queued"
 
 
 # What a sweep reads
