@@ -58,7 +58,6 @@ VM's services' and the edge's logs from Cloud Logging (meta_harness.edge.logs).
 
 import asyncio
 import logging
-import subprocess
 import time
 from collections.abc import Callable
 from datetime import datetime
@@ -88,7 +87,7 @@ from meta_harness.edge.logs import (
     read_logs,
     time_range,
 )
-from meta_harness.run_service.paths import REPO_ROOT
+from meta_harness.run_service.paths import REPO_ROOT, deployed_commit
 from meta_harness import errors
 from meta_harness import environment
 from meta_harness import inbound
@@ -169,17 +168,6 @@ REFUSALS: dict[int, tuple[int, str]] = {
 
 def operators_from_env() -> set[str]:
     return {o.strip().lower() for o in environment.MH_CONSOLE_OPERATORS().split(",") if o.strip()}
-
-
-def deployed_commit() -> str | None:
-    """MH_COMMIT, which the release stack sets to the deployed commit, else the local checkout's HEAD."""
-    if commit := environment.MH_COMMIT():
-        return commit
-    try:
-        out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return out.stdout.strip() or None
 
 
 def admins_from_env() -> set[str]:

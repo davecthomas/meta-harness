@@ -22,7 +22,7 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
 
-from meta_harness import charter, clients, environment, fallback, local_repos, prompts
+from meta_harness import charter, clients, environment, errors, fallback, local_repos, prompts
 from meta_harness.config import advanced
 from meta_harness.config import skills as shipped_skills
 from meta_harness.outbound import rules as writing_rules
@@ -213,6 +213,11 @@ async def main() -> None:
         provenance_headers.check_settings()
     except RuntimeError as err:
         print(f"[worker] the provenance header settings are not usable: {err}", flush=True)
+        sys.exit(1)
+    try:
+        clients.check_servers_key()
+    except errors.SettingError as err:
+        print(f"[worker] the key for added servers is not usable: {err}", flush=True)
         sys.exit(1)
     try:
         local_repos.check_settings()

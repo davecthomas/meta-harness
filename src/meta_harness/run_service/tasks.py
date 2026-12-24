@@ -32,7 +32,7 @@ from temporalio.exceptions import CancelledError
 from temporalio.service import RPCError
 
 from meta_harness import errors
-from meta_harness.run_service import harness_client, run_grants, sandbox
+from meta_harness.run_service import harness_client, run_grants, run_server, sandbox
 from meta_harness.run_service.shared import TEMPORAL_ADDRESS, TEMPORAL_NAMESPACE, RunTaskResult, workflow_id_for
 from meta_harness.run_service.workflows import RunTask
 
@@ -147,7 +147,7 @@ async def _harness_get(path: str, run_id: str | None) -> dict[str, Any] | None:
     if not run_id:
         return None
     try:
-        box = await sandbox.find(run_id)
+        box = await (await run_server.sandboxes(run_id)).find(run_id)
     except sandbox.SandboxError:
         return None
     if box is None:

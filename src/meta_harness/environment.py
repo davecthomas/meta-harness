@@ -89,6 +89,8 @@ MH_SANDBOX_SERVICES = Setting("MH_SANDBOX_SERVICES")
 # Where the scheduler answers. The run service records each sandbox's slot with it (scheduler/client.py), and the
 # edge forwards the kill switch to it.
 MH_SCHEDULER_URL = Setting("MH_SCHEDULER_URL", "http://127.0.0.1:8304")
+# The secret each added server's own key is made from (clients.server_key). Only the main server holds it.
+MH_SERVERS_KEY = Setting("MH_SERVERS_KEY")
 MH_SERVICE_KEY = Setting("MH_SERVICE_KEY")
 MH_SESSION_KEY = Setting("MH_SESSION_KEY")
 MH_SKILLS_DIR = Setting("MH_SKILLS_DIR")

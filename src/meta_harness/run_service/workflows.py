@@ -247,7 +247,8 @@ PREPARE_TIMEOUT = timedelta(seconds=30)
 PREPARE_RETRY = RetryPolicy(maximum_attempts=3)
 ROUTE_TIMEOUT = timedelta(seconds=60)
 ROUTE_RETRY = RetryPolicy(maximum_attempts=3, non_retryable_error_types=["HarnessConfigError"])
-CLEANUP_TIMEOUT = timedelta(seconds=60)
+# Long enough for a run's files to come back from its server first (activities.FILES_BACK_SECONDS).
+CLEANUP_TIMEOUT = timedelta(minutes=5)
 PUBLISH_TIMEOUT = timedelta(minutes=2)
 PUBLISH_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_attempts=3)
 # A run_harness attempt may take its profile's max_minutes plus this much: the clone, the per-run

@@ -247,7 +247,7 @@ async def pack_back(into: IO[bytes], ref: str, run_id: str, limit: int) -> None:
         # read_git makes the same check for a repository in the workspace as run_git, and gives the names' own bytes.
         ask = ("ls-files", "-z", "--cached", "--others", "--exclude-standard")
         try:
-            names, cut = await code_hosts.github.read_git(git_dir, workspace, *ask, limit=NAMES_BYTES)
+            names, cut = await code_hosts.read_git(git_dir, workspace, *ask, limit=NAMES_BYTES)
         except code_hosts.CodeHostError as err:
             raise (FilesError if err.retryable else Unpackable)(str(err)) from err
         # Three times for a file in conflict, which git keeps in three versions. A folder's name ends in a slash.
