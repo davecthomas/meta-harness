@@ -198,9 +198,10 @@ ONE, TWO = {"mh-server-1": "e2-highmem-8"}, {"mh-server-1": "e2-highmem-8", "mh-
 
 @pytest.fixture
 def added(conn: psycopg.Connection) -> psycopg.Connection:
-    """Two added servers, both there."""
+    """Two added servers, both there, beside the main one, which holds task sandboxes too."""
     conn.execute("DELETE FROM scheduler.server")
     conn.execute("DELETE FROM scheduler.sandbox_slot")
+    conn.execute("INSERT INTO scheduler.server (name, address, room, ready) VALUES ('control', NULL, 2, true)")
     servers.there_are({"mh-server-1": ("10.10.1.2", "e2-highmem-8"), "mh-server-2": ("10.10.1.3", "n2-highmem-8")})
     return conn
 
@@ -266,7 +267,7 @@ def test_a_server_a_later_ask_keeps_gets_runs_again_and_so_does_one_whose_remova
 
     restart.ask_servers(added, {}, "ada", T0 + timedelta(minutes=2))
     assert _going(added) == ["mh-server-1", "mh-server-2"]
-    # An ask for none is an ask: the deploy removes them all.
+    # An ask for none is an ask: the deploy removes them all. The main server is no part of any, and keeps its runs.
     assert [restart.servers_for_deploy(added, T0) for _ in range(restart.MAX_TRIES + 1)] == [{}, {}, {}, None]
     assert _going(added) == [], "nothing asks for them to go any more"
 
@@ -329,7 +330,8 @@ def test_the_deploys_command_records_which_servers_there_are(added: psycopg.Conn
     }
     assert _mh("--there", json.dumps(there)) == "recorded: mh-server-1, mh-server-3\n"
     rows = added.execute(
-        "SELECT name, address, machine_type, removed_at IS NULL FROM scheduler.server ORDER BY name"
+        "SELECT name, address, machine_type, removed_at IS NULL FROM scheduler.server WHERE name <> 'control' "
+        "ORDER BY name"
     ).fetchall()
     assert rows == [
         ("mh-server-1", "10.10.1.2", "e2-highmem-8", True),
@@ -339,3 +341,36 @@ def test_the_deploys_command_records_which_servers_there_are(added: psycopg.Conn
 
     refused = CliRunner().invoke(cli.main, ["deploy", "servers", "--there", '["mh-server-1"]'])
     assert refused.exit_code == 2 and "give JSON such as" in refused.output
+
+
+def _there(conn: psycopg.Connection) -> list[str]:
+    """The added servers the scheduler has, but for the ones that are gone."""
+    rows = conn.execute(
+        "SELECT name FROM scheduler.server WHERE removed_at IS NULL AND name <> 'control' ORDER BY name"
+    ).fetchall()
+    return [name for (name,) in rows]
+
+
+def test_a_deploys_list_drops_no_server_that_still_answers_and_that_no_ask_removes(added: psycopg.Connection) -> None:
+    """Google Cloud's list, wrongly read as empty, would start that server's runs again elsewhere for nothing."""
+    one = json.dumps({"mh-server-1": {"address": "10.10.1.2", "machine_type": "e2-highmem-8"}})
+    three = json.dumps({"mh-server-3": {"address": "10.10.1.4", "machine_type": "e2-highmem-8"}})
+    added.execute("UPDATE scheduler.server SET answered_at = now()")
+    for told, reads in (
+        (one, "Google Cloud listed Server 1, but Server 2 still answers."),
+        ("{}", "Google Cloud listed no server that holds only task sandboxes, but Server 1, Server 2 still answer."),
+        (three, "Google Cloud listed Server 3, but Server 1, Server 2 still answer."),
+    ):
+        kept = CliRunner().invoke(cli.main, ["deploy", "servers", "--there", told])
+        assert kept.exit_code == 1 and kept.stdout.startswith(reads) and "Run the deploy again." in kept.stdout
+        assert len(kept.stdout.splitlines()) == 1, "the deploy's issue quotes it"
+        assert _there(added) == ["mh-server-1", "mh-server-2"], "nothing is recorded, a new one neither"
+
+    # One an ask removes may still answer as the deploy deletes it.
+    restart.ask_servers(added, ONE, "ada", T0)
+    _mh("--there", one)
+    assert _there(added) == ["mh-server-1"]
+    # One that has not answered for a minute is gone, whoever deleted it.
+    added.execute("UPDATE scheduler.server SET answered_at = now() - interval '61 seconds'")
+    _mh("--there", "{}")
+    assert _there(added) == []
