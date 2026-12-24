@@ -51,6 +51,8 @@ def test_each_pull_request_of_a_task_has_its_own_recorded_end(conn):
             "SELECT pr_url, outcome FROM planner.ended_pull_request WHERE task_id = %s ORDER BY pr_url", (task,)
         ).fetchall()
         assert rows == [(_url(1), "closed"), (_url(2), "merged")]
+        assert store.pull_request_ends(conn, {task: _url(2)}) == {task: "merged"}
+        assert store.pull_request_ends(conn, {task: _url(1)}) == {task: "closed"}
         # Only a merge counts as merged: a failed task whose pull request merged closes (planner/sweep.py).
         assert store.merged_pull_requests(conn, {task: _url(2)}) == {task}
         assert store.merged_pull_requests(conn, {task: _url(1)}) == set()
@@ -69,6 +71,7 @@ def test_an_end_kept_by_task_counts_only_for_a_task_with_none_kept_by_pull_reque
 
         assert store.ended_pull_requests(conn, {old: _url(7), both: _url(2)}) == {old}
         assert store.ended_pull_requests(conn, {both: _url(1)}) == {both}
+        assert store.pull_request_ends(conn, {old: _url(7)}) == {old: "merged"}
     finally:
         conn.execute("DELETE FROM planner.pull_request_end WHERE task_id = ANY(%s)", ([old, both],))
         conn.execute("DELETE FROM planner.ended_pull_request WHERE task_id = ANY(%s)", ([old, both],))

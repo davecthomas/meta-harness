@@ -51,7 +51,7 @@ interface Kept {
   // already heard.
   fresh: boolean;
   timer: ReturnType<typeof setInterval> | undefined;
-  // The read that follows a failed one.
+  // The read that follows a failed one, or an answer the service is already replacing (`renewing`).
   again: ReturnType<typeof setTimeout> | undefined;
   // The error the last failed read ended with, for `fresh` to reject with whole.
   failure?: unknown;
@@ -121,6 +121,10 @@ function drop(path: string, found: Kept): void {
 
 // How long after a read fails it is read again, while a part shows it: no change may come to read it sooner.
 export const READ_AGAIN_MS = 30_000;
+// How long after an answer that says `renewing` it is read again. A service that keeps a slow answer serves its last
+// one while it builds the next (kept.py `at_once`), and no event says when the next is built.
+export const RENEWED_MS = 1000;
+const renewing = (data: unknown): boolean => (data as { renewing?: unknown } | null)?.renewing === true;
 // What a part says under a read that failed: the store reads it again by itself, so nobody needs to reload.
 export const READS_AGAIN = `The page tries again in ${READ_AGAIN_MS / 1000} seconds.`;
 
@@ -200,11 +204,21 @@ function land(found: Kept, data: unknown, at: number): void {
   found.failure = undefined;
   clearTimeout(found.again);
   found.again = undefined;
+  if (renewing(data)) readLater(found, RENEWED_MS);
   for (const other of told) for (const tell of other.watching) tell();
   for (const other of lacking) {
     if (other.watching.size) void read(other, true);
     else drop(keyOf(other.read), other);
   }
+}
+
+// Reads `found` again after `ms`, while a part shows it: no change comes to say when.
+function readLater(found: Kept, ms: number): void {
+  clearTimeout(found.again);
+  found.again = setTimeout(() => {
+    found.again = undefined;
+    if (found.watching.size && (!hidden() || found.read.about.always)) void read(found);
+  }, ms);
 }
 
 // Reads what `found` holds. Two reads at once are one. changed: something changed, so a read that left earlier
@@ -240,11 +254,7 @@ function read(found: Kept, changed = false): Promise<void> {
       if (!(err instanceof ApiError)) console.error(`${found.read.path}: ${found.read.post ? "search failed" : String(err)}`);
       found.failure = err;
       found.shown = { ...found.shown, error: errorText(err), more: errorMore(err), status: err instanceof ApiError ? err.status : undefined, fixField: err instanceof ApiError ? err.fixField || undefined : undefined, loading: false, refreshing: false };
-      clearTimeout(found.again);
-      found.again = setTimeout(() => {
-        found.again = undefined;
-        if (found.watching.size && (!hidden() || found.read.about.always)) void read(found);
-      }, READ_AGAIN_MS);
+      readLater(found, READ_AGAIN_MS);
       for (const tell of found.watching) tell();
       // A row read alone for the lists that hold it: those lists, which parts show, are read whole instead.
       if (!found.watching.size) for (const list of holding(found)) void read(list, true);
@@ -712,7 +722,7 @@ if (typeof document !== "undefined") {
       return tell(rowsNamed);
     }
     if (heard.length) void changed(heard);
-    for (const found of kept.values()) if (found.watching.size && (found.every > 0 || found.shown.error)) void read(found, true);
+    for (const found of kept.values()) if (found.watching.size && (found.every > 0 || found.shown.error || renewing(found.shown.data))) void read(found, true);
   });
 }
 

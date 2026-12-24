@@ -46,6 +46,8 @@ def conn():
     with db.connect(autocommit=True) as conn:
         for table in TABLES:
             conn.execute(f"DELETE FROM {table}")
+        # A drain that a deploy ended in another file's test is later than NOW, so it would end this file's deploys.
+        admission.set_draining(False, "test", None)
         yield conn
         for table in TABLES:
             conn.execute(f"DELETE FROM {table}")

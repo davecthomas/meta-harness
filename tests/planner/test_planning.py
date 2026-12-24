@@ -866,12 +866,12 @@ class GitHubIssues(WritingTracker):
 
         return parse_ref(ref)[0]
 
-    async def set_status(self, ref: str, status: str) -> bool:
+    async def set_status(self, ref: str, status: str) -> str:
         """Closes the issue for the done status, as GitHub does."""
         from dataclasses import replace
 
         self.issues[ref] = replace(self.issues[ref], state="closed")
-        return True
+        return status
 
 
 @pytest.fixture

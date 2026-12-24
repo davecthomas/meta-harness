@@ -86,11 +86,17 @@ ROWS = (
     Row("The Task Manager decides who has a task", ("task_standing",), owes=OWNER),
     Row("A task stops, with no step left that Muxxy takes by itself", ("task_stopped",)),
     Row(
+        "A person presses a step on a stopped task, its issue is being split, or its error is fixed",
+        announced.NOTED,
+        {TASK_MANAGER: "looks at the task again"},
+        owes=OWNER,
+    ),
+    Row(
         "A pull request merges or closes",
         ("pull_request_merged", "pull_request_closed"),
         {
             GOAL_TURN: "files the follow-ups of a merge",
-            TASK_MANAGER: "looks at the tasks that waited on the merge",
+            TASK_MANAGER: "looks at the task, and at those that waited on the merge",
         },
         owes=OWNER,
     ),
@@ -107,7 +113,7 @@ ROWS = (
         _announcing("state", "dropped", "goal_id"),
         {
             GOAL_TURN: "takes in a new issue, frees the issues and tasks that waited on it and meets a goal with nothing left",
-            TASK_MANAGER: "looks at the tasks that waited on the issue",
+            TASK_MANAGER: "looks at the issue's task, and at those that waited on the issue",
         },
         owes=OWNER,
     ),
@@ -115,6 +121,12 @@ ROWS = (
         "An issue is held, or its hold ends",
         _announcing("held_kind", "held_cause"),
         {GOAL_TURN: "goes on with the issue and frees the issues that waited on it"},
+        owes=OWNER,
+    ),
+    Row(
+        "An issue is split into parts, or its split is undone",
+        ("issue_split", "issue_split_undone"),
+        {TASK_MANAGER: "looks at the issue's stopped task"},
         owes=OWNER,
     ),
     Row(
@@ -151,13 +163,22 @@ ROWS = (
         },
     ),
     Row(
+        "The kill switch goes on or off, or a deploy ends",
+        ("kill_switch_changed",),
+        {TASK_MANAGER: "looks at each open task again"},
+    ),
+    Row(
         "A user's role changes, or their access ends",
         ("user_role_changed", "user_deprovisioned"),
-        {former_devs.NAME: "ends what a former Muxxy dev has open on Muxxy's own repo"},
+        {
+            former_devs.NAME: "ends what a former Muxxy dev has open on Muxxy's own repo",
+            TASK_MANAGER: "looks at the stopped tasks that wait for the user's new role",
+        },
     ),
     Row(
         "A user adds or removes a key or a GitHub connection",
         ("user_key_set", "user_key_removed", "github_connected", "github_disconnected"),
+        {TASK_MANAGER: "looks at the stopped tasks that wait for the user's key or connection"},
         owes="The user",
     ),
     Row("A user signs in for the first time", ("user_first_sign_in",)),

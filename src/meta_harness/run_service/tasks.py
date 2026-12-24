@@ -18,6 +18,7 @@ TEMPORAL_ADDRESS (default localhost:7233).
 import argparse
 import asyncio
 import sys
+from collections.abc import Callable
 from typing import Any
 
 from temporalio.client import (
@@ -55,7 +56,7 @@ async def status(client: Client, ref: str) -> int:
     if memo.get("workspace"):
         print(f"[status] workspace: {memo['workspace']}")
     if state == WorkflowExecutionStatus.RUNNING:
-        run_id = await _current_run_id(handle)
+        run_id = await _asked(handle, RunTask.current_run_id)
         run = await _harness_get("/status", run_id)
         usage = await _harness_get("/usage", run_id)
         if run and usage:
@@ -66,7 +67,8 @@ async def status(client: Client, ref: str) -> int:
             )
         else:
             print("[status] the harness server has not started the run yet")
-        grant = await run_grants.get(run_id) if run_id else None
+        spends_on = await _asked(handle, RunTask.current_grant)
+        grant = await run_grants.get(spends_on) if spends_on else None
         if grant:
             print(
                 f"[status] run grant: {grant['engine']}:{grant['model']}  spent ${grant['spent_usd']} "
@@ -133,9 +135,10 @@ async def _print_outcome(handle: WorkflowHandle[Any, RunTaskResult], ref: str) -
     return 0
 
 
-async def _current_run_id(handle: WorkflowHandle[Any, RunTaskResult]) -> str | None:
+async def _asked(handle: WorkflowHandle[Any, RunTaskResult], query: Callable[[RunTask], str | None]) -> str | None:
+    """What the task's workflow answers to one of its queries, or None when it cannot answer."""
     try:
-        return await handle.query(RunTask.current_run_id)
+        return await handle.query(query)
     except (RPCError, WorkflowQueryFailedError):
         return None
 

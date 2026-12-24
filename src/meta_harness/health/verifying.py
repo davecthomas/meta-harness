@@ -57,6 +57,7 @@ from meta_harness import db, outbound, outside, owners, shown, work
 from meta_harness.health import filing, rules
 from meta_harness.health import store as health_store
 from meta_harness import code_hosts
+from meta_harness.planner import own_edits
 from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, DONE, TODO, TrackerError
 
 log = logging.getLogger("meta_harness.health")
@@ -560,7 +561,7 @@ async def _close(writer: Any, problem: dict[str, Any]) -> str:
     if issue.state != "open" and issue.closed_as == CLOSED_WONT_DO:
         return f"a person closed {ref} as won't do, so it was left as it is"
     if issue.state == "open":
-        await writer.set_status(ref, DONE)
+        await own_edits.move(writer, ref, DONE)
     if not problem.get("verified_commented"):
         await filing._comment(writer, ref, verified_text(problem))
         await asyncio.to_thread(_update, signature, rules.FIX_MERGED, "verified_commented = true", ())
@@ -599,7 +600,7 @@ async def _reopen(writer: Any, problem: dict[str, Any], text: str) -> Refiled:
     await filing._label(writer, ref, False, issue)
     await asyncio.to_thread(filing._set, signature, issue_labeled=False)
     if issue.state != "open":
-        await writer.set_status(ref, TODO)
+        await own_edits.move(writer, ref, TODO)
     await filing._comment(writer, ref, text)
     return Refiled()
 

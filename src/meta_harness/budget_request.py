@@ -12,6 +12,7 @@ from the reason, so every sentence that names the budget names the same one.
 """
 
 import re
+from collections.abc import Iterable
 from decimal import ROUND_CEILING, Decimal
 from typing import Any
 
@@ -50,6 +51,25 @@ def usd(amount: Any) -> str:
     """An amount as a hold's reason writes it, in en-US whatever the Advanced setting locale says, since `parse`
     reads the reason back. The console writes each amount in it in the viewer's locale (display.ts moneyText)."""
     return display.money(amount, locale=display.DEFAULT_LOCALE)
+
+
+# The least a run may be given: less would end before it did anything.
+MIN_RUN_USD = Decimal("0.10")
+
+
+def room(share: Decimal | None, need: Decimal) -> bool:
+    """Whether a goal has room for a task's next run: its share for the task covers what that run needs, and never less
+    than MIN_RUN_USD. share: None for a goal with no budget (GoalBudget.share). need: what the task's last run of that
+    kind cost."""
+    return share is None or share >= max(need, MIN_RUN_USD)
+
+
+def last_cost(runs: Iterable[tuple[str | None, Any]], kind: str) -> Decimal:
+    """What a run of this kind (task, review or fix) is likely to need: what the last run of that kind cost, or nothing
+    when there was none. runs: each run's tier and cost, oldest first. A tier that names no review or fix is a coding
+    run's."""
+    same = [cost for tier, cost in runs if (tier if tier in ("review", "fix") else "task") == kind]
+    return Decimal(str(same[-1] or 0)) if same else Decimal(0)
 
 
 def _amount(written: str) -> Decimal:

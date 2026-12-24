@@ -80,6 +80,7 @@ BY_TASK = (
     "tasks.approval",
     "tasks.pushed",
     "tasks.security_review",
+    "tasks.stop",
     "tasks.task_message",
     "tasks.workflow_change",
 )

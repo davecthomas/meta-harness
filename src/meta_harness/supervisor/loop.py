@@ -43,15 +43,16 @@ import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from typing import Any, Protocol
 
 from psycopg.rows import dict_row
 
 from meta_harness import spend
-from meta_harness import acting, db, errors, fallback, outside, owners, said, shown, user_keys
-from meta_harness.planner import check_limits, cost_facts, membership, store as goal_store
+from meta_harness import acting, db, errors, fallback, outside, owners, retrying, said, shown, user_keys
+from meta_harness.planner import check_limits, cost_facts, membership, user_keys_api, wakes, store as goal_store
 from meta_harness import code_hosts
+from meta_harness.health import checks
 from meta_harness.code_hosts import CodeHostError
 from meta_harness import waits
 from meta_harness.supervisor import (
@@ -72,7 +73,10 @@ from meta_harness.supervisor.remedies.raise_limit import for_task, over_ceiling,
 from meta_harness.config.kinds import max_turns_for, remedy_tries
 from meta_harness.run_service import base_failures, checks_again, routing
 from meta_harness.scheduler.admission import has_open_pull_request
+from meta_harness.stop_steps import waiting
+from meta_harness.stop_steps.stops import STOPPED, Commits
 from meta_harness.supervisor.rules import (
+    ENDED,
     ENDS_ITSELF,
     REVIEW_STATES,
     GOES_STALE,
@@ -105,6 +109,8 @@ RETRY_LONGEST = timedelta(hours=1)
 PULL_SECONDS = 300.0
 # How long a read of how a pull request stands for a merge is kept: shorter, since a merge waits on it.
 MERGEABLE_SECONDS = 120.0
+# The systems of GitHub that a read of a repo or a pull request needs.
+GITHUB = ("github_api", "github_pulls")
 # The longest a wait of the supervisor's that no outside system ends lasts before it asks a person (rules.GOES_STALE):
 # a pull request's checks that have not reported, or a change a failed task's run needs that has not merged.
 WAIT_LONGEST = timedelta(hours=24)
@@ -124,14 +130,24 @@ UNREAD = "unread"
 NO_KEY = "no_key"
 
 
+# Reads where a closed pull request stood, None when that cannot be known.
+type Stands = Callable[[], Awaitable[Commits | None]]
+# Reads whether a task is still as it was when its pull request's end was decided.
+type Still = Callable[[], Awaitable[bool]]
+
+
 class Workflows(Protocol):
     async def state(self, task_id: str) -> str:
         """running, ended, none or unknown (rules.WORKFLOWS)."""
         ...
 
-    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str) -> bool:
+    async def end_at_pull_request(
+        self, task_id: str, state: str, pr_url: str, stands: Stands | None, still: Still
+    ) -> bool:
         """Stops the task's run because its pull request ended outside Muxxy, and the run ends the task as that end.
-        False when no workflow is running to stop. Raises WorkflowUnreachable when Temporal does not answer."""
+        stands: reads where the pull request stood then, None for one that merged. False when no workflow is running to
+        stop, or the task moved on since this was decided (still). Raises WorkflowUnreachable when Temporal does not
+        answer."""
         ...
 
 
@@ -151,6 +167,15 @@ class PassResult:
     errors: list[str] = field(default_factory=list)
     # How many tasks each owner has.
     owners: dict[str, int] = field(default_factory=dict)
+
+
+async def _say_stood(workflow: Any, stood: Commits) -> None:
+    """Tells a run that is about to be canceled where its pull request stood. It is given pulls.STOOD_SECONDS and may fail:
+    the run spends until its cancel, which matters more than what the record of its stop says."""
+    try:
+        await asyncio.wait_for(workflow.signal("pull_stood", args=[stood.head, stood.work]), pulls.STOOD_SECONDS)
+    except Exception as err:  # noqa: BLE001 - the cancel after it says whether Temporal answers
+        log.info("a run was not told where its closed pull request stood: %r", err)
 
 
 class TemporalWorkflows:
@@ -180,11 +205,21 @@ class TemporalWorkflows:
             outside.gave_up("temporal", str(err))
             return "unknown"
         outside.worked("temporal")
-        return "running" if described.status in (None, WorkflowExecutionStatus.RUNNING) else "ended"
+        if described.status not in (None, WorkflowExecutionStatus.RUNNING):
+            return "ended"
+        return "running"
 
-    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str) -> bool:
+    async def end_at_pull_request(
+        self, task_id: str, state: str, pr_url: str, stands: Stands | None, still: Still
+    ) -> bool:
         """Cancels the task's RunTask workflow with a reason that names its pull request's end (pulls.cancel_reason).
-        The run stops and is counted as for any cancel, and the workflow ends the task as merged or as closed."""
+        The run stops and is counted as for any cancel, and the workflow ends the task as merged or as closed. Where
+        the pull request stood goes ahead of the cancel as a signal of its own: a worker from before it ignores that
+        one, and still reads the reason. The cancel goes out whatever becomes of that signal.
+
+        A task that starts again has a workflow of the same id, and may keep the pull request's address. So the run is
+        named first and the task read again after it: one that has not moved since this was decided had no other run
+        until then. Both go to the run named, so one that begins later is left alone too."""
         from temporalio.service import RPCError, RPCStatusCode
 
         from meta_harness.run_service import start
@@ -192,13 +227,22 @@ class TemporalWorkflows:
         try:
             if self._client is None:
                 self._client = await start.client()
-            await self._client.get_workflow_handle(task_id).cancel(reason=pulls.cancel_reason(state, pr_url))
+            described = await self._client.get_workflow_handle(task_id).describe()
+            if not await still():
+                return False
+            workflow = self._client.get_workflow_handle(task_id, run_id=described.run_id)
+            if stands is not None and (stood := await stands()) is not None:
+                await _say_stood(workflow, stood)
+            await workflow.cancel(reason=pulls.cancel_reason(state, pr_url))
         except RPCError as err:
             if err.status == RPCStatusCode.NOT_FOUND:
                 outside.worked("temporal")
                 return False
             outside.gave_up("temporal", str(err))
             raise WorkflowUnreachable(f"Temporal did not take the stop of the task's run: {err}") from err
+        except TaskApiError:
+            # The task could not be read again, which says nothing of Temporal. The next pass tries again.
+            raise
         except Exception as err:  # noqa: BLE001 - Temporal not reachable: the stop is tried again next pass
             self._client = None
             outside.gave_up("temporal", str(err))
@@ -230,13 +274,13 @@ class Supervisor:
         self._health = outside.Health()
         # When the supervisor last let one task try each system that had gone quiet (outside.State.unsettled).
         self._probed: dict[str, datetime] = {}
-        self._pulls: dict[str, tuple[float, Any]] = {}
+        self._pulls: dict[str, _Read[Any]] = {}
         # How each task's pull request stands for a merge, read at most once every MERGEABLE_SECONDS (_Mergeable).
         self._mergeable: dict[str, _Mergeable] = {}
         # What GitHub last said of each task's pull request's reviews, and at which head (_review_need).
         self._reviews: dict[str, tuple[str, Any]] = {}
         # Each repo's default branch head, for the tasks that wait for a change to merge (_base_moved).
-        self._bases: dict[str, tuple[float, str]] = {}
+        self._bases: dict[str, _Read[str]] = {}
         # For each task that waits for its repo's time limit: the default branch head and the pull request head its
         # last answer of checks_again.workflows_behind was for, that answer, and the default branch's workflow commits
         # it was read against (_limit_facts). Asked again only once either head moves.
@@ -248,18 +292,25 @@ class Supervisor:
         # The issue each waiting task waited for at its last look: once it is no longer open, the default branch is
         # read fresh, so the task goes back to its checks as soon as the change is on it.
         self._raised: dict[str, str] = {}
+        # What GitHub last said of a stopped task's condition that nothing else here reads (_ask).
+        self._asked: dict[tuple, _Read[Any]] = {}
+        # What GitHub did not answer in this pass, by the key of each read. It is not asked again until the next, so an
+        # outage is waited for once and not once for each task.
+        self._unanswered: set[tuple] = set()
 
     async def pass_once(self, now: datetime | None = None, woken: Woken | None = None) -> PassResult:
         """Look at every open task once. Raises only when the tasks cannot be listed at all.
 
-        woken: what an event named, on a turn an event started. That turn decides, saves and acts only for the tasks
-        the event reaches (`reached`), less those left to the timer's turn (`left_to_timer`). It still lists every open
-        task, since where a task stands depends on the tasks it waits for. Every other task keeps its standing, with
-        its tries, and what was read of its pull request."""
+        woken: what events named. What is kept in memory of that is read again on any turn. A turn an event started
+        decides, saves and acts only for the tasks the event reaches (`reached`), less those left to the timer's turn
+        (`left_to_timer`). It still lists every open task, since where a task stands depends on the tasks it waits for.
+        Every other task keeps its standing, with its tries, and what was read of its pull request."""
         now = now or datetime.now(UTC)
         result = PassResult()
-        self._workflow_reads, self._raising = {}, {}
+        self._workflow_reads, self._raising, self._unanswered = {}, {}, set()
         self._health = await self._read_health()
+        woken = woken or Woken.on_time(None)
+        self._forget_named(woken)
         found = await asyncio.to_thread(cost_facts.every_task, self.tasks, None, list(OPEN_STATUSES))
         before = await asyncio.to_thread(_standings)
         admitted = await asyncio.to_thread(_admitted)
@@ -268,90 +319,240 @@ class Supervisor:
         # The tasks whose issue left their goal: for each of them, its goal has ended (rules.GOALS "left").
         left = await asyncio.to_thread(membership.gone, found)
         look = found
-        if woken is not None:
-            ids = await asyncio.to_thread(reached, woken, found)
-            look = [task for task in found if task["id"] in ids and not left_to_timer(before.get(task["id"]))]
-            self._forget_stale(woken, look)
-        for task in look:
-            work.current().acting(await asyncio.to_thread(acting.of_task_row, task)).begin()
-            result.looked_at += 1
-            try:
-                goal = await self._goal(task.get("goal_id"), goals)
-                if goal is not None and task["id"] in left:
-                    goal = {**goal, "status": "left"}
-                earlier = before.get(task["id"])
-                # A wait no outside system ends goes stale once it has lasted WAIT_LONGEST, and stays stale while
-                # it is still that wait's stop (rules.GOES_STALE): one rule for every such wait.
-                stale = earlier is not None and (
-                    earlier.situation in (*GOES_STALE.values(), SET_ASIDE)
-                    or (earlier.situation in GOES_STALE and now - earlier.since >= WAIT_LONGEST)
+        if not woken.by_timer:
+            ids = await asyncio.to_thread(reached, woken, found, before)
+            look = [task for task in found if task["id"] in ids and not left_to_timer(task, before.get(task["id"]))]
+        self._forget_stale(woken, look)
+        # Where this pass found each task, and the stopped ones whose pages are still to hear of it: they read the steps
+        # again then, so they hear once those are saved.
+        decided: dict[str, tuple[Decision, str]] = {}
+        untold: set[str] = set()
+        try:
+            for task in look:
+                result.looked_at += 1
+                try:
+                    work.current().acting(await asyncio.to_thread(acting.of_task_row, task)).begin()
+                    goal = await self._goal(task.get("goal_id"), goals)
+                    if goal is not None and task["id"] in left:
+                        goal = {**goal, "status": "left"}
+                    earlier = before.get(task["id"])
+                    # A wait no outside system ends goes stale once it has lasted WAIT_LONGEST, and stays stale while
+                    # it is still that wait's stop (rules.GOES_STALE): one rule for every such wait.
+                    stale = earlier is not None and (
+                        earlier.situation in (*GOES_STALE.values(), SET_ASIDE)
+                        or (earlier.situation in GOES_STALE and now - earlier.since >= WAIT_LONGEST)
+                    )
+                    facts, pull = await self._facts(task, goal, task["id"] in admitted, stale, now, earlier)
+                    if (task["status"] == "blocked" or facts.change_issue) and facts.goal in SWEPT:
+                        how, blocker = await asyncio.to_thread(dependency, task, by_id, before)
+                        # An issue an outage holds: this task waits with it ("name|system", dependency).
+                        if how == "outside":
+                            blocker, _, held = blocker.partition("|")
+                            facts = dataclasses.replace(facts, blocker=blocker, blocked_by=held)
+                        else:
+                            facts = dataclasses.replace(facts, dependency=how, blocker=blocker)
+                    decision = decide(facts)
+                except Exception as err:  # noqa: BLE001 - one task's facts must not stop the pass for the rest
+                    log.warning(
+                        "could not read %s's facts: %s: %s",
+                        task["id"],
+                        type(err).__name__,
+                        err,
+                        extra={"problem": "work"},
+                    )
+                    result.errors.append(f"{task['id']}: {err}")
+                    continue
+                result.owners[decision.owner] = result.owners.get(decision.owner, 0) + 1
+                changed = await asyncio.to_thread(_save, task["id"], decision)
+                # A stop is recorded once: when the task reaches it, or when a situation the Task Manager was acting on
+                # is handed to a person (standing.save sees no change then: the situation is the same). A task set aside
+                # stays the planner's, so later passes record nothing.
+                handed = (
+                    earlier is not None and earlier.owner != decision.owner and earlier.situation == decision.situation
                 )
-                facts, pull = await self._facts(task, goal, task["id"] in admitted, stale, now, earlier)
-                if (task["status"] == "blocked" or facts.change_issue) and facts.goal in SWEPT:
-                    how, blocker = await asyncio.to_thread(dependency, task, by_id, before)
-                    # An issue an outage holds: this task waits with it ("name|system", dependency).
-                    if how == "outside":
-                        blocker, _, held = blocker.partition("|")
-                        facts = dataclasses.replace(facts, blocker=blocker, blocked_by=held)
-                    else:
-                        facts = dataclasses.replace(facts, dependency=how, blocker=blocker)
-                decision = decide(facts)
-            except Exception as err:  # noqa: BLE001 - one task's facts must not stop the pass for the rest
-                log.warning(
-                    "could not read %s's facts: %s: %s", task["id"], type(err).__name__, err, extra={"problem": "work"}
-                )
-                result.errors.append(f"{task['id']}: {err}")
-                continue
-            result.owners[decision.owner] = result.owners.get(decision.owner, 0) + 1
-            changed = await asyncio.to_thread(_save, task["id"], decision)
-            # A stop is recorded once: when the task reaches it, or when a situation the Task Manager was acting on
-            # is handed to a person (standing.save sees no change then: the situation is the same). A task set aside
-            # stays the planner's, so later passes record nothing.
-            handed = earlier is not None and earlier.owner != decision.owner and earlier.situation == decision.situation
-            if (changed or handed) and stops.stopped(decision.owner, decision.situation, decision.kind):
-                stops.recorded(self.events, task, goal, decision)
-            if changed:
-                self.events.emit(
-                    "task_standing",
-                    {
-                        "owner": decision.owner,
-                        "situation": decision.situation,
-                        "reason": decision.reason,
-                        "ask": decision.ask,
-                        **({"system": decision.system} if decision.system else {}),
-                        # The system's name, so a page that draws the wait later names it, though it has recovered.
-                        **(
-                            {"system_name": outside.BY_ID[decision.system].name}
-                            if decision.system in outside.BY_ID
-                            else {}
-                        ),
-                        "kind": decision.kind,
-                        "facts": decision.facts,
-                        "autonomy": facts.autonomy,
-                        # What a person reads at the goal's autonomy: one sentence at Assertive and YOLO.
-                        "said": said.served(decision.reason, decision.kind, decision.facts, facts.autonomy),
-                    },
-                    task_id=task["id"],
-                    actor="supervisor",
-                    # The version that carries what a person reads at the goal's autonomy (said.py `served`).
-                    schema_version=5,
-                )
-            await self._settle_unread(task, decision, facts)
-            if decision.action == "end_hold" and await asyncio.to_thread(
-                ledger.applied_within, task["id"], "raise_limit", RAISE_SETTLES_MINUTES
-            ):
-                # The raise was made a moment ago and its answer may still be on its way to the workflow: an
-                # end sent now could arrive with it and win. The hold is looked at again on a later pass.
-                continue
-            if decision.action and _due(decision, earlier if not changed else None, now):
-                await self._act(task, goal, pull, decision, result, facts)
-        if woken is not None:
+                if (changed or handed) and stops.stopped(decision.owner, decision.situation, decision.kind):
+                    stops.recorded(self.events, task, goal, decision)
+                decided[task["id"]] = (decision, facts.autonomy)
+                if changed and task["status"] in STOPPED:
+                    untold.add(task["id"])
+                elif changed:
+                    self._tell_standing(task["id"], decision, facts.autonomy)
+                await self._settle_unread(task, decision, facts)
+                if decision.action == "end_hold" and await asyncio.to_thread(
+                    ledger.applied_within, task["id"], "raise_limit", RAISE_SETTLES_MINUTES
+                ):
+                    # The raise was made a moment ago and its answer may still be on its way to the workflow: an
+                    # end sent now could arrive with it and win. The hold is looked at again on a later pass.
+                    continue
+                if decision.action and _due(decision, earlier if not changed else None, now):
+                    if task["status"] in STOPPED and decision.action != "wait":
+                        # What GitHub just said may be why the task starts, and the note on its start reads what is saved
+                        # (stop_steps/noted.py). A wait starts nothing, and is saved below with all the others.
+                        await self._save_waits([task], decided, untold, now)
+                    await self._act(task, goal, pull, decision, result, facts)
+            await self._save_waits(look, decided, untold, now)
+        finally:
+            for task_id in sorted(untold):
+                self._tell_standing(task_id, *decided[task_id])
+        if not woken.by_timer:
             return result
         await asyncio.to_thread(_forget, [task["id"] for task in found])
+        self._asked = {key: kept for key, kept in self._asked.items() if kept.lasts(PULL_SECONDS)}
         # What was read of the reviews of tasks this pass no longer looks at is let go.
         looked = {task["id"] for task in found}
         self._reviews = {task_id: kept for task_id, kept in self._reviews.items() if task_id in looked}
         return result
+
+    def _tell_standing(self, task_id: str, decision: Decision, autonomy: str) -> None:
+        """Tells every page that shows the task to read again who has it and what comes next."""
+        self.events.emit(
+            "task_standing",
+            {
+                "owner": decision.owner,
+                "situation": decision.situation,
+                "reason": decision.reason,
+                "ask": decision.ask,
+                **({"system": decision.system} if decision.system else {}),
+                # The system's name, so a page that draws the wait later names it, though it has recovered.
+                **({"system_name": outside.BY_ID[decision.system].name} if decision.system in outside.BY_ID else {}),
+                "kind": decision.kind,
+                "facts": decision.facts,
+                "autonomy": autonomy,
+                # What a person reads at the goal's autonomy: one sentence at Assertive and YOLO.
+                "said": said.served(decision.reason, decision.kind, decision.facts, autonomy),
+            },
+            task_id=task_id,
+            actor="supervisor",
+            # The version that carries what a person reads at the goal's autonomy (said.py `served`).
+            schema_version=5,
+        )
+
+    async def _save_waits(
+        self, look: list[dict], decided: dict[str, tuple[Decision, str]], untold: set[str], now: datetime
+    ) -> None:
+        """Saves what each of these stopped tasks waits on and the steps it has (stop_steps/waiting.py), with what GitHub
+        says of a condition that only GitHub knows. Then tells the pages of each whose steps changed or that is in
+        `untold`, once, and takes it out of there. None of it decides what the Task Manager does. When it fails, what was
+        saved stays, and the next pass tries again."""
+        if not look:
+            return
+        try:
+            looked = await asyncio.to_thread(waiting.look, look, self.events, now)
+            await self._ask_github(looked)
+            changed = await asyncio.to_thread(waiting.save, looked, [task["id"] for task in look])
+        except Exception as err:  # noqa: BLE001 - the tasks were decided and moved, and the next pass saves this
+            log.warning(
+                "what stopped tasks wait on could not be saved, so an event may find them only at the timer's turn: %s",
+                type(err).__name__,
+                extra={"problem": "work"},
+            )
+            return
+        for task_id in sorted((changed | (untold & {task["id"] for task in look})) & decided.keys()):
+            untold.discard(task_id)
+            self._tell_standing(task_id, *decided[task_id])
+
+    async def _ask_github(self, looked: waiting.Looked) -> None:
+        """Asks GitHub what only it knows of the stopped tasks. While it is down nothing is asked, and what it said last
+        stands, as it does for a question that fails: no other task waits for that one's answer."""
+        if self._health.first_down(GITHUB) is not None:
+            return
+        for task_id, question in looked.questions.items():
+            try:
+                said_now = await self._condition_over(question)
+            except Exception as err:  # noqa: BLE001 - not known, and the next pass asks again
+                # An error may name whose connection it was, so only its kind is told.
+                log.info("what GitHub says of task %s could not be read: %s", task_id, type(err).__name__)
+                continue
+            if said_now is not None:
+                looked.answer(task_id, said_now)
+
+    async def _condition_over(self, question: waiting.Question) -> waiting.Said | None:
+        """Whether GitHub says that what stopped the task is over, and when it said so. None when it does not say. Each
+        answer is kept as long as a read of a pull request is, so a pass asks nothing it just asked. One from before the
+        stop is of what the task met then, and is asked again."""
+        task, since = question.task, question.since
+        with work.current().acting(await asyncio.to_thread(acting.of_task_row, task)).run():
+            if question.condition == waiting.APP_MISSING:
+                return await self._app_back(task, since)
+            if not task.get("pr_url"):
+                return None
+            state, pull = await self._pull(task, since=since)
+            read = self._pulls.get(task["id"])
+            if read is None:
+                return None
+            if question.condition == waiting.PULL_CLOSED:
+                return waiting.Said(state == "open", read.at) if state in ("open", "closed") else None
+            if state != "open":
+                return None
+            if question.condition == waiting.CONFLICT:
+                return await self._conflict_over(task, pull, since)
+            return await self._limit_over(task, pull, read.at, since)
+
+    async def _limit_over(self, task: dict, pull: Any, read_at: datetime, since: datetime) -> waiting.Said | None:
+        """Whether the default branch has a workflow change that the checks of the task's pull request have not run with.
+        read_at: when the pull request was read."""
+        check = check_limits.of_task(task)
+        if check is None:
+            return None
+        repo = str(task.get("repo") or getattr(pull, "repo", "") or "")
+        read = self._mergeable.get(task["id"])
+        _, commits = await self._limit_read(task, pull, check, (read.base if read else "") or pull.base, since)
+        base = self._bases.get(repo)
+        return None if commits is None or base is None else waiting.Said(bool(commits), min(read_at, base.at))
+
+    async def _app_back(self, task: dict, since: datetime) -> waiting.Said | None:
+        """Whether the GitHub App reaches the task's repo now, and holds the permissions the task lacked when it lacked
+        one. None when the stop does not say which, as one from before stops kept them does not."""
+        repo, facts = str(task["repo"]), task.get("reason_facts") or {}
+        lacked = {} if failures.of(task).permission == "github_app" else facts.get("permissions")
+
+        async def reads() -> tuple[bool, dict[str, str]]:
+            granted = await self.host.app_grants(repo)
+            return granted is not None, granted or {}
+
+        read = await self._ask(("app", repo.lower()), reads, since)
+        if read is None:
+            return None
+        reached, granted = read.found
+        if reached and lacked is None:
+            return None
+        return waiting.Said(reached and not checks.lacks(lacked or {}, granted), read.at)
+
+    async def _conflict_over(self, task: dict, pull: Any, since: datetime) -> waiting.Said | None:
+        """Whether the task's open pull request no longer conflicts with its base. None while GitHub works it out."""
+        kept = self._mergeable.get(task["id"])
+        if kept is not None and kept.how == "conflict" and kept.read.lasts(MERGEABLE_SECONDS, since):
+            return waiting.Said(False, kept.read.at)
+
+        async def reads() -> bool | None:
+            raw = await self.host.pull_request(pull.repo, pull.number)
+            return False if pulls.mergeable(raw, "none") == "conflict" else True if raw.get("mergeable") else None
+
+        read = await self._ask(("conflict", task["id"]), reads, since)
+        return None if read is None else waiting.Said(read.found, read.at)
+
+    async def _ask(
+        self, key: tuple, reads: Callable[[], Awaitable[Any | None]], since: datetime
+    ) -> "_Read[Any] | None":
+        """What GitHub answers, kept for PULL_SECONDS under this key; None when it does not answer. since: one from
+        before then is asked again."""
+        kept = self._asked.get(key)
+        if kept is not None and kept.lasts(PULL_SECONDS, since):
+            return kept
+        if key in self._unanswered:
+            return None
+        asked_at = datetime.now(UTC)
+        try:
+            answer = await reads()
+        except Exception as err:  # noqa: BLE001 - not known, and the next pass asks again
+            # A refusal may name whose connection it was, so only its kind is told.
+            log.info("GitHub did not say whether what stopped a task is over: %s", type(err).__name__)
+            self._unanswered.add(key)
+            return None
+        if answer is None:
+            return None
+        self._asked[key] = _Read(answer, asked_at)
+        return self._asked[key]
 
     async def _read_health(self) -> outside.Health:
         """Which outside systems are down, for this pass. Unreadable reads as all up, as outside.py says."""
@@ -476,7 +677,9 @@ class Supervisor:
         # The last review passed the commit the pull request is at, whatever the workflow's reason says.
         passed_head = bool(seen.clean_head) and pull is not None and seen.clean_head == pull.head_sha
         stopped = status in ("failed", "review_unresolved")
-        failure = await self._failure(task) if stopped else "permanent"
+        # A failed task whose goal ended has nothing left to do, whatever a model would say of its failure (rules._failed).
+        asks = not (status == "failed" and goal_state in ENDED)
+        failure = await self._failure(task, asks) if stopped else "permanent"
         permission = failures.of(task).permission if stopped else None
         if failure == NO_KEY:
             failure, permission = failures.PERMANENT, permission or "model_key"
@@ -492,7 +695,7 @@ class Supervisor:
         ):
             waits_on = waits_on or ("github_actions" if self._health.is_down("github_actions") else "")
         if "unknown" in (pull_state, how if pull_state == "open" and (may_merge or stopped) else ""):
-            hosts = self._health.first_down(("github_api", "github_pulls"))
+            hosts = self._health.first_down(GITHUB)
             waits_on = waits_on or (hosts.id if hosts else "")
         needs = tuple(system for system in outside.RUN_NEEDS if self._health.is_down(system))
         # A task that has used more turns than its size allows is not converging: the Task Manager's own
@@ -562,7 +765,7 @@ class Supervisor:
                 start_over_left=status in ("ready", "review_unresolved")
                 and pull_state == "open"
                 and not past_turns
-                and await asyncio.to_thread(_start_over_left, task, self.events),
+                and await asyncio.to_thread(start_over_left, task, self.events),
                 raise_left=task.get("waiting_on") == "budget" and await asyncio.to_thread(self._may_raise, task, goal),
                 own_limit=task.get("waiting_on") == "budget" and for_task(task),
                 ended_outside=ended_outside,
@@ -605,11 +808,12 @@ class Supervisor:
         }
 
     @spend.records("failure_diagnosed")
-    async def _failure(self, task: dict) -> str:
+    async def _failure(self, task: dict, asks: bool = True) -> str:
         """Whether the task's failure was the system's or its own: by the rules (failures.of) when they can tell, else
         as a model read it once (diagnose.py), recorded in the ledger. A reading is put on the task
         (failures.MODEL_READ), as the Task API serves it, so every later read of the task's failure in this pass,
-        its cause, permission and what lifts it included, follows it (failures.of)."""
+        its cause, permission and what lifts it included, follows it (failures.of). asks: whether a model may be
+        asked. Without one, a failure that nothing has read is the task's own."""
         reason = str(task.get("status_reason") or "")
         found = failures.of(task)
         if not reason or found.known:
@@ -618,15 +822,18 @@ class Supervisor:
         if kept:
             task[failures.MODEL_READ] = kept
             return kept
+        if not asks:
+            return failures.PERMANENT
         because = said.capped(reason)
         try:
             # The task's goal's owner's keys pay for the model that reads its failure.
             owner = await asyncio.to_thread(owners.owner_of_goal, task.get("goal_id"))
             with work.current().paid_by(owner or None).about(task.get("repo")).run():
                 kind, why, model, cost = await self.diagnoser(reason)
-        except user_keys.NoKeys as err:
-            # The goal's owner has no model key: theirs to add, at every level (rules.PERMISSIONS).
-            log.info("task %s: its failure could not be read without a model key: %s", task["id"], err)
+        except user_keys.NoKeys:
+            # The goal's owner has no model key: theirs to add, at every level (rules.PERMISSIONS). The error names them,
+            # so its words stay out of the log.
+            log.info("task %s: its failure could not be read, since its goal's owner has no model key", task["id"])
             return NO_KEY
         except diagnose.DiagnoseError as err:
             # The model that reads failures did not answer. That says nothing about the task: it is read again
@@ -668,56 +875,38 @@ class Supervisor:
         return will_raise(task, goal)
 
     def _remedies_left(self, task: dict, past_turns: bool = False) -> dict[str, Any]:
-        """Whether each remedy for a failed or unresolved task still has tries left: the task policy's tries,
-        less those the ledger counts. A task whose last route was already the complex tier has no stronger
-        model to try, and one past its size's turns (past_turns) gets neither a stronger model nor more fix
-        rounds: only a split is left to it, as too_large decides. Nor does a stop that counted a run's whole spend
-        limit (failures.Cause.guessed): the send-back would carry that guess, and its first run would stop for budget.
-        The retry remedy's tries are the task's drives, or its restart retries after the worker's own restart
-        (rules.retries), which the Task API counts, so the policy only turns it on or off (retry_left)."""
-        policy = routing.task_policy()
-        stronger = last_tier(self.events, task["id"]) != "complex" and ledger.tries(
-            task["id"], "retry_stronger"
-        ) < remedy_tries(policy, "retry_stronger")
-        stronger = stronger and not ledger.gave_way(task["id"], "retry_stronger")
-        again = ledger.tries(task["id"], "fix_again") < remedy_tries(policy, "fix_again")
-        guessed = failures.of(task).guessed
-        again = again and not ledger.gave_way(task["id"], "fix_again") and not past_turns and not guessed
-        stronger = stronger and not past_turns and not guessed
-        # A failed task too large for one run is the planner's to split, within its tries (too_large).
-        split = too_large.too_large(task, self.events)
-        return {
-            "stronger_left": stronger,
-            "fix_again_left": again,
-            "split_left": split,
-            "retry_left": Retry().enabled(policy),
-        }
+        return remedies_left(task, self.events, past_turns)
 
-    async def _pull(self, task: dict, fresh: bool = False) -> tuple[str, Any]:
+    async def _pull(self, task: dict, fresh: bool = False, since: datetime | None = None) -> tuple[str, Any]:
         """The task's pull request's state on the code host, read at most once every PULL_SECONDS, or now when
-        fresh."""
+        fresh. since: what was read before then is read again."""
         cached = self._pulls.get(task["id"])
-        if cached and not fresh and time.monotonic() - cached[0] < PULL_SECONDS:
-            pull = cached[1]
+        if cached and not fresh and cached.lasts(PULL_SECONDS, since):
+            pull = cached.found
+        elif ("pull", task["id"]) in self._unanswered:
+            return "unknown", None
         else:
             try:
                 repo, number = code_hosts.pr_number(task["pr_url"])
             except CodeHostError:
                 # A local repo's pull request is a file, with no code host to read it from.
                 return "none", None
+            asked_at = datetime.now(UTC)
             try:
                 pull = await self.host.read_pull_request(repo, number)
             except Exception:  # noqa: BLE001 - the code host did not answer: unknown, and no one is moved on it
+                self._unanswered.add(("pull", task["id"]))
                 return "unknown", None
-            self._pulls[task["id"]] = (time.monotonic(), pull)
+            self._pulls[task["id"]] = _Read(pull, asked_at)
         return ("open" if pull.state in ("open", "draft") else pull.state), pull
 
     async def _how_mergeable(self, task: dict, pull: Any) -> str:
         """How the task's open pull request stands for a merge (pulls.MERGEABLE), read at most once every
         MERGEABLE_SECONDS. A code host that does not answer reads as unknown, which the supervisor waits on."""
         cached = self._mergeable.get(task["id"])
-        if cached and time.monotonic() - cached.at < MERGEABLE_SECONDS:
+        if cached and cached.read.lasts(MERGEABLE_SECONDS):
             return cached.how
+        asked_at = datetime.now(UTC)
         try:
             raw = await self.host.pull_request(pull.repo, pull.number)
             head = str((raw.get("head") or {}).get("sha") or pull.head_sha)
@@ -730,6 +919,7 @@ class Supervisor:
                 else code_hosts.ChecksState("none", [])
             )
         except Exception:  # noqa: BLE001 - unknown, and the next pass asks again
+            self._unanswered.add(("conflict", task["id"]))
             return "unknown"
         # A failure the base has too is not the change's, as the run's own wait judged it (base_failures.py).
         state, whose = await base_failures.state_of(pull.repo, base, head, checks, host=self.host)
@@ -750,7 +940,7 @@ class Supervisor:
                 how = "review_unread"
         stopped = [run for run in checks.unpassed if run.name in checks.stopped]
         self._mergeable[task["id"]] = _Mergeable(
-            time.monotonic(), how, tuple(checks.missing), _named_facts(said.stopped_facts(stopped)), base, need
+            _Read(how, asked_at), tuple(checks.missing), _named_facts(said.stopped_facts(stopped)), base, need
         )
         return how
 
@@ -808,20 +998,31 @@ class Supervisor:
         started = await asyncio.to_thread(run_base, self.events, task["id"]) if repo else ""
         if not started:
             return False
-        head = await self._base_head(repo)
+        # A read from before the stop may be older than the commit the run began from, which is no move.
+        changed = task.get("status_changed_at")
+        head = await self._base_head(repo, since=datetime.fromisoformat(str(changed)) if changed else None)
         return bool(head) and head != started
 
-    async def _base_head(self, repo: str, fresh: bool = False) -> str:
+    async def _base_head(self, repo: str, fresh: bool = False, since: datetime | None = None) -> str:
         """The newest commit of the repo's default branch, read at most once every BASE_SECONDS for all its tasks, or
-        now when fresh. Empty when the code host does not answer: the next pass asks again."""
+        now when fresh. since: what was read before then is read again. Empty when the code host does not answer: the
+        next pass asks again."""
         cached = self._bases.get(repo)
-        if cached and not fresh and time.monotonic() - cached[0] < BASE_SECONDS:
-            return cached[1]
+        if cached and not fresh and cached.lasts(BASE_SECONDS, since):
+            return cached.found
+        unread = ("base", repo, await _whose(repo))
+        if unread in self._unanswered:
+            return ""
+        asked_at = datetime.now(UTC)
         try:
             head = await self.host.base_head(repo)
         except Exception:  # noqa: BLE001 - unknown, and no one is moved on an unknown
+            self._unanswered.add(unread)
             return ""
-        self._bases[repo] = (time.monotonic(), head)
+        if cached and cached.found != head:
+            # The workflow commits this pass read are the older head's.
+            self._workflow_reads = {key: kept for key, kept in self._workflow_reads.items() if key[0] != repo}
+        self._bases[repo] = _Read(head, asked_at)
         return head
 
     async def _limit_facts(self, task: dict, pull: Any, check: check_limits.Check) -> dict[str, Any]:
@@ -833,35 +1034,48 @@ class Supervisor:
         pull request's head moved since the answer held for the task, and the branch's workflow commits are read once
         in a pass for all its tasks: a pass with nothing new on the default branch asks nothing. An answer the code
         host could not give is asked again next pass, and the task waits meanwhile."""
+        read = self._mergeable.get(task["id"])
+        ref, commits = await self._limit_read(task, pull, check, read.base if read else "")
+        # Named as a blocked task names the issue it waits on (dependency).
+        named = {"limit_issue": ref.removeprefix("github:")} if ref else {}
+        return {**named, "workflows_behind": commits} if commits else named
+
+    async def _limit_read(
+        self, task: dict, pull: Any, check: check_limits.Check, base: str, since: datetime | None = None
+    ) -> tuple[str, str | None]:
+        """The open issue that raises the check's time limit, and the default branch's workflow commits that the pull
+        request's checks have not run with: "" for none, None when they could not be read. base: the branch the pull
+        request merges into. since: the default branch's head as it was read before then is read again."""
         repo = str(task.get("repo") or getattr(pull, "repo", "") or "")
         key = (repo.lower(), check.key)
         if key not in self._raising:
             found = await asyncio.to_thread(check_limits.raising, {repo: [check]})
             self._raising[key] = found.get(repo, {}).get(check.key, "")
         ref = self._raising[key]
-        # Named as a blocked task names the issue it waits on (dependency).
-        named = {"limit_issue": ref.removeprefix("github:")} if ref else {}
         was = self._raised.get(task["id"], "")
         self._raised[task["id"]] = ref
         head = str(getattr(pull, "head_sha", "") or "")
-        read = self._mergeable.get(task["id"])
-        base_head = await self._base_head(repo, fresh=bool(was) and not ref)
-        if not head or not base_head or read is None or not read.base:
-            return named
+        base_head = await self._base_head(repo, bool(was) and not ref, since)
+        if not head or not base_head or not base:
+            return ref, None
         held = self._behind.get(task["id"])
+        whose = await _whose(repo)
+        workflows, compared = ("workflows", repo, base, whose), ("behind", repo, base, head, whose)
         if held is not None and held[:2] == (base_head, head):
             behind, commits = held[2], held[3]
+        elif {workflows, compared} & self._unanswered:
+            return ref, None
         else:
-            answer, err = await checks_again.workflows_behind(repo, read.base, head, self._workflow_reads, self.host)
+            answer, err = await checks_again.workflows_behind(repo, base, head, self._workflow_reads, self.host)
             if answer is None:
+                self._unanswered.add(compared if (repo, base) in self._workflow_reads else workflows)
                 log.info("task %s: whether %s has a workflow change its branch lacks could not be read: %s",
-                         task["id"], read.base, err)  # fmt: skip
-                return named
-            behind, commits = answer, checks_again.workflow_key(self._workflow_reads.get((repo, read.base)) or [])
+                         task["id"], base, err)  # fmt: skip
+                return ref, None
+            behind, commits = answer, checks_again.workflow_key(self._workflow_reads.get((repo, base)) or [])
             self._behind[task["id"]] = (base_head, head, behind, commits)
-        if not behind or not commits or await asyncio.to_thread(_ran_with, task["id"], head, commits):
-            return named
-        return {**named, "workflows_behind": commits}
+        ran = not behind or not commits or await asyncio.to_thread(_ran_with, task["id"], head, commits)
+        return ref, "" if ran else commits
 
     async def _settle_unread(self, task: dict, decision: Decision, facts: Facts) -> None:
         """A ready task whose status was written before GitHub said whether its pull request needs a reviewer
@@ -896,11 +1110,22 @@ class Supervisor:
         """Drop what was read of the task's pull request, so the next pass reads it fresh after a remedy."""
         self._mergeable.pop(task_id, None)
         self._pulls.pop(task_id, None)
+        self._asked.pop(("conflict", task_id), None)
+
+    def _forget_named(self, woken: Woken) -> None:
+        """Drops what is kept of each repo and person an event names, so this turn reads it again: the repo's newest
+        commit, whether the person has a model key, and whom their goals act as."""
+        repos = _lowered(woken.repos)
+        self._bases = {repo: kept for repo, kept in self._bases.items() if repo.lower() not in repos}
+        for email in woken.people:
+            user_keys_api.forget(email)
+        if woken.people:
+            acting.forget()
 
     def _forget_stale(self, woken: Woken, look: list[dict]) -> None:
         """Drops what was read of a pull request an event says changed, so this turn reads it again: that of a task the
         event names, and that of a task whose merge waits for a base branch whose checks ran."""
-        repos = _lowered(woken.repos)
+        repos = _lowered(repo for one in woken.apart if "base_check_ran" in one.types for repo in one.repos)
         for task in look:
             kept = self._mergeable.get(task["id"])
             on_base = kept is not None and kept.how == "base_failing" and str(task.get("repo")).lower() in repos
@@ -1014,8 +1239,7 @@ def _due(decision: Decision, earlier: standing.Standing | None, now: datetime) -
         return False
     if earlier is None or earlier.acted_at is None:
         return True
-    wait = min(RETRY_FIRST * (2 ** max(earlier.attempts - 1, 0)), RETRY_LONGEST)
-    return now - earlier.acted_at >= wait
+    return now - earlier.acted_at >= retrying.wait_after(earlier.attempts, RETRY_FIRST, RETRY_LONGEST)
 
 
 # The data the run recorded of a pull request's check that stopped (run_service/workflows.py _stop_facts), which the
@@ -1049,66 +1273,122 @@ def _named_facts(recorded: dict[str, Any]) -> tuple[tuple[str, Any], ...]:
 
 
 @dataclass(frozen=True)
+class _Read[T]:
+    """What the code host answered. at: when it was asked. clock: the same on the clock that only goes forward."""
+
+    found: T
+    at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    clock: float = field(default_factory=time.monotonic)
+
+    def lasts(self, seconds: float, since: datetime | None = None) -> bool:
+        """Whether it still stands so long after it was read, for whoever asks what is so since then."""
+        return time.monotonic() - self.clock < seconds and (since is None or self.at > since)
+
+
+@dataclass(frozen=True)
 class _Mergeable:
-    """What the Task Manager read of a task's pull request for a merge (_how_mergeable): when, how it stands
-    (pulls.MERGEABLE), the required checks its head has no run of, the data of the checks that stopped there, for a
+    """What the Task Manager read of a task's pull request for a merge (_how_mergeable): how it stands
+    (pulls.MERGEABLE) and when it was read, the required checks its head has no run of, the data of the checks that stopped there, for a
     sentence (_named_facts), the branch it merges into, and who was asked for a review it needs."""
 
-    at: float
-    how: str
+    read: _Read[str]
     missing: tuple[str, ...]
     stopped: tuple[tuple[str, Any], ...]
     base: str = ""
     # With how review_required or changes_requested: what GitHub said of its reviews (code_hosts.ReviewNeed).
     need: Any = None
 
+    @property
+    def how(self) -> str:
+        return self.read.found
 
-def left_to_timer(earlier: standing.Standing | None) -> bool:
-    """Whether events leave a task where it stands for the timer's turn: one whose wait ends by itself (rules.
-    ENDS_ITSELF) and that no event ends (waits.py), which each look asks about again, a model for one of them, and one
-    whose last action failed, which is tried again after a wait."""
+
+def left_to_timer(task: dict, earlier: standing.Standing | None) -> bool:
+    """Whether events leave a task where it stands for the timer's turn. A stopped one only while no model has read its
+    failure, since each look asks one. Any other whose wait ends by itself (rules.ENDS_ITSELF) and that no event ends
+    (waits.py), which each look asks about again, and one whose last action failed, which is tried again after a wait."""
     if earlier is None:
         return False
+    if task["status"] in STOPPED:
+        return earlier.situation == "failure_unread"
     asked_again = earlier.situation in ENDS_ITSELF and not waits.TASK_MANAGERS[earlier.situation].events
     return asked_again or bool(earlier.last_error)
 
 
-def reached(woken: Woken, found: list[dict]) -> set[str]:
-    """The ids of the open tasks an event's turn looks at: each task the events name, the task of an issue they name
-    and each task that waits on one of these issues (`_waits_on`), every task in a repo they name, and every task of a goal
-    whose status changed. An event about one task names its goal too, and reaches none of the goal's other tasks by
-    that. Events that name nothing reach every task."""
+def reached(woken: Woken, found: list[dict], before: Mapping[str, standing.Standing]) -> set[str]:
+    """The ids of the open tasks an event's turn looks at. Events that name nothing reach every task. Any other reaches:
+
+    - each task it names, and the task of an issue it names;
+    - every task of a goal whose status changed, and every task in a repo whose base branch's checks ran;
+    - each stopped task that waits on what it names (`_ends_wait`), as the last look saved it (before);
+    - each blocked task that waits on an issue it names, or on the issue of a task it names (`_waits_on`).
+
+    An event about one task names its goal too, and reaches none of the goal's other tasks by that."""
     if woken.everything:
         return {task["id"] for task in found}
-    goals, repos = woken.goals if "goal_changed" in woken.types else frozenset(), _lowered(woken.repos)
-    ids = {
-        task["id"]
-        for task in found
-        if task["id"] in woken.tasks
-        or task.get("external_ref") in woken.issues
-        or str(task.get("repo")).lower() in repos
-        or task.get("goal_id") in goals
+    blocked = [task for task in found if task["status"] == "blocked"]
+    stopped = {task["id"]: before[task["id"]] for task in found if task["status"] in STOPPED and task["id"] in before}
+    links = _links(blocked, woken.tasks) if blocked or any(kept.about for kept in stopped.values()) else []
+    # A task that closed is not among the open ones, so its issue is read from its link.
+    issue_of = {row["task_id"]: row["ref"] for row in links if row["task_id"] in woken.tasks}
+    own = {row["ref"]: row for row in links}
+    refs = woken.issues | set(issue_of.values())
+    ids = {task["id"] for task in blocked if refs & set(_waits_on(task, own.get(task.get("external_ref"))))}
+    for one in woken.apart:
+        goals = one.goals if "goal_changed" in one.types and wakes.STATUS in one.fields else frozenset()
+        repos = _lowered(one.repos) if "base_check_ran" in one.types else set()
+        blockers = one.issues | {issue_of[task_id] for task_id in one.tasks if task_id in issue_of}
+        ids |= {
+            task["id"]
+            for task in found
+            if task["id"] in one.tasks
+            or task.get("external_ref") in one.issues
+            or task.get("goal_id") in goals
+            or str(task.get("repo")).lower() in repos
+            or (task["id"] in stopped and _ends_wait(one, blockers, stopped[task["id"]]))
+        }
+    return ids
+
+
+# The events that tell of a blocker: one says that its task stopped or started, the other finds a close whose own event
+# was lost. Each reaches a task that waits for that issue, whatever its condition.
+BLOCKER_MOVED = frozenset({"task_status_changed", "change_found"})
+
+
+async def _whose(repo: str) -> str:
+    """Whose GitHub connection the running work's calls about the repo use, "" for the GitHub App. It is part of what is
+    remembered as unanswered: a connection that no longer works says nothing of another's."""
+    return await asyncio.to_thread(acting.for_repo, work.current().acts_as, repo)
+
+
+def _ends_wait(one: Woken, blockers: Collection[str], kept: standing.Standing) -> bool:
+    """Whether an event may change what a stopped task waits on: it names something the task's condition is about, and
+    its type ends that condition (waits.py). Or it says that an issue the task waits for moved. blockers: the issues it
+    names, and those of the tasks it names. No condition has code of its own here."""
+    about = {kind: set(kept.about.get(kind) or ()) for kind in waiting.ABOUT}
+    issues = {waiting.name(ref) for ref in blockers}
+    if one.types & BLOCKER_MOVED and issues & about[waiting.ISSUES]:
+        return True
+    ends = waits.STOPPED.get(kept.condition)
+    if ends is None or not one.types & set(ends.events):
+        return False
+    named = {
+        waiting.PEOPLE: one.people,
+        waiting.ISSUES: issues,
+        waiting.REPOS: _lowered(one.repos),
+        waiting.GOALS: one.goals,
     }
-    waiting = [task for task in found if task["id"] not in ids and (task["status"] == "blocked" or _needs_change(task))]
-    if not waiting:
-        return ids
+    return any(about[kind] & names for kind, names in named.items())
+
+
+def _links(tasks: list[dict], named: Collection[str]) -> list[dict[str, Any]]:
+    """What the goals keep of the issues of these tasks, and of the issues whose tasks are named."""
     with db.session(autocommit=True) as conn, conn.cursor(row_factory=dict_row) as cur:
-        rows = cur.execute(
+        return cur.execute(
             "SELECT ref, task_id, depends_on, plan_depends_on, starts_without FROM planner.issue_link "
             "WHERE ref = ANY(%s) OR task_id = ANY(%s)",
-            ([task["external_ref"] for task in waiting if task.get("external_ref")], list(woken.tasks)),
+            ([task["external_ref"] for task in tasks if task.get("external_ref")], list(named)),
         ).fetchall()
-    # A task that closed is not among the open ones, so its issue is read from its link.
-    refs = woken.issues | {row["ref"] for row in rows if row["task_id"] in woken.tasks}
-    links = {row["ref"]: row for row in rows}
-    # A stopped one whose every issue closed goes on now, whichever of the two the event found: the planner takes a
-    # closed issue off it (tasks/store.py set_waits_on).
-    return ids | {
-        task["id"]
-        for task in waiting
-        if refs & set(_waits_on(task, links.get(task.get("external_ref"))))
-        or (task["status"] != "blocked" and task.get("waits_on") == [])
-    }
 
 
 def _lowered(repos: Iterable[str]) -> set[str]:
@@ -1128,33 +1408,58 @@ def _waits_on(task: dict, link: dict | None) -> list[str]:
     return waits if waits is not None else goal_store.waits_of(named, link)
 
 
-def _needs_change(task: dict) -> bool:
-    """Whether the task stopped because its work needs another change first (failures.Read.unmerged)."""
-    return task["status"] in ("failed", "review_unresolved") and failures.of(task).unmerged
+type Open = list[tuple[str, dict | None]]
 
 
-def _open_waits(conn: Any, task: dict) -> list[tuple[str, dict | None]]:
-    """The issues the task waits on (_waits_on) that are still open, each with its goal's link, or None for one no goal
-    has. That one is open as far as the records say: the planner's sweep reads it in its tracker, and takes it off a
-    stopped task once it closed. While the planner has not looked at a stop, or found nothing open for it, only an
-    issue an open goal holds counts: the record of any other may be old, and nothing here would end that wait."""
-    own = goal_store.link(conn, task["external_ref"]) if task.get("external_ref") else None
-    refs = _waits_on(task, own)
-    if task["status"] != "blocked" and task.get("waits_on") is None:
-        held = goal_store.holders(conn, refs)
-        refs = [ref for ref in refs if ref in held]
-    found = [(ref, goal_store.link(conn, ref)) for ref in refs]
-    return [(ref, link) for ref, link in found if link is None or link["state"] != "closed"]
+def open_waits(conn: Any, tasks: Iterable[dict]) -> dict[str, Open]:
+    """The issues that each of these tasks waits on (_waits_on) and that are still open, by the task's id, each with its
+    goal's link, or None for one no goal has. That one is open as far as the records say: the planner's sweep reads it
+    in its tracker, and takes it off a stopped task once it closed. While the planner has not looked at a stop, or found
+    nothing open for it, only an issue an open goal holds counts: the record of any other may be old, and nothing here
+    would end that wait."""
+    tasks = list(tasks)
+    own = goal_store.links_of(conn, [task["external_ref"] for task in tasks if task.get("external_ref")])
+    asked = {task["id"]: _waits_on(task, own.get(task.get("external_ref") or "")) for task in tasks}
+    unlooked = [task["id"] for task in tasks if task["status"] != "blocked" and task.get("waits_on") is None]
+    held = goal_store.holders(conn, [ref for task_id in unlooked for ref in asked[task_id]])
+    asked |= {task_id: [ref for ref in asked[task_id] if ref in held] for task_id in unlooked}
+    links = goal_store.links_of(conn, [ref for refs in asked.values() for ref in refs])
+    return {
+        task_id: [(ref, links.get(ref)) for ref in refs if ref not in links or links[ref]["state"] != "closed"]
+        for task_id, refs in asked.items()
+    }
+
+
+class Waited:
+    """What is read of the issues that these tasks wait on, for `dependency`: read once, however many tasks they are."""
+
+    def __init__(self, tasks: list[dict]) -> None:
+        self._own = {task["id"]: task.get("external_ref") or "" for task in tasks}
+        self._circles: set[tuple[str, str]] | None = None
+        with db.session(autocommit=True) as conn:
+            self.open = open_waits(conn, tasks)
+            # The open goal that has each of these issues.
+            self.held = goal_store.holders(conn, sorted({ref for waits in self.open.values() for ref, _ in waits}))
+
+    def in_circle(self, ref: str, own: str) -> bool:
+        """Whether the issue that a task waits on waits for the task's own one."""
+        if self._circles is None:
+            pairs = {(ref, self._own[task_id]) for task_id, waits in self.open.items() for ref, _ in waits}
+            with db.session(autocommit=True) as conn:
+                self._circles = goal_store.waiting_for(conn, {pair for pair in pairs if pair[1]})
+        return (ref, own) in self._circles
 
 
 def _first_open(task: dict) -> str:
     """The first open issue the stopped task waits on, by the name a person writes, or empty when there is none."""
     with db.session(autocommit=True) as conn:
-        waits = _open_waits(conn, task)
+        waits = open_waits(conn, [task])[task["id"]]
     return waits[0][0].removeprefix("github:") if waits else ""
 
 
-def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.Standing]) -> tuple[str, str]:
+def dependency(
+    task: dict, by_id: dict[str, dict], before: dict[str, standing.Standing], waited: Waited | None = None
+) -> tuple[str, str]:
     """Where the issues a task waits on stand (rules.DEPENDENCIES), and the first one in the way: a blocked task, or one
     that stopped for a change one of them makes.
 
@@ -1166,36 +1471,36 @@ def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.St
     - it waits for the task's own issue, or its goal for this one's, so neither would ever go on (circle);
     - no open goal has it, and no task of it goes on, so nothing closes it (unheld).
 
-    An issue whose task waits on an outside system's outage holds this one too, and nobody is asked (outside)."""
+    An issue whose task waits on an outside system's outage holds this one too, and nobody is asked (outside).
+
+    waited: what was read of the issues it waits on, with those of other tasks. Read here when it is left out."""
     own = task.get("external_ref") or ""
     unheld = ""
     held_by: tuple[str, str] | None = None
-    with db.session(autocommit=True) as conn:
-        waits = _open_waits(conn, task)
-        open_goals = goal_store.holders(conn, [ref for ref, _ in waits])
-        for ref, held in waits:
-            name = str(ref).removeprefix("github:")
-            if ref == own:
-                return "stuck", f"{name}, its own issue"
-            other = by_id.get(held["task_id"]) if held and held.get("task_id") else None
-            status = other["status"] if other else ""
-            ended = status in ("failed", "canceled", "review_unresolved")
-            if held is None or held.get("dropped") or (ref not in open_goals and (ended or not held.get("task_id"))):
-                unheld = unheld or name
-                continue
-            was = before.get(held["task_id"]) if held.get("task_id") else None
-            if ended and was and (was.owner == "operator" or was.situation == SET_ASIDE):
-                return "stuck", name
-            if status in ("blocked", "ready") and was and was.situation == SET_ASIDE:
-                return "stuck", name
-            if held.get("set_aside") and not held.get("task_id"):
-                # Held for a person or refused, in a goal that asks nobody (planner/aside.py): nothing will close it.
-                return "aside", name
-            if own and status not in (*shown.LIVE, "ready") and goal_store.waits_for(conn, ref, own):
-                return "circle", name
-            if was and was.owner == "outside" and was.system:
-                # Not in the way of anyone a person could ask: it waits out an outage, and so does this one.
-                held_by = held_by or (name, was.system)
+    waited = waited or Waited([task])
+    for ref, held in waited.open[task["id"]]:
+        name = str(ref).removeprefix("github:")
+        if ref == own:
+            return "stuck", f"{name}, its own issue"
+        other = by_id.get(held["task_id"]) if held and held.get("task_id") else None
+        status = other["status"] if other else ""
+        ended = status in ("failed", "canceled", "review_unresolved")
+        if held is None or held.get("dropped") or (ref not in waited.held and (ended or not held.get("task_id"))):
+            unheld = unheld or name
+            continue
+        was = before.get(held["task_id"]) if held.get("task_id") else None
+        if ended and was and (was.owner == "operator" or was.situation == SET_ASIDE):
+            return "stuck", name
+        if status in ("blocked", "ready") and was and was.situation == SET_ASIDE:
+            return "stuck", name
+        if held.get("set_aside") and not held.get("task_id"):
+            # Held for a person or refused, in a goal that asks nobody (planner/aside.py): nothing will close it.
+            return "aside", name
+        if own and status not in (*shown.LIVE, "ready") and waited.in_circle(ref, own):
+            return "circle", name
+        if was and was.owner == "outside" and was.system:
+            # Not in the way of anyone a person could ask: it waits out an outage, and so does this one.
+            held_by = held_by or (name, was.system)
     if unheld:
         return "unheld", unheld
     # "name|system": the first issue an outage holds, and the outside system holding it.
@@ -1251,7 +1556,34 @@ def last_tier(events: Events, task_id: str) -> str:
     return str((found[-1].get("payload") or {}).get("tier") or "") if found else ""
 
 
-def _start_over_left(task: dict, events: Events | None = None) -> bool:
+def remedies_left(task: dict, events: Events, past_turns: bool = False) -> dict[str, Any]:
+    """Whether each remedy for a failed or unresolved task still has tries left: the task policy's tries,
+    less those the ledger counts. A task whose last route was already the complex tier has no stronger
+    model to try, and one past its size's turns (past_turns) gets neither a stronger model nor more fix
+    rounds: only a split is left to it, as too_large decides. Nor does a stop that counted a run's whole spend
+    limit (failures.Cause.guessed): the send-back would carry that guess, and its first run would stop for budget.
+    The retry remedy's tries are the task's drives, or its restart retries after the worker's own restart
+    (rules.retries), which the Task API counts, so the policy only turns it on or off (retry_left)."""
+    policy = routing.task_policy()
+    stronger = last_tier(events, task["id"]) != "complex" and ledger.tries(task["id"], "retry_stronger") < remedy_tries(
+        policy, "retry_stronger"
+    )
+    stronger = stronger and not ledger.gave_way(task["id"], "retry_stronger")
+    again = ledger.tries(task["id"], "fix_again") < remedy_tries(policy, "fix_again")
+    guessed = failures.of(task).guessed
+    again = again and not ledger.gave_way(task["id"], "fix_again") and not past_turns and not guessed
+    stronger = stronger and not past_turns and not guessed
+    # A failed task too large for one run is the planner's to split, within its tries (too_large).
+    split = too_large.too_large(task, events)
+    return {
+        "stronger_left": stronger,
+        "fix_again_left": again,
+        "split_left": split,
+        "retry_left": Retry().enabled(policy),
+    }
+
+
+def start_over_left(task: dict, events: Events | None = None) -> bool:
     """Whether the supervisor may still start the task over: the task policy's tries, less those in the ledger,
     and room under the task's spend limit for a run that costs what its last one did. A start over keeps what
     the task spent, so one with no room would only be held for budget at its first run. Never for a pull request
@@ -1371,8 +1703,14 @@ def turns_so_far(events: Events, task_id: str) -> int:
     return sum(reported[run] if run in reported else (UNREPORTED_TURNS if spent else 0) for run, spent in attempts)
 
 
+# The size of the task's issue, on the row of a task that is read with others (stop_steps/facts.py).
+SIZE = "issue_size"
+
+
 def _size(task: dict) -> str | None:
     """The size the planner gave the task's issue; None for a task with no issue or an issue never sized."""
+    if SIZE in task:
+        return task[SIZE]
     ref = task.get("external_ref")
     if not ref:
         return None
