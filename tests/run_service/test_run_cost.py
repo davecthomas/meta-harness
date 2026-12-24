@@ -910,10 +910,12 @@ async def _cleanup_fails(
     attempts: int = 1,
     workflow_id: str = "",
     unclosed: Callable[[str], bool] = lambda run_id: True,
+    ends_on: tuple[str, ...] = (),
 ) -> tuple[list[AttemptRecord], list[TaskStatusRequest], list[str], WorkflowHistory, BaseException | None]:
     """Runs a Task API task whose runs that `fails` picks lose their database. The cleanup of each run `unclosed`
     picks fails every try, as when Docker does not answer; any other cleanup reads $0.50 and 6 turns. attempts: how
-    many attempts run at once, on the author's and a reviewer's pair. Returns the attempts recorded, the statuses
+    many attempts run at once, on the author's and a reviewer's pair. ends_on: the end reason of each run in turn, which
+    then gives a result and loses nothing. Returns the attempts recorded, the statuses
     written, the runs cleanup was tried on, the history and the workflow's failure (None when it ended well)."""
     script = test_review_loop.Script(verdicts=[test_review_loop.CLEAN])
     recorded: list[AttemptRecord] = []
@@ -936,9 +938,12 @@ async def _cleanup_fails(
 
     @activity.defn(name="run_harness")
     async def run_harness(request: HarnessRequest) -> HarnessResult:
-        if fails(request):
+        if fails(request) and not ends_on:
             raise ApplicationError("the run's database stopped", type="ServiceLost", non_retryable=True)
-        return await by_name["run_harness"](request)
+        result = await by_name["run_harness"](request)
+        if not fails(request):
+            return result
+        return replace(result, status="ERROR", end_reason=ends_on[int(request.run_id.rsplit("-", 1)[1]) - 1])
 
     @activity.defn(name="cleanup_run")
     async def cleanup_run(run_id: str) -> CleanupResult:
@@ -1036,16 +1041,27 @@ async def test_parallel_attempts_that_all_fail_name_the_cleanup_that_failed(env)
     assert end.reason_facts["attempts"] == [1, 2], "both ended with it"
 
 
-async def test_parallel_attempts_that_all_fail_are_named_with_the_cause_they_share(env):  # noqa: F811 - the fixture
+@pytest.mark.parametrize(
+    ("ends_on", "cause"),
+    [
+        pytest.param((), "ServiceLost", id="each on an error"),
+        pytest.param(("max_turns", "max_turns"), "max_turns", id="each with a result"),
+    ],
+)
+async def test_parallel_attempts_that_all_fail_are_named_with_the_cause_they_share(
+    env,  # noqa: F811 - the fixture
+    ends_on: tuple[str, ...],
+    cause: str,
+):
     """Their stop is read later by what each one ended on, and only this workflow knows which runs they were."""
     recorded, statuses, _, _, failure = await _cleanup_fails(
-        env, lambda request: True, attempts=2, unclosed=lambda run_id: False
+        env, lambda request: True, attempts=2, unclosed=lambda run_id: False, ends_on=ends_on
     )
 
     assert failure is not None and len(recorded) == 2
     end = statuses[-1]
     assert (end.status, end.reason_kind) == ("failed", "no_attempt_finished")
-    assert end.reason_facts == {"count": 2, "attempts": [1, 2], "attempts_cause": "ServiceLost"}
+    assert end.reason_facts == {"count": 2, "attempts": [1, 2], "attempts_cause": cause}
 
 
 async def test_a_review_run_whose_cleanup_fails_ends_the_task_and_counts_its_whole_limit(env):  # noqa: F811

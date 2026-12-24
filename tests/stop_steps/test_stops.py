@@ -16,6 +16,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, migrations
+from meta_harness.run_service import resume_activities
 from meta_harness.stop_steps import stops
 from meta_harness.stop_steps.stops import Commits, Ended, Stop
 from meta_harness.supervisor import pulls
@@ -669,7 +670,7 @@ def _errors(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 def test_a_task_that_stopped_before_the_table_has_its_stop_read_from_its_own_row(conn, caplog):
     task_id = _running(conn, words="w0")
-    run = _run(conn, task_id, -20, -10, turns=None, started_at=None, base_sha=None, limits=None)
+    run = _run(conn, task_id, -20, -10, turns=None, started_at=None, stopped_at=None, base_sha=None, limits=None)
     store.set_status(conn, task_id, "failed", "run 1 stopped at 81 turns", reason_kind="max_turns")
     _unrecorded(conn, task_id)
     log = _Events(
@@ -695,6 +696,21 @@ def test_a_task_that_stopped_before_the_table_has_its_stop_read_from_its_own_row
     pressed = stops.press(conn, task_id, "edit_issue")
     [kept] = stops.read(conn, log.read, [task_id])[task_id].stops
     assert (kept.id, kept.runs) == (pressed, stop.runs)
+
+
+def test_an_older_run_that_ended_by_itself_worked_as_long_as_its_last_event_says(conn):
+    # It was recorded an hour after it ended, once the parallel attempt beside it had.
+    task_id = _running(conn)
+    run = _run(conn, task_id, -90, -10, turns=None, started_at=None, stopped_at=None, base_sha=None, limits=None)
+    store.set_status(conn, task_id, "failed", "run 1 stopped at 81 turns", reason_kind="max_turns")
+    _unrecorded(conn, task_id)
+    log = _Events(
+        _event(task_id, "run_prompt", -90, run), _event(task_id, "run_finished", -70, run, elapsed_ms=5 * 60_000)
+    )
+
+    [stop] = stops.read(conn, log.read, [task_id])[task_id].stops
+
+    assert [ran["minutes"] for ran in stop.runs] == [5.0]
 
 
 def test_a_run_that_has_its_limits_is_not_asked_about_again(conn):
@@ -791,6 +807,33 @@ def test_an_older_task_on_a_pull_request_it_never_opened_keeps_it_through_a_canc
     story = stops.read(conn, log.read, [task_id])[task_id]
     assert [stop.pr_url for stop in story.stops] == [PR, PR]
     assert stops.standing(*story) == story.stops[0], "its pull request is no new work since the failure"
+
+
+@pytest.mark.parametrize(
+    ("before", "had"),
+    [
+        pytest.param([(-40, "pull_request_opened", {"pr_url": PR})], PR, id="it had opened one"),
+        pytest.param(
+            [(-40, "pull_request_opened", {"pr_url": PR}), (-35, "task_restarted", {})], None, id="it had left it"
+        ),
+        pytest.param([], None, id="it opened its first later"),
+    ],
+)
+def test_a_failure_from_before_the_table_has_the_pull_request_that_was_its_work_then(conn, before, had):
+    task_id = _waiting(conn)
+    store.request_cancel(conn, task_id, "stop")
+    _unrecorded(conn, task_id)
+    log = _Events(
+        *(_event(task_id, what, minutes, **said) for minutes, what, said in before),
+        _moved(task_id, -30, "running", "failed", reason="it broke", reason_kind="sandbox_broke"),
+        _event(task_id, "pull_request_opened", -20, pr_url=PR + "1"),
+        _moved(task_id, -5, "ready", "canceled", reason="stop"),
+    )
+
+    story = stops.read(conn, log.read, [task_id])[task_id]
+
+    assert [(stop.status, stop.pr_url) for stop in story.stops] == [("failed", had), ("canceled", PR)]
+    assert stops.standing(*story) is None, "it opened a pull request since"
 
 
 def test_a_stop_nothing_recorded_on_a_task_with_older_ones_is_read_and_logged_as_a_writer_missed(conn, caplog):
@@ -950,6 +993,6 @@ def test_deleting_a_task_deletes_its_stops(conn):
 
 def test_a_resume_reads_where_this_pull_request_last_stood(conn):
     task_id = _waiting(conn)
-    assert stops.pull_at(conn, task_id, PR) == Commits("head", "work")
+    assert stops.pull_at(conn, task_id, PR) == Commits("head", "work") == resume_activities._stood_at(task_id, PR)
     assert stops.pull_at(conn, task_id, PR + "1") is None, "another one's"
     assert stops.pull_at(conn, _new(conn), PR) is None
