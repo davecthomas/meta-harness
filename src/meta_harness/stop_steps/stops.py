@@ -30,6 +30,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import errors, problems
 from meta_harness.events import pages
+from meta_harness.stop_steps import conditions, steps, table
 from meta_harness.supervisor import failures, pulls
 
 log = logging.getLogger("meta_harness.tasks")
@@ -48,21 +49,17 @@ MUXXY: EndedBy = "muxxy"
 # The kinds of a run that ended because its pull request was closed.
 _CLOSED_KINDS = ("pull_closed_outside", "pull_closed_before")
 
-# The steps that answer a stop, by the spec's names (docs/specs/actions-that-fix-the-cause.md, Steps).
-RUN_AGAIN, RUN_FROM_START, STRONGER = "run_again", "run_from_start", "stronger"
-REVIEW_AGAIN, FIX_STRONGER, MERGE = "review_again", "fix_stronger", "merge"
-SPEND_MORE, START_OVER = "spend_more", "start_over"
 # The steps a person's press only notes: each opens a page where the person changes something, and the task starts once
 # that has changed.
 NOTED = (
-    "edit_issue",
-    "add_model_key",
-    "reconnect_github",
-    "install_app",
-    "allow_in_sandbox",
-    "raise_disk",
-    "make_muxxy_dev",
-    "raise_goal_budget",
+    steps.EDIT_ISSUE,
+    steps.ADD_MODEL_KEY,
+    steps.RECONNECT_GITHUB,
+    steps.INSTALL_APP,
+    steps.ALLOW_IN_SANDBOX,
+    steps.RAISE_DISK,
+    steps.MAKE_MUXXY_DEV,
+    steps.RAISE_GOAL_BUDGET,
 )
 
 
@@ -120,6 +117,7 @@ class Stop:
     splitting_at: datetime | None = None
     splitting_id: str | None = None
     fixed_at: datetime | None = None
+    was_offered: bool | None = None
 
 
 class Ran(NamedTuple):
@@ -165,7 +163,7 @@ def error_key(cause: str | None, reason: str | None) -> str | None:
 # What a stop reads of its task.
 _TASK = (
     "id, status, status_changed_at, status_reason, reason_kind, reason_facts, pr_url, resume, head_sha, pull_head, "
-    "pull_work, words, stopped_by_switch, goal_ended, cancel_by, cancel_who"
+    "pull_work, words, stopped_by_switch, goal_ended, cancel_by, cancel_who, goal_id, repo"
 )
 # The id of the stop the task `t` is in. Its status says so too: code from before the table may cancel a task with no
 # row, at a time before the failure it waited for.
@@ -277,28 +275,30 @@ def revise(conn: psycopg.Connection, task_id: str) -> None:
         f"SELECT runs FROM tasks.task t JOIN tasks.stop s ON s.id = {_IN} WHERE t.id = %s", (task_id,)
     ).fetchone()
     why = _why(task, row[0] if row else ())
+    stop = Stop(task_id=task_id, at=task["status_changed_at"], status=task["status"], **why, pr_url=_pull_of(task))
     conn.execute(
-        "UPDATE tasks.stop s SET cause = %s, reason_kind = %s, reason_facts = %s, reason = %s, reads_as = NULL, "
+        "UPDATE tasks.stop s SET cause = %s, reason_kind = %s, reason_facts = %s, reason = %s, reads_as = %s, "
         f"error_key = %s FROM tasks.task t WHERE t.id = %s AND s.id = {_IN}",
         (
             why["cause"],
             why["reason_kind"],
             _json(why["reason_facts"]),
             why["reason"],
+            _reads_as(stop, task),
             why["error_key"],
             task_id,
         ),
     )
 
 
-def answer(conn: psycopg.Connection, task_id: str, step: str, who: str) -> None:
+def answer(conn: psycopg.Connection, task_id: str, step: str, who: str, was_offered: bool | None = None) -> None:
     """Records what started the task again, on every stop of it that nothing has answered: the one it was in, and the
     failure before it when that is a cancel. `settle` has closed those it left before. who: MUXXY, or the person who
-    pressed the step."""
+    pressed the step. was_offered: whether the table offered the step then, None when nothing worked it out."""
     conn.execute(
-        "UPDATE tasks.stop SET answered_by = %s, answered_who = %s, answered_at = greatest(now(), at) "
-        "WHERE task_id = %s AND answered_at IS NULL",
-        (step, who, task_id),
+        "UPDATE tasks.stop SET answered_by = %s, answered_who = %s, answered_at = greatest(now(), at), "
+        "was_offered = %s WHERE task_id = %s AND answered_at IS NULL",
+        (step, who, was_offered, task_id),
     )
 
 
@@ -444,9 +444,9 @@ def _save_newest(conn: psycopg.Connection, stop: Stop) -> int:
 def _save(conn: psycopg.Connection, stop: Stop) -> int:
     """Writes a stop, and returns its id."""
     row = conn.execute(
-        "INSERT INTO tasks.stop (task_id, at, status, cause, reason_kind, reason_facts, reason, error_key, ended_by, "
-        "ended_who, runs, limits, words, pr_url, head_sha, work_sha) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        "INSERT INTO tasks.stop (task_id, at, status, cause, reason_kind, reason_facts, reason, reads_as, error_key, "
+        "ended_by, ended_who, runs, limits, words, pr_url, head_sha, work_sha) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
         (
             stop.task_id,
             stop.at,
@@ -455,6 +455,7 @@ def _save(conn: psycopg.Connection, stop: Stop) -> int:
             stop.reason_kind,
             _json(stop.reason_facts),
             stop.reason,
+            stop.reads_as,
             stop.error_key,
             stop.ended_by,
             stop.ended_who,
@@ -475,7 +476,7 @@ def _built(task: dict[str, Any], ran: list[dict[str, Any]], given: Ended | None 
     where that stands takes the commit it opened at."""
     ended = _ended(task, given)
     pr_url = _pull_of(task)
-    return Stop(
+    stop = Stop(
         task_id=task["id"],
         at=task["status_changed_at"],
         status=task["status"],
@@ -489,6 +490,12 @@ def _built(task: dict[str, Any], ran: list[dict[str, Any]], given: Ended | None 
         head_sha=(task["pull_head"] or task["head_sha"]) if pr_url else None,
         work_sha=(task["pull_work"] or task["head_sha"]) if pr_url else None,
     )
+    return replace(stop, reads_as=_reads_as(stop, task))
+
+
+def _reads_as(stop: Stop, task: dict[str, Any]) -> str | None:
+    """What the failure reads as by the table. None for a cancel, which is no failure."""
+    return None if stop.status == CANCELED else table.reading(stop, task)
 
 
 def _pull_of(task: dict[str, Any]) -> str | None:
@@ -769,14 +776,16 @@ def _named(conn: psycopg.Connection, run_ids: list[str]) -> list[dict[str, Any]]
 
 # Which stop stands.
 
-# What a run has to do to get past a stop. The sets of causes stand in for the conditions of the table that will read
-# each failure (stop_steps/table.py): until it is there, they say which condition a cause falls in.
+# What a run has to do to get past a stop.
 _OPENED, _TURN, _REVIEW, _CHECKS, _CONFLICT, _MOVED = "opened", "turn", "review", "checks", "conflict", "moved"
-# A task too big for one run, or whose issue does not say enough, by what the failure reads as.
-_WORK_TOO_BIG = ("limit", "cut_off", "no_change")
-_ISSUE_UNCLEAR = ("workflow_change_insecure",)
-_CHECK_FAILS = ("checks_still_fail", "check_limit_unknown", "check_stopped", "merge_refused_check_stopped")
-_CONFLICTS = ("conflict_unresolved", "clean_conflict_no_round")
+# What it has to do on a pull request, by the condition the stop fell in. A stop on any other needs only a fix that was
+# pushed or a review's verdict.
+_ON_A_PULL_REQUEST = {
+    conditions.FINDINGS: _REVIEW,
+    conditions.FIX_UNFINISHED: _REVIEW,
+    conditions.CHECK_FAILING: _CHECKS,
+    conditions.CONFLICT: _CONFLICT,
+}
 
 
 def standing(stops: Sequence[Stop], runs: Sequence[Ran] = (), told: Sequence[Told] = ()) -> Stop | None:
@@ -792,9 +801,56 @@ def standing(stops: Sequence[Stop], runs: Sequence[Ran] = (), told: Sequence[Tol
     return None if later and _got_past(stop, later, runs, told) else stop
 
 
+def streak(stops: Sequence[Stop], runs: Sequence[Ran] = (), told: Sequence[Told] = ()) -> list[Stop]:
+    """The stops on the condition of the one that stands, since the task last got past it, oldest first and with that one
+    last. Empty when none stands. An outage neither counts in nor breaks the streak of another condition. An edit of the
+    issue starts a new one, for a condition that words can change."""
+    stands = standing(stops, runs, told)
+    if stands is None:
+        return []
+    condition = table.condition_of(stands)
+    words = conditions.CONDITIONS[condition].words
+    found = [stands]
+    failures_before = [stop for stop in stops[: stops.index(stands)] if stop.status != CANCELED]
+    for stop in reversed(failures_before):
+        fell_in = table.condition_of(stop)
+        if fell_in == conditions.SYSTEM_DOWN and condition != conditions.SYSTEM_DOWN:
+            continue
+        since = [each for each in stops[stops.index(stop) + 1 :] if each.at <= found[0].at]
+        then = found[0].at
+        ran, heard = [run for run in runs if run.ended_at <= then], [each for each in told if each.at <= then]
+        edited = words and None not in (stop.words, found[0].words) and stop.words != found[0].words
+        if fell_in != condition or edited or _got_past(stop, since, ran, heard):
+            break
+        found.insert(0, stop)
+    return found
+
+
+# What ran out, by the reading of the stop, as a run names what it used. Any other stop is judged by its turns.
+_RAN_OUT = {
+    "max_minutes": "minutes",
+    "time_limit": "minutes",
+    "spend_limit": "usd",
+    "spend_limit_used": "usd",
+    "fix_spend_used": "usd",
+    "run_cleanup_failed": "usd",
+}
+
+
+def tried(stop: Stop, after: Sequence[dict[str, Any]]) -> bool:
+    """Whether what started the task again after this stop was tried, for a task canceled since. after: the runs since,
+    as a stop keeps them (`_used`), oldest first. The last one tried it when it used at least as much of what ran out as
+    the run before it. When neither is known it counts as tried, since a wrong button costs a run."""
+    if not after:
+        return False
+    used = _RAN_OUT.get(stop.reads_as or table.reading(stop), "turns")
+    before, now = (stop.runs[-1].get(used) if stop.runs else None), after[-1].get(used)
+    return before is None or now is None or Decimal(str(now)) >= Decimal(str(before))
+
+
 def _got_past(stop: Stop, later: Sequence[Stop], runs: Sequence[Ran], told: Sequence[Told]) -> bool:
-    """Whether the task's work went past what stopped it. later: the stops after it, all of them cancels."""
-    if any(each.answered_by == START_OVER for each in (stop, *later)):
+    """Whether the task's work went past what stopped it, by the stops, the runs and the events after it."""
+    if any(each.answered_by == steps.START_OVER for each in (stop, *later)):
         return True
     since = [each for each in told if each.at > stop.at]
     if any(_began_again(each) for each in since):
@@ -827,20 +883,10 @@ def _got_past(stop: Stop, later: Sequence[Stop], runs: Sequence[Ran], told: Sequ
 
 def _asks(stop: Stop) -> str:
     """What a run has to do to get past this stop."""
-    # Its own cause first, which for parallel attempts is what they ended on.
-    found = failures.read(stop.reason, stop.cause or stop.reason_kind, stop.reason_facts)
-    if not stop.pr_url:
-        unclear = found.diagnosis in _WORK_TOO_BIG or found.cause in _ISSUE_UNCLEAR
-        return _OPENED if unclear else _TURN
-    resolving = found.cause == "fix_changed_nothing" and (stop.reason_facts or {}).get("asked") == _CONFLICT
-    if resolving or found.cause in _CONFLICTS or found.diagnosis == "clean_conflict":
-        return _CONFLICT
-    if found.cause in _CHECK_FAILS:
-        return _CHECKS
-    # A fix run at its turns or its time left the pull request as unfinished as one at its last fix round did.
-    if found.cause in failures.FINDINGS or found.diagnosis in ("fix_rounds", "limit"):
-        return _REVIEW
-    return _MOVED
+    condition = table.condition_of(stop)
+    if stop.pr_url:
+        return _ON_A_PULL_REQUEST.get(condition, _MOVED)
+    return _OPENED if condition in (conditions.TOO_BIG, conditions.ISSUE_TEXT) else _TURN
 
 
 def _same_way(run: Ran, stop: Stop) -> bool:

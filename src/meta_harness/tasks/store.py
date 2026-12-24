@@ -10,7 +10,7 @@ from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import access_levels, auth, code_hosts, owners, said, shown, sorting
-from meta_harness.stop_steps import stops
+from meta_harness.stop_steps import steps, stops
 from meta_harness.supervisor import failures, pulls
 from meta_harness.supervisor.goals import GoalEnd
 from meta_harness.tasks import kinds
@@ -479,7 +479,7 @@ def reopen(conn: psycopg.Connection, task_id: str, task: NewTask, actor: str) ->
         reason = f"{actor} reopened it: its issue was opened again"
         reopened = _remake(cur, task_id, task, row, reason, None)
         # A task that had stopped before it closed starts its work over: that stop is never why it is stopped again.
-        stops.answer(conn, task_id, stops.START_OVER, stops.MUXXY)
+        stops.answer(conn, task_id, steps.START_OVER, stops.MUXXY)
         return reopened, row["status"]
 
 
@@ -1029,16 +1029,16 @@ def _answers(resume: str | None, complexity: str | None = None, more: bool = Fal
     what it did. resume: where the task goes on, as _next_work settled it, which may differ from what was asked: a
     retry of a task that was starting over starts over. more: its spend limit went up."""
     if resume == "merge":
-        return stops.MERGE
+        return steps.MERGE
     if resume == "restart":
-        return stops.START_OVER
+        return steps.START_OVER
     if complexity == "high":
-        return stops.FIX_STRONGER if resume == "review" else stops.STRONGER
+        return steps.FIX_STRONGER if resume == "review" else steps.STRONGER
     if more:
-        return stops.SPEND_MORE
+        return steps.SPEND_MORE
     if resume == "review":
-        return stops.REVIEW_AGAIN
-    return stops.RUN_AGAIN if resume == failures.GOES_ON else stops.RUN_FROM_START
+        return steps.REVIEW_AGAIN
+    return steps.RUN_AGAIN if resume == failures.GOES_ON else steps.RUN_FROM_START
 
 
 def requeue(

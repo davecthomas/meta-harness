@@ -149,7 +149,8 @@ def test_a_failure_writes_its_stop_with_why_and_the_words_it_ran_from(conn):
     )
     task = conn.execute("SELECT status_changed_at FROM tasks.task WHERE id = %s", (task_id,)).fetchone()
     assert stop.at == task[0], "the stop is of the moment the task stopped"
-    assert (stop.reads_as, stop.ended_by, stop.answered_at, stop.pr_url, stop.work_sha) == (None,) * 5
+    assert stop.reads_as == "max_turns", "the row of the table it falls in"
+    assert (stop.ended_by, stop.answered_at, stop.was_offered, stop.pr_url, stop.work_sha) == (None,) * 5
 
 
 def test_a_task_left_at_its_pull_request_says_where_that_stands(conn):
