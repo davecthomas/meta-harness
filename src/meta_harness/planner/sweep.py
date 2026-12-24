@@ -1587,8 +1587,10 @@ async def end_by_pull_request(
     and the Task Manager's remedy for a task whose pull request ended (supervisor/remedies/end_at_pull_request.py) end a
     task this way.
 
-    A task that moved since it was listed is left as it is, for the next turn to read again. So the end is recorded once
-    the task has ended, never before. Returns whether it ended."""
+    A task that moved since it was listed is left as it is, for the next turn to read again. A merge's event goes out
+    before the task ends, since nothing watches a closed task and a planner that stops in between would lose it. A later
+    turn sends the same event, by its id. The rest is recorded once the task has ended: the planner's own note stops every
+    watch of the pull request, which a task that started again may need. Returns whether it ended."""
     if pulls.left_closed(task, pull):
         return False
     status, reason = pulls.end_of(pull.state)
@@ -1598,9 +1600,13 @@ async def end_by_pull_request(
         # cannot be worked out, the stop says the last work the task's row knows.
         at = await stands_at(task, pull)
         stands = {"pull_head": at.head, "work_sha": at.work} if at is not None else {}
+    if merged := pull.state == "merged":
+        _emit_end(goal, task, pull, events)
     if not await _ended_as_listed(tasks, task, status, reason, **stands):
         return False
-    await record_pull_request_end(goal, task, pull, events)
+    if not merged:
+        _emit_end(goal, task, pull, events)
+    await asyncio.to_thread(_save_end, task["id"], task["pr_url"], pull.state)
     (result.merged if status == "closed" else result.canceled).append(task["id"])
     return True
 
@@ -1619,8 +1625,8 @@ async def _ended_as_listed(tasks: TaskClient, task: dict, status: str, reason: s
 
 async def record_pull_request_end(goal: dict | None, task: dict, pull: PullRequest, events: Events) -> None:
     """Record the end of the pull request the task holds now: its event, as the run workflow records it, and the
-    planner's note of it by the pull request, so no watch reads that pull request again. Every place that finds a
-    pull request ended records it here: the sweep, its watch of ended tasks and the Task Manager."""
+    planner's note of it by the pull request, so no watch reads that pull request again. For a task this ends no more:
+    end_by_pull_request records both around the end of a parked one."""
     _emit_end(goal, task, pull, events)
     await asyncio.to_thread(_save_end, task["id"], task["pr_url"], pull.state)
 

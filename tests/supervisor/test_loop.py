@@ -383,7 +383,10 @@ async def test_a_parked_task_started_again_as_its_pull_request_was_read_is_not_e
     result = await supervisor.pass_once()
     assert result.ended == [] and result.errors == []
     assert tasks.tasks[task["id"]]["status"] == "queued"
-    assert not {kind for kind, _, _ in events.emitted} & {"pull_request_merged", "pull_request_closed"}
+    told = {kind for kind, _, _ in events.emitted} & {"pull_request_merged", "pull_request_closed"}
+    assert told == ({"pull_request_merged"} if state == "merged" else set()), (
+        "only a merge stands whatever the task does"
+    )
 
 
 async def test_tasks_of_an_ended_goal_that_have_not_started_are_canceled(world):
