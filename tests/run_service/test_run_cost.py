@@ -608,7 +608,8 @@ async def test_a_run_worked_from_its_agents_start_to_its_first_stop(gateway, sto
     started, stopped, _ = _times(run_id)
     assert started is not None and stopped is None
 
-    await activities._keep_end("[test]", run_id, {}, {"time": "2099-01-02T03:04:05Z", "data": {"turns": 7}})
+    last = {"time": "2099-01-02T03:04:05Z", "data": {"turns": 7}}
+    await ActivityEnvironment().run(activities._keep_end, "[test]", run_id, {}, last)
     ended = _times(run_id)
     assert ended[0] == started and (ended[1].year, ended[2]) == (2099, 7), "the run's own last event says both"
     await _cleanup(run_id)
@@ -622,7 +623,7 @@ async def test_a_run_taken_up_again_goes_on_from_the_time_it_had_worked(gateway,
     run_id = _run_id()
     await _issued(gateway, run_id)
     await activities._keep_start("[test]", _started(run_id), "run-task-test", 8)
-    await activities._keep_end("[test]", run_id, {"turns": 7})
+    await ActivityEnvironment().run(activities._keep_end, "[test]", run_id, {"turns": 7})
     with db.connect() as conn:
         conn.execute(
             "UPDATE run_service.run_cost SET started_at = now() - interval '40 minutes', "

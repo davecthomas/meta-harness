@@ -216,6 +216,23 @@ def test_a_full_disk_counts_over_a_lost_service(monkeypatch, order):
 
 
 @pytest.mark.db
+async def test_a_full_disk_seen_while_a_stopped_run_is_closed_is_freed(run, monkeypatch):
+    progress = {"last_event_id": 3, "turns": 2, "stopped_for": {"cause": SERVICE, "why": "its database stopped"}}
+    run.folder.mkdir(parents=True)
+
+    async def revoke(tag: str, run_id: str) -> None:
+        activities._keep_cause(progress, DISK, "it is full")
+
+    monkeypatch.setattr(activities, "_revoke_grant", revoke)
+    ref = ref_for(run.env.info.workflow_id)
+    with pytest.raises(ApplicationError) as ended:
+        await run.env.run(activities._end_stopped, "[test]", _started(run.run_id), ref, progress)
+
+    assert ended.value.type == DISK
+    assert not run.folder.exists()
+
+
+@pytest.mark.db
 async def test_a_stop_whose_last_event_is_never_read_keeps_its_cause(run):
     run.server = Server(2)
     run.lost = "its database stopped"
@@ -355,22 +372,48 @@ async def test_a_run_whose_usage_could_not_be_read_goes_on_from_its_last_event(r
     assert (run.server.started, run.server.streams_after) == (1, [0]), "nothing is started or waited for again"
 
 
+def _slowed(run: Run, monkeypatch: pytest.MonkeyPatch, owner: object, name: str, seconds: float) -> list[int]:
+    """Makes a wait of run_harness take this long, and returns the heartbeats there were as it began and as it ended."""
+    real, beats = getattr(owner, name), []
+
+    async def slowly(*args: object, **fields: object) -> object:
+        beats.append(len(run.beats))
+        await asyncio.sleep(seconds)
+        beats.append(len(run.beats))
+        return await real(*args, **fields)
+
+    monkeypatch.setattr(owner, name, slowly)
+    return beats
+
+
+# What run_harness waits for once a run has ended, before its result is Temporal's.
+WAITS_AFTER_THE_END = ((activities, "_usage"), (activities.summaries, "fetch"), (activities, "_revoke_grant"))
+
+
 @pytest.mark.db
-async def test_a_run_that_ended_heartbeats_while_its_usage_is_awaited(run, monkeypatch):
+@pytest.mark.parametrize(("owner", "name"), WAITS_AFTER_THE_END, ids=("usage", "record", "revoke"))
+async def test_a_run_that_ended_heartbeats_while_the_rest_is_awaited(run, monkeypatch, owner, name):
     """Without one, Temporal times the attempt out after ten seconds, and the last try never gets to its fallback."""
     run.server = Server(2, ends="completed")
-    run.server.slow = 0.2
     monkeypatch.setattr(activities, "SETUP_HEARTBEAT_SECONDS", 0.01)
-    before = 0
+    beats = _slowed(run, monkeypatch, owner, name, 0.2)
 
-    async def fetch(client: remote.Remote, run_id: str) -> None:
-        nonlocal before
-        before = len(run.beats)
-
-    monkeypatch.setattr(activities.summaries, "fetch", fetch)
     await run.try_()
 
-    assert before > 10, "it heartbeat while the usage was on its way"
+    assert beats[1] - beats[0] > 10
+
+
+@pytest.mark.db
+async def test_waits_that_are_each_shorter_than_a_heartbeat_still_heartbeat(run, monkeypatch):
+    """Several of them in a row can take longer than Temporal waits for one."""
+    run.server = Server(2, ends="completed")
+    monkeypatch.setattr(activities, "SETUP_HEARTBEAT_SECONDS", 60)
+    began = [_slowed(run, monkeypatch, owner, name, 0) for owner, name in WAITS_AFTER_THE_END]
+
+    await run.try_()
+
+    usage, record, revoked = (beats[0] for beats in began)
+    assert usage < record < revoked
 
 
 @pytest.mark.db
@@ -390,24 +433,6 @@ async def test_an_attempt_that_goes_on_from_the_last_event_heartbeats_while_the_
     await run.try_(2)
 
     assert counts[0] - before > 10
-
-
-@pytest.mark.db
-async def test_a_run_that_ended_heartbeats_while_its_grant_is_revoked(run, monkeypatch):
-    run.server = Server(2, ends="completed")
-    monkeypatch.setattr(activities, "SETUP_HEARTBEAT_SECONDS", 0.01)
-    revoke, counts = activities._revoke_grant, []
-
-    async def slowly(tag: str, run_id: str) -> str | None:
-        counts.append(len(run.beats))
-        await asyncio.sleep(0.2)
-        counts.append(len(run.beats))
-        return await revoke(tag, run_id)
-
-    monkeypatch.setattr(activities, "_revoke_grant", slowly)
-    await run.try_()
-
-    assert counts[1] - counts[0] > 10
 
 
 @pytest.mark.db

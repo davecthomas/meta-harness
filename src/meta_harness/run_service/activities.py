@@ -423,14 +423,16 @@ SETUP_HEARTBEAT_SECONDS = 3.0
 
 
 async def _beating(progress: dict[str, Any], work: Awaitable[Any]) -> Any:
-    """Awaits work, heartbeating meanwhile. The clone and the sandbox start can each take longer than the
-    activity's heartbeat timeout, and a second attempt started over a live first one removes its clone."""
+    """Awaits work, heartbeating as it starts and then meanwhile. The clone and the sandbox start can each take longer
+    than the activity's heartbeat timeout, and so can several short waits in a row. A second attempt started over a live
+    first one removes its clone."""
 
     async def beat() -> None:
         while True:
             await asyncio.sleep(SETUP_HEARTBEAT_SECONDS)
             activity.heartbeat(progress)
 
+    activity.heartbeat(progress)
     beating = passes.once("activity heartbeat", beat())
     try:
         return await work
@@ -628,7 +630,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             await _keep_end(tag, run_id, progress, going=not err.non_retryable)
         # No later attempt will re-attach, so nothing needs the per-run sandbox or the grant.
         if err.non_retryable:
-            await _revoke_grant(tag, run_id)
+            await _beating(progress, _revoke_grant(tag, run_id))
             await _beating(progress, _release(tag, run_id, ref))
         raise
 
@@ -747,11 +749,13 @@ async def _end_stopped(tag: str, request: HarnessRequest, ref: str, progress: di
     stopped, finished = progress.get("stopped_for"), progress.get("finished")
     if not stopped or (finished and finished["data"]["status"] == "FINISHED"):
         return
-    run_id, why = request.run_id, stopped["why"]
+    run_id = request.run_id
     await _keep_end(tag, run_id, progress, finished)
     await _beating(progress, _revoke_grant(tag, run_id))
     await _beating(progress, _release(tag, run_id, ref))
-    if stopped["cause"] == disk_watch.DISK_LIMIT:
+    # Read now: the disk watch can see a full disk while a canceled run is closed.
+    cause, why = progress["stopped_for"]["cause"], progress["stopped_for"]["why"]
+    if cause == disk_watch.DISK_LIMIT:
         # The run is over its disk limit: its container and folders go now, so the disk is free again.
         freed = disk_watch.free(ref, run_id)
         print(f"{tag} {why}. Removed its container and {freed} bytes of its folders", flush=True)
