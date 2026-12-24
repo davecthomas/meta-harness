@@ -99,15 +99,6 @@ def runs(step: str, has_pull: bool) -> tuple[str, ...]:
     return (REVIEWING,) if has_pull and STEPS[step].starts != BASE else (CODING,)
 
 
-def request_of(action: str, complexity: str | None = None, more: bool = False) -> str:
-    """The request a send-back is, by what was asked of the Task API. more: it raises the task's limit."""
-    if complexity == "high":
-        return HIGH
-    if action in (MERGES, RESTART, REVIEW):
-        return action
-    return MORE if more else RETRY
-
-
 def among(request: str, offered: Iterable[str]) -> bool:
     """Whether one of the offered steps is sent as this request. A request names no step, so it is taken as offered when
     any step it may be is. It is never the press that says a setting is fixed, since a retry says no such thing. REVIEW

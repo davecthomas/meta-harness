@@ -741,8 +741,8 @@ def events_read(run_id, task_id, event_type, source, from_position, limit) -> No
 @main.command("stop-steps")
 def stop_steps_compared() -> None:
     """Print, for each stopped task, the steps that today's rules offer and those that the new table offers. Then
-    print, for each cause, the past starts that the table refuses and how each one ended. It reads closed tasks too. It
-    writes nothing."""
+    print, for each cause, how the past starts ended and whether the table offers such a start. It reads every task,
+    and writes nothing."""
     from meta_harness import outside
     from meta_harness.stop_steps import compare
     from meta_harness.work import Work

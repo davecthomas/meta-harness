@@ -1,15 +1,15 @@
-"""What the Task API notes on a stop before a retry moves the task: whether the table of a stopped task's steps offered
-that step (stop_steps/noted.py). Nothing a person or Muxxy asks for is refused, changed or held up by it."""
+"""What the Task API notes on a stop once something started the task again: whether the table of a stopped task's steps
+offered that step (stop_steps/noted.py). The start is saved and answered first, and nothing about it changes."""
 
 import logging
-import time
 from decimal import Decimal
 from typing import Any
 
 import pytest
 
-from meta_harness import db, stop_steps
-from meta_harness.stop_steps import noted, steps
+from meta_harness import db
+from meta_harness.stop_steps import decide, facts, noted, steps, stops
+from meta_harness.stop_steps.decide import Next, Offered
 from meta_harness.stop_steps.stops import Stop
 from meta_harness.tasks import store
 
@@ -21,26 +21,14 @@ from read_only import person
 pytestmark = pytest.mark.db
 
 
-@pytest.fixture(autouse=True)
-def time_enough(monkeypatch):
-    """A busy machine is no slow reading, and one test's slow reading holds up no other's."""
-    monkeypatch.setattr(noted, "WITHIN", 60.0)
-    monkeypatch.setattr(noted, "_rests_until", 0.0)
-
-
 @pytest.fixture
 def offers(monkeypatch):
     """What the table offers in place of its own reading: the names of a person's steps, Muxxy's own step, and what
     could not be read."""
 
     def set_to(*names: str, own: str = "", unread: tuple[str, ...] = ()) -> None:
-        def of(tasks: Any, *_: Any) -> dict[str, Any]:
-            from meta_harness.stop_steps.decide import Next, Offered
-
-            found = Next(None, "", "nothing", "holds", "", own=own, steps=tuple(map(Offered, names)), unread=unread)
-            return {task["id"]: found for task in tasks}
-
-        monkeypatch.setattr(stop_steps, "of", of)
+        found = Next(None, "", "nothing", "holds", "", own=own, steps=tuple(map(Offered, names)), unread=unread)
+        monkeypatch.setattr(decide, "offered", lambda stop, facts: found)
 
     return set_to
 
@@ -56,25 +44,127 @@ def _parked(api: Any, owner: str) -> str:  # noqa: F811
     return task_id
 
 
+def _set(task_id: str, column: str, value: Any) -> None:
+    with db.connect(autocommit=True) as conn:
+        conn.execute(f"UPDATE tasks.task SET {column} = %s WHERE id = %s", (value, task_id))
+
+
 def _send(api: Any, task_id: str, request: str, headers: dict[str, str], **body: Any) -> None:  # noqa: F811
     sent = api.post(f"/v1/tasks/{task_id}/{request}", json=body, headers=headers)
     assert sent.status_code == 202, sent.text
 
 
-def test_a_persons_retry_keeps_what_the_table_offered_before_the_task_moved(api, events, monkeypatch):  # noqa: F811
+def _drive(api: Any, task_id: str, action: str) -> None:  # noqa: F811
+    _send(api, task_id, "drive", _as(SERVICE_KEY), why="it can move on", action=action)
+
+
+@pytest.fixture
+def told(events, monkeypatch):  # noqa: F811
+    """The event service, which has the events the Task API sent it."""
     from meta_harness.run_service import routing
 
     monkeypatch.setattr(routing, "runs_on", lambda tier, email: False)
     monkeypatch.setattr(events, "read", lambda *_, **__: {"events": []}, raising=False)
+    return events
+
+
+def test_a_start_is_noted_by_what_was_offered_to_whoever_asked_for_it(api, told):  # noqa: F811
     owner = person("user")
-    # A one-off that Muxxy tries again itself: that is its own next step.
+    # A one-off that Muxxy is about to try again itself offers the person nothing yet.
     task_id = _of(owner, api)
+    _send(api, task_id, "retry", _for(owner, "user"))
+    assert (_last(task_id).answered_who, _last(task_id).was_offered) == (owner, False)
+    task_id = _of(owner, api)
+    _drive(api, task_id, "retry")
+    assert (_last(task_id).answered_who, _last(task_id).was_offered) == (stops.MUXXY, True)
+    # Muxxy has used its tries, so the person has theirs.
+    task_id = _of(owner, api)
+    _set(task_id, "drives", store.MAX_DRIVES)
     _send(api, task_id, "retry", _for(owner, "user"))
     assert (_last(task_id).answered_by, _last(task_id).was_offered) == (steps.RUN_AGAIN, True)
     # A task with no key would stop the same way.
     task_id = _of(owner, api, reason="no key", reason_kind="NoModelKey", reason_facts={})
     _send(api, task_id, "retry", _for(owner, "user"))
-    assert (_last(task_id).answered_who, _last(task_id).was_offered) == (owner, False)
+    assert _last(task_id).was_offered is False
+
+
+def test_what_was_offered_is_worked_out_once_the_start_is_saved_from_the_task_as_it_was(
+    api,  # noqa: F811
+    told,
+    monkeypatch,
+):
+    seen = []
+
+    def spy(stop: Stop | None, found: facts.Facts) -> Next:
+        with db.connect() as conn:
+            seen.append((store.get(conn, task_id)["status"], stop, found))
+        return Next(stop, "", "nothing", "holds", "", steps=(Offered(steps.START_OVER),))
+
+    monkeypatch.setattr(decide, "offered", spy)
+    owner = person("user")
+    task_id = _parked(api, owner)
+    _set(task_id, "max_usd", 20)
+    # As the event service has it by the time it is read: a start over on record would put the stop behind the task.
+    at = "2999-01-01T00:00:00+00:00"
+    after = {"position": 1, "task_id": task_id, "event_type": "task_restarted", "time_utc": at, "payload": {}}
+    monkeypatch.setattr(told, "read", lambda *_, **filters: {"events": [after] if not _[0] else []})
+    _send(api, task_id, "restart", _for(owner, "user"), max_usd=40)
+    [(status, stop, found)] = seen
+    assert status == "queued", "the start was saved by then"
+    assert stop is not None and stop.cause == "fix_rounds_used" and stop.answered_by is None
+    assert (found.status, found.limit_usd, len(found.streak)) == ("review_unresolved", "20.00", 1)
+    assert (_last(task_id).answered_by, _last(task_id).was_offered) == (steps.START_OVER, True)
+
+
+def test_a_try_that_muxxy_took_counts_as_one_it_had(api, told, monkeypatch):  # noqa: F811
+    """The Task Manager writes a try down right after it, so its own list may be ahead of what is worked out here."""
+    monkeypatch.setattr(facts, "_tries", lambda task, together: {"own_left": frozenset()})
+    task_id = _of(person("user"), api)
+    _drive(api, task_id, "retry")
+    assert _last(task_id).was_offered is True
+
+
+def test_a_cancel_and_the_failure_before_it_have_one_answer_and_an_earlier_stop_keeps_its_own(api, offers):  # noqa: F811
+    owner = person("user")
+    task_id = _of(owner, api)
+    offers(steps.RUN_AGAIN)
+    _send(api, task_id, "retry", _for(owner, "user"))
+    _move(api, task_id, "running")
+    _move(api, task_id, "failed", reason="it broke", reason_kind="sandbox_broke")
+    _move(api, task_id, "canceled")
+    offers(steps.EDIT_ISSUE)
+    _send(api, task_id, "retry", _for(owner, "user"))
+    assert [(stop.status, stop.was_offered) for stop in _stops(task_id)] == [
+        ("failed", True),
+        ("failed", False),
+        ("canceled", False),
+    ]
+
+
+def test_a_start_that_is_refused_notes_nothing(api, offers):  # noqa: F811
+    owner = person("user")
+    offers(steps.START_OVER)
+    task_id = _of(owner, api)
+    refused = api.post(f"/v1/tasks/{task_id}/restart", json={}, headers=_for(owner, "user"))
+    assert refused.status_code == 409 and _last(task_id).was_offered is None
+
+
+def test_no_connection_is_held_while_events_are_read(api, told, monkeypatch):  # noqa: F811
+    held, read, history = [], [], stops.history
+
+    def reads(conn: Any, *args: Any, **kwargs: Any) -> Any:
+        held.append(conn)
+        try:
+            return history(conn, *args, **kwargs)
+        finally:
+            held.clear()
+
+    monkeypatch.setattr(stops, "history", reads)
+    monkeypatch.setattr(told, "read", lambda *_, **filters: read.append(bool(held)) or {"events": []})
+    task_id = _of(person("user"), api)
+    _drive(api, task_id, "retry")
+    assert _last(task_id).was_offered is True
+    assert read and not any(read)
 
 
 @pytest.mark.parametrize(
@@ -100,8 +190,7 @@ def test_each_request_of_a_person_is_noted_as_offered_only_when_a_step_it_may_be
     found = {}
     for name in (step, other):
         task_id = _parked(api, owner)
-        with db.connect(autocommit=True) as conn:
-            conn.execute("UPDATE tasks.task SET max_usd = 20 WHERE id = %s", (task_id,))
+        _set(task_id, "max_usd", 20)
         offers(name)
         _send(api, task_id, request_, _for(owner, "user"), **body)
         found[name] = _last(task_id).was_offered
@@ -116,8 +205,7 @@ def test_a_limit_is_raised_from_the_one_a_task_with_none_of_its_own_runs_with(ap
     found = []
     for limit in (15, 10):
         task_id = _of(owner, api, reason="it spent it all", reason_kind="spend_limit")
-        with db.connect(autocommit=True) as conn:
-            conn.execute("UPDATE tasks.task SET max_usd = NULL WHERE id = %s", (task_id,))
+        _set(task_id, "max_usd", None)
         offers(steps.SPEND_MORE)
         _send(api, task_id, "retry", _for(owner, "user"), max_usd=limit)
         found.append((_last(task_id).answered_by, _last(task_id).was_offered))
@@ -159,7 +247,7 @@ def test_an_issue_taken_in_again_is_noted_unless_its_words_are_new(api, offers):
     assert found == {"the same words": False, "new words": None, "words nobody named": None}
 
 
-def test_a_service_renews_a_task_that_failed_as_its_issue_came_in_again(api, offers, monkeypatch):  # noqa: F811
+def test_a_service_renews_a_task_that_failed_as_its_issue_came_in_again(api, monkeypatch):  # noqa: F811
     """The status read before the renewal is old by then. Whether the task may be renewed is read under its lock."""
     body = _task(words="a")
     task_id = api.post("/v1/tasks", json=body, headers=_as(SERVICE_KEY)).json()["id"]
@@ -175,7 +263,6 @@ def test_a_service_renews_a_task_that_failed_as_its_issue_came_in_again(api, off
     monkeypatch.setattr(store, "create", fails_after)
     again = api.post("/v1/tasks", json=body, headers=_as(SERVICE_KEY))
     assert again.json()["status"] == "queued"
-    assert _last(task_id).was_offered is None, "it was running when it was read"
 
 
 def test_a_step_left_out_for_what_could_not_be_read_is_not_noted_as_refused(api, offers):  # noqa: F811
@@ -195,43 +282,49 @@ def _breaks(*_: Any, **__: Any) -> Any:
     raise RuntimeError("the table broke")
 
 
-def test_a_table_that_fails_stops_no_start_and_is_logged(api, events, monkeypatch, caplog):  # noqa: F811
-    monkeypatch.setattr(stop_steps, "of", _breaks)
+def _logged(caplog: pytest.LogCaptureFixture) -> list[tuple[int, str]]:
+    return [(each.levelno, each.getMessage()) for each in caplog.records if each.name == "meta_harness.stop_steps"]
+
+
+def test_a_table_that_fails_stops_no_start_and_is_no_problem_of_muxxys(api, events, monkeypatch, caplog):  # noqa: F811
+    monkeypatch.setattr(decide, "offered", _breaks)
     owner = person("user")
     task_id, parked = _of(owner, api), _parked(api, owner)
-    with caplog.at_level(logging.WARNING, logger="meta_harness.stop_steps"):
+    with caplog.at_level(logging.INFO):
         _send(api, task_id, "retry", _for(owner, "user"))
         _send(api, parked, "merge", _for(owner, "user"))
     assert [(_last(each).answered_by, _last(each).was_offered) for each in (task_id, parked)] == [
         (steps.RUN_AGAIN, None),
         (steps.MERGE, None),
     ]
-    logged = [each.getMessage() for each in caplog.records if each.name == "meta_harness.stop_steps"]
-    assert len(logged) == 2 and task_id in logged[0] and "RuntimeError: the table broke" in logged[0]
+    said = [message for level, message in _logged(caplog) if "was not noted" in message and level == logging.INFO]
+    assert len(said) == 2 and task_id in said[0] and "RuntimeError: the table broke" in said[0]
+    assert not [each for each in caplog.records if each.name.startswith("meta_harness.passes")]
 
 
-def test_a_slow_table_holds_a_start_up_no_longer_than_its_limit_and_not_the_next_one(
-    api,  # noqa: F811
-    monkeypatch,
-    caplog,
-):
-    asked = []
-
-    def slow(tasks: Any, *_: Any) -> dict[str, Any]:
-        asked.append(tasks[0]["id"])
-        time.sleep(1.5)
-        return _breaks()
-
+def test_a_task_that_cannot_be_read_first_is_started_all_the_same(api, monkeypatch, caplog):  # noqa: F811
+    monkeypatch.setattr(store, "rows_of", _breaks)
     owner = person("user")
-    first, second = _of(owner, api), _of(owner, api)
-    monkeypatch.setattr(stop_steps, "of", slow)
-    monkeypatch.setattr(noted, "WITHIN", 0.05)
-    with caplog.at_level(logging.WARNING, logger="meta_harness.stop_steps"):
-        _send(api, first, "retry", _for(owner, "user"))
-        _send(api, second, "retry", _for(owner, "user"))
-    assert [_last(each).was_offered for each in (first, second)] == [None, None]
-    assert asked == [first], "the thread of a slow one still runs, so the next start asks for none"
-    assert "took longer than 0.05 seconds" in caplog.text
+    task_id = _of(owner, api)
+    with caplog.at_level(logging.INFO):
+        _send(api, task_id, "retry", _for(owner, "user"))
+    assert _last(task_id).answered_by == steps.RUN_AGAIN and _last(task_id).was_offered is None
+
+
+def test_one_more_than_are_worked_out_at_once_is_left_out(api, offers, monkeypatch, caplog):  # noqa: F811
+    owner = person("user")
+    offers(steps.RUN_AGAIN)
+    found = []
+    for going in (noted.AT_ONCE - 1, noted.AT_ONCE):
+        monkeypatch.setattr(noted, "_going", {object() for _ in range(going)})
+        task_id = _of(owner, api)
+        with caplog.at_level(logging.INFO):
+            _send(api, task_id, "retry", _for(owner, "user"))
+        found.append(_last(task_id).was_offered)
+    assert found == [True, None]
+    assert (logging.INFO, f"{noted._NOT_NOTED % task_id}: {noted.AT_ONCE} others are being worked out") in _logged(
+        caplog
+    )
 
 
 def test_the_note_changes_nothing_that_is_answered_or_told(api, events, offers):  # noqa: F811

@@ -507,11 +507,11 @@ def register(
     """Adds the routes. row(task): the task as every page shows it. emit_status(task, previous, actor): records that
     the task moved."""
 
-    def queue(task_id: str, press: Press, who: inbound.Caller, yolo: bool, was_offered: bool | None) -> dict[str, Any]:
+    def queue(task_id: str, press: Press, who: inbound.Caller, yolo: bool) -> dict[str, Any]:
         with app.state.pool.connection() as conn, conn.transaction():
             # The task's row first, as every press takes it: a press that landed while this one read GitHub has moved
             # the task, and this one then changes nothing.
-            task, previous = store.requeue(conn, task_id, "review", None, who.actor, was_offered=was_offered)
+            task, previous = store.requeue(conn, task_id, "review", None, who.actor)
             if yolo:
                 press.keep(conn, yolo=True)
             else:
@@ -541,8 +541,7 @@ def register(
         when it changes a protected file, and then the merge. It waits for the sysadmin again when that fails."""
         press = await approving.pressing(task_id, who, YOLO, (body or PressIn()).head)
         assert press is not None
-        offered = await noted.was_offered(events, task_id, "review")
-        return await asyncio.to_thread(queue, task_id, press, who, True, offered)
+        return await noted.started(events, task_id, lambda: queue(task_id, press, who, True))
 
     @app.post("/v1/tasks/{task_id}/approval/review", status_code=202)
     async def review_again(
@@ -551,8 +550,7 @@ def register(
         """Send the change through one more review round, at the same commit too. It then waits again."""
         press = await approving.pressing(task_id, who, REVIEW, (body or PressIn()).head)
         assert press is not None
-        offered = await noted.was_offered(events, task_id, "review")
-        return await asyncio.to_thread(queue, task_id, press, who, False, offered)
+        return await noted.started(events, task_id, lambda: queue(task_id, press, who, False))
 
     @app.post("/v1/tasks/{task_id}/approval/send-back", status_code=202)
     async def send_back(task_id: str, body: SendBackIn, who: inbound.Caller = Depends(caller)) -> dict[str, Any]:

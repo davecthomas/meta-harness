@@ -294,15 +294,39 @@ def revise(conn: psycopg.Connection, task_id: str) -> None:
     )
 
 
-def answer(conn: psycopg.Connection, task_id: str, step: str, who: str, was_offered: bool | None = None) -> None:
+def answer(conn: psycopg.Connection, task_id: str, step: str, who: str) -> None:
     """Records what started the task again, on every stop of it that nothing has answered: the one it was in, and the
     failure before it when that is a cancel. `settle` has closed those it left before. who: MUXXY, or the person who
-    pressed the step. was_offered: whether the table offered the step then, None when nothing worked it out."""
+    pressed the step."""
     conn.execute(
-        "UPDATE tasks.stop SET answered_by = %s, answered_who = %s, answered_at = greatest(now(), at), "
-        "was_offered = %s WHERE task_id = %s AND answered_at IS NULL",
-        (step, who, was_offered, task_id),
+        "UPDATE tasks.stop SET answered_by = %s, answered_who = %s, answered_at = greatest(now(), at) "
+        "WHERE task_id = %s AND answered_at IS NULL",
+        (step, who, task_id),
     )
+
+
+def left(conn: psycopg.Connection, task: dict[str, Any]) -> Stop | None:
+    """The stop the task was in when this row of it was read, None when it has none that it has left since."""
+    since = datetime.fromisoformat(task["status_changed_at"])
+    known = saved(conn, [task["id"]]).get(task["id"], [])
+    then = next((stop for stop in known if stop.at >= since and stop.status == task["status"]), None)
+    return then if then is not None and then.answered_at is not None else None
+
+
+def note(conn: psycopg.Connection, start: Stop, was_offered: bool) -> None:
+    """Notes whether the table offered the step that started the task again, on every stop which that start answered.
+    start: one of them."""
+    conn.execute(
+        "UPDATE tasks.stop SET was_offered = %s WHERE task_id = %s AND answered_at = %s AND answered_by IS NOT NULL",
+        (was_offered, start.task_id, start.answered_at),
+    )
+
+
+def asked(stop: Stop) -> str:
+    """The request that started the task again after this stop (steps.STEPS). The Task Manager's review of a pull request
+    is a request of its own, which may resolve a conflict too."""
+    step = stop.answered_by or ""
+    return steps.REVIEW if step == steps.REVIEW_AGAIN and stop.answered_who == MUXXY else steps.STEPS[step].request
 
 
 def switched(conn: psycopg.Connection, task_id: str) -> None:
@@ -589,7 +613,7 @@ _REVIEWED = (
     "finding_dismissed",
 )
 # What each start of a task is told as.
-_STARTS = ("task_restarted", "task_retried", "task_driven")
+STARTS = ("task_restarted", "task_retried", "task_driven")
 # What a canceled task's events say of the work since it stopped, and what an older run's say it used.
 TOLD = (
     "pull_request_opened",
@@ -598,7 +622,7 @@ TOLD = (
     "pull_request_summary",
     "base_brought_in",
     "task_status_changed",
-    *_STARTS,
+    *STARTS,
     *_REVIEWED,
 )
 _USED = ("turn_finished", "run_prompt", "run_guidance", "run_finished")
@@ -727,7 +751,7 @@ def settled(told: Iterable[Told]) -> list[Told]:
             dismissed.add(each.says.get("finding"))
             if len(dismissed) == found[last].says.get("findings"):
                 came_to("clean", 0)
-        elif each.what in _STARTS and held:
+        elif each.what in STARTS and held:
             # The start took the review from whoever held it.
             held = False
             came_to("", 0)
@@ -798,23 +822,50 @@ def history(
             and each.says.get("to") != each.says.get("from")
             and (not known or each.at < known[0].at)
         ]
-        found[task_id] = Story([*_answered(before, heard), *known], ran, heard)
+        found[task_id] = Story([*_answered(before, known[:1], heard), *known], ran, heard)
     return found
 
 
-def _answered(before: Sequence[Stop], told: Sequence[Told]) -> list[Stop]:
-    """Stops that only events told, each with the start after it. A failure after one says that a start was missed."""
+def _answered(before: Sequence[Stop], saved: Sequence[Stop], told: Sequence[Told]) -> list[Stop]:
+    """Stops that only events told, each with the start after it. saved: the first stop with a row, if any. A failure
+    after a stop says that its start was missed, and a close that whatever started the task later opened it again. A
+    cancel is no start: what started the task after it answered the stop before it too."""
     found = []
+    later = (*before, *saved)
     for index, stop in enumerate(before):
-        until = next((each.at for each in before[index + 1 :] if each.status != CANCELED), None)
-        start = next((each for each in told if each.what in _STARTS and each.at > stop.at), None)
-        if start is not None and (until is None or start.at < until):
+        ends = [each.at for each in later[index + 1 :] if each.status != CANCELED]
+        ends += [each.at for each in told if _moved(each) == "closed" and each.at > stop.at]
+        until = min(ends, default=None)
+        start = next((each for each in told if each.what in STARTS and each.at > stop.at), None)
+        canceled = [each for each in saved if each.status == CANCELED and each.answered_at is not None]
+        if canceled and (until is None or canceled[0].at < until) and (start is None or start.at > canceled[0].at):
+            by = canceled[0]
+            stop = replace(stop, answered_by=by.answered_by, answered_who=by.answered_who, answered_at=by.answered_at)
+        elif start is not None and (until is None or start.at < until):
             # The planner takes an issue in again by itself, and then no person asked.
             own = start.what == "task_driven" or bool(start.says.get("renewed"))
             who = MUXXY if own else PERSON
             stop = replace(stop, answered_by=_step_told(start), answered_who=who, answered_at=start.at)
         found.append(stop)
     return found
+
+
+def _moved(each: Told) -> str:
+    """The status an event says the task moved to, "" for any other event."""
+    return str(each.says.get("to") or "") if each.what == "task_status_changed" else ""
+
+
+def until(story: Story, at: datetime) -> Story:
+    """What had happened just before a task was started at this moment, with that start on none of its stops."""
+    before = []
+    for stop in (each for each in story.stops if each.at <= at):
+        if stop.answered_at is not None and stop.answered_at >= at:
+            stop = replace(stop, answered_by=None, answered_who=None, answered_at=None, was_offered=None)
+        if stop.fixed_at is not None and stop.fixed_at > at:
+            stop = replace(stop, fixed_at=None)
+        before.append(stop)
+    ran = [run for run in story.runs if run.ended_at <= at]
+    return Story(before, ran, [each for each in story.told if each.at < at])
 
 
 def _step_told(start: Told) -> str:

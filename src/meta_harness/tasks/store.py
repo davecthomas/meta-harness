@@ -427,12 +427,7 @@ RENEWABLE = ("canceled", "failed")
 
 
 def renew(
-    conn: psycopg.Connection,
-    task_id: str,
-    task: NewTask,
-    actor: str,
-    person: str | None = None,
-    was_offered: bool | None = None,
+    conn: psycopg.Connection, task_id: str, task: NewTask, actor: str, person: str | None = None
 ) -> tuple[dict, str] | None:
     """Make a canceled or failed task over from what its issue says now, and send it back to the queue: its
     title, description, acceptance checks, paths, goal, repo, reads and priority are the submitted ones, and its size
@@ -448,20 +443,16 @@ def renew(
     A coding task the kill switch stopped is not renewed for the same goal: it stays stopped until a person
     retries it. A planning task is, since Plan again may submit the same ref.
 
-    person: who asked for it, None when Muxxy took the issue in by itself. The stop it answers keeps it. was_offered:
-    whether the table offered this start (stop_steps/noted.py), from the words the task had. New words are what the
-    table waits for, so unless they are known to be the same the stop says nothing about it."""
+    person: who asked for it, None when Muxxy took the issue in by itself. The stop it answers keeps it."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        row = _moving(conn, task_id, "status, pr_url, resume, stopped_by_switch, task_type, goal_id, words")
+        row = _moving(conn, task_id, "status, pr_url, resume, stopped_by_switch, task_type, goal_id")
         if row is None or row["status"] not in RENEWABLE:
             return None
         if row["stopped_by_switch"] and row["task_type"] != "plan" and row["goal_id"] == task.goal_id:
             return None
         reason = f"{actor} remade it from its issue's current text"
         renewed = _remake(cur, task_id, task, row, reason, "review" if row["pr_url"] else None)
-        same = task.words is not None and task.words == row["words"]
-        by = person or stops.MUXXY
-        stops.answer(conn, task_id, _answers(renewed["resume"]), by, was_offered if same else None)
+        stops.answer(conn, task_id, _answers(renewed["resume"]), person or stops.MUXXY)
         return renewed, row["status"]
 
 
@@ -1075,7 +1066,6 @@ def requeue(
     max_usd: Decimal | None,
     actor: str,
     complexity: str | None = None,
-    was_offered: bool | None = None,
 ) -> tuple[dict, str]:
     """Sends a task whose workflow ended back to the queue, for a new RunTask workflow.
 
@@ -1088,8 +1078,7 @@ def requeue(
     new spend limit; either way the new workflow's runs start from nothing spent. complexity, when given, is
     set on the task, so its next runs route to a stronger tier (high: complex). action review: from ready or
     review_unresolved, with a pull request, which goes back through its review loop: an approver's press on a change
-    to Muxxy's own repo (approval_api.py). was_offered: whether the table offered this step (stop_steps/noted.py),
-    which only the stop it answers keeps.
+    to Muxxy's own repo (approval_api.py).
     """
     if complexity is not None and complexity not in COMPLEXITIES:
         raise TaskError(f"complexity {complexity!r} is not one of {sorted(COMPLEXITIES)}")
@@ -1135,7 +1124,7 @@ def requeue(
             (f"{actor} {what}", resume, max_usd, complexity, task_id),
         )
         sent = cur.fetchone()
-        stops.answer(conn, task_id, _answers(resume, complexity, raises_limit(row, max_usd)), actor, was_offered)
+        stops.answer(conn, task_id, _answers(resume, complexity, raises_limit(row, max_usd)), actor)
         return _jsonable(sent), row["status"]
 
 
@@ -1148,7 +1137,6 @@ def drive(
     counted: bool = True,
     complexity: str | None = None,
     after_restart: bool | None = None,
-    was_offered: bool | None = None,
 ) -> tuple[dict, str]:
     """Sends a parked task back to the queue for the supervisor: a `ready` or `review_unresolved` task whose
     workflow ended with its pull request open, which the supervisor found it can move on.
@@ -1164,7 +1152,7 @@ def drive(
     restart, so it adds to restart_retries, which the supervisor caps at MAX_RESTART_RETRIES (rules.retries); the
     spend it carries also bounds it. after_restart None, from a supervisor that does not say, as during a deploy:
     every uncounted retry adds to restart_retries, as before. complexity: set on the task, so its next runs route
-    to a stronger tier (high: complex). was_offered: as for requeue. Returns (task, previous status).
+    to a stronger tier (high: complex). Returns (task, previous status).
     """
     if action not in ("merge", "review", "retry", "restart"):
         raise TaskError(f"a drive is merge, review, retry or restart, not {action!r}")
@@ -1224,7 +1212,7 @@ def drive(
             ),
         )
         sent = cur.fetchone()
-        stops.answer(conn, task_id, _answers(resume, complexity), stops.MUXXY, was_offered)
+        stops.answer(conn, task_id, _answers(resume, complexity), stops.MUXXY)
         return _jsonable(sent), row["status"]
 
 

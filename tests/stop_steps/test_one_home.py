@@ -120,7 +120,7 @@ def test_nothing_a_person_sees_reads_what_comes_next_yet():
         for path in SOURCE.rglob("*.py")
         if _reads_what_comes_next(path.read_text(), _package(path))
     }
-    assert readers == {"stop_steps/compare.py", "stop_steps/noted.py"}
+    assert readers == {"stop_steps/compare.py"}
 
 
 def test_the_scan_finds_code_that_reads_what_comes_next():

@@ -157,7 +157,8 @@ class Heard:
     answered from here, with the event client's own words, and anything else goes to that client. The tasks of a read
     that failed are in `missed`, and the others keep their answers."""
 
-    def __init__(self, live: Any, task_ids: list[str]) -> None:
+    def __init__(self, live: Any, task_ids: list[str], until: datetime | None = None) -> None:
+        """until: leaves out what was told from then on."""
         self._live = live
         self._types = {*stops.TOLD, *_ALSO, *_COUNTED}
         self._told: dict[str, list[dict[str, Any]]] = {task_id: [] for task_id in task_ids}
@@ -165,7 +166,8 @@ class Heard:
         for start in range(0, len(task_ids), pages.IDS_PER_READ):
             batch = task_ids[start : start + pages.IDS_PER_READ]
             for event in self._of(batch, event_type=",".join(sorted(self._types))):
-                self._told[event["task_id"]].append(event)
+                if until is None or datetime.fromisoformat(str(event["time_utc"])) < until:
+                    self._told[event["task_id"]].append(event)
 
     def _of(self, batch: list[str], **filters: str) -> list[dict[str, Any]]:
         found, missed = _part("events", [], lambda: pages.for_tasks(self._live.read, batch, **filters))
@@ -295,6 +297,23 @@ def read(
             task_id: (task.stop, _facts(task, together, {unheld} if unheld else set()))
             for task_id, task in together.known.items()
         }
+
+
+def just_before(row: dict[str, Any], events: Any, at: datetime) -> tuple[Stop | None, Facts]:
+    """As `read`, for one task as it was just before something started it again. row: its row then. at: when it was
+    started. What the task itself says is of that moment, its events included. The rest is read now, so this is asked
+    right after the start."""
+    from meta_harness import db
+    from meta_harness.work import Work
+
+    task_id = str(row["id"])
+    with Work.for_deployment("what was next for a stopped task").run():
+        heard = Heard(events, [task_id], until=at)
+        with db.session(autocommit=True) as conn:
+            story = stops.history(conn, heard.quiet, [task_id], also=_ALSO)[task_id]
+        task = known(row, stops.until(story, at))
+        together = Together(at, heard, {}, {task_id: row}, {task_id: task.story}, known={task_id: task})
+        return task.stop, _facts(task, together, set())
 
 
 def _read_stops(together: Together, task_ids: list[str]) -> None:
@@ -714,7 +733,8 @@ def _room(task: Known, together: Together) -> dict[str, Any]:
     def reads() -> tuple[Decimal, int, Decimal]:
         with db.session(autocommit=True) as conn:
             rows = conn.execute("SELECT id, status FROM tasks.task WHERE goal_id = %s", (goal_id,)).fetchall()
-            running = [task_id for task_id, status in rows if status == "running"]
+            # The tasks read here are stopped, or were just before one was started again.
+            running = [task_id for task_id, status in rows if status == "running" and task_id not in together.rows]
             granted = goal_grants.outstanding(conn, goal_id, running)
         spent = spend.goal_spent(goal_id, goal, [{"id": task_id} for task_id, _ in rows], together.events.read)
         return spent, len(running), granted

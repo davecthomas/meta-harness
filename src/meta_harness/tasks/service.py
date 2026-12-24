@@ -651,7 +651,14 @@ def create_app(
                 raise errors.YoursToFix(f"{other} and {read} would be read in the same folder: name one of them")
 
     @app.post("/v1/tasks", status_code=201)
-    def submit(body: TaskIn, response: Response, who: Caller = Depends(caller)) -> dict:
+    async def submit(body: TaskIn, response: Response, who: Caller = Depends(caller)) -> dict:
+        task, stopped = await asyncio.to_thread(take_in, body, response, who)
+        noted.after(events, stopped)
+        return task
+
+    def take_in(body: TaskIn, response: Response, who: Caller) -> tuple[dict, dict | None]:
+        """The task of what is submitted, and its row before that when it had stopped and goes on with the same words.
+        New words are what the table of a stopped task's steps waits for, so nothing asks whether it offered those."""
         within_ceiling(body.max_usd)
         check_repos(body)
         if not who.service:
@@ -678,11 +685,9 @@ def create_app(
         # The issue has a task already. One that ended with no pull request is made over from what
         # is submitted now, for a control-plane service (the planner taking the issue in again).
         if not created and who.service:
-            # The status just read may be old by now: it says only whether to work the note out, and renew decides.
-            stopped = task["status"] in store.RENEWABLE
-            offered = noted.in_a_route(events, task["id"], "retry") if stopped else None
+            stopped = noted.row_before(task["id"])
             with app.state.pool.connection() as conn, conn.transaction():
-                renewed = store.renew(conn, task["id"], new, who.actor, person_asking(who), offered)
+                renewed = store.renew(conn, task["id"], new, who.actor, person_asking(who))
                 if renewed:
                     added = approving.left(conn, task["id"], who.actor)
         if renewed:
@@ -702,7 +707,8 @@ def create_app(
                 actor=who.actor,
             )
             response.status_code = 200
-            return task
+            same = stopped is not None and new.words is not None and stopped["words"] == new.words
+            return task, stopped if same else None
         if created:
             events.emit(
                 "task_created",
@@ -719,7 +725,7 @@ def create_app(
             )
         else:
             response.status_code = 200
-        return task
+        return task, None
 
     @app.post("/v1/tasks/{task_id}/reopen")
     def reopen(task_id: str, body: TaskIn, who: Caller = Depends(service_only)) -> dict:
@@ -984,10 +990,8 @@ def create_app(
         who: Caller,
         complexity: str | None = None,
         press: approval_api.Press | None = None,
-        was_offered: bool | None = None,
     ) -> dict:
-        """press: a person's Merge on a change to Muxxy's own repo, held to who may make it (approval_api.py).
-        was_offered: whether the table of a stopped task's steps offered it (stop_steps/noted.py)."""
+        """press: a person's Merge on a change to Muxxy's own repo, held to who may make it (approval_api.py)."""
         # These are a person's moves: they start a new count of what the task spent, and a person's merge is
         # the approval of a held change. A service acting for itself, under its own name or none, has /drive,
         # which carries the spend over and leaves the security review in place.
@@ -1005,7 +1009,7 @@ def create_app(
             added: list[trust.Added] = []
             ended = ""
             with conn.transaction():
-                task, previous = store.requeue(conn, task_id, action, max_usd, who.actor, complexity, was_offered)
+                task, previous = store.requeue(conn, task_id, action, max_usd, who.actor, complexity)
                 if press is not None:
                     press.keep(conn)
                 elif action == "restart":
@@ -1025,25 +1029,26 @@ def create_app(
         events.emit("task_retried", retried, task_id=task_id, actor=who.actor)
         return row(task)
 
+    async def sent_back(task_id: str, action: str, body: RetryIn, who: Caller) -> dict:
+        def start() -> dict:
+            within_ceiling(body.max_usd)
+            return requeue(task_id, action, body.max_usd, who, body.complexity)
+
+        return await noted.started(events, task_id, start)
+
     @app.post("/v1/tasks/{task_id}/restart", status_code=202)
-    def restart(task_id: str, body: RetryIn | None = None, who: Caller = Depends(caller)) -> dict:
+    async def restart(task_id: str, body: RetryIn | None = None, who: Caller = Depends(caller)) -> dict:
         """Start a task with a pull request over: back to the queue, where its workflow closes the pull request
         with a comment, deletes its branch and runs the task fresh from the current base. From ready,
         review_unresolved, failed or canceled. Its runs start from nothing spent, against max_usd when given."""
-        body = body or RetryIn()
-        within_ceiling(body.max_usd)
-        offered = noted.in_a_route(events, task_id, "restart")
-        return requeue(task_id, "restart", body.max_usd, who, body.complexity, was_offered=offered)
+        return await sent_back(task_id, "restart", body or RetryIn(), who)
 
     @app.post("/v1/tasks/{task_id}/retry", status_code=202)
-    def retry(task_id: str, body: RetryIn | None = None, who: Caller = Depends(caller)) -> dict:
+    async def retry(task_id: str, body: RetryIn | None = None, who: Caller = Depends(caller)) -> dict:
         """Send a ready, review_unresolved, failed or canceled task back to the queue. With a pull request it resumes
         at the review loop (or closes, when the pull request has merged); without one it starts a new first run.
         Its runs start from nothing spent, against max_usd when given. complexity high: on a stronger model."""
-        body = body or RetryIn()
-        within_ceiling(body.max_usd)
-        offered = noted.in_a_route(events, task_id, "retry", body.complexity, body.max_usd)
-        return requeue(task_id, "retry", body.max_usd, who, body.complexity, was_offered=offered)
+        return await sent_back(task_id, "retry", body or RetryIn(), who)
 
     @app.post("/v1/tasks/{task_id}/merge", status_code=202)
     async def merge(task_id: str, body: approval_api.PressIn | None = None, who: Caller = Depends(caller)) -> dict:
@@ -1055,8 +1060,7 @@ def create_app(
         if who.service and owners.asking() is None:
             return requeue(task_id, "merge", None, who)
         press = await approving.pressing(task_id, who, approval_api.MERGE, (body or approval_api.PressIn()).head)
-        offered = await noted.was_offered(events, task_id, "merge")
-        return await asyncio.to_thread(requeue, task_id, "merge", None, who, None, press, offered)
+        return await noted.started(events, task_id, lambda: requeue(task_id, "merge", None, who, None, press))
 
     approval_api.register(app, events, caller, approving, row, emit_status)
 
@@ -1362,11 +1366,13 @@ def create_app(
             return {"marked": store.mark_stopped_by_switch(conn, task_id, body.retries)}
 
     @app.post("/v1/tasks/{task_id}/drive", status_code=202)
-    def drive(task_id: str, body: DriveIn, who: Caller = Depends(service_only)) -> dict:
+    async def drive(task_id: str, body: DriveIn, who: Caller = Depends(service_only)) -> dict:
         """The supervisor's move for a ready or review_unresolved task it can move on: back to the queue for
         its pull request's merge, or through its review loop, with what it spent carried over. 409 for a task
         in any other status, one with no pull request, or one already sent back as often as allowed."""
-        offered = noted.in_a_route(events, task_id, body.action, body.complexity)
+        return await noted.started(events, task_id, lambda: driven(task_id, body, who))
+
+    def driven(task_id: str, body: DriveIn, who: Caller) -> dict:
         with app.state.pool.connection() as conn, conn.transaction():
             task, previous = store.drive(
                 conn,
@@ -1377,7 +1383,6 @@ def create_app(
                 body.counted,
                 body.complexity,
                 body.after_restart,
-                offered,
             )
             # A start over is new work, which nobody has read. Its author asked for none of it, so nothing counts as
             # withdrawn.

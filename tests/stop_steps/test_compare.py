@@ -1,5 +1,5 @@
-"""`mh stop-steps`: what the table of a stopped task's steps offers beside today's rules, and how the past starts that
-it would have refused ended (stop_steps/past.py, stop_steps/compare.py)."""
+"""`mh stop-steps`: what the table of a stopped task's steps offers beside today's rules, and how the past starts of a
+stopped task ended (stop_steps/past.py, stop_steps/compare.py)."""
 
 from collections import Counter
 from dataclasses import replace
@@ -11,12 +11,12 @@ import psycopg
 import pytest
 from click.testing import CliRunner
 
-from meta_harness import cli, clients, outside
-from meta_harness.stop_steps import compare, past, steps, stops, table
+from meta_harness import cli, clients
+from meta_harness.stop_steps import compare, facts, past, steps, stops, table
 from meta_harness.stop_steps.compare import Report, Tally
 from meta_harness.stop_steps.decide import Next
-from meta_harness.stop_steps.past import Seen, Start
-from meta_harness.stop_steps.stops import Stop, Story, Told
+from meta_harness.stop_steps.past import Kind, Start
+from meta_harness.stop_steps.stops import Ran, Stop, Story, Told
 from meta_harness.supervisor import failures
 from meta_harness.tasks import store
 from meta_harness.work import Work
@@ -31,10 +31,7 @@ ROW = {"id": "t-1", "status": "closed", "goal_id": "g-1", "repo": "o/r", "task_t
 
 
 @pytest.fixture(autouse=True)
-def asked_by_the_deployment(monkeypatch):
-    from meta_harness.run_service import routing
-
-    monkeypatch.setattr(routing, "runs_on", lambda tier, email: True)
+def asked_by_the_deployment():
     with Work.for_deployment("a test").run():
         yield
 
@@ -62,143 +59,172 @@ def _answered(minute: float, reading: str, step: str, who: str = "pat", has_pull
     return stopped(reading, has_pull, int(minute), **{**answer, **fields})
 
 
-def _starts(*known: Stop, told: tuple[Told, ...] = (), seen: Seen | None = None, **row: Any) -> list[Start]:
-    costs = [(_at(8), Decimal("1.25")), (_at(28), Decimal("2.50"))]
-    return past.starts(ROW | row, Story(list(known), [], list(told)), costs, seen or Seen())
+def _canceled(minute: float, **fields: Any) -> Stop:
+    return Stop("t-1", _at(minute), "canceled", id=90, ended_by="person", **fields)
 
 
-# What the record decides.
+def _ran(minute: float, usd: str | None = "1", run_id: str = "r-1") -> Ran:
+    return Ran(run_id, _at(minute), 40, "stop", "standard", None if usd is None else Decimal(usd))
 
 
-def test_a_retry_of_work_too_big_was_refused_and_its_cost_is_counted():
-    first, second = _answered(0, "max_turns", steps.RUN_FROM_START), stopped("max_turns", False, 10)
-    [start] = _starts(first, second)
-    assert (start.offered, start.ended, start.usd) == (False, past.SAME, Decimal("1.25"))
+def _starts(*stops_then: Stop, told: tuple[Told, ...] = (), runs: tuple[Ran, ...] = (), **row: Any) -> list[Start]:
+    task = ROW | row
+    return past.starts(facts.known(task, Story(list(stops_then), list(runs), list(told))))
 
 
-def test_a_step_the_table_offers_was_not_refused_and_passed():
-    routed = _told(-5, "task_routed", tier="standard")
-    [start] = _starts(_answered(0, "max_turns", steps.STRONGER), told=(routed, _moved(20, "ready")))
-    assert (start.offered, start.ended, start.usd) == (True, past.PASSED, Decimal("1.25"))
-
-
-def test_muxxys_own_retries_are_offered_until_a_person_has_used_theirs():
-    def again(minute: float, who: str = stops.MUXXY) -> Stop:
-        return _answered(minute, "sandbox_broke", steps.RUN_AGAIN, who)
-
-    own = [again(minute) for minute in (10, 20, 30)]
-    assert len(own) == store.MAX_DRIVES
-    found = _starts(again(0, "pat"), *own, again(40))
-    assert [start.offered for start in found] == [True, False, False, False, False], "a person had tried it already"
-    found = _starts(*own, again(40, "pat"))
-    assert [start.offered for start in found] == [True] * 4, "the person had not used theirs"
-
-
-def test_a_start_over_after_a_cancel_is_judged_by_the_stop_it_left_behind():
-    # Read with this start on it, the stop would be one the task had got past already.
-    parked = _answered(0, "fix_rounds_used", steps.START_OVER, has_pull=True, answered_at=_at(9))
-    ended = {"answered_by": steps.START_OVER, "answered_who": "pat", "answered_at": _at(9)}
-    canceled = Stop("t-1", _at(5), "canceled", id=2, ended_by="person", pr_url=PR, **ended)
-    [start] = _starts(parked, canceled)
-    assert start.stop.cause == "fix_rounds_used" and start.offered is True
-
-
-def test_an_outage_is_judged_by_what_was_seen_of_the_system_then():
-    stop = _answered(0, "GatewayUnavailable", steps.RUN_AGAIN)
-
-    def seen(*observed: tuple[float, bool]) -> Seen:
-        return Seen([outside.Seen("model_gateway", _at(minute).timestamp(), ok) for minute, ok in observed])
-
-    down = [(-4, False), (-3, False), (-2, False), (-1, False), (0, False)]
-    assert [start.offered for start in _starts(stop, seen=seen(*down))] == [False]
-    assert [start.offered for start in _starts(stop, seen=seen(*down, (3, True)))] == [True]
-    [start] = _starts(stop)
-    assert (start.offered, start.lacks) == (None, ("systems",)), "nothing was seen of it"
-
-
-def test_a_stronger_model_is_refused_once_the_strongest_ran_and_undecided_when_no_record_names_the_tier():
-    stop = _answered(0, "max_turns", steps.STRONGER)
-    [start] = _starts(stop, told=(_told(-5, "task_routed", tier="complex"),))
-    assert (start.offered, start.lacks) == (False, ())
-    [start] = _starts(stop)
-    assert (start.offered, start.lacks) == (None, ("tier",))
-
-
-# What it does not.
-
-
-def test_a_retry_after_a_wrong_setting_is_refused_since_it_says_nothing_of_the_setting():
-    [start] = _starts(_answered(0, "HarnessConfigError", steps.RUN_AGAIN))
-    assert (start.offered, start.lacks) == (False, ())
-    fixed = _answered(0, "HarnessConfigError", steps.RUN_AGAIN, fixed_at=_at(3))
-    assert [start.offered for start in _starts(fixed)] == [True], "a sysadmin had said that it was"
-    later = _answered(0, "HarnessConfigError", steps.RUN_AGAIN, fixed_at=_at(9))
-    assert [start.offered for start in _starts(later)] == [False], "and here only after the start"
-
-
-# The readings that only the words of a failure give.
-_SAID = {
-    "github_connection": "run 1 ended for good: run_harness failed (CodeHostError): GitHub no longer accepts your connection. Connect GitHub "
-    "again in Settings, then retry",
-    table.UNREAD: "run 1 ended for good: something nobody has seen",
-}
+# What was asked for, and by whom.
 
 
 @pytest.mark.parametrize(
-    "reading, lacks",
+    "step, who, asked",
     (
-        ("NoModelKey", ("key",)),
-        ("github_connection", ("github",)),
-        ("NotAMuxxyDev", ("dev",)),
-        ("DiskLimit", ("disk",)),
-        ("needs_work", ("change",)),
-        ("RepoNotInstalled", ("app",)),
-        (table.UNREAD, ("model",)),
+        (steps.RUN_AGAIN, "pat", steps.RETRY),
+        (steps.STRONGER, stops.MUXXY, steps.HIGH),
+        (steps.SPEND_MORE, "pat", steps.MORE),
+        (steps.MERGE, "pat", steps.MERGES),
+        (steps.START_OVER, "pat", steps.RESTART),
+        (steps.REVIEW_AGAIN, stops.MUXXY, steps.REVIEW),
+        (None, None, past.UNSAID),
     ),
 )
-def test_a_start_that_depends_on_what_no_record_keeps_is_undecided_and_says_what_it_lacks(reading, lacks):
-    said = _SAID.get(reading)
-    record = {"cause": None, "reason_kind": None, "reason": said} if said else {}
-    [start] = _starts(_answered(0, reading, steps.RUN_AGAIN, **record))
-    assert start.stop.reads_as == reading
-    assert (start.offered, start.lacks) == (None, lacks)
+def test_a_start_with_a_row_says_what_was_asked_for_and_by_whom(step, who, asked):
+    [start] = _starts(_answered(0, "max_turns", step, who, has_pull=True))
+    who = stops.MUXXY if who == stops.MUXXY else stops.PERSON
+    assert start.kind == Kind("max_turns", True, asked, who)
 
 
-def test_the_words_of_the_issue_decide_a_retry_of_work_too_big():
-    def offered(then: str | None, now: str | None) -> tuple[bool | None, tuple[str, ...]]:
-        [start] = _starts(_answered(0, "max_turns", steps.RUN_FROM_START, words=then), words=now)
-        return start.offered, start.lacks
+@pytest.mark.parametrize(
+    "step, asked",
+    (
+        (steps.MERGE, steps.MERGES),
+        (steps.START_OVER, steps.RESTART),
+        (steps.RUN_FROM_START, past.AGAIN),
+        (steps.REVIEW_AGAIN, past.AGAIN),
+    ),
+)
+def test_a_start_that_only_an_event_told_names_no_kind_of_retry(step, asked):
+    # The event is the same for a stronger model, a higher limit and a plain retry.
+    [start] = _starts(replace(_answered(0, "max_turns", step, has_pull=True), id=None))
+    assert start.kind.request == asked
 
-    assert offered("w0", "w0") == (False, ()) and offered("w0", "w1") == (True, ())
-    assert offered(None, "w1") == (None, ("words",)) and offered("w0", None) == (None, ("words",))
+
+def test_a_start_that_answered_a_cancel_and_the_failure_before_it_is_one_start_after_the_failure():
+    parked = _answered(0, "fix_rounds_used", steps.START_OVER, has_pull=True, answered_at=_at(9))
+    canceled = _canceled(5, pr_url=PR, answered_by=steps.START_OVER, answered_who="pat", answered_at=_at(9))
+    [start] = _starts(parked, canceled)
+    assert start.kind == Kind("fix_rounds_used", True, steps.RESTART, stops.PERSON) and start.at == _at(9)
 
 
-def test_a_fact_that_changes_nothing_leaves_the_start_decided():
-    # Whatever the words, a retry is no answer for a task out of money, and its tier says nothing about it.
-    [start] = _starts(_answered(0, "spend_limit_used", steps.STRONGER, words=None, runs=[]), words=None)
-    assert (start.offered, start.lacks) == (False, ())
+def test_what_the_cancel_has_a_row_for_is_believed_over_the_event_of_the_failure_before_it():
+    told = replace(_answered(0, "max_turns", steps.RUN_FROM_START, answered_at=_at(9)), id=None)
+    canceled = _canceled(5, answered_by=steps.STRONGER, answered_who="pat", answered_at=_at(9), was_offered=True)
+    [start] = _starts(told, canceled)
+    assert (start.kind.request, start.was_offered) == (steps.HIGH, True)
 
 
-# How a start ended.
+def test_a_task_that_was_canceled_while_healthy_had_nothing_in_its_way():
+    [start] = _starts(_canceled(5, answered_by=steps.RUN_AGAIN, answered_who="pat", answered_at=_at(9)))
+    assert start.kind == Kind("", False, steps.RETRY, stops.PERSON)
+
+
+def test_who_started_it_on_the_same_thing_before_is_counted_and_a_person_goes_before_muxxy():
+    def again(minute: float, who: str = stops.MUXXY, reading: str = "sandbox_broke") -> Stop:
+        return _answered(minute, reading, steps.RUN_AGAIN, who)
+
+    found = _starts(again(0), again(10), again(20, "pat"), again(30), again(40, reading="NoModelKey"))
+    assert [start.kind.before for start in found] == ["", stops.MUXXY, stops.MUXXY, stops.PERSON, ""]
+
+
+def test_a_closed_issue_that_was_opened_again_is_no_start_of_the_stopped_task():
+    stop = _answered(0, "max_turns", steps.RUN_AGAIN)
+    reopened = _moved(6, "queued", **{"from": "closed"})
+    assert _starts(stop, told=(reopened,)) == []
+    [start] = _starts(stop, told=(_told(5.1, "task_retried"), reopened))
+    assert start.kind.request == steps.RETRY, "it was started, and only later closed and opened again"
+
+
+def test_an_issue_that_was_taken_in_again_is_counted_apart_since_its_words_may_have_changed():
+    stop = _answered(0, "max_turns", steps.RUN_AGAIN, stops.MUXXY)
+    renewed = _told(5.1, "task_retried", renewed=True)
+    assert [start.kind.request for start in _starts(stop, told=(renewed,))] == [past.TAKEN_IN]
+    later = _told(12, "task_retried", renewed=True)
+    found = _starts(stop, _answered(10, "max_turns", steps.RUN_AGAIN, answered_at=_at(12)), told=(later,))
+    assert [start.kind.request for start in found] == [steps.RETRY, past.TAKEN_IN], "a later start's event is its own"
+
+
+# How a start ended, and what it cost.
 
 
 def test_how_a_start_ended_is_the_first_thing_that_came_after_it():
     stop = _answered(0, "max_turns", steps.STRONGER)
-    canceled = Stop("t-1", _at(10), "canceled", id=2)
+    merged, closed = _told(7, "pull_request_merged"), _moved(8, "closed")
     ends = {
         "same": _starts(stop, stopped("max_turns", False, 10)),
         "other": _starts(stop, stopped("NoModelKey", False, 10)),
-        "canceled": _starts(stop, canceled, told=(_moved(20, "ready"),)),
-        "passed": _starts(stop, canceled, told=(_moved(7, "ready"),)),
+        "canceled": _starts(stop, _canceled(10), told=(_moved(20, "ready"),)),
+        "passed": _starts(stop, _canceled(10), told=(_moved(7, "ready"),)),
+        "closed": _starts(stop, told=(closed,)),
         "going": _starts(stop, status="running"),
     }
     assert {name: start.ended for name, [start] in ends.items()} == {name: name for name in ends}
+    assert [start.ended for start in _starts(stop, told=(merged, closed), runs=(_ran(6),))] == [past.PASSED]
 
 
-def test_a_run_whose_cost_no_record_says_leaves_the_cost_unknown():
-    stop = _answered(0, "max_turns", steps.RUN_AGAIN)
-    [start] = past.starts(ROW, Story([stop], [], []), [(_at(8), Decimal(1)), (_at(9), None)], Seen())
-    assert start.usd is None
+def test_a_merge_passed_a_start_only_when_the_start_led_to_it():
+    merged, closed = _told(7, "pull_request_merged"), _moved(8, "closed")
+    by_hand = _told(7, "pull_request_merged", merged_by="pat")
+
+    def ended(step: str, *told: Told, runs: tuple[Ran, ...] = ()) -> str:
+        [start] = _starts(_answered(0, "merge_conflict", step, has_pull=True), told=told, runs=runs)
+        return start.ended
+
+    assert ended(steps.RUN_AGAIN, merged, closed) == past.CLOSED, "no run of it had ended"
+    assert ended(steps.RUN_AGAIN, merged, closed, runs=(_ran(4),)) == past.CLOSED, "that run came before it"
+    assert ended(steps.RUN_AGAIN, by_hand, closed, runs=(_ran(6),)) == past.CLOSED, "a person merged it"
+    assert ended(steps.MERGE, merged, closed) == past.PASSED, "a merge may need no run"
+    assert ended(steps.MERGE, by_hand, closed) == past.CLOSED
+
+
+def test_a_start_costs_what_its_own_runs_did():
+    first, second = _answered(0, "max_turns", steps.STRONGER), _answered(20, "max_turns", steps.STRONGER)
+    runs = (_ran(4, "10"), _ran(8, "1.25"), _ran(9, None), _ran(20, "2"), _ran(29, "5"))
+    assert [start.usd for start in _starts(first, second, runs=runs)] == [Decimal("3.25"), Decimal(5)]
+
+
+# What the table says of such a start.
+
+
+@pytest.mark.parametrize(
+    "kind, says",
+    (
+        # Work too big for a run is no matter for a second one like it. A stronger model is.
+        (Kind("max_turns", False, steps.RETRY, stops.PERSON), past.AFTER),
+        (Kind("max_turns", False, steps.HIGH, stops.PERSON), past.OFFERED),
+        (Kind("max_turns", False, past.AGAIN, stops.PERSON), past.EITHER),
+        # A one-off is worth a try, and a person's comes once.
+        (Kind("sandbox_broke", False, steps.RETRY, stops.MUXXY), past.OFFERED),
+        (Kind("sandbox_broke", False, steps.RETRY, stops.MUXXY, stops.MUXXY), past.OFFERED),
+        (Kind("sandbox_broke", False, steps.RETRY, stops.PERSON, stops.MUXXY), past.OFFERED),
+        (Kind("sandbox_broke", False, steps.RETRY, stops.MUXXY, stops.PERSON), past.AFTER),
+        # An outage, a key and a setting have to end first.
+        (Kind("GatewayUnavailable", False, steps.RETRY, stops.MUXXY), past.AFTER),
+        (Kind("NoModelKey", False, steps.RETRY, stops.PERSON), past.AFTER),
+        (Kind("NoModelKey", False, steps.HIGH, stops.PERSON), past.NEVER),
+        (Kind("goal_budget_ended", False, steps.RETRY, stops.MUXXY), past.AFTER),
+        # Money: the same limit once more, or a higher one.
+        (Kind("spend_limit_used", False, steps.RETRY, stops.PERSON), past.OFFERED),
+        (Kind("spend_limit_used", False, steps.RETRY, stops.PERSON, stops.PERSON), past.NEVER),
+        (Kind("spend_limit_used", False, steps.MORE, stops.PERSON, stops.PERSON), past.OFFERED),
+        # A failure nothing had read has no step until something has.
+        (Kind(table.UNREAD, False, steps.RETRY, stops.PERSON), past.AFTER),
+        # A pull request.
+        (Kind("fix_rounds_used", True, steps.HIGH, stops.MUXXY), past.OFFERED),
+        (Kind("fix_rounds_used", True, steps.RESTART, stops.PERSON), past.OFFERED),
+        (Kind("pull_left_closed", True, steps.RETRY, stops.PERSON), past.NEVER),
+    ),
+)
+def test_the_table_says_of_each_kind_of_start_what_its_own_rules_do(kind: Kind, says: str):
+    assert past.says(kind) == says
 
 
 # Stops that only events told.
@@ -254,40 +280,73 @@ def test_a_stop_with_a_row_is_not_read_from_its_event_too(conn):
     assert [stop.id is not None for stop in _history(conn, task_id, told).stops] == [True]
 
 
-def test_a_retry_told_by_an_event_is_one_on_a_stronger_model_when_its_run_was_routed_higher():
-    stop = replace(_answered(0, "max_turns", steps.RUN_FROM_START), id=None, runs=[], words="w0")
-    routes = (_told(-5, "task_routed", tier="standard"), _told(6, "task_routed", tier="complex"))
-    [start] = _starts(stop, told=routes)
-    assert (start.step, start.offered) == (steps.STRONGER, True)
-    [start] = _starts(stop, told=(routes[0], _told(6, "task_routed", tier="standard")))
-    assert (start.step, start.offered) == (steps.RUN_FROM_START, False)
+def test_a_cancels_row_and_the_event_of_the_failure_before_it_tell_one_start(conn):
+    task_id = _new(conn)
+    store.set_status(conn, task_id, "canceled", "stopped by hand")
+    store.requeue(conn, task_id, "retry", None, "pat")
+    failed = _event(
+        task_id, "task_status_changed", -5, **{"from": "running", "to": "failed", "reason_kind": "max_turns"}
+    )
+    story = _history(conn, task_id, failed, _event(task_id, "task_retried", 1, action="retry", retries=1))
+    assert [stop.status for stop in story.stops] == ["failed", "canceled"]
+    [start] = past.starts(facts.known(ROW | {"id": task_id}, story))
+    assert start.kind == Kind("max_turns", False, steps.RETRY, stops.PERSON)
+
+
+def test_a_close_that_only_an_event_told_ends_what_a_later_start_can_answer(conn):
+    task_id = _new(conn)
+    changed = "task_status_changed"
+    story = _history(
+        conn,
+        task_id,
+        _event(task_id, changed, 1, **{"from": "running", "to": "failed", "reason_kind": "max_turns"}),
+        _event(task_id, changed, 2, **{"from": "failed", "to": "closed"}),
+        _event(task_id, "task_retried", 7, action="retry", retries=1),
+    )
+    assert [stop.answered_by for stop in story.stops] == [None]
 
 
 # What is counted, and the command.
 
 
-def _start(ended: str, offered: bool | None, usd: str | None = "2", **fields: Any) -> Start:
-    amount = None if usd is None else Decimal(usd)
-    return Start(stopped("max_turns", False), steps.RUN_AGAIN, "pat", AT, ended, amount, offered, **fields)
+def _start(ended: str, usd: str = "2", **fields: Any) -> Start:
+    kind = Kind("max_turns", False, **{"request": steps.RETRY, "who": stops.PERSON, **fields})
+    return Start(kind, AT, ended, Decimal(usd))
 
 
-def test_undecided_starts_are_counted_apart_and_never_as_agreeing():
-    tally = Tally()
-    for start in (
-        _start(past.SAME, False),
-        _start(past.SAME, False, None),
-        _start(past.PASSED, False),
-        _start(past.PASSED, True, was_offered=True),
-        _start(past.OTHER, None, lacks=("words",), was_offered=False),
-    ):
-        tally.add(start)
-    printed = "\n".join(compare.lines(Report([], {"max_turns": tally}, Counter(), Counter())))
-    assert "max_turns: 5 starts\n  the table refuses 3 of 4\n" in printed
-    assert "refused, and it stopped the same way: 2, which cost $2.00. The cost of 1 is not known" in printed
-    assert "refused, and it passed: 1" in printed
-    assert "the records do not decide 1. They lack: the issue's words" in printed
-    assert "recorded as offered, and it passed: 1" in printed
-    assert "recorded as not offered, and it stopped on something else: 1" in printed
+def _printed(*starts: Start) -> str:
+    counted: dict[Kind, Tally] = {}
+    for start in starts:
+        counted.setdefault(start.kind, Tally()).add(start)
+    return "\n".join(compare.lines(Report([], counted, Counter(), Counter())))
+
+
+def test_each_kind_of_start_is_printed_with_how_it_ended_and_what_the_table_says():
+    printed = _printed(
+        _start(past.SAME),
+        _start(past.SAME, "0.50"),
+        replace(_start(past.PASSED), was_offered=False),
+        _start(past.OTHER, who=stops.MUXXY, before=stops.MUXXY, request=steps.HIGH),
+    )
+    assert (
+        "max_turns, with no pull request: 4\n"
+        "  a person asked for a retry, the first: 3. "
+        "The table offers it only after a change, such as the end of what stopped the task\n"
+        "    stopped the same way: 2, which cost $2.50\n"
+        "    passed: 1\n"
+        "    noted as not offered, and it passed: 1\n"
+        "  Muxxy asked for a stronger model, after a try of Muxxy's own: 1. The table offers it\n"
+        "    stopped on something else: 1\n"
+    ) in printed
+
+
+def test_the_table_is_not_asked_about_a_start_it_has_no_row_or_no_step_for():
+    healthy = replace(_start(past.PASSED), kind=Kind("", True, steps.RETRY, stops.PERSON))
+    printed = _printed(_start(past.PASSED, request=past.TAKEN_IN), _start(past.OTHER, request=past.UNSAID), healthy)
+    assert "The table" not in printed
+    assert "  a person asked for the issue again, the first: 1\n" in printed
+    assert "  a person asked for a start with no record of what it was, the first: 1\n" in printed
+    assert "nothing in the way: 1\n  a person asked for a retry: 1\n    passed: 1" in printed
 
 
 def test_a_checklist_is_counted_for_the_run_that_ran_out_of_turns():
@@ -310,7 +369,7 @@ def test_a_checklist_is_counted_for_the_run_that_ran_out_of_turns():
 
 def test_only_a_start_after_the_stop_that_stands_is_shown_beside_it():
     first, second = stopped("max_turns", False), stopped("max_turns", False, 30)
-    start = Start(first, steps.RUN_AGAIN, "pat", _at(5), past.SAME, None, None)
+    start = replace(_start(past.SAME), at=_at(5))
     assert compare._after([start], second) is None and compare._after([start], first) is start
     again = replace(start, at=_at(35))
     assert compare._after([start, again], first) is again
@@ -335,7 +394,8 @@ def test_the_command_prints_each_stopped_task_and_the_causes_and_writes_nothing(
         store.set_status(conn, each, "running")
         _run(conn, each, 1, 2)
         store.set_status(conn, each, "failed", "it ran out", reason_kind="max_turns")
-    store.requeue(conn, closed, "retry", None, "pat", was_offered=False)
+    store.requeue(conn, closed, "retry", None, "pat")
+    conn.execute("UPDATE tasks.stop SET was_offered = false WHERE task_id = %s", (closed,))
     store.set_status(conn, closed, "running")
     store.set_status(conn, closed, "closed", "merged")
     on_pull = _new(conn)
@@ -366,8 +426,8 @@ def test_the_command_prints_each_stopped_task_and_the_causes_and_writes_nothing(
     printed = ran.output
     assert "Stopped tasks: 3" in printed and closed not in printed
     assert f"{task_id}  failed  max_turns\n  today: " in printed and "it was not started since" in printed
-    assert "max_turns: 1 start\n  the table refuses 1 of 1\n  refused, and it passed: 1" in printed
-    assert "recorded as not offered, and it passed: 1" in printed
+    assert "max_turns, with no pull request: 1\n  a person asked for a retry, the first: 1. " in printed
+    assert "    closed another way: 1\n    noted as not offered, and it closed another way: 1\n" in printed
     assert "refused the payer's own key or credit: 1\n  model_error: 1" in printed
     assert "Stops that ran out of turns with no pull request: 2" in printed
     assert "most of the run's own checklist was done: 1\n  half of it or less was done: 1" in printed

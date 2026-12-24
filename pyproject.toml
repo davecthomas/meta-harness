@@ -6,8 +6,6 @@ license = "Apache-2.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "ai-api-unified[openai,anthropic,typesafe,google-gemini]==4.13.0",
-    # How a route that is no async function asks an async one (stop_steps/noted.py). FastAPI runs its routes with it.
-    "anyio==4.16.0",
     # How display.py writes numbers, money, dates and times in the Advanced settings' locale.
     "babel==2.19.0",
     "click==8.5.1",

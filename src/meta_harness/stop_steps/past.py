@@ -1,281 +1,239 @@
-"""Each past start of a stopped task: whether the table of its steps (stop_steps/table.py) would have offered that start,
-and how it ended. `mh stop-steps` counts them (stop_steps/compare.py).
+"""Each past start of a stopped task, as the records have it: what was asked for, who asked and how it ended. `mh
+stop-steps` counts them (stop_steps/compare.py), beside what the table of a stopped task's steps says of such a start.
 
-A record from before `tasks.stop` lacks some of what the table reads, such as the issue's words at that time. Each such
-fact is tried both ways. When the answer is the same either way, the start is decided. When it is not, nothing decides
-it, and the facts that would are named.
-
-The start did begin a run, so its goal was running then, had room for it, and no system that a run needs was down.
+What Muxxy knew at the moment of a past start is not worked out again: whether a system was down then, or what the issue
+said. `was_offered` says for each start since it was first noted whether the table offered it (stop_steps/noted.py).
 """
 
+import functools
 import itertools
-from collections.abc import Iterable
-from dataclasses import dataclass, field, replace
-from datetime import datetime
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, NamedTuple
 
-from meta_harness.stop_steps import conditions, decide, facts, steps, stops, table
+from meta_harness.stop_steps import conditions, decide, steps, stops, table
 from meta_harness.stop_steps.facts import Change, Facts, Known
 from meta_harness.stop_steps.stops import Stop, Story, Told
 
-# How a start ended: it stopped on the same condition, or on another one, it got through, somebody canceled it, or it
-# still goes on.
-SAME, OTHER, PASSED, CANCELED, GOING = "same", "other", "passed", "canceled", "going"
+# How a start ended: it stopped on the same thing or on another, its pull request was ready or merged, it closed with no
+# merge of its own, somebody canceled it, or it still goes on.
+SAME, OTHER, PASSED, CLOSED, CANCELED, GOING = "same", "other", "passed", "closed", "canceled", "going"
+# What was asked for when that is no one request of the Task API (steps.STEPS): an old event that does not say which kind
+# of retry it was, an issue that was taken in again with the words it had by then, and nothing on record.
+AGAIN, TAKEN_IN, UNSAID = "again", "taken_in", "unsaid"
+# The requests that an old event tells alike.
+_RETRIES = (steps.RETRY, steps.HIGH, steps.MORE)
 # The events read beside those `stops.history` reads.
-ALSO = ("security_reviewed", "task_routed", "plan_updated")
-# An amount and a disk size as good as any, where only whether there is one matters.
-_MORE, _A_DISK = "1", 1_000_000
-# What one condition reads that no record keeps, by its fact's name, while it holds and once it is over.
-_HELD_OR_OVER: dict[str, tuple[str, dict[str, Any], dict[str, Any]]] = {
-    conditions.NO_MODEL_KEY: ("key", {"has_key": False}, {"has_key": True}),
-    conditions.NO_GITHUB: ("github", {"has_github": False}, {"has_github": True}),
-    conditions.NOT_A_MUXXY_DEV: ("dev", {"muxxy_dev": False}, {"muxxy_dev": True}),
-    conditions.CHECK_LIMIT_LOW: ("limit", {"limit_raised": False}, {"limit_raised": True}),
-    conditions.CHANGE_NOT_MERGED: ("change", {"change": Change(waits=("?",))}, {"change": Change(closed=True)}),
-}
+ALSO = ("pull_request_merged", "plan_updated")
+
+# What the table says of a kind of start: it never offers it, or only once what stopped the task is over, or it does.
+# EITHER: that depends on which kind of retry it was.
+NEVER, AFTER, OFFERED, EITHER = "never", "after", "offered", "either"
 
 
-@dataclass(frozen=True)
-class Seen:
-    """What was seen of the systems outside Muxxy, oldest first. None when it could not be read."""
+class Kind(NamedTuple):
+    """One kind of start. reads_as: what the stop that stood reads as, "" when nothing was in the way. request: a request
+    of the Task API, or one of the three above. who: stops.MUXXY or stops.PERSON. before: who had started the task on
+    this same thing already, a person before Muxxy, "" when nobody had."""
 
-    observations: list[Any] | None = None
-
-    def down(self, system: str, at: datetime) -> bool | None:
-        """Whether the system was down then, None when nothing had been seen of it."""
-        from meta_harness import outside
-
-        then = [each for each in self.observations or () if each.system == system and each.at <= at.timestamp()]
-        return outside.fold(then, at.timestamp()).is_down(system) if then else None
+    reads_as: str
+    has_pull: bool
+    request: str
+    who: str
+    before: str = ""
 
 
 @dataclass(frozen=True)
 class Start:
-    """One start after a stop. usd: what its runs cost, None when a run's record does not say. offered: whether the
-    table would have offered it, None when the record does not decide that, and `lacks` names what it lacks."""
+    """One start after a stop. usd: what its runs cost. was_offered: as the stop has it."""
 
-    stop: Stop
-    step: str
-    who: str
+    kind: Kind
     at: datetime
     ended: str
-    usd: Decimal | None
-    offered: bool | None
-    lacks: tuple[str, ...] = ()
+    usd: Decimal
     was_offered: bool | None = None
 
 
-@dataclass(frozen=True)
-class _Asked:
-    """A start as its stop's record has it."""
-
-    at: datetime
-    step: str
-    who: str
-    was_offered: bool | None = None
-    # The requests it may have been: an event does not say whether a retry raised the task's limit.
-    requests: tuple[str, ...] = field(default=())
-
-
-def starts(
-    row: dict[str, Any], story: Story, costs: Iterable[tuple[datetime, Decimal | None]], seen: Seen
-) -> list[Start]:
-    """Every start of a task that a stop stood in the way of, oldest first. row: the task's. costs: when each of its
-    runs ended, and what it spent."""
-    found: list[Start] = []
-    costs = list(costs)
-    own = 0
-    for asked in _asked(story):
-        then = _until(story, asked)
-        task = facts.known(row, then)
-        if task.stop is not None:
-            until, ended = _ended(row, story, task.stop, asked.at)
-            asked = _stronger_than_before(story, task, asked, until)
-            offered, lacks = _offered(task, _facts(task, asked.at, own, seen), asked, story, seen)
-            spent = [usd for at, usd in costs if asked.at < at and (until is None or at <= until)]
-            usd = None if None in spent else sum((each for each in spent if each is not None), Decimal(0))
-            found.append(
-                Start(task.stop, asked.step, asked.who, asked.at, ended, usd, offered, lacks, asked.was_offered)
-            )
-        own = own + 1 if asked.who == stops.MUXXY else 0
-    return found
-
-
-def _asked(story: Story) -> list[_Asked]:
-    """The starts that answered the task's stops. A cancel and the failure before it may have the same one."""
-    found: dict[datetime, _Asked] = {}
-    for stop in story.stops:
-        if stop.answered_at is None or not stop.answered_by:
+def starts(task: Known) -> list[Start]:
+    """Every start of the task after a stop, oldest first. A cancel and the failure before it may have the same one. A
+    closed issue that was opened again is new work, so it is none."""
+    answered = {stop.answered_at: stop for stop in task.story.stops if stop.answered_at is not None}
+    found = []
+    for at, stop in sorted(answered.items()):
+        request = _asked(task.story, stop, at)
+        if request is None:
             continue
-        who = stop.answered_who or stops.PERSON
-        request = steps.STEPS[stop.answered_by].request
-        requests = (request, steps.MORE) if stop.id is None and request == steps.RETRY else (request,)
-        if who == stops.MUXXY and stop.answered_by == steps.REVIEW_AGAIN:
-            requests = (steps.REVIEW,)
-        found[stop.answered_at] = _Asked(stop.answered_at, stop.answered_by, who, stop.was_offered, requests)
-    return [found[at] for at in sorted(found)]
-
-
-def _until(story: Story, asked: _Asked) -> Story:
-    """What had happened when the task was started, with this start not yet on its stops."""
-    blank = {"answered_by": None, "answered_who": None, "answered_at": None, "was_offered": None}
-    before = []
-    for stop in (each for each in story.stops if each.at <= asked.at):
-        if stop.answered_at is not None and stop.answered_at >= asked.at:
-            stop = replace(stop, **blank)
-        if stop.fixed_at is not None and stop.fixed_at > asked.at:
-            stop = replace(stop, fixed_at=None)
-        before.append(stop)
-    ran = [run for run in story.runs if run.ended_at <= asked.at]
-    return Story(before, ran, [each for each in story.told if each.at <= asked.at])
-
-
-def _ended(row: dict[str, Any], story: Story, stop: Stop, at: datetime) -> tuple[datetime | None, str]:
-    """When the work a start began ended, and how: at the task's next stop, or once it was ready to merge."""
-    later = [each for each in story.stops if each.at > at]
-    good = [each.at for each in story.told if each.at > at and _went_through(each)]
-    if later and (not good or later[0].at <= good[0]):
-        if later[0].status == stops.CANCELED:
-            return later[0].at, CANCELED
-        same = table.condition_of(_read_again(later[0], row)) == table.condition_of(stop)
-        return later[0].at, SAME if same else OTHER
-    if good:
-        return good[0], PASSED
-    return None, PASSED if row["status"] in ("ready", "closed") else GOING
-
-
-def _read_again(stop: Stop, row: dict[str, Any]) -> Stop:
-    return replace(stop, reads_as=table.reading(stop, row))
-
-
-def _went_through(each: Told) -> bool:
-    return each.what == "task_status_changed" and each.says.get("to") in ("ready", "closed")
-
-
-def _stronger_than_before(story: Story, task: Known, asked: _Asked, until: datetime | None) -> _Asked:
-    """The start as one on a stronger model, when an event only says that the task was retried and its next run was
-    routed to a tier above every one before."""
-    if asked.requests == (steps.HIGH,) or steps.STEPS[asked.step].request not in (steps.RETRY, steps.REVIEW):
-        return asked
-    from meta_harness.run_service import routing
-
-    names = routing.tier_names()
-    before = facts.tier_then(task, names, False)
-    after = [
-        str(each.says.get("tier") or "")
-        for each in story.told
-        if each.what == "task_routed" and each.at > asked.at and (until is None or each.at <= until)
-    ][:1]
-    if not before or not after or after[0] not in names or names.index(after[0]) <= names.index(before):
-        return asked
-    step = steps.FIX_STRONGER if task.stop is not None and task.stop.pr_url else steps.STRONGER
-    return replace(asked, step=step, requests=(steps.HIGH,))
-
-
-def _facts(task: Known, at: datetime, own: int, seen: Seen) -> Facts:
-    """What the record says of the task as it stood when it was started. own: how many starts of Muxxy's own came since
-    a person's, which today's rules allow a few of."""
-    from meta_harness.run_service import routing, task_activities
-    from meta_harness.tasks import kinds, store
-
-    stop, newest = task.stop, task.newest
-    assert stop is not None
-    heads = [str(each.says["head_sha"]) for each in task.story.told if each.says.get("head_sha")]
-    names, top = routing.tier_names(), task_activities.FLOOR_FOR_COMPLEXITY["high"]
-    tier = facts.tier_then(task, names, False)
-    reviewed = facts.reviewed(task.story.told, stop, newest.head_sha or (heads[-1] if heads else ""))
-    reviewed.pop("unread")
-    system = table.system_of(task.reads_as)
-    closed = task.reads_as == "pull_left_closed"
-    return Facts(
-        now=at,
-        goal="active",
-        share=None,
-        issue=True,
-        switch=False,
-        actions_down=False,
-        over_turns=False,
-        work_kept=True,
-        has_key=True,
-        status=newest.status,
-        ended_by=newest.ended_by or "",
-        streak=tuple(task.streak),
-        after=tuple(facts.runs_after(task)),
-        pull=("closed" if closed else "open") if newest.pr_url else "",
-        muxxys=not kinds.adopted(task.row),
-        review_only=kinds.of(task.row) == kinds.PULL_REQUEST_REVIEW,
-        stronger=tier in names and top in names and names.index(tier) < names.index(top),
-        too_big=True,
-        limit_usd=_MORE,
-        more_usd=_MORE,
-        own_left=frozenset(steps.STEPS) if own < store.MAX_DRIVES else frozenset(),
-        system_down=bool(system and seen.down(system, at)),
-        # A stop that waits for a person's word keeps today's steps, so whatever started it is one of them.
-        today=tuple(steps.STEPS),
-        **reviewed,
-    )
-
-
-# A fact that no record keeps, by its name, and what the stop and the facts are either way.
-_EitherWay = tuple[str, tuple[tuple[dict[str, Any], dict[str, Any]], ...]]
-
-
-def _unknown(task: Known, asked: _Asked, story: Story, seen: Seen) -> list[_EitherWay]:
-    """The facts that the record of this start lacks."""
-    from meta_harness.run_service import routing
-
-    stop = task.stop
-    assert stop is not None
-    condition = table.condition_of(stop)
-    found: list[_EitherWay] = []
-    if condition in _HELD_OR_OVER:
-        name, held, over = _HELD_OR_OVER[condition]
-        found.append((name, (({}, held), ({}, over))))
-    if condition == conditions.DISK_FULL:
-        given = {"limits": {"a run": {"disk_gb": 1}}}
-        found.append(("disk", ((given, {"disk_gb": 0}), (given, {"disk_gb": _A_DISK}))))
-    system = table.system_of(task.reads_as)
-    if condition == conditions.SYSTEM_DOWN and (not system or seen.down(system, asked.at) is None):
-        found.append(("systems", (({}, {"system_down": True}), ({}, {"system_down": False}))))
-    if conditions.CONDITIONS[condition].words and not task.newest.pr_url:
-        words = next((each.words for each in story.stops if each.at > asked.at), task.row.get("words"))
-        if None in (words, stop.words):
-            found.append(("words", (({}, {"new_words": False}), ({}, {"new_words": True}))))
-        elif words != stop.words:
-            found.append(("", (({}, {"new_words": True}),)))
-    if not facts.tier_then(task, routing.tier_names(), False):
-        found.append(("tier", (({}, {"stronger": False}), ({}, {"stronger": True}))))
+        then = stops.until(task.story, at)
+        stood, before = stops.standing(*then), stops.streak(*then)[:-1]
+        who = stops.MUXXY if stop.answered_who == stops.MUXXY else stops.PERSON
+        kind = Kind("", bool(stop.pr_url), request, who)
+        if stood is not None:
+            kind = Kind(stood.reads_as or "", bool(stood.pr_url), request, who, _who_before(before))
+        until, ended = _ended(task, stood, at, request)
+        spent = (run.usd for run in task.story.runs if at < run.ended_at and (until is None or run.ended_at <= until))
+        found.append(Start(kind, at, ended, sum((usd for usd in spent if usd), Decimal(0)), stop.was_offered))
     return found
 
 
-def _offered(task: Known, then: Facts, asked: _Asked, story: Story, seen: Seen) -> tuple[bool | None, tuple[str, ...]]:
-    """Whether the table offered the start, and what the record lacks when that depends on it."""
-    stop = task.stop
-    assert stop is not None
-    if table.condition_of(stop) == conditions.APP_MISSING:
-        return None, ("app",)
-    if task.reads_as == table.UNREAD:
-        return None, ("model",)
-    unknown = _unknown(task, asked, story, seen)
-    answers: dict[tuple[int, ...], bool] = {}
-    for which in itertools.product(*(range(len(ways)) for _, ways in unknown)):
-        on_stop: dict[str, Any] = {}
-        on_facts: dict[str, Any] = {}
-        for (_, ways), index in zip(unknown, which, strict=True):
-            on_stop |= ways[index][0]
-            on_facts |= ways[index][1]
-        found = decide.offered(replace(stop, **on_stop), replace(then, **on_facts))
-        names = (*found.names, found.own) if found.own else found.names
-        answers[which] = any(steps.among(request, names) for request in asked.requests)
-    if len(set(answers.values())) == 1:
-        return next(iter(answers.values())), ()
-    return None, tuple(
-        name for index, (name, _) in enumerate(unknown) if any(_turns(answers, which, index) for which in answers)
-    )
+def _asked(story: Story, stop: Stop, at: datetime) -> str | None:
+    """What was asked for by the start that answered this stop, None for an issue that was opened again."""
+    until = min((each.at for each in story.stops if each.at > at), default=None)
+    told = next((each for each in story.told if each.at >= at and (_starts(each) or _reopens(each))), None)
+    if told is not None and (until is None or told.at < until):
+        if _reopens(told):
+            return None
+        if told.says.get("renewed"):
+            return TAKEN_IN
+    if not stop.answered_by:
+        return UNSAID
+    if stop.id is not None:
+        return stops.asked(stop)
+    return {steps.MERGE: steps.MERGES, steps.START_OVER: steps.RESTART}.get(stop.answered_by, AGAIN)
 
 
-def _turns(answers: dict[tuple[int, ...], bool], which: tuple[int, ...], index: int) -> bool:
-    """Whether this fact alone changes the answer from this one."""
-    others = (each for each in answers if (*each[:index], *each[index + 1 :]) == (*which[:index], *which[index + 1 :]))
-    return any(answers[each] != answers[which] for each in others)
+def _starts(each: Told) -> bool:
+    return each.what in stops.STARTS
+
+
+def _reopens(each: Told) -> bool:
+    return each.what == "task_status_changed" and each.says.get("from") == "closed"
+
+
+def _who_before(streak: list[Stop]) -> str:
+    """Who had started the task on the same thing before, as the table counts it (decide)."""
+    if any(stop.answered_at is not None and stop.answered_who != stops.MUXXY for stop in streak):
+        return stops.PERSON
+    return stops.MUXXY if streak else ""
+
+
+def _ended(task: Known, stood: Stop | None, at: datetime, request: str) -> tuple[datetime | None, str]:
+    """When the work of a start ended, and how: at the task's next stop, or once its pull request was ready or merged.
+    A merge that a person made by hand passed nothing."""
+    story = task.story
+    later = next((stop for stop in story.stops if stop.at > at), None)
+    since = [each for each in story.told if each.at > at and (later is None or each.at < later.at)]
+    for each in since:
+        to = each.says.get("to") if each.what == "task_status_changed" else ""
+        if to == "ready":
+            return each.at, PASSED
+        if to == "closed":
+            # A merge that was asked for may need no run. An older event of a merge by hand does not say so.
+            worked = request == steps.MERGES or any(at < run.ended_at <= each.at for run in story.runs)
+            merged = [other for other in since if other.what == "pull_request_merged"]
+            by_hand = any(other.says.get("merged_by") for other in merged)
+            return each.at, PASSED if worked and merged and not by_hand else CLOSED
+    if later is None:
+        return None, {"ready": PASSED, "closed": CLOSED}.get(str(task.row["status"]), GOING)
+    if later.status == stops.CANCELED:
+        return later.at, CANCELED
+    return later.at, SAME if stood is not None and later.reads_as == stood.reads_as else OTHER
+
+
+# What the table says of a kind of start.
+
+
+def says(kind: Kind) -> str:
+    """What the table says of this kind of start, by the rules that decide a stopped task's steps. Everything but the
+    stop is in the start's favor: its goal runs and has room, and nothing else is in the way. AFTER covers a failure that
+    nothing had read yet too, which has no step until something has."""
+    if kind.request != AGAIN:
+        return _says(kind)
+    requests = (*_RETRIES, steps.REVIEW) if kind.who == stops.MUXXY and kind.has_pull else _RETRIES
+    found = {_says(kind._replace(request=request)) for request in requests}
+    return found.pop() if len(found) == 1 else EITHER
+
+
+@functools.cache
+def _says(kind: Kind) -> str:
+    found = {_offers(kind, stop, facts) for stop, facts in _cases(kind)}
+    return OFFERED if OFFERED in found else AFTER if AFTER in found else NEVER
+
+
+def _offers(kind: Kind, stop: Stop, facts: Facts) -> str:
+    """Whether the start is offered in one case, and whether that is only because what stopped the task is over."""
+    comes = decide.offered(stop, facts)
+    named = (comes.own,) if kind.who == stops.MUXXY else comes.names
+    if comes.state == conditions.UNREADABLE:
+        # Nothing records whether it is over, so nothing is offered. It would be once that is known.
+        return (
+            AFTER if steps.among(kind.request, filter(None, (table.row(kind.reads_as, kind.has_pull).over,))) else NEVER
+        )
+    if not steps.among(kind.request, filter(None, named)):
+        return NEVER
+    stands = comes.condition != conditions.NOTHING and comes.state == conditions.OVER
+    return AFTER if stands or comes.reads_as != kind.reads_as else OFFERED
+
+
+_AT = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def _cases(kind: Kind) -> Iterator[tuple[Stop, Facts]]:
+    """The stop in every case that changes what is offered: while what stopped the task holds and once it is over, with
+    and without a stronger model left, and by what the pull request's review came to."""
+    own = kind.who == stops.MUXXY
+    goal_money = table.row(kind.reads_as, kind.has_pull).condition == conditions.MONEY_GOAL
+    parked = ("review_unresolved", "failed") if kind.has_pull else ("failed",)
+    reviews = ("", "findings", "passed") if kind.has_pull else ("",)
+    for over, status, stronger, review in itertools.product((False, True), parked, (True, False), reviews):
+        stop = Stop(
+            "",
+            _AT,
+            status,
+            id=2,
+            reads_as=kind.reads_as,
+            pr_url="the pull request" if kind.has_pull else None,
+            limits={"the run": {"disk_gb": 1}},
+            fixed_at=_AT if over else None,
+        )
+        earlier = replace(
+            stop,
+            id=1,
+            at=_AT - timedelta(hours=1),
+            answered_by=steps.RUN_AGAIN,
+            answered_who=kind.before,
+            answered_at=_AT,
+        )
+        gone: dict[str, Any] = {
+            "system_down": not over,
+            "has_key": over,
+            "has_github": over,
+            "muxxy_dev": over,
+            "limit_raised": over,
+            "checks_passed": over,
+            "new_words": over,
+            "disk_gb": 2 if over else 1,
+            "change": Change(closed=over),
+            "share": Decimal(0) if goal_money and not over else None,
+            "readable_since": _AT - 2 * decide.UNREAD_FOR if over else None,
+        }
+        yield (
+            stop,
+            Facts(
+                now=_AT,
+                status=status,
+                streak=(earlier, stop) if kind.before else (stop,),
+                goal="active",
+                # A person is asked for what Muxxy does itself elsewhere.
+                asks=not own,
+                merges=True,
+                issue=True,
+                work_kept=True,
+                pull=("closed" if kind.reads_as == "pull_left_closed" else "open") if kind.has_pull else "",
+                muxxys=True,
+                review_passed=review == "passed",
+                findings_left=review == "findings",
+                insecure=False,
+                switch=False,
+                actions_down=False,
+                stronger=stronger,
+                too_big=True,
+                over_turns=False,
+                limit_usd="1",
+                more_usd="2",
+                own_left=frozenset(steps.STEPS) if own else frozenset(),
+                today=tuple(steps.STEPS),
+                **gone,
+            ),
+        )
