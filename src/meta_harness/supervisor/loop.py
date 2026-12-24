@@ -76,6 +76,7 @@ from meta_harness.scheduler.admission import has_open_pull_request
 from meta_harness.stop_steps import waiting
 from meta_harness.stop_steps.stops import STOPPED, Commits
 from meta_harness.supervisor.rules import (
+    ENDED,
     ENDS_ITSELF,
     REVIEW_STATES,
     GOES_STALE,
@@ -328,9 +329,9 @@ class Supervisor:
         untold: set[str] = set()
         try:
             for task in look:
-                work.current().acting(await asyncio.to_thread(acting.of_task_row, task)).begin()
                 result.looked_at += 1
                 try:
+                    work.current().acting(await asyncio.to_thread(acting.of_task_row, task)).begin()
                     goal = await self._goal(task.get("goal_id"), goals)
                     if goal is not None and task["id"] in left:
                         goal = {**goal, "status": "left"}
@@ -384,9 +385,9 @@ class Supervisor:
                     # end sent now could arrive with it and win. The hold is looked at again on a later pass.
                     continue
                 if decision.action and _due(decision, earlier if not changed else None, now):
-                    if task["status"] in STOPPED:
+                    if task["status"] in STOPPED and decision.action != "wait":
                         # What GitHub just said may be why the task starts, and the note on its start reads what is saved
-                        # (stop_steps/noted.py).
+                        # (stop_steps/noted.py). A wait starts nothing, and is saved below with all the others.
                         await self._save_waits([task], decided, untold, now)
                     await self._act(task, goal, pull, decision, result, facts)
             await self._save_waits(look, decided, untold, now)
@@ -494,10 +495,8 @@ class Supervisor:
         if check is None:
             return None
         repo = str(task.get("repo") or getattr(pull, "repo", "") or "")
-        if (kept := self._bases.get(repo)) is not None and kept.at <= since:
-            del self._bases[repo]
         read = self._mergeable.get(task["id"])
-        _, commits = await self._limit_read(task, pull, check, (read.base if read else "") or pull.base)
+        _, commits = await self._limit_read(task, pull, check, (read.base if read else "") or pull.base, since)
         base = self._bases.get(repo)
         return None if commits is None or base is None else waiting.Said(bool(commits), min(read_at, base.at))
 
@@ -678,7 +677,9 @@ class Supervisor:
         # The last review passed the commit the pull request is at, whatever the workflow's reason says.
         passed_head = bool(seen.clean_head) and pull is not None and seen.clean_head == pull.head_sha
         stopped = status in ("failed", "review_unresolved")
-        failure = await self._failure(task) if stopped else "permanent"
+        # A failed task whose goal ended has nothing left to do, whatever a model would say of its failure (rules._failed).
+        asks = not (status == "failed" and goal_state in ENDED)
+        failure = await self._failure(task, asks) if stopped else "permanent"
         permission = failures.of(task).permission if stopped else None
         if failure == NO_KEY:
             failure, permission = failures.PERMANENT, permission or "model_key"
@@ -807,11 +808,12 @@ class Supervisor:
         }
 
     @spend.records("failure_diagnosed")
-    async def _failure(self, task: dict) -> str:
+    async def _failure(self, task: dict, asks: bool = True) -> str:
         """Whether the task's failure was the system's or its own: by the rules (failures.of) when they can tell, else
         as a model read it once (diagnose.py), recorded in the ledger. A reading is put on the task
         (failures.MODEL_READ), as the Task API serves it, so every later read of the task's failure in this pass,
-        its cause, permission and what lifts it included, follows it (failures.of)."""
+        its cause, permission and what lifts it included, follows it (failures.of). asks: whether a model may be
+        asked. Without one, a failure that nothing has read is the task's own."""
         reason = str(task.get("status_reason") or "")
         found = failures.of(task)
         if not reason or found.known:
@@ -820,6 +822,8 @@ class Supervisor:
         if kept:
             task[failures.MODEL_READ] = kept
             return kept
+        if not asks:
+            return failures.PERMANENT
         because = said.capped(reason)
         try:
             # The task's goal's owner's keys pay for the model that reads its failure.
@@ -994,23 +998,31 @@ class Supervisor:
         started = await asyncio.to_thread(run_base, self.events, task["id"]) if repo else ""
         if not started:
             return False
-        head = await self._base_head(repo)
+        # A read from before the stop may be older than the commit the run began from, which is no move.
+        changed = task.get("status_changed_at")
+        head = await self._base_head(repo, since=datetime.fromisoformat(str(changed)) if changed else None)
         return bool(head) and head != started
 
-    async def _base_head(self, repo: str, fresh: bool = False) -> str:
+    async def _base_head(self, repo: str, fresh: bool = False, since: datetime | None = None) -> str:
         """The newest commit of the repo's default branch, read at most once every BASE_SECONDS for all its tasks, or
-        now when fresh. Empty when the code host does not answer: the next pass asks again."""
+        now when fresh. since: what was read before then is read again. Empty when the code host does not answer: the
+        next pass asks again."""
         cached = self._bases.get(repo)
-        if cached and not fresh and cached.lasts(BASE_SECONDS):
+        if cached and not fresh and cached.lasts(BASE_SECONDS, since):
             return cached.found
-        if ("base", repo) in self._unanswered:
+        # Whose connection asks is part of each key here: one that no longer works says nothing of another's.
+        unread = ("base", repo, work.current().acts_as)
+        if unread in self._unanswered:
             return ""
         asked_at = datetime.now(UTC)
         try:
             head = await self.host.base_head(repo)
         except Exception:  # noqa: BLE001 - unknown, and no one is moved on an unknown
-            self._unanswered.add(("base", repo))
+            self._unanswered.add(unread)
             return ""
+        if cached and cached.found != head:
+            # The workflow commits this pass read are the older head's.
+            self._workflow_reads = {key: kept for key, kept in self._workflow_reads.items() if key[0] != repo}
         self._bases[repo] = _Read(head, asked_at)
         return head
 
@@ -1029,10 +1041,12 @@ class Supervisor:
         named = {"limit_issue": ref.removeprefix("github:")} if ref else {}
         return {**named, "workflows_behind": commits} if commits else named
 
-    async def _limit_read(self, task: dict, pull: Any, check: check_limits.Check, base: str) -> tuple[str, str | None]:
+    async def _limit_read(
+        self, task: dict, pull: Any, check: check_limits.Check, base: str, since: datetime | None = None
+    ) -> tuple[str, str | None]:
         """The open issue that raises the check's time limit, and the default branch's workflow commits that the pull
         request's checks have not run with: "" for none, None when they could not be read. base: the branch the pull
-        request merges into."""
+        request merges into. since: the default branch's head as it was read before then is read again."""
         repo = str(task.get("repo") or getattr(pull, "repo", "") or "")
         key = (repo.lower(), check.key)
         if key not in self._raising:
@@ -1042,19 +1056,20 @@ class Supervisor:
         was = self._raised.get(task["id"], "")
         self._raised[task["id"]] = ref
         head = str(getattr(pull, "head_sha", "") or "")
-        base_head = await self._base_head(repo, fresh=bool(was) and not ref)
+        base_head = await self._base_head(repo, bool(was) and not ref, since)
         if not head or not base_head or not base:
             return ref, None
         held = self._behind.get(task["id"])
+        whose = work.current().acts_as
+        workflows, compared = ("workflows", repo, base, whose), ("behind", repo, base, head, whose)
         if held is not None and held[:2] == (base_head, head):
             behind, commits = held[2], held[3]
-        elif {("workflows", repo, base), ("behind", repo, base, head)} & self._unanswered:
+        elif {workflows, compared} & self._unanswered:
             return ref, None
         else:
             answer, err = await checks_again.workflows_behind(repo, base, head, self._workflow_reads, self.host)
             if answer is None:
-                read = (repo, base) in self._workflow_reads
-                self._unanswered.add(("behind", repo, base, head) if read else ("workflows", repo, base))
+                self._unanswered.add(compared if (repo, base) in self._workflow_reads else workflows)
                 log.info("task %s: whether %s has a workflow change its branch lacks could not be read: %s",
                          task["id"], base, err)  # fmt: skip
                 return ref, None

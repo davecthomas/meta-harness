@@ -7,7 +7,7 @@ import functools
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import goal_rows
@@ -580,7 +580,9 @@ async def test_a_merge_in_its_repo_starts_a_task_whose_change_no_issue_makes(wor
     for task_id in (first, second):
         _began_from(world, task_id, "a" * 40)
         _looked_for_its_change(world, task_id)
-    await world.supervisor.pass_once()
+    # Read since the stops, by the clock of the database that dates them too.
+    read = _Read("a" * 40, datetime.now(UTC) + timedelta(minutes=1))
+    world.supervisor._bases = dict.fromkeys((world.repos[first], world.repos[second]), read)
     world.host.head = "b" * 40
     await world.supervisor.pass_once()
     assert world.tasks.driven == [], "each branch was read less than five minutes before"
@@ -588,6 +590,19 @@ async def test_a_merge_in_its_repo_starts_a_task_whose_change_no_issue_makes(wor
     await world.hears("pull_request_merged", **_merges(first, world))
 
     assert world.tasks.driven == [(first, "retry")]
+
+
+async def test_a_branch_that_was_read_before_the_stop_does_not_show_that_it_moved_since(world: World):
+    """Somebody pushed, and the run began from that push. What was kept of the branch is older than both."""
+    first, _ = world.two("needs_work", NEEDS, autonomy="full")
+    _began_from(world, first, "b" * 40)
+    _looked_for_its_change(world, first)
+    world.host.head = "b" * 40
+    world.supervisor._bases = {world.repos[first]: _Read("a" * 40, datetime.now(UTC) - timedelta(minutes=2))}
+
+    await world.supervisor.pass_once()
+
+    assert world.tasks.driven == []
 
 
 async def test_a_branch_that_moved_starts_nothing_before_the_planner_looked_for_the_change(world: World):

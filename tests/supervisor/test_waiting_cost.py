@@ -11,10 +11,11 @@ import pytest
 from meta_harness import db
 from meta_harness.planner import store as goal_store
 from meta_harness.stop_steps import waiting
+from meta_harness.supervisor.loop import Supervisor
 from meta_harness.tasks import store
 
 from .test_event_finds_stopped_task import LIMIT, PAT, SAM, World, _looked_for_its_change, _saved, world  # noqa: F401 - a fixture
-from .test_loop import clean, migrated  # noqa: F401 - fixtures
+from .test_loop import Workflows, clean, migrated  # noqa: F401 - fixtures
 
 pytestmark = pytest.mark.db
 
@@ -189,3 +190,40 @@ def test_what_merged_in_a_repo_is_read_once_from_the_oldest_stop_that_only_a_mer
     }
     assert found[closed].change.closed
     assert [datetime.now(UTC) - datetime.fromisoformat(each) < timedelta(hours=6) for each in since] == [True]
+
+
+@pytest.mark.parametrize("ended", ["canceled", "met"])
+async def test_no_model_reads_why_a_task_failed_once_its_goal_ended(world: World, ended: str):  # noqa: F811
+    asked: list[str] = []
+
+    async def reads(reason: str) -> tuple[str, str, str, str]:
+        asked.append(reason)
+        return "permanent", "", "test-model", "0.01"
+
+    world.supervisor = Supervisor(world.tasks, world.events, Workflows(), world.host, diagnoser=reads)
+    over = world.stopped(PAT, "new_code", reason="over")
+    world.stopped(PAT, "new_code", reason="going")
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE planner.goal SET status = %s WHERE id = %s", (ended, world.goals[over]))
+
+    await world.supervisor.pass_once()
+
+    assert asked == ["going"]
+    assert _saved(over)["situation"] == "failed_goal_ended"
+
+
+async def test_tasks_that_only_wait_are_read_together(world: World, monkeypatch: pytest.MonkeyPatch):  # noqa: F811
+    """The Task Manager does nothing for them, so nothing has to be saved before it does."""
+    first, second = world.two("needs_work", {"run": 1, "change": "the new column"}, autonomy="full")
+    real, looked = waiting.look, []
+
+    def look(tasks: Any, *said: Any) -> waiting.Looked:
+        looked.append(sorted(task["id"] for task in tasks))
+        return real(tasks, *said)
+
+    monkeypatch.setattr(waiting, "look", look)
+
+    await world.supervisor.pass_once()
+
+    assert {_saved(each)["situation"] for each in (first, second)} == {"waits_for_work"}
+    assert looked == [sorted([first, second])]
