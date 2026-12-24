@@ -579,6 +579,18 @@ SETTINGS: dict[str, Setting] = {
             default=_constant(False),
             source="constant",
         ),
+        # The most the servers that hold only task sandboxes may cost together, whoever adds one. The code that holds
+        # them to it is costs/added.py alone.
+        Setting(
+            key="added_servers_month_usd",
+            section="runs",
+            type=WHOLE_DOLLARS,
+            label="Most to spend on added servers per month",
+            default=_constant(300),
+            source="constant",
+            least=Decimal(0),
+            most=_at_most(1500),
+        ),
         *(
             Setting(
                 key=key,

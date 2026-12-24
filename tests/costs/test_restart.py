@@ -3,6 +3,7 @@
 import json
 import logging
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import psycopg
 import pytest
@@ -11,6 +12,7 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from meta_harness import auth, cli, clients, code_hosts, db, errors, migrations, said
+from meta_harness.costs import added as limits
 from meta_harness.costs import machine, restart
 from meta_harness.scheduler import servers
 
@@ -197,8 +199,11 @@ ONE, TWO = {"mh-server-1": "e2-highmem-8"}, {"mh-server-1": "e2-highmem-8", "mh-
 
 
 @pytest.fixture
-def added(conn: psycopg.Connection) -> psycopg.Connection:
-    """Two added servers, both there, beside the main one, which holds task sandboxes too."""
+def added(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> psycopg.Connection:
+    """Two added servers, both there, beside the main one, which holds task sandboxes too. The limit on their cost holds
+    five of either type (tests/costs/test_added.py has the limit's own tests)."""
+    kinds = {name: limits.Kind(name, 7, Decimal(300)) for name in ("e2-highmem-8", "n2-highmem-8")}
+    monkeypatch.setattr(limits, "budget", lambda: limits.Budget(Decimal(1500), kinds["e2-highmem-8"], kinds))
     conn.execute("DELETE FROM scheduler.server")
     conn.execute("DELETE FROM scheduler.sandbox_slot")
     conn.execute("INSERT INTO scheduler.server (name, address, room, ready) VALUES ('control', NULL, 2, true)")

@@ -412,6 +412,15 @@ def _added() -> list[Server]:
     return [Server(name, address or "") for name, address in rows]
 
 
+def added_names(conn: psycopg.Connection) -> list[str]:
+    """The names of the added servers that are not removed, by number."""
+    rows = conn.execute(
+        "SELECT name FROM scheduler.server WHERE name <> %s AND removed_at IS NULL ORDER BY length(name), name",
+        (CONTROL,),
+    ).fetchall()
+    return [name for (name,) in rows]
+
+
 async def _look_here() -> None:
     """Fills the main server's row. The scheduler may not use Docker (deploy/vm/boot.sh, mh-svc), so whether a sandbox
     can start here is what the last ones showed (outside.py, sandbox_host)."""

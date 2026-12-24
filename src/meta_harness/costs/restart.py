@@ -39,7 +39,7 @@ from pydantic import BaseModel
 
 from meta_harness import code_hosts, db, errors
 from meta_harness.config import advanced, store as config
-from meta_harness.costs import machine, scale
+from meta_harness.costs import added, machine, scale
 from meta_harness.scheduler import drain, servers
 from meta_harness.work import Work
 
@@ -150,8 +150,13 @@ def ask_servers(conn: psycopg.Connection, wanted: Mapping[str, str], by: str, no
     (`servers_for_deploy`), so removing one stops no task. One that an earlier ask left out, and this one names, gets
     runs again. Called inside `deciding`, as every change of an ask is.
 
+    Every way to add a server records its ask here, so this is where each is held to the limit on their cost
+    (added.check): an ask names every added server there may be, so no two asks can pass it together.
+
     Raises:
         YoursToFix: A name is not an added server's, or a machine type is not one of Google Cloud's.
+        OverLimit: Together they would cost more than the most to spend on added servers per month.
+        SettingError: That limit or a server's price is not known, and the ask adds a server.
     """
     for name, machine_type in wanted.items():
         if not SERVER_NAME.fullmatch(name):
@@ -163,6 +168,7 @@ def ask_servers(conn: psycopg.Connection, wanted: Mapping[str, str], by: str, no
             raise errors.YoursToFix(
                 f"{machine_type!r} is not a machine type.", "Pick one of Google Cloud's, such as e2-highmem-8."
             )
+    added.check(added.budget(), wanted, servers.added_names(conn))
     runs = machine.last(conn)
     with conn.transaction():
         made = _record(
@@ -259,9 +265,19 @@ def for_deploy(conn: psycopg.Connection, now: datetime, quiet: Callable[[], bool
 def servers_for_deploy(conn: psycopg.Connection, now: datetime) -> dict[str, str] | None:
     """The added servers a deploy makes there be: the open ask's, each name with its machine type, counted as one of its
     tries. None, which keeps the servers there are, when no ask is open, or when the open one has had its tries, which
-    fails it. Also None, with no try counted, while a server the ask removes still holds a run."""
-    found = _take(conn, now, FOR_SERVERS, lambda _: servers.emptied(conn))
+    fails it. Also None, with no try counted, while a server the ask removes still holds a run, and when the servers
+    asked for cost more than the limit does now: it or a price changed since, and the planner asks again for what fits
+    (autoscale.py)."""
+    found = _take(conn, now, FOR_SERVERS, lambda asked: _fits(conn, asked) and servers.emptied(conn))
     return found.servers if found else None
+
+
+def _fits(conn: psycopg.Connection, asked: Ask) -> bool:
+    """Whether the limit still allows the servers an ask names."""
+    fits = added.budget().allows(asked.servers or {}, servers.added_names(conn))
+    if not fits:
+        log.info("the servers asked for no longer fit the limit on their cost, so the deploy keeps the ones there are")
+    return fits
 
 
 def _take(conn: psycopg.Connection, now: datetime, kind: LiteralString, ready: Callable[[Ask], bool]) -> Ask | None:

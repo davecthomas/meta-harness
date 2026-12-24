@@ -36,6 +36,8 @@ from meta_harness.costs import compare, machine
 from meta_harness.work import Work
 
 KIND = "machine_prices"
+# Machine prices' own field for the disk, beside its list of machines.
+DISK_KEY = "disk_usd_per_gb_month"
 PATH = Path(__file__).resolve().parents[3] / "config" / "machine_prices.json"
 DAYS = 7
 # A month's days, for a cost per month from a cost per day.
@@ -44,6 +46,12 @@ MAX_MACHINES = 20
 MAX_USD_PER_HOUR = Decimal("1000")
 MAX_GIB = 12_000
 MAX_VCPUS = 1_000
+# The one disk of a server that holds only task sandboxes (deploy/terraform/release/main.tf), and what a GB of that kind
+# of disk costs per month when Machine prices does not say: its list price.
+ADDED_DISK_GB = 150
+DISK_USD = Decimal("0.10")
+MAX_DISK_USD = Decimal("10")
+GIB = 1024**3
 # The bill's item for the VM, as Google Cloud's export names the service.
 COMPUTE_ENGINE = "Compute Engine"
 
@@ -53,15 +61,15 @@ def seed() -> dict[str, Any]:
     return json.loads(PATH.read_text(encoding="utf-8"))
 
 
-def _price(value: Any) -> Decimal | None:
-    """An hourly price above 0 and at most MAX_USD_PER_HOUR, or None."""
+def _price(value: Any, most: Decimal = MAX_USD_PER_HOUR) -> Decimal | None:
+    """A price above 0 and at most `most`, by default an hourly one's, or None."""
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         return None
     try:
         amount = Decimal(str(value).strip())
     except InvalidOperation:
         return None
-    return amount if amount.is_finite() and 0 < amount <= MAX_USD_PER_HOUR else None
+    return amount if amount.is_finite() and 0 < amount <= most else None
 
 
 def _whole(value: Any, most: int) -> int | None:
@@ -76,6 +84,11 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]] | None = N
     reasons = []
     if not isinstance(document.get("region"), str) or not document["region"].strip():
         reasons.append("region needs the Google Cloud region the prices are for, such as us-central1")
+    if document.get(DISK_KEY) is not None and _price(document[DISK_KEY], MAX_DISK_USD) is None:
+        reasons.append(
+            f"{DISK_KEY} needs the price of a GB of disk per month in dollars, above 0 and at most {MAX_DISK_USD}, "
+            f"such as {DISK_USD}"
+        )
     listed = document.get("machines")
     if not isinstance(listed, list) or not 1 <= len(listed) <= MAX_MACHINES:
         return [*reasons, f"machines needs 1 to {MAX_MACHINES} machine types"]
@@ -103,12 +116,8 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]] | None = N
 def machines(document: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """The machine types and their prices, as saved. The save's check keeps a saved list valid, so an entry that is
     not is left out."""
-    if document is None:
-        from meta_harness.config import store as config
-
-        document = config.current_document(KIND)
     found = []
-    for entry in document.get("machines") or []:
+    for entry in _document(document).get("machines") or []:
         if not isinstance(entry, dict):
             continue
         price, memory = _price(entry.get("usd_per_hour")), _whole(entry.get("memory_gib"), MAX_GIB)
@@ -128,6 +137,32 @@ def vm_per_month(machine_type: str) -> float | None:
     machine type the list lacks."""
     price = next((m["usd_per_hour"] for m in machines() if m["machine_type"] == machine_type), None)
     return None if price is None else round(float(a_month(price)), 2)
+
+
+def disk_price(document: dict[str, Any] | None = None) -> Decimal:
+    """What a GB of a server's disk costs per month: as saved in Machine prices, else its list price."""
+    return _price(_document(document).get(DISK_KEY), MAX_DISK_USD) or DISK_USD
+
+
+def server_per_month(
+    machine_type: str, disk_gb: float = ADDED_DISK_GB, document: dict[str, Any] | None = None
+) -> Decimal | None:
+    """What one server costs per month, at list price: its machine and its disk. By default the disk is an added
+    server's. None for a machine type Machine prices lacks. document: that kind's, as saved when it is None."""
+    document = _document(document)
+    price = next((m["usd_per_hour"] for m in machines(document) if m["machine_type"] == machine_type), None)
+    if price is None:
+        return None
+    return round(a_month(price) + disk_price(document) * Decimal(str(disk_gb)), 2)
+
+
+def _document(document: dict[str, Any] | None) -> dict[str, Any]:
+    """Machine prices' document: the one given, or the one saved."""
+    if document is not None:
+        return document
+    from meta_harness.config import store as config
+
+    return config.current_document(KIND)
 
 
 def _profiles() -> dict[str, Any]:
