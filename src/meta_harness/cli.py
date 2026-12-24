@@ -615,13 +615,16 @@ def _admission():
     from meta_harness.scheduler.admission import Admission
     from meta_harness.scheduler.service import cancel_run_task, signal_run_task, signal_slot_given, start_run_task
 
+    from meta_harness import errors
     from meta_harness.config import store
     from meta_harness.config.kinds import ConfigError
 
-    # A task policy the scheduler would refuse stops it here, with the setting's name.
+    # A task policy the scheduler would refuse, or a key it cannot ask the added servers with, stops it here, with the
+    # setting's name.
     try:
+        clients.check_servers_key()
         store.max_parallel(report=True)
-    except ConfigError as err:
+    except (ConfigError, errors.SettingError) as err:
         raise click.ClickException(str(err)) from err
     return Admission(
         clients.tasks(),
@@ -689,8 +692,9 @@ def scheduler_drain(state: str, reason: str | None, minutes: int | None) -> None
 
 @scheduler.command("sandboxes")
 def scheduler_sandboxes() -> None:
-    """Print the task sandboxes alive, one line each with its run and its task. Prints nothing when none is alive. A
-    deploy waits for them before it stops the server (deploy/vm/drain.sh)."""
+    """Print the task sandboxes alive, one line each with its run, its task and its server. Prints nothing when none is
+    alive. A deploy waits for them before it stops the main server (deploy/vm/drain.sh)."""
+    from meta_harness.run_service.sandbox import CONTROL
     from meta_harness.scheduler import slots
     from meta_harness.work import Work
 
@@ -698,8 +702,9 @@ def scheduler_sandboxes() -> None:
         Work.for_deployment("the sandboxes a deploy waits for").run(),
         db.session(autocommit=True) as conn,
     ):
-        for run_id, task_id in slots.alive(conn):
-            click.echo(f"run {run_id}  {f'task {task_id}' if task_id else 'no task'}")
+        for run_id, task_id, server in slots.alive(conn):
+            on = "main server" if server == CONTROL else f"server {server}"
+            click.echo(f"run {run_id}  {f'task {task_id}' if task_id else 'no task'}  {on}")
 
 
 @scheduler.command("admit")

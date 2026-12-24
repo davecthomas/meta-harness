@@ -2,9 +2,24 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from urllib.parse import quote
 
-from meta_harness import environment, fallback, remote, retrying
+from meta_harness import environment, fallback, remote, retrying, said
+from meta_harness.run_service.sandbox import Server
+
+# The longest reason for a failed start that the scheduler takes and keeps.
+WHY_CHARS = 2000
+
+
+@dataclass(frozen=True)
+class Slot:
+    """The scheduler's answer to a run that asked for its sandbox's slot. server: the one the sandbox goes on, None for
+    the main server. placed: whether the answer says which, as one of a scheduler from before other servers does not."""
+
+    given: bool
+    server: Server | None = None
+    placed: bool = True
 
 
 class SchedulerClient:
@@ -24,9 +39,9 @@ class SchedulerClient:
         workflow_id: str | None = None,
         sandbox_limit_bytes: int | None = None,
         may_wait: bool = False,
-    ) -> bool:
-        """Asks for the slot of the run's sandbox. Returns whether it is given. may_wait: the run's workflow asks, and
-        waits for a slot not given yet. Any other ask is given at once."""
+    ) -> Slot:
+        """Asks for the slot of the run's sandbox. Returns whether it is given, and on which server. may_wait: the
+        run's workflow asks, and waits for a slot not given yet. Any other ask is given at once."""
         body = {
             "run_id": run_id,
             "task_id": task_id,
@@ -34,7 +49,13 @@ class SchedulerClient:
             "sandbox_limit_bytes": sandbox_limit_bytes,
             "may_wait": may_wait,
         }
-        return bool(self.http.post("/v1/slots", json=body)["given"])
+        found = self.http.post("/v1/slots", json=body)
+        on = found.get("server")
+        return Slot(bool(found["given"]), Server(on["name"], on["address"]) if on else None, "server" in found)
+
+    def start_failed(self, run_id: str, why: str) -> None:
+        """Says that the run's sandbox did not start on the added server its slot is on, so the run gives that up."""
+        self.http.post(f"/v1/slots/{quote(run_id, safe='')}/start-failed", json={"why": said.capped(why, WHY_CHARS)})
 
     def release_slot(
         self, run_id: str, sandbox_peak_bytes: int | None = None, database_peak_bytes: int | None = None

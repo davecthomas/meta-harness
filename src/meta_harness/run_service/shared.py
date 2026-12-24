@@ -54,6 +54,16 @@ def run_id_for(workflow_id: str, attempt: int) -> str:
     return f"{workflow_id}:run-{attempt}"
 
 
+def base_checks_id_for(workflow_id: str) -> str:
+    """The id the sandbox of a task's base checks goes by (base_checks.py), which is no run of a harness."""
+    return f"{workflow_id}-base"
+
+
+def is_base_checks(run_id: str) -> bool:
+    """Whether the id is of a base checks' sandbox (base_checks_id_for)."""
+    return run_id.endswith("-base")
+
+
 # How a document review task's title starts (planner/document_review.py Document.title). Prepare reads it only for a
 # run workflow that started before every task stored its kind (activities._kind_before_kinds); every other run's kind
 # says.

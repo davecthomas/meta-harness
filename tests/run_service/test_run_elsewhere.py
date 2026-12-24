@@ -12,7 +12,7 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
-from meta_harness import code_hosts
+from meta_harness import clients, code_hosts
 from meta_harness.run_service import activities, run_files, run_server, sandbox, slot_activities, workflows
 from meta_harness.run_service.shared import CleanupResult, ref_for
 
@@ -300,7 +300,10 @@ async def test_a_run_too_large_to_send_out_ends_as_one_over_its_disk_limit(run, 
     assert not run.folder.exists()
 
 
-async def test_a_place_is_kept_while_the_sandbox_runs_on_its_server(run, elsewhere, monkeypatch):  # noqa: F811
+async def test_a_run_that_is_over_gives_its_place_back_whatever_its_server_still_holds(run, elsewhere, monkeypatch):  # noqa: F811
+    """The looks there remove what is left. A server that stopped would otherwise hold the place for good."""
+    released: list[str] = []
     monkeypatch.setenv("MH_SERVICE_KEY", "svc")
+    monkeypatch.setattr(clients, "scheduler", lambda: SimpleNamespace(release_slot=released.append))
     await run.env.run(slot_activities.give_up_run_slot, run.run_id)
-    assert elsewhere.asked == ["is it running"]
+    assert released == [run.run_id] and elsewhere.asked == []

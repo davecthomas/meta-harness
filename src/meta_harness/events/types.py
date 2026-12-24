@@ -1095,6 +1095,16 @@ REGISTRY: list[EventType] = [
     EventType("budget_hold", 1, _object({"reason": {"type": "string"}}, ["reason"])),
     # A task in flight whose next run waits for a free sandbox, or waits no longer (RunTask._say_slot_wait).
     EventType("sandbox_wait", 1, _object({"waiting": {"type": "boolean"}}, ["waiting"])),
+    # A run starts again on another server, since the one its task sandbox was on stopped answering
+    # (scheduler/servers.py tell_moved). said: the sentence for it (said.served).
+    EventType(
+        "run_moved",
+        1,
+        _object(
+            {"from_server": {"type": "string"}, "to_server": {"type": "string"}, "said": {"type": "object"}},
+            ["from_server", "to_server"],
+        ),
+    ),
     EventType(
         "budget_decision",
         1,
@@ -2572,6 +2582,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "run_guidance": (),
     # A run's start: the task's row carries its run times (tasks/run_times.py).
     "run_prompt": ("task",),
+    "run_moved": ("task",),
     "run_provenance": (),
     "run_service_lost": ("task", "needs"),
     "sandbox_wait": ("task",),

@@ -30,7 +30,6 @@ import contextlib
 import logging
 import os
 import re
-import shutil
 import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
@@ -289,10 +288,8 @@ def create_app(
             with contextlib.suppress(errors.OutsideError):
                 if found := await asyncio.to_thread(size):
                     known["machine_type"] = found.machine_type
-        total, _, free = await asyncio.to_thread(shutil.disk_usage, _disk())
-        why = await sandbox.not_ready()
-        if not why and free / total < run_folders.LOW_FREE:
-            why = "its disk is almost full"
+        free, total = await asyncio.to_thread(run_folders.disk)
+        why = await sandbox.not_ready() or run_folders.too_full(free, total)
         return {
             "ready": not why,
             "why": why,
@@ -326,14 +323,6 @@ class _Sent(StreamingResponse):
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         async with contextlib.aclosing(self.rest):
             await super().__call__(scope, receive, send)
-
-
-def _disk() -> Path:
-    """A folder on the disk the runs' files are on, before the first run made theirs too."""
-    folder = sandbox.RUNS_DIR
-    while not folder.is_dir():
-        folder = folder.parent
-    return folder
 
 
 def _delete(folder: Path) -> None:

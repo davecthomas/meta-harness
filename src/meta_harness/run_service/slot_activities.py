@@ -25,18 +25,22 @@ async def ask_run_slot(request: SlotRequest) -> bool:
     if not clients.has_key():
         return True
     workflow_id = activity.info().workflow_id
-    return await asyncio.to_thread(
+    slot = await asyncio.to_thread(
         lambda: clients.scheduler().ask_slot(request.run_id, request.task_id, workflow_id, may_wait=True)
     )
+    return slot.given
 
 
 @activity.defn
 async def give_up_run_slot(run_id: str) -> None:
     """Gives up the slot of a run that is over or does not start now, or its wait for one. A slot given back already
-    stays as it is. A sandbox that could not be removed and still runs keeps its slot, as in activities._release."""
+    stays as it is. A sandbox that could not be removed and still runs keeps its slot, as in activities._release. On
+    another server it does not: the looks there remove what is left of a run that holds no slot
+    (scheduler/servers.py), which a server that stopped does once it is back."""
     if not clients.has_key():
         return
-    if await (await run_server.sandboxes(run_id)).is_running(run_id):
+    on = await run_server.sandboxes(run_id)
+    if on.here and await on.is_running(run_id):
         activity.logger.info("the sandbox of run %s still runs, so it keeps its slot", run_id)
         return
     await asyncio.to_thread(lambda: clients.scheduler().release_slot(run_id))

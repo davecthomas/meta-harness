@@ -66,16 +66,26 @@ class RemoteSandboxes:
 
         Raises:
             SandboxError, ImageMissing: As `sandbox.ensure`.
+            StartFailed: The server has no sandbox of the run, and could not take its files or start one.
             OverLimit: The run's files are past its disk limit already.
         """
         async with self._agent() as agent:
-            # Once they are there, the run's agent may have changed them, whether or not its sandbox still runs.
-            if not (await agent.run(run_id))["files"]:
-                limit = await asyncio.to_thread(disk_watch.limit_bytes)
-                async with run_files.spool(ref, run_id) as tar:
-                    await asyncio.to_thread(run_files.pack_out, tar, ref, run_id, limit)
-                    await agent.send_files(run_id, run_files.pieces(tar), limit)
-            box = await agent.start(run_id, image, resources.cpus, resources.memory_gb, services)
+            found = await agent.run(run_id)
+            # A sandbox that is there and does not answer says why.
+            new = found["sandbox"] is None and not found["why"]
+            try:
+                # Once they are there, the run's agent may have changed them, whether or not its sandbox still runs.
+                if not found["files"]:
+                    limit = await asyncio.to_thread(disk_watch.limit_bytes)
+                    async with run_files.spool(ref, run_id) as tar:
+                        await asyncio.to_thread(run_files.pack_out, tar, ref, run_id, limit)
+                        await agent.send_files(run_id, run_files.pieces(tar), limit)
+                box = await agent.start(run_id, image, resources.cpus, resources.memory_gb, services)
+            except remote.Refused as err:
+                raised = _raised(self.server.name, err)
+                if new and isinstance(raised, sandbox.SandboxError):
+                    raise sandbox.StartFailed(str(raised)) from err
+                raise raised from err
         return self._box(box)
 
     async def find(self, run_id: str) -> sandbox.Sandbox | None:

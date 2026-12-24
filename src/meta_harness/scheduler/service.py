@@ -1,4 +1,5 @@
-"""The meta-harness scheduler service: an admission pass every MH_ADMISSION_SECONDS, and its REST API part.
+"""The meta-harness scheduler service: an admission pass every MH_ADMISSION_SECONDS, a look at each server that runs
+task sandboxes (servers.py), and its REST API part.
 
     GET  /v1/kill-switch     whether the kill switch is on, who changed it and why, and when a drain ends by itself
     POST /v1/kill-switch     turn it on or off: {"engaged": true, "reason": "..."}, or set a mode:
@@ -7,7 +8,12 @@
     POST /v1/slots           a run asks for its sandbox's slot: {"run_id", "task_id", "workflow_id",
                              "sandbox_limit_bytes", "may_wait"}, all but the first optional. Answers {"given": true},
                              or false to one that may wait: an admission pass then gives it its slot in turn, and
-                             tells its workflow
+                             tells its workflow. "server" is where its sandbox goes: {"name", "address"} of a server
+                             that holds only task sandboxes, null for the main server
+    POST /v1/slots/{run_id}/start-failed
+                             the run's sandbox did not start on such a server: {"why"}. The server gets no new run for
+                             a few minutes, and the run waits for a slot on another. Answers {"given_up": false} for a
+                             run that held none there
     POST /v1/slots/{run_id}/release
                              the run's sandbox is removed, or the run no longer waits for one:
                              {"sandbox_peak_bytes", "database_peak_bytes"}, both optional. Answers
@@ -18,10 +24,11 @@ Operators call it with an operator key (MH_OPERATOR_KEYS); control-plane
 services with a service key, naming the operator in X-MH-Actor.
 
 How many sandboxes are alive at once is the task policy's max_parallel (config/task_policy.json,
-or its active configuration version), and no more than MH_MAX_SANDBOXES. Each run holds one slot
+or its active configuration version), and no more than the servers hold: MH_MAX_SANDBOXES on the main
+server, and the room of each server that holds only task sandboxes (servers.py). Each run holds one slot
 while its sandbox is alive (slots.py). A sysadmin goal's runs take the same slots as every other.
 
-Environment: MH_MAX_SANDBOXES, MH_ADMISSION_SECONDS (default 3),
+Environment: MH_MAX_SANDBOXES, MH_SERVERS_KEY, MH_ADMISSION_SECONDS (default 3),
 MH_TASKS_URL with MH_SERVICE_KEY, MH_PLANNER_URL, MH_EVENTS_URL, and the
 Temporal address the run service uses.
 """
@@ -30,6 +37,7 @@ from meta_harness import errors
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 
 from fastapi import Depends, FastAPI
 from typing import Literal
@@ -40,10 +48,12 @@ from meta_harness import inbound
 from meta_harness import passes
 from meta_harness import said
 from meta_harness import auth, fallback
+from meta_harness.run_service.sandbox import CONTROL
 from meta_harness.scheduler import admission as admission_module
-from meta_harness.scheduler import drain, slots
+from meta_harness.scheduler import drain, servers, slots
 from meta_harness.scheduler.admission import Admission
-from meta_harness import clients
+from meta_harness.scheduler.client import WHY_CHARS
+from meta_harness import clients, db
 
 log = logging.getLogger("meta_harness.scheduler")
 
@@ -71,6 +81,12 @@ class SlotIn(BaseModel):
     sandbox_limit_bytes: int | None = Field(default=None, ge=0, le=MOST_BYTES)
     # Whether the run waits when it is not given a slot. A Lease step does not: its sandbox starts now.
     may_wait: bool = False
+
+
+class StartFailedIn(BaseModel):
+    """Why the run's sandbox did not start on its server."""
+
+    why: str = Field(max_length=WHY_CHARS)
 
 
 class SlotReleaseIn(BaseModel):
@@ -107,13 +123,23 @@ def create_app(
         if result.canceled:
             log.info("canceled %s", ", ".join(result.canceled))
 
+    async def look_turn() -> None:
+        # An agent removes the runs this list lacks. So when it cannot be read, no server is asked.
+        await servers.look(await asyncio.to_thread(slots.placed))
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if lead:
             passes.lead("scheduler")
         # Each turn waits for this copy to lead (passes.every).
-        loop = None
+        loop = looks = None
         if every > 0:
+            looks = passes.every(
+                "server look",
+                servers.LOOK_SECONDS,
+                look_turn,
+                why="A server that stops tells nobody, so each is asked.",
+            )
             loop = passes.every(
                 "admission",
                 every,
@@ -123,7 +149,7 @@ def create_app(
         try:
             yield
         finally:
-            await passes.ended(loop)
+            await passes.ended(loop, looks)
             # Last: the lead goes once nothing this copy started still runs, so the next copy never admits beside it.
             await passes.resign()
 
@@ -162,7 +188,17 @@ def create_app(
     @app.post("/v1/slots")
     def ask_for_a_slot(body: SlotIn, who: str = Depends(operator)) -> dict:
         slot = slots.ask(body.run_id, body.task_id, body.workflow_id, body.sandbox_limit_bytes, body.may_wait)
-        return {"given": slot["given_at"] is not None}
+        if slot["given_at"] is None:
+            return {"given": False, "server": None}
+        if slot["moved_from"]:
+            servers.tell_moved(admission.events, body.run_id, body.task_id, slot["moved_from"], CONTROL)
+        with db.session(autocommit=True) as conn:
+            server = servers.named(conn, slot["server"])
+        return {"given": True, "server": asdict(server) if server else None}
+
+    @app.post("/v1/slots/{run_id}/start-failed")
+    def start_failed(run_id: str, body: StartFailedIn, who: str = Depends(operator)) -> dict:
+        return {"given_up": slots.give_up(run_id, body.why)}
 
     @app.post("/v1/slots/{run_id}/release")
     def give_a_slot_back(run_id: str, body: SlotReleaseIn, who: str = Depends(operator)) -> dict:

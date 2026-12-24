@@ -83,6 +83,11 @@ class SandboxError(errors.OutsideError):
     """The per-run sandbox could not start, or its harness server is gone."""
 
 
+class StartFailed(SandboxError):
+    """A server that holds only task sandboxes answered, and could not start a run's sandbox. The scheduler is told, so
+    that server gets no other run for a while."""
+
+
 class ImageMissing(errors.SettingError):
     """The harness profile names an image this machine does not have. Images are built here and never pulled, so
     the same run cannot start until someone builds it, while another candidate's profile may name one that is here."""

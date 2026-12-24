@@ -24,7 +24,7 @@ from starlette.requests import ClientDisconnect
 from meta_harness import cli, clients, code_hosts, environment, errors, remote
 from meta_harness.config import kinds
 from meta_harness.costs import machine
-from meta_harness.run_service import disk_watch, run_files, run_server, sandbox, sandbox_agent, worker
+from meta_harness.run_service import disk_watch, run_files, run_folders, run_server, sandbox, sandbox_agent, worker
 from meta_harness.run_service.remote_sandbox import RemoteSandboxes
 from meta_harness.run_service.sandbox_agent_client import SandboxAgentClient
 from meta_harness.run_service.shared import ref_for, run_id_for, workflow_id_for
@@ -162,7 +162,7 @@ def main_docker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Docker:
 def agent(main_docker: Docker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Agent:
     agent = Agent(tmp_path, monkeypatch)
 
-    def client(server: sandbox.Server) -> SandboxAgentClient:
+    def client(server: sandbox.Server, policy: object = None) -> SandboxAgentClient:
         assert server == SERVER
         return SandboxAgentClient(server.address, clients.server_key(server.name), httpx.ASGITransport(app=agent))
 
@@ -263,8 +263,9 @@ async def test_a_run_that_is_taken_up_again_never_has_its_work_written_over(agen
         if state is False:
             with pytest.raises(sandbox.SandboxError, match="mh-server-1: the harness server in .* exited with code 13"):
                 await there.find(RUN)
-            with pytest.raises(sandbox.SandboxError, match="exited with code 137"):
+            with pytest.raises(sandbox.SandboxError, match="exited with code 137") as stopped:
                 await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
+            assert not isinstance(stopped.value, sandbox.StartFailed), "one run's trouble keeps no other run away"
 
     # As on the main server, a sandbox that is gone is started again on the workspace the first one left.
     agent.calls.clear()
@@ -312,7 +313,7 @@ async def test_files_are_not_written_when_docker_cannot_say_whether_the_sandbox_
     (agent.folder() / "workspace/app.py").write_text("x = 2\n")
     agent.docker.answers = False
 
-    with pytest.raises(sandbox.SandboxError, match="mh-server-1: .*Cannot connect to the Docker daemon"):
+    with pytest.raises(sandbox.StartFailed, match="mh-server-1: .*Cannot connect to the Docker daemon"):
         await sandbox.at(SERVER).ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
 
     assert (agent.folder() / "workspace/app.py").read_text() == "x = 2\n"
@@ -713,7 +714,7 @@ async def test_a_look_says_what_the_server_is_and_whether_it_can_take_a_run(agen
     monkeypatch.setenv("MH_MAX_SANDBOXES", "7")
     monkeypatch.setenv("MH_COMMIT", "abc123")
     disk = Disk(100, 85, 15)
-    monkeypatch.setattr(sandbox_agent.shutil, "disk_usage", lambda folder: disk)
+    monkeypatch.setattr(run_folders.shutil, "disk_usage", lambda folder: disk)
 
     assert await _look() == {
         "ready": True,
