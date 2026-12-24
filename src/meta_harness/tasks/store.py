@@ -284,6 +284,23 @@ def set_waits_on(conn: psycopg.Connection, task_id: str, refs: list[str] | None)
         return _jsonable(row)
 
 
+def pull_stands(conn: psycopg.Connection, task_id: str, pr_url: str, pull: stops.Commits) -> bool:
+    """Keeps where the pull request that a parked task waits at stands now, and returns whether that changed anything.
+    A later stop of the task, such as a cancel, says it. The stop the task is in keeps the commits it was made at.
+
+    Nothing changes once the task has another pull request or has started again: its workflow says where it stands
+    then."""
+    with conn.transaction():
+        if _moving(conn, task_id, "id") is None:
+            raise NotFound(task_id)
+        kept = conn.execute(
+            "UPDATE tasks.task SET pull_head = %s, pull_work = %s WHERE id = %s AND pr_url = %s AND status = ANY(%s) "
+            "AND (pull_head, pull_work) IS DISTINCT FROM (%s, %s)",
+            (pull.head, pull.work, task_id, pr_url, list(MERGEABLE), pull.head, pull.work),
+        )
+    return kept.rowcount > 0
+
+
 def set_name(conn: psycopg.Connection, task_id: str, name: str) -> dict:
     """Give a task its short name. A name another task of its goal has gets a number after it, so a name
     says which task within a goal."""

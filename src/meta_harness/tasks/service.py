@@ -8,6 +8,7 @@
     POST /v1/tasks/{id}/review/claim, /release, /verdict   an operator takes a review over, gives it back, or
                                          gives their verdict
     POST /v1/tasks/{id}/status           a control-plane service moves a task (service keys only)
+    POST /v1/tasks/{id}/pull_stands      the planner says where a parked task's pull request is (service keys only)
     POST /v1/tasks/{id}/pressed          note a step a person pressed on a stopped task, which starts it later
     POST /v1/tasks/{id}/splitting        the planner starts or ends a split of the task's issue (service keys only)
     POST /v1/stops/fixed                 a sysadmin says an error is fixed, for every task it stopped
@@ -156,6 +157,13 @@ class NameIn(BaseModel):
 class WaitsOnIn(BaseModel):
     # None: the task waits on no issue. Empty: every issue it waited for closed.
     refs: list[str] | None = Field(max_length=200)
+
+
+class PullStandsIn(BaseModel):
+    # The pull request it is about, its head, and its last commit that changed the work.
+    pr_url: str = Field(min_length=1, max_length=500)
+    pull_head: str = Field(min_length=1, max_length=64)
+    work_sha: str = Field(min_length=1, max_length=64)
 
 
 class PressedIn(BaseModel):
@@ -1378,6 +1386,14 @@ def create_app(
         if stop is not None:
             tell_stop(task_id, stop, "waits", who.actor)
         return task
+
+    @app.post("/v1/tasks/{task_id}/pull_stands")
+    def pull_stands(task_id: str, body: PullStandsIn, who: Caller = Depends(service_only)) -> dict:
+        """Keep where a parked task's pull request stands, as the planner's sweep saw it. It tells nobody: only a later
+        stop of the task reads it."""
+        with app.state.pool.connection() as conn:
+            pull = stops.Commits(body.pull_head, body.work_sha)
+            return {"kept": store.pull_stands(conn, task_id, body.pr_url, pull)}
 
     @app.post("/v1/tasks/{task_id}/pressed")
     def pressed(task_id: str, body: PressedIn, who: Caller = Depends(caller)) -> dict:

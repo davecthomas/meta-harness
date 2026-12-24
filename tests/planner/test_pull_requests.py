@@ -68,6 +68,9 @@ class Tasks:
         self.tasks[task_id]["status"] = status
         return self.tasks[task_id]
 
+    def pull_stands(self, task_id, pr_url, head, work_sha):
+        self.stands = (task_id, pr_url, head, work_sha)
+
 
 @pytest.fixture(autouse=True)
 def ends(monkeypatch):
@@ -183,6 +186,27 @@ async def test_a_pull_request_closed_without_merging_cancels_its_task(monkeypatc
     [event] = events.events
     assert event["event_type"] == "pull_request_closed"
     assert event["event_id"] == stable_event_id("t-2", "pull_request_closed", f"https://github.com/{REPO}/pull/12")
+
+
+@pytest.mark.parametrize(
+    ("same", "work"), [(True, "w1"), (False, "h2")], ids=["its base was brought in", "its work changed"]
+)
+async def test_the_checks_a_sweep_records_say_which_work_they_ran_on(monkeypatch, same: bool, work: str):
+    """A person pushed to a parked task's pull request. The next stop of the task, such as a cancel, says that work."""
+
+    async def same_work(repo: str, base: str, before: str, after: str) -> bool:
+        return same
+
+    monkeypatch.setattr(base_activities, "_stood_at", lambda task_id, pr_url: Commits("h1", "w1"))
+    monkeypatch.setattr(base_activities, "same_work", same_work)
+    tasks = Tasks(_task("t-3", 13, status="review_unresolved"))
+    host = Host({13: _pull(13, "open", head="h2")}, {"h2": [_run("lint", status="in_progress", ended=None)]})
+    await _watch(tasks, host)
+    assert not hasattr(tasks, "stands"), "checks that have not ended say nothing yet"
+
+    host.runs["h2"] = [_run("lint")]
+    await _watch(tasks, host)
+    assert tasks.stands == ("t-3", _url(13), "h2", work) and tasks.moves == [], "its status stays"
 
 
 async def _watch_canceled(tasks, host, events):

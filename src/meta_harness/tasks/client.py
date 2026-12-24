@@ -220,6 +220,12 @@ class TaskClient:
     def set_status(self, task_id: str, status: str, reason: str | None = None, **fields: Any) -> dict:
         return self._call("POST", f"/v1/tasks/{task_id}/status", json={"status": status, "reason": reason, **fields})
 
+    def pull_stands(self, task_id: str, pr_url: str, head: str, work_sha: str) -> None:
+        """Keep where a parked task's pull request stands now: its head, and its last commit that changed the work
+        (tasks/store.py pull_stands)."""
+        body = {"pr_url": pr_url, "pull_head": head, "work_sha": work_sha}
+        self._call("POST", f"/v1/tasks/{task_id}/pull_stands", json=body)
+
     def pressed(self, task_id: str, step: str, actor: str | None = None) -> dict:
         """Note a step a person pressed that starts the task later (stops.NOTED), on the stop it is in. actor: that
         person."""

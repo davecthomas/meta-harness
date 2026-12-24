@@ -111,6 +111,59 @@ def test_a_task_cleared_from_the_list_was_canceled_by_the_person_who_cleared_it(
     assert [(s.ended_by, s.ended_who) for s in _stops(task_id)] == [("person", owner)]
 
 
+def _pushed(api: Any, owner: str, head: str = "h2", work_sha: str = "w2") -> str:  # noqa: F811
+    """A task parked with failing checks at work w1, whose person then pushed work that the sweep saw pass."""
+    task_id = _of(owner, api, "running")
+    _move(api, task_id, "running", pr_url=PR, head_sha="w0")
+    failing = {"reason": "a check fails", "reason_kind": "checks_still_fail"}
+    _move(api, task_id, "review_unresolved", **failing, pull_head="w1", work_sha="w1")
+    body = {"pr_url": PR, "pull_head": head, "work_sha": work_sha}
+    assert api.post(f"/v1/tasks/{task_id}/pull_stands", json=body, headers=_as(SERVICE_KEY)).json() == {"kept": True}
+    return task_id
+
+
+@pytest.mark.parametrize("ends", ("cancel", "clear"))
+@pytest.mark.parametrize(("work_sha", "past"), (("w2", True), ("w1", False)), ids=("new work", "its base came in"))
+def test_a_parked_task_ends_at_the_work_the_sweep_saw(api, ends, work_sha, past):  # noqa: F811
+    owner = person("user")
+    task_id = _pushed(api, owner, work_sha=work_sha)
+    ended = api.post(f"/v1/tasks/{task_id}/{ends}", json={}, headers=_for(owner, "user"))
+    assert ended.status_code == 200, ended.text
+
+    failed, canceled = _stops(task_id)
+    assert (failed.head_sha, failed.work_sha) == ("w1", "w1"), "the stop it was in keeps the work it stopped at"
+    assert (canceled.head_sha, canceled.work_sha) == ("h2", work_sha)
+    passed = stops.Told("pull_request_checks", canceled.at, {"head_sha": "h2", "state": "passed"})
+    assert stops.standing([failed, canceled], (), [passed]) is (None if past else failed)
+
+
+def test_where_a_pull_request_stands_is_kept_only_for_the_one_a_parked_task_waits_at(api):  # noqa: F811
+    owner = person("user")
+    task_id = _pushed(api, owner)
+
+    def kept(pr_url: str, head: str) -> bool:
+        body = {"pr_url": pr_url, "pull_head": head, "work_sha": head}
+        return api.post(f"/v1/tasks/{task_id}/pull_stands", json=body, headers=_as(SERVICE_KEY)).json()["kept"]
+
+    assert not kept(PR + "1", "h3"), "another pull request is not this one"
+    _move(api, task_id, "queued")
+    assert not kept(PR, "h3"), "its workflow says where it stands from now on"
+    body = {"pr_url": PR, "pull_head": "h3", "work_sha": "h3"}
+    assert api.post("/v1/tasks/t-none/pull_stands", json=body, headers=_as(SERVICE_KEY)).status_code == 404
+
+
+def test_a_task_parked_before_the_table_keeps_the_work_it_stopped_at(api):  # noqa: F811
+    owner = person("user")
+    task_id = _of(owner, api, "running")
+    _move(api, task_id, "running", pr_url=PR, head_sha="w1")
+    _move(api, task_id, "review_unresolved", reason_kind="checks_still_fail")
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM tasks.stop WHERE task_id = %s", (task_id,))
+    body = {"pr_url": PR, "pull_head": "h2", "work_sha": "w2"}
+    api.post(f"/v1/tasks/{task_id}/pull_stands", json=body, headers=_as(SERVICE_KEY))
+    assert [(s.head_sha, s.work_sha) for s in _stops(task_id)] == [("w1", "w1")]
+
+
 def test_an_unknown_ending_is_refused(api):  # noqa: F811
     task_id = _of(person("user"), api)
     assert (
@@ -432,6 +485,7 @@ def test_the_task_client_calls_each_of_them(api, monkeypatch):  # noqa: F811
     with work.current().seen_by(admin, "admin").run():
         assert client.fixed(str(_stops(task_id)[0].error_key), admin) == [task_id]
 
+    client.pull_stands(task_id, PR, "h2", "w2")
     client.cancel(task_id, "its issue was closed", ended_by="issue_closed")
     assert _stops(task_id)[-1].ended_by == "issue_closed"
 
