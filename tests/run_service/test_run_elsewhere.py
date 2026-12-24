@@ -13,7 +13,7 @@ from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness import code_hosts
-from meta_harness.run_service import activities, run_files, run_server, sandbox, slot_activities
+from meta_harness.run_service import activities, run_files, run_server, sandbox, slot_activities, workflows
 from meta_harness.run_service.shared import CleanupResult, ref_for
 
 from .test_run_cost import gateway, store  # noqa: F401 - fixtures
@@ -41,7 +41,7 @@ class Elsewhere:
             raise came
         return came
 
-    async def remove(self, run_id: str, ref: str, peaks: bool) -> sandbox.Removed:
+    async def remove(self, run_id: str, ref: str, peaks: bool, within: float | None = None) -> sandbox.Removed:
         self.asked.append("remove")
         return sandbox.Removed(True, 1, None)
 
@@ -241,6 +241,15 @@ async def test_a_cleanup_whose_files_take_too_long_is_tried_again(run, elsewhere
     monkeypatch.setattr(elsewhere, "bring_back", slow)
     with pytest.raises(ApplicationError, match="they did not come within"):
         await _cleaned(run, 1)
+
+
+def test_a_cleanup_has_time_for_all_it_waits_for():
+    """Past its timeout Temporal stops it, and its last try would then neither revoke the grant nor say what is lost.
+    The two steps that keep paused work wait for no files: a worker that died in one is noticed after a minute."""
+    waits = activities.FILES_BACK_SECONDS + activities.RELEASE_SECONDS + activities.SLOT_SECONDS
+    # The rest is for the grant, whose cost the HTTP Gateway is asked for.
+    assert waits + 60 <= workflows.CLEANUP_RUN_TIMEOUT.total_seconds()
+    assert workflows.CLEANUP_TIMEOUT.total_seconds() == 60
 
 
 async def test_a_run_here_moves_no_files(run, elsewhere):  # noqa: F811

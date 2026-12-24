@@ -113,10 +113,10 @@ class RemoteSandboxes:
             await asyncio.to_thread(run_files.unpack_back, tar, ref, run_id, limit)
         return True
 
-    async def remove(self, run_id: str, ref: str, peaks: bool) -> sandbox.Removed:
+    async def remove(self, run_id: str, ref: str, peaks: bool, within: float | None = None) -> sandbox.Removed:
         """Removes the run's sandbox and its folder there. The agent reads both peaks whether or not they are asked
-        for."""
-        async with self._agent() as agent:
+        for, in the one call, so `within` holds for both."""
+        async with asyncio.timeout(within), self._agent() as agent:
             gone = await agent.remove(run_id)
         if gone["existed"]:
             path = sandbox.log_path_for(ref, run_id)

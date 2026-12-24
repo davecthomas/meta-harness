@@ -865,8 +865,8 @@ async def _files_back(tag: str, run_id: str, ref: str, gb: int) -> bool:
     return came
 
 
-# How long cleanup_run waits for a run's files. The rest of its time (workflows.CLEANUP_TIMEOUT) is for the grant and
-# the sandbox.
+# How long cleanup_run waits for a run's files. The rest of its time (workflows.CLEANUP_RUN_TIMEOUT) is for the grant
+# and the sandbox.
 FILES_BACK_SECONDS = 180.0
 
 
@@ -1538,7 +1538,7 @@ async def _lease(
 
 
 # How long removing a run's sandbox may take before it is left for an operator: well inside cleanup_run's own limit
-# (workflows.CLEANUP_TIMEOUT), so a Docker that hangs does not lose the cost cleanup_run read before it.
+# (workflows.CLEANUP_RUN_TIMEOUT), so a Docker that hangs does not lose the cost cleanup_run read before it.
 RELEASE_SECONDS = 30.0
 # Why a run's sandbox was left, when removing it failed with an error that gave no message. The log line names the
 # error's class; the task's reason does not (tests/test_said_rules.py).
@@ -1600,7 +1600,7 @@ async def _release(tag: str, run_id: str, ref: str) -> str:
     when there is a scheduler to tell. One left running keeps its slot. Neither step changes what this returns."""
     on = await run_server.sandboxes(run_id)
     try:
-        gone = await asyncio.wait_for(on.remove(run_id, ref, peaks=clients.has_key()), timeout=RELEASE_SECONDS)
+        gone = await on.remove(run_id, ref, peaks=clients.has_key(), within=RELEASE_SECONDS)
     except Exception as err:  # noqa: BLE001 - logged, and the caller goes on with what it holds
         why = (
             f"removing it did not finish within {display.number(RELEASE_SECONDS)} seconds"

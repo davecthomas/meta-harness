@@ -821,8 +821,9 @@ class Sandboxes(Protocol):
         holds no files of the run. limit: the most bytes they may hold."""
         ...
 
-    async def remove(self, run_id: str, ref: str, peaks: bool) -> Removed:
-        """`destroy`, with the harness server's log kept here. peaks: read both peaks first."""
+    async def remove(self, run_id: str, ref: str, peaks: bool, within: float | None = None) -> Removed:
+        """`destroy`, with the harness server's log kept here. peaks: read both peaks first. within: how many seconds the
+        removal may take, not counting the peaks where they are read apart from it. Past them it raises TimeoutError."""
         ...
 
 
@@ -854,13 +855,13 @@ class Local:
         """The files never left, so there is nothing to do."""
         return True
 
-    async def remove(self, run_id: str, ref: str, peaks: bool) -> Removed:
+    async def remove(self, run_id: str, ref: str, peaks: bool, within: float | None = None) -> Removed:
         of_sandbox = of_database = None
         if peaks:
             of_sandbox, of_database = await passes.together(
                 peak_memory(container_name(run_id)), peak_memory(database_name(run_id))
             )
-        return Removed(await destroy(run_id, ref), of_sandbox, of_database)
+        return Removed(await asyncio.wait_for(destroy(run_id, ref), timeout=within), of_sandbox, of_database)
 
 
 def at(server: Server | None = None) -> Sandboxes:

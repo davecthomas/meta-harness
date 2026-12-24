@@ -915,6 +915,30 @@ async def test_a_sandbox_whose_removal_hangs_keeps_the_cost_cleanup_read(gateway
     assert "did not finish within" in cleaned.sandbox_left
 
 
+async def test_reading_a_sandboxs_peak_memory_takes_none_of_its_removals_time(monkeypatch):
+    """A sandbox that was removed in time and said to be left keeps its slot."""
+    released = []
+
+    async def peak(container: str) -> int:
+        await asyncio.sleep(0.2)
+        return 4096
+
+    async def destroy(run_id: str, ref: str) -> bool:
+        return True
+
+    async def slot(run_id: str, gone: sandbox.Removed) -> None:
+        released.append(gone)
+
+    monkeypatch.setenv("MH_SERVICE_KEY", "svc")
+    monkeypatch.setattr(sandbox, "peak_memory", peak)
+    monkeypatch.setattr(sandbox, "destroy", destroy)
+    monkeypatch.setattr(activities, "_give_slot_back", slot)
+    monkeypatch.setattr(activities, "RELEASE_SECONDS", 0.1)
+
+    assert await ActivityEnvironment().run(_RELEASE, "[test]", _run_id(), "t-1") == ""
+    assert released == [sandbox.Removed(True, 4096, 4096)]
+
+
 async def test_a_sandbox_removal_that_fails_with_no_message_says_so_and_only_the_log_names_the_class(
     gateway, no_store, monkeypatch, caplog
 ):
