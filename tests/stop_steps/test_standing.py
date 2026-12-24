@@ -161,6 +161,24 @@ def test_a_stop_from_before_its_commits_were_kept_is_past_only_what_shows_newer_
     assert standing([unknown, later], [], [_fix(20), _review(30, "w1")]) is None
 
 
+@pytest.mark.parametrize("what", ("review", "checks"))
+def test_the_base_brought_into_work_named_before_the_stop_is_no_newer_work(what):
+    # The row knew only the commit the pull request opened at, w0. The work was at w1 when it stopped, and the retry
+    # brought the base in, which made h2 of the same work.
+    def said(minute: int, head: str, good: bool) -> Told:
+        if what == "review":
+            return _review(minute, head, "clean" if good else "changes")
+        return _told(minute, "pull_request_checks", head_sha=head, state="passed" if good else "failed")
+
+    kind = "fix_rounds_used" if what == "review" else "checks_still_fail"
+    opened = _parked(10, kind, head_sha="w0", work_sha="w0")
+    told = [said(5, "w1", False), said(30, "h2", True)]
+    same = _cancel(40, pr_url=PR, head_sha="h2", work_sha="w1")
+    assert standing([opened, same], [], told) is opened
+    pushed = _cancel(40, pr_url=PR, head_sha="h2", work_sha="h2")
+    assert standing([opened, pushed], [], told) is None, "a commit that changed the work is newer"
+
+
 def test_failing_checks_are_past_once_they_pass_on_newer_work():
     stop = _parked(10, "checks_still_fail")
     after = [stop, _cancel(40, pr_url=PR, work_sha="w2")]

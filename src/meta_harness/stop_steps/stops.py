@@ -864,11 +864,13 @@ def _newer(stop: Stop, later: Sequence[Stop], passed: Told, told: Sequence[Told]
     """Whether what passed was the work as changed since the stop. A commit that only brought the base in changed none
     of it, so the same work passed there. Nor did one that a review or a check named before the stop: the row of an older
     task may hold only the commit its pull request opened at. With no commit to compare, only a fix says so."""
+    then = {stop.work_sha, stop.head_sha, *(each.says.get("head_sha") for each in told if each.at <= stop.at)} - {None}
+    # The cancel after it says which commit last changed the work: one from before the stop, whatever the head is now,
+    # is the work that stopped.
     after = next((each for each in later if each.at >= passed.at and each.work_sha), None)
-    if after is not None and after.work_sha == stop.work_sha:
+    if after is not None and after.work_sha in then:
         return False
     since = [each for each in told if each.at > stop.at]
-    then = {stop.work_sha, stop.head_sha, *(each.says.get("head_sha") for each in told if each.at <= stop.at)} - {None}
     stands = [each for each in since if each.what == "base_brought_in" and each.says.get("review_stands")]
     if then and passed.says.get("head_sha") not in then | {each.says.get("head_sha") for each in stands}:
         return True
