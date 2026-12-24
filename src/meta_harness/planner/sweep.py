@@ -1164,11 +1164,7 @@ async def _retake(
             # from the issue (document_improve.again).
             return
         repo = issue.repo or task["repo"]
-        waits = refresh.waits_for(issue, link)
-        open_waits = [ref for ref in waits if await is_open(ref, tracker)]
-        if open_waits:
-            # The sweep frees a blocked task by its link's.
-            await asyncio.to_thread(set_waits, issue.ref, goal["id"], waits)
+        open_waits = [ref for ref in refresh.waits_for(issue, link) if await is_open(ref, tracker)]
         await new_task(
             tasks,
             goal,
