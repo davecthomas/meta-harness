@@ -28,9 +28,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import re
 import shutil
 import time
+import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from dataclasses import asdict, dataclass
 from functools import partial
@@ -63,6 +65,8 @@ IMAGE_NAME = r"^[a-z0-9][A-Za-z0-9._/:@-]*$"
 LEFT_OVER_SECONDS = 300.0
 # How many removals' answers are kept for a call that is sent again. Each holds a whole log.
 REMOVALS_KEPT = 20
+# What a run's folder is named while it is deleted. No run's folder starts with a dot (RUN_ID).
+GONE = ".gone-"
 
 
 class AgentSettings(errors.SettingError):
@@ -135,7 +139,8 @@ def create_app(
     """The agent. service_keys: this server's key, from the environment when left out. size: reads the machine type."""
     keys = check_settings() if service_keys is None else service_keys
     locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
-    # What each DELETE answered, until the next look, so one that is sent again answers the same.
+    # What each of the last DELETEs answered, so one that is sent again answers the same, however many looks came in
+    # between. A run whose files come here again is no longer among them.
     removed: dict[str, dict[str, Any]] = {}
     # When each run here that the last look left out was first left out, by its folder. In memory, so an agent that
     # starts again counts from its first look.
@@ -171,6 +176,7 @@ def create_app(
         """Removes what is here of each run that every look has left out for LEFT_OVER_SECONDS. A run that a call is
         about is left for the next look. placed: the folders of the runs placed on this server."""
         now = time.monotonic()
+        await passes.part("delete what a removed run left", partial(asyncio.to_thread, _delete_what_was_left))
         here = await asyncio.to_thread(_folders)
         for folder in [folder for folder in missing if folder in placed or folder not in here]:
             del missing[folder]
@@ -275,7 +281,6 @@ def create_app(
     @api.post("/look")
     async def look(body: LookIn) -> dict:
         placed = {_run(run_id).folder for run_id in body.runs}
-        removed.clear()
         passes.once("left over task sandboxes", remove_left_over(placed))
         if "commit" not in known:
             known["commit"] = await asyncio.to_thread(deployed_commit) or ""
@@ -332,18 +337,48 @@ def _disk() -> Path:
 
 
 def _delete(folder: Path) -> None:
-    """Deletes a run's folder, and its task's when that was the last run in it.
+    """Deletes a run's folder, and its task's when that was the last run in it. The folder first gets a name that is no
+    run's, in one step: a deletion that is cut off half way must not leave part of a workspace that counts as the run's
+    files (run_files.are_here), since its sandbox would start in it and the rest would come back as deleted.
 
     Raises:
         SandboxError: It could not be deleted.
     """
     if folder.is_dir():
+        gone = folder.with_name(f"{GONE}{folder.name}-{uuid.uuid4().hex[:8]}")
         try:
-            run_files.delete(folder)
+            folder.rename(gone)
+            # Its age says when the deletion began (_delete_what_was_left).
+            os.utime(gone)
+            run_files.delete(gone)
         except OSError as err:
             raise sandbox.SandboxError(f"the files of the run could not be deleted: {err}") from err
     with contextlib.suppress(OSError):
         folder.parent.rmdir()
+
+
+def _delete_what_was_left() -> None:
+    """Deletes what a deletion that was cut off, or that failed, left behind, once it is old enough that none is still
+    at work on it.
+
+    Raises:
+        SandboxError: Some of it could not be deleted. The rest was.
+    """
+    before = time.time() - LEFT_OVER_SECONDS
+    kept = []
+    for gone in sandbox.RUNS_DIR.glob(f"*/{GONE}*"):
+        try:
+            if gone.stat().st_mtime < before:
+                run_files.delete(gone)
+                with contextlib.suppress(OSError):
+                    gone.parent.rmdir()
+        except FileNotFoundError:
+            # Another deletion ended it.
+            continue
+        except OSError as err:
+            kept.append(f"{gone.parent.name}/{gone.name}: {str(err)[: run_files.NAME_SHOWN]}")
+    if kept:
+        raise sandbox.SandboxError(f"what a removed run left could not be deleted: {'; '.join(kept[:3])}")
 
 
 def _folders() -> set[Path]:

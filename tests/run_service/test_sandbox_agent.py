@@ -7,6 +7,8 @@ import asyncio
 import hashlib
 import hmac
 import json
+import os
+import time
 from collections import namedtuple
 from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
 from pathlib import Path
@@ -316,14 +318,51 @@ async def test_files_are_not_written_when_docker_cannot_say_whether_the_sandbox_
     assert (agent.folder() / "workspace/app.py").read_text() == "x = 2\n"
 
 
-async def test_a_removal_sent_again_answers_the_same_until_the_next_look(agent: Agent):
-    await sandbox.at(SERVER).ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
+async def test_a_removal_sent_again_answers_the_same_until_the_runs_files_come_again(agent: Agent):
+    there = sandbox.at(SERVER)
+    await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
     async with clients.sandbox_agent(SERVER) as asked:
         first = await asked.remove(RUN)
         assert first["existed"] and first["log"] and first["sandbox_peak_bytes"] == 4096
         assert await asked.remove(RUN) == first
-        await asked.look([RUN])
-        assert (await asked.remove(RUN))["existed"] is False
+        await asked.look([])
+        assert await asked.remove(RUN) == first, (
+            "a look comes each 15 seconds, and a call is sent again later than that"
+        )
+
+        assert (await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ())).created
+        assert agent.has(RUN) == (True, True)
+        assert (await asked.remove(RUN))["existed"]
+        assert agent.has(RUN) == (False, False), "the answer kept from before stood in for no removal"
+
+
+async def test_a_deletion_that_was_cut_off_leaves_nothing_that_counts_as_the_runs_files(
+    agent: Agent, monkeypatch: pytest.MonkeyPatch
+):
+    """Its sandbox would start in what was left of the workspace, and the rest would come back as deleted."""
+    there = sandbox.at(SERVER)
+    await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
+
+    def cut_off(folder: Path) -> None:
+        (folder / "workspace/app.py").unlink()
+        raise OSError("the server stopped")
+
+    with monkeypatch.context() as stopping:
+        stopping.setattr(run_files, "delete", cut_off)
+        refused = await agent.ask("DELETE", f"/v1/runs/{RUN}")
+        assert refused.status_code >= 500 and "could not be deleted" in refused.text
+    async with clients.sandbox_agent(SERVER) as asked:
+        assert not (await asked.run(RUN))["files"]
+    assert (await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ())).created, "so the files are sent again"
+    assert (agent.folder() / "workspace/app.py").read_text() == "x = 1\n"
+
+    [left] = agent.folder().parent.glob(f"{sandbox_agent.GONE}*")
+    await _look(RUN)
+    assert left.exists(), "a deletion that began just now may still be at work on it"
+    long_ago = time.time() - sandbox_agent.LEFT_OVER_SECONDS - 1
+    os.utime(left, (long_ago, long_ago))
+    await _look(RUN)
+    assert not left.exists() and agent.has(RUN) == (True, True)
 
 
 async def test_the_agent_keeps_the_answers_of_the_last_removals_only(agent: Agent, monkeypatch: pytest.MonkeyPatch):
@@ -780,7 +819,8 @@ async def test_a_left_over_run_that_cannot_be_removed_leaves_the_others_to_go(ag
     await _look()
     clock[0] += sandbox_agent.LEFT_OVER_SECONDS
     assert (await _look())["ready"]
-    assert (agent.runs / "t-1/run-1").is_dir() and not (agent.runs / "t-2").exists()
+    # What could not be deleted has a name that is no run's by then, so it never counts as a run's files.
+    assert list((agent.runs / "t-1").glob(f"{sandbox_agent.GONE}run-1-*")) and not (agent.runs / "t-2").exists()
 
 
 # This server's own sandboxes.
