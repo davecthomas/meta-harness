@@ -1058,15 +1058,13 @@ def test_the_servers_stay_on_the_commit_while_the_main_server_does(tmp_path: Pat
 
 
 def test_a_server_is_named_for_people_as_every_page_names_it() -> None:
+    """The deploy job runs nothing from src/, so its script has a copy of the rule."""
     from meta_harness.run_service.shared import CONTROL, server_said
 
-    sys.path.insert(0, str(ROOT / "deploy"))
-    try:
-        import added_servers
-    finally:
-        sys.path.remove(str(ROOT / "deploy"))
-    assert added_servers.said("mh-server-12") == server_said("mh-server-12") == "Server 12"
-    assert added_servers.said("mh-vm") == server_said(CONTROL)
+    for google_clouds, ours in (("mh-server-12", "mh-server-12"), ("mh-vm", CONTROL)):
+        script = [sys.executable, str(ROOT / "deploy" / "added_servers.py"), "said", google_clouds]
+        run = subprocess.run(script, capture_output=True, text=True, check=True)
+        assert run.stdout == f"{server_said(ours)}\n"
 
 
 def test_a_deploy_may_not_remove_a_server_through_the_platform_stack() -> None:
