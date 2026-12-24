@@ -72,6 +72,7 @@ from meta_harness.supervisor.remedies.raise_limit import for_task, over_ceiling,
 from meta_harness.config.kinds import max_turns_for, remedy_tries
 from meta_harness.run_service import base_failures, checks_again, routing
 from meta_harness.scheduler.admission import has_open_pull_request
+from meta_harness.stop_steps.stops import Commits
 from meta_harness.supervisor.rules import (
     ENDS_ITSELF,
     REVIEW_STATES,
@@ -129,9 +130,10 @@ class Workflows(Protocol):
         """running, ended, none or unknown (rules.WORKFLOWS)."""
         ...
 
-    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str) -> bool:
+    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str, stood: Commits | None) -> bool:
         """Stops the task's run because its pull request ended outside Muxxy, and the run ends the task as that end.
-        False when no workflow is running to stop. Raises WorkflowUnreachable when Temporal does not answer."""
+        stood: where the pull request stood then, None when that is not known. False when no workflow is running to
+        stop. Raises WorkflowUnreachable when Temporal does not answer."""
         ...
 
 
@@ -182,9 +184,11 @@ class TemporalWorkflows:
         outside.worked("temporal")
         return "running" if described.status in (None, WorkflowExecutionStatus.RUNNING) else "ended"
 
-    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str) -> bool:
+    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str, stood: Commits | None) -> bool:
         """Cancels the task's RunTask workflow with a reason that names its pull request's end (pulls.cancel_reason).
-        The run stops and is counted as for any cancel, and the workflow ends the task as merged or as closed."""
+        The run stops and is counted as for any cancel, and the workflow ends the task as merged or as closed. Where
+        the pull request stood goes ahead of the cancel as a signal of its own: a worker from before it ignores that
+        one, and still reads the reason."""
         from temporalio.service import RPCError, RPCStatusCode
 
         from meta_harness.run_service import start
@@ -192,7 +196,10 @@ class TemporalWorkflows:
         try:
             if self._client is None:
                 self._client = await start.client()
-            await self._client.get_workflow_handle(task_id).cancel(reason=pulls.cancel_reason(state, pr_url))
+            workflow = self._client.get_workflow_handle(task_id)
+            if stood is not None:
+                await workflow.signal("pull_stood", args=[stood.head, stood.work])
+            await workflow.cancel(reason=pulls.cancel_reason(state, pr_url))
         except RPCError as err:
             if err.status == RPCStatusCode.NOT_FOUND:
                 outside.worked("temporal")

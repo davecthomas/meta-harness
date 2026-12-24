@@ -3,6 +3,8 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any
 
 import dataclasses
 
@@ -13,8 +15,10 @@ from meta_harness import db, migrations
 from meta_harness.planner import store as goal_store
 from meta_harness.check_endings import STOPPED, TIME_LIMIT
 from meta_harness.code_hosts import FAILED, PASSED, CheckRun, CodeHostError, PullRequest
-from meta_harness.supervisor import loop, standing
-from meta_harness.supervisor.loop import GRACE, Supervisor, spent_so_far
+from meta_harness.run_service import base_activities
+from meta_harness.stop_steps.stops import Commits
+from meta_harness.supervisor import loop, pulls, standing
+from meta_harness.supervisor.loop import GRACE, Supervisor, TemporalWorkflows, spent_so_far
 from meta_harness.tasks.client import TaskApiError
 
 pytestmark = pytest.mark.db
@@ -123,8 +127,9 @@ class Workflows:
     async def state(self, task_id):
         return self.states.get(task_id, "none")
 
-    async def end_at_pull_request(self, task_id, state, pr_url):
+    async def end_at_pull_request(self, task_id, state, pr_url, stood):
         self.stopped.append((task_id, state, pr_url))
+        self.stood = stood
         return self.states.get(task_id) == "running"
 
 
@@ -1052,6 +1057,42 @@ async def test_a_running_task_of_a_paused_goal_whose_pull_request_merged_outside
         found["said"]["text"]
         == "Pull request #1331 merged outside Muxxy. Muxxy stops the task's run and ends the task."
     )
+
+
+async def test_a_run_stopped_at_a_closed_pull_request_is_told_where_that_stood(world, monkeypatch):
+    # A person may have pushed before they closed it. A merged one closes its task, which makes no stop.
+    supervisor, tasks, _, workflows, host = world
+    monkeypatch.setattr(base_activities, "_stood_at", lambda task_id, pr_url: Commits("abc", "w1"))
+    closed = tasks.add("running", pr_url=f"https://github.com/{REPO}/pull/61")
+    workflows.states[closed["id"]] = "running"
+    host.pulls[61] = "closed"
+    await supervisor.pass_once()
+    assert workflows.stopped == [(closed["id"], "closed", closed["pr_url"])] and workflows.stood == Commits("abc", "w1")
+
+
+class _Handle:
+    """A task's workflow, as the Task Manager's Temporal client reaches it."""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, Any]] = []
+
+    async def signal(self, name: str, *, args: list[str]) -> None:
+        self.sent.append((name, args))
+
+    async def cancel(self, *, reason: str) -> None:
+        self.sent.append(("cancel", reason))
+
+
+async def test_where_the_pull_request_stood_reaches_the_workflow_before_its_cancel(monkeypatch):
+    handle = _Handle()
+    workflows = TemporalWorkflows()
+    monkeypatch.setattr(workflows, "_client", SimpleNamespace(get_workflow_handle=lambda task_id: handle))
+    url = f"https://github.com/{REPO}/pull/61"
+    cancel = ("cancel", pulls.cancel_reason("closed", url))
+    assert await workflows.end_at_pull_request("t-1", "closed", url, Commits("h1", "w1"))
+    assert handle.sent == [("pull_stood", ["h1", "w1"]), cancel]
+    assert await workflows.end_at_pull_request("t-1", "closed", url, None)
+    assert handle.sent[2:] == [cancel], "nothing is said when it is not known"
 
 
 async def test_a_queued_task_sent_back_to_its_pull_request_is_ended_as_its_pull_request_ended(world):

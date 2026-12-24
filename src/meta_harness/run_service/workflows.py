@@ -500,6 +500,8 @@ class RunTask:
         # Where a pull request that was closed before this workflow stood, for a resume that ends with no loop on it: its
         # head and its last commit that changed the work. Data only.
         self._closed_at = ("", "")
+        # The same as the Task Manager saw it when the pull request ended as this ran. Empty in a history from before.
+        self._stood = ("", "")
         # What each run that gave no result ended on, for its record (_try, _record_attempt): its error's type, the reason
         # it gave, or "" when only its task's cancel ended it. Data only.
         self._ends: dict[str, str] = {}
@@ -547,6 +549,12 @@ class RunTask:
                 self._review_words.append(message.text)
             return
         self._messages.append((message, ""))
+
+    @workflow.signal
+    def pull_stood(self, head: str, work: str) -> None:
+        """Where the task's pull request stood as it ended outside Muxxy: its head, and its last commit that changed the
+        work. The Task Manager sends it just before the cancel for that end (supervisor/loop.py)."""
+        self._stood = (head, work)
 
     @workflow.signal
     def slot_given(self, run_id: str) -> None:
@@ -762,6 +770,7 @@ class RunTask:
         Behind a patch, asked for only on the Task Manager's cancel, so every other workflow replays as it ran."""
         state, pr_url = pulls.ended_outside(workflow.cancellation_reason())
         if state and workflow.patched("pr-ended-outside"):
+            self._take_stood()
             status, reason = pulls.end_of(state)
             # The task's own state, which a person changed on the code host: INFO, and no System health problem.
             workflow.logger.info("%s: its pull request %s outside Muxxy, so it ends %s", self._where(), state, status)
@@ -773,6 +782,16 @@ class RunTask:
             )
             return
         await self._task_status("canceled", "the task was canceled", kind="run_canceled")
+
+    def _take_stood(self) -> None:
+        """Has the task's last status say where its pull request stood as it ended, when the Task Manager saw a commit
+        there that this workflow did not (pull_stood). For the head the workflow knows, it knows the work better: it
+        saw each commit come in."""
+        head, work = self._stood
+        if head and self._loop is None:
+            self._closed_at = (head, work)
+        elif head and self._loop is not None and head != self._loop.head:
+            self._loop.head, self._loop.work = head, work
 
     def _because(self, kind: str, **facts: Any) -> None:
         """Records the kind and facts of how the task ends (said.py KINDS), for the status the workflow writes

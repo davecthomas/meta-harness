@@ -17,7 +17,9 @@ class StopAtPullRequest(Remedy):
 
     async def apply(self, ctx: Context) -> Outcome | None:
         sup, task, pull = ctx.supervisor, ctx.task, ctx.pull
-        if not await sup.workflows.end_at_pull_request(task["id"], pull.state, task["pr_url"]):
+        # A person may have pushed before they closed it, and the run knows only the commits it saw itself.
+        stood = await sweep.stands_at(task, pull) if pull.state == "closed" and pull.head_sha else None
+        if not await sup.workflows.end_at_pull_request(task["id"], pull.state, task["pr_url"], stood):
             # Its workflow ended as this pass ran: the next pass finds no run, and decides from there.
             return None
         await sweep.record_pull_request_end(ctx.goal, task, pull, sup.events)
