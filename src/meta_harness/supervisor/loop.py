@@ -127,6 +127,8 @@ NO_KEY = "no_key"
 
 # Reads where a closed pull request stood, None when that cannot be known.
 type Stands = Callable[[], Awaitable[Commits | None]]
+# Reads whether a task is still as it was when its pull request's end was decided.
+type Still = Callable[[], Awaitable[bool]]
 
 
 class Workflows(Protocol):
@@ -134,10 +136,13 @@ class Workflows(Protocol):
         """running, ended, none or unknown (rules.WORKFLOWS)."""
         ...
 
-    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str, stands: Stands | None) -> bool:
+    async def end_at_pull_request(
+        self, task_id: str, state: str, pr_url: str, stands: Stands | None, still: Still
+    ) -> bool:
         """Stops the task's run because its pull request ended outside Muxxy, and the run ends the task as that end.
         stands: reads where the pull request stood then, None for one that merged. False when no workflow is running to
-        stop. Raises WorkflowUnreachable when Temporal does not answer."""
+        stop, or the task moved on since this was decided (still). Raises WorkflowUnreachable when Temporal does not
+        answer."""
         ...
 
 
@@ -173,8 +178,6 @@ class TemporalWorkflows:
 
     def __init__(self) -> None:
         self._client = None
-        # The run that each task's workflow was in when it was last read as running, which what is decided of it is for.
-        self._ran: dict[str, str] = {}
 
     async def state(self, task_id: str) -> str:
         from temporalio.client import WorkflowExecutionStatus
@@ -198,19 +201,20 @@ class TemporalWorkflows:
             return "unknown"
         outside.worked("temporal")
         if described.status not in (None, WorkflowExecutionStatus.RUNNING):
-            self._ran.pop(task_id, None)
             return "ended"
-        self._ran[task_id] = described.run_id
         return "running"
 
-    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str, stands: Stands | None) -> bool:
+    async def end_at_pull_request(
+        self, task_id: str, state: str, pr_url: str, stands: Stands | None, still: Still
+    ) -> bool:
         """Cancels the task's RunTask workflow with a reason that names its pull request's end (pulls.cancel_reason).
         The run stops and is counted as for any cancel, and the workflow ends the task as merged or as closed. Where
         the pull request stood goes ahead of the cancel as a signal of its own: a worker from before it ignores that
         one, and still reads the reason. The cancel goes out whatever becomes of that signal.
 
-        A task that starts again has a workflow of the same id. So both go to the run that `state` found, which the
-        pull request was then read for, and never to one that began since."""
+        A task that starts again has a workflow of the same id, and may keep the pull request's address. So the run is
+        named first and the task read again after it: one that has not moved since this was decided had no other run
+        until then. Both go to the run named, so one that begins later is left alone too."""
         from temporalio.service import RPCError, RPCStatusCode
 
         from meta_harness.run_service import start
@@ -218,8 +222,10 @@ class TemporalWorkflows:
         try:
             if self._client is None:
                 self._client = await start.client()
-            run_id = self._ran.pop(task_id, None) or (await self._client.get_workflow_handle(task_id).describe()).run_id
-            workflow = self._client.get_workflow_handle(task_id, run_id=run_id)
+            described = await self._client.get_workflow_handle(task_id).describe()
+            if not await still():
+                return False
+            workflow = self._client.get_workflow_handle(task_id, run_id=described.run_id)
             if stands is not None and (stood := await stands()) is not None:
                 await _say_stood(workflow, stood)
             await workflow.cancel(reason=pulls.cancel_reason(state, pr_url))
@@ -229,6 +235,9 @@ class TemporalWorkflows:
                 return False
             outside.gave_up("temporal", str(err))
             raise WorkflowUnreachable(f"Temporal did not take the stop of the task's run: {err}") from err
+        except TaskApiError:
+            # The task could not be read again, which says nothing of Temporal. The next pass tries again.
+            raise
         except Exception as err:  # noqa: BLE001 - Temporal not reachable: the stop is tried again next pass
             self._client = None
             outside.gave_up("temporal", str(err))

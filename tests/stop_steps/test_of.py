@@ -250,6 +250,8 @@ def test_a_review_asked_for_before_the_start_that_is_looked_back_at_counts_when_
 
     assert passed() and not passed(_event(task_id, "approval_review_asked", -5))
     assert passed(_event(task_id, "approval_review_asked", 1)), "that start's own"
+    assert not passed(_event(task_id, "approval_given", -5, yolo=True)), "an approval at YOLO asks for one more round"
+    assert passed(_event(task_id, "approval_given", -5, yolo=False))
     held[0] = False
     assert passed(_event(task_id, "approval_review_asked", -5)), "nobody waits for an approver here"
 
@@ -610,6 +612,11 @@ def test_a_merge_that_was_found_later_counts_from_when_it_happened_and_only_when
     assert own("m1", 4) == "", "the stopped run began from it"
     assert own("m0", -60) == "", "the base had gone on from it when the stopped run began"
     assert own("m2", None) == "", "no record says when"
+    # A person canceled that task before this one stopped, and merged its pull request after: no row of a task moves.
+    conn.execute("UPDATE tasks.task SET updated_at = %s WHERE id = %s", (test_stops.NOW - timedelta(hours=1), other))
+    assert own("m2", 4) == ""
+    goals.save_pull_request_end(conn, other, PR, "merged")
+    assert own("m2", 4) == steps.RUN_AGAIN
 
 
 def test_a_task_that_stops_again_while_it_is_read_is_read_again(conn, monkeypatch):

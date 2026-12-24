@@ -164,9 +164,13 @@ def _came_to(status: str, why: str | None, told: list[Told], at: datetime) -> st
     when it was started."""
     if status == "ready":
         if why in _REVIEWED_OR_ASKED:
-            # A review from before the start may stand still: the start only had to merge.
+            # A review from before the start may stand still: the start only had to merge. One of a pull request that
+            # another took the place of says nothing of that one.
+            since = _opened_at(told)
             verdicts = [
-                each.says.get("verdict") for each in stops.settled(told) if each.what == "pull_request_reviewed"
+                each.says.get("verdict")
+                for each in stops.settled(told)
+                if each.what == "pull_request_reviewed" and (since is None or each.at >= since)
             ]
             return PASSED if verdicts[-1:] == ["clean"] else WAITS
         return PASSED if why in _REVIEW_PASSED else WAITS
@@ -174,6 +178,13 @@ def _came_to(status: str, why: str | None, told: list[Told], at: datetime) -> st
     merged = [each for each in told if each.what == "pull_request_merged" and each.at > at]
     ours = not why and any(each.says.get("source") == "run" for each in merged)
     return PASSED if why == _MERGED or ours else CLOSED
+
+
+def _opened_at(told: list[Told]) -> datetime | None:
+    """When the task's newest pull request was first told of, None when nothing told of one. A start that goes on at a
+    pull request tells of it again."""
+    opened = [each for each in told if each.what == "pull_request_opened"]
+    return next((each.at for each in opened if each.says.get("pr_url") == opened[-1].says.get("pr_url")), None)
 
 
 def _stopped_again(story: Story, stood: Stop, later: Stop) -> bool:
