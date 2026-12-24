@@ -277,7 +277,7 @@ async def test_a_cleanup_whose_files_take_too_long_is_tried_again(run, elsewhere
         await asyncio.sleep(60)
         return True
 
-    monkeypatch.setattr(activities, "FILES_BACK_SECONDS", 0.01)
+    monkeypatch.setattr(activities, "files_back_seconds", lambda gb: 0.01)
     monkeypatch.setattr(elsewhere, "bring_back", slow)
     with pytest.raises(ApplicationError, match="they did not come within"):
         await _cleaned(run, 1)
@@ -286,10 +286,27 @@ async def test_a_cleanup_whose_files_take_too_long_is_tried_again(run, elsewhere
 def test_a_cleanup_has_time_for_all_it_waits_for():
     """Past its timeout Temporal stops it, and its last try would then neither revoke the grant nor say what is lost.
     The two steps that keep paused work wait for no files: a worker that died in one is noticed after a minute."""
-    waits = activities.FILES_BACK_SECONDS + activities.RELEASE_SECONDS + activities.SLOT_SECONDS
+    waits = activities.FILES_BACK_MOST + activities.RELEASE_SECONDS + activities.SLOT_SECONDS
     # The rest is for the grant, whose cost the HTTP Gateway is asked for.
     assert waits + 60 <= workflows.CLEANUP_RUN_TIMEOUT.total_seconds()
     assert workflows.CLEANUP_TIMEOUT.total_seconds() == 60
+
+
+@pytest.mark.parametrize(("gb", "seconds"), [(1, 87), (10, 328), (100, 480)])
+def test_a_cleanup_waits_as_long_as_files_up_to_the_disk_limit_take(gb: int, seconds: int):
+    """A workspace at the limit of 10 GB takes about 240 seconds from an added server's disk. Every try once stopped at
+    180, so the run's work was lost."""
+    assert round(activities.files_back_seconds(gb)) == seconds
+
+
+async def test_a_cleanup_waits_for_the_limit_set_now(run, elsewhere, monkeypatch):  # noqa: F811
+    asked: list[int] = []
+    monkeypatch.setattr(activities.disk_watch, "limit_gb", lambda: 7)
+    monkeypatch.setattr(activities, "files_back_seconds", lambda gb: asked.append(gb) or 60.0)
+
+    await _cleaned(run, 1)
+
+    assert asked == [7]
 
 
 async def test_a_run_here_moves_no_files(run, elsewhere):  # noqa: F811
