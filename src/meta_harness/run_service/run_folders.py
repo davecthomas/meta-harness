@@ -39,6 +39,7 @@ import psycopg
 from meta_harness import db, fallback
 from meta_harness.config import kinds
 from meta_harness.run_service import sandbox
+from meta_harness.tasks import store as task_store
 
 log = logging.getLogger(__name__)
 
@@ -48,9 +49,6 @@ EGRESS_PREFIX = "egress-check-"
 GONE_PREFIX = ".gone-"
 # The task statuses whose folders may go, under the Advanced setting of their time. Every other status keeps its folder.
 ENDED = {"closed": "closed_run_days", "canceled": "closed_run_days", "failed": "failed_run_days"}
-# The task as `claim` reads it, under the lock each send-back takes (tasks/store.py). NOWAIT: a row another change
-# holds now counts as in use, since that change may be a retry.
-LOCKED_TASK = "SELECT status, status_changed_at FROM tasks.task WHERE id = %s FOR SHARE NOWAIT"
 # Less than this share of the data disk free is a problem.
 LOW_FREE = 0.15
 # Where the VM's disks are listed and enlarged, for the Health card's button (problems.FIX_AT).
@@ -146,7 +144,7 @@ def claim(task_id: str, folder: Path, limits: dict[str, float], now: float) -> P
     base."""
     try:
         with db.session(autocommit=True) as conn, conn.transaction():
-            row = conn.execute(LOCKED_TASK, (task_id,)).fetchone()
+            row = task_store.status_held(conn, task_id)
             task = {"status": row[0], "status_changed_at": row[1]} if row else None
             if in_use(task, limits, now):
                 return None
@@ -237,9 +235,7 @@ def check_disk(root: Path, usage: Callable[[Any], Any] = shutil.disk_usage) -> b
 def ended_tasks() -> dict[str, dict[str, Any]]:
     """Each ended task's status and status_changed_at by id, from the task store, whose rows `claim` locks."""
     with db.session(autocommit=True) as conn:
-        rows = conn.execute(
-            "SELECT id, status, status_changed_at FROM tasks.task WHERE status = ANY(%s)", (list(ENDED),)
-        ).fetchall()
+        rows = task_store.in_statuses(conn, list(ENDED))
     return {row[0]: {"status": row[1], "status_changed_at": row[2]} for row in rows}
 
 

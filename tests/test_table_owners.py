@@ -33,7 +33,7 @@ OWNER_EXCEPTIONS = {
 }
 
 # The coherence scan of the design-and-scope skill reports an entry added to any list here, and a count that rose. It
-# knows a list by its name, so each name holds EXCEPT or ALLOWED, or is NOT_MOVED.
+# knows a list by its name, so each name holds EXCEPT or ALLOWED.
 
 # The access checks, with how many times each names a table it does not own: owners.py gives each store the condition
 # for who may see a goal, and row_rules.py sets the same rule on the tables themselves.
@@ -53,35 +53,28 @@ ALLOWED_PIECES = {
     ("planner/store.py:GOALS_TO_JOIN", "events/announced.py"),
     ("planner/store.py:GOALS_TO_JOIN", "health/store.py"),
     ("planner/store.py:GOALS_TO_JOIN", "health/verifying.py"),
+    ("planner/store.py:GOALS_TO_JOIN", "run_service/merge_credit.py"),
     ("planner/store.py:LINKS_TO_JOIN", "health/verifying.py"),
+    ("run_service/rows.py:RUNS_TO_JOIN", "stop_steps/stops.py"),
+    ("scheduler/holds.py:HOLDS_TO_JOIN", "tasks/store.py"),
     ("stop_steps/stops.py:STOPS_TO_JOIN", "events/announced.py"),
+    ("stop_steps/stops.py:STOPS_TO_JOIN", "tasks/store.py"),
     ("supervisor/standing.py:STANDINGS_TO_JOIN", "planner/stuck_causes.py"),
+    ("supervisor/standing.py:STANDINGS_TO_JOIN", "tasks/store.py"),
     ("tasks/approvals.py:APPROVALS_TO_JOIN", "planner/change_authors.py"),
-    ("tasks/store.py:TASKS_TO_JOIN", "events/announced.py"),
-    ("tasks/store.py:TASKS_TO_JOIN", "events/store.py"),
-    ("tasks/store.py:TASKS_TO_JOIN", "health/verifying.py"),
-    ("tasks/store.py:TASKS_TO_JOIN", "planner/change_authors.py"),
-    ("tasks/store.py:TASKS_TO_JOIN", "planner/check_limits.py"),
-    ("tasks/store.py:TASKS_TO_JOIN", "planner/goal_edits.py"),
-    ("tasks/store.py:TASKS_TO_JOIN", "planner/own_edits.py"),
-    ("tasks/store.py:TASKS_TO_JOIN", "planner/recent_repos.py"),
-    ("tasks/store.py:TASKS_TO_JOIN", "planner/stuck_causes.py"),
-    ("tasks/store.py:TASKS_TO_JOIN", "planner/sysadmin.py"),
-    ("tasks/store.py:TASKS_TO_JOIN", "planner/trust.py"),
-}
-# The files still to move, with how many times each names another owner's table. This list only shrinks.
-NOT_MOVED = {
-    "run_service/base_checks.py": 2,
-    "run_service/checks_again.py": 2,
-    "run_service/document_fix.py": 1,
-    "run_service/merge_credit.py": 3,
-    "run_service/repo_holder.py": 2,
-    "run_service/run_folders.py": 2,
-    "run_service/security_review.py": 2,
-    "stop_steps/facts.py": 2,
-    "stop_steps/stops.py": 15,
-    "supervisor/loop.py": 3,
-    "tasks/store.py": 5,
+    ("tasks/rows.py:TASKS_TO_JOIN", "events/announced.py"),
+    ("tasks/rows.py:TASKS_TO_JOIN", "events/store.py"),
+    ("tasks/rows.py:TASKS_TO_JOIN", "health/verifying.py"),
+    ("tasks/rows.py:TASKS_TO_JOIN", "planner/change_authors.py"),
+    ("tasks/rows.py:TASKS_TO_JOIN", "planner/check_limits.py"),
+    ("tasks/rows.py:TASKS_TO_JOIN", "planner/goal_edits.py"),
+    ("tasks/rows.py:TASKS_TO_JOIN", "planner/own_edits.py"),
+    ("tasks/rows.py:TASKS_TO_JOIN", "planner/recent_repos.py"),
+    ("tasks/rows.py:TASKS_TO_JOIN", "planner/stuck_causes.py"),
+    ("tasks/rows.py:TASKS_TO_JOIN", "planner/sysadmin.py"),
+    ("tasks/rows.py:TASKS_TO_JOIN", "planner/trust.py"),
+    ("tasks/rows.py:TASKS_TO_JOIN", "run_service/merge_credit.py"),
+    ("tasks/rows.py:TASKS_TO_JOIN", "stop_steps/stops.py"),
 }
 # The files that pull requests open when this test was written add names to, with the most each may hold. Once one
 # merges, the next change here moves its files to NOT_MOVED, or their statements to the owner.
@@ -218,9 +211,9 @@ def _muxxy_imports(source: str) -> list[str]:
 
 def test_only_a_tables_owner_names_it():
     named = {file: _others(source, file) for file, source in _sources().items()}
-    lists = (ALLOWED, ALLOWED_NAMES, NOT_MOVED)
+    lists = (ALLOWED, ALLOWED_NAMES)
     listed = {file: count for each in lists for file, count in each.items()}
-    assert len(listed) == sum(map(len, lists)), "a file stands in one of ALLOWED, ALLOWED_NAMES and NOT_MOVED"
+    assert len(listed) == sum(map(len, lists)), "a file stands in one of ALLOWED and ALLOWED_NAMES"
 
     wrong = _off({file: len(found) for file, found in named.items() if found}, listed, ALLOWED_ARRIVING)
 

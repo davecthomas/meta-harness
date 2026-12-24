@@ -25,6 +25,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from meta_harness import db, fallback, prompts
+from meta_harness.planner import store as goal_store
 from meta_harness.run_service import events, sandbox
 from meta_harness import code_hosts
 from meta_harness.run_service.shared import ref_for
@@ -200,10 +201,7 @@ def repairs_base(task_id: str) -> bool:
     if not task_id:
         return False
     with db.session(autocommit=True) as conn:
-        row = conn.execute(
-            "SELECT 1 FROM planner.base_fix f JOIN planner.issue_link l ON l.ref = f.ref WHERE l.task_id = %s",
-            (task_id,),
-        ).fetchone()
+        row = goal_store.base_fix_of_task(conn, task_id)
     return row is not None
 
 

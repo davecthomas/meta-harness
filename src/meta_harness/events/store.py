@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import owners
 from meta_harness.events import types
-from meta_harness.tasks import store as task_store
+from meta_harness.tasks import rows as task_rows
 from meta_harness import errors
 
 NOTIFY_CHANNEL = "mh_event_committed"
@@ -31,7 +31,7 @@ FILTER_COLUMNS = ("run_id", "task_id", "event_type", "source")
 # is read from the task.
 GOAL_ID = (
     "COALESCE(NULLIF(tags->>'goal_id', ''), NULLIF(payload->>'goal_id', ''), "
-    f"(SELECT goal_id FROM ({task_store.TASKS_TO_JOIN}) t WHERE id = events.event.task_id)) AS goal_id"
+    f"(SELECT goal_id FROM ({task_rows.TASKS_TO_JOIN}) t WHERE id = events.event.task_id)) AS goal_id"
 )
 # What a reader of what changed is sent of an event: where it is in the stream, its type and time, and the task
 # and the goal it is about. No payload, tags or actor: the reader acts on the kinds alone, so it may be told of
@@ -168,7 +168,7 @@ def _where(filters: dict[str, str], changed: bool = False) -> tuple[str, list[An
             goals = [v for v in value.split(",") if v]
             clauses.append(
                 "(tags->>'goal_id' = ANY(%s) OR payload->>'goal_id' = ANY(%s) "
-                f"OR task_id IN (SELECT id FROM ({task_store.TASKS_TO_JOIN}) t WHERE goal_id = ANY(%s)))"
+                f"OR task_id IN (SELECT id FROM ({task_rows.TASKS_TO_JOIN}) t WHERE goal_id = ANY(%s)))"
             )
             params += [goals, goals, goals]
             continue

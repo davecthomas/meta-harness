@@ -2,11 +2,12 @@
 
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, LiteralString, cast
 
 import psycopg
-from psycopg.rows import DictRow, dict_row
+from psycopg.rows import DictRow, TupleRow, dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import access_levels, auth, code_hosts, owners, said, shown, sorting
@@ -14,6 +15,8 @@ from meta_harness.stop_steps import steps, stops
 from meta_harness.supervisor import failures, pulls
 from meta_harness.supervisor.goals import GoalEnd
 from meta_harness.tasks import kinds
+from meta_harness.scheduler import holds
+from meta_harness.supervisor import standing
 from meta_harness import display
 from meta_harness import errors
 
@@ -613,7 +616,7 @@ SORTS: dict[str, sorting.Column] = {
     # Blocked tasks, then queued ones by the kind of the scheduler's hold. Any other task has no reason to wait.
     "why_waiting": (
         "(CASE status WHEN 'blocked' THEN 0 WHEN 'queued' THEN 1 END)",
-        "(SELECT kind FROM scheduler.task_hold WHERE task_id = tasks.task.id)",
+        f"(SELECT kind FROM ({holds.HOLDS_TO_JOIN}) task_hold WHERE task_id = tasks.task.id)",
     ),
     "repo": "NULLIF(repo, '')",
     "pull_request": "CAST(substring(pr_url FROM '/pull/([0-9]+)$') AS numeric)",
@@ -677,12 +680,15 @@ def _filtered(
         # A goal that is paused or planning holds its tasks on purpose: that is the goal's to show, not a
         # list of every one of its tasks. A closed task is nobody's, whatever record the supervisor still holds
         # until its next pass forgets it (moves.served).
-        record = "id IN (SELECT task_id FROM supervisor.standing WHERE owner = %s AND situation <> 'goal_not_active')"
+        record = (
+            f"id IN (SELECT task_id FROM ({standing.STANDINGS_TO_JOIN}) standing "
+            "WHERE owner = %s AND situation <> 'goal_not_active')"
+        )
         # A task whose claimed step ran out is the operator's, whatever its record says (moves.has_it).
         holder = f"({record} OR id = ANY(%s))" if has_it == "operator" else f"{record} AND NOT id = ANY(%s)"
         clauses.append(f"status <> 'closed' AND {holder}")
         params += [has_it, claimed or []]
-        order = "(SELECT since FROM supervisor.standing WHERE task_id = tasks.task.id), id"
+        order = f"(SELECT since FROM ({standing.STANDINGS_TO_JOIN}) standing WHERE task_id = tasks.task.id), id"
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return where, params, order
 
@@ -775,7 +781,7 @@ def claimable(conn: psycopg.Connection) -> list[dict]:
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"SELECT {COLUMNS} FROM tasks.task t WHERE EXISTS ("
-            "SELECT 1 FROM supervisor.standing s WHERE s.task_id = t.id AND s.owner NOT IN ('operator', 'outside') "
+            f"SELECT 1 FROM ({standing.STANDINGS_TO_JOIN}) s WHERE s.task_id = t.id AND s.owner NOT IN ('operator', 'outside') "
             "AND ((t.status = 'running' AND t.waiting_on = 'budget') OR (t.status = 'failed' "
             "AND (s.owner = 'supervisor' OR s.checked_at < t.status_changed_at))))"
         )
@@ -952,7 +958,7 @@ def mark_stopped_by_switch(conn: psycopg.Connection, task_id: str, retries: int)
         cur.execute(
             "UPDATE tasks.task t SET stopped_by_switch = true, updated_at = now() WHERE id = %s AND retries = %s "
             "AND status IN ('running', 'canceled') AND NOT cancel_requested AND cancel_by IS DISTINCT FROM %s "
-            "AND NOT EXISTS (SELECT 1 FROM tasks.stop s WHERE s.task_id = t.id AND s.at >= t.status_changed_at "
+            f"AND NOT EXISTS (SELECT 1 FROM ({stops.STOPS_TO_JOIN}) s WHERE s.task_id = t.id AND s.at >= t.status_changed_at "
             "AND s.ended_by = %s) RETURNING id",
             (task_id, retries, stops.PERSON, stops.PERSON),
         )
@@ -1415,14 +1421,6 @@ def mark_delivered(conn: psycopg.Connection, message_id: int) -> None:
         conn.execute("UPDATE tasks.task_message SET delivered_at = now() WHERE id = %s", (message_id,))
 
 
-# The columns of a task that another package's query joins: the query puts this where the table's name would be, and
-# each name in it stays when the table changes.
-TASKS_TO_JOIN: LiteralString = (
-    "SELECT id, goal_id, external_ref, owner, repo, title, words, status, status_changed_at, reason_kind, "
-    "reason_facts, pr_url, created_at, updated_at FROM tasks.task"
-)
-
-
 def in_repos(
     conn: psycopg.Connection, goal_id: str, repos: list[str], statuses: list[str]
 ) -> list[tuple[str, str, str, str, str | None]]:
@@ -1455,4 +1453,57 @@ def announced_tasks(
     status."""
     return conn.execute(
         "SELECT id, status, goal_id FROM tasks.task WHERE NOT status = ANY(%s) OR id = ANY(%s)", (left_out, task_ids)
+    ).fetchall()
+
+
+def person_retries(conn: psycopg.Connection, task_id: str) -> TupleRow | None:
+    """How many times a person has sent the task back, None for no such task."""
+    return conn.execute("SELECT person_retries FROM tasks.task WHERE id = %s", (task_id,)).fetchone()
+
+
+def take_security_fix(conn: psycopg.Connection, task_id: str, subject: str, most: int) -> TupleRow | None:
+    """Counts one more fix run for what a security review refused (subject), and returns the task's id. None, and
+    nothing is counted, once the task has had the most it may."""
+    return conn.execute(
+        "UPDATE tasks.task SET security_fixes = security_fixes + 1, security_fix_subject = %s "
+        "WHERE id = %s AND security_fixes < %s RETURNING id",
+        (subject, task_id, most),
+    ).fetchone()
+
+
+def security_fix_subject(conn: psycopg.Connection, task_id: str) -> TupleRow | None:
+    """What the task's last fix run for a security review was for, None for no such task."""
+    return conn.execute("SELECT security_fix_subject FROM tasks.task WHERE id = %s", (task_id,)).fetchone()
+
+
+def status_held(conn: psycopg.Connection, task_id: str) -> TupleRow | None:
+    """The task's status and since when it has it, under a lock that each send-back waits for, held until the caller's
+    transaction ends. None for no such task.
+
+    Raises:
+        psycopg.errors.LockNotAvailable: Another change holds the row now, and it may be a retry.
+    """
+    return conn.execute(
+        "SELECT status, status_changed_at FROM tasks.task WHERE id = %s FOR SHARE NOWAIT", (task_id,)
+    ).fetchone()
+
+
+def in_statuses(conn: psycopg.Connection, statuses: list[str]) -> list[TupleRow]:
+    """Each task in one of these statuses: its id, its status and since when it has it."""
+    return conn.execute(
+        "SELECT id, status, status_changed_at FROM tasks.task WHERE status = ANY(%s)", (statuses,)
+    ).fetchall()
+
+
+def statuses_in_goal(conn: psycopg.Connection, goal_id: str) -> list[TupleRow]:
+    """The id and status of every task the goal made, those whose issue has left it too. For what the goal spent."""
+    return conn.execute("SELECT id, status FROM tasks.task WHERE goal_id = %s", (goal_id,)).fetchall()
+
+
+def maybe_merged_since(conn: psycopg.Connection, repo: str, since: datetime, found: list[str]) -> list[TupleRow]:
+    """The id of each task in the repo whose pull request may have merged since then: one with a pull request that
+    changed since, and each of those found merged (found), since that moves no task that had ended before."""
+    return conn.execute(
+        "SELECT id FROM tasks.task WHERE repo = %s AND (pr_url IS NOT NULL AND updated_at > %s OR id = ANY(%s))",
+        (repo, since, found),
     ).fetchall()

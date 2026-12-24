@@ -59,7 +59,7 @@ from meta_harness.health import store as health_store
 from meta_harness import code_hosts
 from meta_harness.planner import own_edits
 from meta_harness.planner import store as planner_store
-from meta_harness.tasks import store as task_store
+from meta_harness.tasks import rows as task_rows
 from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, DONE, TODO, TrackerError
 
 log = logging.getLogger("meta_harness.health")
@@ -170,7 +170,7 @@ def _work(conn: psycopg.Connection, refs: list[str]) -> dict[str, Work]:
             "SELECT l.ref, l.goal_id, g.status AS goal_status, l.dropped, l.state, l.task_id, "
             f"t.status AS task_status, l.split_into FROM ({planner_store.LINKS_TO_JOIN}) l "
             f"LEFT JOIN ({planner_store.GOALS_TO_JOIN}) g ON g.id = l.goal_id "
-            f"LEFT JOIN ({task_store.TASKS_TO_JOIN}) t ON t.id = l.task_id WHERE l.ref = ANY(%s) OR l.ref IN "
+            f"LEFT JOIN ({task_rows.TASKS_TO_JOIN}) t ON t.id = l.task_id WHERE l.ref = ANY(%s) OR l.ref IN "
             f"(SELECT unnest(split_into) FROM ({planner_store.LINKS_TO_JOIN}) whole WHERE ref = ANY(%s))",
             (refs, refs),
         ).fetchall()

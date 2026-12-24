@@ -230,6 +230,7 @@ def _read(events: Events, before: Reading | None) -> Reading:
     # Each imports this package.
     from meta_harness.planner import store
     from meta_harness.stop_steps import stops
+    from meta_harness.tasks import rows as task_rows
     from meta_harness.tasks import store as task_store
 
     newest = int(events.read(limit=1, before_position=_LAST_POSITION).get("latest_position") or 0)
@@ -255,12 +256,12 @@ def _read(events: Events, before: Reading | None) -> Reading:
         for task_id, status, goal_id in tasks:
             rows[TASK, task_id] = Row({"status": status}, status in shown.OVER, goal_id, task_id)
         noted = conn.execute(
-            f"WITH stopped AS (SELECT t.id FROM ({task_store.TASKS_TO_JOIN}) t "
+            f"WITH stopped AS (SELECT t.id FROM ({task_rows.TASKS_TO_JOIN}) t "
             f"JOIN ({store.GOALS_TO_JOIN}) g ON g.id = t.goal_id "
             "WHERE t.status = ANY(%s) AND g.status = ANY(%s)) "
             "SELECT s.id::text, s.task_id, t.goal_id, s.task_id IN (SELECT id FROM stopped), s.pressed_step, "
             f"s.splitting_at, s.fixed_at FROM ({stops.STOPS_TO_JOIN}) s "
-            f"JOIN ({task_store.TASKS_TO_JOIN}) t ON t.id = s.task_id "
+            f"JOIN ({task_rows.TASKS_TO_JOIN}) t ON t.id = s.task_id "
             "WHERE s.task_id IN (SELECT id FROM stopped) OR s.id = ANY(%s)",
             (list(stops.STOPPED), list(store.OPEN_GOAL_STATUSES), [int(stop) for stop in held[STOP]]),
         )

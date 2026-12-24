@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Any, LiteralString, Protocol
 
 import psycopg
-from psycopg.rows import dict_row, tuple_row
+from psycopg.rows import TupleRow, dict_row, tuple_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import access_levels, auth, db, display, goal_repos, owners, sorting, work
@@ -1896,7 +1896,7 @@ def _link(row: dict) -> dict:
 
 # The columns of a goal and of an issue link that another package's query joins: the query puts one of these where the
 # table's name would be, and each name in them stays when the table changes.
-GOALS_TO_JOIN: LiteralString = "SELECT id, status FROM planner.goal"
+GOALS_TO_JOIN: LiteralString = "SELECT id, status, owner, created_by FROM planner.goal"
 LINKS_TO_JOIN: LiteralString = "SELECT ref, goal_id, task_id, state, dropped, split_into FROM planner.issue_link"
 
 
@@ -1960,3 +1960,26 @@ def announced_links(conn: psycopg.Connection, statuses: list[str], refs: list[st
         "WHERE g.status = ANY(%s) OR l.ref = ANY(%s)",
         (statuses, refs),
     ).fetchall()
+
+
+def base_fix_of_task(conn: psycopg.Connection, task_id: str) -> TupleRow | None:
+    """A row when the task is the one that fixes its repo's failing base (base_fix.py), else None."""
+    return conn.execute(
+        "SELECT 1 FROM planner.base_fix f JOIN planner.issue_link l ON l.ref = f.ref WHERE l.task_id = %s",
+        (task_id,),
+    ).fetchone()
+
+
+def owner_and_creator(conn: psycopg.Connection, goal_id: str) -> TupleRow | None:
+    """The goal's owner and who created it, as owners.owner_of reads them, whoever asks. None for no such goal."""
+    return conn.execute("SELECT owner, created_by FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
+
+
+def waits_of_links(conn: psycopg.Connection, refs: list[str], task_ids: list[str]) -> list[dict[str, Any]]:
+    """What the link of each of these issues, and of the issue of each of these tasks, says that the issue waits on."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(
+            "SELECT ref, task_id, depends_on, plan_depends_on, starts_without FROM planner.issue_link "
+            "WHERE ref = ANY(%s) OR task_id = ANY(%s)",
+            (refs, task_ids),
+        ).fetchall()

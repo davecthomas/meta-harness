@@ -892,6 +892,7 @@ def _room(task: Known, together: Together) -> dict[str, Any]:
     from meta_harness.config import store as config_store
     from meta_harness.run_service import budget_activities, goal_grants
     from meta_harness.tasks import spend
+    from meta_harness.tasks import store as task_store
 
     goal = _goal_of(task, together)
     if goal is None or goal.get("max_usd") is None:
@@ -900,7 +901,7 @@ def _room(task: Known, together: Together) -> dict[str, Any]:
 
     def reads() -> tuple[Decimal, int, Decimal]:
         with db.session(autocommit=True) as conn:
-            rows = conn.execute("SELECT id, status FROM tasks.task WHERE goal_id = %s", (goal_id,)).fetchall()
+            rows = task_store.statuses_in_goal(conn, goal_id)
             # The one read as it was before its start held nothing then.
             running = [task_id for task_id, status in rows if status == "running" and task_id != together.started]
             granted = goal_grants.outstanding(conn, goal_id, running)
@@ -1176,14 +1177,12 @@ def _merges(repo: str, together: Together) -> list[Merge]:
     proves nothing."""
     from meta_harness import db
     from meta_harness.planner import store as goals
+    from meta_harness.tasks import store as task_store
 
     since = min(at for each in _need_a_change(together) if (at := _asks_since(each, repo, together)))
     with db.session(autocommit=True) as conn:
         # A merge that was only found moves no task that had ended before it.
-        rows = conn.execute(
-            "SELECT id FROM tasks.task WHERE repo = %s AND (pr_url IS NOT NULL AND updated_at > %s OR id = ANY(%s))",
-            (repo, since, goals.merges_found_since(conn, since)),
-        ).fetchall()
+        rows = task_store.maybe_merged_since(conn, repo, since, goals.merges_found_since(conn, since))
     merged = [task_id for (task_id,) in rows]
     found = []
     for each in pages.for_tasks(

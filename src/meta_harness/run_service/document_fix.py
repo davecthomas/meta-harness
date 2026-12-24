@@ -18,6 +18,7 @@ import asyncio
 from pathlib import Path
 
 from meta_harness import clients, code_hosts, db
+from meta_harness.planner import document_fix as fix_store
 from meta_harness.run_service import provenance, security_review
 from meta_harness.tasks import kinds
 from meta_harness.tasks.client import TaskClient
@@ -67,9 +68,7 @@ def _before_kinds(task_id: str, task_type: str) -> tuple[str, str | None] | None
     if not task_id or task_type not in ("docs", ""):
         return None
     with db.session(autocommit=True) as conn:
-        row = conn.execute(
-            "SELECT path, seed FROM planner.document_fix WHERE task_id = %s LIMIT 1", (task_id,)
-        ).fetchone()
+        row = fix_store.path_and_seed(conn, task_id)
     return (str(row[0]), None if row[1] is None else str(row[1])) if row else None
 
 
