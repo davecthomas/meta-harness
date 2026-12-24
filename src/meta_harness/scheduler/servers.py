@@ -11,8 +11,10 @@ names the table.
   (config/store.py max_parallel).
 
 An added server gets a run only when it is ready, answered its last look, runs the main server's commit and is not being
-removed. One that has not answered for a minute is lost: its room is out of the sum, and a run whose workflow asks
-again gets a place on another (slots.ask). The main server's room is always counted, since what asks runs on it.
+removed. It never gets more than its room, and what it holds of runs that left it counts until it is gone. One whose
+looks have all failed for a minute is lost: its room is out of the sum, and a run whose workflow asks again gets a place
+on another (slots.ask). One that answers that it is not ready is not lost: its runs go on there. The main server's room
+is always counted, since what asks runs on it.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from dataclasses import dataclass
 from typing import Any, LiteralString, NamedTuple
 
 import psycopg
+from pydantic import BaseModel, ValidationError
 
 from meta_harness import clients, db, errors, outside, passes, retrying, said
 from meta_harness.config import kinds
@@ -43,14 +46,15 @@ LOOKS = retrying.Policy(attempts=100, base_seconds=1.0, cap_seconds=4.0, deadlin
 # How long a server gets no run after a task sandbox did not start on it.
 KEPT_OUT_MINUTES = 5
 # What a server's row says when it is not ready for a reason it did not give itself.
-NO_ANSWER = "it did not answer"
-LOST = "it has not answered for a minute"
+NO_ANSWER = "it gave no usable answer"
+LOST = "it has given no usable answer for a minute"
 NOT_STARTED = "a task sandbox did not start on it"
 
 # A server may go this long without an answer. Then its room is out of the sum, and its runs may start elsewhere.
 _ANSWERS: LiteralString = "answered_at > now() - interval '1 minute'"
-# A look since then found no answer: after the scheduler itself was down, a server is lost only once it was asked again.
-_LOST: LiteralString = "(removed_at IS NOT NULL OR (NOT ready AND answered_at < now() - interval '1 minute'))"
+# Every look has failed for a minute, from the first that did to the last. Not until now: after the scheduler itself was
+# down, a server is lost only once it was asked again for as long (_silent).
+_LOST: LiteralString = "(removed_at IS NOT NULL OR coalesce(silent_at - silent_since >= interval '1 minute', false))"
 
 
 @dataclass(frozen=True)
@@ -66,20 +70,27 @@ class Listed:
     # Whether a new run may start on it.
     takes: bool = True
     lost: bool = False
+    # The runs that have something on it, whether or not they still hold a place there.
+    holds: Collection[str] = ()
 
 
 class Room(NamedTuple):
-    """The task sandboxes the added servers hold: those that answer and are not being removed, and all of them."""
+    """The task sandboxes the added servers hold: those that answer and are not being removed, and all of them. servers:
+    how many added servers there are."""
 
     now: int
     every: int
+    servers: int
 
 
 class Places:
-    """The free places of one admission pass, on each server. held: how many each server's runs hold, by its name.
-    limit: the most sandboxes at once, over all servers."""
+    """The free places of one admission pass, on each server. held: the runs that hold a place on each server, by its
+    name. limit: the most sandboxes at once, over all servers.
 
-    def __init__(self, listed: Collection[Listed], held: Mapping[str, int], limit: int) -> None:
+    A place is free on a server only when neither a run that holds one there nor a sandbox left there takes it. The
+    limit counts the places held."""
+
+    def __init__(self, listed: Collection[Listed], held: Mapping[str, Collection[str]], limit: int) -> None:
         rooms = [server.room for server in listed if server.counts]
         most = math.inf if None in rooms else sum(room or 0 for room in rooms)
         # A server being removed has no room in the sum, so what still runs there takes none of the other servers'
@@ -87,19 +98,20 @@ class Places:
         policy = limit < most
         alive = {server.name for server in listed if server.counts or (policy and not server.lost)}
         self.limit = limit
-        self.free = limit - sum(count for name, count in held.items() if name in alive)
+        self.free = limit - sum(len(runs) for name, runs in held.items() if name in alive)
         self._servers = {server.name: server for server in listed if server.takes}
         self._left = {
-            name: math.inf if server.room is None else server.room - held.get(name, 0)
+            name: math.inf if server.room is None else server.room - len({*held.get(name, ()), *server.holds})
             for name, server in self._servers.items()
         }
 
-    def best(self, besides: str | None = None) -> str | None:
+    def best(self, *besides: str | None) -> str | None:
         """The server the next run goes to: the one with the most free places, the main server when several have as many.
         None when none is free. A main server that is not ready takes a run only when no other server can.
 
-        besides: the server the run was on when it stopped. Its old sandbox may still run there."""
-        found = [name for name, left in self._left.items() if left > 0 and name != besides]
+        besides: the server the run was on when it stopped, where its old sandbox may still run, and the one its
+        sandbox did not start on."""
+        found = [name for name, left in self._left.items() if left > 0 and name not in besides]
         if self.free <= 0 or not found:
             return None
         return max(found, key=lambda name: (self._servers[name].ready, self._left[name], name == CONTROL))
@@ -115,40 +127,42 @@ class Places:
         self._left[name] -= 1
 
 
-def places(held: Mapping[str, int], limit: int) -> Places:
+def places(held: Mapping[str, Collection[str]], limit: int) -> Places:
     """The places of a pass that starts now (Places)."""
     with db.session(autocommit=True) as conn:
         rows = conn.execute(
             f"SELECT name, coalesce(room, 0), ready, coalesce({_ANSWERS}, false) AND emptying_at IS NULL "
             "AND removed_at IS NULL, commit, "
-            f"coalesce({_LOST}, false) FROM scheduler.server"
+            f"{_LOST}, coalesce(holds, '{{}}') FROM scheduler.server"
         ).fetchall()
     here = next((row for row in rows if row[0] == CONTROL), None)
     commit = here[4] if here else ""
     listed = [Listed(CONTROL, kinds.sandbox_ceiling(), ready=here is None or here[2])]
-    for name, room, ready, counts, runs, lost in rows:
+    for name, room, ready, counts, runs, lost, holds in rows:
         if name != CONTROL:
-            listed.append(Listed(name, room, ready, counts, takes=ready and counts and runs == commit != "", lost=lost))
+            takes = ready and counts and runs == commit != ""
+            listed.append(Listed(name, room, ready, counts, takes=takes, lost=lost, holds=holds))
     return Places(listed, held, limit)
 
 
-def add(name: str, address: str) -> None:
-    """Tells the scheduler of a server that holds only task sandboxes, new or made again under its name. address: where
-    its sandbox agent answers. It gets its first run once a look finds it ready."""
-    with db.session(autocommit=True) as conn:
-        conn.execute(
-            "INSERT INTO scheduler.server (name, address) VALUES (%s, %s) ON CONFLICT (name) DO UPDATE SET "
-            "address = EXCLUDED.address, created_at = now(), ready = false, why = '', answered_at = NULL, "
-            "start_failed_at = NULL, emptying_at = NULL, removed_at = NULL",
+def add(name: str, address: str) -> bool:
+    """Tells the scheduler of a server that holds only task sandboxes, new or made again under the name of one that was
+    removed. address: where its sandbox agent answers. It gets its first run once a look finds it ready. Returns False,
+    and changes nothing, for a name whose server is still there: runs may be on it."""
+    with db.session(autocommit=True) as conn, conn.transaction():
+        conn.execute("DELETE FROM scheduler.server WHERE name = %s AND removed_at IS NOT NULL", (name,))
+        added = conn.execute(
+            "INSERT INTO scheduler.server (name, address) VALUES (%s, %s) ON CONFLICT (name) DO NOTHING",
             (name, address),
         )
+    return added.rowcount > 0
 
 
 def remove(name: str) -> None:
     """Records that an added server is gone. Its runs, if any are left, start again elsewhere (slots.ask)."""
     with db.session(autocommit=True) as conn:
         conn.execute(
-            "UPDATE scheduler.server SET ready = false, removed_at = now() WHERE name = %s AND name <> %s",
+            "UPDATE scheduler.server SET removed_at = now() WHERE name = %s AND name <> %s AND removed_at IS NULL",
             (name, CONTROL),
         )
 
@@ -156,14 +170,14 @@ def remove(name: str) -> None:
 def added_room() -> Room:
     """The room of the added servers (Room). A deployment that has no key for them has none, so it reads nothing."""
     if not clients.has_servers_key():
-        return Room(0, 0)
+        return Room(0, 0, 0)
     with db.session(autocommit=True) as conn:
         row = conn.execute(
-            f"SELECT coalesce(sum(room) FILTER (WHERE {_ANSWERS} AND emptying_at IS NULL), 0), coalesce(sum(room), 0) "
-            "FROM scheduler.server WHERE name <> %s AND removed_at IS NULL",
+            f"SELECT coalesce(sum(room) FILTER (WHERE {_ANSWERS} AND emptying_at IS NULL), 0), "
+            "coalesce(sum(room), 0), count(*) FROM scheduler.server WHERE name <> %s AND removed_at IS NULL",
             (CONTROL,),
         ).fetchone()
-    return Room(int(row[0]), int(row[1])) if row else Room(0, 0)
+    return Room(int(row[0]), int(row[1]), int(row[2])) if row else Room(0, 0, 0)
 
 
 def lost(conn: psycopg.Connection) -> list[str]:
@@ -180,12 +194,22 @@ def named(conn: psycopg.Connection, name: str | None) -> Server | None:
     return Server(name, (row[0] if row else None) or "")
 
 
+def may_hold(conn: psycopg.Connection, name: str | None, run_id: str) -> None:
+    """A run gave its place on an added server back, and its sandbox may still be there. It takes a place until the next
+    look says what the server holds. name: None for the main server, whose places are its runs' alone."""
+    conn.execute(
+        "UPDATE scheduler.server SET holds = array_append(array_remove(holds, %s), %s) WHERE name = %s",
+        (run_id, run_id, name),
+    )
+
+
 def start_failed(conn: psycopg.Connection, name: str, why: str) -> None:
-    """A task sandbox did not start on an added server, so it gets no new run until a look finds it ready again
-    KEPT_OUT_MINUTES later at the soonest. One server's trouble then costs a run one start, and not all five."""
+    """A task sandbox did not start on an added server, for a cause that is the server's own. It gets no new run until a
+    look finds it ready again KEPT_OUT_MINUTES later at the soonest. One server's trouble then costs a run one start,
+    and not all five."""
     changed = conn.execute(
-        "UPDATE scheduler.server SET ready = false, why = %s, start_failed_at = now() WHERE name = %s AND name <> %s",
-        (f"{NOT_STARTED}: {why}", name, CONTROL),
+        "UPDATE scheduler.server SET ready = false, why = %s, start_failed_at = now() WHERE name = %s",
+        (f"{NOT_STARTED}: {why}", name),
     )
     if changed.rowcount:
         log.error(
@@ -193,13 +217,13 @@ def start_failed(conn: psycopg.Connection, name: str, why: str) -> None:
             "another server. If this comes again, look at the log of mh-sandbox-agent on that server",
             name,
             KEPT_OUT_MINUTES,
-            why,
+            why.rstrip("."),
             extra={"problem": "outside"},
         )
 
 
 def tell_moved(events: Any, run_id: str, task_id: str | None, was_on: str, now_on: str) -> None:
-    """Records that a run starts again on another server, since the one it was on stopped."""
+    """Records that a run starts again on another server, since the one it was on stopped or was removed."""
     payload = {"from_server": was_on, "to_server": now_on, "said": said.served(None, "run_moved")}
     events.emit("run_moved", payload, task_id=task_id, run_id=run_id, actor="scheduler")
 
@@ -260,13 +284,31 @@ async def _look_here() -> None:
     await asyncio.to_thread(keep)
 
 
+class _Answer(BaseModel):
+    """What a sandbox agent answers a look with. An agent of a newer release may say more."""
+
+    ready: bool
+    why: str
+    room: int | None
+    machine_type: str
+    commit: str
+    disk_free_bytes: int
+    disk_bytes: int
+    # An agent from before this field says nothing of it, and one whose Docker does not answer says None.
+    holds: list[str] | None = None
+
+
 async def _look_at(server: Server, runs: Collection[str]) -> None:
-    """Asks one added server's agent how it is. One that does not answer gets no new run until it does."""
+    """Asks one added server's agent how it is. One that does not answer, or whose answer lacks something, gets no new
+    run until it does."""
     try:
         async with asyncio.timeout(ANSWER_WITHIN), clients.sandbox_agent(server, LOOKS) as agent:
-            found = await agent.look(sorted(runs))
+            found = _Answer.model_validate(await agent.look(sorted(runs)))
     except TimeoutError:
         await asyncio.to_thread(_silent, server.name, "no answer in time")
+    except ValidationError as err:
+        wrong = ", ".join(str(one["loc"][0]) if one["loc"] else one["msg"] for one in err.errors())
+        await asyncio.to_thread(_silent, server.name, f"its answer has no usable {wrong}")
     except errors.MuxxyError as err:
         await asyncio.to_thread(_silent, server.name, str(err))
     else:
@@ -274,32 +316,34 @@ async def _look_at(server: Server, runs: Collection[str]) -> None:
 
 
 def _silent(name: str, err: str) -> None:
-    """Keeps that a look found no answer. Once that has lasted a minute it is told, once: the words kept then say
-    that it was."""
+    """Keeps that a look failed. Once every look has failed for a minute it is told, once: the words kept then say that
+    it was. A minute with no look at all, as while the scheduler was down, says nothing of the server, so the count
+    starts again after one. A server that has never answered is not told: it may still be starting."""
     with db.session(autocommit=True) as conn, conn.transaction():
-        row = conn.execute(
-            f"SELECT why, coalesce(NOT ({_ANSWERS}), false) FROM scheduler.server WHERE name = %s FOR UPDATE", (name,)
+        row = conn.execute("SELECT why FROM scheduler.server WHERE name = %s FOR UPDATE", (name,)).fetchone()
+        now = conn.execute(
+            "UPDATE scheduler.server SET ready = false, silent_at = now(), silent_since = "
+            "CASE WHEN silent_at > now() - interval '1 minute' THEN silent_since ELSE now() END "
+            f"WHERE name = %s RETURNING {_LOST}, answered_at IS NOT NULL",
+            (name,),
         ).fetchone()
-        if row is None:
+        if row is None or now is None:
             return
-        before, is_lost = row
-        conn.execute(
-            "UPDATE scheduler.server SET ready = false, why = %s WHERE name = %s",
-            (LOST if is_lost else NO_ANSWER, name),
-        )
-    if is_lost and before != LOST:
+        is_lost, has_answered = now
+        conn.execute("UPDATE scheduler.server SET why = %s WHERE name = %s", (LOST if is_lost else NO_ANSWER, name))
+    if is_lost and has_answered and row[0] != LOST:
         log.error(
-            "server %s has not answered for a minute, so it gets no task sandboxes and its runs start again on another "
-            "server: %s. Look at the server in Google Cloud, and start it again if it stopped",
+            "server %s has given no usable answer for a minute, so it gets no task sandboxes and its runs start again "
+            "on another server: %s. Look at the server in Google Cloud, and start it again if it stopped",
             name,
-            err,
+            err.rstrip("."),
             extra={"problem": "outside"},
         )
 
 
-def _answered(name: str, found: Mapping[str, Any]) -> None:
+def _answered(name: str, found: _Answer) -> None:
     """Keeps what a server said of itself. One that a task sandbox did not start on lately stays out all the same."""
-    told = said.capped(str(found["why"]))
+    told = said.capped(found.why)
     with db.session(autocommit=True) as conn, conn.transaction():
         row = conn.execute(
             "SELECT ready, why, coalesce(start_failed_at > now() - make_interval(mins => %s), false) "
@@ -309,20 +353,22 @@ def _answered(name: str, found: Mapping[str, Any]) -> None:
         if row is None:
             return
         was_ready, before, kept_out = row
-        ready = bool(found["ready"]) and not kept_out
+        ready = found.ready and not kept_out
         stays_out = (before if before.startswith(NOT_STARTED) else NOT_STARTED) if kept_out else ""
         conn.execute(
             "UPDATE scheduler.server SET ready = %s, why = %s, room = %s, commit = %s, "
             "machine_type = coalesce(nullif(%s, ''), machine_type), disk_free_bytes = %s, disk_bytes = %s, "
-            "answered_at = now(), start_failed_at = CASE WHEN %s THEN start_failed_at END WHERE name = %s",
+            "holds = %s, answered_at = now(), silent_since = NULL, silent_at = NULL, "
+            "start_failed_at = CASE WHEN %s THEN start_failed_at END WHERE name = %s",
             (
                 ready,
                 told or stays_out,
-                found["room"],
-                found["commit"],
-                found["machine_type"],
-                found["disk_free_bytes"],
-                found["disk_bytes"],
+                found.room,
+                found.commit,
+                found.machine_type,
+                found.disk_free_bytes,
+                found.disk_bytes,
+                found.holds,
                 kept_out,
                 name,
             ),

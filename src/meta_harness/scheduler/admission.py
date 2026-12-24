@@ -316,7 +316,7 @@ class Admission:
             # A deploy's smoke task runs whatever is running, and takes none of the slots: it is tiny, and the deploy
             # waits on it.
             if isinstance(turn, slots.WaitingRun):
-                server = CONTROL if turn.smoke else places.best(besides=turn.was_on)
+                server = CONTROL if turn.smoke else places.best(turn.was_on, turn.not_on)
                 if server is not None and await self._give_slot(turn, server) and not turn.smoke:
                     took(turn.task_id, server)
                 continue

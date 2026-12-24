@@ -11,9 +11,9 @@ task sandboxes (servers.py), and its REST API part.
                              tells its workflow. "server" is where its sandbox goes: {"name", "address"} of a server
                              that holds only task sandboxes, null for the main server
     POST /v1/slots/{run_id}/start-failed
-                             the run's sandbox did not start on such a server: {"why"}. The server gets no new run for
-                             a few minutes, and the run waits for a slot on another. Answers {"given_up": false} for a
-                             run that held none there
+                             the run's sandbox did not start on such a server: {"why", "servers_fault"}. The run waits
+                             for a slot on another. When the cause is the server's own, it gets no new run for a few
+                             minutes. Answers {"given_up": false} for a run that held none there
     POST /v1/slots/{run_id}/release
                              the run's sandbox is removed, or the run no longer waits for one:
                              {"sandbox_peak_bytes", "database_peak_bytes"}, both optional. Answers
@@ -84,9 +84,10 @@ class SlotIn(BaseModel):
 
 
 class StartFailedIn(BaseModel):
-    """Why the run's sandbox did not start on its server."""
+    """Why the run's sandbox did not start on its server, and whether the cause is the server's own."""
 
     why: str = Field(max_length=WHY_CHARS)
+    servers_fault: bool
 
 
 class SlotReleaseIn(BaseModel):
@@ -191,14 +192,15 @@ def create_app(
         if slot["given_at"] is None:
             return {"given": False, "server": None}
         if slot["moved_from"]:
-            servers.tell_moved(admission.events, body.run_id, body.task_id, slot["moved_from"], CONTROL)
+            now_on = slot["server"] or CONTROL
+            servers.tell_moved(admission.events, body.run_id, body.task_id, slot["moved_from"], now_on)
         with db.session(autocommit=True) as conn:
             server = servers.named(conn, slot["server"])
         return {"given": True, "server": asdict(server) if server else None}
 
     @app.post("/v1/slots/{run_id}/start-failed")
     def start_failed(run_id: str, body: StartFailedIn, who: str = Depends(operator)) -> dict:
-        return {"given_up": slots.give_up(run_id, body.why)}
+        return {"given_up": slots.give_up(run_id, body.why, body.servers_fault)}
 
     @app.post("/v1/slots/{run_id}/release")
     def give_a_slot_back(run_id: str, body: SlotReleaseIn, who: str = Depends(operator)) -> dict:

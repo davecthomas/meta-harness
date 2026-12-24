@@ -53,9 +53,11 @@ class SchedulerClient:
         on = found.get("server")
         return Slot(bool(found["given"]), Server(on["name"], on["address"]) if on else None, "server" in found)
 
-    def start_failed(self, run_id: str, why: str) -> None:
-        """Says that the run's sandbox did not start on the added server its slot is on, so the run gives that up."""
-        self.http.post(f"/v1/slots/{quote(run_id, safe='')}/start-failed", json={"why": said.capped(why, WHY_CHARS)})
+    def start_failed(self, run_id: str, why: str, servers_fault: bool) -> None:
+        """Says that the run's sandbox did not start on the added server its slot is on, so the run gives that up.
+        servers_fault: the cause is the server's own, so it gets no other run for a while."""
+        body = {"why": said.capped(why, WHY_CHARS), "servers_fault": servers_fault}
+        self.http.post(f"/v1/slots/{quote(run_id, safe='')}/start-failed", json=body)
 
     def release_slot(
         self, run_id: str, sandbox_peak_bytes: int | None = None, database_peak_bytes: int | None = None

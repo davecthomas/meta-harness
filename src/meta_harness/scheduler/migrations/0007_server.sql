@@ -18,6 +18,12 @@ CREATE TABLE server (
     created_at timestamptz NOT NULL DEFAULT now(),
     -- When it last answered. Null until it has.
     answered_at timestamptz,
+    -- The first and the last of the looks that failed since then. Null once one is answered.
+    silent_since timestamptz,
+    silent_at timestamptz,
+    -- The runs that have a container on it, as it last said, and each that gave its place there back since. Null when it
+    -- does not say.
+    holds text[],
     -- When a task sandbox last failed to start on it. It gets no run for a few minutes after that.
     start_failed_at timestamptz,
     -- Since when it gets no new run because it is being removed.
@@ -28,3 +34,5 @@ CREATE TABLE server (
 -- The server a run's sandbox is on. Null is the main server, as for every row from before this. A run that waits and
 -- names one was on that server when it stopped answering: it is next in line, for a place on another.
 ALTER TABLE sandbox_slot ADD COLUMN server text;
+-- The server a waiting run's sandbox did not start on. The run gets its next place on another.
+ALTER TABLE sandbox_slot ADD COLUMN not_on text;

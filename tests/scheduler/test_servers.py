@@ -16,6 +16,7 @@ from meta_harness import cli, clients, db, local_repos, outside, passes, remote
 from meta_harness.events.types import by_key
 from meta_harness.run_service import run_folders
 from meta_harness.run_service.sandbox import CONTROL, Server
+from meta_harness.run_service.shared import base_checks_id_for, run_id_for, workflow_id_for
 from meta_harness.scheduler import holds, servers, slots
 from meta_harness.scheduler.client import SchedulerClient, Slot
 from meta_harness.scheduler.service import create_app
@@ -63,15 +64,34 @@ def _row(name: str) -> dict[str, Any]:
     return row
 
 
-def _hold(server: str, count: int, name: str = "held") -> None:
+def _runs(server: str, count: int, name: str = "held") -> list[str]:
+    return [f"{name}-{server}-{n}:run-1" for n in range(count)]
+
+
+def _hold(server: str, count: int, name: str = "held") -> list[str]:
     """Slots of no task, held on this server."""
-    for n in range(count):
-        slots.ask(f"{name}-{server}-{n}")
+    runs = _runs(server, count, name)
+    for run_id in runs:
+        slots.ask(run_id)
         with db.connect(autocommit=True) as conn:
             conn.execute(
                 "UPDATE scheduler.sandbox_slot SET server = nullif(%s, %s) WHERE run_id = %s",
-                (server, CONTROL, f"{name}-{server}-{n}"),
+                (server, CONTROL, run_id),
             )
+    return runs
+
+
+def _held(**counts: int) -> dict[str, list[str]]:
+    """What an admission pass reads of the places held on the main server, on ONE and on TWO."""
+    names = {"main": CONTROL, "one": ONE, "two": TWO}
+    return {names[server]: _runs(names[server], count) for server, count in counts.items()}
+
+
+# What a server is once every look at it has failed for a minute, and how the row of one that fails now stands.
+LOST: LiteralString = (
+    "ready = false, answered_at = now() - interval '76 seconds', silent_since = now() - interval '61 seconds', "
+    "silent_at = now()"
+)
 
 
 def _on(run_id: str) -> str:
@@ -168,18 +188,19 @@ async def test_a_smoke_task_and_an_ask_that_cannot_wait_get_the_main_server(repo
 
 def test_places_held_on_a_lost_server_take_none_elsewhere():
     """The main server holds two, and so does each other server. The policy allows as many as the servers hold."""
-    held = {CONTROL: 1, ONE: 2, TWO: 1}
+    held = _held(main=1, one=2, two=1)
     _server(TWO, room=2)
-    _server(ONE, room=2, ready=False, answered=61)
+    _server(ONE, room=2)
+    _set(ONE, LOST)
     assert servers.places(held, 4).free == 2, "of the four places, two are held on servers that answer"
     assert servers.places(held, 3).free == 1, "nor of a policy that allows fewer: nothing runs on a lost one"
 
-    _set(ONE, "answered_at = now()")
+    _set(ONE, "answered_at = now(), silent_since = NULL, silent_at = NULL")
     assert servers.places(held, 6).free == 2, "a server that answers and is not ready still counts, with its runs"
 
 
 def test_a_policy_under_the_servers_room_counts_the_runs_of_a_server_being_removed():
-    held = {ONE: 2}
+    held = _held(one=2)
     _server(ONE, emptying_at="2027-01-01")
     _server(TWO, room=2)
     assert servers.places(held, 4).free == 4, "its room is out of the four, and so are its runs"
@@ -241,7 +262,7 @@ async def test_a_run_whose_server_stopped_is_next_in_line_and_goes_to_another(re
     run_id = f"{moved}:run-2"
     _hold(CONTROL, 1)
     assert _run(waiting, 2) is False
-    _set(ONE, "ready = false, answered_at = now() - interval '61 seconds'")
+    _set(ONE, LOST)
 
     lease = scheduler.ask_slot(run_id, moved)
     assert lease.server == Server(ONE, "10.10.1.2"), "a Lease step tried again goes on where its sandbox may be"
@@ -257,16 +278,28 @@ async def test_a_run_whose_server_stopped_is_next_in_line_and_goes_to_another(re
     jsonschema.validate(payload, by_key()[("run_moved", 1)].json_schema)
     assert (payload["from_server"], payload["to_server"], task_id) == (ONE, CONTROL, moved)
     assert payload["said"]["text"] == (
-        "The server this run was on stopped, so Muxxy started the run again on another one."
+        "This run's server stopped or was removed. Muxxy starts the run again by itself on another server, from the "
+        "files it had at the start."
     )
 
 
 @pytest.mark.parametrize(
     "state",
     [
-        pytest.param("answered_at = now() - interval '59 seconds', ready = false", id="silent for less than a minute"),
-        pytest.param("answered_at = now() - interval '61 seconds'", id="not asked since the scheduler was down"),
-        pytest.param("ready = false, why = 'its disk is almost full'", id="it answers that it is not ready"),
+        pytest.param(
+            "ready = false, answered_at = now() - interval '74 seconds', silent_since = now() - interval '59 seconds', "
+            "silent_at = now()",
+            id="its looks have failed for less than a minute",
+        ),
+        pytest.param(
+            "ready = false, answered_at = now() - interval '10 minutes', silent_since = now() - interval '9 minutes', "
+            "silent_at = now() - interval '9 minutes'",
+            id="one look failed, and then the scheduler was down",
+        ),
+        pytest.param(
+            "ready = false, why = 'its disk is almost full', answered_at = now() - interval '10 minutes'",
+            id="not ready, and its last answer is old",
+        ),
     ],
 )
 async def test_a_run_stays_on_a_server_that_is_not_lost(repo, goals, state):  # noqa: F811
@@ -284,9 +317,9 @@ async def test_a_moved_run_never_goes_back_to_the_server_it_was_on(repo, goals):
     admission, started = _admission(tasks, goals, max_running=9)
     _server(ONE)
     task_id = await _placed_on(ONE, tasks, admission, started, repo)
-    _set(ONE, "ready = false, answered_at = now() - interval '61 seconds'")
+    _set(ONE, LOST)
     assert _run(task_id, 2) is False
-    _set(ONE, "ready = true, answered_at = now()")
+    _server(ONE)
     _hold(CONTROL, 2)
 
     await admission.pass_once()
@@ -302,7 +335,7 @@ async def test_a_slot_kept_on_a_server_that_stopped_is_not_taken_over(repo, goal
     admission, _ = _admission(tasks, goals, max_running=9)
     task_id = tasks.add(repo, goal_id="g-ana")
     await admission.pass_once()
-    _set(ONE, "ready = false, answered_at = now() - interval '61 seconds'")
+    _set(ONE, LOST)
 
     assert _run(task_id, 1) is False
     await admission.pass_once()
@@ -314,9 +347,8 @@ def test_a_moved_run_of_a_task_the_scheduler_did_not_start_goes_to_the_main_serv
     events = Events()
     admission, _ = _admission(Tasks(), events=events)
     _server(ONE)
-    _hold(ONE, 1, name="run")
+    [run_id] = _hold(ONE, 1)
     _set(ONE, "removed_at = now()")
-    run_id = f"run-{ONE}-0"
 
     with TestClient(create_app(admission, interval=0, operator_keys={}, service_keys={"svc": "service"})) as client:
         client.headers["Authorization"] = "Bearer svc"
@@ -331,8 +363,7 @@ def test_a_moved_run_of_a_task_the_scheduler_did_not_start_goes_to_the_main_serv
 
 def test_a_run_that_starts_again_after_its_release_is_placed_anew():
     _server(ONE)
-    _hold(ONE, 1, name="run")
-    run_id = f"run-{ONE}-0"
+    [run_id] = _hold(ONE, 1)
     slots.release(run_id)
     again = slots.ask(run_id)
     assert again["given_at"] and _on(run_id) == CONTROL
@@ -349,7 +380,7 @@ async def test_a_server_a_sandbox_did_not_start_on_gets_no_run_for_a_while(repo,
     task_id = await _placed_on(ONE, tasks, admission, started, repo)
     run_id = f"{task_id}:run-2"
 
-    scheduler.start_failed(run_id, "mh-server-1: docker run failed")
+    scheduler.start_failed(run_id, "mh-server-1: docker run failed", servers_fault=True)
 
     assert _row(ONE)["why"] == "a task sandbox did not start on it: mh-server-1: docker run failed"
     (told,) = [r for r in caplog.records if r.levelno == logging.ERROR]
@@ -370,9 +401,93 @@ async def test_a_server_a_sandbox_did_not_start_on_gets_no_run_for_a_while(repo,
 def test_a_failed_start_of_a_run_that_is_on_the_main_server_marks_no_server(scheduler):  # noqa: F811
     _server(ONE)
     scheduler.ask_slot("t-1:run-1")
-    scheduler.start_failed("t-1:run-1", "docker run failed")
-    scheduler.start_failed("t-2:run-1", "docker run failed " * 1000)
+    scheduler.start_failed("t-1:run-1", "docker run failed", servers_fault=True)
+    scheduler.start_failed("t-2:run-1", "docker run failed " * 1000, servers_fault=True)
     assert _row(ONE)["ready"] and _row(CONTROL)["ready"] and _on("t-1:run-1") == CONTROL
+
+
+async def test_a_run_goes_to_another_server_than_the_one_it_did_not_start_on(repo, goals, scheduler, caplog):  # noqa: F811
+    """The cause was the run's own, so its server still gets other runs, and has the most free places."""
+    tasks, told = Tasks(), Told()
+    admission, started = _admission(tasks, goals, max_running=99, tell_given=told)
+    _server(ONE)
+    task_id = await _placed_on(ONE, tasks, admission, started, repo)
+    run_id = f"{task_id}:run-2"
+    others = _hold(CONTROL, 2)
+
+    scheduler.start_failed(run_id, "docker run failed", servers_fault=False)
+
+    assert _row(ONE)["ready"] and not caplog.records and servers.places({}, 9).best() == ONE
+    assert _run(task_id, 2) is False
+    assert [run for run in slots.standing().waiting if run.run_id == run_id][0].not_on == ONE
+    await admission.pass_once()
+    assert not _slot(run_id)["given_at"], "it waits, though that server has free places"
+    slots.release(others[0])
+    await admission.pass_once()
+    assert _on(run_id) == CONTROL and _slot(run_id)["not_on"] is None, "it may go there for a later start"
+
+
+async def test_a_run_that_was_moved_and_did_not_start_waits_for_a_third_server(repo, goals, scheduler):  # noqa: F811
+    tasks = Tasks()
+    admission, started = _admission(tasks, goals, max_running=99)
+    _server(ONE)
+    task_id = await _placed_on(ONE, tasks, admission, started, repo)
+    _set(ONE, LOST)
+    assert _run(task_id, 2) is False
+    _server(TWO)
+    await admission.pass_once()
+    assert _on(f"{task_id}:run-2") == TWO
+    scheduler.start_failed(f"{task_id}:run-2", "docker run failed", servers_fault=False)
+    await admission.pass_once()
+    assert _on(f"{task_id}:run-2") == CONTROL
+
+
+# No more than its room.
+
+
+async def test_what_a_run_left_on_a_server_takes_a_place_there_until_it_is_gone(agents):
+    """A server that was lost answers again with the sandbox of each run that moved still on it."""
+    _server(ONE, room=3)
+    [stays] = _hold(ONE, 1)
+    agents.found["room"] = 3
+    agents.answers[ONE] = {"holds": [stays, *_runs(ONE, 2, "moved")]}
+
+    def goes_to() -> str | None:
+        return servers.places(slots.standing().on, 99).best(CONTROL)
+
+    assert goes_to() == ONE
+    await _look()
+    assert goes_to() is None, "one place is held, and two are taken by what runs left"
+    agents.answers[ONE] = {"holds": [stays, *_runs(ONE, 1, "moved")]}
+    await _look()
+    assert goes_to() == ONE, "a run that holds a place and has its sandbox there counts once"
+    _hold(ONE, 1, "new")
+    assert goes_to() is None, "the new run's own sandbox is not among those of the last look"
+
+    # Neither an agent from before this field nor one whose Docker does not answer says what is there.
+    for says in ({}, {"holds": None}):
+        agents.answers[ONE] = says
+        await _look()
+        assert _row(ONE)["ready"] and _row(ONE)["holds"] is None and goes_to() == ONE
+
+
+@pytest.mark.parametrize("ends", ("released", "did not start"))
+async def test_a_place_given_back_is_free_once_a_look_says_that_nothing_is_there(scheduler, agents, ends):  # noqa: F811
+    """The workflow gives the place of a run on another server back whether or not its sandbox could be removed."""
+    _server(ONE, room=1)
+    agents.found["room"] = 1
+    [run_id] = _hold(ONE, 1)
+
+    if ends == "released":
+        scheduler.release_slot(run_id)
+    else:
+        scheduler.start_failed(run_id, "docker run failed", servers_fault=False)
+
+    assert servers.places(slots.standing().on, 99).best(CONTROL) is None
+    await _look()
+    assert servers.places(slots.standing().on, 99).best(CONTROL) == ONE
+    scheduler.release_slot(run_id)
+    assert servers.places(slots.standing().on, 99).best(CONTROL) == ONE, "given back a second time, it took none"
 
 
 # The look.
@@ -438,13 +553,11 @@ async def test_a_look_keeps_what_each_server_says_and_tells_it_its_runs(agents):
     _server(TWO, removed_at="2027-01-01")
     _hold(ONE, 2)
     _hold(CONTROL, 1)
-    slots.keep("t-9", ONE)
-    slots.ask("gone")
-    slots.release("gone")
+    slots.release(_hold(ONE, 1, "gone")[0])
 
     await _look()
 
-    assert agents.told == {ONE: [f"held-{ONE}-0", f"held-{ONE}-1"]}, "a removed server is not asked"
+    assert agents.told == {ONE: _runs(ONE, 2)}, "a removed server is not asked"
     row = _row(ONE)
     assert row.pop("answered_at") is not None and row.pop("created_at") is not None
     assert row == {
@@ -457,14 +570,49 @@ async def test_a_look_keeps_what_each_server_says_and_tells_it_its_runs(agents):
         "why": "",
         "disk_free_bytes": 80,
         "disk_bytes": 100,
+        "holds": None,
+        "silent_since": None,
+        "silent_at": None,
         "start_failed_at": None,
         "emptying_at": None,
         "removed_at": None,
     }
 
 
+async def test_a_look_names_no_run_that_waits_to_move_so_what_it_left_is_removed(repo, goals, agents):  # noqa: F811
+    tasks = Tasks()
+    admission, started = _admission(tasks, goals, max_running=9)
+    _server(ONE)
+    task_id = await _placed_on(ONE, tasks, admission, started, repo)
+    await _look()
+    assert agents.told == {ONE: [f"{task_id}:run-2"]}
+    _set(ONE, LOST)
+    assert _run(task_id, 2) is False
+    await _look()
+    assert agents.told == {ONE: []}
+
+
+async def test_a_look_names_only_ids_that_an_agent_takes(agents):
+    """An agent refuses the whole look for one other id, and would then read as a server that stopped."""
+    _server(ONE)
+    slots.keep("t-0123456789ab", ONE)
+    assert slots.standing().on[ONE] == {"t-0123456789ab"}, "kept for a first run, under its task's id"
+    checks = base_checks_id_for("t-1")
+    assert slots.ask(checks, "t-1")["server"] is None, "base checks are on the main server"
+    with db.connect(autocommit=True) as conn:
+        # Nor when a row says otherwise.
+        conn.execute("UPDATE scheduler.sandbox_slot SET server = %s WHERE run_id = %s", (ONE, checks))
+    taken = [run_id_for("t-1", 1), run_id_for(workflow_id_for("sample"), 2)]
+    for run_id in taken:
+        slots.ask(run_id)
+        with db.connect(autocommit=True) as conn:
+            conn.execute("UPDATE scheduler.sandbox_slot SET server = %s WHERE run_id = %s", (ONE, run_id))
+    await _look()
+    assert agents.told == {ONE: sorted(taken)}
+
+
 async def test_a_server_gets_runs_from_the_first_look_that_finds_it_ready_until_it_is_removed(agents):
-    servers.add(ONE, "10.10.1.2")
+    assert servers.add(ONE, "10.10.1.2") is True
     assert servers.places({}, 9).best() == CONTROL
     await _look()
     assert servers.places({}, 9).best() == ONE
@@ -475,10 +623,28 @@ async def test_a_server_gets_runs_from_the_first_look_that_finds_it_ready_until_
     await _look()
     assert agents.told == {} and servers.places({}, 9).best() == CONTROL and _row(CONTROL)["removed_at"] is None
 
-    servers.add(ONE, "10.10.1.9")
-    assert servers.places({}, 9).best() == CONTROL, "made again, it is looked at first"
+    # Made again under its name, it has nothing of the one before: that was silent, being emptied and full.
+    servers.add(TWO, "10.10.1.9")
+    fresh = {**_row(TWO), "name": ONE}
+    servers.remove(TWO)
+    _set(ONE, "start_failed_at = now(), why = 'a task sandbox did not start on it', holds = '{a,b}'")
+    _set(ONE, "emptying_at = now(), silent_since = now(), silent_at = now(), machine_type = 'e2-old', disk_bytes = 1")
+    assert _row(ONE)["ready"], "it was ready as it was removed"
+    assert servers.add(ONE, "10.10.1.9") is True
+    row = _row(ONE)
+    assert row.pop("created_at") > fresh.pop("created_at") and row == fresh
+    assert not row["ready"] and servers.places({}, 9).best() == CONTROL, "it is looked at first"
     await _look()
     assert servers.places({}, 9).best() == ONE and _row(ONE)["address"] == "10.10.1.9"
+
+
+def test_adding_a_server_that_is_there_changes_nothing_of_it():
+    """Runs may be on it, and a cleared row would take their server away under them."""
+    _server(ONE, emptying_at="2027-01-01")
+    for name in (ONE, CONTROL):
+        before = _row(name)
+        assert servers.add(name, "10.10.9.9") is False
+        assert _row(name) == before
 
 
 def test_the_scheduler_does_not_start_with_a_key_someone_could_guess(monkeypatch):
@@ -489,7 +655,7 @@ def test_the_scheduler_does_not_start_with_a_key_someone_could_guess(monkeypatch
 
 async def test_the_scheduler_looks_at_the_servers_every_15_seconds(agents, monkeypatch):
     _server(ONE)
-    _hold(ONE, 1)
+    runs = _hold(ONE, 1)
     turns: dict[str, tuple[float, Any]] = {}
     monkeypatch.setattr(passes, "every", lambda name, seconds, turn, **_: turns.update({name: (seconds, turn)}))
     admission, _ = _admission(Tasks())
@@ -498,7 +664,7 @@ async def test_the_scheduler_looks_at_the_servers_every_15_seconds(agents, monke
         seconds, turn = turns["server look"]
         assert seconds == 15
         await turn()
-        assert agents.told == {ONE: [f"held-{ONE}-0"]}
+        assert agents.told == {ONE: runs}
 
         agents.told.clear()
         monkeypatch.setattr(slots, "placed", lambda: 1 / 0)
@@ -535,18 +701,77 @@ async def test_a_server_that_stops_answering_is_told_once_by_name_and_stops_no_o
     assert (_row(ONE)["ready"], _row(ONE)["why"], _row(TWO)["ready"]) == (False, servers.NO_ANSWER, True)
     assert not caplog.records, "one look that fails is told to nobody"
 
-    _set(ONE, "answered_at = now() - interval '61 seconds'")
+    _set(ONE, "silent_since = now() - interval '61 seconds'")
     await _look()
     await _look()
 
     (told,) = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert told.levelno == logging.ERROR and vars(told)["problem"] == "outside"
-    assert told.getMessage().startswith(f"server {ONE} has not answered for a minute")
+    assert told.getMessage().startswith(f"server {ONE} has given no usable answer for a minute")
+    assert f"{NO_ANSWER} Look at the server in Google Cloud" in told.getMessage(), "it reads as two sentences"
     assert _row(ONE)["room"] == 7, "what it held is kept for when it is back"
 
     del agents.answers[ONE]
     await _look()
-    assert _row(ONE)["ready"]
+    assert _row(ONE)["ready"] and _row(ONE)["silent_since"] is None and _lost() == []
+
+
+def _lost() -> list[str]:
+    with db.connect(autocommit=True) as conn:
+        return servers.lost(conn)
+
+
+async def test_a_server_is_lost_only_after_its_looks_have_failed_for_a_minute_without_a_break(agents):
+    _server(ONE)
+    agents.answers[ONE] = NO_ANSWER
+    await _look()
+    _set(ONE, "answered_at = now() - interval '1 hour', silent_since = now() - interval '59 seconds'")
+    await _look()
+    assert _lost() == [], "whenever it last answered"
+    _set(ONE, "silent_since = now() - interval '61 seconds'")
+    await _look()
+    assert _lost() == [ONE]
+
+    # A minute in which the scheduler asked nobody says nothing of the server.
+    _set(ONE, "silent_since = now() - interval '9 minutes', silent_at = now() - interval '61 seconds'")
+    await _look()
+    assert _lost() == []
+
+    agents.answers[ONE] = {"ready": False, "why": "its disk is almost full"}
+    _set(ONE, LOST)
+    await _look()
+    assert _lost() == [], "it answers, so its runs go on there"
+
+
+async def test_a_server_that_never_answered_is_not_told(agents, caplog):
+    servers.add(ONE, "10.10.1.2")
+    agents.answers[ONE] = NO_ANSWER
+    await _look()
+    _set(ONE, "silent_since = now() - interval '61 seconds'")
+    await _look()
+    assert not caplog.records, "it may still be starting"
+
+
+@pytest.mark.parametrize("lacks", ("ready", "why", "room", "machine_type", "commit", "disk_free_bytes", "disk_bytes"))
+async def test_an_answer_that_lacks_something_is_a_look_that_failed(agents, caplog, lacks):
+    _server(ONE)
+    del agents.found[lacks]
+    await _look()
+    assert (_row(ONE)["ready"], _row(ONE)["why"]) == (False, servers.NO_ANSWER) and _row(ONE)["silent_since"]
+    _set(ONE, "silent_since = now() - interval '61 seconds'")
+    await _look()
+    [told] = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert f"its answer has no usable {lacks}." in told and _lost() == [ONE]
+
+
+async def test_an_answer_that_is_no_record_at_all_is_a_look_that_failed(agents, monkeypatch):
+    async def page(self: _Asked, runs: list[str]) -> str:
+        return "<html>"
+
+    _server(ONE)
+    monkeypatch.setattr(_Asked, "look", page)
+    await _look()
+    assert (_row(ONE)["ready"], _row(ONE)["why"]) == (False, servers.NO_ANSWER)
 
 
 async def test_a_look_that_takes_too_long_counts_as_no_answer(agents, monkeypatch):
@@ -578,17 +803,17 @@ async def test_a_server_that_says_it_is_not_ready_is_told_once_by_name_with_why(
 
 
 def test_the_room_of_the_added_servers_is_of_those_that_answer_and_of_all():
-    assert servers.added_room() == (0, 0), "the main server's is not in it"
+    assert servers.added_room() == (0, 0, 0), "the main server's is not in it"
     _server(ONE)
     _server(TWO, room=5, answered=61)
     _server("mh-server-3", room=3, emptying_at="2027-01-01")
     _server("mh-server-4", room=9, removed_at="2027-01-01")
     _server("mh-server-5", room=None, ready=False, answered=None)
-    assert servers.added_room() == (7, 15)
+    assert servers.added_room() == (7, 15, 4)
 
 
 def test_a_deployment_with_no_key_for_other_servers_reads_none(monkeypatch):
     _server(ONE)
     monkeypatch.delenv("MH_SERVERS_KEY")
     monkeypatch.setattr(db, "session", lambda *a, **k: pytest.fail("the store was read"))
-    assert servers.added_room() == (0, 0)
+    assert servers.added_room() == (0, 0, 0)
