@@ -133,7 +133,7 @@ resource "google_compute_instance" "server" {
   name         = each.key
   zone         = local.platform.zone
   machine_type = each.value
-  # Which servers the firewall lets the VM reach, and the deploy lists.
+  # The platform stack's firewall rules for these servers go by this tag. The deploy lists them by name.
   tags = ["mh-server"]
   # No allow_stopping_for_update: another machine type would stop the task sandboxes on it, so Terraform refuses one,
   # and a server of another type is a new server.
