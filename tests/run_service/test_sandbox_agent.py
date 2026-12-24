@@ -270,6 +270,26 @@ async def test_a_run_that_is_taken_up_again_never_has_its_work_written_over(agen
     assert work.read_text() == "x = 2\n" and agent.calls == ["GET runs/RUN", "POST runs/RUN/start"]
 
 
+async def test_no_sandbox_starts_without_the_runs_files(agent: Agent):
+    """It would work in an empty folder, and that would come back as all of the repo deleted."""
+    there = sandbox.at(SERVER)
+    await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
+    async with clients.sandbox_agent(SERVER) as asked:
+        # A look may remove a left-over run between the two calls that start it again.
+        assert (await asked.run(RUN))["files"]
+        await asked.remove(RUN)
+        with pytest.raises(remote.Refused, match="no such run"):
+            await asked.start(RUN, sandbox.IMAGE, 2, 4, ())
+    assert agent.has(RUN) == (False, False)
+    assert (await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ())).created, "the next try sends them again"
+
+
+async def test_a_run_with_no_repo_starts_in_an_empty_workspace(agent: Agent):
+    run_id = f"{REF}:run-2"
+    assert (await sandbox.at(SERVER).ensure(run_id, REF, sandbox.IMAGE, SMALL, ())).created
+    assert list((agent.folder(run_id) / "workspace").iterdir()) == []
+
+
 async def test_files_that_did_not_all_arrive_are_sent_again(agent: Agent):
     there = sandbox.at(SERVER)
     async with clients.sandbox_agent(SERVER) as asked:
@@ -312,7 +332,8 @@ async def test_the_agent_keeps_the_answers_of_the_last_removals_only(agent: Agen
     runs = [f"{REF}:run-{number}" for number in (1, 2, 3)]
     async with clients.sandbox_agent(SERVER) as asked:
         for run_id in runs:
-            await asked.start(run_id, sandbox.IMAGE, 2, 4, ())
+            sandbox.workspace_for(REF, run_id).mkdir(parents=True, exist_ok=True)
+            await sandbox.at(SERVER).ensure(run_id, REF, sandbox.IMAGE, SMALL, ())
             assert (await asked.remove(run_id))["existed"]
         assert [(await asked.remove(run_id))["existed"] for run_id in reversed(runs)] == [True, True, False]
 
@@ -851,6 +872,7 @@ async def test_two_calls_about_one_run_do_not_meet(agent: Agent, waits: asyncio.
     monkeypatch.setattr(sandbox, "RUNS_DIR", agent.runs)
     monkeypatch.setattr(sandbox, "_docker", agent.docker)
     monkeypatch.setattr(sandbox, "ensure", slow)
+    sandbox.workspace_for(REF, RUN).mkdir(parents=True)
     async with _asked(agent) as asked:
         start = asyncio.create_task(asked.start(RUN, sandbox.IMAGE, 2, 4, ()))
         await going.wait()

@@ -4,7 +4,7 @@
                                      reads (run_files.py). Changes nothing when they are here already, with or without
                                      its sandbox, so a run that is taken up again never loses its work
     POST   /v1/runs/{run_id}/start   {"image", "cpus", "memory_gb", "services"}: starts the run's sandbox or finds it.
-                                     Answers its name, url, token and proxy
+                                     Answers its name, url, token and proxy. Its files are sent first
     GET    /v1/runs/{run_id}         the run's sandbox, whether it runs, why it cannot be used, whether its files are here
     GET    /v1/runs/{run_id}/watch   why the run cannot go on, when a service it was given stopped, and what it holds on
                                      disk (?services=, ?disk=)
@@ -214,6 +214,8 @@ def create_app(
     @api.post("/runs/{run_id}/start")
     async def start(body: StartIn, run: Run = Depends(_run)) -> dict:
         async with one_at_a_time(run.id):
+            # On no files its sandbox would start in an empty folder, which would come back as all of them deleted.
+            inbound.found(run if run_files.are_here(run.ref, run.id) else None, "run")
             removed.pop(run.id, None)
             # Docker pulls a run's database image when it is missing (sandbox.database_args), and here it may not.
             if "postgres" in body.services and not await sandbox.has_image(sandbox.DATABASE_IMAGE):

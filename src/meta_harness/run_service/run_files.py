@@ -518,7 +518,8 @@ def _point(workspace: Path, git_dir: Path) -> None:
 
 
 def are_here(ref: str, run_id: str) -> bool:
-    """Whether a run's files are on this server, all of them: `unpack_out` puts its workspace in place last."""
+    """Whether a run's files are on this server, all of them: `unpack_out` puts its workspace in place last, an empty
+    one for a run with no repo."""
     return sandbox.workspace_for(ref, run_id).is_dir()
 
 
@@ -534,6 +535,7 @@ def unpack_out(tar: IO[bytes], ref: str, run_id: str, limit: int) -> None:
             raise _refused(min(extra), "is none of a run's folders")
         workspace, reads = sandbox.workspace_for(ref, run_id), sandbox.reads_dir_for(ref, run_id)
         git_dir, reads_git = sandbox.git_dir_for(ref, run_id), sandbox.reads_git_dir_for(ref, run_id)
+        (new / workspace.name).mkdir(exist_ok=True)
         if (new / git_dir.name).is_dir():
             _point(new / workspace.name, git_dir)
         # The repos it reads, each at owner/name (code_hosts.checkout_name).
