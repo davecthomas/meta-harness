@@ -134,7 +134,7 @@ def _add(
         starts = past.starts(task)
         for start in starts:
             report.starts.setdefault(start.kind, Tally()).add(start)
-        for stop in (each for each in task.story.stops if each.status != stops.CANCELED):
+        for stop in task.story.stops:
             reads_as = stop.reads_as or table.UNKNOWN
             if failures.from_words(stop.reason).refused_key:
                 report.refused_key[reads_as] += 1

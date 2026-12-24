@@ -3,6 +3,7 @@
 import logging
 import uuid
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
 import goal_rows
@@ -11,7 +12,8 @@ import pytest
 
 from meta_harness import db, outside, stop_steps
 from meta_harness.planner import store as goals
-from meta_harness.stop_steps import facts, steps
+from meta_harness.run_service import goal_grants
+from meta_harness.stop_steps import facts, steps, stops
 from meta_harness.stop_steps.decide import Next
 from meta_harness.stop_steps.facts import Facts
 from meta_harness.stop_steps.stops import Commits, Ended
@@ -264,8 +266,6 @@ def test_muxxy_sends_no_task_back_that_used_its_sizes_turns(conn):
 
 
 def test_the_spend_steps_name_the_tasks_own_amounts_and_stop_at_the_ceiling(conn, monkeypatch):
-    from decimal import Decimal
-
     from meta_harness.config import store as config
 
     _, _, task_id = _held(conn)
@@ -289,6 +289,20 @@ def test_a_goal_with_no_room_offers_its_budget_first_and_only_a_sysadmin_at_the_
     assert (found(10).names, found(10).short) == ((steps.RAISE_GOAL_BUDGET,), "goal")
     at_ceiling = found(100)
     assert (at_ceiling.names, at_ceiling.short, at_ceiling.who) == ((steps.OPEN_SETTING,), "ceiling", "sysadmin")
+
+
+def test_a_task_that_was_just_started_again_takes_no_room_from_itself(conn):
+    """Its new run may hold its share of the goal, and have spent some, by the time this is asked."""
+    goal_id, _, task_id = _held(conn, max_usd=10)
+    _run(conn, task_id, 1, 2, spent_usd="2")
+    _ends(conn, task_id, "spend_limit_used")
+    before = store.rows_of(conn, [task_id])[task_id]
+    room = facts.read([before], _Events(), test_stops.NOW)[task_id][1].share
+    _again(conn, task_id)
+    [stop] = [each for each in stops.saved(conn, [task_id])[task_id] if each.answered_at]
+    goal_grants.reserve(conn, task_id, goal_id, Decimal(4))
+    spent_since = _event(task_id, "attempt_finished", 60, spent_usd="3")
+    assert room is not None and facts.just_before(before, _Events(spent_since), stop.answered_at)[1].share == room
 
 
 # What only a person can give.

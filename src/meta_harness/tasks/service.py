@@ -1375,14 +1375,7 @@ def create_app(
     def driven(task_id: str, body: DriveIn, who: Caller) -> dict:
         with app.state.pool.connection() as conn, conn.transaction():
             task, previous = store.drive(
-                conn,
-                task_id,
-                body.action,
-                body.why,
-                body.spent_usd,
-                body.counted,
-                body.complexity,
-                body.after_restart,
+                conn, task_id, body.action, body.why, body.spent_usd, body.counted, body.complexity, body.after_restart
             )
             # A start over is new work, which nobody has read. Its author asked for none of it, so nothing counts as
             # withdrawn.

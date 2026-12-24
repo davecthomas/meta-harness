@@ -116,6 +116,38 @@ def test_what_was_offered_is_worked_out_once_the_start_is_saved_from_the_task_as
     assert (_last(task_id).answered_by, _last(task_id).was_offered) == (steps.START_OVER, True)
 
 
+def test_the_model_that_the_start_itself_was_sent_to_is_not_one_the_task_had_tried(api, told, monkeypatch):  # noqa: F811
+    from meta_harness.run_service import routing
+
+    monkeypatch.setattr(routing, "runs_on", lambda tier, email: True)
+    owner = person("user")
+    found = {}
+    for when in ("2020-01-01T00:00:00+00:00", "2999-01-01T00:00:00+00:00"):
+        task_id = _of(owner, api, reason="it ran out", reason_kind="max_turns")
+        routes = (("standard", "2019-01-01T00:00:00+00:00"), ("complex", when))
+        routed = {"task_id": task_id, "event_type": "task_routed"}
+        page = {
+            "events": [
+                routed | {"position": position, "time_utc": at, "payload": {"tier": tier}}
+                for position, (tier, at) in enumerate(routes, 1)
+            ]
+        }
+        monkeypatch.setattr(told, "read", lambda after=0, *_, page=page, **__: {"events": []} if after else page)
+        _send(api, task_id, "retry", _for(owner, "user"), complexity="high")
+        found[when[:4]] = _last(task_id).was_offered
+    assert found == {"2020": False, "2999": True}
+
+
+def test_a_start_of_a_task_that_had_not_stopped_is_left_alone(api, told, monkeypatch):  # noqa: F811
+    asked = []
+    monkeypatch.setattr(noted, "_note", lambda _, before: asked.append(before["status"]))
+    owner = person("user")
+    task_id = _of(owner, api, "running")
+    _move(api, task_id, "ready", pr_url=PR, head_sha="opened")
+    _send(api, task_id, "retry", _for(owner, "user"))
+    assert asked == []
+
+
 def test_a_try_that_muxxy_took_counts_as_one_it_had(api, told, monkeypatch):  # noqa: F811
     """The Task Manager writes a try down right after it, so its own list may be ahead of what is worked out here."""
     monkeypatch.setattr(facts, "_tries", lambda task, together: {"own_left": frozenset()})

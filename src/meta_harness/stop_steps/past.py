@@ -156,10 +156,9 @@ def _offers(kind: Kind, stop: Stop, facts: Facts) -> str:
     comes = decide.offered(stop, facts)
     named = (comes.own,) if kind.who == stops.MUXXY else comes.names
     if comes.state == conditions.UNREADABLE:
-        # Nothing records whether it is over, so nothing is offered. It would be once that is known.
-        return (
-            AFTER if steps.among(kind.request, filter(None, (table.row(kind.reads_as, kind.has_pull).over,))) else NEVER
-        )
+        # No record says whether it is over, as for the GitHub app: only the press that says so starts the task.
+        over = table.row(kind.reads_as, kind.has_pull).over
+        return AFTER if over and steps.among(kind.request, (over,)) else NEVER
     if not steps.among(kind.request, filter(None, named)):
         return NEVER
     stands = comes.condition != conditions.NOTHING and comes.state == conditions.OVER
@@ -173,7 +172,6 @@ def _cases(kind: Kind) -> Iterator[tuple[Stop, Facts]]:
     """The stop in every case that changes what is offered: while what stopped the task holds and once it is over, with
     and without a stronger model left, and by what the pull request's review came to."""
     own = kind.who == stops.MUXXY
-    goal_money = table.row(kind.reads_as, kind.has_pull).condition == conditions.MONEY_GOAL
     parked = ("review_unresolved", "failed") if kind.has_pull else ("failed",)
     reviews = ("", "findings", "passed") if kind.has_pull else ("",)
     for over, status, stronger, review in itertools.product((False, True), parked, (True, False), reviews):
@@ -205,7 +203,6 @@ def _cases(kind: Kind) -> Iterator[tuple[Stop, Facts]]:
             "new_words": over,
             "disk_gb": 2 if over else 1,
             "change": Change(closed=over),
-            "share": Decimal(0) if goal_money and not over else None,
             "readable_since": _AT - 2 * decide.UNREAD_FOR if over else None,
         }
         yield (
@@ -230,6 +227,7 @@ def _cases(kind: Kind) -> Iterator[tuple[Stop, Facts]]:
                 stronger=stronger,
                 too_big=True,
                 over_turns=False,
+                share=None,
                 limit_usd="1",
                 more_usd="2",
                 own_left=frozenset(steps.STEPS) if own else frozenset(),

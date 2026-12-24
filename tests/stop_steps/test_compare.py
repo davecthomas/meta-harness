@@ -206,11 +206,16 @@ def test_a_start_costs_what_its_own_runs_did():
         (Kind("sandbox_broke", False, steps.RETRY, stops.MUXXY, stops.MUXXY), past.OFFERED),
         (Kind("sandbox_broke", False, steps.RETRY, stops.PERSON, stops.MUXXY), past.OFFERED),
         (Kind("sandbox_broke", False, steps.RETRY, stops.MUXXY, stops.PERSON), past.AFTER),
+        # A failure nobody knows is a person's to try, never Muxxy's.
+        (Kind(table.UNKNOWN, False, steps.RETRY, stops.PERSON), past.OFFERED),
+        (Kind(table.UNKNOWN, False, steps.RETRY, stops.MUXXY), past.NEVER),
         # An outage, a key and a setting have to end first.
         (Kind("GatewayUnavailable", False, steps.RETRY, stops.MUXXY), past.AFTER),
         (Kind("NoModelKey", False, steps.RETRY, stops.PERSON), past.AFTER),
         (Kind("NoModelKey", False, steps.HIGH, stops.PERSON), past.NEVER),
         (Kind("goal_budget_ended", False, steps.RETRY, stops.MUXXY), past.AFTER),
+        (Kind("RepoNotInstalled", False, steps.RETRY, stops.PERSON), past.AFTER),
+        (Kind("RepoNotInstalled", False, steps.HIGH, stops.PERSON), past.NEVER),
         # Money: the same limit once more, or a higher one.
         (Kind("spend_limit_used", False, steps.RETRY, stops.PERSON), past.OFFERED),
         (Kind("spend_limit_used", False, steps.RETRY, stops.PERSON, stops.PERSON), past.NEVER),
