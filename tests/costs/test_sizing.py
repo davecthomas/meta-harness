@@ -1,5 +1,5 @@
-"""The size of VM the work's demand calls for: the rule over each minute's demand, the planner's pass that keeps what
-it finds, and the event it sends when that changes."""
+"""How many task sandboxes the work needs, and how many added servers that takes: the rule over each minute's demand,
+the planner's pass that keeps what it finds, and the event it sends when that changes."""
 
 import asyncio
 import threading
@@ -10,19 +10,17 @@ from typing import Any
 import pytest
 
 from meta_harness import db, fallback, migrations
-from meta_harness.costs import autoscale, machine, scale, sizing
+from meta_harness.costs import added, autoscale, fleet, machine, sizing
 from meta_harness.events import types
 
 RULE = sizing.Rule(minutes=10, repeat_days=2, days=28)
 TODAY = date(2026, 12, 10)
 NOW = datetime(2026, 12, 10, 18, tzinfo=UTC)
-# The sizes of a price list, as sizing.priced gives them.
-SMALL = sizing.Priced("e2-highmem-8", 4, Decimal("0.36"))
-RUNS = sizing.Priced("e2-highmem-16", 12, Decimal("0.72"))
-LARGE = sizing.Priced("n2-highmem-32", 28, Decimal("2.10"))
-HUGE = sizing.Priced("n2-highmem-48", 43, Decimal("3.14"))
-SIZES = [SMALL, RUNS, LARGE, HUGE]
-VM = machine.Size("e2-highmem-16", 12)
+# Production's main server.
+MAIN = machine.Size("e2-highmem-16", 12)
+# A new server holds 7 task sandboxes, and the limit holds five of them.
+KIND = added.Kind("e2-highmem-8", 7, Decimal("278.82"))
+BUDGET = added.Budget(Decimal(1500), KIND, {KIND.machine_type: KIND})
 
 
 def _run(minutes: int, alive: int, waiting: int = 0, at: int = 0) -> list[sizing.Minute]:
@@ -63,34 +61,22 @@ def _days(*demands: int | None) -> list[sizing.Day]:
     ]
 
 
-def _pick(days: list[sizing.Day], repeat_days: int = 2, runs: machine.Size | None = VM) -> tuple[str, str | None]:
-    needed, _ = sizing.slots_needed(days, repeat_days)
-    found = sizing.pick(needed, SIZES, runs, all(day.recorded for day in days))
-    assert found is not None
-    return found
-
-
-def test_a_level_two_days_reached_picks_a_size_that_holds_it():
+def test_the_level_two_days_reached_is_the_one_needed():
     days = _days(*[9] * 20, 14, *[9] * 5, 14, 3)
     needed, came_from = sizing.slots_needed(days, 2)
     assert needed == 14 and [day.day for day in came_from] == [date(2026, 12, 3), date(2026, 12, 9)]
-    assert _pick(days) == ("n2-highmem-32", None)
 
 
-def test_one_busy_day_keeps_the_size_unless_one_day_is_enough():
+def test_one_busy_day_counts_only_when_one_day_is_enough():
     days = _days(*[9] * 26, 33, 9)
-    assert sizing.slots_needed(days, 2)[0] == 9 and _pick(days) == ("e2-highmem-16", None)
-    assert _pick(days, repeat_days=1) == ("n2-highmem-48", None)
-    # A level no size holds picks the one with the most slots.
-    beyond = _days(*[9] * 26, 60, 9)
-    assert _pick(beyond, repeat_days=1) == ("n2-highmem-48", None)
+    assert sizing.slots_needed(days, 2)[0] == 9 and sizing.slots_needed(days, 1)[0] == 33
 
 
 def test_one_burst_over_two_days_next_to_each_other_counts_once():
     # Production's burst of Dec 4, by days that cut it in two: 33, then 28.
     days = _days(*[9] * 10, 33, 28, *[9] * 16)
     needed, came_from = sizing.slots_needed(days, 2)
-    assert needed == 9 and _pick(days) == ("e2-highmem-16", None)
+    assert needed == 9
     assert len(sizing.counted(days, 10)) == 1
     assert 33 in [day.demand for day in came_from], "the busiest of the days that count come first"
     # With no demand but the burst's, no level counts on two days.
@@ -101,7 +87,7 @@ def test_one_burst_over_two_days_next_to_each_other_counts_once():
 def test_two_days_with_one_between_them_count_twice_and_three_in_a_row_count_as_two():
     apart = _days(*[9] * 20, 14, 9, 14, *[9] * 5)
     needed, came_from = sizing.slots_needed(apart, 2)
-    assert needed == 14 and _pick(apart) == ("n2-highmem-32", None)
+    assert needed == 14
     assert [day.day for day in came_from] == [apart[20].day, apart[22].day]
 
     in_a_row = _days(*[9] * 20, 14, 14, 14, *[9] * 5)
@@ -117,77 +103,9 @@ def test_a_stretch_of_days_counts_as_half_of_them_rounded_up():
         assert len(sizing.counted(_days(0, *[5] * length, 0), 5)) == (length + 1) // 2
 
 
-def test_no_size_that_holds_no_run_is_picked():
-    # capacity.slots gives a small machine no slot, and a sysadmin may list one.
-    none = sizing.Priced("e2-highmem-2", 0, Decimal("0.09"))
-    assert sizing.pick(0, [none, *SIZES], VM, True) == ("e2-highmem-8", None)
-    assert sizing.pick(0, [none, *SIZES], None, True) == ("e2-highmem-8", None)
-
-
-def test_a_smaller_size_waits_until_every_day_is_recorded():
-    assert _pick(_days(*[3] * 28)) == ("e2-highmem-8", None)
-    assert _pick(_days(None, *[3] * 27)) == ("e2-highmem-16", "e2-highmem-8")
-    # A larger one does not wait.
-    assert _pick(_days(None, 14, 3, 14)) == ("n2-highmem-32", None)
-
-
 def test_fewer_days_of_demand_than_the_rule_asks_for_need_no_slot():
     assert sizing.slots_needed(_days(0, 0, 14), 2) == (0, [])
     assert sizing.slots_needed(_days(None, None, 14), 2) == (0, [])
-
-
-def test_a_vm_larger_than_any_listed_size_is_kept_while_the_work_wants_more_than_the_list_holds():
-    vast = machine.Size("n2-highmem-128", 100)
-    assert sizing.pick(60, SIZES, vast, True) == ("n2-highmem-128", None)
-    assert sizing.pick(20, SIZES, vast, True) == ("n2-highmem-32", None)
-    assert sizing.pick(60, SIZES, VM, True) == ("n2-highmem-48", None)
-
-
-def test_the_cheapest_of_the_sizes_that_hold_it_is_picked_and_a_cheaper_one_with_as_many_slots_does_not_wait():
-    dear = sizing.Priced("n2-standard-32", 12, Decimal("1.55"))
-    assert sizing.pick(9, [*SIZES, dear], machine.Size("n2-standard-32", 12), False) == ("e2-highmem-16", None)
-
-
-def _bounded(
-    needed: int, recorded: bool = True, runs: machine.Size | None = VM, **settings: Any
-) -> tuple[str, str | None] | None:
-    by = sizing.Rule(minutes=10, repeat_days=2, days=28, **settings)
-    return sizing.pick(needed, SIZES, runs, recorded, sizing.bounds(by, SIZES, runs))
-
-
-def test_the_pick_holds_no_fewer_than_the_smallest_size_and_no_more_than_the_largest():
-    assert _bounded(3) == ("e2-highmem-8", None)
-    assert _bounded(3, floor="e2-highmem-16") == ("e2-highmem-16", None)
-    assert _bounded(3, floor="n2-highmem-32") == ("n2-highmem-32", None), "room kept for work a sysadmin knows of"
-    assert _bounded(40, ceiling="n2-highmem-32") == ("n2-highmem-32", None)
-    assert _bounded(9, ceiling="n2-highmem-32") == ("e2-highmem-16", None)
-    # A VM above the largest size comes down to it, once every day is recorded.
-    above = machine.Size("n2-highmem-48", 43)
-    assert _bounded(40, runs=above, ceiling="n2-highmem-32") == ("n2-highmem-32", None)
-    assert _bounded(40, recorded=False, runs=above, ceiling="n2-highmem-32") == ("n2-highmem-48", "n2-highmem-32")
-
-
-def test_above_the_largest_size_the_cheapest_with_as_many_slots_is_picked():
-    dear = sizing.Priced("n2-standard-64", 28, Decimal("3.00"))
-    sizes = [*SIZES, dear]
-    by = sizing.Rule(minutes=10, repeat_days=2, days=28, ceiling="n2-standard-64")
-    assert sizing.pick(40, sizes, VM, True, sizing.bounds(by, sizes, VM)) == ("n2-highmem-32", None)
-
-
-def test_a_saved_size_no_longer_listed_stops_the_pick_at_the_vms_size():
-    assert _bounded(40, ceiling="n2-highmem-64") == ("e2-highmem-16", None), "it does not grow"
-    assert _bounded(3, ceiling="n2-highmem-64") == ("e2-highmem-8", None), "it still shrinks"
-    assert _bounded(3, floor="e2-highmem-4") == ("e2-highmem-16", None), "it does not shrink"
-    assert _bounded(14, floor="e2-highmem-4") == ("n2-highmem-32", None), "it still grows"
-
-
-def test_with_no_largest_size_set_machine_prices_alone_limits_the_pick():
-    for on in (True, False):
-        assert sizing.bounds(sizing.Rule(10, 2, 28, on=on), SIZES, VM) == sizing.Bounds(least=0, most=None)
-        assert _bounded(40, on=on) == ("n2-highmem-48", None)
-    # A saved one that has left Machine prices still stands for the VM's own size.
-    gone = sizing.Rule(10, 2, 28, on=True, ceiling="n2-highmem-64")
-    assert sizing.bounds(gone, SIZES, VM) == sizing.Bounds(least=0, most=12)
 
 
 @pytest.mark.parametrize(
@@ -196,34 +114,6 @@ def test_with_no_largest_size_set_machine_prices_alone_limits_the_pick():
 def test_the_spare_is_rounded_up_to_a_whole_sandbox(level, slots):
     assert sizing.with_spare(level, 15) == slots
     assert sizing.with_spare(level, 0) == level
-
-
-def _span(
-    runs: machine.Size | None = VM, sizes: list[sizing.Priced] = SIZES, **settings: Any
-) -> tuple[str, str] | None:
-    found = sizing.span(sizing.Rule(10, 2, 28, **settings), sizes, runs)
-    return (found[0].machine_type, found[1].machine_type) if found else None
-
-
-def test_the_span_is_the_smallest_and_the_largest_size_the_rule_may_pick():
-    assert _span() == _span(on=True) == _span(runs=None) == ("e2-highmem-8", "n2-highmem-48")
-    assert _span(floor="e2-highmem-16", ceiling="n2-highmem-32") == ("e2-highmem-16", "n2-highmem-32")
-    assert _span(floor="n2-highmem-32", ceiling="n2-highmem-32") == ("n2-highmem-32", "n2-highmem-32")
-    # A saved size that has left Machine prices stands for the VM's own.
-    assert _span(ceiling="n2-highmem-64") == ("e2-highmem-8", "e2-highmem-16")
-    assert _span(floor="e2-highmem-4") == ("e2-highmem-16", "n2-highmem-48")
-    # Of two sizes with as many slots it is the cheaper, as the pick is, and a size that holds no run is neither end.
-    dear, none = (
-        sizing.Priced("n2-standard-96", 43, Decimal("4.00")),
-        sizing.Priced("e2-highmem-2", 0, Decimal("0.09")),
-    )
-    assert _span(sizes=[none, *SIZES, dear]) == ("e2-highmem-8", "n2-highmem-48")
-    assert _span(sizes=[none]) is None and _span(sizes=[]) is None
-
-
-def test_a_size_of_the_same_price_never_moves_the_vm():
-    twin = sizing.Priced("e2-custom-16", 12, Decimal("0.72"))
-    assert sizing.pick(9, [twin, *SIZES], VM, True) == ("e2-highmem-16", None)
 
 
 # With the database.
@@ -241,8 +131,8 @@ def migrated():
 @pytest.fixture
 def conn(migrated, monkeypatch):
     monkeypatch.setattr(sizing, "rule", lambda: RULE)
-    monkeypatch.setattr(sizing, "priced", lambda: SIZES)
-    tables = ("scheduler.demand_minute", "costs.size_plan", "costs.machine_size")
+    monkeypatch.setattr(added, "budget", lambda: BUDGET)
+    tables = ("scheduler.demand_minute", "scheduler.server", "costs.size_plan", "costs.machine_size", "costs.size_ask")
     with db.connect(autocommit=True) as conn:
         for table in tables:
             conn.execute(f"DELETE FROM {table}")
@@ -280,8 +170,15 @@ def _turn(events: Events) -> sizing.Plan | None:
     return asyncio.run(autoscale.turn(events))
 
 
-def _runs(conn: Any, size: machine.Size, at: datetime) -> None:
-    machine.add(conn, Events(), size, at, machine.last(conn), "x")
+def _runs(conn: Any, size: machine.Size, at: datetime = NOW - timedelta(days=40)) -> None:
+    machine.write(conn, size, at, machine.last(conn), "x")
+
+
+def _plan(conn: Any, by: sizing.Rule = RULE, now: datetime = NOW) -> sizing.Plan | None:
+    """What the demand calls for, with the servers there are now."""
+    there = fleet.read(conn, now)
+    assert there is not None
+    return sizing.work_out(conn, there, by)
 
 
 @pytest.mark.db
@@ -322,12 +219,13 @@ def test_the_pass_keeps_the_plan_and_sends_its_event_once_per_change(conn, monke
     assert _turn(events) is None and events.sent == [], "with no day recorded there is no plan"
     assert sizing.kept(conn) is None
 
-    _runs(conn, VM, NOW - timedelta(days=40))
+    _runs(conn, MAIN)
     record(conn, TODAY - timedelta(days=6), 12, 2)
     record(conn, TODAY, 14)
     plan = _turn(events)
     assert plan is not None and sizing.kept(conn) == plan
-    assert (plan.machine_type, plan.slots_needed, plan.days_recorded, plan.days_read) == ("n2-highmem-32", 14, 2, 28)
+    assert (plan.slots_needed, plan.days_recorded, plan.days_read) == (14, 2, 28)
+    assert (plan.machine_type, plan.servers_wanted, plan.servers_allowed) == ("e2-highmem-16", 1, 5)
     [(name, payload)] = events.sent
     assert name == "vm_size_planned" and payload == {
         "slots_needed": 14,
@@ -336,64 +234,67 @@ def test_the_pass_keeps_the_plan_and_sends_its_event_once_per_change(conn, monke
         "days_recorded": 2,
         "minutes": 10,
         "repeat_days": 2,
-        "machine_type": "n2-highmem-32",
-        "slots": 28,
+        # The main server's machine type, which stays, and what the servers hold: nothing is asked for.
+        "machine_type": "e2-highmem-16",
+        "slots": 12,
         "from_machine_type": "e2-highmem-16",
         "from_slots": 12,
-        "waits": "off",
+        "waits": "off_more",
     }
     [schema] = [t.json_schema for t in types.REGISTRY if t.name == "vm_size_planned"]
     assert set(payload) == set(schema["properties"])
 
-    # The same pick and the same slots needed: the row is kept again, and nothing is told.
+    # As many servers and task sandboxes needed: the row is kept again, and nothing is told.
     record(conn, TODAY - timedelta(days=3), 2)
     again = _turn(events)
     assert again is not None and again.days_recorded == 3 and len(events.sent) == 1
 
-    # The demand falls, with 25 days not recorded: the VM's size stays, and the event says what the smaller one waits on.
+    # The demand falls to what the main server holds.
     conn.execute("DELETE FROM scheduler.demand_minute WHERE alive > 2")
     record(conn, TODAY, 3)
     later = _turn(events)
-    assert later is not None and (later.machine_type, later.later_machine_type) == ("e2-highmem-16", "e2-highmem-8")
-    assert events.sent[-1][1]["waits"] == "days" and events.sent[-1][1]["machine_type"] == "e2-highmem-8"
-    assert len(events.sent) == 2
+    assert later is not None and later.servers_wanted == 0
+    assert events.sent[-1][1]["waits"] == "" and len(events.sent) == 2
 
 
 @pytest.mark.db
 @pytest.mark.parametrize(
-    ("level", "runs", "picked"),
-    [
-        (10, VM, "e2-highmem-16"),
-        (11, VM, "n2-highmem-32"),
-        (25, machine.Size("n2-highmem-32", 28), "n2-highmem-48"),
-        (24, machine.Size("n2-highmem-32", 28), "n2-highmem-32"),
-        (3, VM, "e2-highmem-8"),
-        (4, VM, "e2-highmem-16"),
-    ],
+    ("level", "wanted"),
+    # The main server holds 12, and each one more 7. The spare is 15%.
+    [(3, 0), (10, 0), (11, 1), (16, 1), (17, 2), (22, 2), (23, 3), (40, 5), (60, 9)],
 )
-def test_the_size_is_picked_for_the_level_and_its_spare(conn, monkeypatch, level, runs, picked):
-    sizes = [SMALL, RUNS, LARGE, sizing.Priced("n2-highmem-48", 44, Decimal("3.14"))]
-    monkeypatch.setattr(sizing, "priced", lambda: sizes)
-    _runs(conn, runs, NOW - timedelta(days=40))
-    # A record of every day, or a smaller size would wait for them.
-    for n in range(28):
+def test_as_many_servers_are_wanted_as_hold_the_level_and_its_spare(conn, level, wanted):
+    _runs(conn, MAIN)
+    for n in range(2, 28, 2):
         record(conn, TODAY - timedelta(days=n), level)
-    plan = sizing.work_out(conn, NOW, sizing.Rule(10, 2, 28, spare_percent=15))[0]
-    assert plan is not None and (plan.machine_type, plan.later_machine_type) == (picked, None)
+    plan = _plan(conn, sizing.Rule(10, 2, 28, spare_percent=15))
+    assert plan is not None and plan.servers_wanted == wanted
     assert plan.slots_needed == level, "the level of demand, with no spare in it"
     assert plan.slots_with_spare == sizing.with_spare(level, 15) and plan.days_above == 0
+    # The limit is no part of what the work needs. It is said beside it.
+    assert plan.servers_allowed == 5
+
+
+@pytest.mark.db
+def test_with_no_machine_type_for_a_new_server_the_plan_says_no_number(conn, monkeypatch):
+    monkeypatch.setattr(added, "budget", lambda: added.Budget(Decimal(1500), None, {}))
+    _runs(conn, MAIN)
+    for n in (0, 6):
+        record(conn, TODAY - timedelta(days=n), 14)
+    plan = _plan(conn)
+    assert plan is not None and (plan.slots_needed, plan.servers_wanted) == (14, None)
 
 
 @pytest.mark.db
 def test_the_plan_keeps_its_spare_and_every_reader_gives_it(conn):
-    _runs(conn, VM, NOW - timedelta(days=40))
+    _runs(conn, MAIN)
     for n in (0, 6):
         record(conn, TODAY - timedelta(days=n), 11)
     by = sizing.Rule(10, 2, 28, spare_percent=15)
-    plan = sizing.work_out(conn, NOW, by)[0]
+    plan = _plan(conn, by)
     sizing.keep(conn, plan)
     assert plan is not None and plan.spare_percent == 15 and sizing.kept(conn) == plan
-    readers = (sizing.due(conn), sizing.served(conn), sizing.demand(conn, by, sizing.read_days(conn, by, TODAY)))
+    readers = (sizing.served(conn), sizing.demand(conn, by, sizing.read_days(conn, by, TODAY)))
     for given in readers:
         assert given is not None
         assert (given["slots_needed"], given["spare_percent"], given["slots_with_spare"]) == (11, 15, 13)
@@ -411,9 +312,9 @@ def test_a_plan_kept_by_the_code_before_the_spare_has_none(conn):
 
 @pytest.mark.db
 def test_a_change_of_the_spare_alone_is_told(conn, monkeypatch):
-    """The page's sentence says the spare, so it must read the plan again, though the size picked is the same."""
+    """The page's sentence says the spare, so it must read the plan again, though the servers wanted are the same."""
     today = datetime.now(UTC).date()
-    _runs(conn, VM, datetime.now(UTC) - timedelta(days=40))
+    _runs(conn, MAIN)
     for n in range(28):
         record(conn, today - timedelta(days=n), 6)
     events = Events()
@@ -426,19 +327,19 @@ def test_a_change_of_the_spare_alone_is_told(conn, monkeypatch):
 
 @pytest.mark.db
 def test_the_plan_says_how_many_days_wanted_more_than_the_slots_needed_and_how_many_of_them_count(conn):
-    _runs(conn, VM, NOW - timedelta(days=40))
+    _runs(conn, MAIN)
     for n, alive in ((9, 33), (8, 28), (4, 9), (0, 9)):
         record(conn, TODAY - timedelta(days=n), alive)
-    plan = sizing.work_out(conn, NOW)[0]
+    plan = _plan(conn)
     assert plan is not None and (plan.slots_needed, plan.days_above, plan.counted_above) == (9, 2, 1)
-    assert plan.machine_type == "e2-highmem-16"
 
 
 @pytest.mark.db
 def test_two_planners_may_keep_a_plan_at_the_same_moment(conn):
     """During a deploy two planners run side by side. Before any plan is kept, each writes the first row."""
+    _runs(conn, MAIN)
     record(conn, TODAY, 14)
-    plan = sizing.work_out(conn, NOW)[0]
+    plan = _plan(conn)
     assert plan is not None
     later = sizing.Plan(**{**vars(plan), "slots_needed": 9})
     failed: list[Exception] = []
@@ -462,14 +363,8 @@ def test_two_planners_may_keep_a_plan_at_the_same_moment(conn):
 
 
 @pytest.mark.db
-def test_with_no_size_that_holds_a_run_there_is_no_plan(conn, monkeypatch):
-    record(conn, TODAY, 1)
-    monkeypatch.setattr(sizing, "priced", lambda: [sizing.Priced("e2-highmem-2", 0, Decimal("0.09"))])
-    assert sizing.work_out(conn, NOW)[0] is None
-
-
-@pytest.mark.db
 def test_a_plan_whose_records_are_gone_is_dropped(conn):
+    _runs(conn, MAIN)
     record(conn, datetime.now(UTC).date(), 14)
     assert _turn(Events()) is not None and sizing.kept(conn) is not None
     conn.execute("DELETE FROM scheduler.demand_minute")
@@ -477,34 +372,19 @@ def test_a_plan_whose_records_are_gone_is_dropped(conn):
 
 
 @pytest.mark.db
-def test_another_size_is_due_with_its_cost_until_the_vm_runs_it(conn):
-    assert sizing.due(conn) is None
-    _runs(conn, VM, NOW - timedelta(days=40))
-    record(conn, TODAY - timedelta(days=6), 14)
+def test_a_plan_kept_leaves_nothing_the_code_before_added_servers_would_act_on(conn):
+    """A deploy that fails puts that code back, and it reads the same row: with a machine type to grow to, and since
+    when, it would resize the main server."""
+    _runs(conn, MAIN)
     record(conn, TODAY, 14)
-    sizing.keep(conn, sizing.work_out(conn, NOW)[0])
-    due = sizing.due(conn)
-    assert due is not None and (due["machine_type"], due["slots"], due["vm_slots"]) == ("n2-highmem-32", 28, 12)
-    assert due["more_per_month"] == Decimal("1.38") * 24 * scale.DAYS_A_MONTH and due["case"] == sizing.LARGER
-    served = sizing.served(conn)
-    assert served is not None and served["case"] == "larger" and served["runs"]["slots"] == 12
-
-    _runs(conn, machine.Size("n2-highmem-32", 28), NOW)
-    assert sizing.due(conn) is None
-    served = sizing.served(conn)
-    assert served is not None and served["case"] == "keep"
-
-
-@pytest.mark.db
-def test_a_size_taken_out_of_machine_prices_is_not_asked_for(conn, monkeypatch):
-    _runs(conn, VM, NOW - timedelta(days=40))
-    record(conn, TODAY - timedelta(days=6), 14)
-    record(conn, TODAY, 14)
-    sizing.keep(conn, sizing.work_out(conn, NOW)[0])
-    monkeypatch.setattr(sizing, "priced", lambda: [SMALL, RUNS])
-    assert sizing.due(conn) is None
-    served = sizing.served(conn)
-    assert served is not None and served["case"] is None
+    conn.execute(
+        "INSERT INTO costs.size_plan (machine_type, slots_needed, days, days_above, counted_above, days_read, "
+        "days_recorded, minutes, repeat_days, worked_out_at, later_machine_type, grow_since) VALUES "
+        "('n2-highmem-32', 14, '[]', 0, 0, 28, 28, 10, 2, now(), 'e2-highmem-8', now())"
+    )
+    sizing.keep(conn, _plan(conn))
+    row = conn.execute("SELECT machine_type, later_machine_type, grow_since FROM costs.size_plan").fetchone()
+    assert row == ("e2-highmem-16", None, None)
 
 
 def test_the_rule_reads_the_advanced_settings(monkeypatch):
@@ -513,13 +393,10 @@ def test_the_rule_reads_the_advanced_settings(monkeypatch):
         "autoscale_repeat_days": 1,
         "autoscale_days": Decimal("14"),
         "autoscale": True,
-        "autoscale_ceiling": "n2-highmem-32",
-        "autoscale_floor": None,
         "autoscale_spare_percent": 20,
     }
-    stored = {"autoscale_ceiling": "n2-highmem-32"}
-    monkeypatch.setattr(sizing.advanced, "values", lambda *keys: ({key: values[key] for key in keys}, stored))
-    assert sizing.rule() == sizing.Rule(5, 1, 14, True, "n2-highmem-32", None, 20)
+    monkeypatch.setattr(sizing.advanced, "values", lambda *keys: ({key: values[key] for key in keys}, {}))
+    assert sizing.rule() == sizing.Rule(5, 1, 14, True, 20)
 
 
 def _reads(monkeypatch, documents: dict[str, dict], fails: str = "") -> list[str]:
@@ -541,28 +418,16 @@ def _reads(monkeypatch, documents: dict[str, dict], fails: str = "") -> list[str
     return read
 
 
+# The sizes auto-scaling once kept the main server between are saved with it, as production has them.
 SAVED = {"autoscale": True, "autoscale_ceiling": "n2-highmem-32", "autoscale_spare_percent": 0}
 
 
-def test_the_rule_reads_its_settings_in_one_read(monkeypatch):
+def test_the_rule_reads_its_settings_in_one_read_and_a_saved_largest_size_is_no_part_of_it(monkeypatch):
     read = _reads(monkeypatch, {"advanced": SAVED})
-    assert sizing.rule() == sizing.Rule(10, 2, 28, True, "n2-highmem-32", None, 0)
-    assert sorted(read) == ["advanced", "machine_prices"]
+    assert sizing.rule() == sizing.Rule(10, 2, 28, True, 0)
+    assert read == ["advanced"]
 
 
-@pytest.mark.parametrize("fails", ["advanced", "machine_prices"])
-def test_settings_that_cannot_be_read_never_leave_auto_scaling_on_with_no_largest_size(monkeypatch, fails):
-    """A read for each setting let one that failed lift the largest size alone: on, and no limit."""
-    _reads(monkeypatch, {"advanced": SAVED}, fails=fails)
-    by = sizing.rule()
-    assert by == sizing.Rule(10, 2, 28, False, None, None, 15)
-    assert not by.on
-
-
-@pytest.mark.parametrize("bad", [5, "not a machine type!"])
-def test_a_stored_largest_size_a_save_would_refuse_stands_for_the_vms_own(monkeypatch, bad):
-    _reads(monkeypatch, {"advanced": {**SAVED, "autoscale_ceiling": bad}})
-    by = sizing.rule()
-    assert by.on and by.ceiling == str(bad)
-    sizes = [sizing.Priced("e2-highmem-16", 12, Decimal("0.72")), sizing.Priced("n2-highmem-48", 44, Decimal("3.14"))]
-    assert sizing.bounds(by, sizes, machine.Size("e2-highmem-16", 12)).most == 12
+def test_auto_scaling_is_off_while_its_settings_cannot_be_read(monkeypatch):
+    _reads(monkeypatch, {"advanced": SAVED}, fails="advanced")
+    assert sizing.rule() == sizing.Rule(10, 2, 28, False, 15)

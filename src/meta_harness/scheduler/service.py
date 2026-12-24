@@ -127,6 +127,7 @@ def create_app(
     async def look_turn() -> None:
         # An agent removes the runs this list lacks. So when it cannot be read, no server is asked.
         await servers.look(await asyncio.to_thread(slots.placed))
+        await asyncio.to_thread(servers.tell_changes, admission.events)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

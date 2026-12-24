@@ -4,16 +4,14 @@
     GET  /v1/costs/harnesses  the same work's cost on other coding harnesses (admins, compare.py)
     POST /v1/costs/harvest    harvest every source now (admins)
     POST /v1/costs/sizes      record a change of the VM's size from before the planner recorded it (admins)
-    GET  /v1/costs/scale      each machine type's run slots and cost, the size the VM's demand calls for and its
-                              resizes, for the Scale and cost page (everyone, scale.py)
-    GET  /v1/costs/scale/now  what fills the VM now, for the same page (everyone, scale.py)
+    GET  /v1/costs/scale      each machine type's run slots and cost, how many servers the work needs and the ones added
+                              and removed, for the Scale and cost page (everyone, scale.py)
+    GET  /v1/costs/scale/now  what fills the servers now, for the same page (everyone, scale.py)
     GET  /v1/costs/scale/servers  each server and its task sandboxes in use, for the same page (everyone, scale.py)
-    POST /v1/costs/scale/restart  ask the VM to run at a machine type, and start a deploy (admins, restart.py)
-    POST /v1/costs/scale/move-now   move the VM to the size Muxxy picked, with sandboxes alive too (admins,
-                                    autoscale.py)
-    POST /v1/costs/scale/try-again  ask again for a size Muxxy could not move the VM to (admins, autoscale.py)
+    POST /v1/costs/scale/servers  add a server that holds only task sandboxes, remove one or keep one (admins,
+                                  by_hand.py)
 
-Each answer with days carries `marks`: the changes of the VM's size in them, for the charts' lines (machine.py).
+Each answer with days carries `marks`: the changes of the servers in them, for the charts' lines (machine.py).
 
 A cost row is recorded by task, so the task's own facts that change after it spent, its issue's labels and
 its pull request's outcome, are not on the row: the planner gives them when costs are asked for (the facts
@@ -55,17 +53,18 @@ from pydantic import BaseModel
 from meta_harness import db, fallback
 from meta_harness.costs import (
     activity,
-    autoscale,
+    added,
+    by_hand,
     cloud_source,
     compare,
     gateway_source,
     machine,
     model_source,
-    restart,
     run_usage,
     scale,
 )
 from meta_harness.costs import series, store
+from meta_harness.scheduler import servers
 from meta_harness.work import Work
 from meta_harness import environment
 from meta_harness import user_keys
@@ -324,11 +323,11 @@ class SizeChange(BaseModel):
     from_slots: int | None = None
 
 
-def _vm_cost(machine_type: str) -> float | None:
-    """What the VM alone costs per month at a machine type (scale.py). None when the price list cannot be read now,
-    which is logged for System health: the change of size is recorded all the same, and says no cost."""
+def _costs(conn: psycopg.Connection, size: machine.Size) -> float | None:
+    """What the servers cost per month at a size (added.together). None when the price list cannot be read now, which is
+    logged for System health: the change of size is recorded all the same, and says no cost."""
     try:
-        return scale.vm_per_month(machine_type)
+        return added.together(added.budget(), size.machine_type, servers.disk_gib(conn), size.machine_types)
     except psycopg.Error as err:
         log.warning(
             "the machine prices could not be read for a change of the VM's size: %s", err, extra={"problem": "work"}
@@ -336,31 +335,16 @@ def _vm_cost(machine_type: str) -> float | None:
         return None
 
 
-def _size_facts(size: machine.Size, before: machine.Size, asked: restart.Ask | None = None) -> machine.Facts:
-    """The facts of a change of size (machine.py): who asked for it, and what the VM costs per month at both machine
-    types, from the price list as it is now."""
-    return machine.Facts(
-        asked_by=asked.asked_by if asked else "",
-        usd_per_month=_vm_cost(size.machine_type),
-        from_usd_per_month=_vm_cost(before.machine_type),
-    )
+def _size_facts(conn: psycopg.Connection, size: machine.Size, before: machine.Size) -> machine.Facts:
+    """The facts of a change of the main server's size (machine.py), which nobody asks for on Scale and cost: what the
+    servers cost per month after and before it, from the price list as it is now."""
+    return machine.Facts(usd_per_month=_costs(conn, size), from_usd_per_month=_costs(conn, before))
 
 
 def record_size(events: Any) -> None:
-    """Records the VM's size as the planner starts, when it differs from the last recorded (machine.py), with who asked
-    for it, and settles the size an admin or Muxxy asked for (restart.py)."""
+    """Records the main server's size as the planner starts, when it differs from the last recorded (machine.py)."""
     with Work.for_deployment("the VM's size").run(), db.session(autocommit=True) as conn:
-        now = datetime.now(UTC)
-
-        def facts(size: machine.Size, before: machine.Size) -> machine.Facts:
-            """An ask names a machine type, so a change of run slots alone is nobody's ask."""
-            moved = size.machine_type != before.machine_type
-            return _size_facts(size, before, restart.brought(conn, size.machine_type, now) if moved else None)
-
-        # The ask whose deploy brought the change is read here, before settle marks the newest ask done.
-        machine.record(conn, events, now, facts=facts)
-        if runs := machine.last(conn):
-            restart.settle(conn, runs.machine_type, now)
+        machine.record(conn, events, datetime.now(UTC), facts=lambda size, before: _size_facts(conn, size, before))
 
 
 def _everyones() -> bool:
@@ -410,9 +394,8 @@ def register(
             in_view = store.tasks(conn, first, last, {})
         return sum(1 for task_id in in_view if (known.get(task_id) or {}).get("outcome") == "merged")
 
-    scale.register(app, operator, delivered, events, tasks)
-    restart.register(app, operator, events)
-    autoscale.register(app, operator)
+    scale.register(app, operator, delivered, tasks)
+    by_hand.register(app, operator, events)
 
     def harvest_now(force: bool = False) -> dict[str, Any]:
         """Harvest every source as the deployment's own work, an admin's harvest too: it reads every task and
@@ -453,7 +436,7 @@ def register(
                 "slots is a positive whole number.", "Give the number of task sandboxes each size could run"
             )
         with Work.for_deployment("an admin's record of the VM's size").run(), db.session(autocommit=True) as conn:
-            recorded = machine.add(conn, events, sizes[0], at, sizes[1], who, _size_facts(sizes[0], sizes[1]))
+            recorded = machine.add(conn, events, sizes[0], at, sizes[1], who, _size_facts(conn, sizes[0], sizes[1]))
             found = machine.marks(conn, at.date(), at.date())
         answers.clear()
         return {"recorded": recorded, "marks": found}

@@ -203,10 +203,15 @@ ROWS = (
         {"server look": "removes what the run left there, once the server answers again"},
     ),
     Row(
-        "The server's size changes",
+        "Servers are added or removed",
         ("machine_size_changed",),
-        {VM_SIZE: "checks whether the work needs another size"},
+        {VM_SIZE: "checks whether the work needs more or fewer"},
         owes="Every sysadmin",
+    ),
+    Row(
+        "A server starts, stops answering, is ready again or is gone",
+        ("server_state_changed",),
+        {VM_SIZE: "records a server that is ready or gone, and asks for another in the place of one that stays down"},
     ),
     Row(
         "A change was saved with no event",

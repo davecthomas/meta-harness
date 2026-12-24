@@ -74,17 +74,18 @@ def test_the_console_lists_the_same_settings_with_the_same_names_and_sections():
     assert found == declared
 
 
-def test_the_console_knows_which_size_the_auto_scaling_reason_is_about():
-    """That reason names no setting's key, so the console finds the field by how the reason starts (`refused`)."""
-    [(key, start)] = re.findall(r'key: "(\w+)".*refused: "([^"]+)"', CONSOLE_LIST.read_text(encoding="utf-8"))
-    assert key == "autoscale_floor" and advanced.PICK_FLOOR.startswith(start)
-
-
-def test_the_console_says_what_the_empty_field_of_a_choice_with_no_default_means():
-    """An empty choice reads as its default (`empty` in advanced.ts), so one with none needs a word of its own."""
-    words = dict(re.findall(r'key: "(\w+)".*empty: "([^"]+)"', CONSOLE_LIST.read_text(encoding="utf-8")))
+def test_a_choice_has_a_default_for_its_empty_field_to_say():
     choices = [setting for setting in advanced.SETTINGS.values() if setting.type == advanced.CHOICE]
-    assert set(words) == {setting.key for setting in choices if setting.default() is None}
+    assert choices and all(setting.default() is not None for setting in choices)
+
+
+def test_settings_that_are_gone_load_with_the_document_that_names_them_and_the_console_drops_the_same_ones():
+    """Production's document names the two sizes auto-scaling kept the main server between, with the switch on."""
+    saved = {"autoscale": True, "autoscale_ceiling": "n2-highmem-64", "autoscale_floor": 5}
+    assert advanced.check(saved) == []
+    assert not set(advanced.REMOVED) & set(advanced.SETTINGS)
+    [listed] = re.findall(r"ADVANCED_REMOVED = \[(.*)\]", CONSOLE_LIST.read_text(encoding="utf-8"))
+    assert tuple(json.loads(f"[{listed}]")) == advanced.REMOVED
 
 
 def test_a_reader_gets_the_documents_value_else_the_default(monkeypatch):
@@ -483,8 +484,6 @@ TAKEN = {
     "autoscale_spare_percent": (0, 0),
     "autoscale": (True, True),
     "added_servers_month_usd": (0, 0),
-    "autoscale_ceiling": ("n2-highmem-32", "n2-highmem-32"),
-    "autoscale_floor": ("e2-highmem-8", "e2-highmem-8"),
     "merge_wait_minutes": (0, 0),
     "file_headers": (False, False),
     "file_header_text": ("Made in $run_id by $candidate.", "Made in $run_id by $candidate."),
@@ -521,8 +520,6 @@ REFUSED = {
     "autoscale_spare_percent": (-1, 101, 2.5, "15"),
     "autoscale": ("on", 1, None),
     "added_servers_month_usd": (-1, 1501, 300.5, "300", True),
-    "autoscale_ceiling": (32, "the big one", "", None),
-    "autoscale_floor": (["e2-highmem-8"], "E2 highmem 8"),
     "merge_wait_minutes": (-1, 1.5),
     "file_headers": ("true", None),
     "file_header_text": ("", "Made in $where.", "Cost $5", 5),
@@ -554,26 +551,23 @@ def test_a_setting_reads_its_default_until_a_value_is_saved_then_the_value_on_th
 
 
 def test_settings_read_together_come_from_one_read_or_are_all_their_defaults(monkeypatch):
-    keys = ("autoscale", "autoscale_ceiling", "autoscale_spare_percent")
-    saved = {"autoscale": True, "autoscale_ceiling": "n2-highmem-32", "autoscale_spare_percent": 0}
+    keys = ("autoscale", "max_usd_by_size", "autoscale_spare_percent")
+    saved = {"autoscale": True, "max_usd_by_size": {"small": "4.00"}, "autoscale_spare_percent": 0}
     read: list[str] = []
 
     def current(kind: str) -> dict:
         read.append(kind)
-        if kind == "machine_prices" and len(read) > 2:
+        if kind == "task_policy" and len(read) > 2:
             raise RuntimeError("the database cannot be reached")
         return saved if kind == "advanced" else {}
 
     monkeypatch.setattr(store, "current_document", current)
     found, document = advanced.values(*keys)
     assert found == {key: advanced.resolved(advanced.SETTINGS[key], saved, {})[0] for key in keys}
-    assert found["autoscale"] is True and found["autoscale_ceiling"] == "n2-highmem-32" and document == saved
-    assert sorted(read) == ["advanced", "machine_prices"]
-    # One document that cannot be read gives every default, never the saved switch beside a missing size.
-    assert advanced.values(*keys) == (
-        {"autoscale": False, "autoscale_ceiling": None, "autoscale_spare_percent": 15},
-        None,
-    )
+    assert found["autoscale"] is True and found["max_usd_by_size"] == {"small": Decimal("4.00")} and document == saved
+    assert sorted(read) == ["advanced", "task_policy"]
+    # One document that cannot be read gives every default, never the saved switch beside a missing limit.
+    assert advanced.values(*keys) == ({"autoscale": False, "max_usd_by_size": {}, "autoscale_spare_percent": 15}, None)
 
 
 @pytest.mark.parametrize("key", sorted(REFUSED))
@@ -692,66 +686,6 @@ def test_a_choice_setting_serves_every_value_a_save_takes():
     ]
 
 
-PRICES = {
-    "region": "us-central1",
-    "machines": [
-        {"machine_type": "e2-highmem-8", "vcpus": 8, "memory_gib": 64, "usd_per_hour": "0.36"},
-        {"machine_type": "e2-highmem-16", "vcpus": 16, "memory_gib": 128, "usd_per_hour": "0.72"},
-        {"machine_type": "n2-highmem-32", "vcpus": 32, "memory_gib": 256, "usd_per_hour": "2.10"},
-    ],
-}
-PRICED = {"machine_prices": PRICES, "profiles": {"profiles": {"lean": {"resources": {"memory_gb": 6}}}}}
-
-
-def test_auto_scaling_turns_on_with_no_size_set_and_a_smallest_size_holds_no_more_than_the_largest():
-    def refused(**document: object) -> list[str]:
-        return advanced.check(document, PRICED)
-
-    assert refused(autoscale=True) == []
-    assert refused(autoscale=True, autoscale_floor="e2-highmem-8") == []
-    assert refused(autoscale=True, autoscale_ceiling="n2-highmem-32") == []
-    sizes = {"autoscale_ceiling": "e2-highmem-16", "autoscale_floor": "n2-highmem-32"}
-    for on in (True, False):
-        assert refused(autoscale=on, **sizes) == ["Fewest task sandboxes at once must be no more than the most."]
-    # The same size as both keeps the VM at it.
-    assert refused(autoscale=True, autoscale_ceiling="n2-highmem-32", autoscale_floor="n2-highmem-32") == []
-
-
-def test_the_sizes_are_picked_from_machine_prices_and_one_it_no_longer_lists_never_stops_turning_it_off():
-    served = advanced.served({}, PRICED)
-    for key in ("autoscale_ceiling", "autoscale_floor"):
-        assert served[key]["choices"] == ["e2-highmem-8", "e2-highmem-16", "n2-highmem-32"]
-        assert served[key]["default"] is None
-    assert served["autoscale"]["default"] is False
-
-    gone = {"autoscale_ceiling": "n2-highmem-64", "autoscale_floor": "n2-highmem-48"}
-    assert advanced.check({"autoscale": False, **gone}, PRICED) == []
-    assert [reason.split(" ")[0] for reason in advanced.check({"autoscale": True, **gone}, PRICED)] == list(gone)
-    for key, name in gone.items():
-        [reason] = advanced.check({"autoscale": True, key: name}, PRICED)
-        assert reason.startswith(f"{key} must be a value from its list on the Advanced tab")
-
-
-def test_the_two_limits_serve_what_each_size_runs_and_costs_and_the_size_that_stands_for_an_empty_one():
-    small = {"machine_type": "e2-highmem-8", "slots": 4, "usd_per_month": 262.66}
-    middle = {"machine_type": "e2-highmem-16", "slots": 12, "usd_per_month": 525.31}
-    large = {"machine_type": "n2-highmem-32", "slots": 28, "usd_per_month": 1532.16}
-    served = advanced.served({}, PRICED)
-    ceiling, floor = served["autoscale_ceiling"], served["autoscale_floor"]
-    assert ceiling["servers"] == floor["servers"] == [small, middle, large]
-    assert (ceiling["automatic"], floor["automatic"]) == (large, small)
-    # Only these two pick a size of server.
-    assert [key for key, entry in served.items() if "servers" in entry] == ["autoscale_ceiling", "autoscale_floor"]
-    # A saved limit leaves its own empty field as it was, and a size it rules out never stands for the other.
-    saved = advanced.served({"autoscale_ceiling": "e2-highmem-16"}, PRICED)
-    assert (saved["autoscale_ceiling"]["automatic"], saved["autoscale_floor"]["automatic"]) == (large, small)
-    dear = {**PRICES, "machines": [{**m, "usd_per_hour": "9"} for m in PRICES["machines"][:2]] + PRICES["machines"][2:]}
-    kept = advanced.served({"autoscale_ceiling": "e2-highmem-16"}, {**PRICED, "machine_prices": dear})
-    assert kept["autoscale_floor"]["automatic"]["machine_type"] == "e2-highmem-16"
-    none = advanced.served({}, {**PRICED, "machine_prices": {"machines": []}})["autoscale_floor"]
-    assert (none["servers"], none["automatic"]) == ([], None)
-
-
 def test_the_spare_room_is_15_percent_until_a_sysadmin_changes_it(monkeypatch):
     _documents(monkeypatch, {"advanced": {}})
     assert advanced.value("autoscale_spare_percent") == 15
@@ -760,10 +694,6 @@ def test_the_spare_room_is_15_percent_until_a_sysadmin_changes_it(monkeypatch):
     assert advanced.check({"autoscale_spare_percent": 101}) == ["autoscale_spare_percent is 101%, above 100%. Lower it"]
 
 
-def test_a_saved_size_machine_prices_no_longer_lists_is_read_as_it_was_saved(monkeypatch):
-    """The size rule must know which size it was, to stop at the VM's size and say which to pick again."""
-    _documents(monkeypatch, {"advanced": {"autoscale_ceiling": "n2-highmem-64"}, "machine_prices": PRICES})
-    assert advanced.value("autoscale_ceiling") == "n2-highmem-64" and fallback.DEFAULTED == {}
-    # A switch that is neither true nor false reads as off.
-    _documents(monkeypatch, {"advanced": {"autoscale": "yes"}, "machine_prices": PRICES})
+def test_an_auto_scaling_switch_that_is_neither_on_nor_off_reads_as_off(monkeypatch):
+    _documents(monkeypatch, {"advanced": {"autoscale": "yes"}})
     assert advanced.value("autoscale") is False and "advanced.autoscale" in fallback.DEFAULTED

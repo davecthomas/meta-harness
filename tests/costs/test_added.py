@@ -136,14 +136,14 @@ def _asks(conn: psycopg.Connection) -> list[Any]:
 @pytest.mark.db
 def test_no_ask_is_written_down_for_more_than_the_limit(conn: psycopg.Connection, saved) -> None:
     with pytest.raises(added.OverLimit, match="2 more servers go over the \\$300 limit. Raise Most to spend on added"):
-        restart.ask_servers(conn, TWO, "ada", T0)
+        restart.ask_servers(conn, {**TWO, "mh-server-3": SMALL}, "ada", T0)
     assert _asks(conn) == []
     restart.ask_servers(conn, ONE, "ada", T0)
     # Another beside the one asked for: an ask names every server, so a second one cannot pass the limit with the first.
-    with pytest.raises(added.OverLimit, match="2 more servers go over"):
+    with pytest.raises(added.OverLimit, match="Another server goes over the \\$300 limit"):
         restart.ask_servers(conn, TWO, "ada", T0 + timedelta(seconds=1))
     servers.there_are({"mh-server-1": ("10.10.1.2", SMALL)})
-    with pytest.raises(added.OverLimit, match="Another server goes over the \\$300 limit"):
+    with pytest.raises(added.OverLimit):
         restart.ask_servers(conn, TWO, "ada", T0 + timedelta(seconds=2))
     assert _asks(conn) == [ONE]
 

@@ -191,35 +191,6 @@ def deploy_window(state: str, deploy_id: str, commit: str, outcome: str, since: 
     deploys.send(clients.events("deploy"), state, deploy_id, commit, outcome, since)
 
 
-@deploy.command("size")
-@click.option(
-    "--minutes",
-    type=click.IntRange(min=1),
-    default=None,
-    help="How long this deploy's drain may last. Without it, an ask that waits for a quiet moment goes on waiting.",
-)
-def deploy_size(minutes: int | None) -> None:
-    """Print the machine type an admin asked the server to run at, and count the deploy's try (costs/restart.py).
-    Prints nothing when no ask is open. For an ask that waits for a quiet moment, it prints the type only when no
-    task sandbox is alive, and leaves the drain on so none starts before the server moves. The deploy runs it over IAP
-    SSH before it plans the server (deploy/vm/size.sh)."""
-    from datetime import UTC, datetime
-
-    from meta_harness import db
-    from meta_harness.costs import restart
-    from meta_harness.scheduler import drain
-    from meta_harness.work import Work
-
-    events = clients.events("scheduler")
-    with (
-        Work.for_deployment("a deploy's read of the size an admin asked for").run(),
-        db.session(autocommit=True) as conn,
-    ):
-        quiet = (lambda: drain.quiet(conn, events, minutes)) if minutes else None
-        click.echo(restart.for_deploy(conn, datetime.now(UTC), quiet))
-    _send_what_changed(events)
-
-
 def _servers_there(_: click.Context, __: click.Parameter, value: str | None) -> dict[str, tuple[str, str]] | None:
     """The added servers a deploy found on Google Cloud, by name: each one's address and machine type."""
     if value is None:

@@ -1,39 +1,48 @@
-"""Auto-scaling: the planner's pass that asks for the VM's next size at a moment that stops no run, the buttons a
-sysadmin has on it, and what the Scale and cost page and the needs read of it."""
+"""Auto-scaling: the planner's pass over the servers that hold only task sandboxes. It settles, asks, replaces and
+starts deploys, with auto-scaling on or off, never past the limit and never at the cost of a running task."""
 
 import asyncio
 import logging
-from datetime import UTC, date, datetime, timedelta
+from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
 
+import jsonschema
+import psycopg
 import pytest
-from fastapi import Depends, FastAPI
-from fastapi.testclient import TestClient
 
-from meta_harness import auth, code_hosts, db, migrations, said
-from meta_harness.config import store as config
-from meta_harness.costs import autoscale, machine, resizes, restart, scale, sizing
-from meta_harness.scheduler import admission, drain, slots
+from meta_harness import code_hosts, db, migrations
+from meta_harness.costs import added, autoscale, fleet, machine, restart, sizing
+from meta_harness.events import types
+from meta_harness.scheduler import servers
 
-from .test_sizing import SIZES, VM, Events, record
+from .added_servers import (
+    HOUR,
+    KINDS,
+    MINUTE,
+    NOW,
+    SMALL,
+    Planner,
+    asks,
+    deploy_ends,
+    deploy_takes,
+    ends,
+    gone,
+    holds,
+    one_main_server,
+    recorded,
+    there,
+    wants,
+)
 
 pytestmark = pytest.mark.db
 
-NOW = datetime(2026, 12, 10, 18, tzinfo=UTC)
-HOUR = timedelta(hours=1)
-LARGE = machine.Size("n2-highmem-32", 28)
-SMALL = machine.Size("e2-highmem-8", 4)
-TABLES = (
-    "scheduler.demand_minute",
-    "scheduler.sandbox_slot",
-    "costs.size_plan",
-    "costs.machine_size",
-    "costs.size_ask",
-)
+ONE, TWO, THREE = "mh-server-1", "mh-server-2", "mh-server-3"
+DAY = timedelta(hours=24)
 
 
 @pytest.fixture(scope="module", autouse=True)
-def migrated():
+def migrated() -> None:
     try:
         with db.connect() as conn:
             migrations.apply(conn)
@@ -42,565 +51,525 @@ def migrated():
 
 
 @pytest.fixture
-def conn():
-    with db.connect(autocommit=True) as conn:
-        for table in TABLES:
-            conn.execute(f"DELETE FROM {table}")
-        # A drain that a deploy ended in another file's test is later than NOW, so it would end this file's deploys.
-        admission.set_draining(False, "test", None)
+def conn() -> Iterator[psycopg.Connection]:
+    with one_main_server() as conn:
         yield conn
-        for table in TABLES:
-            conn.execute(f"DELETE FROM {table}")
-        admission.set_draining(False, "test", None)
-
-
-class Planner:
-    """The planner's pass at a time the test sets, with every deploy it starts."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.now = NOW
-        self.settings: dict[str, Any] = {"on": True, "ceiling": "n2-highmem-48", "floor": None}
-        self.events = Events()
-        self.deploys: list[dict[str, str]] = []
-        self.github: Exception | None = None
-        planner = self
-
-        class Clock(datetime):
-            @classmethod
-            def now(cls, tz: Any = None) -> datetime:
-                return planner.now
-
-        async def start_workflow(host: Any, repo: str, workflow: str, branch: str, inputs: dict[str, str]) -> None:
-            planner.deploys.append(inputs)
-            if planner.github:
-                raise planner.github
-
-        monkeypatch.setattr(autoscale, "datetime", Clock)
-        monkeypatch.setattr(restart, "datetime", Clock)
-        monkeypatch.setattr(sizing, "rule", lambda: sizing.Rule(10, 2, 28, **planner.settings))
-        monkeypatch.setattr(sizing, "priced", lambda: SIZES)
-        monkeypatch.setattr(restart, "own_repo", lambda: ("octo/muxxy", ""))
-        monkeypatch.setattr(code_hosts.GitHub, "start_workflow", start_workflow)
-
-    def turn(self, after: timedelta = timedelta(0)) -> str:
-        """Runs the pass, after some time. Returns what the last event says the move waits for."""
-        self.now += after
-        asyncio.run(autoscale.turn(self.events))
-        return self.events.sent[-1][1]["waits"] if self.events.sent else ""
 
 
 @pytest.fixture
-def planner(conn, monkeypatch) -> Planner:
+def planner(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> Planner:
     return Planner(monkeypatch)
 
 
-def _wants(conn: Any, sandboxes: int, days: int = 28, today: date = NOW.date()) -> None:
-    """The work wanted this many sandboxes on each of the last days."""
-    conn.execute("DELETE FROM scheduler.demand_minute")
-    for n in range(days):
-        record(conn, today - timedelta(days=n), sandboxes)
+def _sizes(conn: psycopg.Connection) -> list[tuple[Any, ...]]:
+    """Each size recorded: the main server's machine type, what all the servers hold, and the added ones' names."""
+    rows = conn.execute("SELECT machine_type, slots, servers FROM costs.machine_size ORDER BY changed_at").fetchall()
+    return [(kind, slots, sorted(added or {})) for kind, slots, added in rows]
 
 
-def _vm(conn: Any, size: machine.Size, at: datetime) -> None:
-    machine.add(conn, Events(), size, at, machine.last(conn), "x")
+def _stands(conn: psycopg.Connection, planner: Planner) -> autoscale.Standing:
+    found = fleet.read(conn, planner.now)
+    assert found is not None
+    return autoscale.standing(found, sizing.kept(conn), sizing.rule())
 
 
-def _sandbox(run_id: str = "r-1") -> None:
-    slots.ask(run_id)
+# What production does once this is deployed: auto-scaling is on, with the main server alone, which holds 12.
 
 
-def _asks(conn: Any) -> list[tuple]:
-    return conn.execute(
-        "SELECT machine_type, asked_by, when_quiet, outcome FROM costs.size_ask ORDER BY asked_at"
-    ).fetchall()
+def test_production_adds_no_server_while_the_main_one_holds_the_demand_and_its_spare(conn, planner):
+    planner.spare = 15
+    wants(conn, 10)
+    for _ in range(4):
+        assert planner.turn(after=DAY) == ""
+    assert asks(conn) == [] and planner.deploys == []
 
 
-def _quiet_deploy(conn: Any, now: datetime) -> str:
-    """A deploy reads the ask, and starts a drain when the moment is quiet."""
-    return restart.for_deploy(conn, now, lambda: drain.quiet(conn, Events(), 60))
+def test_production_cancels_an_open_ask_to_resize_the_main_server_and_no_deploy_takes_it(conn, planner):
+    conn.execute(
+        "INSERT INTO costs.size_ask (asked_at, machine_type, asked_by, when_quiet) VALUES (%s, 'n2-highmem-32', %s, true)",
+        (NOW - HOUR, restart.AUTO),
+    )
+    wants(conn, 10)
+    assert planner.turn() == ""
+    [row] = conn.execute("SELECT machine_type, outcome, tries FROM costs.size_ask").fetchall()
+    assert row == ("n2-highmem-32", "canceled", 0)
+    assert deploy_takes(conn, NOW) is None and planner.deploys == []
+
+
+@pytest.mark.parametrize("sandboxes", [0, 1, 3, 10])
+def test_production_never_makes_the_main_server_smaller(conn, planner, sandboxes):
+    """The rule before this picked a smaller machine for this demand, which restarts the main server."""
+    wants(conn, sandboxes)
+    planner.turn()
+    planner.turn(after=DAY)
+    assert conn.execute("SELECT count(*) FROM costs.size_ask").fetchone() == (0,)
+    assert planner.deploys == [] and _sizes(conn) == [("e2-highmem-16", 12, [])]
+
+
+def test_production_adds_one_server_when_the_demand_calls_for_it_and_leaves_the_main_one_alone(conn, planner):
+    """11 task sandboxes and 15% more is 13, one more than the main server holds. The $300 limit holds one server."""
+    planner.spare = 15
+    wants(conn, 11, days=7)
+    assert planner.turn() == "adding"
+    assert asks(conn) == [([ONE], "auto-scaling", None)]
+    # The deploy is given no machine type, so it keeps the main server's.
+    assert planner.deploys == [{}]
+    [event] = planner.sent("vm_size_planned")
+    assert (event["machine_type"], event["from_machine_type"]) == ("e2-highmem-16", "e2-highmem-16")
+    assert (event["slots"], event["from_slots"], event["waits"]) == (19, 12, "adding")
+
+    # However much the work wants, the limit holds.
+    wants(conn, 60)
+    assert planner.turn(after=MINUTE) == "adding"
+    assert deploy_takes(conn, planner.now) == {ONE: SMALL}
+    there(conn, ONE)
+    assert planner.turn(after=10 * MINUTE) == "limit"
+    planner.turn(after=3 * DAY)
+    assert asks(conn) == [([ONE], "auto-scaling", "done")] and len(planner.deploys) == 1
+    assert _sizes(conn) == [("e2-highmem-16", 12, []), ("e2-highmem-16", 19, [ONE])]
 
 
 # With the switch off.
 
 
-def test_with_auto_scaling_off_a_larger_pick_makes_no_ask_and_starts_no_deploy(conn, planner):
-    planner.settings = {"on": False, "ceiling": None, "floor": None}
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 14)
-    assert planner.turn() == "off"
-    for _ in range(3):
-        planner.turn(after=25 * HOUR)
-    plan = sizing.kept(conn)
-    assert plan is not None and plan.machine_type == "n2-highmem-32" and plan.grow_since is None
-    assert _asks(conn) == [] and planner.deploys == []
-    # The one difference is the word the event carries.
-    assert [payload["waits"] for _, payload in planner.events.sent] == ["off"]
+def test_with_auto_scaling_off_nothing_is_asked_for_whatever_the_work_needs(conn, planner):
+    planner.on = False
+    wants(conn, 14)
+    assert planner.turn() == "off_more"
+    there(conn, ONE)
+    recorded(conn, ONE)
+    wants(conn, 3)
+    assert planner.turn(after=DAY) == "off_less"
+    assert asks(conn) == [] and planner.deploys == []
 
 
-# Growing.
+# Adding.
 
 
-def test_muxxy_asks_at_the_first_pass_with_no_sandbox_alive(conn, planner):
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 14, days=7)
-    _sandbox()
-    assert planner.turn() == "quiet"
-    assert planner.turn(after=timedelta(minutes=5)) == "quiet"
-    assert _asks(conn) == [] and planner.deploys == []
-
-    slots.release("r-1")
-    assert planner.turn(after=timedelta(minutes=5)) == "deploy"
-    assert _asks(conn) == [("n2-highmem-32", "auto-scaling", True, None)]
-    assert planner.deploys == [{}], "the deploy is given no size, so it reads the ask and looks again"
-    # The pass started no drain: only the deploy does.
-    with db.connect() as other:
-        row = other.execute("SELECT draining FROM scheduler.kill_switch WHERE id = 1").fetchone()
-    assert not (row and row[0])
-
-    # The deploy applies it, and the planner starts on the new size.
-    assert _quiet_deploy(conn, planner.now) == "n2-highmem-32"
-    _vm(conn, LARGE, planner.now)
-    restart.settle(conn, "n2-highmem-32", planner.now)
-    assert planner.turn(after=HOUR) == ""
-    assert _asks(conn) == [("n2-highmem-32", "auto-scaling", True, "done")] and len(planner.deploys) == 1
+def test_a_server_is_added_while_tasks_run_and_no_run_is_waited_for(conn, planner):
+    holds(conn, "control", "r-1")
+    wants(conn, 14, days=7)
+    assert planner.turn() == "adding"
+    assert planner.deploys == [{}] and deploy_takes(conn, planner.now) == {ONE: SMALL}
+    row = conn.execute("SELECT draining FROM scheduler.kill_switch WHERE id = 1").fetchone()
+    assert not (row and row[0]), "and no drain keeps a task from starting"
 
 
-def test_a_grow_with_no_quiet_moment_stops_waiting_for_one_after_a_day_and_not_before(conn, planner):
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 14, days=7)
-    _sandbox()
+def test_an_ask_is_done_once_its_servers_are_ready_and_no_deploy_takes_it_again(conn, planner):
+    wants(conn, 14, days=7)
     planner.turn()
-    assert planner.turn(after=24 * HOUR - timedelta(minutes=1)) == "quiet"
-    assert _asks(conn) == [] and planner.deploys == []
-    assert planner.turn(after=timedelta(minutes=1)) == "deploy"
-    assert _asks(conn) == [("n2-highmem-32", "auto-scaling", False, None)] and planner.deploys == [{}]
+    assert deploy_takes(conn, planner.now) == {ONE: SMALL}
+    there(conn, ONE, "starting", since=planner.now)
+    assert planner.turn(after=5 * MINUTE) == "adding", "it is there, and not ready"
+    assert planner.sent("machine_size_changed") == []
+
+    there(conn, ONE)
+    assert planner.turn(after=5 * MINUTE) == ""
+    assert asks(conn) == [([ONE], "auto-scaling", "done")]
+    assert _sizes(conn)[-1] == ("e2-highmem-16", 19, [ONE])
+    [event] = planner.sent("machine_size_changed")
+    assert event == {
+        "changed_at": planner.now.isoformat(),
+        "machine_type": "e2-highmem-16",
+        "slots": 19,
+        "servers": {ONE: {"machine_type": SMALL, "slots": 7}},
+        "from_machine_type": "e2-highmem-16",
+        "from_slots": 12,
+        "from_servers": {},
+        "asked_by": "auto-scaling",
+        "usd_per_month": 821.39,
+        "from_usd_per_month": 542.57,
+    }
+    jsonschema.validate(event, types.by_key()[("machine_size_changed", 3)].json_schema)
+    # A task policy that allowed all 12 goes on allowing all there are.
+    assert planner.policies == [(12, 19)]
+
+    # Merge after merge, the deploys keep the servers there are, and the ask stays done.
+    for n in range(5):
+        assert deploy_takes(conn, planner.now + n * HOUR) is None
+    planner.turn(after=DAY)
+    assert asks(conn) == [([ONE], "auto-scaling", "done")] and len(planner.sent("machine_size_changed")) == 1
 
 
-def test_an_open_ask_that_found_no_quiet_moment_is_the_one_that_stops_waiting(conn, planner):
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 14, days=7)
+def test_the_deploy_of_a_merge_applies_an_open_ask_before_muxxys_own(conn, planner):
+    wants(conn, 14, days=7)
+    planner.github = code_hosts.CodeHostError("GitHub POST answered 502", True, 502)
+    assert planner.turn() == "add_waits"
+    assert _stands(conn, planner).after == NOW + DAY
+    assert deploy_takes(conn, NOW + HOUR) == {ONE: SMALL}, "a merge an hour later"
+    there(conn, ONE, since=NOW + HOUR)
+    assert planner.turn(after=2 * HOUR) == "" and len(planner.deploys) == 1
+
+
+def test_a_turn_waits_for_the_size_the_planner_started_on(conn, planner):
+    """Or the first turn after the main server was resized would count with what it held before."""
+    wants(conn, 14, days=7)
+
+    async def start() -> None:
+        async def size() -> None:
+            await asyncio.sleep(0.05)
+            larger = machine.Size("n2-highmem-32", 28)
+            await asyncio.to_thread(machine.write, conn, larger, NOW - HOUR, machine.last(conn), "planner")
+
+        await autoscale.turn(planner.events, asyncio.create_task(size()))
+
+    asyncio.run(start())
+    assert planner.deploys == [] and asks(conn) == []
+
+
+# At most one deploy started by Muxxy itself in 24 hours.
+
+
+def test_muxxy_starts_no_second_deploy_in_a_day_for_more_servers_or_after_a_restart(conn, planner, monkeypatch):
+    planner.limit = 1500
+    wants(conn, 14, days=7)
     planner.turn()
-    # A sandbox started while the deploy got ready, so it applied nothing and counted no try.
-    _sandbox()
-    assert _quiet_deploy(conn, NOW + timedelta(minutes=20)) == ""
-    assert planner.turn(after=HOUR) == "quiet"
-    slots.release("r-1")
-    assert planner.turn(after=HOUR) == "quiet" and len(planner.deploys) == 1, "one deploy in 24 hours"
-    _sandbox()
-    assert planner.turn(after=22 * HOUR) == "deploy"
-    assert _asks(conn) == [("n2-highmem-32", "auto-scaling", False, None)] and planner.deploys == [{}, {}]
-
-
-def test_muxxy_starts_no_second_deploy_in_a_day_even_for_another_size_or_after_a_restart(conn, planner, monkeypatch):
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 14, days=7)
-    planner.turn()
-    assert planner.deploys == [{}]
-    # The work now calls for a larger size still: the ask is another, and waits for its deploy. A planner that has
-    # just started knows of the last one from the database.
-    _wants(conn, 33, days=7)
-    fresh = Planner(monkeypatch)
-    fresh.now = NOW
-    assert fresh.turn(after=23 * HOUR) == "quiet"
-    assert _asks(conn) == [
-        ("n2-highmem-32", "auto-scaling", True, "canceled"),
-        ("n2-highmem-48", "auto-scaling", True, None),
-    ]
-    assert fresh.deploys == []
-    fresh.turn(after=HOUR)
-    assert fresh.deploys == [{}]
+    deploy_takes(conn, planner.now)
+    there(conn, ONE)
+    # The work now calls for one more. A planner that has just started knows of the last deploy from the database.
+    wants(conn, 26, days=7)
+    fresh = Planner(monkeypatch, limit=1500)
+    assert fresh.turn(after=HOUR) == "add_waits"
+    assert asks(conn)[-1] == ([ONE, TWO], "auto-scaling", None) and fresh.deploys == []
+    assert _stands(conn, fresh).after == NOW + DAY
+    assert fresh.turn(after=22 * HOUR + 59 * MINUTE) == "add_waits" and fresh.deploys == []
+    assert fresh.turn(after=MINUTE) == "adding" and fresh.deploys == [{}]
 
 
 def test_a_deploy_github_would_not_start_counts_and_is_tried_again_a_day_later(conn, planner, caplog):
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 14, days=7)
+    wants(conn, 14, days=7)
     planner.github = code_hosts.CodeHostError("GitHub POST answered 502", True, 502)
     with caplog.at_level(logging.WARNING, logger="meta_harness.costs"):
         planner.turn()
         planner.turn(after=HOUR)
-    assert [r.message for r in caplog.records] == ["could not start a deploy for a new size: GitHub POST answered 502"]
-    assert len(planner.deploys) == 1 and restart.open_ask(conn) is not None
+    assert [r.message for r in caplog.records] == [
+        "could not start a deploy for the added servers: GitHub POST answered 502"
+    ]
+    assert len(planner.deploys) == 1 and asks(conn) == [([ONE], "auto-scaling", None)]
     planner.github = None
     planner.turn(after=23 * HOUR)
     assert len(planner.deploys) == 2
 
 
-def test_a_turn_waits_for_the_size_the_planner_started_on(conn, planner):
-    """Or the first turn after a resize would read the size from before, and ask for the same move again."""
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 14, days=7)
-
-    async def start() -> None:
-        async def size() -> None:
-            await asyncio.sleep(0.05)
-            await asyncio.to_thread(_vm, conn, LARGE, NOW)
-
-        await autoscale.turn(planner.events, asyncio.create_task(size()))
-
-    asyncio.run(start())
-    assert planner.deploys == [] and _asks(conn) == []
+# Removing.
 
 
-# Shrinking.
+def _two_servers(conn: psycopg.Connection, runs: tuple[int, int] = (0, 0)) -> None:
+    there(conn, ONE, runs=runs[0])
+    there(conn, TWO, runs=runs[1])
+    recorded(conn, ONE, TWO)
 
 
-def test_a_smaller_size_is_asked_for_once_every_day_is_recorded_and_always_waits_for_a_quiet_moment(conn, planner):
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 3, days=27)
+def test_a_server_is_removed_once_every_day_is_recorded_and_the_others_hold_the_work(conn, planner):
+    planner.limit = 1500
+    _two_servers(conn)
+    wants(conn, 14, days=27)
     assert planner.turn() == "days"
-    assert _asks(conn) == [] and planner.deploys == []
+    assert asks(conn) == [] and planner.deploys == []
 
-    _wants(conn, 3)
-    _sandbox()
-    assert planner.turn() == "quiet"
-    for day in (1, 2, 3):
-        record(conn, NOW.date() + timedelta(days=day), 3)
-        assert planner.turn(after=24 * HOUR) == "quiet"
-    assert _asks(conn) == [] and planner.deploys == []
-
-    slots.release("r-1")
-    assert planner.turn(after=HOUR) == "deploy"
-    assert _asks(conn) == [("e2-highmem-8", "auto-scaling", True, None)]
-    _sandbox()
-    assert _quiet_deploy(conn, planner.now) == ""
-    for day in (4, 5):
-        record(conn, NOW.date() + timedelta(days=day), 3)
-        planner.turn(after=24 * HOUR)
-    assert _asks(conn) == [("e2-highmem-8", "auto-scaling", True, None)], "it never loses when_quiet"
-    assert len(planner.deploys) == 1
+    wants(conn, 20)
+    assert planner.turn(after=MINUTE) == "", "the main server and one more hold 19"
+    wants(conn, 19)
+    assert planner.turn(after=MINUTE) == "removing_now"
+    assert asks(conn) == [([ONE], "auto-scaling", None)], "of two with as many runs, the newest goes"
 
 
-# Canceling.
+def test_the_server_with_the_fewest_runs_goes_gets_no_new_run_and_the_deploy_waits_until_it_holds_none(conn, planner):
+    planner.limit = 1500
+    _two_servers(conn, runs=(1, 3))
+    wants(conn, 14)
+    assert planner.turn() == "removing"
+    assert asks(conn) == [([TWO], "auto-scaling", None)]
+    going = conn.execute("SELECT name FROM scheduler.server WHERE emptying_at IS NOT NULL").fetchall()
+    assert going == [(ONE,)]
+    # No deploy starts, and the deploy of a merge leaves the server where it is. Neither counts as a try.
+    for _ in range(3):
+        wants(conn, 14, today=(planner.now + DAY).date())
+        assert planner.turn(after=DAY) == "removing"
+        assert deploy_takes(conn, planner.now) is None
+    assert planner.deploys == [] and _stands(conn, planner).tasks == 1
+    assert conn.execute("SELECT tries FROM costs.size_ask").fetchone() == (0,)
+
+    ends(conn, ONE)
+    assert planner.turn(after=MINUTE) == "removing_now"
+    assert planner.deploys == [{}] and deploy_takes(conn, planner.now) == {TWO: SMALL}
+    gone(conn, ONE)
+    assert planner.turn(after=MINUTE) == ""
+    assert _sizes(conn)[-1] == ("e2-highmem-16", 19, [TWO])
+    [event] = planner.sent("machine_size_changed")
+    assert (event["slots"], event["from_slots"], sorted(event["from_servers"])) == (19, 26, [ONE, TWO])
 
 
-def test_an_ask_that_no_longer_fits_the_pick_is_canceled(conn, planner):
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 14, days=7)
+def test_the_server_that_goes_stays_the_same_while_the_runs_on_each_change(conn, planner):
+    planner.limit = 1500
+    _two_servers(conn, runs=(1, 2))
+    wants(conn, 14)
     planner.turn()
-    _wants(conn, 9, days=7)
+    ends(conn, TWO)
+    planner.turn(after=HOUR)
+    assert asks(conn) == [([TWO], "auto-scaling", None)]
+
+
+def test_a_removal_the_work_no_longer_allows_is_canceled_and_the_server_takes_runs_again(conn, planner):
+    planner.limit = 1500
+    _two_servers(conn, runs=(1, 1))
+    wants(conn, 14)
+    planner.turn()
+    wants(conn, 26)
     assert planner.turn(after=HOUR) == ""
-    assert _asks(conn) == [("n2-highmem-32", "auto-scaling", True, "canceled")]
+    assert asks(conn) == [([ONE], "auto-scaling", "canceled")]
+    assert conn.execute("SELECT count(*) FROM scheduler.server WHERE emptying_at IS NOT NULL").fetchone() == (0,)
+    assert planner.deploys == []
 
 
-def test_turning_auto_scaling_off_cancels_muxxys_ask_and_leaves_a_persons(conn, planner):
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 14, days=7)
+# The limit.
+
+
+def test_auto_scaling_adds_no_more_than_the_limit_holds(conn, planner):
+    planner.limit = 600
+    wants(conn, 60)
     planner.turn()
-    planner.settings["on"] = False
-    assert planner.turn(after=timedelta(minutes=1)) == "off"
-    assert _asks(conn) == [("n2-highmem-32", "auto-scaling", True, "canceled")]
+    assert asks(conn) == [([ONE, TWO], "auto-scaling", None)], "two cost $557.64, and the work needs seven"
+    planner.limit = 0
+    planner.turn(after=HOUR)
+    assert asks(conn)[-1][2] == "canceled" and deploy_takes(conn, planner.now) is None
 
-    restart.ask(conn, "e2-highmem-8", "ada", planner.now)
-    planner.turn(after=30 * HOUR)
-    left = restart.open_ask(conn)
-    assert left is not None and left.asked_by == "ada" and len(planner.deploys) == 1
+
+@pytest.mark.parametrize("on", [True, False])
+def test_a_limit_set_below_what_the_servers_cost_removes_servers_until_they_fit(conn, planner, on):
+    planner.on, planner.limit = on, 1500
+    _two_servers(conn, runs=(2, 1))
+    wants(conn, 26)
+    assert planner.turn() == "" and asks(conn) == []
+    planner.limit = 300
+    assert planner.turn(after=MINUTE) == "removing"
+    assert asks(conn) == [([ONE], "auto-scaling", None)], "the one with the fewest runs goes"
+    assert planner.deploys == [], "and its run ends first"
+    ends(conn, TWO)
+    assert planner.turn(after=MINUTE) == "removing_now" and planner.deploys == [{}]
+
+
+def test_a_limit_lowered_after_a_person_asked_keeps_their_ask_within_it(conn, planner):
+    planner.on, planner.limit = False, 600
+    restart.ask_servers(conn, {ONE: SMALL, TWO: SMALL}, "ada", NOW, when_quiet=True)
+    planner.limit = 300
+    assert deploy_takes(conn, NOW) is None, "a deploy that reads it before the pass does adds nothing"
+    planner.turn(after=MINUTE)
+    assert asks(conn) == [([ONE, TWO], "ada", "replaced"), ([ONE], "ada", None)]
+    assert planner.deploys == [{}], "it stays the person's, so its deploy starts at once"
+
+
+def test_a_limit_or_a_price_that_cannot_be_read_adds_no_server_and_removes_none(conn, planner, monkeypatch):
+    there(conn, ONE)
+    recorded(conn, ONE)
+    for found in (added.Budget(None, KINDS[SMALL], KINDS), added.Budget(added.Decimal(1500), KINDS[SMALL], {})):
+        monkeypatch.setattr(added, "budget", lambda: found)
+        wants(conn, 60)
+        planner.turn(after=HOUR)
+    assert asks(conn) == [] and planner.deploys == []
+
+
+# A server that is not ready for half an hour.
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_a_server_not_ready_for_half_an_hour_is_replaced_at_the_same_cost_whatever_the_switch(conn, planner, on):
+    planner.on = on
+    wants(conn, 14)
+    there(conn, ONE, "not_ready", since=NOW - 29 * MINUTE)
+    recorded(conn, ONE)
+    assert planner.turn() == "" and asks(conn) == []
+    assert planner.turn(after=MINUTE) == "adding"
+    assert asks(conn) == [([TWO], "auto-scaling", None)], "one server for the other, within the $300 limit"
+    found = _stands(conn, planner)
+    assert (found.goes, found.comes) == ((ONE,), (TWO,))
+    assert deploy_takes(conn, planner.now) == {TWO: SMALL}
+    there(conn, TWO)
+    gone(conn, ONE)
+    assert planner.turn(after=10 * MINUTE) == "" and _sizes(conn)[-1] == ("e2-highmem-16", 19, [TWO])
+
+
+def test_a_replacement_counts_toward_the_one_deploy_in_a_day_and_waits_for_the_runs_on_it(conn, planner):
+    planner.limit = 1500
+    wants(conn, 26, days=7)
+    there(conn, ONE)
+    recorded(conn, ONE)
+    planner.turn()
+    assert planner.deploys == [{}] and deploy_takes(conn, planner.now) == {ONE: SMALL, TWO: SMALL}
+    there(conn, TWO)
+    planner.turn(after=10 * MINUTE)
+    there(conn, ONE, "not_ready", since=NOW, runs=1)
+    assert planner.turn(after=HOUR) == "replacing"
+    found = _stands(conn, planner)
+    assert (found.goes, found.comes, found.after) == ((ONE,), (THREE,), NOW + DAY) and len(planner.deploys) == 1
+    assert planner.turn(after=DAY) == "replacing" and len(planner.deploys) == 1, "a run is still on it"
+    ends(conn, ONE)
+    planner.turn(after=MINUTE)
+    assert len(planner.deploys) == 2 and asks(conn)[-1] == ([TWO, THREE], "auto-scaling", None)
+
+
+def test_a_server_that_is_well_again_is_not_replaced(conn, planner):
+    wants(conn, 14)
+    planner.github = code_hosts.CodeHostError("GitHub POST answered 502", True, 502)
+    there(conn, ONE, "not_answering", since=NOW - HOUR)
+    recorded(conn, ONE)
+    assert planner.turn() == "replacing"
+    conn.execute(
+        "UPDATE scheduler.server SET ready = true, why = '', answered_at = now(), silent_since = NULL, silent_at = NULL "
+        "WHERE name = %s",
+        (ONE,),
+    )
+    servers.tell_changes(planner.events)
+    assert planner.turn(after=MINUTE) == ""
+    assert asks(conn) == [([TWO], "auto-scaling", "canceled")]
+
+
+# A server somebody deleted on Google Cloud.
+
+
+def test_a_server_deleted_by_hand_is_recorded_as_gone_and_asked_for_again_with_a_new_number(conn, planner):
+    wants(conn, 14)
+    there(conn, ONE)
+    recorded(conn, ONE)
+    assert planner.turn() == ""
+    gone(conn, ONE)
+    assert planner.turn(after=MINUTE) == "adding"
+    assert _sizes(conn)[-1] == ("e2-highmem-16", 12, [])
+    [event] = planner.sent("machine_size_changed")
+    assert event["asked_by"] == "", "nobody asked for it"
+    assert asks(conn) == [([TWO], "auto-scaling", None)]
+
+
+def test_a_half_made_server_a_person_deleted_is_made_again_by_the_next_deploy_while_its_ask_is_open(conn, planner):
+    wants(conn, 14)
+    planner.turn()
+    deploy_takes(conn, planner.now)
+    there(conn, ONE, "starting", since=NOW)
+    gone(conn, ONE)
+    # The ask is still open, so the next deploy makes it again.
+    planner.turn(after=HOUR)
+    assert asks(conn) == [([ONE], "auto-scaling", None)] and deploy_takes(conn, planner.now) == {ONE: SMALL}
 
 
 # Failing.
 
 
-def _fails(conn: Any, planner: Planner) -> None:
-    """Three deploys try Muxxy's ask, and none moves the VM."""
-    planner.turn()
+def _fails(conn: psycopg.Connection, planner: Planner) -> None:
+    """Three deploys take the ask, and none brings the servers to it."""
     for _ in range(restart.MAX_TRIES):
-        assert restart.for_deploy(conn, planner.now, lambda: True) == "n2-highmem-32"
-    planner.turn(after=restart.DEPLOY_MOST)
+        assert deploy_takes(conn, planner.now) is not None
+        planner.now += HOUR
+        deploy_ends(planner.now)
 
 
-def test_a_move_no_deploy_could_make_is_not_asked_for_again_until_try_again(conn, planner, caplog):
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 14, days=7)
+def test_a_server_no_deploy_could_add_is_not_asked_for_again_until_try_again(conn, planner, caplog):
+    wants(conn, 14, days=7)
+    planner.turn()
     with caplog.at_level(logging.ERROR, logger="meta_harness.costs"):
         _fails(conn, planner)
-    assert [r.getMessage() for r in caplog.records] == [
-        "auto-scaling could not move the VM to n2-highmem-32 in 3 deploys"
-    ]
-    assert planner.events.sent[-1][1]["waits"] == "failed"
-    planner.turn(after=72 * HOUR)
-    assert _asks(conn) == [("n2-highmem-32", "auto-scaling", True, "failed")] and len(planner.deploys) == 1
+        assert deploy_takes(conn, planner.now) is None, "no fourth deploy takes it"
+        assert planner.turn(after=MINUTE) == "failed"
+    [said] = [r.getMessage() for r in caplog.records]
+    assert said.startswith("3 deploys could not bring the added servers to what was asked for: mh-server-1 at")
+    for _ in range(3):
+        assert planner.turn(after=DAY) == "failed"
+    assert asks(conn) == [([ONE], "auto-scaling", "failed")] and len(planner.deploys) == 1
+    assert _stands(conn, planner).tries == 3
 
-    with TestClient(_app(planner), raise_server_exceptions=False) as client:
-        wrong = client.post("/v1/costs/scale/try-again", json={"machine_type": "n2-highmem-48"})
-        assert wrong.status_code == 409
-        answer = client.post("/v1/costs/scale/try-again", json={"machine_type": "n2-highmem-32"}).json()
-    assert answer["started"] is True and answer["ask"]["asked_by"] == "auto-scaling"
-    assert len(planner.deploys) == 2 and _asks(conn)[-1] == ("n2-highmem-32", "auto-scaling", False, None)
-
-
-def test_an_admins_failed_ask_keeps_its_own_error(conn, caplog):
-    restart.ask(conn, "n2-highmem-32", "ada", NOW)
-    with caplog.at_level(logging.ERROR, logger="meta_harness.costs"):
-        for _ in range(restart.MAX_TRIES + 1):
-            restart.for_deploy(conn, NOW)
-    assert [r.getMessage() for r in caplog.records] == [
-        "the VM did not move to the size an admin asked for in 3 deploys: n2-highmem-32"
-    ]
+    # The work needs it no more: there is nothing to try again.
+    wants(conn, 9, days=7, today=planner.now.date())
+    assert planner.turn(after=MINUTE) == ""
 
 
-def test_try_again_with_a_sandbox_alive_waits_for_the_first_quiet_moment(conn, planner):
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 14, days=7)
+def test_a_failed_add_stops_no_removal_the_limit_calls_for(conn, planner):
+    planner.limit = 1500
+    there(conn, ONE)
+    recorded(conn, ONE)
+    wants(conn, 26, days=7)
+    planner.turn()
     _fails(conn, planner)
-    _sandbox()
-    with TestClient(_app(planner)) as client:
-        answer = client.post("/v1/costs/scale/try-again", json={"machine_type": "n2-highmem-32"}).json()
-    assert answer["started"] is False and answer["why"] == "" and len(planner.deploys) == 1
-    assert _asks(conn)[-1] == ("n2-highmem-32", "auto-scaling", True, None)
+    assert planner.turn(after=MINUTE) == "failed"
+    planner.limit = 0
+    planner.turn(after=MINUTE)
+    assert asks(conn)[-1] == ([], "auto-scaling", None)
 
 
-# A sysadmin's buttons.
-
-
-USER = {"X-MH-Role": "user", "X-MH-Actor": "pat@example.com"}
-
-
-def _app(planner: Planner) -> FastAPI:
-    app = FastAPI(dependencies=[Depends(auth.held_to_table)])
-    said.install_scrubber(app)
-    restart.register(app, lambda: "ada", planner.events)
-    autoscale.register(app, lambda: "ada")
-    return app
-
-
-def test_move_now_moves_the_vm_whatever_runs_and_does_not_count_as_muxxys_own_deploy(conn, planner):
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 14, days=7)
-    _sandbox()
+def test_servers_that_are_there_after_the_last_try_make_the_ask_done(conn, planner):
+    """The third deploy ran out of time while its server started, and the server got ready all the same."""
+    wants(conn, 14, days=7)
     planner.turn()
-    with TestClient(_app(planner), raise_server_exceptions=False) as client:
-        for body in ({"machine_type": "n2-highmem-48"}, {"machine_type": "e2-highmem-16"}):
-            assert client.post("/v1/costs/scale/move-now", json=body).status_code == 409
-        for path in ("move-now", "try-again"):
-            body = {"machine_type": "n2-highmem-32"}
-            assert client.post(f"/v1/costs/scale/{path}", json=body, headers=USER).status_code == 403
-        answer = client.post("/v1/costs/scale/move-now", json={"machine_type": "n2-highmem-32"}).json()
-        assert answer["started"] is True and answer["ask"]["when_quiet"] is False
-        assert planner.deploys == [{}] and restart.self_started(conn) is None
-        again = client.post("/v1/costs/scale/move-now", json={"machine_type": "n2-highmem-32"})
-        assert again.status_code == 409, "a deploy is moving it already"
-    assert planner.turn(after=timedelta(minutes=5)) == "deploy" and len(planner.deploys) == 1
+    _fails(conn, planner)
+    assert planner.turn(after=MINUTE) == "failed"
+    there(conn, ONE)
+    assert planner.turn(after=MINUTE) == ""
+    assert asks(conn) == [([ONE], "auto-scaling", "done")] and _sizes(conn)[-1][2] == [ONE]
 
 
-def test_move_now_changes_muxxys_open_ask(conn, planner):
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 14, days=7)
-    planner.turn()
-    _sandbox()
-    assert _quiet_deploy(conn, planner.now) == ""
-    with TestClient(_app(planner)) as client:
-        assert client.post("/v1/costs/scale/move-now", json={"machine_type": "n2-highmem-32"}).json()["started"]
-    assert _asks(conn) == [("n2-highmem-32", "auto-scaling", False, None)] and len(planner.deploys) == 2
+# A server's number, and one ask at a time.
 
 
-@pytest.fixture
-def saved(conn, planner, monkeypatch):
-    """The settings read from the database with auto-scaling on, as a sysadmin saved them."""
-    monkeypatch.setattr(config, "from_database", lambda: True)
-    monkeypatch.setattr(config, "_cache", {})
-    _forget_settings(conn)
-    config._insert(conn, "advanced", {"autoscale": True, "task_steps": 40}, "ada", "", "edit", None)
-    monkeypatch.setattr(
-        sizing,
-        "rule",
-        lambda: sizing.Rule(10, 2, 28, config.active(conn, "advanced")["document"]["autoscale"], "n2-highmem-48"),
+def test_a_number_is_never_used_twice(conn, planner):
+    planner.limit = 1500
+    _two_servers(conn)
+    gone(conn, TWO)
+    recorded(conn, ONE, at=NOW - DAY)
+    # Number 7 was asked for and never made.
+    conn.execute(
+        "INSERT INTO costs.size_ask (asked_at, machine_type, asked_by, servers, settled_at, outcome) "
+        "VALUES (%s, 'e2-highmem-16', 'ada', '{\"mh-server-7\": \"e2-highmem-8\"}', %s, 'canceled')",
+        (NOW - DAY, NOW - DAY),
     )
-    yield
-    _forget_settings(conn)
-
-
-def _forget_settings(conn: Any) -> None:
-    conn.execute("DELETE FROM config.active WHERE kind = 'advanced'")
-    conn.execute("DELETE FROM config.config_version WHERE kind = 'advanced'")
-
-
-def test_a_restart_turns_auto_scaling_off_and_muxxy_asks_no_more_until_it_is_on(conn, planner, saved):
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 14, days=7)
+    wants(conn, 26, days=7)
     planner.turn()
-    planner.now += HOUR
-    with TestClient(_app(planner)) as client:
-        answer = client.post("/v1/costs/scale/restart", json={"machine_type": "e2-highmem-8"}).json()
-    assert answer["started"] is True and planner.deploys == [{}, {"machine_type": "e2-highmem-8"}]
-    current = config.active(conn, "advanced")
-    assert current["document"] == {"autoscale": False, "task_steps": 40} and current["edited_by"] == "ada"
-    assert ("config_changed", "advanced") in [(name, p.get("kind")) for name, p in planner.events.sent]
-    planner.turn(after=48 * HOUR)
-    assert [ask[:2] for ask in _asks(conn)] == [("n2-highmem-32", "auto-scaling"), ("e2-highmem-8", "ada")]
-    assert len(planner.deploys) == 2
+    assert asks(conn)[-1] == ([ONE, "mh-server-8"], "auto-scaling", None)
 
 
-def test_staying_on_the_vms_size_cancels_muxxys_ask_and_turns_auto_scaling_off(conn, planner, saved):
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 14, days=7)
+def test_the_same_ask_comes_out_of_each_turn(conn, planner):
+    planner.limit = 1500
+    wants(conn, 26)
+    for _ in range(4):
+        planner.turn(after=MINUTE)
+    assert asks(conn) == [([ONE, TWO], "auto-scaling", None)]
+    assert len(planner.sent("vm_size_planned")) == 1
+
+
+def test_a_server_a_deploy_is_removing_is_not_asked_for_again_while_that_deploy_runs(conn, planner):
+    planner.limit = 1500
+    _two_servers(conn)
+    wants(conn, 14)
     planner.turn()
-    with TestClient(_app(planner)) as client:
-        answer = client.post("/v1/costs/scale/restart", json={"machine_type": "e2-highmem-16"}).json()
-        assert answer["canceled"]["machine_type"] == "n2-highmem-32" and answer["started"] is False
-        # Pressed again, there is nothing to cancel or turn off, and no new version is saved.
-        version = config.active(conn, "advanced")["version"]
-        client.post("/v1/costs/scale/restart", json={"machine_type": "e2-highmem-16"})
-    assert config.active(conn, "advanced")["version"] == version
-    planner.turn(after=48 * HOUR)
-    assert len(planner.deploys) == 1 and restart.open_ask(conn) is None
+    assert deploy_takes(conn, planner.now) == {ONE: SMALL}
+    # The demand is back at once. The deploy that took the ask removes Server 2 all the same.
+    wants(conn, 26)
+    assert planner.turn(after=MINUTE) == "removing_now"
+    assert asks(conn) == [([ONE], "auto-scaling", None)]
+    gone(conn, TWO)
+    planner.turn(after=5 * MINUTE)
+    assert asks(conn)[-1] == ([ONE, THREE], "auto-scaling", None)
 
 
-# What the page and the needs read.
-
-
-def test_the_page_reads_where_the_move_stands(conn, planner, monkeypatch):
-    monkeypatch.setattr(scale, "_profiles", lambda: {"lean": {"resources": {"memory_gb": 6}}})
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 14, days=7)
-    _sandbox()
+def test_a_person_turning_auto_scaling_off_cancels_muxxys_ask_and_leaves_a_persons(conn, planner):
+    wants(conn, 14, days=7)
+    planner.github = code_hosts.CodeHostError("GitHub POST answered 502", True, 502)
     planner.turn()
-    served = scale.answer(conn, NOW, lambda first, last: 4, None)["autoscale"]
-    assert served == {
-        "on": True,
-        "ceiling": "n2-highmem-48",
-        "floor": None,
-        "between": {
-            "smallest": {"machine_type": "e2-highmem-8", "slots": 4, "usd_per_month": 262.66},
-            "largest": {"machine_type": "n2-highmem-48", "slots": 43, "usd_per_month": 2290.94},
-            "now": {"machine_type": "e2-highmem-16", "slots": 12, "usd_per_month": 525.31},
-        },
-        "waits": "quiet",
-        "machine_type": "n2-highmem-32",
-        "tries": 0,
-        "not_before": None,
-        "by": (NOW + 24 * HOUR).isoformat(),
-    }
-
-    slots.release("r-1")
+    planner.on = False
+    assert planner.turn(after=MINUTE) == "off_more"
+    assert asks(conn) == [([ONE], "auto-scaling", "canceled")]
+    restart.ask_servers(conn, {ONE: SMALL}, "ada", planner.now)
     planner.turn(after=HOUR)
-    assert autoscale.served(conn, planner.now)["waits"] == "deploy"
-    [resize] = resizes.recent(conn, None, planner.now)
-    assert (resize["asked_by"], resize["when_quiet"]) == ("auto-scaling", True)
-    # A sandbox started first. Muxxy starts no other deploy until a day after this one.
-    _sandbox()
-    _quiet_deploy(conn, planner.now)
-    stands = autoscale.served(conn, planner.now)
-    after = (NOW + 25 * HOUR).isoformat()
-    assert (stands["waits"], stands["not_before"], stands["by"]) == ("quiet", after, after)
+    assert asks(conn)[-1] == ([ONE], "ada", None)
 
 
-def _between(conn: Any, planner: Planner, **settings: Any) -> tuple[str, str, str | None] | None:
-    """The machine types of the smallest size, the largest and the VM's own, as the page is served them."""
-    planner.settings = {"on": True, **settings}
-    found = autoscale.served(conn, NOW)["between"]
-    if found is None:
-        return None
-    now = found["now"]
-    return found["smallest"]["machine_type"], found["largest"]["machine_type"], now and now["machine_type"]
+def test_without_the_key_for_added_servers_none_is_asked_for(conn, planner, monkeypatch):
+    from meta_harness import clients
 
-
-def test_the_page_is_served_the_sizes_muxxy_keeps_the_vm_between(conn, planner, monkeypatch):
-    # With no size recorded for the VM there is still a range.
-    assert _between(conn, planner) == ("e2-highmem-8", "n2-highmem-48", None)
-    _vm(conn, VM, NOW - timedelta(days=40))
-    own = "e2-highmem-16"
-    assert _between(conn, planner) == ("e2-highmem-8", "n2-highmem-48", own)
-    assert _between(conn, planner, floor=own, ceiling="n2-highmem-32") == (own, "n2-highmem-32", own)
-    assert _between(conn, planner, floor=own, ceiling=own) == (own, own, own)
-    # A largest size that has left Machine prices stands for the VM's own.
-    assert _between(conn, planner, ceiling="n2-highmem-64") == ("e2-highmem-8", own, own)
-
-    # What Machine prices does not say of the VM's own size is not known.
-    _vm(conn, machine.Size("n2-custom-4", None), NOW - timedelta(days=1))
-    assert _between(conn, planner) == ("e2-highmem-8", "n2-highmem-48", "n2-custom-4")
-    assert autoscale.served(conn, NOW)["between"]["now"] == {
-        "machine_type": "n2-custom-4",
-        "slots": None,
-        "usd_per_month": None,
-    }
-    # A saved size that has left Machine prices stands for the VM's own, which the list lacks here: no size to name.
-    assert _between(conn, planner, floor="n2-highmem-64") is None
-    assert _between(conn, planner, ceiling="n2-highmem-64") is None
-    monkeypatch.setattr(sizing, "priced", lambda: [])
-    assert _between(conn, planner) is None
-
-
-@pytest.mark.parametrize(
-    ("ceiling", "runs", "wants", "waits"),
-    [
-        # The largest size a sysadmin set holds the demand and not its spare.
-        ("e2-highmem-16", VM, 11, "largest"),
-        ("e2-highmem-16", VM, 10, ""),
-        # With none set, the largest in Machine prices is the most Muxxy may pick.
-        (None, machine.Size("n2-highmem-48", 43), 38, "largest"),
-        (None, machine.Size("n2-highmem-48", 43), 37, ""),
-        (None, VM, 10, ""),
-        (None, VM, 11, "quiet"),
-        # A VM that holds more than any size in Machine prices is short of a larger one only past what it holds.
-        (None, machine.Size("n2-highmem-64", 60), 52, ""),
-        (None, machine.Size("n2-highmem-64", 60), 53, "largest"),
-    ],
-)
-def test_the_page_says_when_no_size_muxxy_may_pick_holds_the_demand_and_its_spare(
-    conn, planner, ceiling, runs, wants, waits
-):
-    planner.settings = {"on": True, "ceiling": ceiling, "spare_percent": 15}
-    _vm(conn, runs, NOW - timedelta(days=40))
-    _wants(conn, wants)
-    _sandbox()
+    monkeypatch.setattr(clients, "has_servers_key", lambda: False)
+    wants(conn, 60)
     planner.turn()
-    assert autoscale.served(conn, NOW)["waits"] == waits
+    assert asks(conn) == [] and planner.deploys == []
 
 
-def test_with_no_largest_size_set_muxxy_moves_the_vm_to_a_larger_one(conn, planner):
-    planner.settings = {"on": True, "ceiling": None, "spare_percent": 15}
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 11, days=7)
-    assert planner.turn() == "deploy"
-    assert _asks(conn) == [("n2-highmem-32", "auto-scaling", True, None)]
-
-
-def test_the_needs_say_the_size_with_the_switch_off_and_a_failure_with_it_on(conn, planner):
-    _vm(conn, VM, NOW - timedelta(days=40))
-    _wants(conn, 14, days=7)
-    _fails(conn, planner)
-    needs = autoscale.needs(conn, planner.now)
-    assert needs["due"] is None and needs["sizes"] == []
-    assert needs["failed"] == {
-        "machine_type": "n2-highmem-32",
-        "slots": 28,
-        "tries": 3,
-        "link": "https://github.com/octo/muxxy/actions/workflows/deploy.yml",
-    }
-    planner.settings["on"] = False
-    needs = autoscale.needs(conn, planner.now)
-    assert needs["due"]["machine_type"] == "n2-highmem-32" and needs["failed"] is None
-
-
-def test_the_needs_name_each_size_limit_to_pick_again(conn, planner):
-    _vm(conn, LARGE, NOW - timedelta(days=40))
-    _wants(conn, 30)
-    planner.settings["ceiling"] = "n2-highmem-32"
-    assert planner.turn() == "largest"
-    assert _asks(conn) == [] and planner.deploys == []
-    [low] = autoscale.needs(conn, NOW)["sizes"]
-    assert low == {
-        "field": "autoscale_ceiling",
-        "machine_type": "n2-highmem-32",
-        "slots": 28,
-        "slots_needed": 30,
-        "spare_percent": 0,
-        "slots_with_spare": 30,
-        "repeat_days": 2,
-    }
-    planner.settings.update(ceiling="n2-highmem-64", floor="e2-highmem-4")
-    assert [(s["field"], s["slots"]) for s in autoscale.needs(conn, NOW)["sizes"]] == [
-        ("autoscale_ceiling", None),
-        ("autoscale_floor", None),
-    ]
-
-
-def test_a_largest_size_that_holds_the_demand_and_not_its_spare_is_to_be_picked_again(conn, planner):
-    _vm(conn, LARGE, NOW - timedelta(days=40))
-    _wants(conn, 25)
-    planner.settings.update(ceiling="n2-highmem-32", spare_percent=15)
-    planner.turn()
-    [low] = autoscale.needs(conn, NOW)["sizes"]
-    assert (low["slots"], low["slots_needed"], low["spare_percent"], low["slots_with_spare"]) == (28, 25, 15, 29)
-    _wants(conn, 24)
-    planner.turn()
-    assert autoscale.needs(conn, NOW)["sizes"] == []
+def test_with_the_main_servers_size_not_known_nothing_is_worked_out(conn, planner):
+    conn.execute("DELETE FROM costs.machine_size")
+    wants(conn, 60)
+    assert planner.turn() == "" and asks(conn) == [] and sizing.kept(conn) is None

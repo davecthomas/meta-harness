@@ -9,6 +9,8 @@ names the table.
 - The places (`places`): one admission pass gives each run a place on the server with the most free ones.
 - The room (`added_room`): what the added servers hold, which the most sandboxes at once adds to the main server's
   (config/store.py max_parallel).
+- The changes (`tell_changes`): after each look, one event for each server that stands otherwise than when that was last
+  told. It wakes what adds and removes servers (costs/autoscale.py), which reads them here (`added`).
 
 An added server gets a run only when it is ready, answered its last look, runs the main server's commit and is not being
 removed. It never gets more than its room, and what it holds of runs that left it counts until it is gone. One whose
@@ -24,6 +26,7 @@ import logging
 import math
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Literal, LiteralString, NamedTuple
 
 import psycopg
@@ -57,9 +60,9 @@ _ANSWERS: LiteralString = "answered_at > now() - interval '1 minute'"
 # Every look has failed for a minute, from the first that did to the last. Not until now: after the scheduler itself was
 # down, a server is lost only once it was asked again for as long (_silent).
 _LOST: LiteralString = "(removed_at IS NOT NULL OR coalesce(silent_at - silent_since >= interval '1 minute', false))"
-# A run holds a place on the server, or one is kept there for a task's first run (slots.py).
-_HOLDS_A_RUN: LiteralString = (
-    "SELECT 1 FROM scheduler.sandbox_slot slot WHERE slot.server = server.name "
+# How many places are held on the server: by runs, or kept there for a task's first run (slots.py).
+_PLACES_HELD: LiteralString = (
+    "SELECT count(*) FROM scheduler.sandbox_slot slot WHERE slot.server = server.name "
     "AND slot.given_at IS NOT NULL AND slot.released_at IS NULL"
 )
 
@@ -106,6 +109,25 @@ class Shown(NamedTuple):
     room: int | None
     state: State
     why: str
+
+
+# What the event that tells of a server's state says of one that is gone.
+REMOVED = "removed"
+
+
+class Added(NamedTuple):
+    """An added server that is not removed, for what adds and removes them (costs/autoscale.py). state: as a person reads
+    it (shown). emptying: it is to be removed, and gets no new run. runs: how many hold a place on it. created_at: when
+    Muxxy was told of it. unready_since: since when it has not been Ready, None while it is."""
+
+    name: str
+    machine_type: str
+    room: int | None
+    state: State
+    emptying: bool
+    runs: int
+    created_at: datetime
+    unready_since: datetime | None = None
 
 
 class Room(NamedTuple):
@@ -321,8 +343,7 @@ def keep_only(conn: psycopg.Connection, names: Collection[str] | None) -> None:
 def emptied(conn: psycopg.Connection) -> bool:
     """Whether no server that is to be removed holds a run, so a deploy that removes them stops no task."""
     row = conn.execute(
-        f"SELECT 1 FROM scheduler.server WHERE emptying_at IS NOT NULL AND removed_at IS NULL "
-        f"AND EXISTS ({_HOLDS_A_RUN})"
+        f"SELECT 1 FROM scheduler.server WHERE emptying_at IS NOT NULL AND removed_at IS NULL AND ({_PLACES_HELD}) > 0"
     ).fetchone()
     return row is None
 
@@ -388,6 +409,40 @@ def tell_moved(events: Any, run_id: str, task_id: str | None, was_on: str, now_o
     events.emit("run_moved", payload, task_id=task_id, run_id=run_id, actor="scheduler")
 
 
+def tell_changes(events: Any) -> None:
+    """Tells each change of a server's state since the last look: one `server_state_changed` for each server that stands
+    otherwise than when that was last told, by what a person reads of it (shown), or that is gone. The state told last is
+    in the server's row, so a scheduler that starts tells what changed while none ran. The main server's first state is
+    kept and not told, since nothing changed."""
+    changed = []
+    with db.session(autocommit=True) as conn, conn.transaction():
+        stands: dict[str, str] = {server.key: server.state for server in shown(conn)}
+        rows = conn.execute(
+            "SELECT name, state, removed_at IS NOT NULL FROM scheduler.server ORDER BY length(name), name FOR UPDATE"
+        ).fetchall()
+        for name, told, removed in rows:
+            now = REMOVED if removed else stands.get(name, told)
+            if now == told:
+                continue
+            conn.execute(
+                "UPDATE scheduler.server SET state = %(now)s, "
+                # One that is to be removed is as ready as it was, until a look below finds it well again.
+                "unready_since = CASE WHEN %(now)s = 'ready' THEN NULL WHEN %(now)s = 'finishing' THEN unready_since "
+                "ELSE coalesce(unready_since, now()) END WHERE name = %(name)s",
+                {"now": now, "name": name},
+            )
+            if told or name != CONTROL:
+                changed.append({"server": name, "state": now, "from_state": told})
+        # A server being replaced that is well again needs no other in its place.
+        conn.execute(
+            "UPDATE scheduler.server SET unready_since = NULL WHERE emptying_at IS NOT NULL AND ready "
+            "AND commit = (SELECT commit FROM scheduler.server WHERE name = %s)",
+            (CONTROL,),
+        )
+    for payload in changed:
+        events.emit("server_state_changed", payload, actor="scheduler")
+
+
 async def look(placed: Mapping[str, Collection[str]]) -> None:
     """Asks every server how it is, side by side, and keeps what each says. placed: the runs that hold a place on each
     added server, by its name, all of them as they were just read: its agent removes what it has of any other run."""
@@ -410,6 +465,34 @@ def _added() -> list[Server]:
             (CONTROL,),
         ).fetchall()
     return [Server(name, address or "") for name, address in rows]
+
+
+def added(conn: psycopg.Connection) -> list[Added]:
+    """Each added server that is not removed, by number."""
+    stands = {server.key: server for server in shown(conn)}
+    rows = conn.execute(
+        f"SELECT name, emptying_at IS NOT NULL, ({_PLACES_HELD}), created_at, unready_since "
+        "FROM scheduler.server WHERE name <> %s AND removed_at IS NULL ORDER BY length(name), name",
+        (CONTROL,),
+    ).fetchall()
+    return [
+        Added(name, stands[name].machine_type, stands[name].room, stands[name].state, *rest)
+        for name, *rest in rows
+        # One added since the read above is in the next.
+        if name in stands
+    ]
+
+
+def names_used(conn: psycopg.Connection) -> list[str]:
+    """The name of every added server there ever was, removed ones among them: its number is never used again."""
+    rows = conn.execute("SELECT name FROM scheduler.server WHERE name <> %s", (CONTROL,)).fetchall()
+    return [name for (name,) in rows]
+
+
+def disk_gib(conn: psycopg.Connection) -> float:
+    """The disk the main server's row measures, in GiB; 0 before its first look."""
+    row = conn.execute("SELECT coalesce(disk_bytes, 0) FROM scheduler.server WHERE name = %s", (CONTROL,)).fetchone()
+    return row[0] / 1024**3 if row else 0.0
 
 
 def added_names(conn: psycopg.Connection) -> list[str]:
@@ -485,23 +568,25 @@ async def _look_at(server: Server, runs: Collection[str]) -> None:
 
 
 def _silent(name: str, err: str) -> None:
-    """Keeps that a look failed. Once every look has failed for a minute it is told, once: the words kept then say that
-    it was. A minute with no look at all, as while the scheduler was down, says nothing of the server, so the count
-    starts again after one. A server that has never answered is not told: it may still be starting. Neither is one that is
-    to be removed and holds no run: a deploy deletes it."""
+    """Keeps that a look failed. What the server said of itself last stays in its row until it answers again or is lost,
+    since one failed look shows a person nothing and makes nothing it said untrue (shown). Once every look has failed for
+    a minute it is told, once: the words kept then say that it was. A minute with no look at all, as while the scheduler
+    was down, says nothing of the server, so the count starts again after one. A server that has never answered is not
+    told: it may still be starting. Neither is one that is to be removed and holds no run: a deploy deletes it."""
     with db.session(autocommit=True) as conn, conn.transaction():
         row = conn.execute("SELECT why FROM scheduler.server WHERE name = %s FOR UPDATE", (name,)).fetchone()
         now = conn.execute(
             "UPDATE scheduler.server SET ready = false, silent_at = now(), silent_since = "
             "CASE WHEN silent_at > now() - interval '1 minute' THEN silent_since ELSE now() END "
             f"WHERE name = %s RETURNING {_LOST}, "
-            f"answered_at IS NOT NULL AND (emptying_at IS NULL OR EXISTS ({_HOLDS_A_RUN}))",
+            f"answered_at IS NOT NULL AND (emptying_at IS NULL OR ({_PLACES_HELD}) > 0)",
             (name,),
         ).fetchone()
         if row is None or now is None:
             return
         is_lost, tells = now
-        conn.execute("UPDATE scheduler.server SET why = %s WHERE name = %s", (LOST if is_lost else NO_ANSWER, name))
+        kept = row[0] if row[0] not in ("", LOST) else NO_ANSWER
+        conn.execute("UPDATE scheduler.server SET why = %s WHERE name = %s", (LOST if is_lost else kept, name))
     if is_lost and tells and row[0] != LOST:
         log.error(
             "server %s has given no usable answer for a minute, so it gets no task sandboxes and its runs start again "

@@ -107,6 +107,13 @@ def budget() -> Budget:
     )
 
 
+def together(found: Budget, main: str, disk_gib: float, servers: Mapping[str, str]) -> float | None:
+    """What the main server and these added ones cost per month, at list price. main: its machine type, and disk_gib: its
+    disks. None when one of them has no price."""
+    own, others = scale.server_per_month(main, disk_gb=disk_gib), found.cost(servers)
+    return None if own is None or others is None else float(own + others)
+
+
 def _kinds(prices: dict[str, Any]) -> dict[str, Kind]:
     """Each machine type in a Machine prices document, as an added server would be."""
     sandbox = scale.sandbox_gb()
@@ -144,8 +151,9 @@ def check(found: Budget, wanted: Mapping[str, str], there: Collection[str]) -> N
         )
         lacking.fix_at = f"config:{scale.KIND}"
         raise lacking
+    first_to_go = sorted(wanted, key=lambda name: name in there)
     raise OverLimit(
-        f"{over_said(len(set(wanted) - set(there)) or 1)} the {display.money_whole(found.limit)} limit.",
+        f"{over_said(len(wanted) - len(found.fitting(wanted, first_to_go)))} the {display.money_whole(found.limit)} limit.",
         f"Raise {advanced.SETTINGS[SETTING].label} on Scale and cost, or remove a server.",
     )
 

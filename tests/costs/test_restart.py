@@ -1,17 +1,18 @@
-"""The Scale and cost page's Restart button: an ask for a machine type, which each deploy applies and counts."""
+"""An ask for the servers that hold only task sandboxes: what each deploy takes of it, and what `mh deploy servers` prints
+and records."""
 
 import json
 import logging
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import psycopg
 import pytest
 from click.testing import CliRunner
-from fastapi import Depends, FastAPI
-from fastapi.testclient import TestClient
 
-from meta_harness import auth, cli, clients, code_hosts, db, errors, migrations, said
+from meta_harness import cli, clients, db, errors, migrations
 from meta_harness.costs import added as limits
 from meta_harness.costs import machine, restart
 from meta_harness.scheduler import servers
@@ -36,165 +37,7 @@ def conn():
         yield conn
 
 
-class Events:
-    def emit(self, *args, **kwargs):
-        return "1"
-
-
-def test_each_deploy_applies_the_open_ask_and_the_last_try_fails_it(conn):
-    restart.ask(conn, "e2-highmem-8", "ada", T0)
-    assert [restart.for_deploy(conn, T0) for _ in range(restart.MAX_TRIES)] == ["e2-highmem-8"] * 3
-    # The next deploy finds every try spent: it keeps the size the VM runs, and the ask has failed.
-    assert restart.for_deploy(conn, T0 + timedelta(hours=1)) == ""
-    failed = restart.latest(conn, T0)
-    assert (failed.outcome, failed.tries) == ("failed", 3)
-    assert restart.for_deploy(conn, T0) == ""
-
-
-def test_a_new_ask_replaces_the_open_one(conn):
-    restart.ask(conn, "e2-highmem-8", "ada", T0)
-    restart.ask(conn, "n2-highmem-32", "ada", T0 + timedelta(minutes=1))
-    assert restart.for_deploy(conn, T0) == "n2-highmem-32"
-    outcomes = conn.execute("SELECT machine_type, outcome FROM costs.size_ask ORDER BY asked_at").fetchall()
-    assert outcomes == [("e2-highmem-8", "replaced"), ("n2-highmem-32", None)]
-
-
-def test_the_planner_settles_the_ask_by_the_size_it_starts_on(conn):
-    restart.ask(conn, "e2-highmem-8", "ada", T0)
-    restart.settle(conn, "e2-highmem-16", T0)
-    assert restart.open_ask(conn) is not None, "a deploy that has not tried it yet leaves it open"
-    restart.settle(conn, "e2-highmem-8", T0 + timedelta(minutes=9))
-    assert restart.latest(conn, T0).outcome == "done"
-
-    # A planner that starts on another size after the last try fails it; one that starts on the asked size after
-    # that, since a deploy that read the ask went on to apply it, makes it done.
-    restart.ask(conn, "n2-highmem-32", "ada", T0 + timedelta(hours=1))
-    for _ in range(restart.MAX_TRIES):
-        restart.for_deploy(conn, T0)
-    restart.settle(conn, "e2-highmem-8", T0 + timedelta(hours=2))
-    assert restart.latest(conn, T0).outcome == "failed"
-    restart.settle(conn, "n2-highmem-32", T0 + timedelta(hours=3))
-    assert restart.latest(conn, T0).outcome == "done"
-
-
-def test_the_ask_that_brought_the_vm_to_its_size_is_the_newest_for_it_that_a_deploy_took_lately(conn):
-    soon = T0 + timedelta(minutes=20)
-    assert restart.brought(conn, "e2-highmem-8", soon) is None, "nobody asked"
-    asked = restart.ask(conn, "e2-highmem-8", "ada", T0)
-    assert restart.brought(conn, "e2-highmem-8", soon) is None, (
-        "no deploy took it: a size given by hand is nobody's ask"
-    )
-    restart.mark_started(conn, asked, T0)
-    assert restart.brought(conn, "e2-highmem-8", soon).asked_by == "ada"
-    assert restart.brought(conn, "e2-highmem-16", soon) is None, (
-        "the VM runs another machine type than the one asked for"
-    )
-    assert restart.brought(conn, "e2-highmem-8", T0 + restart.DEPLOY_MOST) is None, "that deploy ended long before"
-
-    # One that failed counts: a deploy that took it may still move the VM.
-    for _ in range(restart.MAX_TRIES + 1):
-        restart.for_deploy(conn, T0)
-    assert restart.brought(conn, "e2-highmem-8", soon).outcome == "failed"
-    restart.settle(conn, "e2-highmem-8", soon)
-    assert restart.latest(conn, T0).outcome == "done"
-    assert restart.brought(conn, "e2-highmem-8", soon) is None, "a done ask brought an earlier change"
-
-
-def test_an_ask_canceled_or_replaced_after_a_deploy_took_it_still_brought_the_vm_to_its_size(conn):
-    """Auto-scaling cancels its ask when its pick changes or it is turned off, and a person's ask replaces it. The
-    deploy that took the ask moves the VM all the same."""
-    soon = T0 + timedelta(minutes=20)
-    restart.ask(conn, "e2-highmem-8", restart.AUTO, T0)
-    assert restart.for_deploy(conn, T0) == "e2-highmem-8"
-    assert restart.cancel(conn, T0 + timedelta(minutes=5)).outcome is None
-    assert restart.latest(conn, T0).outcome == "canceled"
-    assert restart.brought(conn, "e2-highmem-8", soon).muxxys
-
-    # Auto-scaling asks for the size again, and no deploy has taken that ask: the first one's deploy moved the VM.
-    again = restart.ask(conn, "e2-highmem-8", restart.AUTO, T0 + timedelta(minutes=6), when_quiet=True)
-    assert restart.brought(conn, "e2-highmem-8", soon).asked_at == T0
-    assert restart.for_deploy(conn, T0 + timedelta(minutes=7), lambda: True) == "e2-highmem-8"
-    assert restart.brought(conn, "e2-highmem-8", soon).asked_at == again.asked_at, "the newest one a deploy took"
-
-    # A person's ask for another size replaces it. Each size was brought by its own ask's deploy.
-    theirs = restart.ask(conn, "n2-highmem-32", "ada", T0 + timedelta(minutes=8))
-    assert restart.brought(conn, "n2-highmem-32", soon) is None, "its deploy has not started"
-    restart.mark_started(conn, theirs, T0 + timedelta(minutes=8))
-    assert restart.brought(conn, "e2-highmem-8", soon).muxxys
-    assert restart.brought(conn, "n2-highmem-32", soon).asked_by == "ada"
-
-
-# A regular user, as the edge names one: the access table refuses them every area of these routes.
-USER = {"X-MH-Role": "user", "X-MH-Actor": "pat@example.com"}
-
-
-def _app() -> FastAPI:
-    app = FastAPI(dependencies=[Depends(auth.held_to_table)])
-    said.install_scrubber(app)
-    restart.register(app, lambda: "ada", Events())
-    return app
-
-
-def test_the_button_records_the_ask_and_starts_a_deploy_given_its_size(conn, monkeypatch):
-    machine.add(conn, Events(), machine.Size("e2-highmem-16", 12), T0, None, "x")
-    monkeypatch.setattr(restart, "own_repo", lambda: ("octo/muxxy", ""))
-    started = []
-
-    async def start_workflow(self, repo, workflow, branch, inputs):
-        started.append((repo, workflow, branch, inputs))
-
-    monkeypatch.setattr(code_hosts.GitHub, "start_workflow", start_workflow)
-    with TestClient(_app(), raise_server_exceptions=False) as client:
-        answer = client.post("/v1/costs/scale/restart", json={"machine_type": "e2-highmem-8"})
-        assert answer.status_code == 200 and answer.json()["started"] is True
-        assert answer.json()["ask"]["machine_type"] == "e2-highmem-8" and answer.json()["ask"]["asked_by"] == "ada"
-        assert started == [("octo/muxxy", "deploy.yml", "main", {"machine_type": "e2-highmem-8"})]
-
-        # The size the VM runs cancels the open ask, and starts nothing.
-        stay = client.post("/v1/costs/scale/restart", json={"machine_type": "e2-highmem-16"})
-        assert stay.json()["canceled"]["machine_type"] == "e2-highmem-8" and len(started) == 1
-        assert restart.open_ask(conn) is None
-
-        refused = client.post("/v1/costs/scale/restart", json={"machine_type": "z9-huge-1"})
-        assert refused.status_code == 422 and "not in the machine price list" in refused.text
-        assert (
-            client.post("/v1/costs/scale/restart", json={"machine_type": "e2-highmem-8"}, headers=USER).status_code
-            == 403
-        )
-
-
-async def test_a_deploy_started_with_no_size_leaves_it_to_the_open_ask(monkeypatch):
-    started = []
-
-    async def start_workflow(self, repo, workflow, branch, inputs):
-        started.append((repo, workflow, branch, inputs))
-
-    monkeypatch.setattr(code_hosts.GitHub, "start_workflow", start_workflow)
-    await restart.start_deploy("octo/muxxy")
-    assert started == [("octo/muxxy", "deploy.yml", "main", {})]
-
-
-def test_a_deploy_github_would_not_start_leaves_the_ask_for_the_next_one(conn, monkeypatch):
-    monkeypatch.setattr(restart, "own_repo", lambda: ("octo/muxxy", ""))
-
-    async def start_workflow(self, repo, workflow, branch, inputs):
-        raise code_hosts.CodeHostError("GitHub POST answered 403: Resource not accessible by integration", False)
-
-    monkeypatch.setattr(code_hosts.GitHub, "start_workflow", start_workflow)
-    with TestClient(_app(), raise_server_exceptions=False) as client:
-        answer = client.post("/v1/costs/scale/restart", json={"machine_type": "e2-highmem-8"}).json()
-    assert answer["started"] is False and "403" in answer["why"]
-    assert restart.open_ask(conn).machine_type == "e2-highmem-8"
-
-
-def test_without_its_own_repo_muxxy_cannot_start_a_deploy(conn, monkeypatch):
-    monkeypatch.setattr(restart, "own_repo", lambda: ("", "Muxxy's own repo is not known. Run Muxxy from a clone"))
-    with TestClient(_app(), raise_server_exceptions=False) as client:
-        answer = client.post("/v1/costs/scale/restart", json={"machine_type": "e2-highmem-8"})
-    assert answer.status_code == 409 and "own repo is not known" in answer.text
-    assert restart.open_ask(conn) is None
-
-
+KINDS = {name: limits.Kind(name, 7, Decimal(300)) for name in ("e2-highmem-8", "n2-highmem-8")}
 ONE, TWO = {"mh-server-1": "e2-highmem-8"}, {"mh-server-1": "e2-highmem-8", "mh-server-2": "n2-highmem-8"}
 
 
@@ -202,8 +45,7 @@ ONE, TWO = {"mh-server-1": "e2-highmem-8"}, {"mh-server-1": "e2-highmem-8", "mh-
 def added(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> psycopg.Connection:
     """Two added servers, both there, beside the main one, which holds task sandboxes too. The limit on their cost holds
     five of either type (tests/costs/test_added.py has the limit's own tests)."""
-    kinds = {name: limits.Kind(name, 7, Decimal(300)) for name in ("e2-highmem-8", "n2-highmem-8")}
-    monkeypatch.setattr(limits, "budget", lambda: limits.Budget(Decimal(1500), kinds["e2-highmem-8"], kinds))
+    monkeypatch.setattr(limits, "budget", lambda: limits.Budget(Decimal(1500), KINDS["e2-highmem-8"], KINDS))
     conn.execute("DELETE FROM scheduler.server")
     conn.execute("DELETE FROM scheduler.sandbox_slot")
     conn.execute("INSERT INTO scheduler.server (name, address, room, ready) VALUES ('control', NULL, 2, true)")
@@ -225,10 +67,12 @@ def _holds(conn: psycopg.Connection, server: str, run_id: str = "t-1:run-1") -> 
 
 
 def test_with_no_ask_for_servers_a_deploy_is_told_to_keep_the_ones_there_are(added: psycopg.Connection) -> None:
-    restart.ask(added, "e2-highmem-8", "ada", T0)
-    assert restart.servers_for_deploy(added, T0) is None, "an ask for the size of the VM says nothing of them"
-    ask = restart.open_ask(added)
-    assert ask and ask.tries == 0
+    # A row from before added servers, for a machine type for the main one, says nothing of them.
+    added.execute(
+        "INSERT INTO costs.size_ask (asked_at, machine_type, asked_by) VALUES (%s, 'e2-highmem-8', 'x')", (T0,)
+    )
+    assert restart.servers_for_deploy(added, T0) is None and restart.open_ask(added) is None
+    assert added.execute("SELECT tries, outcome FROM costs.size_ask").fetchone() == (0, None)
     assert _going(added) == []
 
 
@@ -277,24 +121,90 @@ def test_a_server_a_later_ask_keeps_gets_runs_again_and_so_does_one_whose_remova
     assert _going(added) == [], "nothing asks for them to go any more"
 
 
-def test_an_ask_for_servers_leaves_the_size_of_the_vm_and_its_ask_alone(added: psycopg.Connection) -> None:
-    """One of each kind may be open, and neither is ever taken for the other."""
-    machine.add(added, Events(), machine.Size("e2-highmem-16", 12), T0, None, "x")
-    restart.ask(added, "n2-highmem-32", "ada", T0)
-    made = restart.ask_servers(added, ONE, "ada", T0 + timedelta(minutes=1))
-    assert made.machine_type == "e2-highmem-16", "code from before servers keeps the VM at the size it runs"
+def test_an_ask_keeps_the_main_servers_machine_type_for_the_code_from_before_added_servers(
+    added: psycopg.Connection,
+) -> None:
+    """A deploy that fails puts that code back. It reads the row as an ask for this machine type, which the main server
+    runs, so it changes nothing."""
+    machine.write(added, machine.Size("e2-highmem-16", 12), T0, None, "x")
+    assert restart.ask_servers(added, ONE, "ada", T0 + timedelta(minutes=1)).machine_type == "e2-highmem-16"
 
-    for ask in (restart.open_ask(added), restart.latest(added, T0)):
-        assert ask and ask.machine_type == "n2-highmem-32"
-    assert restart.newest_for(added, "e2-highmem-16") is None
-    assert restart.for_deploy(added, T0) == "n2-highmem-32"
-    restart.servers_for_deploy(added, T0)
-    assert restart.brought(added, "e2-highmem-16", T0 + timedelta(minutes=5)) is None
 
-    restart.cancel(added, T0 + timedelta(minutes=6))
-    assert restart.for_deploy(added, T0) == ""
-    restart.settle(added, "e2-highmem-16", T0 + timedelta(minutes=7))
-    assert restart.servers_for_deploy(added, T0) == ONE, "no start of the planner settles it"
+def _is_there(conn: psycopg.Connection, ready: bool = True) -> None:
+    """Both servers answered their last look, at the main server's commit."""
+    conn.execute(
+        "UPDATE scheduler.server SET ready = %s, commit = 'c1', why = '', room = 7, answered_at = now()", (ready,)
+    )
+
+
+def test_an_ask_whose_servers_are_there_is_done_and_no_deploy_takes_it_again(added: psycopg.Connection) -> None:
+    restart.ask_servers(added, TWO, "ada", T0)
+    assert restart.servers_for_deploy(added, T0) == TWO
+    _is_there(added, ready=False)
+    assert restart.settle(added, T0 + timedelta(minutes=5)) is None, "they are not ready"
+    _is_there(added)
+    assert restart.servers_for_deploy(added, T0 + timedelta(minutes=6)) is None, "the servers are as they should be"
+    done = restart.settle(added, T0 + timedelta(minutes=7))
+    assert done and (done.outcome, done.asked_by, done.tries) == ("done", "ada", 1)
+    assert restart.settle(added, T0 + timedelta(minutes=8)) is None, "it is settled once"
+    assert restart.servers_for_deploy(added, T0 + timedelta(days=1)) is None
+    assert added.execute("SELECT tries, outcome FROM costs.size_ask").fetchone() == (1, "done")
+
+
+def test_an_ask_that_removes_a_server_is_done_once_that_server_is_gone(added: psycopg.Connection) -> None:
+    _is_there(added)
+    restart.ask_servers(added, ONE, "ada", T0)
+    assert restart.settle(added, T0) is None and restart.servers_for_deploy(added, T0) == ONE
+    servers.remove("mh-server-2")
+    done = restart.settle(added, T0 + timedelta(minutes=5))
+    assert done and done.outcome == "done"
+
+
+def test_a_server_a_running_deploy_removes_is_in_no_ask_until_that_deploy_is_over(added: psycopg.Connection) -> None:
+    added.execute("UPDATE scheduler.server SET created_at = %s", (T0 - timedelta(days=9),))
+    restart.ask_servers(added, ONE, "ada", T0)
+    assert restart.servers_for_deploy(added, T0) == ONE
+    soon = T0 + timedelta(minutes=5)
+    with pytest.raises(errors.NotNow) as held:
+        restart.ask_servers(added, TWO, "ada", soon)
+    assert str(held.value).startswith("A deploy is removing Server 2 now.")
+    # An ask that replaces it changes nothing of that: the deploy has read what to remove.
+    restart.ask_servers(added, {**ONE, "mh-server-3": "e2-highmem-8"}, "ada", soon)
+    with pytest.raises(errors.NotNow):
+        restart.ask_servers(added, TWO, "ada", soon + timedelta(minutes=1))
+    assert restart.ask_servers(added, TWO, "ada", T0 + restart.DEPLOY_MOST).wanted == TWO
+
+
+def test_two_asks_close_together_never_pass_the_limit_between_them(
+    added: psycopg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two sysadmins press Add a server at the same moment. Each reads what is asked for under one lock (deciding), and
+    an ask names every added server there may be, so the second is held to what the first left."""
+    monkeypatch.setattr(limits, "budget", lambda: limits.Budget(Decimal(600), KINDS["e2-highmem-8"], KINDS))
+    added.execute("DELETE FROM scheduler.server WHERE name <> 'control'")
+    both, passed = threading.Barrier(2), []
+
+    def press(n: int) -> None:
+        with db.connect(autocommit=True) as conn:
+            both.wait()
+            with restart.deciding(conn):
+                asked = restart.open_ask(conn)
+                wanted = {**(asked.wanted if asked else ONE), f"mh-server-{n}": "e2-highmem-8"}
+                time.sleep(0.05)
+                try:
+                    restart.ask_servers(conn, wanted, "ada", T0 + timedelta(seconds=n))
+                    passed.append(n)
+                except limits.OverLimit:
+                    pass
+
+    presses = [threading.Thread(target=press, args=(n,)) for n in (2, 3)]
+    for one in presses:
+        one.start()
+    for one in presses:
+        one.join()
+    assert len(passed) == 1
+    asked = restart.open_ask(added)
+    assert asked and len(asked.wanted) == 2
 
 
 @pytest.mark.parametrize("wanted", [{"mh-vm": "e2-highmem-8"}, {"mh-server-0": "e2-highmem-8"}, {"mh-server-1": "big"}])

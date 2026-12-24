@@ -35,10 +35,6 @@ export interface AdvancedSetting {
   what?: string;
   // For a choice: whose list it is, such as "Machine prices". Muxxy's own when left out.
   where?: string;
-  // For a choice with no default: what its empty field reads, since Muxxy then works the value out.
-  empty?: string;
-  // How a refused save starts a reason about this setting that does not name its key (advanced.py PICK_FLOOR).
-  refused?: string;
 }
 
 export interface AdvancedSection {
@@ -85,14 +81,12 @@ export const ADVANCED_SECTIONS: AdvancedSection[] = [
       { key: "failed_run_days", label: "Days Muxxy keeps a failed run's folder", type: "days", tip: "How long Muxxy keeps the run folder of a failed task after its last change. A retry in that time goes on from the work it kept." },
       { key: "egress_check_run_days", label: "Days Muxxy keeps a failed egress check's folder", type: "days", tip: "How long Muxxy keeps an egress check's folder after its last change." },
       { key: "sandbox_services", label: "Database beside every run", type: "switch", tip: "Whether each run gets a database of its own beside it." },
-      { key: "autoscale_minutes", label: "Minutes work must want a task sandbox to count", type: "whole_number", per: "minutes", tip: "How many minutes in a row work must want a number of task sandboxes before Muxxy counts it toward the server's size. Scale and cost shows the size that gives." },
+      { key: "autoscale_minutes", label: "Minutes work must want a task sandbox to count", type: "whole_number", per: "minutes", tip: "How many minutes in a row work must want a number of task sandboxes before Muxxy counts it. Scale and cost shows how many servers that calls for." },
       { key: "autoscale_repeat_days", label: "Days a level must be reached", type: "whole_number", per: "days", tip: "On how many days work must want that many task sandboxes. Two days next to each other count once. At 1, one busy day is enough." },
-      { key: "autoscale_days", label: "Days of demand Muxxy reads", type: "days", tip: "How many days back Muxxy reads, today included. It picks a smaller size only when it has a record of each of them." },
-      { key: "autoscale_spare_percent", label: "Spare room on the server", type: "percent", tip: "How much room Muxxy adds to what the work wanted when it sizes the server, rounded up to a whole task sandbox. At 15%, work that wanted 11 task sandboxes gets a server that can run at least 13." },
-      { key: "autoscale", label: "Auto-scaling", type: "switch", tip: "Whether Muxxy moves to a larger or smaller server as its work needs. It moves when no task sandbox is in use, or after 24 hours for a larger server. Muxxy stops for a few minutes while it moves. While this is on, Muxxy may use every task sandbox the server can run." },
+      { key: "autoscale_days", label: "Days of demand Muxxy reads", type: "days", tip: "How many days back Muxxy reads, today included. It removes a server only when it has a record of each of them." },
+      { key: "autoscale_spare_percent", label: "Spare room on the servers", type: "percent", tip: "How much room Muxxy keeps beside what the work wanted, rounded up to a whole task sandbox. At 15%, work that wanted 11 task sandboxes gets servers that can run at least 13." },
+      { key: "autoscale", label: "Auto-scaling", type: "switch", tip: "Whether Muxxy adds a server for task sandboxes when its work needs one, and removes one it no longer needs. Running tasks keep going. While this is on, Muxxy may use every task sandbox the servers can run." },
       { key: "added_servers_month_usd", label: "Most to spend on added servers per month", type: "whole_dollars", per: "per month", tip: "The most the servers Muxxy adds for task sandboxes may cost together, at the prices in Machine prices. Muxxy adds no server past it. When it is less than they cost now, Muxxy removes servers until the rest fit." },
-      { key: "autoscale_ceiling", label: "Most task sandboxes at once", type: "choice", what: "size", where: "Machine prices", empty: "Automatic", tip: `${TASK_SANDBOX_INFO} This is the largest server auto-scaling may move to, from Machine prices. With none set, it is the largest one there.` },
-      { key: "autoscale_floor", label: "Fewest task sandboxes at once", type: "choice", what: "size", where: "Machine prices", empty: "Automatic", refused: "Fewest task sandboxes at once", tip: `${TASK_SANDBOX_INFO} This is the smallest server auto-scaling may move to, from Machine prices. With none set, it is the smallest one there. Set one to keep room for work you know is coming.` },
     ],
   },
   {
@@ -129,9 +123,9 @@ export function advancedRowId(key: string): string {
   return `advanced-${key}`;
 }
 
-// How the hint beside a name the list lacks ends, when an empty field says more than that the default applies:
-// "leave it empty for automatic".
-export const emptiedHint = (setting: AdvancedSetting): string | undefined => setting.empty && ` for ${setting.empty.toLowerCase()}`;
+// Settings that are gone, which a saved document may still name (advanced.py REMOVED): the sizes auto-scaling once kept
+// the main server between. The next save drops them.
+export const ADVANCED_REMOVED = ["autoscale_ceiling", "autoscale_floor"];
 
 // One setting, by its key, for a page that shows its field away from the Advanced tab.
 export function advancedSetting(key: string): AdvancedSetting {
