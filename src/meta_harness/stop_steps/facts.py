@@ -124,7 +124,7 @@ class Facts:
 _UNREAD_UNTIL_ASKED = (conditions.CHECK_LIMIT_LOW, conditions.APP_MISSING)
 ONLY_GITHUB_SAYS = (*_UNREAD_UNTIL_ASKED, conditions.CONFLICT, conditions.PULL_CLOSED)
 # The events read beside those `stops.read` reads.
-_ALSO = ("security_reviewed", "task_routed", "approval_review_asked")
+_ALSO = ("security_reviewed", "task_routed", "approval_review_asked", "approval_given")
 # Those that today's rules read again for each task.
 _COUNTED = ("attempt_finished", "run_finished")
 # How often a task that moves while it is read is read again.
@@ -624,7 +624,7 @@ def _reviews(task: Known, together: Together) -> dict[str, Any]:
     if found["review_passed"]:
         # As the workflow reads it: what an approver asked to have read again does not stand (resume_activities.py).
         last = max(each.at for each in task.story.told if each.what == "pull_request_reviewed")
-        asked = [each for each in task.story.told if each.what == "approval_review_asked" and each.at > last]
+        asked = [each for each in task.story.told if each.at > last and _asks_for_a_round(each)]
         # The approval keeps the last ask only, which may be the start that is looked back at: its event tells of one before.
         again = bool(together.started and asked and muxxy_devs.holds_changes())
         found["review_passed"] = not (again or approvals.round_asked_after(task.id, last, before=together.now))
@@ -633,6 +633,11 @@ def _reviews(task: Known, together: Together) -> dict[str, Any]:
         "pushed": None not in (then, work) and then != work,
         "new_words": new_words,
     }
+
+
+def _asks_for_a_round(each: Told) -> bool:
+    """Whether an approver asked here for a review round: by itself, or with their approval at YOLO (approval_api.py)."""
+    return each.what == "approval_review_asked" or (each.what == "approval_given" and bool(each.says.get("yolo")))
 
 
 def reviewed(told: Iterable[Told], stop: Stop | None, head: str) -> dict[str, Any]:
@@ -1024,13 +1029,16 @@ def _merged_since(task: Known, events: Any) -> bool:
     merged tells of it at once. Whoever only found a merge says when it happened, and one that does not say so proves
     nothing. One whose commit the stopped run began from is no news to it."""
     from meta_harness import db
+    from meta_harness.planner import store as goals
 
     assert task.stop is not None
     at = task.stop.at
     with db.session(autocommit=True) as conn:
+        # A merge that was only found moves no task that had ended before it.
         rows = conn.execute(
-            "SELECT id FROM tasks.task WHERE repo = %s AND id <> %s AND pr_url IS NOT NULL AND updated_at > %s",
-            (task.row.get("repo"), task.id, at),
+            "SELECT id FROM tasks.task WHERE repo = %s AND id <> %s "
+            "AND (pr_url IS NOT NULL AND updated_at > %s OR id = ANY(%s))",
+            (task.row.get("repo"), task.id, at, goals.merges_found_since(conn, at)),
         ).fetchall()
     others = [task_id for (task_id,) in rows]
     told = pages.for_tasks(events.read, others, event_type="pull_request_merged", since=at.isoformat())

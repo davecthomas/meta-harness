@@ -249,6 +249,27 @@ def test_a_merge_that_waits_passed_a_start_only_when_its_review_did(why: str):
     assert ended((7, "clean"), (9, "changes")) == past.PASSED, "the later one is of what came after"
 
 
+def test_a_review_of_the_pull_request_before_this_one_passed_nothing_here():
+    """A repair of a merge that broke the base opens a pull request of its own."""
+    stop = _answered(0, "merge_checks_failed", steps.RUN_AGAIN, has_pull=True)
+    first, second = (f"https://github.com/o/r/pull/{number}" for number in (1, 2))
+
+    def ended(*told: Told) -> str:
+        [start] = _starts(stop, told=(*told, _moved(9, "ready", reason_kind="base_failing")))
+        return start.ended
+
+    def opened(minute: int, url: str) -> Told:
+        return _told(minute, "pull_request_opened", pr_url=url)
+
+    def clean(minute: int) -> Told:
+        return _told(minute, "pull_request_reviewed", verdict="clean", round=1)
+
+    before = opened(-9, first), clean(-5)
+    assert ended(*before, opened(5, second)) == past.WAITS
+    assert ended(*before, opened(5, second), clean(7)) == past.PASSED
+    assert ended(*before, opened(5, first)) == past.PASSED, "a start that goes on at a pull request tells of it again"
+
+
 def test_an_older_close_passed_only_when_the_run_told_of_its_merge_before_it():
     def ended(minute: int, source: str) -> str:
         told = (_told(minute, "pull_request_merged", source=source), _moved(8, "closed"), _moved(9, "queued"))

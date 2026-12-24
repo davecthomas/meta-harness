@@ -965,6 +965,14 @@ def merged_pull_requests(conn: psycopg.Connection, held: dict[str, str]) -> set[
     return {row[0] for row in rows}
 
 
+def merges_found_since(conn: psycopg.Connection, at: datetime) -> list[str]:
+    """The tasks with a pull request whose merge was recorded after this moment (save_pull_request_end)."""
+    rows = conn.execute(
+        "SELECT DISTINCT task_id FROM planner.ended_pull_request WHERE outcome = 'merged' AND recorded_at > %s", (at,)
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
 def ended_pull_requests(conn: psycopg.Connection, held: dict[str, str]) -> set[str]:
     """Which of these tasks, each given with the pull request it holds now, have that pull request's end recorded."""
     return set(pull_request_ends(conn, held))

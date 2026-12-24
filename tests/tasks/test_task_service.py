@@ -1218,6 +1218,30 @@ def test_the_client_says_whether_a_drive_follows_the_workers_restart_only_when_t
     assert "after_restart" not in sent[2], "a drive that does not say sends the body it sent before"
 
 
+async def test_a_task_reads_the_same_by_itself_as_in_the_list_until_it_moves(api):
+    """The Task Manager stops a run only when the task has not moved since its pass listed it."""
+    from types import SimpleNamespace
+
+    from meta_harness.supervisor.remedies.stop_at_pull_request import _still
+
+    goal, url = f"g-{uuid.uuid4().hex[:8]}", "https://github.com/o/r/pull/9"
+    path = f"/v1/tasks/{api.post('/v1/tasks', json=_task(goal_id=goal), headers=_as(SERVICE_KEY)).json()['id']}"
+
+    def moves(status: str) -> None:
+        assert api.post(f"{path}/status", json={"status": status, "pr_url": url}, headers=_as(SERVICE_KEY)).is_success
+
+    moves("running")
+    [listed] = api.get("/v1/tasks", params={"goal_id": goal}, headers=_as(SERVICE_KEY)).json()["tasks"]
+    tasks = SimpleNamespace(get=lambda task_id: api.get(path, headers=_as(SERVICE_KEY)).json())
+    assert await _still(tasks, listed)
+    moves("running")
+    assert await _still(tasks, listed), "a new reason moves nothing"
+    recovered = {"why": "its workflow ended", "spent_usd": "0"}
+    assert api.post(f"{path}/recover", json=recovered, headers=_as(SERVICE_KEY)).is_success
+    moves("running")
+    assert not await _still(tasks, listed), "it started again at the same pull request"
+
+
 def test_the_supervisor_starts_a_parked_task_over_with_its_tries_and_spend_counted_from_nothing(api, events):
     task = api.post("/v1/tasks", json=_task(), headers=_as(CALLER_KEY)).json()
     api.post(f"/v1/tasks/{task['id']}/status", json={"status": "running"}, headers=_as(SERVICE_KEY))

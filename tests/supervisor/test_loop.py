@@ -126,11 +126,17 @@ class Workflows:
         self.states: dict[str, str] = {}
         # Each run the Task Manager stopped because its pull request ended outside Muxxy: (task, state, pr_url).
         self.stopped: list[tuple[str, str, str]] = []
+        # What happens to the task between the pass's list and the stop of its run.
+        self.moves: Any = None
 
     async def state(self, task_id):
         return self.states.get(task_id, "none")
 
-    async def end_at_pull_request(self, task_id, state, pr_url, stands):
+    async def end_at_pull_request(self, task_id, state, pr_url, stands, still):
+        if self.moves is not None:
+            self.moves()
+        if not await still():
+            return False
         self.stopped.append((task_id, state, pr_url))
         self.stood = await stands() if stands is not None else None
         return self.states.get(task_id) == "running"
@@ -1109,6 +1115,10 @@ async def _stands() -> Commits:
     return Commits("h1", "w1")
 
 
+async def _still() -> bool:
+    return True
+
+
 _CLOSED = f"https://github.com/{REPO}/pull/61"
 
 
@@ -1120,28 +1130,68 @@ async def test_where_the_pull_request_stood_reaches_the_workflow_before_its_canc
     sent = []
     for stands in (_stands, unknown, None):
         temporal = _Temporal()
-        assert await _reached(monkeypatch, temporal).end_at_pull_request("t-1", "closed", _CLOSED, stands)
+        assert await _reached(monkeypatch, temporal).end_at_pull_request("t-1", "closed", _CLOSED, stands, _still)
         sent.append(temporal.sent)
     assert sent == [[("run-1", "pull_stood", ["h1", "w1"]), cancel], [cancel], [cancel]]
 
 
 @pytest.mark.parametrize("state", ["merged", "closed"])
-async def test_the_run_that_was_found_running_is_the_one_canceled_however_long_the_reads_after_it_take(
+async def test_no_run_is_canceled_for_a_task_that_moved_since_its_pull_requests_end_was_decided(
     monkeypatch, state: str
 ):
-    """The Task Manager reads the pull request between the two, and the task may start again meanwhile."""
+    async def moved() -> bool:
+        return False
+
     temporal = _Temporal()
     workflows = _reached(monkeypatch, temporal)
-    assert await workflows.state("t-1") == "running"
-    temporal.ran.append("run-2")
-    assert not await workflows.end_at_pull_request("t-1", state, _CLOSED, None if state == "merged" else _stands)
-    assert [each for each in temporal.sent if each[0] == "run-2" or each[1] == "cancel"] == []
-    assert await workflows.state("t-1") == "running", "the next pass finds the new one"
-    assert await workflows.end_at_pull_request("t-1", state, _CLOSED, None)
-    assert [each[:2] for each in temporal.sent][-1] == ("run-2", "cancel")
+    assert not await workflows.end_at_pull_request("t-1", state, _CLOSED, _stands, moved)
+    assert temporal.sent == []
 
 
-@pytest.mark.parametrize("when", ["it is read", "it is told"])
+async def test_a_task_that_cannot_be_read_again_says_nothing_of_temporal(monkeypatch):
+    async def unread() -> bool:
+        raise TaskApiError(503, "no answer")
+
+    temporal, gave_up = _Temporal(), []
+    monkeypatch.setattr(loop.outside, "gave_up", lambda *said: gave_up.append(said))
+    workflows = _reached(monkeypatch, temporal)
+    with pytest.raises(TaskApiError):
+        await workflows.end_at_pull_request("t-1", "closed", _CLOSED, _stands, unread)
+    assert (temporal.sent, gave_up, workflows._client) == ([], [], temporal)
+
+
+@pytest.mark.parametrize(
+    "moved",
+    [
+        # Each start of a task with this pull request makes it another try, and a run lost and found again moves its
+        # status without one.
+        {"retries": 1},
+        {"status": "queued"},
+        {"status_changed_at": "2026-12-10T12:09:00+00:00"},
+        {"pr_url": None},
+    ],
+    ids=lambda moved: next(iter(moved)),
+)
+async def test_a_task_that_starts_again_while_the_pass_runs_keeps_its_new_run(world, moved: dict[str, Any]):
+    """The pass lists every task first, and a start keeps the pull request that ended."""
+    supervisor, tasks, events, workflows, host = world
+    url = f"https://github.com/{REPO}/pull/61"
+    tasks.page = lambda *asked: {"tasks": [dict(task) for task in tasks.tasks.values()], "total": len(tasks.tasks)}
+    at = "2026-12-10T12:00:00+00:00"
+    task = tasks.add("running", pr_url=url, retries=0, status_changed_at=at)
+    workflows.states[task["id"]] = "running"
+    host.pulls[61] = "closed"
+    workflows.moves = lambda: task.update(moved)
+    result = await supervisor.pass_once()
+    assert (workflows.stopped, result.errors) == ([], [])
+    assert not [each for each in events.emitted if each[0] == "pull_request_closed"], "the end is still to be told"
+    workflows.moves = None
+    task.update(status="running", pr_url=url)
+    await supervisor.pass_once()
+    assert workflows.stopped == [(task["id"], "closed", url)]
+
+
+@pytest.mark.parametrize("when", ["the task is read", "it is read", "it is told"])
 async def test_a_run_that_began_since_is_never_canceled_for_the_pull_request_of_the_one_before(monkeypatch, when: str):
     async def begins_again() -> None:
         temporal.ran.append("run-2")
@@ -1151,8 +1201,13 @@ async def test_a_run_that_began_since_is_never_canceled_for_the_pull_request_of_
             await begins_again()
         return await _stands()
 
+    async def still() -> bool:
+        if when == "the task is read":
+            await begins_again()
+        return True
+
     temporal = _Temporal(begins_again if when == "it is told" else None)
-    assert not await _reached(monkeypatch, temporal).end_at_pull_request("t-1", "closed", _CLOSED, reads)
+    assert not await _reached(monkeypatch, temporal).end_at_pull_request("t-1", "closed", _CLOSED, reads, still)
     assert [each for each in temporal.sent if each[0] == "run-2" or each[1] == "cancel"] == []
 
 
@@ -1165,7 +1220,7 @@ async def test_a_run_is_canceled_when_it_cannot_be_told_where_its_pull_request_s
 
     temporal = _Temporal(deaf)
     monkeypatch.setattr(pulls, "STOOD_SECONDS", 0.05)
-    assert await _reached(monkeypatch, temporal).end_at_pull_request("t-1", "closed", _CLOSED, _stands)
+    assert await _reached(monkeypatch, temporal).end_at_pull_request("t-1", "closed", _CLOSED, _stands, _still)
     assert temporal.sent == [("run-1", "cancel", pulls.cancel_reason("closed", _CLOSED))]
 
 
