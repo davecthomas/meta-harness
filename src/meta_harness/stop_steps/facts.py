@@ -632,7 +632,9 @@ def _work(task: Known, together: Together) -> dict[str, Any]:
 def _over_turns(task: Known, together: Together) -> bool:
     from meta_harness.supervisor import loop
 
-    return together.once(("turns", task.id), lambda: loop.over_turns(together.events, task.row))
+    # It answers as the event client does (Heard).
+    events: Any = together.events
+    return together.once(("turns", task.id), lambda: loop.over_turns(events, task.row))
 
 
 def _models(task: Known, together: Together) -> dict[str, Any]:
