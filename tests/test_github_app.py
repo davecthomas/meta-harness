@@ -6,6 +6,8 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from meta_harness import code_hosts
+from meta_harness.code_hosts import github
 from meta_harness.github_app import AppConfig, GitHubAppError, GitHubApps, git_auth_env, parse_apps
 
 
@@ -144,3 +146,40 @@ async def test_granted_gives_what_each_apps_installation_grants_for_its_owner(ke
 
     # The installation for the App's own owner, whatever the case of its login; one that cannot be read is left out.
     assert await apps.granted() == {"octo": {"actions": "read", "contents": "write"}}
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "needs", "over"),
+    [
+        (200, {"id": 42, "permissions": {"actions": "write"}}, {}, True),
+        (200, {"id": 42, "permissions": {"actions": "write"}}, {"actions": "read"}, True),
+        (200, {"id": 42, "permissions": {"actions": "read"}}, {"actions": "write"}, False),
+        (200, {"id": 42, "permissions": {}}, {"checks": "read"}, False),
+        (404, {"message": "Not Found"}, {}, False),
+    ],
+)
+async def test_the_app_is_back_once_it_reaches_the_repo_with_each_permission_it_lacked(
+    key_file, monkeypatch, status, body, needs, over
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/repos/octo/repo/installation"
+        return httpx.Response(status, json=body)
+
+    apps = GitHubApps({"octo": AppConfig("octo", "1", key_file)}, transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(github, "apps", lambda: apps)
+
+    assert await code_hosts.of().app_grants("octo/repo", needs) is over
+
+
+async def test_a_repo_whose_owner_has_no_app_is_not_reached_and_a_github_that_does_not_answer_is_no_answer(
+    key_file, monkeypatch
+):
+    apps = GitHubApps(
+        {"octo": AppConfig("octo", "1", key_file)},
+        transport=httpx.MockTransport(lambda request: httpx.Response(401, json={"message": "Bad credentials"})),
+    )
+    monkeypatch.setattr(github, "apps", lambda: apps)
+
+    assert await code_hosts.of().app_grants("nobody/repo", {}) is False
+    with pytest.raises(code_hosts.CodeHostError):
+        await code_hosts.of().app_grants("octo/repo", {})
