@@ -44,30 +44,53 @@ def test_each_row_names_known_steps_and_a_known_condition():
     assert listed <= set(steps.STEPS)
 
 
-def _picks_a_step(source: str) -> bool:
-    """Whether the code reads the table, its conditions or decide's rules, which only the package may."""
-    inner = {"table", "conditions", "decide", "facts", "past"}
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.ImportFrom) and node.module == "meta_harness.stop_steps":
-            if inner & {alias.name for alias in node.names}:
-                return True
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            if node.module.removeprefix("meta_harness.stop_steps.") in inner and "stop_steps" in node.module:
-                return True
-        elif isinstance(node, ast.Import):
-            if any(
-                alias.name.startswith(tuple(f"meta_harness.stop_steps.{name}" for name in inner))
-                for alias in node.names
-            ):
-                return True
-    return False
+def _reached(source: str, package: str) -> set[str]:
+    """The full name of everything the code imports, and of what it then reads from an imported name with a dot.
+    package: the one the code is in, which a relative import starts from."""
+    bound: dict[str, str] = {}
+    found: set[str] = set()
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                bound[alias.asname or alias.name.split(".")[0]] = (
+                    alias.name if alias.asname else alias.name.split(".")[0]
+                )
+                found.add(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            above = package.split(".")[: len(package.split(".")) - node.level + 1] if node.level else []
+            for alias in node.names:
+                name = ".".join([*above, *filter(None, [node.module]), alias.name])
+                bound[alias.asname or alias.name] = name
+                found.add(name)
+    for node in ast.walk(tree):
+        path: list[str] = []
+        while isinstance(node, ast.Attribute):
+            path.insert(0, node.attr)
+            node = node.value
+        if path and isinstance(node, ast.Name) and node.id in bound:
+            found.add(".".join([bound[node.id], *path]))
+    return found
+
+
+def _package(path: Path) -> str:
+    return ".".join(("meta_harness", *path.relative_to(SOURCE).parent.parts))
+
+
+# What only the package reads: the table, its conditions, decide's rules, and the facts now and then.
+_INNER = {"table", "conditions", "decide", "facts", "past"}
+
+
+def _picks_a_step(source: str, package: str = "meta_harness.tasks") -> bool:
+    reached = [name.split(".") for name in _reached(source, package)]
+    return any(name[:2] == ["meta_harness", "stop_steps"] and _INNER.intersection(name[2:]) for name in reached)
 
 
 def test_no_code_outside_the_package_reads_the_table_itself():
     found = [
         str(path.relative_to(SOURCE))
         for path in SOURCE.rglob("*.py")
-        if PACKAGE not in path.parents and _picks_a_step(path.read_text())
+        if PACKAGE not in path.parents and _picks_a_step(path.read_text(), _package(path))
     ]
     assert not found, f"{found}: read stop_steps.of, which has every rule before a step"
 
@@ -76,29 +99,26 @@ def test_the_scan_finds_code_that_does():
     assert _picks_a_step("from meta_harness.stop_steps import stops, table")
     assert _picks_a_step("from meta_harness.stop_steps.conditions import state")
     assert _picks_a_step("import meta_harness.stop_steps.decide")
+    assert _picks_a_step("from ..stop_steps.table import ROWS")
+    assert _picks_a_step("from .stop_steps import table", "meta_harness")
+    assert _picks_a_step("from meta_harness.stop_steps import stops\nstops.table.ROWS")
+    assert _picks_a_step("from meta_harness import stop_steps as now\nnow.stops.table.ROWS")
     assert not _picks_a_step("from meta_harness.stop_steps import steps, stops\nfrom meta_harness import stop_steps")
+    assert not _picks_a_step("from meta_harness.stop_steps import stops\nstops.standing([])\nplan.table.rows")
 
 
-def _reads_what_comes_next(source: str) -> bool:
-    """Whether the code can call `stop_steps.of`, whichever way it imports it."""
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import) and any(
-            alias.name.startswith("meta_harness.stop_steps") for alias in node.names
-        ):
-            return True
-        names = {alias.name for alias in node.names} if isinstance(node, ast.ImportFrom) else set()
-        if isinstance(node, ast.ImportFrom) and (
-            (node.module == "meta_harness" and "stop_steps" in names)
-            or (node.module == "meta_harness.stop_steps" and "of" in names)
-        ):
-            return True
-    return False
+def _reads_what_comes_next(source: str, package: str = "meta_harness.tasks") -> bool:
+    """Whether the code can call `stop_steps.of`, whichever way it reaches the package or the function."""
+    ways = {"meta_harness.stop_steps", "meta_harness.stop_steps.of"}
+    return bool(ways & _reached(source, package)) or "import meta_harness.stop_steps" in source
 
 
 def test_nothing_a_person_sees_reads_what_comes_next_yet():
     # Part 3 of docs/specs/actions-that-fix-the-cause.md has the services read it, and changes this test.
     readers = {
-        str(path.relative_to(SOURCE)) for path in SOURCE.rglob("*.py") if _reads_what_comes_next(path.read_text())
+        str(path.relative_to(SOURCE))
+        for path in SOURCE.rglob("*.py")
+        if _reads_what_comes_next(path.read_text(), _package(path))
     }
     assert readers == {"stop_steps/compare.py", "stop_steps/noted.py"}
 
@@ -107,6 +127,8 @@ def test_the_scan_finds_code_that_reads_what_comes_next():
     assert _reads_what_comes_next("from meta_harness import db, stop_steps")
     assert _reads_what_comes_next("from meta_harness.stop_steps import of")
     assert _reads_what_comes_next("import meta_harness.stop_steps as now")
+    assert _reads_what_comes_next("from ..stop_steps import of")
+    assert _reads_what_comes_next("from .. import stop_steps")
     assert not _reads_what_comes_next("from meta_harness.stop_steps import noted, stops")
 
 
