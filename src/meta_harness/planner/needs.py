@@ -508,6 +508,17 @@ def gather(tasks: Any, events: Any = None) -> list[dict]:
     return gather_both(tasks, events)[0]
 
 
+# The reads a build of the list could not make, for the build served asks for (served): a list a failed read left a
+# part out of is served and never kept. None outside such a build.
+_unread: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("needs_unread", default=None)
+
+
+def _missed(what: str) -> None:
+    """Notes a read this build of the list could not make (_unread)."""
+    if (unread := _unread.get()) is not None:
+        unread.append(what)
+
+
 def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]:
     """Everything that needs the operator now, and apart from it the work an outside system holds.
 
@@ -516,7 +527,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
     listed on the sysadmin's Health page (planner/health_api.py), and reaches this list only as a decision. A
     goal that cannot be read is logged and left out; the rest are still listed. The held work is in no need: it
     is listed by itself, each item with the system that holds it (`held_by`), so a page can show it without
-    deciding anything."""
+    deciding anything. Each read that failed is noted for served (_missed)."""
     found: list[dict] = []
     held: list[dict] = []
     with db.session(autocommit=True) as conn:
@@ -533,15 +544,18 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
                 pool.submit(contextvars.copy_context().run, _goal_part, goal, functools.partial(tasks_of, goal["id"]))
                 for goal in goals
             ]
-            for part in parts:
-                its_needs, its_held = part.result()
+            for goal, part in zip(goals, parts, strict=True):
+                its_needs, its_held, read = part.result()
                 found += its_needs
                 held += its_held
+                if not read:
+                    _missed(goal["id"])
     # Read once, for the tasks of no goal and for what waits for a sysadmin.
     waiting: list[dict] = []
     try:
         waiting = tasks.held_by("operator")
     except Exception as err:  # noqa: BLE001 - the goals' needs are still the answer
+        _missed("held by operator")
         log.warning(
             "could not read the tasks of no goal that wait on the operator: %s", err, extra={"problem": "outside"}
         )
@@ -552,6 +566,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
             if not task.get("goal_id") and (system := held_by(task)):
                 held.append(_waits(system, "open_task", task.get("title") or task["id"], None, task_id=task["id"]))
     except Exception as err:  # noqa: BLE001 - the needs are still the answer
+        _missed("held by outside")
         log.info("the tasks of no goal that an outage holds could not be read, and are read again: %s", err)
     for task in waiting:
         if not task.get("goal_id"):
@@ -560,6 +575,7 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
         try:
             found += [{**need, "goal": ""} for need in actions.for_settings(settings_reports(events))]
         except Exception as err:  # noqa: BLE001 - the goals' and tasks' needs are still the answer
+            _missed("settings reports")
             log.warning("could not read the services' settings reports: %s", err, extra={"problem": "outside"})
             found += [{**n, "goal": ""} for n in _unreadable("settings reports", err)]
         found += [{**need, "goal": ""} for need in unmoved_part(events)]
@@ -584,12 +600,15 @@ def gather_both(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]
 
 
 def _tasks_of(tasks: Any, goals: list[dict]) -> Callable[[str], list[dict]]:
-    """Each of these goals' current tasks (membership.current), by goal id, from one read of the Task API. A read for
-    each goal made the list's time grow with the number of open goals. When the read fails, each goal's read raises
-    its error, so each goal is logged and left out, as when its own read failed (_needs_part)."""
+    """Each of these goals' current tasks (membership.current), by goal id, from one read of the Task API for these
+    goals alone (TaskClient.of_goals). A read for each goal grew with the number of open goals, and a read of every
+    task with the closed tasks of ended goals. When the read fails, each goal's read raises its error, so each goal is
+    logged and left out, as when its own read failed (_needs_part)."""
     wanted = {goal["id"] for goal in goals}
     try:
-        found = membership.current([task for task in tasks.list(None, None, None) if task.get("goal_id") in wanted])
+        # Each task is checked again for its goal: a task service from before goal_ids, still running while a deploy
+        # restarts the services one at a time, answers with every task.
+        found = membership.current([task for task in tasks.of_goals(sorted(wanted)) if task.get("goal_id") in wanted])
     except Exception as err:  # noqa: BLE001 - each goal's part logs it (_needs_part)
         failed = err
 
@@ -624,18 +643,17 @@ def _needs_part(goal: dict, read: Callable[[], list[dict]]) -> tuple[list[dict],
         return [], None, None
 
 
-def _goal_part(goal: dict, read: Callable[[], list[dict]]) -> tuple[list[dict], list[dict]]:
-    """One goal's part of gather_both: its needs, and the work an outside system holds of it. read: reads the goal's
-    current tasks. A goal that cannot be read has no part (_needs_part)."""
+def _goal_part(goal: dict, read: Callable[[], list[dict]]) -> tuple[list[dict], list[dict], bool]:
+    """One goal's part of gather_both: its needs, the work an outside system holds of it, and whether both were read.
+    read: reads the goal's current tasks. A goal that cannot be read has no part (_needs_part)."""
     found, its_tasks, rows = _needs_part(goal, read)
     if its_tasks is None or rows is None:
-        return [], []
-    held: list[dict] = []
+        return [], [], False
     try:
-        held = waiting_of_goal(goal, its_tasks, rows.links)
+        return found, waiting_of_goal(goal, its_tasks, rows.links), True
     except Exception as err:  # noqa: BLE001 - the needs are still the answer
         log.info("goal %s: what an outage holds of it could not be read, and is read again: %s", goal["id"], err)
-    return found, held
+        return found, [], False
 
 
 def unmoved_part(events: Any) -> list[dict]:
@@ -809,7 +827,8 @@ SERVED_KINDS = ("needs", *HEALTH_KINDS)
 
 def served(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]:
     """What gather_both answers for the person asking, kept for them until a change of a kind in SERVED_KINDS, and
-    for WATCH_SECONDS at most. Like every kept answer with no time limit of its own, it is served only while the
+    for WATCH_SECONDS at most. An answer a failed read left a part out of is served and not kept, so the next read
+    tries again (_unread). Like every kept answer with no time limit of its own, it is served only while the
     event stream was heard lately (kept.py). A change no event says, such as a goal that stood still long enough to be
     stuck, the watch tells with needs_changed, which drops it. The watch reads gather_both itself, never this."""
     who = owners.asking() or ""
@@ -818,9 +837,20 @@ def served(tasks: Any, events: Any = None) -> tuple[list[dict], list[dict]]:
     return _served_answers.answer(
         ("needs", who, window),
         kept.audience(owners.asking_role(), who),
-        lambda: (gather_both(tasks, events), True),
+        functools.partial(_built, tasks, events),
         kinds=SERVED_KINDS,
     )
+
+
+def _built(tasks: Any, events: Any) -> tuple[tuple[list[dict], list[dict]], bool]:
+    """A build of the list as kept.Answers takes it: gather_both's answer, and whether every read it needs
+    answered, so it may be kept."""
+    unread: list[str] = []
+    noted = _unread.set(unread)
+    try:
+        return gather_both(tasks, events), not unread
+    finally:
+        _unread.reset(noted)
 
 
 class Read(BaseModel):

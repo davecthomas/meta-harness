@@ -74,8 +74,8 @@ class SlowTracker(FakeTracker):
 
 
 class SlowTasks(FakeTasks):
-    """A Task API whose list of a goal's tasks is slow, while `slow` is set. It counts each list read made while
-    `slow` is set, for one goal or for all of them."""
+    """A Task API whose list of a goal's tasks is slow, while `slow` is set. It counts each read of goals' tasks made
+    while `slow` is set, for one goal or for several (of_goals)."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -93,6 +93,10 @@ class SlowTasks(FakeTasks):
             return super().list(statuses, goal_id, limit)
         finally:
             self.overlap.end()
+
+    def of_goals(self, goal_ids):
+        self.reads += self.slow
+        return super().of_goals(goal_ids)
 
 
 @pytest.fixture

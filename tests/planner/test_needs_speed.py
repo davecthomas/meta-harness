@@ -16,8 +16,9 @@ from fastapi.testclient import TestClient
 
 from meta_harness import db, kept
 from meta_harness.planner import needs, store
+from meta_harness.tasks.client import TaskApiError
 
-from .test_planner import Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
+from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
 from .test_planning import WritingTracker, _feature, _planned, draft
 
 
@@ -27,6 +28,9 @@ class CountingTasks(FakeTasks):
     def __init__(self) -> None:
         super().__init__()
         self.calls: Counter[str] = Counter()
+        # The goals each read of goals' tasks named, and how many tasks the reads answered with.
+        self.goals_read: list[list[str]] = []
+        self.served = 0
 
     def list(self, statuses=None, goal_id=None, limit=100):
         self.calls["list"] += 1
@@ -35,6 +39,13 @@ class CountingTasks(FakeTasks):
     def page(self, statuses=None, goal_id=None, limit=25, offset=0):
         self.calls["page"] += 1
         return super().page(statuses, goal_id, limit, offset)
+
+    def of_goals(self, goal_ids):
+        self.calls["of_goals"] += 1
+        self.goals_read.append(sorted(goal_ids))
+        found = super().of_goals(goal_ids)
+        self.served += len(found)
+        return found
 
     def held_by(self, owner, limit=200):
         self.calls["held_by"] += 1
@@ -68,11 +79,19 @@ def _open_goals(client, events, tasks, count: int) -> list[str]:
     return made
 
 
+def _one_read(tasks: CountingTasks, events: Events) -> tuple[CountingTasks, list[dict]]:
+    """The Task API calls of one build of the list, counted on a fake of their own that holds the same tasks, so a
+    pass the app runs meanwhile counts on the other, and the needs it built."""
+    counted = CountingTasks()
+    counted.tasks = tasks.tasks
+    found, _ = needs.gather_both(counted, events)
+    return counted, found
+
+
 def _calls_of_one_read(tasks: CountingTasks, events: Events) -> tuple[int, list[dict]]:
     """How many Task API calls one build of the list makes, and the needs it built."""
-    tasks.calls.clear()
-    found, _ = needs.gather_both(tasks, events)
-    return sum(tasks.calls.values()), found
+    counted, found = _one_read(tasks, events)
+    return sum(counted.calls.values()), found
 
 
 def test_the_task_api_calls_of_one_read_of_the_list_do_not_grow_with_the_open_goals(world):
@@ -86,6 +105,21 @@ def test_the_task_api_calls_of_one_read_of_the_list_do_not_grow_with_the_open_go
     assert with_ten == with_two, f"{with_two} calls with 2 open goals, {with_ten} with 10"
     asked = {goal_id: [n["action"] for n in found if n["goal_id"] == goal_id] for goal_id in goals}
     assert asked == dict.fromkeys(goals, ["approve_plan"]), "each goal is still asked to approve its plan"
+
+
+def test_one_read_of_the_list_reads_the_open_goals_tasks_and_none_of_an_ended_goals(world):
+    """The tasks of ended goals grow with every goal ever run: a read of every task paged through all of them."""
+    client, events, tasks = world
+    goals = _open_goals(client, events, tasks, 2)
+    for n in range(50):
+        tasks.tasks[f"t-old-{n}"] = {"id": f"t-old-{n}", "goal_id": "g-ended", "status": "closed", "title": "Old"}
+
+    counted, _ = _one_read(tasks, events)
+
+    [read] = counted.goals_read
+    assert set(goals) <= set(read) and "g-ended" not in read, "the open goals' tasks are read, and no other's"
+    assert counted.calls["list"] == counted.calls["page"] == 0, "no read of every task"
+    assert counted.served == sum(1 for task in tasks.tasks.values() if task.get("goal_id") in read)
 
 
 def test_each_goal_is_asked_from_its_own_tasks_as_when_it_is_read_alone(world):
@@ -139,6 +173,29 @@ def test_two_reads_between_changes_build_the_list_once_and_a_needs_change_builds
     kept.recorded(needs.CHANGED)  # what a needs_changed event does, the watch's or any other's
     client.get("/v1/needs", headers=_as("ana@example.com"))
     assert builds == ["ana@example.com", "ana@example.com"]
+
+
+def test_a_list_a_failed_task_api_read_left_goals_out_of_is_not_kept(world, builds, monkeypatch):
+    """A failed read leaves each goal it was for out of the list. Kept, that list hid them after the Task API was
+    back, until the next change."""
+    client, events, tasks = world
+    goals = _open_goals(client, events, tasks, 2)
+    answered = tasks.of_goals
+
+    def down(goal_ids):
+        raise TaskApiError(502, "the task service is down")
+
+    monkeypatch.setattr(tasks, "of_goals", down)
+    first = client.get("/v1/needs", headers=OPERATOR).json()
+    assert [n for n in first["needs"] if n["goal_id"] in goals] == [], "the goals the read was for are left out"
+
+    monkeypatch.setattr(tasks, "of_goals", answered)
+    second = client.get("/v1/needs", headers=OPERATOR).json()
+    assert {n["goal_id"] for n in second["needs"] if n["goal_id"] in goals} == set(goals)
+    assert len(builds) == 2
+
+    third = client.get("/v1/needs", headers=OPERATOR).json()
+    assert len(builds) == 2 and third == second, "a list every read answered is kept"
 
 
 def test_a_change_of_configuration_or_of_system_health_builds_the_list_again(world, builds):

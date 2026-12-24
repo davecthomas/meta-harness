@@ -172,24 +172,36 @@ def test_what_is_the_owners_own_is_still_asked_of_them(client, tasks):  # noqa: 
 
 def test_what_waits_for_a_sysadmin_costs_the_list_no_read_of_the_task_api(client, tasks, monkeypatch):  # noqa: F811
     """Whoever reads the list, it reads once what a person has, once what an outside system has, and once the tasks of
-    every goal of theirs (needs._tasks_of). A goal outside a sysadmin's list that waits for one adds nothing."""
-    _stopped(tasks, PAT, OWN, "github_app_permission")
+    the goals of theirs, together (needs._tasks_of). A goal outside a sysadmin's list that waits for one adds
+    nothing."""
+    dev_goal, _ = _stopped(tasks, PAT, OWN, "github_app_permission")
     outside, _ = _stopped(tasks, ANA, OTHER, "github_app_permission", acts_as=None)
     read: list[str] = []
-    for name in ("page", "list", "held_by"):
+    named: list[str] = []
+    for name in ("page", "list", "held_by", "of_goals"):
         real = getattr(tasks, name)
 
         def counted(*args: object, _real=real, _name=name, **more: object) -> object:  # noqa: ANN001
-            read.append(f"held by {args[0]}" if _name == "held_by" else f"the tasks of {args[1]}")
+            if _name == "of_goals":
+                named.extend(args[0])
+            read.append(
+                f"held by {args[0]}" if _name == "held_by" else f"the tasks of {args[0 if _name == 'of_goals' else 1]}"
+            )
             return _real(*args, **more)
 
         monkeypatch.setattr(tasks, name, counted)
-    for who, role in ((ROOT, "admin"), (PAT, "muxxy_dev"), (ANA, "user")):
+    for who, role, theirs, other in (
+        (ROOT, "admin", dev_goal, outside),
+        (PAT, "muxxy_dev", dev_goal, outside),
+        (ANA, "user", outside, dev_goal),
+    ):
         read.clear()
+        named.clear()
         asked = _asked(client, who, role)
         assert len(read) == len(set(read)), f"{who}: nothing is read twice"
         assert {one for one in read if one.startswith("held")} == {"held by operator", "held by outside"}
-        assert [one for one in read if one.startswith("the tasks")] == ["the tasks of None"], who
+        assert len([one for one in read if one.startswith("the tasks")]) == 1, f"{who}: one read of the goals' tasks"
+        assert theirs in named and other not in named, who
         assert (outside in [need["goal_id"] for need in asked]) == (who == ROOT)
 
 
