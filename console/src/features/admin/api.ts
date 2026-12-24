@@ -1,4 +1,5 @@
 import { ApiError, SAVES_NOTHING, listed, query, read, send, type SendAbout, shows } from "../../client";
+import type { Task } from "../../api";
 import type { SizeMark } from "../performance/api";
 import { viewerZone } from "../../display";
 import type { TrustLevelName } from "../settings/api";
@@ -435,6 +436,41 @@ export interface VmNow {
   drain: { by: string; why: string; since: string; until: string | null } | null;
 }
 
+// How a server stands (scheduler/servers.py State).
+export type ServerState = "ready" | "starting" | "updating" | "finishing" | "not_answering" | "not_ready";
+
+// What a task sandbox is used for, or waits for one: its task (null when it is gone), the name of its goal's owner, and
+// since when it is in use or waits. base_check: it checks the repo's default branch for the task, which has a second
+// one for its run.
+export interface SandboxRun {
+  run_id: string;
+  since: string;
+  task: Task | null;
+  owner: string | null;
+  base_check?: boolean;
+}
+
+// One server that runs task sandboxes. room: the most it runs at once, null when it has no limit or has not said yet.
+// why: what makes it not ready. A reader of no other user is sent neither why nor runs.
+export interface TaskServer {
+  name: string;
+  machine_type: string;
+  room: number | null;
+  state: ServerState;
+  in_use: number;
+  why?: string;
+  runs?: SandboxRun[];
+}
+
+// Every server and what waits for a task sandbox, next to start first (GET /v1/costs/scale/servers,
+// costs/server_use.py).
+export interface TaskServers {
+  servers: TaskServer[];
+  // The first of what waits, and how many wait in all, as the page's tile counts them.
+  waiting?: SandboxRun[];
+  waiting_total?: number;
+}
+
 // One UTC day's demand (costs/sizing.py): the most sandboxes work wanted for `minutes` minutes in a row, in its two
 // parts, the slots the VM had, and the minutes any work waited for a sandbox.
 export interface VmDemandDay {
@@ -601,6 +637,10 @@ export interface UserActivityAnswer {
 const withPage = (page: PublicPage, found: { pages: PublicPage[]; max_chars: number } | null) =>
   found && { ...found, pages: found.pages.map((p) => (p.name === page.name ? page : p)) };
 
+// The pace of the two reads that say what the task sandboxes are used for: one pace, so the tile and the servers' boxes
+// agree. It is how often the scheduler looks at each server (scheduler/servers.py LOOK_SECONDS).
+const SANDBOXES_PACE = { ms: 15_000, why: "no event says that a server stopped, or that another user's task got a task sandbox" };
+
 // A press that asks for a size of the VM (costs/restart.py, costs/autoscale.py): what it changes is the size asked for,
 // the auto-scaling setting and what the VM needs of a sysadmin.
 const asksForSize = (press: "restart" | "move-now" | "try-again", machine_type: string): [string, RequestInit, SendAbout] => [
@@ -626,7 +666,9 @@ export const adminApi = {
     read<Scale>("/v1/costs/scale", { on: ["config"], every: { ms: 60_000, why: "so an ask's progress shows as the deploy brings the VM to it" } }),
   // What fills the VM now, apart from the rest of the page: every task that starts, waits or ends changes it, and the
   // rest is slow to work out. A drain's start and end are a change of config.
-  costsScaleNow: () => read<VmNow>("/v1/costs/scale/now", { on: ["task", "config"] }),
+  costsScaleNow: () => read<VmNow>("/v1/costs/scale/now", { on: ["task", "config"], every: SANDBOXES_PACE }),
+  // Its rows are keyed by run and two may hold one task, so it names no `rows`: each change reads it again.
+  costsScaleServers: () => read<TaskServers>("/v1/costs/scale/servers", { on: ["task", "config"], every: SANDBOXES_PACE }),
   // Each asks for the VM's size. The ask shows on the Scale and cost page, which is read again at the answer. Restart
   // turns auto-scaling off too, so what the VM's size needs of a sysadmin changes.
   costsRestart: (machine_type: string) => send<SizeRestart>(...asksForSize("restart", machine_type)),

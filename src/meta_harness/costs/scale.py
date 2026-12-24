@@ -6,6 +6,7 @@ run on, and how many runs each holds (docs/technical-design.md, Scale and cost).
                               the memory its runs used (vm_use.memory) and its resizes (resizes.py)
     GET /v1/costs/scale/now   what fills the VM now (vm_use.now), apart from the rest because it changes with every
                               task, and the rest is slow to work out
+    GET /v1/costs/scale/servers  each server, its task sandboxes in use and what waits for one (server_use.py)
 
 The machine types and their hourly prices are a Configuration kind (config/machine_prices.json), so an admin
 keeps the prices true and adds a type. Everything but the VM is taken as it was in the last 7 full days the bill
@@ -30,7 +31,7 @@ from typing import Any, Callable
 import psycopg
 from fastapi import Depends, FastAPI
 
-from meta_harness import access_levels, capacity, db, owners
+from meta_harness import access_levels, capacity, db, inbound, owners
 from meta_harness.costs import compare, machine
 from meta_harness.work import Work
 
@@ -262,10 +263,12 @@ def register(
     operator: Callable[..., str],
     delivered: Callable[[date, date], int | None],
     events: Any = None,
+    tasks: Any = None,
 ) -> None:
     """Adds the routes above, which only whoever reads Scale and cost reaches (access_levels.SCALE, held by every
     service's app: auth.held_to_table). delivered counts the merged tasks among those with costs in some days. events:
-    the event client, which a resize's drain is read from."""
+    the event client, which a resize's drain is read from. tasks: the task service's client, which the tasks on the
+    servers are read from."""
 
     @app.get("/v1/costs/scale")
     def scale(who: str = Depends(operator)) -> dict:
@@ -291,3 +294,13 @@ def register(
 
         with Work.for_deployment("what fills the VM now").run(), db.session(autocommit=True) as conn:
             return vm_use.now(conn)
+
+    @app.get("/v1/costs/scale/servers")
+    @inbound.lists_every_goal
+    def scale_servers(who: str = Depends(operator)) -> dict:
+        """Each server, how it stands and how many of its task sandboxes are in use (server_use.servers). Which task is
+        in each one, and which wait, show other people's work, so only a reader of the users is told
+        (server_use.with_tasks). A sysadmin's read is a wide one, so it holds every user's tasks."""
+        from meta_harness.costs import server_use
+
+        return server_use.with_tasks(tasks) if owners.reads_area(access_levels.USERS) else server_use.servers()

@@ -10,6 +10,7 @@ import pytest
 
 from meta_harness import db, work
 from meta_harness.tasks import store
+from meta_harness.tasks.client import queue_order
 
 from .test_task_service import SERVICE_KEY, _as, _task, api, events, migrated  # noqa: F401 - fixtures
 
@@ -277,3 +278,13 @@ def test_two_running_time_reads_with_no_run_ending_read_the_events_once(api, eve
 
     assert after_first > 0
     assert len(read) == after_first
+
+
+def test_tasks_read_in_parts_are_put_in_the_order_the_whole_list_has(api, events):  # noqa: F811 - the fixtures
+    """The task client reads many tasks by their ids in parts, and queue_order puts them as the store lists them."""
+    goal = _goal()
+    same = _days(3).replace(microsecond=0)
+    for priority, made in [(0, _days(1)), (2, _days(1)), (0, same), (0, same), (1, _days(9)), (0, _days(5))]:
+        _made(api, goal, priority=priority, created_at=made)
+    listed = _list(api, goal)["tasks"]
+    assert sorted(reversed(listed), key=queue_order) == listed and len(listed) == 6

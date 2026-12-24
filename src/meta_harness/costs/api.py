@@ -7,6 +7,7 @@
     GET  /v1/costs/scale      each machine type's run slots and cost, the size the VM's demand calls for and its
                               resizes, for the Scale and cost page (everyone, scale.py)
     GET  /v1/costs/scale/now  what fills the VM now, for the same page (everyone, scale.py)
+    GET  /v1/costs/scale/servers  each server and its task sandboxes in use, for the same page (everyone, scale.py)
     POST /v1/costs/scale/restart  ask the VM to run at a machine type, and start a deploy (admins, restart.py)
     POST /v1/costs/scale/move-now   move the VM to the size Muxxy picked, with sandboxes alive too (admins,
                                     autoscale.py)
@@ -45,7 +46,7 @@ import logging
 import threading
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, date, datetime, timedelta
-from typing import Any, Callable, Sequence, TypeVar
+from typing import Any, Callable, Collection, Sequence, TypeVar
 
 import psycopg
 from fastapi import Depends, FastAPI, Query
@@ -257,6 +258,15 @@ def payer_of(operator: str) -> str:
     return SYSADMIN if owners.is_system(operator) else MUXXY
 
 
+def owner_names(conn: psycopg.Connection, goals: Collection[dict[str, Any]]) -> dict[str, str]:
+    """Each goal's owner as a page names them, by the goal's id: the first name they signed in with, else their email. A
+    goal no person owns is named as its costs name it, such as Sysadmin (payer_of)."""
+    payers = {goal["id"]: payer_of(owners.owner_of(goal)) for goal in goals}
+    people = [payer for payer in payers.values() if "@" in payer]
+    names = {**PAYER_NAMES, **(users.first_names(conn, people) if people else {})}
+    return {goal_id: names.get(payer) or payer for goal_id, payer in payers.items()}
+
+
 def by_payer(rows: list[tuple[Any, str, Any]]) -> list[tuple[Any, str, Any]]:
     """Rows of cost per user, with the costs that name no person under the sysadmin or Muxxy."""
     return [(at, payer_of(key), usd) for at, key, usd in rows]
@@ -400,7 +410,7 @@ def register(
             in_view = store.tasks(conn, first, last, {})
         return sum(1 for task_id in in_view if (known.get(task_id) or {}).get("outcome") == "merged")
 
-    scale.register(app, operator, delivered, events)
+    scale.register(app, operator, delivered, events, tasks)
     restart.register(app, operator, events)
     autoscale.register(app, operator)
 

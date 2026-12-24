@@ -24,9 +24,10 @@ import logging
 import math
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass
-from typing import Any, LiteralString, NamedTuple
+from typing import Any, Literal, LiteralString, NamedTuple
 
 import psycopg
+from psycopg.rows import dict_row
 from pydantic import BaseModel, ValidationError
 
 from meta_harness import clients, db, errors, outside, passes, retrying, said
@@ -35,6 +36,7 @@ from meta_harness.costs import machine
 from meta_harness.run_service import run_folders
 from meta_harness.run_service.paths import deployed_commit
 from meta_harness.run_service.sandbox import CONTROL, Server
+from meta_harness.run_service.shared import server_said
 
 log = logging.getLogger("meta_harness.scheduler")
 
@@ -72,6 +74,33 @@ class Listed:
     lost: bool = False
     # The runs that have something on it, whether or not they still hold a place there.
     holds: Collection[str] = ()
+
+
+# How a server stands, for people (shown).
+State = Literal["ready", "starting", "updating", "finishing", "not_answering", "not_ready"]
+# Why a server that was ready takes no run when no look was made for a minute, as while the scheduler is down.
+NOT_HEARD = "Muxxy has not heard from it for a minute"
+# Why no added server takes a run while the main server's commit is not known, as on a laptop.
+NO_VERSION = "Muxxy does not know which version the main server runs"
+# Whether a server answers, for people: one that answered within a minute until its looks began to fail does until it
+# is lost. After a minute with no look at all, only an answer says so.
+_HEARD: LiteralString = (
+    f"coalesce({_ANSWERS} OR (silent_at > now() - interval '1 minute' "
+    "AND silent_since < answered_at + interval '1 minute'), false)"
+)
+
+
+class Shown(NamedTuple):
+    """One server as a person reads it. key: its name in the slots (slots.Held.server). why: said only when it is not
+    ready, "" for every other state."""
+
+    key: str
+    name: str
+    machine_type: str
+    # None: no limit, for a main server that sets none, or not said yet, for one that is starting.
+    room: int | None
+    state: State
+    why: str
 
 
 class Room(NamedTuple):
@@ -140,9 +169,80 @@ def places(held: Mapping[str, Collection[str]], limit: int) -> Places:
     listed = [Listed(CONTROL, kinds.sandbox_ceiling(), ready=here is None or here[2])]
     for name, room, ready, counts, runs, lost, holds in rows:
         if name != CONTROL:
-            takes = ready and counts and runs == commit != ""
+            takes = _takes(ready, counts, runs, commit)
             listed.append(Listed(name, room, ready, counts, takes=takes, lost=lost, holds=holds))
     return Places(listed, held, limit)
+
+
+def _takes(ready: bool, counts: bool, commit: str, main: str) -> bool:
+    """Whether a new run may start on an added server: it is ready, it answers and is not being removed (counts), and it
+    runs the main server's commit, which has to be known. A person is told Ready by the same rule (shown)."""
+    return ready and counts and commit == main != ""
+
+
+def shown(conn: psycopg.Connection, holding: Collection[str] = ()) -> list[Shown]:
+    """Each server, for people: the main server first, then the others by number.
+
+    holding: the servers a run holds a place on, by name. One of those that is removed, or has no row at all, is listed
+    too, as Not answering: its runs are about to start again elsewhere. So every place held is on a server listed.
+
+    A server has one state, the first of these that holds, so a state is never said while one before it makes it
+    untrue:
+
+    1. Not answering: it is lost (_LOST), so its runs start again elsewhere, whatever its row last said of it. One that
+       has never answered is not said to have stopped: its looks fail while it starts.
+    2. Finishing its tasks: it is being removed, and gets no new run whatever else it is.
+    3. Starting: it has never answered.
+    4. Updating: it runs another commit than the main server. What it lacks meanwhile is part of the update.
+    5. Ready: a new run may start on it, by the rule `places` gives runs by (_takes).
+    6. Not ready, with why.
+
+    The main server is only ready or not. Before its first look it has no row, and is shown as `places` reads it.
+
+    Ready differs from `places` in two cases, on purpose. After a look that failed, and after a task sandbox that did not
+    start on it, a server gets no new run for a while, and Muxxy handles both by itself. So a person sees the server as
+    it would be without them, until it is lost."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        rows = cur.execute(
+            "SELECT name, machine_type, room, commit, ready, why, answered_at IS NOT NULL AS has_answered, "
+            "emptying_at IS NOT NULL AS emptying, removed_at IS NOT NULL AS removed, "
+            f"{_LOST} AS lost, {_HEARD} AS heard, coalesce(disk_free_bytes, 0) AS free, "
+            "coalesce(disk_bytes, 0) AS disk FROM scheduler.server WHERE removed_at IS NULL OR name = ANY(%s)",
+            (list(holding),),
+        ).fetchall()
+    known = {row["name"]: row for row in rows}
+    main = known[CONTROL]["commit"] if CONTROL in known else ""
+    found = [
+        Shown(name, server_said(name), row["machine_type"], row["room"], *_stands(row, main))
+        for name, row in known.items()
+    ]
+    if CONTROL not in known:
+        found.append(Shown(CONTROL, server_said(CONTROL), "", kinds.sandbox_ceiling(), "ready", ""))
+    found += [Shown(name, server_said(name), "", None, "not_answering", "") for name in {*holding} - {CONTROL, *known}]
+    # A longer number is a larger one, so Server 10 comes after Server 9.
+    return sorted(found, key=lambda server: (server.key != CONTROL, len(server.key), server.key))
+
+
+def _stands(row: dict[str, Any], main: str) -> tuple[State, str]:
+    """The state of one server's row, with why for one that is not ready (shown). main: the main server's commit, "" when
+    it is not known."""
+    ready, why, commit = row["ready"], row["why"], row["commit"]
+    if row["name"] == CONTROL:
+        return ("ready", "") if ready else ("not_ready", why)
+    if row["removed"] or (row["lost"] and row["has_answered"]):
+        return "not_answering", ""
+    if row["emptying"]:
+        return "finishing", ""
+    if not row["has_answered"]:
+        return "starting", ""
+    if main and commit != main:
+        return "updating", ""
+    if why == NO_ANSWER or why.startswith(NOT_STARTED):
+        why = run_folders.too_full(row["free"], row["disk"])
+        ready = not why
+    if _takes(ready, row["heard"], commit, main):
+        return "ready", ""
+    return "not_ready", why or (NO_VERSION if row["heard"] else NOT_HEARD)
 
 
 def add(name: str, address: str) -> bool:

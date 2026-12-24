@@ -3262,15 +3262,11 @@ def create_app(
 
     def owner_names(goals: list[dict]) -> None:
         """Give each goal its owner's name, `owner_name`, which a sysadmin's Goals page shows in its User column with
-        the owner's email (`owner`): the first name they signed in with, else their email. A goal no person owns
-        is named as its costs name it, such as Sysadmin (costs_api.payer_of)."""
-        people = [owners.owner_of(goal) for goal in goals if "@" in owners.owner_of(goal)]
+        the owner's email (`owner`), as every page names a goal's owner (costs_api.owner_names)."""
         with app.state.pool.connection() as conn:
-            names = users.first_names(conn, people) if people else {}
+            names = costs_api.owner_names(conn, goals)
         for goal in goals:
-            owner = owners.owner_of(goal)
-            payer = costs_api.payer_of(owner)
-            goal["owner_name"] = (names.get(owner) or owner) if "@" in payer else costs_api.PAYER_NAMES[payer]
+            goal["owner_name"] = names[goal["id"]]
 
     def standings(goals: list[dict]) -> None:
         """Give each goal its `standing` (goal_standing.of): whether it moves, is held, or waits on a person, from

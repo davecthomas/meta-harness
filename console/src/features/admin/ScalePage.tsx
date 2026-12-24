@@ -17,9 +17,10 @@ import { ScaleDemand, nextDays } from "./ScaleDemand";
 import { ScaleMemory } from "./ScaleMemory";
 import { ScaleNow } from "./ScaleNow";
 import { ScaleResizes } from "./ScaleResizes";
+import { ScaleServers } from "./ScaleServers";
 import { FIELD_PARAM, SIZE_PARAM } from "./scaleLink";
 
-// Scale and cost: what fills the VM now, how Muxxy resizes it (ScaleAutoscale), its demand (ScaleDemand), then what
+// Scale and cost: what fills the VM now, each server and the tasks on it (ScaleServers), how Muxxy resizes it (ScaleAutoscale), its demand (ScaleDemand), then what
 // Muxxy would cost per month and per task on each machine type its VM can run on, and how many runs each holds
 // (GET /v1/costs/scale, costs/scale.py). The slider and the rows pick a size to model, which the address keeps, and
 // the Restart button moves the VM to it (costs/restart.py). The machine types and their prices are a Configuration
@@ -114,6 +115,7 @@ export function ScalePage() {
       <ErrorAlert error={error} />
       <Stack gap="md" mb="md">
         <ScaleNow />
+        <ScaleServers />
         {found.demand && (
           <>
             {found.autoscale && (

@@ -50,6 +50,13 @@ GRACE_MINUTES = 10
 IS_SMOKE = (
     "EXISTS (SELECT 1 FROM scheduler.repo_area_lock l WHERE l.task_id = slot.task_id AND l.repo = %(smoke_repo)s)"
 )
+# Each queued task that waits for a free sandbox and nothing else (holds.py, `system_parallel`), and since when. The pass
+# that starts one keeps its first run's slot at once and drops the hold only at its end, so a task with a slot, or a run
+# that asks for one, is left out: it waits in the queue no more.
+QUEUED_FOR_ONE: LiteralString = (
+    "SELECT hold.task_id, hold.since FROM scheduler.task_hold hold WHERE hold.kind = 'system_parallel' AND NOT EXISTS "
+    "(SELECT 1 FROM scheduler.sandbox_slot slot WHERE slot.task_id = hold.task_id AND slot.released_at IS NULL)"
+)
 # Whether a slot's task is in flight: it holds a lock row from its start until its run ends.
 IN_FLIGHT = "EXISTS (SELECT 1 FROM scheduler.repo_area_lock l WHERE l.task_id = slot.task_id)"
 
@@ -68,6 +75,18 @@ class WaitingRun:
     was_on: str | None = None
     # The added servers its sandbox did not start on.
     not_on: list[str] = field(default_factory=list)
+    # Since when it waits. Two reads of one run are the same run, whenever it asked.
+    asked_at: datetime | None = field(default=None, compare=False)
+
+
+@dataclass(frozen=True)
+class Held:
+    """A slot held now: its run, its task when it has one, the name of its server, and since when."""
+
+    run_id: str
+    task_id: str | None
+    server: str
+    given_at: datetime
 
 
 @dataclass(frozen=True)
@@ -234,17 +253,24 @@ def standing() -> Standing:
             f"WHERE slot.given_at IS NOT NULL AND slot.released_at IS NULL AND NOT {IS_SMOKE} GROUP BY 1, 2",
             names,
         ).fetchall()
-        waiting = conn.execute(
-            f"SELECT run_id, task_id, workflow_id, {IS_SMOKE}, server, not_on FROM scheduler.sandbox_slot slot "
-            "WHERE slot.given_at IS NULL AND slot.released_at IS NULL ORDER BY server IS NULL, asked_at, run_id",
-            names,
-        ).fetchall()
+        waiting = waiting_runs(conn)
     held: dict[str | None, int] = {}
     on: dict[str, set[str]] = {}
     for task_id, server, runs in rows:
         held[task_id] = held.get(task_id, 0) + len(runs)
         on.setdefault(server, set()).update(runs)
-    return Standing(held, [WaitingRun(*row) for row in waiting], on)
+    return Standing(held, waiting, on)
+
+
+def waiting_runs(conn: psycopg.Connection) -> list[WaitingRun]:
+    """The runs that asked for a slot and have none, a deploy's smoke task's among them: first those whose server
+    stopped, then the longest-waiting."""
+    rows = conn.execute(
+        f"SELECT run_id, task_id, workflow_id, {IS_SMOKE}, server, not_on, asked_at FROM scheduler.sandbox_slot slot "
+        "WHERE slot.given_at IS NULL AND slot.released_at IS NULL ORDER BY server IS NULL, asked_at, run_id",
+        {"smoke_repo": _smoke_repo()},
+    ).fetchall()
+    return [WaitingRun(*row) for row in rows]
 
 
 def placed() -> dict[str, list[str]]:
@@ -274,16 +300,21 @@ def waiting(conn: psycopg.Connection) -> int:
 
 def waits(conn: psycopg.Connection) -> tuple[int, datetime | None]:
     """What waits for a free sandbox and nothing else, with when the longest of those waits began, None when nothing
-    waits: each run that asked for a slot and has none, and each queued task held for the limit alone (holds.py,
-    `system_parallel`). A deploy's smoke task's are left out. Every page that says how full the VM is reads this."""
+    waits: each run that asked for a slot and has none, and each queued task held for the limit alone (QUEUED_FOR_ONE).
+    A deploy's smoke task's are left out. Every page that says how full the VM is reads this."""
     row = conn.execute(
         "SELECT count(*), min(since) FROM ("
         "SELECT slot.asked_at AS since FROM scheduler.sandbox_slot slot WHERE slot.given_at IS NULL "
         f"AND slot.released_at IS NULL AND NOT {IS_SMOKE} "
-        "UNION ALL SELECT since FROM scheduler.task_hold WHERE kind = 'system_parallel') AS waits",
+        f"UNION ALL SELECT since FROM ({QUEUED_FOR_ONE}) AS queued) AS waits",
         {"smoke_repo": _smoke_repo()},
     ).fetchone()
     return (int(row[0]), row[1]) if row else (0, None)
+
+
+def queued_for_one(conn: psycopg.Connection) -> dict[str, datetime]:
+    """Each queued task that waits for a free sandbox and nothing else, with since when: the second half of `waits`."""
+    return dict(conn.execute(QUEUED_FOR_ONE).fetchall())
 
 
 def _count(conn: psycopg.Connection, which: LiteralString) -> int:
@@ -295,16 +326,24 @@ def _count(conn: psycopg.Connection, which: LiteralString) -> int:
     return int(row[0]) if row else 0
 
 
-def alive(conn: psycopg.Connection) -> list[tuple[str, str | None, str]]:
-    """Each slot held now, a deploy's smoke task's left out: its run, its task when it has one, and the name of its
-    server, the longest held first. These are the sandboxes a deploy waits for before it stops the main server. A slot
-    kept for a task's first run is listed under the task's id until a pass in the drain frees it (free_stale)."""
-    return conn.execute(
-        "SELECT slot.run_id, slot.task_id, coalesce(slot.server, %(control)s) FROM scheduler.sandbox_slot slot "
+def in_use(conn: psycopg.Connection) -> list[Held]:
+    """Each slot held now, a deploy's smoke task's left out, the longest held first. A slot kept for a task's first run
+    is listed under the task's id."""
+    rows = conn.execute(
+        "SELECT slot.run_id, slot.task_id, coalesce(slot.server, %(control)s), slot.given_at "
+        "FROM scheduler.sandbox_slot slot "
         f"WHERE slot.given_at IS NOT NULL AND slot.released_at IS NULL AND NOT {IS_SMOKE} "
         "ORDER BY slot.given_at, slot.run_id",
         {"smoke_repo": _smoke_repo(), "control": CONTROL},
     ).fetchall()
+    return [Held(*row) for row in rows]
+
+
+def alive(conn: psycopg.Connection) -> list[tuple[str, str | None, str]]:
+    """The sandboxes a deploy waits for before it stops the main server (in_use): each one's run, its task when it has
+    one, and the name of its server. A slot kept for a task's first run is among them until a pass in the drain frees it
+    (free_stale)."""
+    return [(slot.run_id, slot.task_id, slot.server) for slot in in_use(conn)]
 
 
 def _smoke_repo() -> str:
