@@ -28,13 +28,30 @@ export function sortRows<R>(rows: readonly R[], value: (row: R) => SortValue, di
 const pressed = (now: SortState, key: string, first: Direction): SortState =>
   key === now.column ? { column: key, direction: now.direction === 1 ? -1 : 1 } : { column: key, direction: first };
 
-// The sorted column of a table that is not its page's own list, such as a chart's numbers: kept while the table
-// shows and never in the address, whose sort is the list's. A column the table no longer has gives start.
-export function useOwnSort(columns: readonly string[], start: SortState) {
-  const [picked, set] = useState<SortState>(start);
-  const state = columns.includes(picked.column) ? picked : start;
-  return { ...state, set, press: (key: string, first: Direction) => set(pressed(state, key, first)) };
+// The sort of a table whose rows come in groups that stay together, such as the rows of one date. ofGroup: the columns
+// that say something of a whole group, such as the date or its total; one of those orders the groups, and any other
+// orders the rows within each. So the two sorts hold at once: the one pressed last, and also, the other. order: every
+// sort to apply, the first over all the rest; start keeps groups that tie on another column apart. It is kept while the
+// table shows and never in the address, whose sort is the page's own list's. A column the table no longer has is left out.
+export function useGroupedSort(columns: readonly string[], ofGroup: readonly string[], start: SortState) {
+  const [picked, setPicked] = useState<readonly SortState[]>([start]);
+  const held = picked.filter((sort) => columns.includes(sort.column));
+  const group = held.find((sort) => ofGroup.includes(sort.column)) ?? start;
+  const within = held.find((sort) => !ofGroup.includes(sort.column));
+  const last = within && held[0] === within ? within : group;
+  const set = (to: SortState) => setPicked([to, ...(ofGroup.includes(to.column) ? (within ? [within] : []) : [group])]);
+  return {
+    ...last,
+    also: last === group ? within : group,
+    order: [group, start, ...(within ? [within] : [])],
+    set,
+    press: (key: string, first: Direction) => set(pressed((ofGroup.includes(key) ? group : within) ?? group, key, first)),
+  };
 }
+
+// The rows in the order of several sorts at once, the first over all the rest.
+export const sortRowsBy = <R>(rows: readonly R[], value: (row: R, column: string) => SortValue, order: readonly SortState[]): R[] =>
+  order.reduceRight<R[]>((sorted, by) => sortRows(sorted, (row) => value(row, by.column), by.direction), [...rows]);
 
 // The sorted column and its direction, held in the address (?sort=name&dir=desc) so Back and Reload keep them and
 // the rest of the address stays. columns: the keys that may sort here; an address that names another gives start.
