@@ -185,8 +185,6 @@ is. Its Classes section lists the main classes.
   (`src/meta_harness/tasks/workflow_changes.py`), or at Assertive and YOLO a
   security review by a model other than the author
   (`src/meta_harness/run_service/security_review.py`).
-- Keep `docs/technical-design.md` true to the code: a change that alters a
-  documented behavior updates the design in the same pull request.
 - A pull request sets no version. The version of a commit is worked out
   from main's history (`src/meta_harness/versioning.py`): the base in the
   `VERSION` file, bumped once for each commit on main since `VERSION` last
