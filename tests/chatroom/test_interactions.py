@@ -77,6 +77,22 @@ def test_retry_setup_is_an_explicit_one_time_request(client: TestClient, speaker
     assert not room["setup_failed"] and len(room["agents"]) == 4 and len(speakers.calls) == 5
 
 
+def test_a_fallback_edit_requires_the_full_new_order_even_when_the_first_model_stays(
+    client: TestClient, speakers: Room
+) -> None:
+    _enable(client, speakers)
+    order = f"{MODEL}, provider:backup, provider:other"
+    speakers.settings["model"] = order
+    room = client.get(f"{URL}/room").json()
+    assert not room["enabled"] and room["problem"] == model.MODEL_CHANGED
+    enable = {**ON, "request_id": "again", "generation": room["generation"]}
+    assert client.put(f"{URL}/agents", json=enable).status_code == 409
+    assert client.put(f"{URL}/agents", json={**enable, "model": order}).json()["enabled"]
+    speakers.settings["model"] = f"{MODEL}, provider:other, provider:backup"
+    assert not client.get(f"{URL}/room").json()["enabled"]
+    assert not speakers.calls
+
+
 def test_one_answer_from_the_named_seat_even_when_the_question_is_sent_twice(
     client: TestClient, speakers: Room
 ) -> None:

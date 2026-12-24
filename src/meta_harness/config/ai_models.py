@@ -513,18 +513,24 @@ def call_models(job: str) -> list[str] | None:
     return [str(m) for m in (jobs.get(job) or {}).get("models") or []]
 
 
+def for_providers(models: list[str], providers: list[str]) -> list[str]:
+    """Keep a job's order, skipping providers the payer cannot use."""
+    from meta_harness.run_service import routing
+
+    return [m for m in models if routing.provider_of(m.partition(":")[0]) in (None, *providers)]
+
+
 def usable_models(job: str) -> list[str] | None:
     """A job's models that the payer of a call made now can use, in order: those of a provider they have a
     key for. Every model when the deployment's keys pay, and when they have a key for none of them: the
     gateway then refuses the call and says which key is missing. None where services read files."""
     from meta_harness import user_keys
-    from meta_harness.run_service import routing
 
     models = call_models(job)
     mine = user_keys.payer_providers()
     if models is None or mine is None:
         return models
-    return [m for m in models if routing.provider_of(m.partition(":")[0]) in (None, *mine)] or models
+    return for_providers(models, mine) or models
 
 
 def first_model(job: str, otherwise: str = "") -> str:

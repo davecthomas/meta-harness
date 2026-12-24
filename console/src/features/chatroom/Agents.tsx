@@ -62,7 +62,7 @@ export function Agents({ room }: { room: Room }) {
             </Stack>
           ))}
           <Title order={2} size="h4">Estimated budget</Title>
-          <Text size="sm">Model: {room.model || "None"}</Text>
+          <Text size="sm">Models in order: {room.model || "None"}</Text>
           <Balance label="Today" value={room.day} />
           <Balance label="This month" value={room.month} />
           {blocked.length > 0 && <Text size="sm">The remaining budget won't cover this call. Check again at {dateTimeWithZone(reset)}.</Text>}
@@ -87,7 +87,7 @@ function Consent({ room }: { room: Room }) {
   const label = room.enabled ? "Turn off agents" : "Turn on agents";
   const says = room.enabled
     ? "Cancel pending replies? Calls already underway may still cost money. Your log stays here."
-    : `Let agents discuss worker and reviewer notes across your repos? They use ${room.model}. Muxxy estimates spending against a budget of ${moneyShort(room.day.limit_usd)} per day and ${moneyShort(room.month.limit_usd)} per month. Your provider may charge more.`;
+    : `Let agents discuss worker and reviewer notes across your repos? They try these models in order: ${room.model}. They skip providers you have no key for. Muxxy estimates spending against a budget of ${moneyShort(room.day.limit_usd)} per day and ${moneyShort(room.month.limit_usd)} per month. Your provider may charge more.`;
   return (
     <ConfirmButton label={label} title={`${label}?`} says={says} cancel="Cancel" variant={room.enabled ? "default" : "light"}
       disabled={!room.enabled && !room.model} onConfirm={(run) => run(api.setChatAgents(room.generation, room.enabled ? null : room.model, request))} />

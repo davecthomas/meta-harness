@@ -20,14 +20,22 @@ from meta_harness.run_service import writing
 OWNER = "ana@example.com"
 OTHER = "bo@example.com"
 MODEL = "claude-haiku-4-5"
+ORDER = [f"claude:{MODEL}", "claude:claude-haiku-5-5"]
+CONFIRMED = ", ".join(ORDER)
 REPO = "kiteyard/tickets"
 
 
 class Gateway:
     def __init__(self) -> None:
         self.seen: list[httpx.Request] = []
+        self.profiles: dict[str, dict] = {}
         self.code = 200
         self.body = {"finish_reason": "complete", "data": {"tool": "quiet"}, "usd_cost": "0.004"}
+
+    def register(self, request: httpx.Request) -> httpx.Response:
+        assert request.method == "PUT" and request.url.path.startswith("/v1/model-profiles/")
+        self.profiles[request.url.path.split("/")[-1]] = json.loads(request.content)
+        return httpx.Response(200, json={})
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.seen.append(request)
@@ -43,6 +51,8 @@ def gateway(monkeypatch: pytest.MonkeyPatch) -> Iterator[Gateway]:
     monkeypatch.setattr(user_keys_api, "_standing", {})
     monkeypatch.setattr(user_keys_api, "held", lambda owner: {"anthropic": {}})
     fake = Gateway()
+    monkeypatch.setattr(user_keys_api, "_registered", {})
+    monkeypatch.setattr(user_keys_api, "job_transport", httpx.MockTransport(fake.register))
     monkeypatch.setattr(ai, "ask", partial(ai.ask, transport=httpx.MockTransport(fake)))
     before = user_keys._resolve, user_keys._job_profile, user_keys._providers
     model.check_settings()
@@ -52,7 +62,7 @@ def gateway(monkeypatch: pytest.MonkeyPatch) -> Iterator[Gateway]:
         user_keys.install(*before)
 
 
-async def _turn(owner: str = OWNER, confirmed: str = MODEL) -> dict:
+async def _turn(owner: str = OWNER, confirmed: str = CONFIRMED) -> dict:
     invitation = tools.Invitation(
         speakers=[{"seat": 1, "name": "Quill", "voice": "Historian"}],
         seat=1,
@@ -62,10 +72,11 @@ async def _turn(owner: str = OWNER, confirmed: str = MODEL) -> dict:
 
 
 async def test_a_quiet_turn_uses_the_personal_profile_and_records_the_cost_and_prompts(
-    gateway: Gateway, spend_in_memory: spend.Memory
+    gateway: Gateway, spend_in_memory: spend.Memory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(ai_models, "call_models", lambda job: ORDER[:1])
     with work.Work.for_deployment("a timer").run():
-        assert await _turn(" ANA@example.com ") == {"tool": "quiet"}
+        assert await _turn(" ANA@example.com ", confirmed=MODEL) == {"tool": "quiet"}
         assert work.current().payer is None
     [request] = gateway.seen
     assert str(request.url) == "http://gateway.test/v1/structured"
@@ -89,9 +100,51 @@ async def test_a_quiet_turn_uses_the_personal_profile_and_records_the_cost_and_p
     assert model.status(OWNER)["day"]["remaining_usd"] == 0.996
 
 
+async def test_the_gateway_gets_the_confirmed_order_for_one_paid_turn(
+    gateway: Gateway, spend_in_memory: spend.Memory
+) -> None:
+    assert model.status(OWNER)["model"] == CONFIRMED
+    await _turn()
+    [request] = gateway.seen
+    profile = request.headers[user_keys.PROFILE_HEADER]
+    assert profile.startswith(f"{user_keys.user_id(OWNER)}.chatroom.")
+    assert gateway.profiles == {profile: user_keys.profile(OWNER, ["anthropic"], ORDER)}
+    assert request.headers[user_keys.CALLER_HEADER] == user_keys.user_id(OWNER)
+    assert json.loads(request.content)["model"] == MODEL
+    assert len(spend_in_memory.rows) == 1 and not user_keys.chat_models()
+
+
+async def test_a_different_fallback_requires_consent_and_cannot_replace_a_live_profile(
+    gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _turn()
+    old = gateway.seen[0].headers[user_keys.PROFILE_HEADER]
+    changed = [ORDER[0], "claude:claude-opus-5-5"]
+    monkeypatch.setattr(ai_models, "call_models", lambda job: changed)
+    with pytest.raises(errors.NotNow, match="changed"):
+        await _turn()
+    assert len(gateway.seen) == 1 and list(gateway.profiles) == [old]
+    await _turn(confirmed=", ".join(changed))
+    new = gateway.seen[1].headers[user_keys.PROFILE_HEADER]
+    assert new != old and gateway.profiles[new]["completions"]["fallbacks"] == changed
+    assert gateway.profiles[old]["completions"]["fallbacks"] == ORDER
+
+
+async def test_only_models_with_personal_keys_are_tried_in_the_approved_order(
+    gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order = ["openai-responses:gpt-6-luna", *ORDER[::-1]]
+    monkeypatch.setattr(ai_models, "call_models", lambda job: order)
+    assert model.status(OWNER)["model"] == ", ".join(order)
+    await _turn(confirmed=", ".join(order))
+    [request] = gateway.seen
+    assert json.loads(request.content)["model"] == "claude-haiku-5-5"
+    assert gateway.profiles[request.headers[user_keys.PROFILE_HEADER]]["completions"]["fallbacks"] == ORDER[::-1]
+
+
 async def test_one_note_can_use_all_four_locked_architects_and_a_full_context(gateway: Gateway) -> None:
     schema = tools.Invitation([], None, note="A retry printed two copies.").schema()
-    await model.ask(OWNER, "user", REPO, MODEL, "x" * tools.CONTEXT_BYTES, schema)
+    await model.ask(OWNER, "user", REPO, CONFIRMED, "x" * tools.CONTEXT_BYTES, schema)
     [request] = gateway.seen
     assert len(request.content) <= 8192
     system = json.loads(request.content)["system_prompt"]
@@ -105,8 +158,9 @@ async def test_one_note_can_use_all_four_locked_architects_and_a_full_context(ga
 async def test_naming_draws_from_the_same_budget_without_a_project(gateway: Gateway) -> None:
     offered = {"names": ["Quill", "Snip"], "voices": ["Historian", "Minimalist"]}
     gateway.body["data"] = offered
-    assert await model.ask(OWNER, "user", "", MODEL, *tools.naming(offered)) == offered
+    assert await model.ask(OWNER, "user", "", CONFIRMED, *tools.naming(offered)) == offered
     [request] = gateway.seen
+    assert gateway.profiles[request.headers[user_keys.PROFILE_HEADER]]["completions"]["fallbacks"] == ORDER
     assert user_keys.PROJECT_HEADER not in request.headers
     assert json.loads(request.content)["system_prompt"].startswith(str(prompts.render("chatroom-name")))
     assert model.status(OWNER)["month"]["remaining_usd"] == 4.996
@@ -121,6 +175,8 @@ async def test_naming_draws_from_the_same_budget_without_a_project(gateway: Gate
         {"chatroom": {"engine": "claude"}},
         {"chatroom": {"model": MODEL}},
         {"chatroom": {"engine": "gone", "model": "x"}},
+        {"chatroom": {"engine": "claude", "model": MODEL}, "job_fallbacks": {"chatroom": ["gone:x"]}},
+        {"chatroom": {"engine": "claude", "model": MODEL}, "job_fallbacks": {"chatroom": "not a list"}},
     ],
 )
 def test_a_bad_file_stops_startup_by_name(settings: dict, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -149,7 +205,7 @@ async def test_missing_gateway_settings_leave_the_notebook_readable(
     monkeypatch.delenv(missing)
     status = model.status(OWNER)
     assert status["invalid"]
-    assert "sysadmin" in status["problem"] and status["model"] == MODEL
+    assert "sysadmin" in status["problem"] and status["model"] == CONFIRMED
     with pytest.raises(ai.NoModel):
         await _turn()
     assert not gateway.seen
@@ -160,7 +216,7 @@ async def test_only_an_absent_job_keeps_the_file_choice_and_a_changed_choice_nee
 ) -> None:
     jobs = {"write": ["openai-responses:gpt-6-luna"], "clean_up": []}
     monkeypatch.setattr(ai_models, "call_models", jobs.get)
-    assert model.status(OWNER)["model"] == MODEL
+    assert model.status(OWNER)["model"] == CONFIRMED
     jobs["chatroom"] = []
     assert model.status(OWNER)["problem"].startswith("Ask a sysadmin")
     with pytest.raises(ai.NoModel):
@@ -205,7 +261,7 @@ async def test_even_an_admin_needs_the_selected_models_own_key(
         monkeypatch.setattr(user_keys_api, "_is_admin", lambda owner: True)
     status = model.status(OWNER)
     assert status["invalid"]
-    assert status["model"] == MODEL and status["day"]["remaining_usd"] == 1
+    assert status["model"] == CONFIRMED and status["day"]["remaining_usd"] == 1
     assert ("personal model keys" if missing in ("unset", "off") else "Anthropic") in status["problem"]
     with pytest.raises(user_keys.NoKeys):
         await _turn()
@@ -295,11 +351,11 @@ async def test_the_deployment_cap_still_counts_other_payers(gateway: Gateway, mo
 
 async def test_an_overlong_input_never_reaches_the_gateway(gateway: Gateway) -> None:
     with pytest.raises(ai.AiError, match="too long"):
-        await model.ask(OWNER, "user", REPO, MODEL, "x" * 8192, {})
+        await model.ask(OWNER, "user", REPO, CONFIRMED, "x" * 8192, {})
     assert not gateway.seen
 
 
-async def test_a_refusal_cannot_echo_the_input_or_try_another_model(gateway: Gateway) -> None:
+async def test_a_gateway_refusal_cannot_echo_the_input_or_buy_a_second_turn(gateway: Gateway) -> None:
     gateway.code, gateway.body = 502, {"detail": "private words"}
     with pytest.raises(ai.AiError) as failed:
         await _turn()
