@@ -735,3 +735,77 @@ def test_a_deploy_may_not_remove_a_server_through_the_platform_stack() -> None:
     ]
     for change in changes:
         assert _guard().refusals({"resource_changes": [change]})
+
+
+# --- Pausing the deployment (deploy/shutdown.sh) ---
+
+
+def _shutdown(
+    tmp_path: Path, command: str, *args: str, listed: str = "", main: str = "RUNNING", fails: str = "nothing"
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Runs deploy/shutdown.sh with stand-ins, and returns the calls that change something. LISTED: the added servers,
+    as Google Cloud lists them. MAIN: the main server's status. FAILS: a pattern of the gcloud calls that fail."""
+    bin_dir, calls = tmp_path / "bin", tmp_path / "calls"
+    bin_dir.mkdir(exist_ok=True)
+    calls.write_text("")
+    (bin_dir / "gcloud").write_text(
+        f"""#!/bin/bash
+case "$*" in *"instances start"* | *"instances stop"*) echo "$*" >>{calls} ;; esac
+[[ "$*" =~ {fails} ]] && exit 1
+case "$*" in
+  *"instances list"*) printf %b '{listed}' ;;
+  *"instances describe"*) echo {main} ;;
+esac
+exit 0
+"""
+    )
+    (bin_dir / "gh").write_text(f'#!/bin/bash\n[ "$1" = workflow ] && echo "$*" >>{calls}\necho active\n')
+    (bin_dir / "sleep").write_text("#!/bin/sh\n")
+    for stub in bin_dir.iterdir():
+        stub.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "MH_PROJECT": "p", "MH_ZONE": "z"}
+    script = ["bash", str(ROOT / "deploy" / "shutdown.sh"), command, *args]
+    run = subprocess.run(script, env=env, capture_output=True, text=True)
+    return run, [
+        re.sub(r"compute instances | --(project|zone|repo) \S+", "", call) for call in calls.read_text().splitlines()
+    ]
+
+
+LISTED = r"mh-server-1\te2-highmem-8\t10.10.1.2\tRUNNING\nmh-server-2\te2-highmem-8\t10.10.1.3\tTERMINATED\n"
+
+
+def test_a_pause_stops_every_server_and_a_resume_starts_them(tmp_path: Path) -> None:
+    run, calls = _shutdown(tmp_path, "pause", listed=LISTED)
+    assert run.returncode == 0, run.stderr
+    assert calls == ["workflow disable deploy.yml", "stop mh-vm", "stop mh-server-1 mh-server-2"]
+    run, calls = _shutdown(tmp_path, "resume", listed=LISTED)
+    assert run.returncode == 0, run.stderr
+    assert calls == ["start mh-vm", "start mh-server-1 mh-server-2", "workflow enable deploy.yml"]
+    run, _calls = _shutdown(tmp_path, "status", listed=LISTED)
+    assert "server mh-server-1, for task sandboxes only: RUNNING" in run.stdout
+    assert "server mh-server-2, for task sandboxes only: TERMINATED" in run.stdout
+
+
+def test_a_pause_and_a_resume_with_no_added_server_act_on_the_main_one_alone(tmp_path: Path) -> None:
+    run, calls = _shutdown(tmp_path, "pause")
+    assert run.returncode == 0 and calls == ["workflow disable deploy.yml", "stop mh-vm"], run.stderr
+    run, calls = _shutdown(tmp_path, "resume")
+    assert run.returncode == 0 and calls == ["start mh-vm", "workflow enable deploy.yml"], run.stderr
+    run, _calls = _shutdown(tmp_path, "status")
+    assert run.returncode == 0 and "task sandboxes only" not in run.stdout
+
+
+def test_a_pause_run_again_still_stops_the_servers_and_says_so_when_it_cannot_list_them(tmp_path: Path) -> None:
+    run, calls = _shutdown(tmp_path, "pause", listed=LISTED, main="TERMINATED")
+    assert run.returncode == 0 and calls[-1] == "stop mh-server-1 mh-server-2", run.stderr
+    run, calls = _shutdown(tmp_path, "pause", listed=LISTED, fails='"instances list"')
+    assert run.returncode == 1 and "stop mh-vm" in calls and "pause again." in run.stderr
+    run, _calls = _shutdown(tmp_path, "status", listed=LISTED, fails='"instances list"')
+    assert run.returncode == 0 and "task sandboxes only: unknown" in run.stdout
+
+
+def test_a_resume_goes_on_without_a_server_that_does_not_start(tmp_path: Path) -> None:
+    for fails in ('"start mh-server"', '"instances list"'):
+        run, calls = _shutdown(tmp_path, "resume", listed=LISTED, fails=fails)
+        assert run.returncode == 1 and "Tasks run on the main server." in run.stderr and "resume again" in run.stderr
+        assert calls[-1] == "workflow enable deploy.yml"
