@@ -1392,7 +1392,8 @@ async def _watch_pull_requests(
         try:
             pull = await host.read_pull_request(repo, number)
             if pull.state in ("open", "draft"):
-                await _record_checks(goal, task, pull, host, events)
+                if await _record_checks(goal, task, pull, host, events):
+                    await _keep_stand(task, pull, tasks)
             else:
                 await end_by_pull_request(goal, task, pull, tasks, events, result)
         except (CodeHostError, TaskApiError) as err:
@@ -1480,16 +1481,17 @@ async def _watch_canceled_pull_requests(
         result.ended.append(task["id"])
 
 
-async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_hosts.CodeHost, events: Events) -> None:
-    """Record the head commit's checks once they settle: pending checks are recorded when they end. Which failed and
-    which stopped is code_hosts.checks_state's, and whose each failure is base_failures.state_of's: a failure the base
-    has too is recorded beside the change's, as the run's own wait records it. A check that stopped did not fail: it
-    is recorded apart, and only a failure is the change's (failures.of_check)."""
+async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_hosts.CodeHost, events: Events) -> bool:
+    """Record the head commit's checks once they settle, and return whether they have: pending checks are recorded when
+    they end. Which failed and which stopped is code_hosts.checks_state's, and whose each failure is
+    base_failures.state_of's: a failure the base has too is recorded beside the change's, as the run's own wait records
+    it. A check that stopped did not fail: it is recorded apart, and only a failure is the change's
+    (failures.of_check)."""
     if not pull.head_sha:
-        return
+        return False
     checks = code_hosts.checks_state(await host.check_runs(pull.repo, pull.head_sha))
     if checks.state not in ("passed", "failed", "stopped"):
-        return
+        return False
     # A pull request whose base the code host did not name leaves every failure the change's.
     state, whose = await base_failures.state_of(pull.repo, pull.base, pull.head_sha, checks, host=host)
     # Every failure the base's, and no check stopped beside them: the change's checks passed.
@@ -1511,6 +1513,28 @@ async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_h
         # re-run at the same head that ends another way is a new outcome, and its event is kept.
         event_id=checks_id(task["id"], pull.head_sha, state, failed + [c["name"] for c in stopped]),
     )
+    return True
+
+
+async def stands_at(task: dict, pull: PullRequest) -> stops.Commits | None:
+    """Where the task's pull request stands at the head this read found, which no workflow of the task may have seen.
+    None when that could not be worked out."""
+    return await base_activities.known_at(task["id"], pull.repo, pull.base, task["pr_url"], pull.head_sha)
+
+
+async def _keep_stand(task: dict, pull: PullRequest, tasks: TaskClient) -> None:
+    """Keep the work that settled checks ran on. A person may have pushed since the task's last status, and its next
+    stop, such as a cancel, says what those checks passed as newer than what failed before. Only the record of a later
+    stop reads it, so a failure to keep it changes nothing of the sweep, and the next sweep tries again."""
+    at = await stands_at(task, pull)
+    if at is None:
+        return
+    try:
+        await asyncio.to_thread(tasks.pull_stands, task["id"], task["pr_url"], at.head, at.work)
+    except errors.OutsideError as err:
+        log.info(
+            "where the pull request of %s stands was not kept, and the next sweep tries again: %s", task["id"], err
+        )
 
 
 async def end_by_pull_request(
@@ -1526,9 +1550,10 @@ async def end_by_pull_request(
     await record_pull_request_end(goal, task, pull, events)
     stands: dict[str, str] = {}
     if status == stops.CANCELED and pull.head_sha:
-        # A person may have pushed since the task's last status, and its stop says what work was closed.
-        at = await base_activities.stands_at(task["id"], pull.repo, pull.base, task["pr_url"], pull.head_sha)
-        stands = {"pull_head": at.head, "work_sha": at.work}
+        # A person may have pushed since the task's last status, and its stop says what work was closed. When that
+        # cannot be worked out, the stop says the last work the task's row knows.
+        at = await stands_at(task, pull)
+        stands = {"pull_head": at.head, "work_sha": at.work} if at is not None else {}
     await asyncio.to_thread(tasks.set_status, task["id"], status, reason, **stands)
     (result.merged if status == "closed" else result.canceled).append(task["id"])
 
@@ -1547,6 +1572,9 @@ def _emit_end(goal: dict | None, task: dict, pull: PullRequest, events: Events) 
     if pull.state == "merged":
         event_type = "pull_request_merged"
         payload = {"pr_url": task["pr_url"], "head_sha": pull.head_sha, "merge_sha": pull.merge_sha}
+        if pull.ended_at:
+            # The planner only found the merge, so the event's own time says nothing of when it happened.
+            payload["merged_at"] = pull.ended_at
         if pull.merged_by:
             # Who merged it on GitHub: the planner only found the merge, and the timeline names that person.
             payload["merged_by"] = pull.merged_by

@@ -19,6 +19,9 @@ CLOSED_REASON = "its pull request was closed without merging"
 # (run_service/checks_again.py restart). A queued or running task's end is read again before the Task Manager acts on
 # it, so a read kept from that moment never stops its run (supervisor/loop.py _facts).
 SETTLES = timedelta(minutes=5)
+# How long the stop of a run waits to learn where its closed pull request stood, and then to tell the run. The run may
+# spend meanwhile, so each wait is short and the stop goes out whatever comes of them.
+STOOD_SECONDS = 10.0
 # How the Task Manager's cancel of a task's run starts its reason when the task's pull request merged or closed
 # outside Muxxy. The run reads the reason (workflow.cancellation_reason) and ends the task as that end, not as
 # canceled (run_service/workflows.py).

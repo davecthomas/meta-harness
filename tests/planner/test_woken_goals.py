@@ -125,7 +125,7 @@ class Workflows:
     async def state(self, task_id: str) -> str:
         return "running"
 
-    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str) -> bool:
+    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str, stands: Any, still: Any) -> bool:
         return False
 
 

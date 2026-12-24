@@ -10,7 +10,7 @@ from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import access_levels, auth, code_hosts, owners, said, shown, sorting
-from meta_harness.stop_steps import stops
+from meta_harness.stop_steps import steps, stops
 from meta_harness.supervisor import failures, pulls
 from meta_harness.supervisor.goals import GoalEnd
 from meta_harness.tasks import kinds
@@ -284,6 +284,23 @@ def set_waits_on(conn: psycopg.Connection, task_id: str, refs: list[str] | None)
         return _jsonable(row)
 
 
+def pull_stands(conn: psycopg.Connection, task_id: str, pr_url: str, pull: stops.Commits) -> bool:
+    """Keeps where the pull request that a parked task waits at stands now, and returns whether that changed anything.
+    A later stop of the task, such as a cancel, says it. The stop the task is in keeps the commits it was made at.
+
+    Nothing changes once the task has another pull request or has started again: its workflow says where it stands
+    then."""
+    with conn.transaction():
+        if _moving(conn, task_id, "id") is None:
+            raise NotFound(task_id)
+        kept = conn.execute(
+            "UPDATE tasks.task SET pull_head = %s, pull_work = %s WHERE id = %s AND pr_url = %s AND status = ANY(%s) "
+            "AND (pull_head, pull_work) IS DISTINCT FROM (%s, %s)",
+            (pull.head, pull.work, task_id, pr_url, list(MERGEABLE), pull.head, pull.work),
+        )
+    return kept.rowcount > 0
+
+
 def set_name(conn: psycopg.Connection, task_id: str, name: str) -> dict:
     """Give a task its short name. A name another task of its goal has gets a number after it, so a name
     says which task within a goal."""
@@ -329,6 +346,10 @@ def _moving(conn: psycopg.Connection, task_id: str, columns: LiteralString) -> d
     if row is not None:
         stops.settle(conn, task_id)
     return row
+
+
+# What a start of a stopped task reads of it: everything that says what was offered for it then (stop_steps/noted.py).
+_STOPPED_AS: LiteralString = f"{COLUMNS}, words, pull_head, pull_work"
 
 
 def _next_work(row: dict[str, Any], resume: str | None) -> tuple[str | None, LiteralString]:
@@ -428,14 +449,16 @@ def renew(
 
     person: who asked for it, None when Muxxy took the issue in by itself. The stop it answers keeps it."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        row = _moving(conn, task_id, "status, pr_url, resume, stopped_by_switch, task_type, goal_id")
+        row = _moving(conn, task_id, _STOPPED_AS)
         if row is None or row["status"] not in RENEWABLE:
             return None
         if row["stopped_by_switch"] and row["task_type"] != "plan" and row["goal_id"] == task.goal_id:
             return None
         reason = f"{actor} remade it from its issue's current text"
         renewed = _remake(cur, task_id, task, row, reason, "review" if row["pr_url"] else None)
-        stops.answer(conn, task_id, _answers(renewed["resume"]), person or stops.MUXXY)
+        # New words are what the table of a stopped task's steps waits for, so nobody asks whether it offered those.
+        same = task.words is not None and task.words == row["words"]
+        stops.answer(conn, task_id, _answers(renewed["resume"]), person or stops.MUXXY, row if same else None)
         return renewed, row["status"]
 
 
@@ -462,7 +485,7 @@ def reopen(conn: psycopg.Connection, task_id: str, task: NewTask, actor: str) ->
         reason = f"{actor} reopened it: its issue was opened again"
         reopened = _remake(cur, task_id, task, row, reason, None)
         # A task that had stopped before it closed starts its work over: that stop is never why it is stopped again.
-        stops.answer(conn, task_id, stops.START_OVER, stops.MUXXY)
+        stops.answer(conn, task_id, steps.START_OVER, stops.MUXXY)
         return reopened, row["status"]
 
 
@@ -474,6 +497,20 @@ def get(conn: psycopg.Connection, task_id: str) -> dict:
     if row is None or not owners.sees_goal(conn, row["goal_id"]):
         raise NotFound(task_id)
     return _jsonable(row)
+
+
+def rows_of(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, dict]:
+    """These tasks' rows by id, as `get` gives them, with what the row keeps for a stop: the hash of the issue's words
+    and where the pull request stands (stop_steps/stops.py). A task that is not there is left out. It asks nothing about
+    who may see them, so it is for the deployment's own work."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute(f"SELECT {_STOPPED_AS} FROM tasks.task WHERE id = ANY(%s)", (task_ids,))
+        return {row["id"]: _jsonable(row) for row in cur.fetchall()}
+
+
+def as_got(row: dict[str, Any]) -> dict[str, Any]:
+    """A row of `_moving`'s as `rows_of` gives it, for a reader that has it once its lock is gone."""
+    return _jsonable(dict(row))
 
 
 def hold(conn: psycopg.Connection, task_id: str) -> dict:
@@ -986,8 +1023,6 @@ def add_message(conn: psycopg.Connection, task_id: str, body: str, deliver: str,
         return dict(cur.fetchone())
 
 
-# What a send-back reads of a task to say where its next workflow picks up, its failure included (retried_from).
-RETRY_COLUMNS = "status, pr_url, resume, status_reason, reason_kind, reason_facts, kind, max_usd"
 # Why a task on a pull request Muxxy did not open is never started over (kinds.adopted).
 NEVER_STARTED_OVER = (
     "Muxxy did not open this pull request, so it never closes it to start over. Retry sends it back through its review"
@@ -1012,16 +1047,16 @@ def _answers(resume: str | None, complexity: str | None = None, more: bool = Fal
     what it did. resume: where the task goes on, as _next_work settled it, which may differ from what was asked: a
     retry of a task that was starting over starts over. more: its spend limit went up."""
     if resume == "merge":
-        return stops.MERGE
+        return steps.MERGE
     if resume == "restart":
-        return stops.START_OVER
+        return steps.START_OVER
     if complexity == "high":
-        return stops.FIX_STRONGER if resume == "review" else stops.STRONGER
+        return steps.FIX_STRONGER if resume == "review" else steps.STRONGER
     if more:
-        return stops.SPEND_MORE
+        return steps.SPEND_MORE
     if resume == "review":
-        return stops.REVIEW_AGAIN
-    return stops.RUN_AGAIN if resume == failures.GOES_ON else stops.RUN_FROM_START
+        return steps.REVIEW_AGAIN
+    return steps.RUN_AGAIN if resume == failures.GOES_ON else steps.RUN_FROM_START
 
 
 def requeue(
@@ -1048,8 +1083,12 @@ def requeue(
     if complexity is not None and complexity not in COMPLEXITIES:
         raise TaskError(f"complexity {complexity!r} is not one of {sorted(COMPLEXITIES)}")
     allowed = {"retry": RETRYABLE, "merge": MERGEABLE, "restart": RESTARTABLE, "review": MERGEABLE}[action]
+    # Read before the task's row is locked, and only for a retry, whose record says whether its limit went up.
+    from meta_harness.run_service import task_activities
+
+    limits = task_activities.limits() if action == "retry" and max_usd is not None else None
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        row = _moving(conn, task_id, RETRY_COLUMNS)
+        row = _moving(conn, task_id, _STOPPED_AS)
         if row is None:
             raise NotFound(task_id)
         if row["status"] not in allowed:
@@ -1089,8 +1128,9 @@ def requeue(
             (f"{actor} {what}", resume, max_usd, complexity, task_id),
         )
         sent = cur.fetchone()
-        more = max_usd is not None and row["max_usd"] is not None and max_usd > row["max_usd"]
-        stops.answer(conn, task_id, _answers(resume, complexity, more), actor)
+        # Its own limit, or the one a task with none runs with.
+        more = limits is not None and max_usd is not None and max_usd > Decimal(task_activities.limit_of(row, limits))
+        stops.answer(conn, task_id, _answers(resume, complexity, more), actor, row)
         return _jsonable(sent), row["status"]
 
 
@@ -1123,7 +1163,7 @@ def drive(
     if action not in ("merge", "review", "retry", "restart"):
         raise TaskError(f"a drive is merge, review, retry or restart, not {action!r}")
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        row = _moving(conn, task_id, f"{RETRY_COLUMNS}, drives")
+        row = _moving(conn, task_id, _STOPPED_AS)
         if row is None:
             raise NotFound(task_id)
         if action == "retry":
@@ -1178,7 +1218,7 @@ def drive(
             ),
         )
         sent = cur.fetchone()
-        stops.answer(conn, task_id, _answers(resume, complexity), stops.MUXXY)
+        stops.answer(conn, task_id, _answers(resume, complexity), stops.MUXXY, row)
         return _jsonable(sent), row["status"]
 
 

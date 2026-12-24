@@ -717,11 +717,11 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
     async def read_pull_request(repo, number):
         return code_hosts.PullRequest(repo, number, "", seen["pull_state"], seen["head"], "")
 
-    async def same_diff(repo, base, before, after):
+    async def moved_files(repo, base, before, after):
         if isinstance(seen["same_diff"], Exception):
             raise seen["same_diff"]
         seen["compared"].append((base, before, after))
-        return seen["same_diff"]
+        return [] if seen["same_diff"] else ["src/app.py"]
 
     async def failed_job_log(repo, run_id, check):
         return ""
@@ -739,7 +739,7 @@ def _checks(monkeypatch, answers: list[list[CheckRun]], attempts: dict[int, int]
         "usual_seconds": usual_seconds,
         "stopped_step": stopped_step,
         "read_pull_request": read_pull_request,
-        "same_diff": same_diff,
+        "moved_files": moved_files,
         "failed_job_log": failed_job_log,
         "failure_marks": failure_marks,
         "workflow_commits": workflow_commits,

@@ -72,6 +72,7 @@ from meta_harness.supervisor.remedies.raise_limit import for_task, over_ceiling,
 from meta_harness.config.kinds import max_turns_for, remedy_tries
 from meta_harness.run_service import base_failures, checks_again, routing
 from meta_harness.scheduler.admission import has_open_pull_request
+from meta_harness.stop_steps.stops import Commits
 from meta_harness.supervisor.rules import (
     ENDS_ITSELF,
     REVIEW_STATES,
@@ -124,14 +125,24 @@ UNREAD = "unread"
 NO_KEY = "no_key"
 
 
+# Reads where a closed pull request stood, None when that cannot be known.
+type Stands = Callable[[], Awaitable[Commits | None]]
+# Reads whether a task is still as it was when its pull request's end was decided.
+type Still = Callable[[], Awaitable[bool]]
+
+
 class Workflows(Protocol):
     async def state(self, task_id: str) -> str:
         """running, ended, none or unknown (rules.WORKFLOWS)."""
         ...
 
-    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str) -> bool:
+    async def end_at_pull_request(
+        self, task_id: str, state: str, pr_url: str, stands: Stands | None, still: Still
+    ) -> bool:
         """Stops the task's run because its pull request ended outside Muxxy, and the run ends the task as that end.
-        False when no workflow is running to stop. Raises WorkflowUnreachable when Temporal does not answer."""
+        stands: reads where the pull request stood then, None for one that merged. False when no workflow is running to
+        stop, or the task moved on since this was decided (still). Raises WorkflowUnreachable when Temporal does not
+        answer."""
         ...
 
 
@@ -151,6 +162,15 @@ class PassResult:
     errors: list[str] = field(default_factory=list)
     # How many tasks each owner has.
     owners: dict[str, int] = field(default_factory=dict)
+
+
+async def _say_stood(workflow: Any, stood: Commits) -> None:
+    """Tells a run that is about to be canceled where its pull request stood. It is given pulls.STOOD_SECONDS and may fail:
+    the run spends until its cancel, which matters more than what the record of its stop says."""
+    try:
+        await asyncio.wait_for(workflow.signal("pull_stood", args=[stood.head, stood.work]), pulls.STOOD_SECONDS)
+    except Exception as err:  # noqa: BLE001 - the cancel after it says whether Temporal answers
+        log.info("a run was not told where its closed pull request stood: %r", err)
 
 
 class TemporalWorkflows:
@@ -180,11 +200,21 @@ class TemporalWorkflows:
             outside.gave_up("temporal", str(err))
             return "unknown"
         outside.worked("temporal")
-        return "running" if described.status in (None, WorkflowExecutionStatus.RUNNING) else "ended"
+        if described.status not in (None, WorkflowExecutionStatus.RUNNING):
+            return "ended"
+        return "running"
 
-    async def end_at_pull_request(self, task_id: str, state: str, pr_url: str) -> bool:
+    async def end_at_pull_request(
+        self, task_id: str, state: str, pr_url: str, stands: Stands | None, still: Still
+    ) -> bool:
         """Cancels the task's RunTask workflow with a reason that names its pull request's end (pulls.cancel_reason).
-        The run stops and is counted as for any cancel, and the workflow ends the task as merged or as closed."""
+        The run stops and is counted as for any cancel, and the workflow ends the task as merged or as closed. Where
+        the pull request stood goes ahead of the cancel as a signal of its own: a worker from before it ignores that
+        one, and still reads the reason. The cancel goes out whatever becomes of that signal.
+
+        A task that starts again has a workflow of the same id, and may keep the pull request's address. So the run is
+        named first and the task read again after it: one that has not moved since this was decided had no other run
+        until then. Both go to the run named, so one that begins later is left alone too."""
         from temporalio.service import RPCError, RPCStatusCode
 
         from meta_harness.run_service import start
@@ -192,13 +222,22 @@ class TemporalWorkflows:
         try:
             if self._client is None:
                 self._client = await start.client()
-            await self._client.get_workflow_handle(task_id).cancel(reason=pulls.cancel_reason(state, pr_url))
+            described = await self._client.get_workflow_handle(task_id).describe()
+            if not await still():
+                return False
+            workflow = self._client.get_workflow_handle(task_id, run_id=described.run_id)
+            if stands is not None and (stood := await stands()) is not None:
+                await _say_stood(workflow, stood)
+            await workflow.cancel(reason=pulls.cancel_reason(state, pr_url))
         except RPCError as err:
             if err.status == RPCStatusCode.NOT_FOUND:
                 outside.worked("temporal")
                 return False
             outside.gave_up("temporal", str(err))
             raise WorkflowUnreachable(f"Temporal did not take the stop of the task's run: {err}") from err
+        except TaskApiError:
+            # The task could not be read again, which says nothing of Temporal. The next pass tries again.
+            raise
         except Exception as err:  # noqa: BLE001 - Temporal not reachable: the stop is tried again next pass
             self._client = None
             outside.gave_up("temporal", str(err))
@@ -562,7 +601,7 @@ class Supervisor:
                 start_over_left=status in ("ready", "review_unresolved")
                 and pull_state == "open"
                 and not past_turns
-                and await asyncio.to_thread(_start_over_left, task, self.events),
+                and await asyncio.to_thread(start_over_left, task, self.events),
                 raise_left=task.get("waiting_on") == "budget" and await asyncio.to_thread(self._may_raise, task, goal),
                 own_limit=task.get("waiting_on") == "budget" and for_task(task),
                 ended_outside=ended_outside,
@@ -668,30 +707,7 @@ class Supervisor:
         return will_raise(task, goal)
 
     def _remedies_left(self, task: dict, past_turns: bool = False) -> dict[str, Any]:
-        """Whether each remedy for a failed or unresolved task still has tries left: the task policy's tries,
-        less those the ledger counts. A task whose last route was already the complex tier has no stronger
-        model to try, and one past its size's turns (past_turns) gets neither a stronger model nor more fix
-        rounds: only a split is left to it, as too_large decides. Nor does a stop that counted a run's whole spend
-        limit (failures.Cause.guessed): the send-back would carry that guess, and its first run would stop for budget.
-        The retry remedy's tries are the task's drives, or its restart retries after the worker's own restart
-        (rules.retries), which the Task API counts, so the policy only turns it on or off (retry_left)."""
-        policy = routing.task_policy()
-        stronger = last_tier(self.events, task["id"]) != "complex" and ledger.tries(
-            task["id"], "retry_stronger"
-        ) < remedy_tries(policy, "retry_stronger")
-        stronger = stronger and not ledger.gave_way(task["id"], "retry_stronger")
-        again = ledger.tries(task["id"], "fix_again") < remedy_tries(policy, "fix_again")
-        guessed = failures.of(task).guessed
-        again = again and not ledger.gave_way(task["id"], "fix_again") and not past_turns and not guessed
-        stronger = stronger and not past_turns and not guessed
-        # A failed task too large for one run is the planner's to split, within its tries (too_large).
-        split = too_large.too_large(task, self.events)
-        return {
-            "stronger_left": stronger,
-            "fix_again_left": again,
-            "split_left": split,
-            "retry_left": Retry().enabled(policy),
-        }
+        return remedies_left(task, self.events, past_turns)
 
     async def _pull(self, task: dict, fresh: bool = False) -> tuple[str, Any]:
         """The task's pull request's state on the code host, read at most once every PULL_SECONDS, or now when
@@ -1133,7 +1149,7 @@ def _needs_change(task: dict) -> bool:
     return task["status"] in ("failed", "review_unresolved") and failures.of(task).unmerged
 
 
-def _open_waits(conn: Any, task: dict) -> list[tuple[str, dict | None]]:
+def open_waits(conn: Any, task: dict) -> list[tuple[str, dict | None]]:
     """The issues the task waits on (_waits_on) that are still open, each with its goal's link, or None for one no goal
     has. That one is open as far as the records say: the planner's sweep reads it in its tracker, and takes it off a
     stopped task once it closed. While the planner has not looked at a stop, or found nothing open for it, only an
@@ -1150,7 +1166,7 @@ def _open_waits(conn: Any, task: dict) -> list[tuple[str, dict | None]]:
 def _first_open(task: dict) -> str:
     """The first open issue the stopped task waits on, by the name a person writes, or empty when there is none."""
     with db.session(autocommit=True) as conn:
-        waits = _open_waits(conn, task)
+        waits = open_waits(conn, task)
     return waits[0][0].removeprefix("github:") if waits else ""
 
 
@@ -1171,7 +1187,7 @@ def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.St
     unheld = ""
     held_by: tuple[str, str] | None = None
     with db.session(autocommit=True) as conn:
-        waits = _open_waits(conn, task)
+        waits = open_waits(conn, task)
         open_goals = goal_store.holders(conn, [ref for ref, _ in waits])
         for ref, held in waits:
             name = str(ref).removeprefix("github:")
@@ -1251,7 +1267,34 @@ def last_tier(events: Events, task_id: str) -> str:
     return str((found[-1].get("payload") or {}).get("tier") or "") if found else ""
 
 
-def _start_over_left(task: dict, events: Events | None = None) -> bool:
+def remedies_left(task: dict, events: Events, past_turns: bool = False) -> dict[str, Any]:
+    """Whether each remedy for a failed or unresolved task still has tries left: the task policy's tries,
+    less those the ledger counts. A task whose last route was already the complex tier has no stronger
+    model to try, and one past its size's turns (past_turns) gets neither a stronger model nor more fix
+    rounds: only a split is left to it, as too_large decides. Nor does a stop that counted a run's whole spend
+    limit (failures.Cause.guessed): the send-back would carry that guess, and its first run would stop for budget.
+    The retry remedy's tries are the task's drives, or its restart retries after the worker's own restart
+    (rules.retries), which the Task API counts, so the policy only turns it on or off (retry_left)."""
+    policy = routing.task_policy()
+    stronger = last_tier(events, task["id"]) != "complex" and ledger.tries(task["id"], "retry_stronger") < remedy_tries(
+        policy, "retry_stronger"
+    )
+    stronger = stronger and not ledger.gave_way(task["id"], "retry_stronger")
+    again = ledger.tries(task["id"], "fix_again") < remedy_tries(policy, "fix_again")
+    guessed = failures.of(task).guessed
+    again = again and not ledger.gave_way(task["id"], "fix_again") and not past_turns and not guessed
+    stronger = stronger and not past_turns and not guessed
+    # A failed task too large for one run is the planner's to split, within its tries (too_large).
+    split = too_large.too_large(task, events)
+    return {
+        "stronger_left": stronger,
+        "fix_again_left": again,
+        "split_left": split,
+        "retry_left": Retry().enabled(policy),
+    }
+
+
+def start_over_left(task: dict, events: Events | None = None) -> bool:
     """Whether the supervisor may still start the task over: the task policy's tries, less those in the ledger,
     and room under the task's spend limit for a run that costs what its last one did. A start over keeps what
     the task spent, so one with no room would only be held for budget at its first run. Never for a pull request

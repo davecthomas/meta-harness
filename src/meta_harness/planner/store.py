@@ -766,10 +766,14 @@ def watching_goals(conn: psycopg.Connection) -> list[dict]:
 
 
 def link(conn: psycopg.Connection, ref: str) -> dict | None:
+    return links_of(conn, [ref]).get(ref)
+
+
+def links_of(conn: psycopg.Connection, refs: list[str]) -> dict[str, dict]:
+    """The link of each of these issues that a goal has or had, by its ref."""
     with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(f"SELECT {LINK_COLUMNS} FROM planner.issue_link WHERE ref = %s", (ref,))
-        row = cur.fetchone()
-    return _link(row) if row else None
+        cur.execute(f"SELECT {LINK_COLUMNS} FROM planner.issue_link WHERE ref = ANY(%s)", (refs,))
+        return {row["ref"]: _link(row) for row in cur.fetchall()}
 
 
 # The most characters of a goal's statement that name it while it has no title, "…" included.
@@ -961,22 +965,36 @@ def merged_pull_requests(conn: psycopg.Connection, held: dict[str, str]) -> set[
     return {row[0] for row in rows}
 
 
+def merges_found_since(conn: psycopg.Connection, at: datetime) -> list[str]:
+    """The tasks with a pull request whose merge was recorded after this moment (save_pull_request_end)."""
+    rows = conn.execute(
+        "SELECT DISTINCT task_id FROM planner.ended_pull_request WHERE outcome = 'merged' AND recorded_at > %s", (at,)
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
 def ended_pull_requests(conn: psycopg.Connection, held: dict[str, str]) -> set[str]:
-    """Which of these tasks, each given with the pull request it holds now, have that pull request's end recorded.
+    """Which of these tasks, each given with the pull request it holds now, have that pull request's end recorded."""
+    return set(pull_request_ends(conn, held))
+
+
+def pull_request_ends(conn: psycopg.Connection, held: dict[str, str]) -> dict[str, str]:
+    """How the pull request of each of these tasks ended, `merged` or `closed`, for those whose end is recorded. Each
+    task is given with the pull request it holds now. One read, so an end recorded meanwhile is never half seen.
 
     An end recorded before ends were kept by pull request (pull_request_end) names no pull request. It still counts
     for a task with no end kept by pull request, as it did: planner migration 0104 kept by pull request every such
     end whose events name it."""
     task_ids, urls = list(held), list(held.values())
     rows = conn.execute(
-        "SELECT e.task_id FROM planner.ended_pull_request e "
+        "SELECT e.task_id, e.outcome FROM planner.ended_pull_request e "
         "JOIN unnest(%s::text[], %s::text[]) AS held(task_id, pr_url) "
         "ON held.task_id = e.task_id AND held.pr_url = e.pr_url "
-        "UNION SELECT o.task_id FROM planner.pull_request_end o WHERE o.task_id = ANY(%s) "
+        "UNION SELECT o.task_id, o.outcome FROM planner.pull_request_end o WHERE o.task_id = ANY(%s) "
         "AND NOT EXISTS (SELECT 1 FROM planner.ended_pull_request e WHERE e.task_id = o.task_id)",
         (task_ids, urls, task_ids),
     ).fetchall()
-    return {row[0] for row in rows}
+    return dict(rows)
 
 
 def task_labels(conn: psycopg.Connection) -> dict[str, list[str]]:

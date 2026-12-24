@@ -355,7 +355,7 @@ APPROVAL_HOLD = timedelta(hours=24)
 # How often a task held for its goal's budget looks again, so raising the goal's budget lets its tasks go on.
 BUDGET_RECHECK = timedelta(minutes=5)
 # The least a run is started with. A run given less ends on its spend limit before it can do anything.
-MIN_RUN_USD = Decimal("0.10")
+MIN_RUN_USD = budget_request.MIN_RUN_USD
 CODE_HOST_TIMEOUT = timedelta(minutes=2)
 # The base's checks, in a sandbox of their own: a clone, the sandbox's start, and each check at its own limit.
 BASE_CHECKS_TIMEOUT = timedelta(hours=2)
@@ -510,6 +510,8 @@ class RunTask:
         # Where a pull request that was closed before this workflow stood, for a resume that ends with no loop on it: its
         # head and its last commit that changed the work. Data only.
         self._closed_at = ("", "")
+        # The same as the Task Manager saw it when the pull request ended as this ran. Empty in a history from before.
+        self._stood = ("", "")
         # What each run that gave no result ended on, for its record (_try, _record_attempt): its error's type, the reason
         # it gave, or "" when only its task's cancel ended it. Data only.
         self._ends: dict[str, str] = {}
@@ -566,6 +568,12 @@ class RunTask:
                 self._review_words.append(message.text)
             return
         self._messages.append((message, ""))
+
+    @workflow.signal
+    def pull_stood(self, head: str, work: str) -> None:
+        """Where the task's pull request stood as it ended outside Muxxy: its head, and its last commit that changed the
+        work. The Task Manager sends it just before the cancel for that end (supervisor/loop.py)."""
+        self._stood = (head, work)
 
     @workflow.signal
     def slot_given(self, run_id: str) -> None:
@@ -787,6 +795,7 @@ class RunTask:
         Behind a patch, asked for only on the Task Manager's cancel, so every other workflow replays as it ran."""
         state, pr_url = pulls.ended_outside(workflow.cancellation_reason())
         if state and workflow.patched("pr-ended-outside"):
+            self._take_stood()
             status, reason = pulls.end_of(state)
             # The task's own state, which a person changed on the code host: INFO, and no System health problem.
             workflow.logger.info("%s: its pull request %s outside Muxxy, so it ends %s", self._where(), state, status)
@@ -798,6 +807,16 @@ class RunTask:
             )
             return
         await self._task_status("canceled", "the task was canceled", kind="run_canceled")
+
+    def _take_stood(self) -> None:
+        """Has the task's last status say where its pull request stood as it ended, when the Task Manager saw a commit
+        there that this workflow did not (pull_stood). For the head the workflow knows, it knows the work better: it
+        saw each commit come in."""
+        head, work = self._stood
+        if head and self._loop is None:
+            self._closed_at = (head, work)
+        elif head and self._loop is not None and head != self._loop.head:
+            self._loop.head, self._loop.work = head, work
 
     def _because(self, kind: str, **facts: Any) -> None:
         """Records the kind and facts of how the task ends (said.py KINDS), for the status the workflow writes
@@ -847,7 +866,7 @@ class RunTask:
                     goal_budget, goal_id, start_to_close_timeout=TASK_API_TIMEOUT, retry_policy=TASK_API_RETRY
                 )
                 share = goal.share()
-                if not why and share is not None and share < need:
+                if not why and not budget_request.room(share, need):
                     why = budget_request.goal_why(
                         goal_id, goal.spent_usd, goal.max_usd, share, goal.running, goal.granted_usd
                     )
@@ -2964,8 +2983,13 @@ class RunTask:
                 # task, at every level, and the Task Manager spends no try on it.
                 if not (self._why and self._why[0] in ("security_refused", *failures.HELD_KINDS.values())):
                     # The cause the fix's own loop ended on, which the table reads (failures.RECORDS_CAUSE).
-                    cause = failures.wrapped_cause(*(self._why or ("", {})))
-                    self._because("merge_fix_unresolved", checks=failed, cause=cause, **_pr_facts(merged_pr))
+                    why, facts = self._why or ("", {})
+                    cause = failures.wrapped_cause(why, facts)
+                    # What a fix that changed nothing was asked for: a refusal of the security review still stands.
+                    asked = facts.get("asked") if cause == "fix_changed_nothing" else None
+                    self._because(
+                        "merge_fix_unresolved", checks=failed, cause=cause, asked=asked, **_pr_facts(merged_pr)
+                    )
                 return outcome, f"the fix for {names} after {merged_pr}: {reason}"
 
     async def _review_hold(self, loop: "_Loop", round_no: int, findings: list[dict], minutes: int) -> list[dict]:
@@ -4533,8 +4557,7 @@ def version_kind(task_type: str, adopted: bool = False) -> str:
 def _need(attempts: list[Attempt], kind: str) -> Decimal:
     """What a run of this kind (task, review or fix) is likely to need: what the task's last run of that kind
     spent, or nothing when it has made none."""
-    same = [a for a in attempts if (a.tier if a.tier in ("review", "fix") else "task") == kind]
-    return Decimal(same[-1].spent_usd) if same else Decimal(0)
+    return budget_request.last_cost([(attempt.tier, attempt.spent_usd) for attempt in attempts], kind)
 
 
 def _raised(answer: str | None, limit: Decimal) -> Decimal:
