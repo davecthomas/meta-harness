@@ -85,6 +85,28 @@ test("with every series hidden it says how to show them, and keeps the legend", 
   expect(screen.getByTestId("chart")).toBeTruthy();
 });
 
+test("Hide all leaves only the names, so one press shows a single series, and the table comes back open and sorted as it was", () => {
+  render(<MantineProvider theme={theme}><Chart series={[{ key: "a", values: [4, 0, 1] }, { key: "b", values: [0, 0, 4] }, { key: "c", values: [0, 0, 2] }]} /></MantineProvider>);
+  const legend = () => within(screen.getByTestId("legend"));
+  const press = (name: string) => fireEvent.click(legend().getByRole("button", { name }));
+  const off = (name: string) => (legend().getByRole("button", { name }) as HTMLButtonElement).disabled;
+  const teams = () => screen.getAllByRole("row").slice(1).map((row) => [...row.children].slice(0, 2).map((c) => c.textContent).join(" "));
+  expect([off("Show all"), off("Hide all")]).toEqual([true, false]);
+  fireEvent.click(screen.getByRole("button", { name: "Show as a table" }));
+  fireEvent.click(screen.getByRole("button", { name: "Count" }));
+  expect(teams()).toEqual(["Nov 30 B", "Nov 30 C", "Nov 30 A", "Nov 28 A"]);
+
+  press("Hide all");
+  expect([off("Show all"), off("Hide all")]).toEqual([false, true]);
+  expect(screen.queryByTestId("chart")).toBeNull();
+  expect(screen.queryByRole("table")).toBeNull();
+  press("B");
+  expect(screen.getByTestId("chart").getAttribute("aria-label")).toBe("Counts, 0 0 4");
+  expect([off("Show all"), off("Hide all")]).toEqual([false, false]);
+  press("Show all");
+  expect(teams()).toEqual(["Nov 30 B", "Nov 30 C", "Nov 30 A", "Nov 28 A"]);
+});
+
 test("a chart draws its levels as steps, names the buckets it is given, and shades one with no record", () => {
   render(
     <MantineProvider theme={theme}>
@@ -142,5 +164,5 @@ test("a line's values have no total, a zero among them is a row and a bucket wit
 
 test("the legend says None of a series that is zero throughout, and not of one with no record", () => {
   render(<MantineProvider theme={theme}><Chart series={[...SERIES, { key: "c", values: [0, 0, 0] }, { key: "d", values: [null, null, null] }]} /></MantineProvider>);
-  expect(within(screen.getByTestId("legend")).getAllByRole("button").map((b) => b.textContent)).toEqual(["A", "B", "C: None", "D"]);
+  expect(within(screen.getByTestId("legend")).getAllByRole("button").filter((b) => b.hasAttribute("aria-pressed")).map((b) => b.textContent)).toEqual(["A", "B", "C: None", "D"]);
 });

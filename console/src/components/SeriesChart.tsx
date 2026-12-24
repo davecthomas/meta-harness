@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { Button, Group, SegmentedControl, Switch, Text, UnstyledButton } from "@mantine/core";
+import { Box, Button, Group, SegmentedControl, Switch, Text, UnstyledButton } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { ChartTable, NumbersTable, cell, timeCell, type Numbers } from "./ChartTable";
 import { Empty } from "./ui";
@@ -256,8 +256,9 @@ export interface SeriesChartProps {
   // What a bucket whose every value is null says, for figures that may have no record: it is shaded and named in the
   // legend, so it never reads as a zero. Without it, such a bucket is one with nothing in it.
   missing?: string;
-  // The series hidden, which the legend's chips change. Without it the legend names the series and hides none.
-  hide?: { hidden: string[]; onChange: (hidden: string[]) => void };
+  // The series hidden, which the legend's chips change, one at a time or all at once. Without it the legend names the
+  // series and hides none. every: the names Show all and Hide all change, where the page counts more than the chart draws.
+  hide?: { hidden: string[]; onChange: (hidden: string[]) => void; every?: string[] };
   // A picker in the legend area of what the series are.
   views?: { label: string; value: string; data: { value: string; label: string }[]; onChange: (value: string) => void };
   // A switch in the legend area that leaves only the guides.
@@ -300,6 +301,7 @@ function numbersOf(props: SeriesChartProps, shown: ChartSeries[], totals: number
     caption,
     columns: [BUCKET_COLUMN[bucket], numbers.each, numbers.figure, ...(lines ? [] : [`Total that ${bucket}`])],
     named: 1,
+    total: lines ? undefined : 3,
     rows: buckets.flatMap((_, i) =>
       shown
         .filter((s) => had(s.values[i]))
@@ -381,6 +383,8 @@ export function SeriesChart(props: SeriesChartProps) {
     );
   const hide = props.hide;
   const toggle = (key: string) => hide?.onChange(hidden.includes(key) ? hidden.filter((k) => k !== key) : [...hidden, key]);
+  const chips = hide?.every ?? props.series.map((s) => s.key);
+  const others = hidden.filter((key) => !chips.includes(key));
   const pickers = (props.views || props.trendOnly) && (
     <Group gap="sm" wrap="wrap">
       {props.views && (
@@ -422,7 +426,12 @@ export function SeriesChart(props: SeriesChartProps) {
             </UnstyledButton>
           );
         })}
-        {hide && hidden.length > 0 && <Button size="compact-xs" variant="subtle" onClick={() => hide.onChange([])}>Show all</Button>}
+        {hide && (
+          <Group gap={4} wrap="nowrap">
+            <Button size="compact-xs" variant="subtle" disabled={!chips.some((key) => hidden.includes(key))} onClick={() => hide.onChange(others)}>Show all</Button>
+            <Button size="compact-xs" variant="subtle" disabled={chips.every((key) => hidden.includes(key))} onClick={() => hide.onChange([...others, ...chips])}>Hide all</Button>
+          </Group>
+        )}
         {props.missing && buckets.some((_, i) => unrecorded(i)) && (
           <Group gap={6} wrap="nowrap">
             <span style={{ width: 10, height: 10, borderRadius: 2, flexShrink: 0, background: MISSING_COLOR, opacity: MISSING_OPACITY }} />
@@ -452,20 +461,17 @@ export function SeriesChart(props: SeriesChartProps) {
     <SegmentedControl size="xs" mt="xs" aria-label="Show the chart as" value={look} onChange={pick} data={props.looks.offered.map((l) => ({ value: l, label: LOOK_NAMES[l] }))} />
   );
 
-  if (hide && props.series.length > 0 && shown.length === 0) {
+  // With every series hidden the table is out of sight and still there, in the place it has below, so it comes back
+  // open and sorted as it was.
+  const none = hide !== undefined && props.series.length > 0 && shown.length === 0;
+  const under = (look === "table" || !props.looks?.offered.includes("table")) && <Box display={none ? "none" : undefined}>{table}</Box>;
+  if (none || look === "table") {
     return (
       <div>
         {legend}
-        <Empty>Every series is hidden. Press Show all to see them.</Empty>
-      </div>
-    );
-  }
-  if (look === "table") {
-    return (
-      <div>
-        {legend}
-        {table}
-        {looks}
+        {none && <Empty>Every series is hidden. Press Show all to see them.</Empty>}
+        {under}
+        {!none && looks}
       </div>
     );
   }
@@ -623,7 +629,7 @@ export function SeriesChart(props: SeriesChartProps) {
           </div>
         )}
       </div>
-      {props.looks?.offered.includes("table") ? null : table}
+      {under}
       {looks}
     </div>
   );
