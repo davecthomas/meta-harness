@@ -252,6 +252,8 @@ export interface TaskSpend {
     cached_input_tokens: number | null;
     output_tokens: number | null;
     usd: string;
+    // What was decided as the run ended, with `canceled` for a run that was canceled. An older service sends none.
+    decision?: string | null;
     status: string | null;
     end_reason: string | null;
   }[];

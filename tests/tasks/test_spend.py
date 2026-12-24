@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
 
+from meta_harness.run_service.shared import CANCELED_WITH_ATTEMPTS
 from meta_harness.tasks import spend
 
 
@@ -49,6 +50,26 @@ def test_each_run_is_a_row_with_its_kind_what_it_did_and_what_it_cost():
     assert first["usd"] == "4.0044" and first["run_id"] == "t:run-1"
     assert review["kind"] == "review" and review["usd"] == "0.2425"
     assert (fix["kind"], fix["status"], fix["end_reason"], fix["turns"]) == ("fix", "ERROR", "spend_limit", None)
+
+
+def test_a_canceled_run_is_told_from_a_failed_one():
+    """Both are recorded `final`, and neither has a result."""
+
+    def ended(position: int, decision: str, detail: str) -> dict:
+        event = _attempt(position, f"t:run-{position}", "standard", "1.00")
+        event["payload"] |= {"decision": decision, "detail": detail, "status": None, "end_reason": None}
+        return event
+
+    rows = spend.runs(
+        [
+            ended(1, "final", "canceled with its task"),
+            ended(2, "final", CANCELED_WITH_ATTEMPTS),
+            ended(3, "final", "run_harness failed (HarnessConfigError): the run was refused"),
+            ended(4, "finished", "ended FINISHED (completed)"),
+        ]
+    )
+
+    assert [row["decision"] for row in rows] == ["canceled", "canceled", "final", "finished"]
 
 
 def test_the_totals_add_the_runs_up_in_all_and_by_kind():

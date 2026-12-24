@@ -5,6 +5,7 @@ the run. Temporal gives an attempt the last heartbeat of the one before, and so 
 """
 
 import asyncio
+import contextlib
 import json
 from collections.abc import AsyncIterator
 from dataclasses import replace
@@ -372,13 +373,17 @@ async def test_a_run_whose_usage_could_not_be_read_goes_on_from_its_last_event(r
     assert (run.server.started, run.server.streams_after) == (1, [0]), "nothing is started or waited for again"
 
 
-def _slowed(run: Run, monkeypatch: pytest.MonkeyPatch, owner: object, name: str, seconds: float) -> list[int]:
-    """Makes a wait of run_harness take this long, and returns the heartbeats there were as it began and as it ended."""
+def _slowed(run: Run, monkeypatch: pytest.MonkeyPatch, owner: object, name: str, until: int) -> list[int]:
+    """Makes a wait of run_harness take until this many more heartbeats have come, or 10 seconds, and returns how many
+    there were as it began and as it ended."""
     real, beats = getattr(owner, name), []
 
     async def slowly(*args: object, **fields: object) -> object:
         beats.append(len(run.beats))
-        await asyncio.sleep(seconds)
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(10):
+                while len(run.beats) < beats[0] + until:
+                    await asyncio.sleep(0.005)
         beats.append(len(run.beats))
         return await real(*args, **fields)
 
@@ -396,11 +401,11 @@ async def test_a_run_that_ended_heartbeats_while_the_rest_is_awaited(run, monkey
     """Without one, Temporal times the attempt out after ten seconds, and the last try never gets to its fallback."""
     run.server = Server(2, ends="completed")
     monkeypatch.setattr(activities, "SETUP_HEARTBEAT_SECONDS", 0.01)
-    beats = _slowed(run, monkeypatch, owner, name, 0.2)
+    beats = _slowed(run, monkeypatch, owner, name, 3)
 
     await run.try_()
 
-    assert beats[1] - beats[0] > 10
+    assert beats[1] - beats[0] >= 3
 
 
 @pytest.mark.db

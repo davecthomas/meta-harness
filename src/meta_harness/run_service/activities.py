@@ -603,7 +603,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 if await _on_cancel(client, tag):
                     await _end_stopped(tag, request, ref, progress)
                     await _keep_end(tag, run_id, progress)
-                    await _beating(progress, _revoke_grant(tag, run_id))
+                    await _beating(progress, _revoke_grant(tag, request.grant_id))
                     await _beating(progress, _release(tag, run_id, ref))
                 raise
             except (remote.Unreachable, remote.Refused) as err:
@@ -630,7 +630,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             await _keep_end(tag, run_id, progress, going=not err.non_retryable)
         # No later attempt will re-attach, so nothing needs the per-run sandbox or the grant.
         if err.non_retryable:
-            await _beating(progress, _revoke_grant(tag, run_id))
+            await _beating(progress, _revoke_grant(tag, request.grant_id))
             await _beating(progress, _release(tag, run_id, ref))
         raise
 
@@ -690,7 +690,7 @@ async def _result(
     info, run_id = activity.info(), request.run_id
     # The run has ended, so its grant key and its per-run sandbox have nothing left to do. Each wait heartbeats: past
     # the timeout, Temporal would start this finished run again.
-    grant_spent = await _beating(progress, _revoke_grant(tag, run_id))
+    grant_spent = await _beating(progress, _revoke_grant(tag, request.grant_id))
     await _beating(progress, _release(tag, run_id, ref))
     data = progress["finished"]["data"]
     answer, source = summaries.choose(progress["answer"], record, progress["files_changed"])
@@ -751,7 +751,7 @@ async def _end_stopped(tag: str, request: HarnessRequest, ref: str, progress: di
         return
     run_id = request.run_id
     await _keep_end(tag, run_id, progress, finished)
-    await _beating(progress, _revoke_grant(tag, run_id))
+    await _beating(progress, _revoke_grant(tag, request.grant_id))
     await _beating(progress, _release(tag, run_id, ref))
     # Read now: the disk watch can see a full disk while a canceled run is closed.
     cause, why = progress["stopped_for"]["cause"], progress["stopped_for"]["why"]
@@ -1183,8 +1183,9 @@ def _fix_provenance_heading(request: PublishRequest) -> str:
 
 
 @activity.defn
-async def cleanup_run(run_id: str) -> CleanupResult:
-    """Closes a run run_harness gave up on: revokes its grant and removes its per-run sandbox.
+async def cleanup_run(run_id: str, grant: str = "") -> CleanupResult:
+    """Closes a run run_harness gave up on: revokes its grant and removes its per-run sandbox. grant: the name of the
+    grant it spends on, when that is not its id (HarnessRequest.grant).
 
     Returns what the HTTP Gateway counted against the grant, so the workflow
     counts a failed or canceled run's spend too. run_harness has often revoked
@@ -1195,7 +1196,7 @@ async def cleanup_run(run_id: str) -> CleanupResult:
     ref = ref_for(activity.info().workflow_id)
     tag = f"[{run_id} cleanup]"
     await _keep_end(tag, run_id)
-    spent = await _revoke_grant(tag, run_id)
+    spent = await _revoke_grant(tag, grant or run_id)
     return CleanupResult(grant_spent_usd=spent, sandbox_left=await _release(tag, run_id, ref))
 
 
@@ -1504,21 +1505,21 @@ async def _who_pays(task_id: str) -> dict | None:
 
 
 async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> str:
-    """Asks the HTTP Gateway for the run's grant and returns its key."""
+    """Asks the HTTP Gateway for the grant the run spends on and returns its key."""
     from meta_harness import user_keys
 
-    profile = request.candidate.profile
+    profile, grant_id = request.candidate.profile, request.grant_id
     pays = await _who_pays(request.task_id) or {}
     payer, owner = pays.get("profile_id"), pays.get("owner")
     # Whether this call is the first to write the run down, here and in the store: a refusal then clears it.
-    before = await _kept_cost(tag, request.run_id)
+    before = await _kept_cost(tag, grant_id)
     fresh_in_store = before is not None and not before[0]
-    fresh_here = request.run_id not in _COSTS_HERE
+    fresh_here = grant_id not in _COSTS_HERE
     # Written down before the grant exists, so a run whose cost is never learned is known to have had one.
-    await _keep_cost(tag, request.run_id, None)
+    await _keep_cost(tag, grant_id, None)
     try:
         grant = await run_grants.issue(
-            run_id=request.run_id,
+            run_id=grant_id,
             engine=request.candidate.engine,
             model=request.candidate.model,
             spend_limit_usd=request.spend_limit_usd,
@@ -1534,23 +1535,23 @@ async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> s
     except run_grants.RunGrantError as err:
         # A missing provider key affects one user and should not count toward a gateway outage.
         if err.status == 424:
-            await _forget_refused_grant(tag, request.run_id, fresh_in_store, fresh_here)
+            await _forget_refused_grant(tag, grant_id, fresh_in_store, fresh_here)
             raise ApplicationError(str(err), type="NoModelKey", non_retryable=True) from err
         # A refusal is the request's fault and retrying repeats it. No answer, or a 503, may pass.
         if err.status in (400, 401, 409, 422):
-            await _forget_refused_grant(tag, request.run_id, fresh_in_store, fresh_here)
+            await _forget_refused_grant(tag, grant_id, fresh_in_store, fresh_here)
             raise ApplicationError(str(err), type="HarnessConfigError", non_retryable=True) from err
         outside.gave_up("model_gateway", str(err))
         raise ApplicationError(str(err), type="GatewayUnavailable") from err
     if grant["created"]:
         print(
-            f"{tag} run grant issued for {request.run_id}: {grant['engine']}:{grant['model']}, "
+            f"{tag} run grant issued for {grant_id}: {grant['engine']}:{grant['model']}, "
             f"spend limit ${grant['spend_limit_usd']}, expires {grant['expires_at']}",
             flush=True,
         )
     else:
         print(
-            f"{tag} run grant for {request.run_id} is still live (spent ${grant['spent_usd']} of "
+            f"{tag} run grant for {grant_id} is still live (spent ${grant['spent_usd']} of "
             f"${grant['spend_limit_usd']}). The HTTP Gateway added a key to it",
             flush=True,
         )

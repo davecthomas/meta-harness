@@ -221,6 +221,14 @@ class HarnessRequest:
     # fix's row say (document_fix.path_of).
     task_kind: str | None = None
     only_path: str = ""
+    # The name of the grant the run spends on, once an earlier one of its grants is closed (workflows.py _grant_name).
+    # Empty: the run's id, which its first grant has.
+    grant: str = ""
+
+    @property
+    def grant_id(self) -> str:
+        """The name the HTTP Gateway and the run service's store know the run's grant by."""
+        return self.grant or self.run_id
 
 
 @dataclass
@@ -345,6 +353,12 @@ class CleanupResult:
     # Why the run's per-run sandbox was left in place; "" once it is removed. The grant is revoked first, so a
     # sandbox left behind spends nothing more on models, and the cost read stands.
     sandbox_left: str = ""
+
+
+# How a canceled run's record reads. Its decision is `final`, which other ends share, so these words tell it apart
+# (tasks/spend.py).
+CANCELED_WITH_TASK = "canceled with its task"
+CANCELED_WITH_ATTEMPTS = "canceled because another attempt failed"
 
 
 @dataclass
