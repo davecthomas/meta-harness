@@ -39,7 +39,7 @@ import { useSent } from "./useSent";
 import { may } from "./moves";
 import { Holds, Offered } from "../../access";
 import { spendHidden } from "./goalCost";
-import { useChosenOnce } from "./chosenOnce";
+import { useOpeningTab } from "./lastTab";
 
 // How the note of a refresh that failed starts, so the next one that works can take it away.
 const REFRESH_FAILED = "The goal could not be refreshed";
@@ -125,8 +125,9 @@ export function GoalPage() {
       current = false;
     };
   }, [running, progressRead.readAt]);
-  // The selected tab is the address's ?tab=<id>, so a link, a reload, Back and Forward open it. Without a known
-  // one the goal's status says which tab opens, and nothing is written to the address for that.
+  // The selected tab is the address's ?tab=<id>, so a link, a reload, Back and Forward open it. Without a known one
+  // the goal opens on the tab it was left on, else on the one its status names (lastTab.ts), and nothing is written
+  // to the address for that.
   const [search, setSearch] = useSearchParams();
   const setSearchRef = useRef(setSearch);
   setSearchRef.current = setSearch;
@@ -186,8 +187,10 @@ export function GoalPage() {
   // person picks first takes ?do= off too (goTab), and the action is not done.
   const arrived = goal?.id === goalId;
   const planning = goal ? planningOf(goal) : false;
-  // The opening tab is chosen once per goal, from the first row shown for it, and never follows the row after that.
-  const [opening] = useChosenOnce(goalId, arrived && goal ? openingTab(goal.status) : undefined);
+  const tabs = GOAL_TABS.filter((t) => t.id !== "spend" || !goal || !spendHidden(goal));
+  const has = (id: string) => tabs.some((t) => t.id === id);
+  // The status's tab is chosen once per goal, from the first row shown for it, and never follows the row after that.
+  const opening = useOpeningTab(goalId, picked && has(picked) ? picked : null, arrived && goal ? openingTab(goal.status) : undefined, has);
   // How many of the goal's needs are in each tab, for its mark; and a need's button opens its tab at it.
   const marks = useTabNeeds(goalId, goTab, arrived);
   // The goal's needs, from the one list every page reads (needsYou.ts).
@@ -254,8 +257,7 @@ export function GoalPage() {
   const changes = may(goal, "change");
   const status = goalStatus(goal);
   const editable = { goal, readOnly: !changes, save: saveField };
-  const tabs = GOAL_TABS.filter((t) => t.id !== "spend" || !spendHidden(goal));
-  const active = picked && tabs.some((t) => t.id === picked) ? picked : (opening ?? openingTab(goal.status));
+  const active = picked && has(picked) ? picked : (opening ?? openingTab(goal.status));
   shown.current = active;
   const reload = () => void Promise.all([load(), loadProgress()]);
   const tabProps: GoalTabProps = {

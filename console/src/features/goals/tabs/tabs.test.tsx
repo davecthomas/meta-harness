@@ -59,6 +59,8 @@ afterEach(() => {
   mounts.Narrative = 0;
   mounts.WhatsLeft = 0;
   tasksNow = [];
+  // The tab each goal was left on is kept in the browser: one test's is not the next one's.
+  localStorage.clear();
 });
 
 function respond(body: unknown) {
