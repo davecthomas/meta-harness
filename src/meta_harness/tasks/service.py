@@ -677,8 +677,10 @@ def create_app(
             task, created = store.create(conn, who.label, new, internal=who.service)
         # The issue has a task already. One that ended with no pull request is made over from what
         # is submitted now, for a control-plane service (the planner taking the issue in again).
-        if not created and who.service and task["status"] in store.RENEWABLE:
-            offered = noted.in_a_route(events, task["id"], "retry")
+        if not created and who.service:
+            # The status just read may be old by now: it says only whether to work the note out, and renew decides.
+            stopped = task["status"] in store.RENEWABLE
+            offered = noted.in_a_route(events, task["id"], "retry") if stopped else None
             with app.state.pool.connection() as conn, conn.transaction():
                 renewed = store.renew(conn, task["id"], new, who.actor, person_asking(who), offered)
                 if renewed:

@@ -66,11 +66,9 @@ def _offered(events: Any, task_id: str, action: str, complexity: str | None, max
         task = store.get(conn, task_id)
     if task["status"] not in stops.STOPPED:
         return None
-    limit = task.get("max_usd")
-    more = max_usd is not None and limit is not None and max_usd > Decimal(str(limit))
     found = stop_steps.of([task], events)[task_id]
     offered = (*found.names, found.own) if found.own else found.names
-    request = steps.request_of(action, complexity, more)
+    request = steps.request_of(action, complexity, store.raises_limit(task, max_usd))
     if steps.among(request, offered):
         return True
     # The step may be left out only because something could not be read.

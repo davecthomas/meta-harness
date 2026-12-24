@@ -1042,6 +1042,15 @@ def retried_from(row: dict[str, Any], complexity: str | None) -> str | None:
     return None
 
 
+def raises_limit(task: dict[str, Any], max_usd: Decimal | None) -> bool:
+    """Whether this spend limit is more than the one the task has: its own, or the one a task with none runs with."""
+    if max_usd is None:
+        return False
+    from meta_harness.run_service import task_activities
+
+    return max_usd > Decimal(task_activities._spend_limit(task))
+
+
 def _answers(resume: str | None, complexity: str | None = None, more: bool = False) -> str:
     """The step a send-back is, as the stop it answers records it. The send-back names no step, so this reads it from
     what it did. resume: where the task goes on, as _next_work settled it, which may differ from what was asked: a
@@ -1126,8 +1135,7 @@ def requeue(
             (f"{actor} {what}", resume, max_usd, complexity, task_id),
         )
         sent = cur.fetchone()
-        more = max_usd is not None and row["max_usd"] is not None and max_usd > row["max_usd"]
-        stops.answer(conn, task_id, _answers(resume, complexity, more), actor, was_offered)
+        stops.answer(conn, task_id, _answers(resume, complexity, raises_limit(row, max_usd)), actor, was_offered)
         return _jsonable(sent), row["status"]
 
 

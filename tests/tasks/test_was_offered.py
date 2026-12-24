@@ -3,6 +3,7 @@ that step (stop_steps/noted.py). Nothing a person or Muxxy asks for is refused, 
 
 import logging
 import time
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from meta_harness import db, stop_steps
 from meta_harness.stop_steps import noted, steps
 from meta_harness.stop_steps.stops import Stop
+from meta_harness.tasks import store
 
 from .test_read_only_tasks import _for
 from .test_stop_routes import PR, _move, _of, _stops, nobody_asking  # noqa: F401
@@ -106,6 +108,22 @@ def test_each_request_of_a_person_is_noted_as_offered_only_when_a_step_it_may_be
     assert found == {step: True, other: False}
 
 
+def test_a_limit_is_raised_from_the_one_a_task_with_none_of_its_own_runs_with(api, offers, monkeypatch):  # noqa: F811
+    from meta_harness.config import advanced
+
+    monkeypatch.setattr(advanced, "no_size_limit", lambda: Decimal(10))
+    owner = person("user")
+    found = []
+    for limit in (15, 10):
+        task_id = _of(owner, api, reason="it spent it all", reason_kind="spend_limit")
+        with db.connect(autocommit=True) as conn:
+            conn.execute("UPDATE tasks.task SET max_usd = NULL WHERE id = %s", (task_id,))
+        offers(steps.SPEND_MORE)
+        _send(api, task_id, "retry", _for(owner, "user"), max_usd=limit)
+        found.append((_last(task_id).answered_by, _last(task_id).was_offered))
+    assert found == [(steps.SPEND_MORE, True), (steps.RUN_FROM_START, False)]
+
+
 @pytest.mark.parametrize(
     "body, own",
     (
@@ -139,6 +157,25 @@ def test_an_issue_taken_in_again_is_noted_unless_its_words_are_new(api, offers):
         assert (again.status_code, again.json()["status"]) == (200, "queued")
         found[name] = _last(task_id).was_offered
     assert found == {"the same words": False, "new words": None, "words nobody named": None}
+
+
+def test_a_service_renews_a_task_that_failed_as_its_issue_came_in_again(api, offers, monkeypatch):  # noqa: F811
+    """The status read before the renewal is old by then. Whether the task may be renewed is read under its lock."""
+    body = _task(words="a")
+    task_id = api.post("/v1/tasks", json=body, headers=_as(SERVICE_KEY)).json()["id"]
+    _move(api, task_id, "running")
+    create = store.create
+
+    def fails_after(*args: Any, **kwargs: Any) -> Any:
+        found = create(*args, **kwargs)
+        with db.connect(autocommit=True) as conn:
+            store.set_status(conn, task_id, "failed", "it broke", reason_kind="sandbox_broke")
+        return found
+
+    monkeypatch.setattr(store, "create", fails_after)
+    again = api.post("/v1/tasks", json=body, headers=_as(SERVICE_KEY))
+    assert again.json()["status"] == "queued"
+    assert _last(task_id).was_offered is None, "it was running when it was read"
 
 
 def test_a_step_left_out_for_what_could_not_be_read_is_not_noted_as_refused(api, offers):  # noqa: F811
