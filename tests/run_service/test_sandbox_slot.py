@@ -260,6 +260,9 @@ async def test_a_finished_runs_release_heartbeats_so_the_run_is_not_started_agai
             "data": {"status": "ok", "end_reason": "done", "turns": 1},
         }
 
+    async def granted(*args: Any, **kwargs: Any) -> str:
+        return "k"
+
     monkeypatch.setattr(activities, "SETUP_HEARTBEAT_SECONDS", 0.01)
     monkeypatch.setattr(activities.run_grants, "gateway_key", lambda: "k")
     monkeypatch.setattr(activities.disk_watch, "limit_gb", lambda: 10)
@@ -270,7 +273,7 @@ async def test_a_finished_runs_release_heartbeats_so_the_run_is_not_started_agai
     monkeypatch.setattr(advanced, "value", lambda name: False)
     for name, fake in (
         ("_clone", nothing),
-        ("_issue_grant", nothing),
+        ("_issue_grant", granted),
         ("_revoke_grant", nothing),
         ("_start_or_reattach", zero),
         ("_release", slow_release),

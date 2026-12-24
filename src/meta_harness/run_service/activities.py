@@ -43,6 +43,7 @@ import asyncio
 import contextlib
 import hashlib
 from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime
 from decimal import Decimal
 from functools import partial
 from pathlib import Path
@@ -550,12 +551,16 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
         told = await _beating(progress, _guidance(tag, request, ref))
     try:
         grant_key = await _beating(progress, _issue_grant(tag, request, info.workflow_id))
+        if grant_key is None and (box.created or not await _beating(progress, _has_run(box, run_id))):
+            return await _end_spent(tag, request, ref, progress)
         if not progress.get("started"):
             # A sandbox that was there already may hold the server that ran the run before.
             keep = _keep_start if box.created else partial(_keep_start, same_server=True)
             await _beating(progress, keep(tag, request, ref, int(progress["disk_limit_gb"])))
         async with harness_client.client(box) as client:
-            reattached = await _start_or_reattach(client, tag, request, grant_key, progress, box.url, told)
+            # A server that has the run already reads no key.
+            key = grant_key or "none"
+            reattached = await _start_or_reattach(client, tag, request, key, progress, box.url, told)
             if reattached is False and (progress.get("started") or not box.created):
                 await _go_again(tag, request, ref, progress)
             progress["started"] = True
@@ -662,6 +667,40 @@ async def _go_on_from_end(
             usage = await _beating(progress, _usage(client, activity.info(), finished))
             record = await _beating(progress, summaries.fetch(client, run_id))
     return await _result(tag, request, ref, progress, usage, record, reattached=True)
+
+
+async def _has_run(box: sandbox.Sandbox, run_id: str) -> bool:
+    """Whether the sandbox's harness server has the run, going or ended."""
+    try:
+        async with harness_client.client(box) as client:
+            await client.get("/usage", params={"run_id": run_id})
+    except errors.OutsideError as err:
+        if isinstance(err, remote.Refused) and err.status == 404:
+            return False
+        raise ApplicationError(f"no harness server at {box.url}: {err}", type="HarnessUnavailable") from err
+    return True
+
+
+async def _end_spent(tag: str, request: HarnessRequest, ref: str, progress: dict[str, Any]) -> HarnessResult:
+    """The result of a run that is not started again, since its earlier grants left nothing of its spend limit. It ends
+    as the harness server ends one that reached its limit, with the turns of its earlier goes."""
+    if not progress.get("started"):
+        await _beating(progress, _keep_start(tag, request, ref, int(progress["disk_limit_gb"])))
+    limit = display.money(request.spend_limit_usd)
+    usage = {"failed_calls": 0, "input_tokens": 0, "output_tokens": 0, "usd": "0"}
+    progress["finished"] = {
+        "id": progress["last_event_id"],
+        "run_id": request.run_id,
+        "data": {
+            "status": "ERROR",
+            "end_reason": "spend_limit",
+            "turns": progress["turns"] or 0,
+            "usage": usage,
+            "error": f"The run has nothing left of its {limit} spend limit, so Muxxy did not start it again.",
+        },
+    }
+    await _keep_end(tag, request.run_id, progress, progress["finished"])
+    return await _result(tag, request, ref, progress, usage, None, reattached=False)
 
 
 async def _usage(client: remote.Remote, info: activity.Info, finished: dict[str, Any]) -> dict[str, Any]:
@@ -1503,25 +1542,34 @@ async def _who_pays(task_id: str) -> dict | None:
     return answer
 
 
-async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> str:
-    """Asks the HTTP Gateway for the run's grant and returns its key."""
+async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> str | None:
+    """Asks the HTTP Gateway for the run's grant and returns its key, or None when the run's earlier grants left nothing
+    of its spend limit. A live grant is asked for with the limit it has, which the gateway answers with a new key. The
+    next one after it gets only what is left, so that all of them together stay within the run's limit."""
     from meta_harness import user_keys
 
-    profile = request.candidate.profile
+    profile, run_id = request.candidate.profile, request.run_id
     pays = await _who_pays(request.task_id) or {}
     payer, owner = pays.get("profile_id"), pays.get("owner")
     # Whether this call is the first to write the run down, here and in the store: a refusal then clears it.
-    before = await _kept_cost(tag, request.run_id)
-    fresh_in_store = before is not None and not before[0]
-    fresh_here = request.run_id not in _COSTS_HERE
+    kept = await _kept_grants(tag, run_id)
+    fresh_in_store = kept is not None and not kept[0]
+    fresh_here = run_id not in _COSTS_HERE
+    # What the store knows of the run's earlier grants, so this worker's copy has every one if the store goes down.
+    grants = _COSTS_HERE[run_id] = _together(kept, run_id)
     # Written down before the grant exists, so a run whose cost is never learned is known to have had one.
-    await _keep_cost(tag, request.run_id, None)
+    await _keep_cost(tag, run_id, None, None)
     try:
+        live = await run_grants.read(run_id)
+        limit = live["spend_limit_usd"] if live else _left(request.spend_limit_usd, grants)
+        if limit is None:
+            print(f"{tag} run {run_id} has nothing left of its ${request.spend_limit_usd} spend limit", flush=True)
+            return None
         grant = await run_grants.issue(
-            run_id=request.run_id,
+            run_id=run_id,
             engine=request.candidate.engine,
             model=request.candidate.model,
-            spend_limit_usd=request.spend_limit_usd,
+            spend_limit_usd=limit,
             ttl_seconds=int(profile["max_minutes"]) * 60 + GRANT_GRACE_SECONDS,
             workflow_id=workflow_id,
             tags={
@@ -1534,23 +1582,25 @@ async def _issue_grant(tag: str, request: HarnessRequest, workflow_id: str) -> s
     except run_grants.RunGrantError as err:
         # A missing provider key affects one user and should not count toward a gateway outage.
         if err.status == 424:
-            await _forget_refused_grant(tag, request.run_id, fresh_in_store, fresh_here)
+            await _forget_refused_grant(tag, run_id, fresh_in_store, fresh_here)
             raise ApplicationError(str(err), type="NoModelKey", non_retryable=True) from err
         # A refusal is the request's fault and retrying repeats it. No answer, or a 503, may pass.
         if err.status in (400, 401, 409, 422):
-            await _forget_refused_grant(tag, request.run_id, fresh_in_store, fresh_here)
+            await _forget_refused_grant(tag, run_id, fresh_in_store, fresh_here)
             raise ApplicationError(str(err), type="HarnessConfigError", non_retryable=True) from err
         outside.gave_up("model_gateway", str(err))
         raise ApplicationError(str(err), type="GatewayUnavailable") from err
+    # The run spends on it from here, so what this answer says it spent is not its cost.
+    await _keep_cost(tag, run_id, _expiry(grant), None)
     if grant["created"]:
         print(
-            f"{tag} run grant issued for {request.run_id}: {grant['engine']}:{grant['model']}, "
+            f"{tag} run grant issued for {run_id}: {grant['engine']}:{grant['model']}, "
             f"spend limit ${grant['spend_limit_usd']}, expires {grant['expires_at']}",
             flush=True,
         )
     else:
         print(
-            f"{tag} run grant for {request.run_id} is still live (spent ${grant['spent_usd']} of "
+            f"{tag} run grant for {run_id} is still live (spent ${grant['spent_usd']} of "
             f"${grant['spend_limit_usd']}). The HTTP Gateway added a key to it",
             flush=True,
         )
@@ -1562,6 +1612,7 @@ async def _forget_refused_grant(tag: str, run_id: str, fresh_in_store: bool, fre
     says it has no grant for the run. Without this the run would count its whole spend limit for a grant it
     never had. Only a mark this request wrote is cleared: a grant from an earlier attempt still counts. When
     the gateway cannot answer, the mark stays, and an unknown cost counts the limit."""
+    live = await run_grants.get(run_id)
     try:
         revoked = await run_grants.revoke(run_id)
     except run_grants.RunGrantError as err:
@@ -1569,10 +1620,10 @@ async def _forget_refused_grant(tag: str, run_id: str, fresh_in_store: bool, fre
         return
     if revoked.get("revoked"):
         # An earlier grant under this run id was still live: what it spent counts.
-        await _keep_cost(tag, run_id, Decimal(str(revoked["spent_usd"])))
+        await _keep_revoked(tag, run_id, live, revoked)
         return
-    if fresh_here and run_id in _COSTS_HERE and _COSTS_HERE[run_id] is None:
-        del _COSTS_HERE[run_id]
+    if fresh_here and not _COSTS_HERE.get(run_id):
+        _COSTS_HERE.pop(run_id, None)
     if not fresh_in_store:
         return
 
@@ -1594,10 +1645,10 @@ async def _forget_refused_grant(tag: str, run_id: str, fresh_in_store: bool, fre
 
 
 async def _revoke_grant(tag: str, run_id: str) -> str | None:
-    """Revokes the run's grant and returns what the HTTP Gateway counted against it, or None when that
-    cannot be learned.
+    """Revokes the run's grant and returns what the HTTP Gateway counted against all the grants the run had, or None
+    when that cannot be learned.
 
-    The cost is kept in the run service's store (run_cost) from the first answer that says it: what the
+    Each grant's cost is kept in the run service's store (run_grant) from the first answer that says it: what the
     grant had spent just before the revoke, then the revoke's own answer. A revoked grant is gone and the
     gateway answers $0 for it, so a second revoke, or a revoke whose reply was lost and sent again, reads
     the cost kept. A kept cost never goes down. The worker process keeps a copy too (_COSTS_HERE), for when
@@ -1608,11 +1659,9 @@ async def _revoke_grant(tag: str, run_id: str) -> str | None:
     gateway answers the same for a grant revoked before, and this worker's copy is gone after a restart, so
     the cost is unknown, and the workflow counts the run's whole spend limit.
     """
-    seen: list[Decimal] = []
     live = await run_grants.get(run_id)
     if live is not None:
-        seen.append(Decimal(str(live["spent_usd"])))
-        await _keep_cost(tag, run_id, seen[-1])
+        await _keep_cost(tag, run_id, _expiry(live), Decimal(str(live["spent_usd"])))
     try:
         revoked: dict[str, Any] | None = await run_grants.revoke(run_id)
     except run_grants.RunGrantError as err:
@@ -1620,17 +1669,12 @@ async def _revoke_grant(tag: str, run_id: str) -> str | None:
         revoked = None
     if revoked is not None and revoked.get("revoked"):
         print(f"{tag} run grant revoked: the HTTP Gateway counted ${revoked['spent_usd']} against it", flush=True)
-        seen.append(Decimal(str(revoked["spent_usd"])))
-        await _keep_cost(tag, run_id, seen[-1])
-    kept = await _kept_cost(tag, run_id)
-    here = _COSTS_HERE.get(run_id)
-    known = [
-        *seen,
-        *([kept[1]] if kept is not None and kept[1] is not None else []),
-        *([here] if here is not None else []),
-    ]
-    if known:
-        return str(max(known))
+        await _keep_revoked(tag, run_id, live, revoked)
+    kept = await _kept_grants(tag, run_id)
+    grants = _together(kept, run_id)
+    spent = _sum(grants) if grants else None
+    if spent is not None:
+        return str(spent)
     if revoked is not None and kept is not None and not kept[0] and run_id not in _COSTS_HERE:
         # No grant was written down for the run and the gateway has none: the run never had one.
         return "0"
@@ -1644,23 +1688,68 @@ async def _revoke_grant(tag: str, run_id: str) -> str | None:
     return None
 
 
-# What this worker process has kept, by run id, as run_cost has it: None for a grant whose cost is not yet known.
+async def _keep_revoked(tag: str, run_id: str, live: dict[str, Any] | None, revoked: dict[str, Any]) -> None:
+    """Keeps what a revoke said its grant had spent. The answer does not say which grant that was: live, which was read
+    before it, or the run's latest one known when it could not be read. One nobody knows of ends now."""
+    if live is None:
+        ends = max(_together(await _kept_grants(tag, run_id), run_id), default=datetime.now(UTC))
+    else:
+        ends = _expiry(live)
+    await _keep_cost(tag, run_id, ends, Decimal(str(revoked["spent_usd"])))
+
+
+# What each grant of a run spent, by when the grant expires, which tells a run's grants apart: a live one keeps the time
+# it was made with, and the next one's is later. None: nobody knows yet.
+Grants = dict[datetime, Decimal | None]
+
+# What this worker process has kept, by run id, as run_grant has it. A run with no grant here was marked before it had one.
 # When the store cannot be read, a later revoke in the same process still reads the cost from here. A run missing
 # from here proves nothing: a restart empties it, the oldest entries go first, and another worker may have issued
 # the grant.
-_COSTS_HERE: dict[str, Decimal | None] = {}
+_COSTS_HERE: dict[str, Grants] = {}
 _COSTS_HERE_MAX = 10_000
 
 
-async def _keep_cost(tag: str, run_id: str, spent: Decimal | None) -> None:
-    """Keeps what the run spent in run_cost, never lowering what is kept. None writes down only that the
-    run has a grant. A store that cannot be written loses nothing the caller still holds, so it is logged."""
-    before = _COSTS_HERE.get(run_id)
-    _COSTS_HERE[run_id] = before if spent is None or (before is not None and before >= spent) else spent
+def _expiry(grant: dict[str, Any]) -> datetime:
+    return datetime.fromisoformat(grant["expires_at"])
+
+
+def _more(one: Decimal | None, other: Decimal | None) -> Decimal | None:
+    """The greater of two answers for one grant's cost."""
+    return max((said for said in (one, other) if said is not None), default=None)
+
+
+def _sum(grants: Grants) -> Decimal | None:
+    """What the grants spent together, or None while nobody knows what one of them did."""
+    known = [spent for spent in grants.values() if spent is not None]
+    return sum(known, Decimal(0)) if len(known) == len(grants) else None
+
+
+def _left(limit: str, grants: Grants) -> str | None:
+    """What the run's earlier grants left of its spend limit, or None for nothing. One whose cost nobody knows may have
+    spent all of it."""
+    spent = _sum(grants)
+    left = Decimal(0) if spent is None else Decimal(limit) - spent
+    return format(left, "f") if left > 0 else None
+
+
+def _together(kept: tuple[bool, Grants] | None, run_id: str) -> Grants:
+    """The run's grants as the store (_kept_grants) and this worker know them, each with the most either knows."""
+    stored, here = kept[1] if kept is not None else {}, _COSTS_HERE.get(run_id, {})
+    return {ends: _more(stored.get(ends), here.get(ends)) for ends in {**stored, **here}}
+
+
+async def _keep_cost(tag: str, run_id: str, ends: datetime | None, spent: Decimal | None) -> None:
+    """Keeps what the run's grant that expires at `ends` spent, never lowering what is kept of it. spent None writes down
+    only that the run has that grant, and ends None only that it is about to have one. A store that cannot be written
+    loses nothing the caller still holds, so it is logged."""
+    here = _COSTS_HERE.setdefault(run_id, {})
+    if ends is not None:
+        here[ends] = _more(here.get(ends), spent)
     while len(_COSTS_HERE) > _COSTS_HERE_MAX:
         del _COSTS_HERE[next(iter(_COSTS_HERE))]
     try:
-        await asyncio.to_thread(_write_cost, run_id, spent)
+        await asyncio.to_thread(_write_cost, run_id, ends, spent)
     except Exception as err:  # noqa: BLE001 - the caller goes on with the cost it has in hand
         # The store is a database whose statements are fixed and tested, so what fails here is the database.
         activity.logger.error(
@@ -1672,18 +1761,34 @@ async def _keep_cost(tag: str, run_id: str, spent: Decimal | None) -> None:
         )
 
 
-def _write_cost(run_id: str, spent: Decimal | None) -> None:
-    with db.session(autocommit=True) as conn:
-        if spent is None:
-            conn.execute(
-                "INSERT INTO run_service.run_cost (run_id) VALUES (%s) ON CONFLICT (run_id) DO NOTHING", (run_id,)
-            )
-            return
+def _write_cost(run_id: str, ends: datetime | None, spent: Decimal | None) -> None:
+    with db.session(autocommit=True) as conn, conn.transaction():
+        # The row is locked to the end, so two workers that write the run's grants at once each count the other's.
         conn.execute(
-            "INSERT INTO run_service.run_cost (run_id, spent_usd, learned_at) VALUES (%s, %s, now()) "
-            "ON CONFLICT (run_id) DO UPDATE SET spent_usd = GREATEST(run_cost.spent_usd, EXCLUDED.spent_usd), "
-            "learned_at = now()",
-            (run_id, spent),
+            "INSERT INTO run_service.run_cost (run_id) VALUES (%s) "
+            "ON CONFLICT (run_id) DO UPDATE SET run_id = EXCLUDED.run_id",
+            (run_id,),
+        )
+        if ends is None:
+            return
+        # A cost with no grant is from before each grant's was kept: it stays, as one earlier grant's.
+        conn.execute(
+            "INSERT INTO run_service.run_grant (run_id, expires_at, spent_usd) "
+            "SELECT run_id, issued_at, spent_usd FROM run_service.run_cost WHERE run_id = %s AND spent_usd IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM run_service.run_grant WHERE run_id = %s) "
+            "ON CONFLICT (run_id, expires_at) DO NOTHING",
+            (run_id, run_id),
+        )
+        conn.execute(
+            "INSERT INTO run_service.run_grant AS kept (run_id, expires_at, spent_usd) VALUES (%s, %s, %s) "
+            "ON CONFLICT (run_id, expires_at) DO UPDATE SET spent_usd = GREATEST(kept.spent_usd, EXCLUDED.spent_usd)",
+            (run_id, ends, spent),
+        )
+        conn.execute(
+            "UPDATE run_service.run_cost SET learned_at = CASE WHEN %s THEN now() ELSE learned_at END, spent_usd = "
+            "(SELECT CASE WHEN count(spent_usd) = count(*) THEN sum(spent_usd) END FROM run_service.run_grant "
+            "WHERE run_id = %s) WHERE run_id = %s",
+            (spent is not None, run_id, run_id),
         )
 
 
@@ -1807,13 +1912,19 @@ async def _keep_end(
         progress["end_kept"] = True
 
 
-async def _kept_cost(tag: str, run_id: str) -> tuple[bool, Decimal | None] | None:
-    """Whether run_cost has a row for the run, and the cost kept in it. None: the store cannot be read."""
+async def _kept_grants(tag: str, run_id: str) -> tuple[bool, Grants] | None:
+    """Whether run_cost has a row for the run, and what each of its grants spent. A cost with no grant is from before
+    each grant's was kept, and counts as one earlier grant's. None: the store cannot be read."""
 
-    def read() -> tuple[bool, Decimal | None]:
+    def read() -> tuple[bool, Grants]:
         with db.session(autocommit=True) as conn:
-            row = conn.execute("SELECT spent_usd FROM run_service.run_cost WHERE run_id = %s", (run_id,)).fetchone()
-        return (row is not None, Decimal(row[0]) if row and row[0] is not None else None)
+            rows = conn.execute(
+                "SELECT coalesce(g.expires_at, c.issued_at), CASE WHEN g.run_id IS NULL THEN c.spent_usd ELSE "
+                "g.spent_usd END, g.run_id IS NOT NULL FROM run_service.run_cost c "
+                "LEFT JOIN run_service.run_grant g ON g.run_id = c.run_id WHERE c.run_id = %s",
+                (run_id,),
+            ).fetchall()
+        return bool(rows), {ends: spent for ends, spent, is_grant in rows if is_grant or spent is not None}
 
     try:
         return await asyncio.to_thread(read)

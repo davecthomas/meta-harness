@@ -75,12 +75,26 @@ async def issue(
         raise RunGrantError(f"the HTTP Gateway refused the run grant ({err.status}): {err.detail}", err.status) from err
 
 
-async def get(run_id: str) -> dict[str, Any] | None:
-    """GET /v1/run-grants/{run_id}, or None when the grant is gone or the gateway is unreachable."""
+async def read(run_id: str) -> dict[str, Any] | None:
+    """GET /v1/run-grants/{run_id}, or None when the run has no live grant."""
     try:
         async with _client() as gateway:
             return await gateway.get(f"/v1/run-grants/{run_id}")
-    except (remote.Unreachable, remote.Refused):
+    except remote.Unreachable as err:
+        raise RunGrantError(f"no HTTP Gateway at {GATEWAY_URL}: {err}", None) from err
+    except remote.Refused as err:
+        if err.status == 404:
+            return None
+        raise RunGrantError(
+            f"the HTTP Gateway did not read the run grant ({err.status}): {err.detail}", err.status
+        ) from err
+
+
+async def get(run_id: str) -> dict[str, Any] | None:
+    """read(), or None too when the gateway cannot say."""
+    try:
+        return await read(run_id)
+    except RunGrantError:
         return None
 
 

@@ -132,7 +132,8 @@ class Grants:
                     "model": terms[1],
                     "spend_limit_usd": terms[2],
                     "spent_usd": "0",
-                    "expires_at": expires.isoformat(timespec="seconds"),
+                    # To the microsecond, so a run's next grant always expires later than the one before it.
+                    "expires_at": expires.isoformat(),
                     "turns": 0,
                 }
                 self.grants[run_id] = grant
