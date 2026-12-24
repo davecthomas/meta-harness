@@ -86,7 +86,9 @@ def variables(want: dict[str, Any], keys: str) -> dict[str, Any]:
     found = found if isinstance(found, dict) else {}
     keyless = {name for name in want["makes"] if not KEY.fullmatch(str(found.get(name, "")))}
     for name in sorted(keyless):
-        print(f"{said(name)} was not made: the main server did not give its key. Run the deploy again.", file=sys.stderr)
+        print(
+            f"{said(name)} was not made: the main server did not give its key. Run the deploy again.", file=sys.stderr
+        )
     return {
         "servers": {name: kind for name, kind in want["servers"].items() if name not in keyless},
         "server_keys": {name: found[name] for name in want["makes"] if name not in keyless},
@@ -106,7 +108,9 @@ def guard(plan: dict[str, Any], want: dict[str, Any]) -> dict[str, Any]:
         if not change["address"].startswith(f"{RESOURCE}[") or actions == ["no-op"]:
             continue
         name = change["index"]
-        repair = f"Delete {name} in Google Cloud, then run the deploy again. A task on it starts again on another server."
+        repair = (
+            f"Delete {name} in Google Cloud, then run the deploy again. A task on it starts again on another server."
+        )
         if len(actions) == 2:
             refused[name] = (
                 f"{said(name)} was left as it was, since the deploy could update it only by making it again. {repair}"
