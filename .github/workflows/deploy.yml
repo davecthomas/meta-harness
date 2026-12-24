@@ -517,7 +517,7 @@ jobs:
           vars=$RUNNER_TEMP/servers.tfvars.json keys=$RUNNER_TEMP/server-keys.json
           on_main() { vm_ssh "sudo bash /opt/meta-harness/deploy/vm/servers.sh $1" 120; }
           stack() { terraform -chdir=deploy/terraform/release "$@"; }
-          left() { echo "$1" | tee -a servers.txt; }
+          left() { echo "$1"; echo "$1" >>servers.txt; }
           again="Read the log of the deploy's step for them, and deploy again."
           umask 077
           touch "$keys" servers.txt running.txt
@@ -526,7 +526,8 @@ jobs:
           jq -r '.[]' "$keys" 2>/dev/null | sed 's/^/::add-mask::/'
           python3 deploy/added_servers.py vars servers.json "$keys" >"$vars" 2>keyless.txt
           rm "$keys"
-          tee -a servers.txt <keyless.txt
+          cat keyless.txt
+          cat keyless.txt >>servers.txt
 
           planned="" moved=""
           for try in 1 2 3; do
@@ -690,7 +691,7 @@ jobs:
             report=$(vm_await 900 "failed $GITHUB_SHA*back to $BACK*") || true
             echo "it reported: ${report:-nothing}"
             [[ "$report" == *"rolled back to $BACK" ]] ||
-              echo "$VM did not go back to ${BACK::7} with the main server, so it gets no new tasks. It reported: ${report:-nothing}. Read /var/log/mh-boot.log on it, and deploy again." | tee -a servers.txt
+              echo "$VM did not go back to ${BACK::7} with the main server, so it gets no new tasks. It reported: ${report:-nothing}. Read /var/log/mh-boot.log on it, and deploy again." >>servers.txt
           }
           [ ! -s running.txt ] || vm_each back $(cat running.txt)
       - name: name the commit the VM runs in its metadata
