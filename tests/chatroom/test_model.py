@@ -119,6 +119,7 @@ async def test_losing_the_file_setting_blocks_calls_but_keeps_the_balances(
 ) -> None:
     monkeypatch.setattr(ai_models, "planner_file", lambda: {})
     status = model.status(OWNER)
+    assert status["invalid"]
     assert status["model"] == "" and "planner.json" in status["problem"]
     assert status["day"]["remaining_usd"] == 1 and status["month"]["remaining_usd"] == 5
     with pytest.raises(ai.NoModel):
@@ -132,6 +133,7 @@ async def test_missing_gateway_settings_leave_the_notebook_readable(
 ) -> None:
     monkeypatch.delenv(missing)
     status = model.status(OWNER)
+    assert status["invalid"]
     assert "sysadmin" in status["problem"] and status["model"] == MODEL
     with pytest.raises(ai.NoModel):
         await _turn()
@@ -187,6 +189,7 @@ async def test_even_an_admin_needs_the_selected_models_own_key(
         monkeypatch.setattr(user_keys_api, "held", lambda owner: held)
         monkeypatch.setattr(user_keys_api, "_is_admin", lambda owner: True)
     status = model.status(OWNER)
+    assert status["invalid"]
     assert status["model"] == MODEL and status["day"]["remaining_usd"] == 1
     assert ("personal model keys" if missing in ("unset", "off") else "Anthropic") in status["problem"]
     with pytest.raises(user_keys.NoKeys):
@@ -239,6 +242,18 @@ async def test_the_day_resets_before_the_month_and_neither_balance_is_shared(
     await _turn()
 
 
+def test_a_failed_settings_read_does_not_mean_the_model_was_removed(
+    gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unread() -> dict:
+        raise TimeoutError("private words")
+
+    monkeypatch.setattr(ai_models, "planner_file", unread)
+    status = model.status(OWNER)
+    assert not status["invalid"] and status["model"] == ""
+    assert "settings" in status["problem"] and "private words" not in status["problem"]
+
+
 async def test_an_unreadable_ledger_blocks_paid_turns_but_not_the_notebook(
     gateway: Gateway, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -247,6 +262,7 @@ async def test_an_unreadable_ledger_blocks_paid_turns_but_not_the_notebook(
 
     monkeypatch.setattr(spend, "spent", unread)
     status = model.status(OWNER)
+    assert not status["invalid"]
     assert status["day"]["remaining_usd"] == status["month"]["remaining_usd"] == 0
     assert "budget" in status["problem"] and "private words" not in status["problem"]
     with pytest.raises(errors.Fault):

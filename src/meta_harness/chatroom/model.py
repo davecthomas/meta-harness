@@ -53,7 +53,7 @@ def _filed() -> dict:
         if f"{filed['engine']}:{filed['model']}" not in ai_models.known_for(ai_models.BY_KEY[JOB]):
             raise ValueError
         return filed
-    except (KeyError, TypeError, ValueError, OSError) as err:
+    except (KeyError, TypeError, ValueError, FileNotFoundError) as err:
         raise ai.NoModel("Choose a listed model for chatroom in config/planner.json.") from err
 
 
@@ -96,14 +96,15 @@ def status(owner: str) -> dict:
     """The owner's model and UTC balances. A settings or key problem leaves the notebook usable."""
     owner = _owner(owner)
     now = datetime.now(UTC)
-    result: dict = {"model": "", "problem": None}
+    result: dict = {"model": "", "problem": None, "invalid": False}
     with Work.as_user(owner).run() as work:
         try:
             engine, result["model"] = _model()
             _key(owner, engine)
             if not ai.gateway_configured():
-                result["problem"] = "Ask a sysadmin to set up model calls for Chatroom."
+                raise ai.NoModel("Ask a sysadmin to set up model calls for Chatroom.")
         except (ai.NoModel, user_keys.NoKeys) as err:
+            result["invalid"] = True
             result["problem"] = str(err)
         except Exception:  # noqa: BLE001 - never report a key store's details to the room
             result["problem"] = "Muxxy couldn't check your Chatroom settings. Try again."
@@ -117,7 +118,7 @@ def status(owner: str) -> dict:
                 left = max(Decimal(0), limit - rule.total(work, now))
             except Exception:  # noqa: BLE001 - no available balance until the ledger can be read
                 left = Decimal(0)
-                result["problem"] = "Muxxy couldn't check your Chatroom budget. Try again."
+                result["problem"] = result["problem"] or "Muxxy couldn't check your Chatroom budget. Try again."
             result[period] = {"limit_usd": float(limit), "remaining_usd": float(left), "resets_at": reset.isoformat()}
     return result
 

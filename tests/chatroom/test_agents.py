@@ -313,6 +313,40 @@ async def test_consent_changes_cancel_a_claim_and_discard_a_late_answer(room: Ro
 
 
 @pytest.mark.db
+@pytest.mark.parametrize("known_model", [MODEL, ""])
+async def test_a_failed_read_pauses_the_queue_without_canceling_questions_or_notes(
+    room: Room, conn: Connection, known_model: str
+) -> None:
+    await room.enable()
+    question = room.post("Where is the receipt?", ask=2)
+    room.note("first")
+    room.settings.update(model=known_model, problem="Try again.")
+    paused = agents.status(room.owner)
+    assert paused["enabled"] and paused["generation"] == 1 and paused["problem"] == "Try again."
+    await room.run()
+    assert not room.calls and room.get(question)["reply_state"] == "pending"
+    assert conn.execute("SELECT state, text FROM chatroom.chat_note WHERE owner = %s", (room.owner,)).fetchone() == (
+        "pending",
+        "The printer lost the receipt.",
+    )
+    room.settings.update(model=MODEL, problem=None)
+    await room.run()
+    assert len(room.calls) == 2 and room.get(question)["reply_state"] == "quiet"
+    assert room.calls[1][1]["note"] == "The printer lost the receipt."
+
+
+@pytest.mark.db
+async def test_a_confirmed_key_loss_still_ends_consent(room: Room) -> None:
+    await room.enable()
+    question = room.post("Where is the receipt?", ask=2)
+    room.settings.update(invalid=True, problem="Add a key.")
+    assert not agents.status(room.owner)["enabled"]
+    room.settings.update(invalid=False, problem=None)
+    assert not agents.status(room.owner)["enabled"]
+    assert room.get(question)["reply_state"] == "canceled"
+
+
+@pytest.mark.db
 async def test_comparison_gets_only_two_insights_and_cannot_post_after_stop(room: Room) -> None:
     old = room.post("Other receipt history", "insight")
     one = room.post("First receipt", "insight", parent_id=old["id"])

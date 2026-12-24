@@ -34,10 +34,12 @@ def _off(conn: Connection, owner: str) -> None:
 
 
 def _room(conn: Connection, owner: str, settings: dict) -> dict:
-    """Losing access or changing the pinned model ends consent even if the setting later returns."""
+    """End consent only for a known change. A failed read pauses work without erasing it."""
     room = store.lock(conn, owner)
-    if room["enabled"] and (settings["problem"] or settings["model"] != room["confirmed_model"]):
-        settings["problem"] = settings["problem"] or model.MODEL_CHANGED
+    changed = settings["model"] and settings["model"] != room["confirmed_model"]
+    if room["enabled"] and (settings.get("invalid") or changed):
+        if changed:
+            settings["problem"] = model.MODEL_CHANGED
         _off(conn, owner)
         room = store.lock(conn, owner)
     return room
@@ -61,14 +63,16 @@ def status(owner: str) -> dict:
         agents = voices.seats(conn, owner)
         failed = room["enabled"] and len(agents) < 4 and not _pending(conn, owner)
         return {
-            **settings,
+            "model": settings["model"],
+            "day": settings["day"],
+            "month": settings["month"],
             "enabled": room["enabled"],
             "revision": room["revision"],
             "generation": room["generation"],
             "agents_available": True,
             "agents": agents,
             "setup_failed": failed,
-            "problem": SETUP_FAILED if failed else settings["problem"],
+            "problem": settings["problem"] or (SETUP_FAILED if failed else None),
         }
 
 
@@ -179,7 +183,7 @@ def _claim(owner: str, seen: list[str]) -> dict | None:
     settings = model.status(owner)
     with db.session() as conn:
         room = _room(conn, owner, settings)
-        if not room["enabled"]:
+        if not room["enabled"] or settings["problem"]:
             return None
         for held in turns.rows(
             conn,
