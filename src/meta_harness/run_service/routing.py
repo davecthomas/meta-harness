@@ -251,15 +251,24 @@ def with_a_key(candidates: list[Candidate], providers: list[str] | None, tier: s
 def runs_on(tier: str, email: str) -> bool:
     """Whether the keys that pay for this user's work can run a model of the tier, with the user's own models for it."""
     from meta_harness import overrides
+
+    models = overrides.tier_models(overrides.tiers(_router_document(), overrides.of(email))).get(tier) or []
+    return _run([candidate(*model.split(":", 1)) for model in models], email)
+
+
+def pin_runs_on(pin: str, email: str) -> bool:
+    """Whether the keys that pay for this user's work can run a pair the task is pinned to, as the run's first step asks
+    (run_service/activities.py `prepare`)."""
+    return _run(pinned_all(pin), email)
+
+
+def _run(candidates: list[Candidate], email: str) -> bool:
     from meta_harness.planner import user_keys_api
 
     if user_keys_api.standing(email) == user_keys_api.NONE:
         return False
-    models = overrides.tier_models(overrides.tiers(_router_document(), overrides.of(email))).get(tier) or []
     try:
-        return bool(
-            with_a_key([candidate(*model.split(":", 1)) for model in models], user_keys_api.providers_of(email))
-        )
+        return bool(with_a_key(candidates, user_keys_api.providers_of(email)))
     except ValueError:
         return False
 
