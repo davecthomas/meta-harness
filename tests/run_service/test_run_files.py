@@ -8,7 +8,7 @@ import tarfile
 import tempfile
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
 import pytest
 
@@ -203,15 +203,18 @@ async def test_files_past_the_disk_limit_are_not_packed(servers: Servers):
     servers.send(limit=3 * MB)
 
 
-def _member(name: str, kind: bytes = tarfile.REGTYPE, link: str = "", size: int = 0) -> tarfile.TarInfo:
+def _member(
+    name: str, kind: bytes = tarfile.REGTYPE, link: str = "", size: int = 0, pax: dict[str, str] | None = None
+) -> tarfile.TarInfo:
     member = tarfile.TarInfo(name)
-    member.type, member.linkname, member.size = kind, link, size
+    member.type, member.linkname, member.size, member.pax_headers = kind, link, size, pax or {}
     return member
 
 
-def _tar(*members: tarfile.TarInfo, format: int = tarfile.GNU_FORMAT) -> IO[bytes]:
+def _tar(*members: tarfile.TarInfo, format: int = tarfile.GNU_FORMAT, pax: dict[str, str] | None = None) -> IO[bytes]:
+    """pax: what a pax header says of every member."""
     made = io.BytesIO()
-    with tarfile.open(fileobj=made, mode="w", format=format) as archive:
+    with tarfile.open(fileobj=made, mode="w", format=format, pax_headers=pax) as archive:
         for member in members:
             archive.addfile(member, io.BytesIO(b"x" * member.size))
     return made
@@ -222,9 +225,53 @@ def _cut(tar: IO[bytes], to: int) -> IO[bytes]:
     return io.BytesIO(tar.read(to))
 
 
-def _long_name() -> IO[bytes]:
-    """A name of more bytes than any file's, which tarfile would read into memory whatever its size."""
-    return _tar(_member("a" * (run_files.LONGEST_NAME + 1)))
+def _changed(tar: IO[bytes], at: int) -> IO[bytes]:
+    """The tar with one byte changed."""
+    tar.seek(0)
+    whole = bytearray(tar.read())
+    whole[at] ^= 1
+    return io.BytesIO(bytes(whole))
+
+
+def _header(member: tarfile.TarInfo) -> bytes:
+    return member.tobuf(tarfile.GNU_FORMAT, "utf-8", "surrogateescape")
+
+
+def _raw(*parts: bytes) -> IO[bytes]:
+    """A tar of these bytes and its end, for one tarfile would not write."""
+    return io.BytesIO(b"".join(parts) + bytes(tarfile.RECORDSIZE))
+
+
+def _claims(size: int) -> bytes:
+    """The header of a name that says it has this many bytes. tarfile reads them all before it gives the member."""
+    return _header(_member("././@LongLink", tarfile.GNUTYPE_LONGNAME, size=size))
+
+
+def _holes() -> IO[bytes]:
+    """A file with holes whose list of them goes on and on, each block saying there is another."""
+    header = bytearray(_header(_member("holes", tarfile.GNUTYPE_SPARSE)))
+    header[482] = 1
+    header[148:156] = b" " * 8
+    header[148:156] = b"%06o\0 " % sum(header)
+    more = (b"00000000001\0" * 2 * 21).ljust(tarfile.BLOCKSIZE, b"\1")
+    return _raw(bytes(header), more * (4 * run_files.HEADER_BYTES // tarfile.BLOCKSIZE))
+
+
+PAX = tarfile.PAX_FORMAT
+
+
+@pytest.fixture(params=["as it is here", "calls no method of ours"])
+def reader(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tarfile a hostile tar is read with. Python 3.12.11 calls a TarInfo subclass's frombuf for each header, and
+    3.12.15 does not, so a check there held on one and was never made on the other. The second reader is given no
+    subclass, on any Python: a check that is a method tarfile has to call fails here."""
+    if request.param == "calls no method of ours":
+        opened = tarfile.open
+
+        def plain(*args: Any, tarinfo: object = None, **fields: Any) -> tarfile.TarFile:
+            return opened(*args, **fields)
+
+        monkeypatch.setattr(tarfile, "open", plain)
 
 
 @pytest.mark.parametrize(
@@ -240,29 +287,133 @@ def _long_name() -> IO[bytes]:
         (lambda: _tar(_member("/etc/out")), "is no path inside its workspace"),
         (lambda: _tar(_member("to", tarfile.SYMTYPE, "/etc"), _member("to/out")), "is under a symlink"),
         (lambda: _tar(_member("to/out"), _member("to", tarfile.SYMTYPE, "/etc")), "is under a symlink"),
+        # Names that sort between a link and what is under it, and one far under it.
+        (
+            lambda: _tar(
+                _member("to/a/b/out"), _member("to-day"), _member("to.md"), _member("to", tarfile.SYMTYPE, ".")
+            ),
+            "'to/a/b/out', which is under a symlink",
+        ),
         (lambda: _tar(_member("a"), _member("a", tarfile.SYMTYPE, "/etc")), "is there twice"),
         (lambda: _tar(_member(".git", tarfile.SYMTYPE, "/etc")), "is a git repository's own"),
         (lambda: _tar(_member("sub/.git/config")), "is a git repository's own"),
-        (lambda: _tar(_member("é" * 200), format=tarfile.PAX_FORMAT), "is not a file, a folder"),
-        (_long_name, "has a size no file has"),
-        (lambda: _cut(_tar(_member("a", size=600), _member("b")), 1024), "could not be unpacked"),
+        # tarfile's isfile() is true of these two, and it unpacks a type it does not know as a file.
+        (lambda: _tar(_member("holes", tarfile.GNUTYPE_SPARSE)), "is not a file, a folder"),
+        (lambda: _tar(_member("whole", tarfile.CONTTYPE)), "is not a file, a folder"),
+        (lambda: _tar(_member("new", b"Z")), "is not a file, a folder"),
+        (lambda: _tar(_member("d", tarfile.DIRTYPE, size=512)), "has a size no file has"),
+        (lambda: _tar(_member("to", tarfile.SYMTYPE, "a", size=512)), "has a size no file has"),
+        (lambda: _tar(_member("a" * (run_files.LONGEST_NAME + 1))), "has a size no file has"),
+        (lambda: _tar(_member("to", tarfile.SYMTYPE, "a" * (run_files.LONGEST_NAME + 1))), "has a size no file has"),
+        # What a pax header says of a member is what tarfile unpacks, whatever the member's own header says.
+        (lambda: _tar(_member("a", pax={"path": "../out"}), format=PAX), "'../out', which is no path inside"),
+        (lambda: _tar(_member("a"), format=PAX, pax={"path": "../out"}), "'../out', which is no path inside"),
+        (lambda: _tar(_member("a", pax={"size": str(20 * MB)}), format=PAX), "were cut short on their way"),
+        (lambda: _tar(_member("a", pax={"size": "-512"}), format=PAX), "were cut short on their way"),
+        (lambda: _tar(_member("a", pax={"size": "1024"}), _member("b", size=512), format=PAX), "is not a file, a fol"),
+        (lambda: _tar(_member("a", pax={"GNU.sparse.map": "9,1", "GNU.sparse.size": "10"}), format=PAX), "is not a f"),
+        (lambda: _tar(_member("a", pax={"comment": "x"}), format=PAX), "is not a file, a folder"),
+        (lambda: _tar(_member("é" * 200), format=PAX), "is not a file, a folder"),
+        # Each ends early, or is broken on the way: read as whole, it would delete the files it no longer names.
+        (lambda: _cut(_tar(_member("a", size=600), _member("b")), 1024), "were cut short on their way"),
         (lambda: _cut(_tar(_member("a", size=512), _member("b")), 1024), "were cut short on their way"),
         (lambda: _cut(_tar(_member("a", size=512), _member("b")), 1024 + 300), "were cut short on their way"),
+        (lambda: _cut(_tar(_member("a", size=512), _member("b")), 1024 + 512), "were cut short on their way"),
+        (lambda: _cut(_tar(_member("a")), 512 + 512), "were cut short on their way"),
+        (lambda: _cut(_tar(_member("a")), 512 + 1023), "were cut short on their way"),
+        (lambda: _changed(_tar(_member("a"), _member("b"), _member("c")), 0), "were cut short on their way"),
+        (lambda: _changed(_tar(_member("a"), _member("b"), _member("c")), 512), "were cut short on their way"),
+        (lambda: _changed(_tar(_member("a")), tarfile.RECORDSIZE - 1), "were cut short on their way"),
+        (lambda: _raw(_header(_member("a")), _header(_member("b", size=-512))), "were cut short on their way"),
+        (lambda: _raw(_header(_member("b", size=-512))), "were cut short on their way"),
+        (lambda: _raw(_header(_member("a")), _claims(5), b"name".ljust(512, b"\0")), "were cut short on their way"),
+        (lambda: _raw(b"no tar at all".ljust(512)), "were cut short on their way"),
+        (lambda: io.BytesIO(bytes(512)), "were cut short on their way"),
         (lambda: io.BytesIO(b""), "were cut short on their way"),
     ],
 )
+@pytest.mark.usefixtures("reader")
 def test_a_tar_with_anything_else_in_it_is_refused_whole(
-    servers: Servers, tar: Callable[[], IO[bytes]], why: str
+    servers: Servers, tar: Callable[[], IO[bytes]], why: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     workspace = servers.on("main")
     workspace.mkdir()
     (workspace / "kept").write_text("as it was")
 
-    with pytest.raises(run_files.FilesError, match=why):
-        run_files.unpack_back(tar(), REF, RUN, MB)
+    def unpacks(*args: object, **fields: object) -> None:
+        pytest.fail("it was unpacked, and only what tarfile or the system refuses by itself would be refused")
 
+    hostile = tar()
+    monkeypatch.setattr(tarfile.TarFile, "extractall", unpacks)
+    with pytest.raises(run_files.FilesError, match=why) as refused:
+        run_files.unpack_back(hostile, REF, RUN, MB)
+
+    assert len(str(refused.value)) < 500, "a name as long as the tar likes is not said whole"
     assert [path.name for path in workspace.iterdir()] == ["kept"], "the workspace is as it was"
     assert [path.name for path in run_files.folder_of(REF, RUN).iterdir()] == ["workspace"], "nothing is left beside it"
+
+
+@pytest.mark.parametrize(
+    "tar",
+    [
+        # One read of 20 GB, of which the tar holds none.
+        lambda: _raw(_claims(20 * 1024 * MB)),
+        # One read of what it does hold.
+        lambda: _raw(_claims(4 * MB), b"n" * 4 * MB, _header(_member("a"))),
+        # Many reads, each small, before the member they are of.
+        _holes,
+        lambda: _raw(*[_claims(64 * 1024) + b"n" * 64 * 1024] * 64, _header(_member("a"))),
+        # A name of a name of a name: tarfile calls itself for each.
+        lambda: _raw(_claims(0) * 1500, _header(_member("a"))),
+    ],
+)
+@pytest.mark.usefixtures("reader")
+def test_what_a_header_claims_is_not_read_into_memory(servers: Servers, tar: Callable[[], IO[bytes]]):
+    """tarfile gives a member only once it has read its name and all else that comes before it."""
+    servers.on("main").mkdir()
+
+    class Watched(io.BytesIO):
+        taken = 0
+
+        def read(self, size: int | None = -1, /) -> bytes:
+            got = super().read(size)
+            self.taken += len(got)
+            return got
+
+    watched = Watched(tar().read())
+    with pytest.raises(run_files.FilesError, match="were cut short on their way"):
+        run_files.unpack_back(watched, REF, RUN, 100 * MB)
+    assert watched.taken <= run_files.HEADER_BYTES
+
+
+def test_names_beside_a_link_are_not_under_it(servers: Servers):
+    servers.on("main").mkdir()
+    beside = [_member(name) for name in ("to-day", "to.md", "too", "a/to/file")]
+    run_files.unpack_back(_tar(_member("to", tarfile.SYMTYPE, "a"), *beside), REF, RUN, MB)
+    workspace = sandbox.workspace_for(REF, RUN)
+    assert sorted(path.name for path in workspace.iterdir()) == ["a", "to", "to-day", "to.md", "too"]
+
+
+def test_a_file_of_a_run_is_not_one_its_owner_runs_as(servers: Servers, monkeypatch: pytest.MonkeyPatch):
+    extractall = tarfile.TarFile.extractall
+
+    def unfiltered(self: tarfile.TarFile, path: Path, members: list[tarfile.TarInfo], filter: str) -> None:
+        extractall(self, path, members, filter="fully_trusted")
+
+    monkeypatch.setattr(tarfile.TarFile, "extractall", unfiltered)
+    servers.on("main").mkdir()
+    everyones = _member("tool")
+    everyones.mode = 0o6777
+    run_files.unpack_back(_tar(everyones), REF, RUN, MB)
+    assert stat.S_IMODE((sandbox.workspace_for(REF, RUN) / "tool").stat().st_mode) == 0o755
+
+
+def test_a_run_that_deleted_everything_brings_back_an_empty_workspace(servers: Servers):
+    workspace = servers.on("main")
+    workspace.mkdir()
+    (workspace / "old").write_text("x")
+    run_files.unpack_back(_tar(), REF, RUN, MB)
+    assert list(workspace.iterdir()) == []
 
 
 def test_a_tar_past_the_disk_limit_is_refused_before_it_is_unpacked(servers: Servers):
@@ -281,6 +432,15 @@ def test_a_tar_of_more_files_than_a_server_can_hold_the_names_of_is_refused(
     servers.on("main")
     with pytest.raises(run_files.FilesError, match="'c', which is one file more than Muxxy can take"):
         run_files.unpack_back(_tar(_member("a"), _member("b"), _member("c")), REF, RUN, MB)
+
+
+def test_a_tar_of_more_names_than_a_server_can_hold_is_refused(servers: Servers, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(run_files, "NAMES_BYTES", 6)
+    servers.on("main")
+    named = _member("aa"), _member("b", tarfile.SYMTYPE, "aa")
+    run_files.unpack_back(_tar(*named), REF, RUN, MB)
+    with pytest.raises(run_files.FilesError, match="'cc', which is one name more than Muxxy can take"):
+        run_files.unpack_back(_tar(*named, _member("cc")), REF, RUN, MB)
 
 
 def test_a_tar_sent_out_holds_the_runs_own_folders_and_no_other(servers: Servers):

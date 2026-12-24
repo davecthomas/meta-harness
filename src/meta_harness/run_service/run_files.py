@@ -13,6 +13,8 @@ A tar is treated as hostile, since a run may have written what is in it, or trie
   that names a path outside the workspace or under a link, one that holds more than the run's disk limit, and one that
   was cut short. It unpacks into a new folder beside the workspace, then swaps the two, so a workspace is never left
   half written.
+- Every check reads the members tarfile lists, which are the ones it then unpacks, or the bytes of the tar. None is a
+  method tarfile is to call: which of those it calls changes between Python's patch releases.
 
 Neither holds a file whole in memory. The tar waits in a file with no name (`spool`), which goes when it is closed.
 """
@@ -22,6 +24,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import io
+import itertools
+import math
 import os
 import shutil
 import stat
@@ -42,9 +47,14 @@ MOST_MEMBERS = 1_000_000
 NAMES_BYTES = 128 * 1024 * 1024
 # The longest name a member of a tar may have, link targets included. Linux allows 4,096 bytes.
 LONGEST_NAME = 8 * 1024
+# The most bytes of headers tarfile may read before it gives a member: its own, and its long name and link target.
+HEADER_BYTES = 1024 * 1024
+# A tar is made of blocks of this many bytes. What a file holds is filled up to a whole one with zeros.
+BLOCK = 512
 PLAIN = (tarfile.REGTYPE, tarfile.AREGTYPE)
 TAKEN = (*PLAIN, tarfile.DIRTYPE, tarfile.SYMTYPE)
-LONG_NAMES = (tarfile.GNUTYPE_LONGNAME, tarfile.GNUTYPE_LONGLINK)
+# How much of a refused member's name its error shows.
+NAME_SHOWN = 200
 
 
 class FilesError(errors.OutsideError):
@@ -131,7 +141,8 @@ def delete(folder: Path) -> None:
 
 
 class _Packer:
-    """Writes paths under one open folder into a tar, following no link."""
+    """Writes paths under one open folder into a tar, following no link. The tar is in GNU's format, whose long names are
+    members of their own, so it never holds a pax header."""
 
     def __init__(self, into: IO[bytes], limit: int) -> None:
         self.tar = tarfile.open(fileobj=into, mode="w", format=tarfile.GNU_FORMAT, encoding="utf-8")
@@ -274,57 +285,122 @@ def _packing() -> Iterator[None]:
         raise FilesError(f"The run's files could not be packed: {err}.", "Muxxy tries again.") from err
 
 
-class _Member(tarfile.TarInfo):
-    """A member of a tar from the other server, checked as its header is read and before anything of it is used."""
+class _Bounded(io.BufferedIOBase):
+    """A tar as tarfile reads it. While it lists the members it may read HEADER_BYTES for each, and no more: it takes
+    what comes before a member into memory at the size a header claims, or for as long as one says there is more, and
+    only then gives the member to be checked."""
 
-    @classmethod
-    def frombuf(cls, buf: bytes | bytearray, encoding: str, errors: str) -> Self:
-        try:
-            member = super().frombuf(buf, encoding, errors)
-        except tarfile.EOFHeaderError:  # type: ignore[attr-defined]
-            raise
-        except tarfile.HeaderError as err:
-            # tarfile takes a broken header past the first for the tar's end, and would leave out the rest.
-            raise FilesError("The run's files were cut short on their way.", "Muxxy tries again.") from err
-        if member.size < 0 or (member.type in LONG_NAMES and member.size > LONGEST_NAME):
-            raise _refused(member.name, "has a size no file has")
-        if member.type not in (*TAKEN, *LONG_NAMES):
-            raise _refused(member.name, "is not a file, a folder or a symlink")
-        return member
+    def __init__(self, tar: IO[bytes]) -> None:
+        self.tar, self.size = tar, tar.seek(0, os.SEEK_END)
+        self.room: float = HEADER_BYTES
+        tar.seek(0)
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        if size is None or not 0 <= size <= min(self.room, HEADER_BYTES):
+            raise _cut_short()
+        self.room -= size
+        return self.tar.read(size)
+
+    def seek(self, to: int, whence: int = os.SEEK_SET, /) -> int:
+        return self.tar.seek(to, whence)
+
+    def tell(self) -> int:
+        return self.tar.tell()
 
 
 def _refused(name: str, why: str) -> FilesError:
-    return FilesError(f"The run's files hold {name!r}, which {why}. Muxxy took none of them.", "Start the task again.")
+    return FilesError(
+        f"The run's files hold {name[:NAME_SHOWN]!r}, which {why}. Muxxy took none of them.", "Start the task again."
+    )
 
 
-def _checked(archive: tarfile.TarFile, limit: int, counted: Collection[str] | None, git: bool) -> list[tarfile.TarInfo]:
+def _cut_short() -> FilesError:
+    """For a tar that does not read to its end: it stopped on the way, or its headers are broken."""
+    return FilesError("The run's files were cut short on their way.", "Muxxy tries again.")
+
+
+@contextlib.contextmanager
+def _reading() -> Iterator[None]:
+    """Raises the one FilesError for a broken tar, whatever tarfile raises for it: that changes with its release."""
+    try:
+        yield
+    except (FilesError, OSError):
+        raise
+    except Exception as err:  # noqa: BLE001 - tarfile raises ValueError and RecursionError for some, beside its own
+        raise _cut_short() from err
+
+
+def _members(archive: tarfile.TarFile, tar: _Bounded) -> Iterator[tarfile.TarInfo]:
+    """Each member as tarfile reads it, and at the end that this was the whole tar. tarfile takes a header it cannot
+    read for the end, and would give fewer members with no error: the rest would read as files the run deleted.
+
+    Raises:
+        FilesError: The tar holds less than its headers say, or something other than its end after the last member.
+    """
+    end = 0
+    listed = iter(archive)
+    while True:
+        tar.room = HEADER_BYTES
+        with _reading():
+            member = next(listed, None)
+        if member is None:
+            break
+        blocks = -(-member.size // BLOCK) if member.type in PLAIN else 0
+        end = member.offset_data + blocks * BLOCK
+        if member.size < 0 or end > tar.size:
+            raise _cut_short()
+        yield member
+    # A tar ends with two blocks of zeros, and more of them to fill its last record.
+    if tar.size - end < 2 * BLOCK:
+        raise _cut_short()
+    tar.room = math.inf
+    tar.seek(end)
+    while piece := tar.read(HEADER_BYTES):
+        if piece.count(0) != len(piece):
+            raise _cut_short()
+
+
+def _checked(
+    members: Iterable[tarfile.TarInfo], limit: int, counted: Collection[str] | None, git: bool
+) -> list[tarfile.TarInfo]:
     """Every member of the tar, each checked before the first is unpacked. counted: the top folders whose files count
     toward the limit, all when None. git: whether a member may be named .git."""
-    members: list[tarfile.TarInfo] = []
-    for member in archive:
-        if len(members) == MOST_MEMBERS:
-            raise _refused(member.name, "is one file more than Muxxy can take")
-        members.append(member)
-    links = {member.name for member in members if member.issym()}
-    seen: set[str] = set()
-    size = 0
+    taken: dict[str, tarfile.TarInfo] = {}
+    size = names = 0
     for member in members:
         path = PurePosixPath(member.name)
+        lengths = [len(os.fsencode(name)) for name in (member.name, member.linkname)]
+        names += sum(lengths)
+        if len(taken) == MOST_MEMBERS:
+            raise _refused(member.name, "is one file more than Muxxy can take")
+        # Its type, since tarfile's isfile() is true of a file with holes too, whose size is not what the tar holds.
+        if member.type not in TAKEN or member.sparse is not None:
+            raise _refused(member.name, "is not a file, a folder or a symlink")
+        if max(lengths) > LONGEST_NAME or (member.size and member.type not in PLAIN):
+            raise _refused(member.name, "has a size no file has")
+        if names > NAMES_BYTES:
+            raise _refused(member.name, "is one name more than Muxxy can take")
         if not path.parts or path.is_absolute() or ".." in path.parts or str(path) != member.name:
             raise _refused(member.name, "is no path inside its workspace")
         if not git and ".git" in path.parts:
             raise _refused(member.name, "is a git repository's own")
-        if any(str(parent) in links for parent in path.parents):
-            raise _refused(member.name, "is under a symlink")
-        if member.name in seen:
+        if member.name in taken:
             raise _refused(member.name, "is there twice")
-        seen.add(member.name)
-        if member.isfile() and (counted is None or path.parts[0] in counted):
+        if counted is None or path.parts[0] in counted:
             size += member.size
             _hold(size, limit)
-        # A file or a folder its owner cannot read or remove would stop the push, or stay on the disk.
-        member.mode |= 0o700 if member.isdir() else 0o600
-    return members
+        # A pax header can say anything of a member, and _Packer writes none. What it said was checked above.
+        if member.pax_headers:
+            raise _refused(member.name, "is not a file, a folder or a symlink")
+        # A file or a folder its owner cannot read or remove would stop the push, or stay on the disk. Nobody else may
+        # write to it, and nothing runs as its owner.
+        member.mode = member.mode & 0o755 | (0o700 if member.isdir() else 0o600)
+        taken[member.name] = member
+    # Sorted like this, what is under a link comes right after it. Each folder of each name would be too many to look up.
+    for above, below in itertools.pairwise(sorted(f"{name}/" for name in taken)):
+        if below.startswith(above) and taken[above[:-1]].issym():
+            raise _refused(below[:-1], "is under a symlink")
+    return list(taken.values())
 
 
 @contextlib.contextmanager
@@ -334,9 +410,13 @@ def _unpacked(
     """The tar unpacked into a new folder beside the run's own, which goes with the block."""
     new = Path(tempfile.mkdtemp(prefix=".new-", dir=beside))
     try:
-        tar.seek(0)
-        with tarfile.open(fileobj=tar, mode="r:", tarinfo=_Member, encoding="utf-8") as archive:
-            archive.extractall(new, members=_checked(archive, limit, counted, git), filter="tar")
+        bounded = _Bounded(tar)
+        with _reading():
+            archive = tarfile.open(fileobj=bounded, mode="r:", encoding="utf-8")
+        with archive:
+            members = _checked(_members(archive, bounded), limit, counted, git)
+            # The filter changes nothing that _checked has not.
+            archive.extractall(new, members=members, filter="tar")
         yield new
     except (OSError, tarfile.TarError, ValueError, OverflowError, RecursionError) as err:
         raise FilesError(f"The run's files could not be unpacked: {err}.", "Muxxy tries again.") from err
