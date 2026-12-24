@@ -262,9 +262,6 @@ THE_RUNS_FAULT = sandbox.StartFailed("docker run failed", servers_fault=False)
         pytest.param(ONE, False, THE_RUNS_FAULT, [False], id="nor for a cause of the server's"),
         pytest.param(ONE, True, THERE, [], id="it started there before, so its work may be there"),
         pytest.param(ONE, True, NOTHING_THERE, [True], id="and the server holds nothing of it now"),
-        pytest.param(
-            ONE, False, sandbox.ImageMissing("no image"), [], id="the image of its harness profile is missing"
-        ),
         pytest.param(None, False, HERE, [], id="it did not start on the main server"),
     ],
 )
@@ -289,8 +286,7 @@ async def test_a_run_with_no_sandbox_on_its_server_yet_gives_its_place_there_up(
     with pytest.raises(ApplicationError) as failed:
         await _lease(run_id)
 
-    missing = isinstance(fails, sandbox.ImageMissing)
-    assert failed.value.type == ("ImageMissing" if missing else "SandboxUnavailable"), "which is taken up again"
+    assert failed.value.type == "SandboxUnavailable", "which is taken up again"
     after = [(path.rpartition("/")[2], body) for path, body in stack.calls[1:]]
     assert after == [("start-failed", {"why": "docker run failed", "servers_fault": fault}) for fault in told]
     assert gave_up == ([] if server else ["sandbox_host"]), "that name is the main server's"

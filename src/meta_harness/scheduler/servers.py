@@ -109,8 +109,8 @@ class Places:
         """The server the next run goes to: the one with the most free places, the main server when several have as many.
         None when none is free. A main server that is not ready takes a run only when no other server can.
 
-        besides: the server the run was on when it stopped, where its old sandbox may still run, and the one its
-        sandbox did not start on."""
+        besides: the server the run was on when it stopped, where its old sandbox may still run, and each its sandbox
+        did not start on."""
         found = [name for name, left in self._left.items() if left > 0 and name not in besides]
         if self.free <= 0 or not found:
             return None

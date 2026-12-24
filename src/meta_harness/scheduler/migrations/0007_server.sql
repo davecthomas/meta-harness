@@ -34,5 +34,6 @@ CREATE TABLE server (
 -- The server a run's sandbox is on. Null is the main server, as for every row from before this. A run that waits and
 -- names one was on that server when it stopped answering: it is next in line, for a place on another.
 ALTER TABLE sandbox_slot ADD COLUMN server text;
--- The server a waiting run's sandbox did not start on. The run gets its next place on another.
-ALTER TABLE sandbox_slot ADD COLUMN not_on text;
+-- The servers a run's sandbox did not start on. The run gets no other place there, so a cause of its own never sends it
+-- from one to the next and back.
+ALTER TABLE sandbox_slot ADD COLUMN not_on text[] NOT NULL DEFAULT '{}';

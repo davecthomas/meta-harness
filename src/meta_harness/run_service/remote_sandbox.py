@@ -71,7 +71,6 @@ class RemoteSandboxes:
         """The run's sandbox, started there with the files it has here, or found from an earlier attempt.
 
         Raises:
-            ImageMissing: The server does not have the image of the run's harness profile.
             StartFailed: It could not be asked, or could not take the run's files, or start or find its sandbox.
             OverLimit: The run's files are past its disk limit already.
         """
@@ -84,8 +83,10 @@ class RemoteSandboxes:
                 if nothing_there:
                     await self._send_files(agent, run_id, ref)
                 return self._box(await agent.start(run_id, image, resources.cpus, resources.memory_gb, services))
-        except sandbox.SandboxError as err:
-            servers_fault = not isinstance(err, sandbox.OnlyThisRun)
+        except (sandbox.SandboxError, sandbox.ImageMissing) as err:
+            # Every server has Muxxy's own image. One a harness profile names may be on another, the main one at least.
+            its_own = isinstance(err, sandbox.ImageMissing) and image != sandbox.IMAGE
+            servers_fault = not (its_own or isinstance(err, sandbox.OnlyThisRun))
             raise sandbox.StartFailed(str(err), nothing_there, servers_fault) from err
 
     async def _send_files(self, agent: SandboxAgentClient, run_id: str, ref: str) -> None:

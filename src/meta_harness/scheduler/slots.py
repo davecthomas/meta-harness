@@ -25,7 +25,7 @@ The pass also records the minute's demand (`record_demand`). Once a day it delet
 """
 
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, LiteralString
 
@@ -66,8 +66,8 @@ class WaitingRun:
     smoke: bool = False
     # The server its sandbox was on when that server stopped answering. None for a run that starts its first.
     was_on: str | None = None
-    # The server its sandbox did not start on.
-    not_on: str | None = None
+    # The added servers its sandbox did not start on.
+    not_on: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -105,7 +105,7 @@ def ask(
             "INSERT INTO scheduler.sandbox_slot AS slot (run_id, task_id, workflow_id, sandbox_limit_bytes, asked_at) "
             "VALUES (%s, %s, %s, %s, now()) ON CONFLICT (run_id) DO UPDATE SET task_id = EXCLUDED.task_id, "
             "workflow_id = EXCLUDED.workflow_id, sandbox_limit_bytes = EXCLUDED.sandbox_limit_bytes, "
-            "asked_at = EXCLUDED.asked_at, given_at = NULL, released_at = NULL, server = NULL, not_on = NULL "
+            "asked_at = EXCLUDED.asked_at, given_at = NULL, released_at = NULL, server = NULL, not_on = '{}' "
             "WHERE slot.released_at IS NOT NULL",
             (run_id, task_id, workflow_id, sandbox_limit_bytes),
         )
@@ -142,7 +142,7 @@ def ask(
 def _give(conn: psycopg.Connection, run_id: str, server: str = CONTROL) -> bool:
     """Gives the run the slot it asked for, on this server. True when it still waited for it."""
     given = conn.execute(
-        "UPDATE scheduler.sandbox_slot SET given_at = now(), server = nullif(%s, %s), not_on = NULL "
+        "UPDATE scheduler.sandbox_slot SET given_at = now(), server = nullif(%s, %s) "
         "WHERE run_id = %s AND given_at IS NULL AND released_at IS NULL",
         (server, CONTROL, run_id),
     )
@@ -171,7 +171,8 @@ def give_up(run_id: str, why: str, servers_fault: bool) -> bool:
         if servers_fault:
             servers.start_failed(conn, row[0], why)
         conn.execute(
-            "UPDATE scheduler.sandbox_slot SET given_at = NULL, server = NULL, not_on = %s WHERE run_id = %s",
+            "UPDATE scheduler.sandbox_slot SET given_at = NULL, server = NULL, not_on = array_append(not_on, %s) "
+            "WHERE run_id = %s",
             (row[0], run_id),
         )
     return True

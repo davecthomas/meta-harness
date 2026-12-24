@@ -216,8 +216,8 @@ def create_app(
             # On no files its sandbox would start in an empty folder, which would come back as all of them deleted.
             inbound.found(run if run_files.are_here(run.ref, run.id) else None, "run")
             removed.pop(run.id, None)
-            # Docker pulls a run's database image when it is missing (sandbox.database_args), and here it may not. It is
-            # every run's image, so this is no ImageMissing, which would cost the task its harness profile.
+            # Docker pulls a run's database image when it is missing (sandbox.database_args), and here it may not. Every
+            # server has it, so this is no ImageMissing, which can come of one harness profile (remote_sandbox.py).
             if "postgres" in body.services and not await sandbox.has_image(sandbox.DATABASE_IMAGE):
                 raise sandbox.SandboxError(
                     f"the image {sandbox.DATABASE_IMAGE} is not on this server. Start mh-images on it, which pulls it"

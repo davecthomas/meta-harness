@@ -419,27 +419,28 @@ async def test_a_run_goes_to_another_server_than_the_one_it_did_not_start_on(rep
 
     assert _row(ONE)["ready"] and not caplog.records and servers.places({}, 9).best() == ONE
     assert _run(task_id, 2) is False
-    assert [run for run in slots.standing().waiting if run.run_id == run_id][0].not_on == ONE
+    assert [run for run in slots.standing().waiting if run.run_id == run_id][0].not_on == [ONE]
     await admission.pass_once()
     assert not _slot(run_id)["given_at"], "it waits, though that server has free places"
     slots.release(others[0])
     await admission.pass_once()
-    assert _on(run_id) == CONTROL and _slot(run_id)["not_on"] is None, "it may go there for a later start"
+    assert _on(run_id) == CONTROL
+
+    slots.release(run_id)
+    assert _run(task_id, 2) is False and _slot(run_id)["not_on"] == [], "it may go there for a later sandbox"
 
 
-async def test_a_run_that_was_moved_and_did_not_start_waits_for_a_third_server(repo, goals, scheduler):  # noqa: F811
+async def test_a_run_never_goes_back_to_a_server_it_did_not_start_on(repo, goals, scheduler):  # noqa: F811
+    """A cause of its own would send it from one to the next and back, until its starts are used up."""
     tasks = Tasks()
     admission, started = _admission(tasks, goals, max_running=99)
     _server(ONE)
     task_id = await _placed_on(ONE, tasks, admission, started, repo)
-    _set(ONE, LOST)
-    assert _run(task_id, 2) is False
-    _server(TWO)
-    await admission.pass_once()
-    assert _on(f"{task_id}:run-2") == TWO
-    scheduler.start_failed(f"{task_id}:run-2", "docker run failed", servers_fault=False)
-    await admission.pass_once()
-    assert _on(f"{task_id}:run-2") == CONTROL
+    _server(TWO, room=5)
+    for goes_to in (TWO, CONTROL):
+        scheduler.start_failed(f"{task_id}:run-2", "docker run failed", servers_fault=False)
+        await admission.pass_once()
+        assert _on(f"{task_id}:run-2") == goes_to
 
 
 # No more than its room.

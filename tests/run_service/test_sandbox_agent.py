@@ -36,6 +36,8 @@ SECRET = "a secret of the main server's, long enough"
 SERVER = sandbox.Server("mh-server-1", "10.10.1.2")
 SMALL = sandbox.Resources(cpus=2, memory_gb=4)
 MB = 1024 * 1024
+# An image that a harness profile names, in place of Muxxy's own.
+PROFILES_OWN = "profile-image:1"
 
 
 class Docker:
@@ -420,15 +422,15 @@ async def test_the_agent_pulls_no_image_and_names_the_one_that_is_missing(agent:
     assert agent.docker.ran("run") == [], "docker would have pulled the database's"
 
     agent.docker.images = {sandbox.DATABASE_IMAGE}
-    with pytest.raises(sandbox.ImageMissing, match=f"mh-server-1: the image {sandbox.IMAGE} is not"):
-        await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
-    assert [args[args.index("--pull") + 1] for args in agent.docker.ran("run")] == ["never"]
+    for image in (sandbox.IMAGE, PROFILES_OWN):
+        with pytest.raises(sandbox.StartFailed, match=f"mh-server-1: the image {image} is not") as failed:
+            await there.ensure(RUN, REF, image, SMALL, ())
+        assert failed.value.servers_fault is (image == sandbox.IMAGE), "a harness profile's own may be elsewhere"
+    assert [args[args.index("--pull") + 1] for args in agent.docker.ran("run")] == ["never", "never"]
     assert agent.docker.ran("pull") == []
 
 
 # A start that fails: whose cause it is, and whether anything of the run is there.
-
-PROFILES_OWN = "profile-image:1"
 
 
 def _patch(name: str, value: Any, on: Any = sandbox) -> Callable[[Agent, pytest.MonkeyPatch], None]:
