@@ -303,6 +303,31 @@ def test_muxxys_own_edit_is_written_and_is_no_edit_of_a_persons(world: World):
     assert _last_stop(task["id"]).words == words, "the stop says no edit is waiting"
 
 
+@pytest.mark.parametrize("person_edits", [False, True])
+def test_muxxys_own_edit_after_a_cancel_moves_the_words_of_the_failure_before_it_along(
+    world: World, person_edits: bool
+):
+    ref = world.issue()
+    task = world.failed(ref)
+    ran_from = _last_stop(task["id"]).words
+    if person_edits:
+        world.tracker.change(ref, body="Fix the cap instead.")
+        world.sweep()
+    # The kill switch ended it, so the sweep starts nothing.
+    world.tasks.set_status(task["id"], "canceled", "the kill switch stopped it")
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE tasks.task SET stopped_by_switch = true WHERE id = %s", (task["id"],))
+    body = f"{world.tracker.issues[ref].body}\n\n## Notes\nMuxxy added this."
+    words = copies.issue_words("Fix it", body)
+    world.set_link(ref, "muxxy_words", words)
+    world.tracker.change(ref, body=body)
+    world.sweep()
+    with db.connect() as conn:
+        failure, cancel = stops.saved(conn, [task["id"]])[task["id"]]
+    assert cancel.words == words
+    assert failure.words == (ran_from if person_edits else words), "a person's edit since the failure still counts"
+
+
 def test_muxxys_own_edit_after_a_persons_leaves_the_persons_edit_to_count(world: World):
     ref = world.issue()
     task = world.failed(ref)

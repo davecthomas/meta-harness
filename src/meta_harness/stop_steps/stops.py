@@ -376,11 +376,15 @@ def press(conn: psycopg.Connection, task_id: str, step: str) -> int:
 
 def reworded(conn: psycopg.Connection, task_id: str, before: str | None, own: str | None) -> int | None:
     """The stop a task is in whose issue's words changed, None for one that is not stopped. The stop keeps the words its
-    run had, which tells of the edit. own: the new words when Muxxy wrote them itself. They ask for nothing new, so a
-    stop that had the words from before them (before) has these."""
+    run had, which tells of the edit. own: the new words when Muxxy wrote them itself. They ask for nothing new, so each
+    stop that nothing has answered and that had the words from before them (before) has these: the one the task is in, and
+    the failure before it when that is a cancel."""
     stop = settle(conn, task_id)
     if stop is not None and own is not None:
-        conn.execute("UPDATE tasks.stop SET words = %s WHERE id = %s AND words = %s", (own, stop, before))
+        conn.execute(
+            "UPDATE tasks.stop SET words = %s WHERE task_id = %s AND answered_at IS NULL AND words = %s",
+            (own, task_id, before),
+        )
     return stop
 
 
