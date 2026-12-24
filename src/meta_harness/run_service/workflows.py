@@ -494,6 +494,9 @@ class RunTask:
         # What a retried task's first run goes on from, when the task was sent back after a failure that was not the
         # work's and the run left work (_kept_work). Data only: set where it is decided.
         self._go_on: _GoOn | None = None
+        # The loop on the task's pull request, once there is one: a status write says where the pull request stands.
+        # Data only.
+        self._loop: _Loop | None = None
         # Whether a run of this workflow stepped up at its turn checkpoint: a workflow steps up once (_may_step_up).
         self._stepped_up = False
 
@@ -1117,6 +1120,8 @@ class RunTask:
                 reason_kind=said.kind,
                 reason_facts=said.facts,
                 waiting_on=waiting_on,
+                pull_head=self._loop.head if self._loop is not None else "",
+                work_sha=self._loop.work if self._loop is not None else "",
             ),
             start_to_close_timeout=TASK_API_TIMEOUT,
             retry_policy=retry,
@@ -1515,7 +1520,7 @@ class RunTask:
         outcome, reason = "", ""
         if published is not None and request.review:
             thinking = route_result.thinking if route_result is not None and not prepared.pinned else None
-            loop = _Loop(request, prepared, candidate, published, limit, spent, attempts, thinking)
+            loop = self._loop = _Loop(request, prepared, candidate, published, limit, spent, attempts, thinking)
             outcome, reason = await self._review_loop(loop)
             # Behind a patch: workflows started before it end closed at the merge, and replay as they ran.
             if outcome == "merged" and loop.merge_sha and workflow.patched("merge-checks"):
@@ -2050,7 +2055,7 @@ class RunTask:
         if self._adopts:
             # No run of Muxxy's wrote it, so the route's first pair makes its fix runs, and never reviews it.
             fixer, thinking, routed = await self._adopted_fixer(request, prepared)
-            loop = _Loop(request, prepared, fixer, published, limit, Decimal(0), attempts, thinking)
+            loop = _Loop(request, prepared, fixer, published, limit, Decimal(0), attempts, thinking, state.work_sha)
             await self._task_status(
                 "running",
                 "its pull request is open, and Muxxy waits for its checks",
@@ -2059,7 +2064,7 @@ class RunTask:
             )
         else:
             author = cast(Candidate, state.author)
-            loop = _Loop(request, prepared, author, published, limit, Decimal(0), attempts, None)
+            loop = _Loop(request, prepared, author, published, limit, Decimal(0), attempts, None, state.work_sha)
             fixes_by, fixes, routed = await self._fix_author(loop, request, prepared, state)
             await self._task_status(
                 "running",
@@ -2070,6 +2075,7 @@ class RunTask:
                 kind="back_to_checks" if keeps else "back_to_review",
                 facts=fixes,
             )
+        self._loop = loop
         # A task that only reviews never merges: a merge asked of it reviews, as any start of it does.
         if request.resume == "merge" and not self._reviews_only:
             asked = f"an operator asked for the merge at {loop.head[:12]}"
@@ -2085,7 +2091,7 @@ class RunTask:
                 # The head moved, a security review did not pass it, or it conflicts with its base: checks, review and fixes come first. A conflict
                 # is resolved before anything else: a review of a head that cannot merge only finds more to fix,
                 # and the loop reaches the merge, and its conflict fix, only through a clean review.
-                loop.head = merged.head_sha or loop.head
+                loop.move(merged.head_sha or loop.head, same_work=merged.same_diff)
                 conflict = merged.state == "conflict" and workflow.patched("conflict-first")
                 # The base came in without changing the pull request's own diff: the merge asked for stands, and
                 # the new head's checks are all that run before it.
@@ -2324,7 +2330,7 @@ class RunTask:
                             loop.published.base,
                             brought.head_sha[:12],
                         )
-                        loop.head = brought.head_sha
+                        loop.move(brought.head_sha, same_work=brought.same_diff)
                     elif brought.state == "conflict":
                         if resolves >= policy.max_rounds:
                             self._because(
@@ -2370,7 +2376,8 @@ class RunTask:
                 if checks.state == "replaced":
                     log.info("%s: a newer commit holds the checks: %s", info.workflow_id, checks.head[:12])
                     # A new commit gets its own review: a clean verdict on the old one no longer stands.
-                    loop.head, standing, clean_blocked = checks.head, "", ""
+                    loop.move(checks.head)
+                    standing, clean_blocked = "", ""
                     continue
                 # A check that fails on the base too is the base's, not the change's (base_failures.py): wait_checks
                 # leaves it out of failed and lists it in inherited. So a pull request whose every failure is the
@@ -2395,7 +2402,7 @@ class RunTask:
                     clean, standing = f"{standing}, and its checks passed at {loop.head[:12]}", ""
                     merged = await self._merge(loop, clean, asked_for=asked_for)
                     if merged.state == "head_changed":
-                        loop.head = merged.head_sha
+                        loop.move(merged.head_sha, same_work=merged.same_diff)
                         standing = self._still_clean(merged, clean, loop)
                         continue
                     if merged.state == "unchecked":
@@ -2524,7 +2531,7 @@ class RunTask:
                         merged = await self._merge(loop, clean, asked_for=asked_for)
                         if merged.state == "head_changed":
                             log.info("%s: a commit landed after the review: %s", info.workflow_id, merged.head_sha)
-                            loop.head = merged.head_sha
+                            loop.move(merged.head_sha, same_work=merged.same_diff)
                             standing = self._still_clean(merged, clean, loop)
                             continue
                         if merged.state == "unchecked":
@@ -2788,7 +2795,7 @@ class RunTask:
             if self._task_id:
                 await self._record(record_published, PublishedRecord(self._task_id, published))
             loop.published = published
-            loop.head = published.commit
+            loop.move(published.commit)
             loop.merge_sha = ""
             loop.merge_fix = True
             outcome, reason = await self._review_loop(loop)
@@ -3308,7 +3315,7 @@ class RunTask:
                 return ""
             self._because("fix_changed_nothing", round=round_no, **({"asked": asked} if asked else {}))
             return f"fix round {round_no} changed nothing"
-        loop.head = republished.commit
+        loop.move(republished.commit)
         return ""
 
     async def _loop_run(
@@ -3848,8 +3855,8 @@ class RunTask:
         self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None
     ) -> None:
         """Counts a run canceled with its workflow, once: cleanup_run stops it and reads what it spent, kept when
-        run_harness revoked its grant, and a Task API task records it as its attempt, which its goal's spend adds
-        up. A cleanup that fails leaves the cost unknown, so the run counts its whole spend limit. The record
+        run_harness revoked its grant, and how many turns it took. A Task API task records it as its attempt, which its
+        goal's spend adds up. A cleanup that fails leaves the cost unknown, so the run counts its whole spend limit. The record
         waits out an outage (RUN_COST_RETRY). A record refused for good is logged, and the task still ends
         canceled."""
         if run_id in self._canceled_runs:
@@ -3859,13 +3866,13 @@ class RunTask:
             cleanup = await self._activity(
                 cleanup_run, run_id, start_to_close_timeout=CLEANUP_TIMEOUT, retry_policy=PREPARE_RETRY
             )
-            said = cleanup.grant_spent_usd
+            said, turns = cleanup.grant_spent_usd, cleanup.turns
         except ActivityError as unclosed:
             # Behind a patch, asked for only here: a workflow from before it recorded nothing for the run.
             if not workflow.patched("canceled-cleanup-cost"):
                 self._canceled_unrecorded(run_id, unclosed)
                 return
-            said = None
+            said, turns = None, None
         spent = self._run_cost(run_id, said, limit)
         workflow.logger.info("%s: the canceled run spent $%s", self._where(run_id), spent)
         if not self._task_id or attempt <= 0:
@@ -3880,7 +3887,7 @@ class RunTask:
             spent_usd=str(spent),
         )
         try:
-            await self._record_attempt(AttemptRecord(self._task_id, canceled, candidate, None))
+            await self._record_attempt(AttemptRecord(self._task_id, canceled, candidate, None, turns))
         except ActivityError as unrecorded:
             self._canceled_unrecorded(run_id, unrecorded)
 
@@ -4197,6 +4204,7 @@ class _Loop:
         spent: Decimal,
         attempts: list[Attempt],
         thinking: str | None,
+        work: str = "",
     ) -> None:
         self.request = request
         self.prepared = prepared
@@ -4205,7 +4213,10 @@ class _Loop:
         self.author = author
         self.writer = author
         self.published = published
+        # The pull request's head, and its last commit that changed the work (move). work: that commit, where a resume
+        # found a pull request whose head only brought the base in.
         self.head = published.commit
+        self.work = work or published.commit
         self.limit = limit
         self.spent = spent
         self.attempts = attempts
@@ -4223,6 +4234,13 @@ class _Loop:
 
     def left(self) -> Decimal:
         return self.limit - self.spent
+
+    def move(self, head: str, *, same_work: bool = False) -> None:
+        """Goes on at the pull request's new head. same_work: the head only brings the base in and leaves the pull
+        request's own change as it was, so the last commit that changed the work stays."""
+        if head != self.head and not same_work:
+            self.work = head
+        self.head = head
 
     def prompt_request(self, kind: str, **fields) -> LoopPromptRequest:
         return LoopPromptRequest(

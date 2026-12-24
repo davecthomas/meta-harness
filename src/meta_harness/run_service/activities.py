@@ -49,9 +49,11 @@ from collections.abc import Awaitable, Callable, Collection, Mapping
 from typing import Any
 
 import httpx
+from psycopg.types.json import Jsonb
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
+from meta_harness.events import pages
 from meta_harness.events.types import HARNESS_EVENT_TYPES
 from meta_harness import spend
 from meta_harness import charter, db, display, outbound, outside, said
@@ -541,6 +543,8 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
         told = await _beating(progress, _guidance(tag, request, ref))
     try:
         grant_key = await _beating(progress, _issue_grant(tag, request, info.workflow_id))
+        if not progress.get("started"):
+            await _beating(progress, _keep_start(tag, request, ref, int(progress["disk_limit_gb"])))
         async with harness_client.client(box) as client:
             reattached = await _start_or_reattach(client, tag, request, grant_key, progress, box.url, told)
             progress["started"] = True
@@ -1074,12 +1078,40 @@ async def cleanup_run(run_id: str) -> CleanupResult:
     counts a failed or canceled run's spend too. run_harness has often revoked
     the grant already, so this reads the cost that revoke kept (_revoke_grant).
     None: no one learned it. A sandbox that cannot be removed keeps that cost:
-    the result says why it was left (_release).
+    the result says why it was left (_release). It counts the run's turns too,
+    since such a run has no result to say them.
     """
     ref = ref_for(activity.info().workflow_id)
     tag = f"[{run_id} cleanup]"
     spent = await _revoke_grant(tag, run_id)
-    return CleanupResult(grant_spent_usd=spent, sandbox_left=await _release(tag, run_id, ref))
+    left, turns = await asyncio.gather(_release(tag, run_id, ref), _turns_told(tag, run_id))
+    return CleanupResult(grant_spent_usd=spent, sandbox_left=left, turns=turns)
+
+
+# The longest a cleanup waits to learn a run's turns: the event service being down must not cost it the run's spend.
+TURNS_SECONDS = 15.0
+
+
+async def _turns_told(tag: str, run_id: str) -> int | None:
+    """How many turns the run took, counted from the turn_finished events this worker sent for it. None when they
+    cannot be read in time: the run's record then says no turns, and its task ends as it would have."""
+
+    def count() -> int:
+        # The run's last events may still be waiting to be sent.
+        events.client().flush()
+        return len(pages.every(events.client().read, run_id=run_id, event_type="turn_finished"))
+
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(count), TURNS_SECONDS)
+    except Exception as err:  # noqa: BLE001 - only the count is missing
+        activity.logger.warning(
+            "%s could not count run %s's turns: %s",
+            tag,
+            run_id,
+            err or "no answer in time",
+            extra={"problem": "outside"},
+        )
+        return None
 
 
 async def _guidance(tag: str, request: HarnessRequest, ref: str) -> str:
@@ -1567,6 +1599,49 @@ def _write_cost(run_id: str, spent: Decimal | None) -> None:
             "ON CONFLICT (run_id) DO UPDATE SET spent_usd = GREATEST(run_cost.spent_usd, EXCLUDED.spent_usd), "
             "learned_at = now()",
             (run_id, spent),
+        )
+
+
+async def _keep_start(tag: str, request: HarnessRequest, ref: str, disk_gb: int) -> None:
+    """Keeps what the run started from and what it may use, in its run_cost row: the base commit of its clone, and its
+    turns, minutes, dollars and disk. The run's record takes them when it is written, after the run
+    (task_activities._insert_run), so a run its task's cancel ended has them too. The run goes on without them."""
+    from meta_harness.run_service import guidance
+
+    profile, run_id = request.candidate.profile, request.run_id
+    limits = {
+        "turns": profile.get("max_turns"),
+        "minutes": profile.get("max_minutes"),
+        "usd": request.spend_limit_usd,
+        "disk_gb": disk_gb,
+    }
+    base = None
+    if request.repo:
+        clone = code_hosts.reader(sandbox.workspace_for(ref, run_id), sandbox.git_dir_for(ref, run_id))
+        try:
+            base = await guidance.base_of(clone)
+        except Exception as err:  # noqa: BLE001 - only the base is missing
+            activity.logger.warning(
+                "%s could not read run %s's base commit: %s", tag, run_id, err, extra={"problem": "work"}
+            )
+
+    def write() -> None:
+        with db.session(autocommit=True) as conn:
+            conn.execute(
+                "UPDATE run_service.run_cost SET base_sha = coalesce(base_sha, %s), limits = coalesce(limits, %s) "
+                "WHERE run_id = %s",
+                (base, Jsonb(limits), run_id),
+            )
+
+    try:
+        await asyncio.to_thread(write)
+    except Exception as err:  # noqa: BLE001 - only the record of its start is missing
+        activity.logger.warning(
+            "%s could not keep what run %s started from in the run service's store: %s",
+            tag,
+            run_id,
+            err,
+            extra={"problem": "outside"},
         )
 
 

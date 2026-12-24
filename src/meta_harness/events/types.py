@@ -1031,6 +1031,15 @@ REGISTRY: list[EventType] = [
             ["action", "why", "drives"],
         ),
     ),
+    # Something was noted on a task's stop (stop_steps/stops.py): stop is its id in tasks.stop. what: pressed (a step a
+    # person pressed that starts the task later), splitting, split_ended, fixed (a sysadmin said its error is),
+    # new_words (its issue was edited) or waits (the issues it waits for changed). A string, so that a new one needs no
+    # new version of the event. The stop itself, and what answers it, are told by task_status_changed.
+    EventType(
+        "task_stop_changed",
+        1,
+        _object({"stop": {"type": "string"}, "what": {"type": "string"}}, ["stop", "what"]),
+    ),
     # A post to a tracker or a code host that the writing pass left with no sentence: withheld, with its text as written
     EventType(
         "post_withheld",
@@ -2563,6 +2572,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "task_routed": (),
     "task_standing": ("task", "needs"),
     "task_status_changed": ("task", "issue", "needs"),
+    "task_stop_changed": ("task", "needs"),
     # Every sysadmin's Inbox tells of one in another user's goal. Its owner's pages read the standing.
     "task_stopped": ("needs",),
     "task_unblocked": ("task",),

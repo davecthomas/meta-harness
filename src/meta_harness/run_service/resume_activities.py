@@ -29,6 +29,7 @@ from meta_harness.run_service import events, routing
 from meta_harness import code_hosts
 from meta_harness.run_service.shared import Attempt, Candidate, PublishResult
 from meta_harness.run_service.task_activities import _task_api_error, _tasks
+from meta_harness.stop_steps import stops
 from meta_harness.supervisor import failures
 from meta_harness.tasks import approvals
 from meta_harness.tasks.client import TaskApiError
@@ -64,6 +65,9 @@ class ResumeState:
     last_by: Candidate | None = None
     # The task's highest route number so far, which the new workflow's routes are numbered after (0 for none).
     route_no: int = 0
+    # The pull request's last commit that changed the work. Empty with no pull request, and in a history from before the
+    # field: its head stands in for it.
+    work_sha: str = ""
 
 
 def _earlier_runs(task_id: str, began: str | None = None) -> tuple[list[Attempt], list[Attempt]]:
@@ -128,6 +132,22 @@ def last_clean_review(task_id: str) -> tuple[str, str]:
         # An approver asked for a new round of this change, so the verdict before it does not stand in for one.
         return "", ""
     return head, f"review round {payload.get('round')} by {payload.get('reviewer')} came back clean at {head[:12]}"
+
+
+def _work_at(task_id: str, pr_url: str, head: str) -> str:
+    """The last commit that changed the pull request's work, as the task's last stop has it (stops.work_at). The head
+    when the store cannot say: the resume needs none of this, and only a later stop's record reads it."""
+    try:
+        with db.session(autocommit=True) as conn:
+            return stops.work_at(conn, task_id, pr_url, head)
+    except Exception as err:  # noqa: BLE001 - only the record of a later stop is less exact
+        activity.logger.warning(
+            "resume_state: the last work of %s's pull request could not be read: %s",
+            task_id,
+            err,
+            extra={"problem": "outside"},
+        )
+        return head
 
 
 def _when(event: dict[str, Any] | None) -> datetime | None:
@@ -222,4 +242,5 @@ async def resume_state(task_id: str) -> ResumeState:
         clean_head=clean_head,
         clean=clean,
         route_no=route_no,
+        work_sha=await asyncio.to_thread(_work_at, task_id, pr_url, published.commit),
     )

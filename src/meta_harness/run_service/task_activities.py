@@ -238,6 +238,8 @@ async def set_task_status(request: TaskStatusRequest) -> str:
         fields.update(reason_kind=request.reason_kind, reason_facts=request.reason_facts or {})
     if request.waiting_on is not None:
         fields["waiting_on"] = request.waiting_on
+    if request.pull_head and request.work_sha:
+        fields.update(pull_head=request.pull_head, work_sha=request.work_sha)
     try:
         task = await asyncio.to_thread(
             lambda: _tasks().set_status(request.task_id, request.status, request.reason or None, **fields)
@@ -300,8 +302,13 @@ def _insert_run(record: AttemptRecord) -> None:
     with db.session(autocommit=True) as conn, conn.transaction():
         conn.execute(
             "INSERT INTO run_service.run (id, task_id, attempt_no, route_tier, candidate, harness_profile, model, "
-            "decision, detail, status, end_reason, turns, tokens_in, tokens_out, spent_usd, files_changed, pr_review) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+            "decision, detail, status, end_reason, turns, tokens_in, tokens_out, spent_usd, files_changed, pr_review, "
+            "started_at, base_sha, limits) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
+            # What the run started from and was allowed, kept beside its cost as it started (activities._keep_start).
+            "(SELECT issued_at FROM run_service.run_cost WHERE run_id = %s), "
+            "(SELECT base_sha FROM run_service.run_cost WHERE run_id = %s), "
+            "(SELECT limits FROM run_service.run_cost WHERE run_id = %s)) ON CONFLICT (id) DO NOTHING",
             (
                 a.run_id,
                 record.task_id,
@@ -314,12 +321,13 @@ def _insert_run(record: AttemptRecord) -> None:
                 a.detail,
                 h.status if h else None,
                 h.end_reason if h else None,
-                h.turns if h else None,
+                h.turns if h else record.turns,
                 h.tokens_in if h else None,
                 h.tokens_out if h else None,
                 Decimal(a.spent_usd),
                 Jsonb(h.files_changed if h else []),
                 a.pr_review,
+                *[a.run_id] * 3,
             ),
         )
 

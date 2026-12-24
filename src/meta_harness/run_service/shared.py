@@ -345,6 +345,9 @@ class CleanupResult:
     # Why the run's per-run sandbox was left in place; "" once it is removed. The grant is revoked first, so a
     # sandbox left behind spends nothing more on models, and the cost read stands.
     sandbox_left: str = ""
+    # How many turns the run took, from its own events. None when they could not be read, and in a result from before
+    # the count was carried.
+    turns: int | None = None
 
 
 @dataclass
@@ -433,6 +436,10 @@ class TaskStatusRequest:
     reason_facts: dict[str, Any] = field(default_factory=dict)
     # What the task waits on from now, as its waiting_on names it: "" ends the wait, None leaves it as it is.
     waiting_on: str | None = None
+    # The pull request's head as the workflow knows it, and its last commit that changed the work: one that only brings
+    # the base in does not count. Empty before the workflow has a pull request, and in a request from before them.
+    pull_head: str = ""
+    work_sha: str = ""
 
 
 @dataclass
@@ -462,6 +469,8 @@ class AttemptRecord:
     attempt: Attempt
     candidate: Candidate
     harness: HarnessResult | None = None
+    # The turns of a run with no harness result, as its cleanup counted them. None when nobody could.
+    turns: int | None = None
 
 
 @dataclass

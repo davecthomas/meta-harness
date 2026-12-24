@@ -29,6 +29,7 @@ SERVICE_ONLY = {
     "/v1/tasks/{task_id}/name",
     "/v1/tasks/{task_id}/recover",
     "/v1/tasks/{task_id}/reopen",
+    "/v1/tasks/{task_id}/splitting",
     "/v1/tasks/{task_id}/status",
     "/v1/tasks/{task_id}/stopped-by-switch",
     "/v1/tasks/{task_id}/waits_on",
