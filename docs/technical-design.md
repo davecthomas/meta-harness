@@ -6420,8 +6420,8 @@ has the steps for setup, pausing the deployment and restoring a snapshot.
 
 ### Production
 
-The **platform** Terraform stack has the network, data disk, identities and secrets. The **release** stack has the VM
-and edge.
+The **platform** Terraform stack has the network, data disk, identities and secrets. The **release** stack has the VM,
+the edge and any servers that hold only task sandboxes.
 
 - **Linux users:** the API services and HTTP Gateway run as `mh-svc`. The worker, image builds, egress proxy, Temporal
   and migrations run as `mh`. Docker access is control of the VM, so `mh-svc` must never be in the `docker` group.
@@ -6475,6 +6475,20 @@ one may have failed. If any of this is in doubt, the merge deploys. A deploy sta
 5. **Publish `v<version>`.** Pull requests can change `versioning.py`, so it runs without cloud access or secrets in
    CI, and as `mh` on the VM. Both accept only a version from it.
 
+- **Servers that hold only task sandboxes** are in the release stack, as `mh-server-1`, `mh-server-2` and so on. The
+  VM is the main server. Only an ask adds or removes one (`restart.ask_servers`), and the next deploy does it:
+  - Before anything moves, the deploy reads from Google Cloud which servers there are. If it can't, it stops. With no
+    ask it passes the same ones on, each at its machine type (`deploy/added_servers.py`). So a merge never makes,
+    changes or removes one.
+  - Once the VM runs the commit, the deploy makes the servers the ask adds and removes the ones it leaves out. It
+    removes a server only when no run is on it. It updates the running ones in place, all at once, and their task
+    sandboxes keep running. The deploy then tells the scheduler which servers there are. The scheduler refuses a list
+    that leaves out a server that still answers, unless an ask removes it (`servers.there_are`).
+  - The smoke task and the edge come next. Only after them does the deploy wait for a new server's first boot, for up
+    to 30 minutes. If the smoke task fails, each server goes back with the VM.
+  - Trouble with one server stops nothing else. The deploy leaves alone a server it could update only by making it
+    again, and one that Terraform's state lacks. The edge's plan leaves every server out. The deploy then fails at its
+    end, and its issue names the server and what to do. A server on another commit than the VM's gets no new run.
 - **Platform guard:** it refuses to delete or replace anything except IAM members and firewall rules. It keeps the
   grants the deploy account needs. It also refuses to create or update any `*_iam_policy` or `*_iam_binding`, or
   change an `attribute_condition`. Apply a refused plan by hand with `make platform`.
@@ -6495,9 +6509,10 @@ one may have failed. If any of this is in doubt, the merge deploys. A deploy sta
 ### Updates and rollback
 
 `boot.sh` installs the tools it needs without running a downloaded script. It downloads the linux amd64 release
-archives of uv 0.12.5 and the Temporal CLI v1.10.0 from GitHub, checks each against a SHA-256 hash written in the
-script, and unpacks them into `/usr/local/bin` (Temporal's real path is `/usr/local/temporal/bin`, with a symlink). A
-wrong hash stops the boot, and the log names the file. The Ops Agent comes from Google's apt repository, with Google's
+archives of uv 0.12.5 and the Temporal CLI v1.10.0 from GitHub, checks each against a SHA-256 hash, and unpacks them
+into `/usr/local/bin` (Temporal's real path is `/usr/local/temporal/bin`, with a symlink). Temporal's hash is in
+`boot.sh`. The one for uv is in `services.sh`, since a server that holds only task sandboxes installs uv too
+(`boot-server.sh`). A wrong hash stops the boot, and the log names the file. The Ops Agent comes from Google's apt repository, with Google's
 signing key in a keyring file (`signed-by=`), pinned to major version 2. If that install fails, the boot or update
 logs it and goes on.
 

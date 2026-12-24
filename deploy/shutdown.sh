@@ -2,13 +2,13 @@
 # Takes the meta-harness out of its Google Cloud project, for a move. Run it from a developer's machine signed
 # in to gcloud (an owner of the project) and to gh (an admin of the repo).
 #
-#   shutdown.sh status            what is running: the VM, the deploy workflow, the project's billing
+#   shutdown.sh status            what is running: the servers, the deploy workflow, the project's billing
 #   shutdown.sh backup [DIR]      dumps the database (goals, tasks, events, config) to DIR
 #                                 (default: MH_BACKUP_DIR, ~/meta-harness-backups)
 #   shutdown.sh pause [--force]   stops it, keeping everything: turns the deploy workflow off so a merge cannot
 #                                 start it again, drains (no new task starts), waits for the sandboxes alive
-#                                 to finish, then stops the VM. --force stops the VM without waiting.
-#   shutdown.sh resume            undoes pause: starts the VM, lets tasks start, turns the deploy workflow on
+#                                 to finish, then stops every server. --force stops them without waiting.
+#   shutdown.sh resume            undoes pause: starts every server, lets tasks start, turns the deploy workflow on
 #   shutdown.sh disable           backs up, pauses, then unlinks the project's billing account: nothing more is billed.
 #                                 Google may delete what the project holds if billing stays off
 #   shutdown.sh delete            backs up, pauses (without waiting), then shuts the project down. Google keeps it 30 days, during which
@@ -36,6 +36,11 @@ P=${MH_PROJECT:-$(jq -r '.project // empty' "$SETTINGS")}
 Z=${MH_ZONE:-$(jq -r '.zone // empty' "$SETTINGS")}
 [ -n "$P" ] && [ -n "$Z" ] || { echo "error: $SETTINGS names no project or zone, and MH_PROJECT or MH_ZONE is not set." >&2; exit 1; }
 VM=mh-vm
+# vm_servers lists the servers that hold only task sandboxes, for this project and zone.
+# shellcheck disable=SC2034 # vm_ssh.sh reads both
+PROJECT=$P ZONE=$Z
+# shellcheck source=deploy/vm_ssh.sh
+source "$(dirname "$0")/vm_ssh.sh"
 REPO=${MH_REPO:-davecthomas/meta-harness}
 WAIT_MINUTES=${MH_WAIT_MINUTES:-60}
 BACKUPS=${MH_BACKUP_DIR:-$HOME/meta-harness-backups}
@@ -47,6 +52,25 @@ die() { echo "error: $*" >&2; exit 1; }
 
 vm() { gcloud compute ssh "$VM" --project "$P" --zone "$Z" --tunnel-through-iap --quiet --command "$1" </dev/null; }
 vm_status() { gcloud compute instances describe "$VM" --project "$P" --zone "$Z" --format="value(status)" 2>/dev/null || echo MISSING; }
+
+# added_servers: the names of the servers that hold only task sandboxes, on one line. Fails when Google Cloud does not
+# list them, which each caller says itself, so the trap above says nothing here.
+added_servers() (
+  trap - ERR
+  listed=$(vm_servers) || exit 1
+  cut -f1 <<<"$listed" | xargs
+)
+
+# stop_added: stops them. Run once the main server has stopped, since it starts the work of a server that stops again
+# on another.
+stop_added() {
+  local names
+  names=$(added_servers) || die "Google Cloud did not list the servers that hold only task sandboxes, so they may still run. Run $0 pause again."
+  [ -n "$names" ] || return 0
+  say "stopping the servers that hold only task sandboxes: $names"
+  # shellcheck disable=SC2086 # a name each
+  gcloud compute instances stop $names --project "$P" --zone "$Z"
+}
 
 preflight() {
   command -v gcloud >/dev/null || die "gcloud is not installed. Install the Google Cloud CLI, then gcloud auth login."
@@ -65,6 +89,8 @@ confirm() {
 
 status() {
   say "VM $VM: $(vm_status)"
+  (trap - ERR && vm_servers) | while IFS=$'\t' read -r name _ _ state; do say "server $name, for task sandboxes only: $state"; done ||
+    say "servers for task sandboxes only: unknown, since Google Cloud did not list them"
   say "deploy workflow: $(gh api "repos/$REPO/actions/workflows/deploy.yml" -q .state 2>/dev/null || echo unknown)"
   say "billing: $(gcloud billing projects describe "$P" --format='value(billingEnabled,billingAccountName)' 2>/dev/null || echo unknown)"
   if [ "$(vm_status)" = RUNNING ]; then
@@ -102,6 +128,7 @@ pause() {
   fi
   if [ "$(vm_status)" != RUNNING ]; then
     say "the VM is already $(vm_status)"
+    stop_added
     return
   fi
   say "draining: no new task starts"
@@ -119,15 +146,25 @@ pause() {
   say "stopping the VM"
   gcloud compute instances add-labels "$VM" --project "$P" --zone "$Z" --labels mh-paused=true
   gcloud compute instances stop "$VM" --project "$P" --zone "$Z"
+  stop_added
   say "VM $VM: $(vm_status). The console shows errors until $0 resume."
 }
 
 resume() {
+  local up="" names behind=""
   say "starting the VM"
   gcloud compute instances start "$VM" --project "$P" --zone "$Z"
   gcloud compute instances remove-labels "$VM" --project "$P" --zone "$Z" --labels mh-paused || true
+  # They start their work once the main server answers. One that does not start leaves the rest to go on.
+  if ! names=$(added_servers); then
+    behind="Google Cloud did not list the servers that hold only task sandboxes, so they may be stopped."
+  elif [ -n "$names" ]; then
+    say "starting the servers that hold only task sandboxes: $names"
+    # shellcheck disable=SC2086 # a name each
+    gcloud compute instances start $names --project "$P" --zone "$Z" ||
+      behind="Not every server that holds only task sandboxes started (see above)."
+  fi
   say "waiting for the VM's services"
-  local up=""
   for _ in $(seq 1 30); do
     if vm "sudo bash /opt/meta-harness/deploy/vm/drain.sh off" >/dev/null 2>&1; then
       up=yes
@@ -139,6 +176,7 @@ resume() {
     die "the VM started but its services did not answer. Read /var/log/mh-boot.log on it (gcloud compute ssh $VM --project $P --zone $Z --tunnel-through-iap), then run $0 resume again."
   gh workflow enable deploy.yml --repo "$REPO"
   say "running again; the deploy workflow is on"
+  [ -z "$behind" ] || die "$behind Tasks run on the main server. Run $0 resume again to start the rest."
 }
 
 # A backup before the project is changed: the database as it is now, or, when the VM is already stopped, the
@@ -181,7 +219,7 @@ disable() {
 }
 
 delete() {
-  confirm "This backs up the database to $BACKUPS, stops the meta-harness without waiting for the sandboxes alive, and shuts down project $P: the VM, its disks, the database, secrets, the console's hosting and the Terraform state. Google keeps the project 30 days, during which gcloud projects undelete $P brings it back; then it is gone."
+  confirm "This backs up the database to $BACKUPS, stops the meta-harness without waiting for the sandboxes alive, and shuts down project $P: every server, their disks, the database, secrets, the console's hosting and the Terraform state. Google keeps the project 30 days, during which gcloud projects undelete $P brings it back; then it is gone."
   backup_first
   pause --force
   say "shutting down project $P"

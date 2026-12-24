@@ -201,7 +201,22 @@ def test_everyone_reads_what_is_deployed_and_only_an_admin_where_it_runs(tmp_pat
         assert deployed.status_code == 200 and set(deployed.json()) == {"version", "commit", "revision"}
     refused = ann.get("/v1/admin/cloud")
     assert refused.status_code == 403 and "example-project" not in refused.text
-    assert dave.get("/v1/admin/cloud").json() == where
+    assert dave.get("/v1/admin/cloud").json() == {**where, "servers": []}
+    monkeypatch.setenv("MH_ADDED_SERVERS", "mh-server-1,mh-server-12")
+    assert dave.get("/v1/admin/cloud").json()["servers"] == [
+        {"name": "mh-server-1", "said": "Server 1"},
+        {"name": "mh-server-12", "said": "Server 12"},
+    ]
+
+
+def test_a_bad_list_of_added_servers_is_named_at_startup_and_adds_no_link(tmp_path, monkeypatch):
+    from meta_harness import fallback
+
+    monkeypatch.setenv("MH_ADDED_SERVERS", "mh-server-1,mh-vm")
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    client, _ = _edge(tmp_path, identity="dave@example.com", operators=OPERATORS, admins=("dave@example.com",))
+    assert fallback.DEFAULTED["MH_ADDED_SERVERS"]["fix"] == "Run the deploy again, which sets it"
+    assert client.get("/v1/admin/cloud").json()["servers"] == []
 
 
 def test_an_admin_who_is_not_an_operator_stops_the_edge_naming_the_setting(tmp_path):

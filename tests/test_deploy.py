@@ -55,7 +55,7 @@ def test_every_unit_runs_muxxy_from_the_running_release():
 
 
 def test_the_scripts_a_deploy_runs_over_ssh_use_the_running_release():
-    for script in ("drain.sh", "smoke.sh", "size.sh"):
+    for script in ("drain.sh", "smoke.sh", "size.sh", "servers.sh"):
         text = (ROOT / "deploy" / "vm" / script).read_text()
         assert "cd /opt/meta-harness-current 2>/dev/null || cd /opt/meta-harness" in text, script
 
@@ -256,7 +256,7 @@ def test_a_smoke_rollback_disables_chatroom_only_once_back_on_a_release_without_
     tmp_path: Path, had_chatroom: bool, status: int
 ) -> None:
     startup = (ROOT / "deploy/vm/startup.sh").read_text()
-    after_boot = startup.split('bash /opt/meta-harness/deploy/vm/boot.sh "$REF"\n')[1].split("case $status in")[0]
+    after_boot = startup.split('bash "/opt/meta-harness/deploy/vm/$BOOT" "$REF"\n')[1].split("case $status in")[0]
     installed, old = tmp_path / "installed", tmp_path / "old"
     installed.touch()
     if had_chatroom:
@@ -718,6 +718,9 @@ esac
         ("drain.sh", ["running"], "scheduler|sandboxes"),
         ("size.sh", ["210"], "deploy|size|--minutes|210"),
         ("size.sh", [], "deploy|size"),
+        ("servers.sh", [], "deploy|servers"),
+        ("servers.sh", ["--keys", "mh-server-1,mh-server-2"], "deploy|servers|--keys|mh-server-1,mh-server-2"),
+        ("servers.sh", ["--there", '{"mh-server-1": {}}'], 'deploy|servers|--there|{"mh-server-1": {}}'),
     ],
 )
 def test_the_scripts_a_deploy_runs_on_the_vm_run_these_commands(
@@ -745,7 +748,8 @@ def test_an_update_keeps_the_databases_running_and_swaps_services_one_at_a_time(
     assert "systemctl start mh-postgres mh-temporal" in update
     assert update.index("swap_services") < update.index("restart mh-worker")
     # A gateway or egress restart disturbs running sandbox model calls, so each restarts only when it changed.
-    assert "if changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile" in update
+    assert "changed samples/temporal-run-task/egress-proxy samples/temporal-run-task/Makefile" in services
+    assert "if egress_changed || ! verify_egress; then\n    restart mh-egress" in update
     assert "verify_egress" in update
     assert 'if gateway_changed; then\n    swap_gateway "$GW_REL"' in update
     startup = (ROOT / "deploy" / "vm" / "startup.sh").read_text()
@@ -818,10 +822,13 @@ def test_each_plan_is_tried_again_when_reading_the_state_fails():
     """A deploy failed once on 'error loading state: Failed to open state file at gs://...'."""
     deploy = (WORKFLOWS / "deploy.yml").read_text()
     assert deploy.count("for try in 1 2 3; do") == 9, (
-        "init and plan in both stacks, the edge's plan, the VM's size, the edge's commit to go back to, the VM's "
-        "metadata after it went back, and the end of a stopped deploy's drain"
+        "init and plan in both stacks, the edge's plan and the state it reads before it, the VM's size, the edge's "
+        "commit to go back to, and the end of a stopped deploy's drain. The added servers' plan has its own loop "
+        "(tests/test_deploy_servers.py)"
     )
-    assert "for try in 1 2 3; do" in VM_SSH.read_text().split("vm_read() {")[1], "each read of the VM's report"
+    for reads in ("vm_read", "vm_servers", "vm_keep_commit"):
+        body = VM_SSH.read_text().split(f"\n{reads}() {{")[1].split("\n}")[0]
+        assert "for try in 1 2 3; do" in body, reads
 
 
 def test_a_deploy_blocked_by_a_failed_check_opens_an_issue_that_names_the_check():
@@ -1618,7 +1625,7 @@ def test_only_the_units_that_run_containers_run_as_the_docker_user():
     services = (ROOT / "deploy/vm/services.sh").read_text()
     assert '"$(id -u mh-svc)" "$(id -g mh-svc)"' in services, "the container's user is mh-svc"
     boot = (ROOT / "deploy/vm/boot.sh").read_text()
-    assert "usermod -aG mh mh-svc" in boot and "usermod -aG docker mh\n" in boot
+    assert "usermod -aG mh mh-svc" in boot and "usermod -aG docker mh\n" in services and "\nmh_user\n" in boot
     assert "docker mh-svc" not in boot.replace("gpasswd -d mh-svc docker", ""), "nothing adds mh-svc to docker"
     assert "grep -qx docker" in boot, "a boot stops when mh-svc is in the docker group"
 
@@ -1628,6 +1635,8 @@ def test_nothing_starts_the_sandbox_agent_on_the_main_server():
     server that holds only task sandboxes, and that server's own boot starts it."""
     agent = "mh-sandbox-agent"
     for script in (ROOT / "deploy/vm").glob("*.sh"):
+        if script.name == "boot-server.sh":
+            continue
         text = script.read_text()
         assert agent not in text, f"{script.name} names the agent"
         assert not re.search(r"systemctl [^\n]*mh-[\w-]*\*", text), f"{script.name} starts units by a pattern"
@@ -2219,7 +2228,9 @@ def test_local_stage_names_are_not_taken_for_outside_images(tmp_path):
 
 
 def _boot_lines() -> list[str]:
-    text = (ROOT / "deploy" / "vm" / "boot.sh").read_text()
+    """What a boot runs, on the main server or on one that holds only task sandboxes, and the functions both use."""
+    names = ("boot.sh", "boot-server.sh", "services.sh")
+    text = "\n".join((ROOT / "deploy" / "vm" / name).read_text() for name in names)
     return [line for line in text.splitlines() if not line.lstrip().startswith("#")]
 
 

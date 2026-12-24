@@ -14,26 +14,33 @@ deploy leaves it open and counts no try.
 
 Muxxy asks too, with auto-scaling on (autoscale.py), as `AUTO`. The button turns auto-scaling off, so the size a
 person chose stays.
+
+An ask can also be for the servers that hold only task sandboxes (`ask_servers`): which there should be, each with its
+machine type. It has the same row, tries and deploy, and no part in the size of the VM. A deploy reads it once the VM
+runs the commit (`mh deploy servers`, deploy/vm/servers.sh). One of each kind may be open. With none open, a deploy
+keeps the servers there are, so a merge never adds or removes one.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterator
+import re
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any, Callable
+from typing import Any, Callable, LiteralString
 
 import psycopg
 from fastapi import Depends, FastAPI
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
 from meta_harness import code_hosts, db, errors
 from meta_harness.config import advanced, store as config
 from meta_harness.costs import machine, scale
-from meta_harness.scheduler import drain
+from meta_harness.scheduler import drain, servers
 from meta_harness.work import Work
 
 log = logging.getLogger(__name__)
@@ -42,7 +49,13 @@ MAX_TRIES = 3
 WORKFLOW = "deploy.yml"
 BRANCH = "main"
 OPEN, DONE, FAILED, REPLACED, CANCELED = None, "done", "failed", "replaced", "canceled"
-COLUMNS = "asked_at, machine_type, asked_by, tries, settled_at, outcome, when_quiet, deploy_at"
+COLUMNS = "asked_at, machine_type, asked_by, tries, settled_at, outcome, when_quiet, deploy_at, servers"
+# The two kinds of ask: for the VM's machine type, and for the servers that hold only task sandboxes.
+FOR_SIZE: LiteralString = "servers IS NULL"
+FOR_SERVERS: LiteralString = "servers IS NOT NULL"
+# What the deploy takes as the name of an added server, and as a machine type (.github/workflows/deploy.yml).
+SERVER_NAME = re.compile(r"mh-server-[1-9][0-9]*")
+MACHINE_TYPE = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)+")
 # Who asked, for an ask Muxxy made by itself.
 AUTO = machine.AUTO
 # The longest a deploy runs, as deploy.yml's `timeout-minutes` ends it: one started before that is over.
@@ -52,7 +65,7 @@ TURNED_OFF = "a person chose the server's size on Scale and cost"
 
 @dataclass(frozen=True)
 class Ask:
-    """A size an admin, or Muxxy, asked the VM to run at, and how far it got."""
+    """What an admin, or Muxxy, asked a deploy for, and how far it got: a size of the VM, or the added servers."""
 
     asked_at: datetime
     machine_type: str
@@ -64,6 +77,9 @@ class Ask:
     when_quiet: bool = False
     # When the newest deploy for it was started, or took it. None once one that could not apply it left it.
     deploy_at: datetime | None = None
+    # For an ask for the added servers: every one there should be, by name, with its machine type. Its machine_type is
+    # then the one the VM ran, which the ask leaves as it is.
+    servers: dict[str, str] | None = None
 
     @property
     def muxxys(self) -> bool:
@@ -96,19 +112,26 @@ def _ask(row: Any) -> Ask | None:
 
 
 def open_ask(conn: psycopg.Connection) -> Ask | None:
-    """The ask a deploy applies: the newest one not yet settled."""
+    """The ask for a size a deploy applies: the newest one not yet settled."""
+    return _open(conn, FOR_SIZE)
+
+
+def _open(conn: psycopg.Connection, kind: LiteralString, lock: LiteralString = "") -> Ask | None:
+    """The newest ask of a kind that is not yet settled."""
     return _ask(
         conn.execute(
-            f"SELECT {COLUMNS} FROM costs.size_ask WHERE settled_at IS NULL ORDER BY asked_at DESC LIMIT 1"
+            f"SELECT {COLUMNS} FROM costs.size_ask WHERE settled_at IS NULL AND {kind} "
+            f"ORDER BY asked_at DESC LIMIT 1 {lock}"
         ).fetchone()
     )
 
 
 def latest(conn: psycopg.Connection, since: datetime) -> Ask | None:
-    """The newest ask made at or after a time, settled or not, for the page to say how it went."""
+    """The newest ask for a size made at or after a time, settled or not, for the page to say how it went."""
     return _ask(
         conn.execute(
-            f"SELECT {COLUMNS} FROM costs.size_ask WHERE asked_at >= %s ORDER BY asked_at DESC LIMIT 1", (since,)
+            f"SELECT {COLUMNS} FROM costs.size_ask WHERE asked_at >= %s AND {FOR_SIZE} ORDER BY asked_at DESC LIMIT 1",
+            (since,),
         ).fetchone()
     )
 
@@ -116,15 +139,58 @@ def latest(conn: psycopg.Connection, since: datetime) -> Ask | None:
 def ask(conn: psycopg.Connection, machine_type: str, by: str, now: datetime, when_quiet: bool = False) -> Ask:
     """Records an ask for a machine type, which replaces any open one. when_quiet: a deploy applies it only when no
     sandbox is alive. Otherwise the deploy that applies it waits for the sandboxes alive."""
+    return _record(conn, Ask(now, machine_type, by, 0, None, OPEN, when_quiet), FOR_SIZE)
+
+
+def ask_servers(conn: psycopg.Connection, wanted: Mapping[str, str], by: str, now: datetime) -> Ask:
+    """Records an ask for the added servers there should be, each name with its machine type, which replaces the open
+    one. An empty one asks for none.
+
+    A server it leaves out gets no new run from here on, and no deploy takes the ask while such a server holds a run
+    (`servers_for_deploy`), so removing one stops no task. One that an earlier ask left out, and this one names, gets
+    runs again. Called inside `deciding`, as every change of an ask is.
+
+    Raises:
+        YoursToFix: A name is not an added server's, or a machine type is not one of Google Cloud's.
+    """
+    for name, machine_type in wanted.items():
+        if not SERVER_NAME.fullmatch(name):
+            raise errors.YoursToFix(
+                f"{name!r} is not the name of a server that holds only task sandboxes.",
+                "Name each mh-server- and a number, such as mh-server-1.",
+            )
+        if not MACHINE_TYPE.fullmatch(machine_type):
+            raise errors.YoursToFix(
+                f"{machine_type!r} is not a machine type.", "Pick one of Google Cloud's, such as e2-highmem-8."
+            )
+    runs = machine.last(conn)
+    with conn.transaction():
+        made = _record(
+            conn, Ask(now, runs.machine_type if runs else "", by, 0, None, OPEN, servers=dict(wanted)), FOR_SERVERS
+        )
+        servers.keep_only(conn, wanted)
+    return made
+
+
+def _record(conn: psycopg.Connection, made: Ask, kind: LiteralString) -> Ask:
+    """Writes a new ask down, in place of the open one of its kind."""
     with conn.transaction():
         conn.execute(
-            "UPDATE costs.size_ask SET settled_at = %s, outcome = %s WHERE settled_at IS NULL", (now, REPLACED)
+            f"UPDATE costs.size_ask SET settled_at = %s, outcome = %s WHERE settled_at IS NULL AND {kind}",
+            (made.asked_at, REPLACED),
         )
         conn.execute(
-            "INSERT INTO costs.size_ask (asked_at, machine_type, asked_by, when_quiet) VALUES (%s, %s, %s, %s)",
-            (now, machine_type, by, when_quiet),
+            "INSERT INTO costs.size_ask (asked_at, machine_type, asked_by, when_quiet, servers) "
+            "VALUES (%s, %s, %s, %s, %s)",
+            (
+                made.asked_at,
+                made.machine_type,
+                made.asked_by,
+                made.when_quiet,
+                None if made.servers is None else Jsonb(made.servers),
+            ),
         )
-    return Ask(now, machine_type, by, 0, None, OPEN, when_quiet)
+    return made
 
 
 def cancel(conn: psycopg.Connection, now: datetime) -> Ask | None:
@@ -142,7 +208,8 @@ def newest_for(conn: psycopg.Connection, machine_type: str) -> Ask | None:
     """The newest ask for a machine type, settled or not, whoever asked."""
     return _ask(
         conn.execute(
-            f"SELECT {COLUMNS} FROM costs.size_ask WHERE machine_type = %s ORDER BY asked_at DESC LIMIT 1",
+            f"SELECT {COLUMNS} FROM costs.size_ask WHERE machine_type = %s AND {FOR_SIZE} "
+            "ORDER BY asked_at DESC LIMIT 1",
             (machine_type,),
         ).fetchone()
     )
@@ -185,25 +252,40 @@ def for_deploy(conn: psycopg.Connection, now: datetime, quiet: Callable[[], bool
     open, or when the open one has had its tries, which fails it. Also "" for an ask that waits for a quiet moment
     when this is not one, which counts no try. quiet: whether it is one, asked only for such an ask; it also keeps any
     sandbox from starting until the VM has moved (scheduler/drain.py). None: the deploy cannot tell, so it is not."""
+    found = _take(conn, now, FOR_SIZE, lambda asked: not asked.when_quiet or bool(quiet and quiet()))
+    return found.machine_type if found else ""
+
+
+def servers_for_deploy(conn: psycopg.Connection, now: datetime) -> dict[str, str] | None:
+    """The added servers a deploy makes there be: the open ask's, each name with its machine type, counted as one of its
+    tries. None, which keeps the servers there are, when no ask is open, or when the open one has had its tries, which
+    fails it. Also None, with no try counted, while a server the ask removes still holds a run."""
+    found = _take(conn, now, FOR_SERVERS, lambda _: servers.emptied(conn))
+    return found.servers if found else None
+
+
+def _take(conn: psycopg.Connection, now: datetime, kind: LiteralString, ready: Callable[[Ask], bool]) -> Ask | None:
+    """The open ask of a kind, for the deploy that applies it, counted as one of its tries. None when none is open, and
+    when the open one has had its tries, which fails it. Also None while it is not ready, which leaves it to a later
+    deploy and counts no try.
+
+    The planner marks an ask for a size done as it starts on that size (`settle`). Nothing marks an ask for servers done:
+    it stays open after a deploy made it so. Each later deploy takes it again and finds nothing to change, until its
+    tries are spent and the next one fails it."""
     with conn.transaction():
-        found = _ask(
-            conn.execute(
-                f"SELECT {COLUMNS} FROM costs.size_ask WHERE settled_at IS NULL "
-                "ORDER BY asked_at DESC LIMIT 1 FOR UPDATE"
-            ).fetchone()
-        )
+        found = _open(conn, kind, "FOR UPDATE")
         if found is None:
-            return ""
+            return None
         if found.tries >= MAX_TRIES:
             _fail(conn, found, now)
-            return ""
-        if found.when_quiet and not (quiet and quiet()):
+            return None
+        if not ready(found):
             conn.execute("UPDATE costs.size_ask SET deploy_at = NULL WHERE asked_at = %s", (found.asked_at,))
-            return ""
+            return None
         conn.execute(
             "UPDATE costs.size_ask SET tries = tries + 1, deploy_at = %s WHERE asked_at = %s", (now, found.asked_at)
         )
-    return found.machine_type
+    return found
 
 
 def fail_when_spent(conn: psycopg.Connection, found: Ask, now: datetime) -> bool:
@@ -218,6 +300,17 @@ def _fail(conn: psycopg.Connection, found: Ask, now: datetime) -> None:
     conn.execute(
         "UPDATE costs.size_ask SET settled_at = %s, outcome = %s WHERE asked_at = %s", (now, FAILED, found.asked_at)
     )
+    if found.servers is not None:
+        # Nothing asks for a server to go any more, so each one that is still there gets runs again.
+        servers.keep_only(conn, None)
+        log.error(
+            "%s deploys could not bring the added servers to what was asked for: %s. Open the last deploy's run on "
+            "GitHub, under Actions, to see why, then ask again on Scale and cost",
+            found.tries,
+            ", ".join(f"{name} at {machine_type}" for name, machine_type in sorted(found.servers.items())) or "none",
+            extra={"problem": "outside"},
+        )
+        return
     if found.muxxys:
         log.error(
             "auto-scaling could not move the VM to %s in %s deploys",
@@ -244,7 +337,7 @@ def brought(conn: psycopg.Connection, runs: str, now: datetime) -> Ask | None:
     return _ask(
         conn.execute(
             f"SELECT {COLUMNS} FROM costs.size_ask WHERE machine_type = %s AND outcome IS DISTINCT FROM %s "
-            "AND deploy_at > %s ORDER BY asked_at DESC LIMIT 1",
+            f"AND deploy_at > %s AND {FOR_SIZE} ORDER BY asked_at DESC LIMIT 1",
             (runs, DONE, now - DEPLOY_MOST),
         ).fetchone()
     )

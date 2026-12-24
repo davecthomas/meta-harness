@@ -684,8 +684,9 @@ export const adminApi = {
   logsFollowed: (params: { unit?: string; severity?: string; q?: string; start: string; end?: string; user?: string; repo?: string }) =>
     read<LogPage>("/v1/admin/logs" + query(params), { on: [], every: { ms: 5000, why: "no event names a log line, and Follow shows each as it is logged" }, always: true }),
   deploys: () => read<{ version: string; commit: string | null; revision: string | null }>("/v1/admin/deploys", { on: [] }),
-  // Where the deployment runs, for the Google Cloud page's links.
-  cloud: () => read<{ project: string | null; region: string | null; zone: string | null }>("/v1/admin/cloud", { on: [] }),
+  // Where the deployment runs, for the Google Cloud page's links. servers: those that hold only task sandboxes, each
+  // with its name in Google Cloud and the one people read.
+  cloud: () => read<{ project: string | null; region: string | null; zone: string | null; servers?: { name: string; said: string }[] }>("/v1/admin/cloud", { on: [] }),
   // The console's users: list them, invite one, set a role, end one's access.
   users: () => read<ConsoleUser[]>("/v1/admin/users", { on: ["users"] }, (r: unknown) => listed<ConsoleUser>(r, "users")),
   // The email domains a user may be invited from: read them, or replace them (at least one). The send answers them

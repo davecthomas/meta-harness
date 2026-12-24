@@ -5,6 +5,8 @@
 # metadata, and run its boot script. Output goes to /var/log/mh-boot.log, and the result to the guest
 # attribute mh/boot, which the deploy waits for: "running", "ok <commit>", or "failed <commit>" with
 # what happened after it (ending "rolled back to <commit>" when the VM runs that commit again, healthy).
+# A server that holds only task sandboxes runs it too. Its metadata says so (mh-role). It has no data disk, and a
+# boot script of its own (deploy/vm/boot-server.sh).
 #
 # A deploy whose commit, the one in mh-ref, failed its smoke task or its boot runs it once more
 # (MH_DEPLOY_MODE=rollback, MH_ROLLBACK_FOR smoke or boot) to go back to MH_ROLLBACK_TO, the last commit whose smoke
@@ -32,7 +34,7 @@ if [ "$MODE" = rollback ]; then
   esac
 fi
 report() { curl -fs -X PUT -H "$H" --data "$1" "$MD/guest-attributes/mh/boot" >/dev/null || echo "[startup] could not report: $1"; }
-# result STATUS: the report for boot.sh's exit STATUS: 0 done, 3 rolled back to the commit it replaced, 4 a
+# result STATUS: the report for the boot script's exit STATUS: 0 done, 3 rolled back to the commit it replaced, 4 a
 # rollback that left a service down, anything else failed. A rollback's update replaced the commit that failed, so
 # when going back fails, the VM runs that one again.
 result() {
@@ -59,16 +61,41 @@ if [ "$MODE" = rollback ] && ! [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
   exit 1
 fi
 
+# What this server is for. The main server's metadata names no role, which answers 404, and one that holds only task
+# sandboxes reads "server". A read that fails is tried again. With no answer at all the data disk tells, since only the
+# main server has one: another must never be set up as the main server.
+DEV=/dev/disk/by-id/google-data
+ROLE=
+for wait in 1 2 4 8 0; do
+  case $(curl -s --max-time 10 -o /run/mh-role -w '%{http_code}' -H "$H" "$MD/attributes/mh-role") in
+    200) ROLE=$(cat /run/mh-role) ;;
+    404) ROLE=main ;;
+  esac
+  [ -z "$ROLE" ] || break
+  sleep "$wait"
+done
+[ -n "$ROLE" ] || [ ! -e "$DEV" ] || ROLE=main
+case $ROLE in
+  main) BOOT=boot.sh ;;
+  server) BOOT=boot-server.sh ;;
+  *)
+    echo "[startup] this server's metadata holds '$ROLE' as its role (mh-role), and only 'server' is one. Nothing was changed. Run the deploy again."
+    report "$(result 1)"
+    exit 1
+    ;;
+esac
+
 # The data disk (device name "data" in the release stack) holds Postgres, Temporal's history and run
 # workspaces. A new disk has no file system and gets one; a disk from the last VM is mounted as it is.
-DEV=/dev/disk/by-id/google-data
-STATE=/var/lib/meta-harness
-if ! blkid "$DEV" >/dev/null 2>&1; then
-  mkfs.ext4 -q -F "$DEV"
+if [ "$ROLE" = main ]; then
+  STATE=/var/lib/meta-harness
+  if ! blkid "$DEV" >/dev/null 2>&1; then
+    mkfs.ext4 -q -F "$DEV"
+  fi
+  mkdir -p "$STATE"
+  grep -qs " $STATE " /proc/mounts || mount -o discard,defaults "$DEV" "$STATE"
+  grep -qs "$STATE" /etc/fstab || echo "$DEV $STATE ext4 discard,defaults,nofail 0 2" >>/etc/fstab
 fi
-mkdir -p "$STATE"
-grep -qs " $STATE " /proc/mounts || mount -o discard,defaults "$DEV" "$STATE"
-grep -qs "$STATE" /etc/fstab || echo "$DEV $STATE ext4 discard,defaults,nofail 0 2" >>/etc/fstab
 
 command -v git >/dev/null || { apt-get update -q && apt-get install -y -q git; }
 # The checkout belongs to the mh user and this script runs as root, which git refuses without a
@@ -93,7 +120,7 @@ if ! git -C /opt/meta-harness fetch -q origin "$REF"; then
   exit 1
 fi
 git -C /opt/meta-harness checkout -q -f FETCH_HEAD
-bash /opt/meta-harness/deploy/vm/boot.sh "$REF"
+bash "/opt/meta-harness/deploy/vm/$BOOT" "$REF"
 status=$?
 # A rollback after the smoke task runs the older boot.sh. Before Chatroom it knew nothing of the new
 # slots, so stop them here once the older commit is back. A failed boot may never have installed them.
@@ -103,9 +130,9 @@ if [ "$status" = 0 ] && [ "$MODE" = rollback ] && [ -f /etc/systemd/system/mh-ch
 fi
 case $status in
   0) [ "$MODE" != rollback ] || echo "[startup] $FAILED failed ($WHY): back on $REF" ;;
-  3) echo "[startup] boot.sh failed and rolled back to $MH_PREVIOUS_COMMIT" ;;
-  4) echo "[startup] boot.sh failed and could not roll back to ${MH_PREVIOUS_COMMIT:-a previous commit}" ;;
-  *) echo "[startup] boot.sh failed" ;;
+  3) echo "[startup] $BOOT failed and rolled back to $MH_PREVIOUS_COMMIT" ;;
+  4) echo "[startup] $BOOT failed and could not roll back to ${MH_PREVIOUS_COMMIT:-a previous commit}" ;;
+  *) echo "[startup] $BOOT failed" ;;
 esac
 report "$(result "$status")"
 [ "$status" = 0 ]

@@ -745,6 +745,23 @@ async def test_a_server_is_lost_only_after_its_looks_have_failed_for_a_minute_wi
     assert _lost() == [], "it answers, so its runs go on there"
 
 
+async def test_a_server_that_a_deploy_removes_is_not_told_once_it_holds_no_run(agents, caplog):
+    """The deploy deletes it, so of course it stops answering. One that stops while it still holds a run is told."""
+    for name in (ONE, TWO):
+        _server(name)
+        agents.answers[name] = NO_ANSWER
+    _hold(TWO, 1)
+    with db.connect(autocommit=True) as conn:
+        servers.keep_only(conn, ())
+    await _look()
+    for name in (ONE, TWO):
+        _set(name, "silent_since = now() - interval '61 seconds'")
+    await _look()
+    assert sorted(_lost()) == [ONE, TWO]
+    told = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert len(told) == 1 and told[0].startswith(f"server {TWO} has given no usable answer for a minute")
+
+
 async def test_a_server_that_never_answered_is_not_told(agents, caplog):
     servers.add(ONE, "10.10.1.2")
     agents.answers[ONE] = NO_ANSWER

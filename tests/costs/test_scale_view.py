@@ -196,6 +196,8 @@ def test_an_ask_and_the_change_it_led_to_are_one_resize(conn):
     machine.add(conn, Events(), large, done, small, "x")
     restart.settle(conn, "n2-highmem-32", done)
     restart.ask(conn, "e2-highmem-8", "bo", NOW - timedelta(hours=1))
+    # An ask for the servers that hold only task sandboxes resizes nothing, so it is not among them.
+    restart.ask_servers(conn, {"mh-server-1": "e2-highmem-8"}, "ada", NOW - timedelta(minutes=30))
     events = Events(
         # A drain whose end has no record, then the resize's own, which ends as the VM boots.
         (done - timedelta(days=1), "drain"),

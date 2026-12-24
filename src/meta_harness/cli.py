@@ -220,6 +220,60 @@ def deploy_size(minutes: int | None) -> None:
     _send_what_changed(events)
 
 
+def _servers_there(_: click.Context, __: click.Parameter, value: str | None) -> dict[str, tuple[str, str]] | None:
+    """The added servers a deploy found on Google Cloud, by name: each one's address and machine type."""
+    if value is None:
+        return None
+    try:
+        return {str(name): (one["address"], one["machine_type"]) for name, one in json.loads(value).items()}
+    except (ValueError, AttributeError, TypeError, KeyError) as err:
+        raise click.BadParameter(
+            'give JSON such as {"mh-server-1": {"address": "10.10.1.2", "machine_type": "e2-highmem-8"}}'
+        ) from err
+
+
+@deploy.command("servers")
+@click.option("--keys", default=None, help="Print these servers' keys instead: their names, with commas between them.")
+@click.option(
+    "--there",
+    default=None,
+    callback=_servers_there,
+    help="Record these servers as the ones there are instead: JSON, each name with its address and machine_type.",
+)
+def deploy_servers(keys: str | None, there: dict[str, tuple[str, str]] | None) -> None:
+    """Print the servers that hold only task sandboxes an admin asked for, as JSON, each name with its machine type, and
+    count the deploy's try (costs/restart.py). Prints nothing when no ask is open, and while a server the ask removes
+    still holds a task sandbox: the deploy then keeps the servers there are.
+
+    The deploy runs it over IAP SSH once the main server runs the commit (deploy/vm/servers.sh). It also reads each
+    server's key here, since only the main server holds the secret they are made from (clients.server_key), and says
+    here which servers there are (scheduler/servers.py). A list that leaves out a server that still answers, and that no
+    ask removes, records nothing: this prints why and exits 1."""
+    from datetime import UTC, datetime
+
+    from meta_harness.costs import restart
+    from meta_harness.scheduler import servers
+    from meta_harness.work import Work
+
+    if keys is not None:
+        click.echo(json.dumps({name: clients.server_key(name) for name in keys.split(",") if name}))
+        return
+    with Work.for_deployment("the servers a deploy brings there").run():
+        if there is not None:
+            try:
+                servers.there_are(there)
+            except servers.StillAnswers as err:
+                # On stdout, for the deploy to quote in its issue: SSH writes lines of its own to stderr.
+                click.echo(str(err))
+                raise SystemExit(1) from err
+            click.echo(f"recorded: {', '.join(sorted(there)) or 'no added server'}")
+            return
+        with db.session(autocommit=True) as conn, restart.deciding(conn):
+            wanted = restart.servers_for_deploy(conn, datetime.now(UTC))
+    if wanted is not None:
+        click.echo(json.dumps(wanted, sort_keys=True))
+
+
 @deploy.command("smoke")
 def deploy_smoke() -> None:
     """Run one small task through the deployed system, and exit 1 if it does not end closed (smoke.py)."""

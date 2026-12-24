@@ -13,12 +13,17 @@ then checks from inside it:
 5. this machine's own services (the HTTP Gateway and the control plane), at the run network's gateway address:
    out of reach (deploy/vm/host-firewall.sh)
 
+A server that holds only task sandboxes checks the same before it takes its first run (deploy/vm/boot-server.sh). The
+HTTP Gateway is on the main server there, so the fifth rule is about its sandbox agent and its control listener, which
+is published on its private address: that address must be out of reach too.
+
 Starting the sandbox already checks the fifth rule: the worker reached the
 harness server's /health through the control listener. The sandbox is removed
 at the end. Exits 0 when every check passes.
 """
 
 import asyncio
+import itertools
 import secrets
 import sys
 import urllib.error
@@ -70,6 +75,27 @@ async def _network_gateway(network: str) -> str:
     )  # fmt: skip
     out, _ = await process.communicate()
     return out.decode().strip()
+
+
+def _own_listener(control: str) -> tuple[str, str]:
+    """What listens on this machine for certain, as its name and a URL: the HTTP Gateway, or on a server that has none,
+    the control listener at the address Docker published it on (control)."""
+    gateway = urllib.parse.urlsplit(sandbox.SANDBOX_GATEWAY_URL)
+    if gateway.hostname != "host.docker.internal":
+        return "the control listener", control
+    return "the HTTP Gateway", f"http://127.0.0.1:{gateway.port or 80}/healthz"
+
+
+def _remedy(at: str, own: str | None) -> str:
+    """What to do about a service a sandbox reached at an address of this machine. own: an added server's private
+    address, which the firewall's rule leaves out: no sandbox has a way there while its network is an internal one."""
+    if at == own:
+        return (
+            f"a run's network has a way out to {at}, so it is not an internal one: fix how "
+            "run_service/sandbox.py makes it, then deploy again"
+        )
+    ports = environment.MH_GUARDED_PORTS()
+    return f"run {f'MH_GUARDED_PORTS={ports} ' if ports else ''}deploy/vm/host-firewall.sh"
 
 
 def _answers_here(url: str) -> bool:
@@ -144,25 +170,31 @@ async def main() -> int:
         # This machine's own services listen on every interface. The run network's gateway address is this
         # machine, so without the host firewall a sandbox could open them directly, around the egress proxy.
         host = await _network_gateway(sandbox.network_name(run_id))
-        gateway_port = urllib.parse.urlsplit(sandbox.SANDBOX_GATEWAY_URL).port or 80
-        listening = _answers_here(f"http://127.0.0.1:{gateway_port}/healthz")
-        report(
-            listening, f"the HTTP Gateway answers on this machine at port {gateway_port}, so the next check can tell"
-        )
-        reached = []
-        for port in guarded_ports():
+        name, url = _own_listener(box.proxy)
+        own = urllib.parse.urlsplit(url)
+        report(_answers_here(url), f"{name} answers on this machine at port {own.port}, so the next check can tell")
+        # An added server's private address is this machine too, and its agent and control listener are on it alone.
+        hosts = [host] if own.hostname in ("127.0.0.1", None) else [host, own.hostname]
+        reached: dict[str, list[str]] = {}
+        for at, port in itertools.product(hosts, guarded_ports()):
             # --noproxy: the sandbox's http_proxy would send this to the egress proxy, whose refusal is an answer
             # (curl exit 0), and the check would say nothing about the direct way. 7 is "could not connect" and
             # 28 a timeout: the firewall drops the connection, so curl times out.
             code, out = await _exec(
-                box.name, "curl", "-s", "-o", "/dev/null", "-m", "4", "--noproxy", "*", f"http://{host}:{port}/"
+                box.name, "curl", "-s", "-o", "/dev/null", "-m", "4", "--noproxy", "*", f"http://{at}:{port}/"
             )
             if code not in (7, 28):
-                reached.append(f"{port} (curl exit {code})")
+                reached.setdefault(at, []).append(f"{port} (curl exit {code})")
         report(
             not reached,
-            f"this machine's own services from inside the sandbox, at {host}: "
-            + ("out of reach" if not reached else f"reachable on {', '.join(reached)}; run deploy/vm/host-firewall.sh"),
+            f"this machine's own services from inside the sandbox, at {' and '.join(hosts)}: "
+            + (
+                "; ".join(
+                    f"{at} reachable on {', '.join(ports)}; {_remedy(at, own.hostname)}"
+                    for at, ports in reached.items()
+                )
+                or "out of reach"
+            ),
         )
 
         code, out = await _exec(box.name, "head", "-c", "1", "/proc/self/maps")
