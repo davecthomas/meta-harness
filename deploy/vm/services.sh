@@ -25,7 +25,7 @@ RETIRE_WAIT=${RETIRE_WAIT:-60}
 # port, then stops the other, which closes its socket at once and finishes its calls (src/meta_harness/handover.py):
 # no call waits on a restart. A service's slot runs the release CURRENT names when it starts. A gateway slot runs
 # the release its slot's file names: the gateway's image, by version and digest (deploy/vm/gateway.ref).
-SLOTTED="events tasks planner scheduler"
+SLOTTED="events tasks planner scheduler chatroom"
 # How long a swap waits for the new copy of a service that bids for its lead to lead: the old copy lets it go once
 # its work has ended, within its unit's fifteen-second stop, and the new one takes over what it left.
 LEAD_TRIES=${LEAD_TRIES:-90}
@@ -46,6 +46,7 @@ shared_port() {
     tasks) echo 8302 ;;
     planner) echo 8303 ;;
     scheduler) echo 8304 ;;
+    chatroom) echo 8305 ;;
   esac
   return 0
 }
@@ -367,8 +368,8 @@ swap_slot() {
   log "$name serves from slot $new"
 }
 
-# takes_lead UNIT PORT: waits up to LEAD_TRIES seconds for a copy that bids to lead its service, as the planner and
-# the scheduler do (src/meta_harness/passes.py), to lead once the copy it replaced has stopped. Its /health says
+# takes_lead UNIT PORT: waits up to LEAD_TRIES seconds for a copy that bids to lead its service, as the planner,
+# scheduler and Chatroom do (src/meta_harness/passes.py), to lead once the copy it replaced has stopped. Its /health says
 # whether it leads. A copy whose /health says nothing of a lead passes once it answers; one that stops answering,
 # as after a crash, never passes.
 takes_lead() {
@@ -440,6 +441,13 @@ rollback_slot() {
   unswap "$name" && return 0
   if [ -f "$back/deploy/vm/units/mh-$name@.service" ]; then
     swap_slot "$name" "$@"
+    return $?
+  fi
+  # Chatroom started with slots. A release without its template has no Chatroom to start.
+  if [ "$name" = chatroom ]; then
+    stop_slot mh-chatroom@1
+    stop_slot mh-chatroom@2
+    stopped mh-chatroom@1 && stopped mh-chatroom@2
     return $?
   fi
   back_to_unit "$name"
@@ -519,7 +527,7 @@ install_units() {
 }
 
 # Applies this commit's schema migrations, as the mh-migrate unit does at boot, without touching the unit.
-# Restarting mh-migrate would stop every service that Requires it (events, tasks, planner, scheduler) until
+# Restarting mh-migrate would stop every service that Requires it (events, tasks, planner, scheduler, Chatroom) until
 # it finished, all at once: the console answered nothing for as long as the slowest of them took to stop.
 apply_migrations() {
   sudo -u mh -H bash -c "set -a; . /etc/meta-harness/env; set +a; cd $REL && .venv/bin/mh migrate"

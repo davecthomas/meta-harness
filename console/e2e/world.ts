@@ -544,6 +544,16 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/goals/g-1/removed") return { goal_id: "g-1", issues: [] };
   if (path === "/v1/limits") return { max_parallel: 4, max_sandboxes: 8 };
   if (path === "/v1/repos/health") return repos(world);
+  if (path === "/v1/chatroom/room") return { revision: 1, categories: ["Performance"], agents_available: false, enabled: false, agents: [] };
+  if (path === "/v1/chatroom/entries") {
+    const post = {
+      id: "post", root_id: "post", parent_id: null, seq: 1, at: NOW, repo_id: "github:1", repo_name: "o/r",
+      subject: "Exporting large reports", topic: "Streaming", category: "Performance", kind: "proposal",
+      text: "Write each row as soon as it is ready.", alternative: "Collect the rows before writing the file.",
+      why: "A large report can use all the server's memory.", state: "open", verdict_choices: ["accept", "decline"],
+    };
+    return { entries: world === "empty" ? [] : [post], through: 1, before: null, newer_count: 0, thread_seq: 1, revision: 1 };
+  }
   if (path === "/v1/repos") return { repos: world === "empty" ? [] : [{ name: "o/r" }] };
   if (path === "/v1/activity") {
     return world === "empty"

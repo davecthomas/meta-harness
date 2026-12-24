@@ -77,9 +77,9 @@ export function waitBefore(attempt: number, response?: Response): number {
 // A transient failure is tried again with backoff before the page hears of it. A read is repeated after any of
 // them; a change only when the edge marks it as never sent. Every retry is logged to the browser's console.
 // ends: once it ends, nothing waits for the answer any more (data.ts `forget`), so no further try is sent.
-async function exchange(path: string, init: RequestInit, ends?: AbortSignal): Promise<Response> {
+async function exchange(path: string, init: RequestInit, ends?: AbortSignal, privateRead = false): Promise<Response> {
   const method = (init.method ?? "GET").toUpperCase();
-  const reads = method === "GET" || method === "HEAD";
+  const reads = method === "GET" || method === "HEAD" || privateRead;
   for (let attempt = 1; ; attempt++) {
     ends?.throwIfAborted();
     let response: Response | undefined;
@@ -101,16 +101,23 @@ async function exchange(path: string, init: RequestInit, ends?: AbortSignal): Pr
     }
     ends?.throwIfAborted();
     const wait = waitBefore(attempt, response);
-    console.warn(`${method} ${path.split("?")[0]}: ${response ? response.status : String(failure)}; try ${attempt} of ${retries.attempts} failed, trying again in ${Math.round(wait)}ms`);
+    const reason = response ? response.status : privateRead ? "network error" : String(failure);
+    console.warn(`${method} ${path.split("?")[0]}: ${reason}; try ${attempt} of ${retries.attempts} failed, trying again in ${Math.round(wait)}ms`);
     await new Promise((done) => setTimeout(done, wait));
   }
 }
 
 // ends: stops the tries once it ends (`exchange`).
-export async function call<T>(path: string, init?: RequestInit, ends?: AbortSignal): Promise<T> {
+export function call<T>(path: string, init?: RequestInit, ends?: AbortSignal): Promise<T> {
+  return request(path, init, ends, false);
+}
+
+async function request<T>(path: string, init: RequestInit | undefined, ends: AbortSignal | undefined, privateRead: boolean): Promise<T> {
   const headers = { "Content-Type": "application/json", ...(init?.headers ?? {}) };
-  const response = await exchange(path, { ...init, headers }, ends);
+  const response = await exchange(path, { ...init, headers }, ends, privateRead);
   const text = await response.text();
+  // An old session's late 401 must not sign out the next person.
+  ends?.throwIfAborted();
   let body: any = null;
   try {
     body = text ? JSON.parse(text) : null;
@@ -135,7 +142,7 @@ export async function call<T>(path: string, init?: RequestInit, ends?: AbortSign
 
 // The kinds of change an event names, in the service's own words (CHANGED in src/meta_harness/events/types.py).
 // tests/events/test_changes.py fails this list when the two differ.
-export const KINDS = ["task", "issue", "goal", "plan", "needs", "spend", "report", "repo", "account", "config", "outside", "users", "health", "notices"] as const;
+export const KINDS = ["task", "issue", "goal", "plan", "needs", "spend", "report", "repo", "account", "config", "outside", "users", "health", "notices", "chatroom"] as const;
 export type Kind = (typeof KINDS)[number];
 
 // Something changed: its kinds, and the task and the goal it names when it names one.
@@ -182,6 +189,9 @@ export interface About<T = unknown> {
 // promise, so a page cannot run it. The store runs it (`useData` in data.ts).
 export interface Read<T> {
   readonly path: string;
+  // Read-only searches have no query string. Neither the body nor its in-memory key is a URL or log field.
+  readonly post?: string;
+  readonly key?: string;
   readonly about: About<T>;
   // What the page is given, from what the service sent.
   readonly shape?: (answer: any) => T;
@@ -190,7 +200,11 @@ export interface Read<T> {
 // What a described read answers.
 export type Answer<R> = R extends Read<infer T> ? T : never;
 
-export function read<T>(path: string, about: About<T>, shape?: (answer: any) => T): Read<T> {
+export function read<T>(path: string, about: About<T>, shape?: (answer: any) => T, body?: object): Read<T> {
+  if (body) {
+    const post = JSON.stringify(body);
+    return { path, about, shape, post, key: `${path}\n${post}` };
+  }
   return { path, about, shape };
 }
 
@@ -204,7 +218,9 @@ export function listed<T>(answer: unknown, name: string): T[] {
 
 // Runs a described read, for the store and nothing else. ends: the store forgot the read (data.ts `forget`).
 export function run<T>(described: Read<T>, ends?: AbortSignal): Promise<T> {
-  return call<unknown>(described.path, undefined, ends).then((answer) => (described.shape ? described.shape(answer) : (answer as T)));
+  const { path, post, shape } = described;
+  const init = post ? { method: "POST", body: post, headers: SAVES_NOTHING } : undefined;
+  return request<unknown>(path, init, ends, !!post).then((answer) => (shape ? shape(answer) : (answer as T)));
 }
 
 // What a send's answer means (data.ts `sent`).

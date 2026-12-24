@@ -54,6 +54,8 @@ K_REVISION = Setting("K_REVISION")
 # Where the cost service reads the Google Cloud bill: <project>.<dataset>, or a table or view in one. Unset, there is
 # no cloud cost to read. A deployment sets it at boot (deploy/vm/boot.sh, deploy/README.md).
 MH_BILLING_EXPORT_TABLE = Setting("MH_BILLING_EXPORT_TABLE")
+# The edge forwards room requests here. The worker sends offers and notes to the same service.
+MH_CHATROOM_URL = Setting("MH_CHATROOM_URL", "http://127.0.0.1:8305")
 MH_COMMIT = Setting("MH_COMMIT")
 MH_CONSOLE_ADMINS = Setting("MH_CONSOLE_ADMINS")
 MH_CONSOLE_DEV_IDENTITY = Setting("MH_CONSOLE_DEV_IDENTITY")

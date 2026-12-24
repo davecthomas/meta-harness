@@ -61,6 +61,7 @@ HEALTH = "health"
 HEALTH_BRIEF = "health_brief"
 LOGS = "logs"
 REVIEWERS = "reviewers"
+CHATROOM = "chatroom"
 KILL_SWITCH = "kill_switch"
 VERSION = "version"
 DEPLOYS = "deploys"
@@ -137,6 +138,8 @@ TABLE: dict[str, dict[str, str]] = {
     # Reviewer findings (/v1/reviewers): the route counts only the tasks the asker reads and whose spend they see
     # (tasks/store.py readable_figures), so each reader sees their own, and a Muxxy dev the system goals' too.
     REVIEWERS: _row(READ, READ, READ),
+    # Each person changes only their own room. A sysadmin sees no other room, even on a wide read.
+    CHATROOM: _row(CHANGE, CHANGE, CHANGE),
     # The kill switch (/v1/kill-switch): the banner says it is on and who can lift it.
     KILL_SWITCH: _row(CHANGE, READ, READ),
     # Deploys: the version and commit a person runs (GET /v1/version), which main's public history explains.
@@ -225,6 +228,7 @@ PATHS: dict[str, str] = {
     "/v1/sysadmin/health-brief": HEALTH_BRIEF,
     "/v1/admin/logs": LOGS,
     "/v1/reviewers": REVIEWERS,
+    "/v1/chatroom": CHATROOM,
     "/v1/kill-switch": KILL_SWITCH,
     "/v1/version": VERSION,
     "/v1/admin/deploys": DEPLOYS,
@@ -259,6 +263,8 @@ SYSADMIN_PREFIXES = ("/v1/admin", "/v1/sysadmin")
 # change's push, and the presses on a change that waits for an approval (tasks/service.py loads each with
 # store.get_to_approve, and tasks/approvals.py holds each to who may approve that change).
 CHANGES_ON_READ = frozenset({"/v1/config/skills/source"})
+# Search takes its words in the body to keep them out of URLs and access logs.
+READS_ON_POST = frozenset({"/v1/chatroom/search"})
 APPROVES = frozenset(
     {
         ("POST", "/v1/tasks/{task_id}/merge"),
@@ -324,9 +330,11 @@ def _fits(pattern: str, path: str) -> bool:
 
 def wanted(method: str, path: str) -> str:
     """The level a request needs: read for a method that changes nothing, change for any other, and the level
-    CHANGES_ON_READ or APPROVES says for the requests they list."""
+    CHANGES_ON_READ, READS_ON_POST or APPROVES says for the requests they list."""
     if path in CHANGES_ON_READ:
         return CHANGE
+    if method == "POST" and path in READS_ON_POST:
+        return READ
     if any(method == listed and _fits(pattern, path) for listed, pattern in APPROVES):
         return APPROVE
     return READ if method in READS else CHANGE

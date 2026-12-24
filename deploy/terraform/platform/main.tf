@@ -138,7 +138,7 @@ resource "google_compute_firewall" "edge" {
   target_tags   = ["mh-vm"]
   allow {
     protocol = "tcp"
-    ports    = ["8301-8304"]
+    ports    = ["8301-8305"]
   }
 }
 

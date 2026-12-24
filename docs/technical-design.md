@@ -29,6 +29,7 @@ flowchart TB
 
     subgraph CP["Control plane: decides what to do"]
         PLAN["Planning and supervision<br/><b>Planner and Task Manager</b>"]
+        CHAT["Private discussions and decisions<br/><b>Chatroom</b>"]
         TASKS["Task records<br/><b>Task service</b>"]
         SCHED["Scheduling<br/><b>Scheduler</b>"]
     end
@@ -57,6 +58,7 @@ flowchart TB
     PROV["Model providers<br/><b>Anthropic, OpenAI and others</b>"]
 
     UI -->|goals and decisions| PLAN
+    UI -->|threads and decisions| CHAT
     TRK <-->|issues and progress| PLAN
     PLAN -->|tasks| TASKS
     TASKS -->|ready tasks| SCHED
@@ -117,6 +119,7 @@ This is the usual path for a goal with a plan and automatic merging:
 | Component | Purpose | Code |
 |---|---|---|
 | Planner | Plans goals, turns issues into tasks, and serves configuration and costs | `planner/`, `config/`, `costs/` |
+| Chatroom | Stores each person's discussions and architecture decisions | `chatroom/` |
 | Task Manager | Acts on stuck tasks. Code and events call it `supervisor`. It runs in the planner's process. | `supervisor/` |
 | Task service | Stores each task and its status | `tasks/` |
 | Scheduler | Decides when a task starts, passes on cancels and messages, and owns the kill switch | `scheduler/` |
@@ -132,7 +135,7 @@ The Python packages are in `src/meta_harness/`. [Classes](#classes) lists the ma
 
 ## Muxxy's services
 
-Muxxy's own control plane is four API services and a worker. The **planner** turns goals into tasks. The **task
+Muxxy's own control plane is five API services and a worker. The **planner** turns goals into tasks. The **task
 service** stores them. The **scheduler** decides when they start. The **run service worker** does the work, and the
 **event service** records it. The **Task Manager** runs inside the planner and acts on stuck tasks.
 
@@ -477,7 +480,7 @@ succeed or fail together, and locks.
   one merge run at a time in each repository. Path locks expire after six hours unless the scheduler renews them.
 - **Notifications** tell the event service that new events were saved.
 
-**Connections.** The planner, task service, scheduler, event service and worker connect directly. The edge uses their
+**Connections.** The planner, Chatroom, task service, scheduler, event service and worker connect directly. The edge uses their
 APIs. Temporal and sandboxes do not use this database. [Data model](#data-model) says which package owns what.
 
 **When it fails.** systemd restarts it with the same data. Failed scheduler passes run again, and activities follow
@@ -505,7 +508,7 @@ stores events in Postgres. Current state is in separate tables and is not rebuil
   ([Users](#users)). Admins also see some that belong to nobody, and a sysadmin's read of one goal or task sees its
   events, whoever's it is.
 
-**Connections.** The planner, task service, scheduler and worker send and read events. The worker also forwards
+**Connections.** The planner, task service, scheduler and worker send and read events. Chatroom announces room changes. The worker also forwards
 selected harness events. The console reads history and the live stream through the edge. In the planner and the task
 service one follower reads the live stream for the whole service (`Follower`, `events/following.py`).
 
@@ -701,7 +704,7 @@ sign-in web client must list it as an authorized JavaScript origin (`deploy/READ
   read with its token and the filter and start of the first read. When Google returns a token and no entries, one
   request reads up to five pages. When the limit is reached, the edge answers 409, which the console does not repeat.
 
-**Connections.** The edge calls the planner, task service, event service and scheduler over a private network.
+**Connections.** The edge calls the planner, Chatroom, task service, event service and scheduler over a private network.
 
 **When they fail.** The edge waits about 20 seconds for a restarting service. It tries again if the request never
 reached the service or is safe to repeat. A service that stops gives open requests 5 seconds, then answers each still
@@ -710,6 +713,24 @@ nothing, such as a draft, with `X-MH-Repeatable: 1`. The edge sends a read or a 
 short again once the service is back. One that timed out it sends once, since each try can pay for a model call.
 Otherwise, it asks the user to check before trying again. If the planner is
 down, the edge uses its last user list. With no list, it lets nobody in. Work on the VM continues without the edge.
+
+## Chatroom
+
+Chatroom runs separately on port 8305 (`mh chatroom serve`). The edge forwards `/v1/chatroom` to `MH_CHATROOM_URL`.
+It has its own item in the console's left navigation. Each person, including a sysadmin, sees only their own room.
+Postgres holds every conversation and decision to its owner's row rule. The service checks repo access and identity before a new post.
+
+The repo tabs filter discussions and the searchable log. A reply stays in its thread. Search uses a read-only POST
+so the words stay out of URLs. An account change clears the console's cached reads and drafts.
+`chatroom_changed` announces only the owner and revision. The service retries announcements the event service didn't confirm.
+
+A proposal can stay open indefinitely. Only the owner can settle it in the thread. The service checks the last
+sequence the person read so a new objection gets a hearing. A later decision can replace an acceptance without
+changing the original record. No proposal creates a need or blocks a task.
+
+The octopus in the header uses the same eight moving arms as Help and sign-in. It paddles as it crosses the header
+and slows at each turn. Press the octopus or the fixed pause button to freeze it. Press either again to resume.
+The system's reduced-motion setting keeps it still.
 
 ## Console
 
@@ -3649,7 +3670,7 @@ after the old one ends (`run_service/start.py`).
   runs, and a deploy replaces the proxy whenever it runs another image or allowlist than expected.
 - **Gateway restart:** the gateway waits for running calls, and the harness retries a call the restart refused. The run
   continues on the same grant, with no failed turn and no new run.
-- **Control-plane service restart:** the event service, task service, planner and scheduler keep their state in Postgres
+- **Control-plane service restart:** the event service, task service, planner, Chatroom and scheduler keep their state in Postgres
   and Temporal, so a restart does not stop a running task. Work that runs by the clock keeps when it last started in
   `planner.pass_due` (`passes.due`), so a restart runs none of it before its time. Of two planners side by side in a
   deploy, only one takes it. The hourly follow-up and the daily read of security alerts work this way. They were
@@ -5078,7 +5099,7 @@ forwards the request with its service key. The receiving service checks the key 
 
 - **Keys:** every service path except `/health` needs a bearer key. Settings hold `label:key` pairs, and a bad entry
   stops the service.
-  - `MH_SERVICE_KEYS`: all four services. Full access, unless the request is for a user.
+  - `MH_SERVICE_KEYS`: all five services. Chatroom requires the room owner's identity to read the log.
   - `MH_OPERATOR_KEYS`: planner and scheduler. Every user's data.
   - `MH_TASK_API_KEYS`: task service. Only the caller's own tasks.
 - **Users:** the edge sets `X-MH-Actor` and `X-MH-Role`, and ignores the browser's values. A service calling the task
@@ -5122,6 +5143,7 @@ Each source file lists its routes. A new path prefix also needs an entry in `ROU
 | Service | Source | Who may call it |
 |---|---|---|
 | Task service | `tasks/service.py` | Services, Task API callers and users. Users can't submit tasks |
+| Chatroom | `chatroom/service.py`, `chatroom/api.py` | Users, for their own rooms |
 | Planner | `planner/service.py` and the modules it registers | Services, operator keys and users, each user held to the access table |
 | Configuration, in the planner | `config/api.py` | Every user reads most kinds, the lists a form picks from, and `GET /v1/display`. Admins and operator keys change them |
 | Costs, in the planner | `costs/api.py` | Users see their own model costs. Admins see everything |
@@ -5138,6 +5160,7 @@ services use one database user, so the database doesn't enforce ownership.
 |---|---|
 | `planner` | Goals, issues, plans, reports, users, settings, key IDs and GitHub connections |
 | `tasks` | Tasks, messages and approvals |
+| `chatroom` | Private threads, proposals, decisions, speaker seats, turns, comparison grants and source notes |
 | `scheduler`, `supervisor` | Locks, the kill switch, holds, sandbox slots and each minute's demand; task responsibility and remedies |
 | `run_service` | Runs, routing, reserved budget and base checks |
 | `config`, `costs`, `events` | Configuration versions; daily costs; events and their schemas |
@@ -5294,13 +5317,14 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A user's role changes, or their access ends | `user_role_changed`, `user_deprovisioned` | Muxxy ends what a former Muxxy dev has open on Muxxy's own repo. | Nobody. |
 | A user adds or removes a key or a GitHub connection | `user_key_set`, `user_key_removed`, `github_connected`, `github_disconnected` | Nothing. | The user, in Needs you. |
 | A user signs in for the first time | `user_first_sign_in` | Nothing. | Every sysadmin, in the Inbox. |
+| A user's Chatroom changes | `chatroom_changed` | Only the owner's console reads the room again. | Nobody. |
 | A Muxxy dev's trust level changes | `trust_level_changed` | Nothing. | The dev, in Needs you. The dev, once, when they are first trusted. |
 | A system outside Muxxy goes down or comes back | `outside_observed` | The Task Manager goes on with the tasks that waited on the system. The scheduler holds queued tasks while it is down. | Nobody. |
 | Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin, in Needs you. |
 | System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
 | The server's size changes | `machine_size_changed` | At its next timer turn, the server size plan checks whether the work needs another size. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when auto-scaling resized the server. |
 | A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
-| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, shipped version. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: Chatroom announcements, admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, shipped version. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 
@@ -6438,7 +6462,7 @@ A normal deploy updates the VM by running `boot.sh` over SSH. Postgres, Temporal
    writes still pass.
 3. Rebuild changed images. Replace the gateway only if its commit, its unit or `gateway_serve.py` changed. A new
    gateway starts beside the old one, which finishes its calls.
-4. Restart the event service, task service, planner, scheduler and worker, one at a time. Each must be healthy within
+4. Restart the event service, task service, planner, scheduler, Chatroom and worker, one at a time. Each must be healthy within
    60 seconds. The worker then has 60 more to show in Temporal's list of the `run-task` queue's pollers
    (`worker_polls`): one that crash-loops is active between its crashes, and never polls.
 

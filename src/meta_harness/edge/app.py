@@ -140,6 +140,7 @@ ROUTES: list[tuple[str, str, str]] = [
     ("/v1/reviewers", "MH_TASKS_URL", "http://127.0.0.1:8302"),
     ("/v1/events", "MH_EVENTS_URL", "http://127.0.0.1:8301"),
     ("/v1/kill-switch", environment.MH_SCHEDULER_URL.name, environment.MH_SCHEDULER_URL.default),
+    ("/v1/chatroom", environment.MH_CHATROOM_URL.name, environment.MH_CHATROOM_URL.default),
 ]
 # A deploy restarts each service for a few seconds. A request that cannot connect is tried again for this
 # long: a refused connection means the service never saw it, so even a change is safe to send again.
@@ -220,6 +221,9 @@ def forwarded_path(request: Request) -> str:
 
 def service_only(method: str, path: str) -> bool:
     """Whether a request is one only a control-plane service may make, never a browser."""
+    # Only the worker can ask for an offer or send a note from a run.
+    if path in ("/v1/chatroom/offer", "/v1/chatroom/notes"):
+        return True
     if path == "/v1/events" or path.startswith("/v1/events/"):
         return method in WRITE_METHODS
     # Submitting a task names its repo, which the run service clones and pushes to. Only the planner does it.
@@ -243,6 +247,8 @@ def target_for(path: str) -> str | None:
         return (environment.MH_PLANNER_URL() or "http://127.0.0.1:8303").rstrip("/")
     for prefix, env, default in ROUTES:
         if path == prefix or path.startswith(prefix + "/") or path.startswith(prefix + "?"):
+            if env == environment.MH_CHATROOM_URL.name:
+                return fallback.address(environment.MH_CHATROOM_URL).rstrip("/")
             return environment.by_name(env, default).rstrip("/")
     return None
 
@@ -407,6 +413,8 @@ def create_app(
     directory: Directory | None = None,
     sysadmins: set[str] | None = None,
 ) -> FastAPI:
+    # Check the address at startup without making sign-in depend on a running Chatroom.
+    fallback.address(environment.MH_CHATROOM_URL)
     app_dir = dist or REPO_ROOT / "console" / "dist"
     allowed = operators if operators is not None else operators_from_env()
     admin_list = admins if admins is not None else admins_from_env()

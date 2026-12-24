@@ -136,6 +136,24 @@
     ],
     "type": "object"
   },
+  "chatroom_changed v1": {
+    "additionalProperties": false,
+    "properties": {
+      "owner": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "revision": {
+        "minimum": 1,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "owner",
+      "revision"
+    ],
+    "type": "object"
+  },
   "compacted v1": {
     "additionalProperties": true,
     "properties": {},

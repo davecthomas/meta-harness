@@ -90,11 +90,14 @@ def _told(role: str, area: str, answer: Any) -> bool:
 def test_every_service_holds_every_route_to_the_access_table():
     """Each service's app holds all its routes, its included routers' too, to the table (auth.held_to_table), so a
     route added to any service is held with the rest."""
+    from meta_harness.chatroom.service import create_app as chatroom_app
+
     apps = {
         "planner": _planner(),
         "tasks": tasks_app(Events(), caller_keys={"op": "ops"}, service_keys={"svc": "planner"}),
         "scheduler": scheduler_app(object(), interval=0, operator_keys={"op": "ops"}, service_keys={}),  # type: ignore[arg-type]
         "events": events_app(service_keys={"svc": "planner"}),
+        "chatroom": chatroom_app(service_keys={"svc": "console"}),
     }
     for name, app in apps.items():
         assert any(held.dependency is auth.held_to_table for held in app.router.dependencies), name

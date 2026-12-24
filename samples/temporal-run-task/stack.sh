@@ -422,32 +422,33 @@ restart_gateway() {
   GATEWAY_RESTARTING=1 start_fake_gateway "gateway-restarted.log"
 }
 
-# restart_service NAME: restarts one control-plane service that scripts/services.sh started, and waits for
-# its /health. The service stops the way `services.sh stop` stops it.
-restart_service() {
+# stop_service NAME: stop one service as scripts/services.sh does, and wait until its port is free.
+stop_service() {
   local name=$1 port pid second
   case "$name" in
     events) port=8301 ;;
     tasks) port=8302 ;;
     planner) port=8303 ;;
     scheduler) port=8304 ;;
+    chatroom) port=8305 ;;
     *) log "no control-plane service named $name"; return 1 ;;
   esac
   pid=$(cat "$ROOT/stack/$name.pid" 2>/dev/null) || { log "$name has no pid file in $ROOT/stack"; return 1; }
-  log "restarting $name"
+  log "stopping $name"
   pkill -P "$pid" 2>/dev/null || true
   kill "$pid" 2>/dev/null || true
   for second in $(seq 1 30); do
-    kill -0 "$pid" 2>/dev/null || curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1 || break
+    kill -0 "$pid" 2>/dev/null || curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1 || return 0
     sleep 1
   done
-  "$ROOT/scripts/services.sh" start
+  log "$name did not stop"
+  return 1
 }
 
 # control_plane_down: true once no control-plane service answers, so a new one can take its port.
 control_plane_down() {
   local port
-  for port in 8300 8301 8302 8303 8304; do
+  for port in 8300 8301 8302 8303 8304 8305; do
     ! curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1 || return 1
   done
 }
@@ -832,8 +833,9 @@ cmd_run() {
       run_pid=$!
       wait_for_log "$CANCEL_AT"
       restart_gateway
-      for service in events tasks planner scheduler; do
-        restart_service "$service"
+      for service in events tasks planner scheduler chatroom; do
+        stop_service "$service"
+        "$ROOT/scripts/services.sh" start
       done
       wait "$run_pid" || status=$?
       cat "$RUNS_DIR/$REF/run-start.log"
@@ -846,7 +848,7 @@ cmd_run() {
       ! grep -q 'model call failed' worker.log || { log "a turn failed. See worker.log"; exit 1; }
       "$PY" -m meta_harness.cli task get "$task_id" | grep -q '"status": "ready"' \
         || { log "expected task $task_id to be ready, not stuck"; exit 1; }
-      log "task $task_id finished with one run and no failed turn, across a restart of the gateway, events, tasks, planner and scheduler"
+      log "task $task_id finished with one run and no failed turn, across a restart of the gateway, events, tasks, planner, scheduler and Chatroom"
       ;;
     stack-restart)
       # The VM stops and starts, as a resize does it, while a task is between its runs: its first run opened the pull
@@ -884,7 +886,12 @@ cmd_run() {
       # is the bare repo e2e.sh named in the planner's registry before it started the planner.
       [ -n "${ORIGIN:-}" ] || { log "planned-goal needs ORIGIN, the bare repo in the planner's registry"; exit 1; }
       make_origin "$ORIGIN"
-      "$PY" planned_goal.py "$ORIGIN"
+      # Planning and runs must finish with Chatroom down. Stop only a copy this check started.
+      local status=0
+      if [ -n "${E2E_STARTED_CHATROOM:-}" ]; then stop_service chatroom; fi
+      "$PY" planned_goal.py "$ORIGIN" || status=$?
+      if [ -n "${E2E_STARTED_CHATROOM:-}" ]; then "$ROOT/scripts/services.sh" start; fi
+      return "$status"
       ;;
     *) starter ;;
   esac

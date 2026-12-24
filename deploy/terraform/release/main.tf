@@ -164,6 +164,7 @@ resource "google_cloud_run_v2_service" "edge" {
           MH_TASKS_URL        = "http://${local.vm_ip}:8302"
           MH_EVENTS_URL       = "http://${local.vm_ip}:8301"
           MH_SCHEDULER_URL    = "http://${local.vm_ip}:8304"
+          MH_CHATROOM_URL     = "http://${local.vm_ip}:8305"
           MH_GOOGLE_CLIENT_ID = local.platform.google_client_id
           MH_CONSOLE_ORIGIN   = local.console_origins
           # The edge's own address, which the live event stream uses (Firebase Hosting ends requests at 60s).
