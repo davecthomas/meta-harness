@@ -5154,12 +5154,13 @@ forwards the request with its service key. The receiving service checks the key 
   (`inbound.reads_every_goal`, `Work.reading`, `access_levels.WHILE_READING`). It does when it only reads (`GET`,
   `HEAD` or `OPTIONS`) and is about one goal, task or run (its path or query names `goal_id`, `task_id` or
   `run_id`), or lists every goal's work (`@inbound.lists_every_goal`: `GET /v1/goals`, `GET /v1/activity`,
-  `GET /v1/activity/merged` and `GET /v1/costs/scale/servers`). A service's request reads
-  widely when the user's request it serves did (`X-MH-For-Reading`). Every other list holds the goals their role
+  `GET /v1/activity/merged` and `GET /v1/costs/scale/servers`). A service's request reads widely when the user's
+  request it serves did (`X-MH-For-Reading`). Every other list holds the goals their role
   reads without it: the Tasks page, Search, costs, needs, the Overview and the console's stream of
-  changes. So a goal's page, its Work tab and a task's page read any user's, and only the
-  Goals page, the Repos page's Activity tab and Servers on the Scale and cost page list another user's work. Any other request, and Talk with Muxxy, is a change: another user's goal is none of the sysadmin's there,
-  and answers 404. What is one person's own stays theirs: their keys, settings, GitHub connection, Talk lines and
+  changes. So a goal's page, its Work tab and a task's page read any user's, and only the Goals page, the Repos page's
+  Activity tab and Servers on the Scale and cost page list another user's work. Any other request, and Talk with
+  Muxxy, is a change: another user's goal is none of the sysadmin's there, and answers 404. What is one person's own
+  stays theirs: their keys, settings, GitHub connection, Talk lines and
   Overview report. A goal's needs are those of whoever may change it (`needs.for_reader`), and a read writes nothing
   on the reader's keys for a goal they may not change: no update, narrative, next step or plan collecting. Another
   user's goal page gets no live updates, since the stream is the sysadmin's own; it shows what it read when opened.
@@ -5790,8 +5791,9 @@ both raises an error.
   `costs/vm_use.py`): the sandboxes in use of the most that may be alive, what waits for one (each run that asked for a
   slot and has none, and each queued task held for the limit alone) with when the longest wait began, and the tasks in
   flight. It is a read of its own: every task's change makes it out of date, and the sizes, the demand and the resizes
-  of `GET /v1/costs/scale` are slow to work out. The page reads it every 15 seconds too, as it does Servers below. The page counts the wait up itself. While the scheduler drains, it says
-  who set the drain, why and until when. One line says the most memory a run used of what is kept for it and how many
+  of `GET /v1/costs/scale` are slow to work out. The page reads it every 15 seconds too, as it does Servers below. The
+  page counts the wait up itself. While the scheduler drains, it says who set the drain, why and until when. One line
+  says the most memory a run used of what is kept for it and how many
   sandboxes reached their own limit (`memory`, from `scheduler.sandbox_slot`). Resizes lists each size a person
   or Muxxy asked for and each change of size in the last 90 days, with who asked, how it went and how long no sandbox
   could start (`resizes`, `costs/resizes.py`). That time is the drain around the change, from the scheduler's

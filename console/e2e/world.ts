@@ -396,6 +396,7 @@ function scaleServers(all: ReturnType<typeof tasks>) {
       server("Server 2", 7, "finishing", [run(2, 131)]),
     ],
     waiting: [run(3, 4, { waits: true }), run(4, 1, { waits: true })],
+    waiting_total: 2,
   };
 }
 const SCALE = {
