@@ -928,13 +928,17 @@ def streak(stops: Sequence[Stop], runs: Sequence[Ran] = (), told: Sequence[Told]
     words = conditions.CONDITIONS[condition].words
     found = [stands]
     failures_before = [stop for stop in stops[: stops.index(stands)] if stop.status != CANCELED]
+    cut_off: set[str] = set()
     for stop in reversed(failures_before):
         fell_in = table.condition_of(stop)
         if fell_in == conditions.SYSTEM_DOWN and condition != conditions.SYSTEM_DOWN:
+            # Its runs ended on the outage, whatever they did first, so they got past nothing.
+            cut_off |= {str(run["id"]) for run in stop.runs}
             continue
         since = [each for each in stops[stops.index(stop) + 1 :] if each.at <= found[0].at]
         then = found[0].at
-        ran, heard = [run for run in runs if run.ended_at <= then], [each for each in told if each.at <= then]
+        ran = [run for run in runs if run.ended_at <= then and run.id not in cut_off]
+        heard = [each for each in told if each.at <= then]
         edited = words and None not in (stop.words, found[0].words) and stop.words != found[0].words
         if fell_in != condition or edited or _got_past(stop, since, ran, heard):
             break

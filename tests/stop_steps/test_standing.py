@@ -279,6 +279,10 @@ def test_an_outage_neither_counts_in_the_streak_of_another_condition_nor_breaks_
     first, outage, last = _stop(10, "max_turns"), _stop(20, "GatewayUnavailable"), _stop(30, "max_turns")
     assert streak([first, outage, last]) == [first, last]
     assert streak([outage, _stop(40, "GatewayUnavailable")])[0] is outage, "outages are a streak of their own"
+    ran = [_ran(20, 6, "gateway_unreachable")]
+    first, last = _stop(10, "spend_limit"), _stop(30, "spend_limit")
+    assert streak([first, outage, last], ran) == [first, last], "its run took turns, and then the outage ended it"
+    assert streak([first, outage, last], [*ran, _ran(25, 6)]) == [last], "a run that no outage ended got past it"
 
 
 def test_an_edit_of_the_issue_starts_a_new_streak_only_where_words_can_help():
