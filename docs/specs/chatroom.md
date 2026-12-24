@@ -503,13 +503,15 @@ Start at a random end. Pick a point in the far third, a height and a shallow cur
 Pick 24 to 52 pixels per second for each leg. Slow down, tilt up to 8 degrees, rest for 1 to 5 seconds, then head back.
 One leg in four turns early near the middle. Draw fresh choices at turns only.
 Keep all eight arms flailing through each crossing, as they do when Help opens. Ease into a slow sway at rest.
+Leave a trail of the splash screen's bubbles behind the arms in both directions.
+Each bubble rises from where the octopus released it and fades. Stop releasing bubbles at rest.
 Inset the path by the full reach of the tilted drawing. Refit on resize. Park in the center if there's no room.
 The lane cannot overlap controls or words. Make only the octopus clickable inside it.
 
-Click, tap or use the keyboard on the octopus to freeze it in place, arms and eyes included. Press it again to resume.
+Click, tap or use the keyboard on the octopus to freeze its arms, eyes and bubbles in place. Press it again to resume.
 Keep "Pause motion" and "Resume motion" outside the lane as a stationary way to do the same thing.
 Use `brand/motion.ts` `reducedMotion()` on mount and on preference changes.
-With reduced motion, hide the switch and show the still symbol without a button. Pause the clock on `visibilitychange` and intersection loss.
+With reduced motion, show the still symbol without bubbles or controls. Pause the clock on `visibilitychange` and intersection loss.
 Resume from the same spot without counting hidden time. Call `stop()` on unmount. Never start a second frame loop.
 
 ## Records and delivery
@@ -719,7 +721,7 @@ Use fake model answers, service clients and clocks. Check each rule alone and th
 - Check the feed while reading older replies, reconnect twice and change filters on a phone. No duplicate, lost draft, focus jump or covered button.
 - Lose a decision event, then post a message. One later refresh repairs the thread and log. A burst of 45 matching posts leaves the pinned page still.
 - With fixed random draws, check early turns, rests and resize. Hide the tab, scroll away and request reduced motion. No hidden frames or announcements run.
-- Check the arm shapes well into a crossing. Click the octopus twice. The second click resumes the same stroke in the same spot.
+- Check the arm shapes and bubble trail in both directions. Click the octopus twice. The second click resumes the same stroke and bubbles in place.
 
 ## Out of scope
 

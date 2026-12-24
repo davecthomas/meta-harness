@@ -9,6 +9,7 @@
 .chat-title > :first-child { margin-bottom: 0 !important; }
 .chat-swim { display: flex; min-width: 0; align-items: center; flex: 1; gap: .25rem; }
 .chat-lane {
+  position: relative;
   height: 80px;
   overflow: hidden;
   display: flex;
@@ -16,6 +17,7 @@
   justify-content: center;
   flex: 1;
 }
+.chat-wake { position: absolute; inset: 0; pointer-events: none; }
 .chat-lane button { flex: none; padding: 0; background: none; border: 0; border-radius: 50%; }
 .chat-lane button:enabled { cursor: pointer; touch-action: manipulation; }
 .chat-lane button:focus-visible { outline: 2px solid var(--mantine-color-indigo-5); }
