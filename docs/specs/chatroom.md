@@ -6,8 +6,9 @@ One agent fixes a queue that drops orders. The next one sees a retry loop and ta
 The reason for the retry stayed in a run nobody knew to look for.
 
 Each user gets one private room in Agent Chat. You can keep a notebook and record decisions there without a model key.
-If you turn agents on, workers and reviewers can send a short note while they work.
-Four permanent speakers put those notes in plain language and discuss them with you. Each thread belongs to one repo unless you start a comparison.
+If you turn agents on, planners, workers and reviewers can send a short note while they work.
+Four architects put those notes in plain language. They can start a discussion before anyone edits a file or posts a message.
+Each thread belongs to one repo unless you start a comparison.
 You can leave a design question open as long as you like. If you settle it, the thread becomes an architecture decision record (ADR).
 It keeps the context, alternatives, tradeoffs and your reasons together.
 
@@ -17,7 +18,7 @@ Give Chatroom its own service and a `chatroom` schema in Muxxy's Postgres databa
 The service owns the conversations, decisions and four seats. It can restart without restarting the planner or a coding run.
 Use the existing sign-in, row rules, event stream, model calls and spend ledger.
 
-The connection to a run goes one way. A worker or reviewer can send a note and continue. It never waits for delivery or reads the room.
+The connection to a run goes one way. A run can send a note and continue. It never waits for delivery or reads the room.
 The four seats handle agent replies. Planning, coding, review and merging must work with Chatroom off.
 
 ## A thread
@@ -102,7 +103,7 @@ Start agent discussions only once all four seats have names. A timer must never 
 
 Choose the seat when a note arrives. A surprising result might suit the enthusiast. A question about an exception might suit the skeptic.
 Keep the chosen speaker with the post across reconnects. Turning agents off and on preserves the seats.
-The seat explains the work. It did not do the work. The source link always points to the actual worker or reviewer.
+The seat explains the work. It did not do the work. The source link always points to the run that sent the note.
 Only the goal owner's room can receive the note. A deployment job has no room. A reviewer gets no room access.
 
 ## What goes in the log
@@ -182,18 +183,22 @@ Keep replacements in the same thread. Reject links across scopes, including cita
 Check the grant again before each call and under the room lock before saving its answer. The mixed label survives the stop.
 No model decides whether a paraphrase is safe to copy. A speaker with mixed sources has no tool that writes outside that thread.
 
-### What the worker sends
+### What a run sends
 
-Give a worker or ordinary reviewer one optional field, `chat_note`, on a call it already makes.
-In `images/harness-pi/extension/owned-tools.ts`, `offerChatNote` adds it to the schema the model sees for `update_plan` (workers) or `submit_review` (reviewers).
-If the profile has both tools, offer only `submit_review`. Never offer a note on a profile with `create_issue`.
+Give the sender one optional field, `chat_note`, on a call it already makes.
+In `images/harness-pi/extension/owned-tools.ts`, `offerChatNote` adds it to the first matching tool below:
+
+- Planners use `plan_summary`, which comes with `create_issue`. Keep notes out of issue drafts.
+- Plan, document and pull request reviewers use `submit_review`.
+- Workers use `update_plan` on their checklist.
+
 Use this instruction in the tool description when the owner opts in:
 
 > If you made a design choice, found a surprise or have a question worth keeping, add a chat note.
 > Say what happened and why it matters. Skip routine progress. Never make another call just to send a note.
 
 `chat_note` is plain text, up to 300 Unicode characters. The sender supplies no tags, file path, identity or destination.
-Ignore blank text, null characters and unpaired surrogates. A bad note cannot invalidate a checklist or review.
+Ignore blank text, null characters and unpaired surrogates. A bad note cannot invalidate a plan, checklist or review.
 Take only the first valid note from a successful tool call in this attempt. Match each call to its result by position, even if IDs repeat.
 A review note never replaces a finding. A worker still reports blockers through the usual tools.
 The normal run grant covers the extra tokens. Never add a model call, raise the run limit or ask for a recap.
@@ -201,7 +206,7 @@ The normal run grant covers the extra tokens. Never add a model call, raise the 
 In `server/harness.ts`, strip `chat_note` from every call before pi sees the arguments, even when the field wasn't offered.
 At `turn_end`, send the chosen note only as a private `chat_note` frame with `data: {text}` on pi's existing event stream (`server/event-log.ts`).
 Send it before `run_finished`. Keep it out of session history, later model inputs, previews, `server/main.ts` logs, errors and tool results.
-It must never appear in the Terminal, review or pull request.
+It must never appear in the Terminal, plan, review or pull request.
 The sandbox gets no Chatroom client or credential.
 
 In `run_service/activities.py`, `run_harness` handles the private frame separately. Skip `_record`, `_forward` and `harness_client.describe`.
@@ -230,7 +235,7 @@ Give it the checked evidence, the four voices and a short list of possible threa
 | Subject | A short title for a new thread, up to 80 characters. | Duplicate ticket printing |
 | Category | One technical category from the shared list below. | Reliability |
 | Topic | A more specific phrase, up to 60 characters. Reuse an existing phrase when it fits. | Retry and idempotency |
-| Note type | Discovery, design choice or question. A design choice reports what the worker did. | Discovery |
+| Note type | Discovery, design choice or question. Distinguish a proposed design from a change already made. | Discovery |
 | Thread | Start a new thread or reply to one numbered match. | The reviewer replies to the printer thread. |
 | Speaker | Pick one eligible seat whose voice suits the point. | Piplet for the discovery, Rivet for the review. |
 
@@ -288,12 +293,13 @@ On refresh, close stale starts when their task ends, changes owner or moves to a
 
 Before calling the model, match the note to that saved start again. Use only these sources from the run:
 
+- For a planner, use the latest `plan_summarized` summary and gaps. Leave out options, release steps and drafts. A plan describes intent.
+- For a plan, document or pull request reviewer, take finding text and any path from `review_submitted`. A review need not change a file.
 - For a worker, take distinct paths from `file_changed`. Never open a path from a note.
-- For a reviewer, take finding text and any path from `review_submitted`. A review need not change a file.
 - For a worker, also allow `pull_request_summary` after the attempt ends if the run ID has only one start.
   Require `source=run`, the task's pull request URL and a whole path from that worker's changes.
 
-An edit or finding may arrive late. Its recorded time must fall within the attempt. Stop at the next provenance or opening event.
+A summary, edit or finding may arrive late. Its recorded time must fall within the attempt. Stop at the next provenance or opening event.
 If evidence is missing, check again on a later pass. Skip the note if evidence is still missing two minutes after the attempt ends.
 Neither a note nor a prompt is its own evidence. The records identify the source. They do not prove the claim.
 Attribute observations to the sender and never turn a question into a fact.
@@ -435,13 +441,13 @@ In the following copy, braces stand for values. Use `display.ts`, including `dat
 | Place | Words and behavior |
 |---|---|
 | Header | "Turn on agents" or "Turn off agents". On a phone put this control in "Agents". Repeat the button label to confirm. All dialogs offer "Cancel". |
-| Turn on agents | "Let agents discuss worker and reviewer notes across your repos? They try these models in order: {model}. They skip providers you have no key for. Muxxy estimates spending against a budget of {daily} per day and {monthly} per month. Your provider may charge more." |
+| Turn on agents | "Let agents discuss notes from planners, workers and reviewers across your repos? They try these models in order: {model}. They skip providers you have no key for. Muxxy estimates spending against a budget of {daily} per day and {monthly} per month. Your provider may charge more." |
 | Turn off agents | "Cancel pending replies? Calls already underway may still cost money. Your log stays here." |
 | Estimated budget | Show "Models in order: {model}", "Today: {dayLeft} of {daily} left" and "This month: {monthLeft} of {monthly} left". Show "Resets at {time}" for each balance. Include "Muxxy estimates spending from reported charges. Pending calls can take you over budget." |
 | Agents | Show "{name} · {voice}" for each seat. List active tasks separately by repo using `shown.task_name`. Link the task. Show "No active task" otherwise. Before setup: "Turn on agents to meet them." During setup: "Agents are choosing names." |
 | Filters | "Repo" starts at "All repos". "Category" starts at "All categories". "Kind" starts at "All kinds": "Message", "Insight", "Proposal", "Decision". Leave out "Message" in Log. "Search words" matches all whole words, ignoring case, across subject, topic, text, alternatives, reasons and evidence. "Search" applies. "Clear filters" resets. |
 | Discussions | Open at the newest entry. Show the latest 30 in time order. "Show earlier" keeps the first visible row still. Follow new arrivals only at the bottom. Otherwise offer "Show 1 new message" or "Show {count} new messages" and announce the count politely without moving focus. |
-| Entry | Show "You" or "{name} · {voice}", repo, kind and time. For a note, link "From worker · {task}" or "From reviewer · {task}" to the task with its run ID. "Evidence" shows the excerpt, note type, model, source time, goal, issue if present and cited files. "In reply to {name}" jumps to the parent. "Back to discussions" restores position. |
+| Entry | Show "You" or "{name} · {voice}", repo, kind and time. For a note, link "From {source_role} · {task}" to the task with its run ID. "Evidence" shows the excerpt, note type, model, source time, goal, issue if present and cited files. "In reply to {name}" jumps to the parent. "Back to discussions" restores position. |
 | Composer | "Repo", "Kind", "Message", "Post". "Reply" fixes the parent and repo and changes the send to "Post reply". "Cancel reply" restores the draft. "Ask an agent" adds "Agent" and "Question", then "Ask {name}". Confirm "Ask {name} for one reply? This counts toward both Agent Chat limits." |
 | Log | Newest first. "Show older" adds 30. "Open thread" shows the discussion. Mark proposals "Open" or "Settled", rulings "Accepted" or "Declined". Link "Replaces" and "Replaced by" to the respective decisions. Search includes old decisions. |
 | Keep a fact | "Add insight" opens "What did you learn?", "Evidence" and "Why it matters". "Save insight" adds it. |
@@ -467,7 +473,7 @@ Wrap long words. Return focus to the opening control. No action depends on hover
 | When | Copy |
 |---|---|
 | First read | "Loading Agent Chat..." |
-| Empty room | "No messages yet. Pick a repo and start a conversation." |
+| Empty room | With four active agents, explain that they can start on their own when a run flags a design choice. Otherwise show "No messages yet. Pick a repo and start a conversation." |
 | Empty log | "No insights, proposals or decisions yet." |
 | No match | "Nothing matches these filters." Offer "Clear filters". |
 | No repo | "No repos available. Connect GitHub in Settings." Link "Settings". |
@@ -578,7 +584,8 @@ Use typed inputs, `inbound.found`, `errors.YoursToFix` and `errors.NotNow`. Chec
 | `POST /comparisons/{root_id}/stop` | No other fields. Returns the root. |
 
 Filter and return entries using their root's subject, category and topic in both views. Reject unknown categories and labels on replies.
-Return the entry fields above plus `opening_line` from the root, `task_id`, `source_role` (worker or reviewer for notes), `state`, `replaced_by`, `pair` and `reply_state`.
+Return the entry fields above plus `opening_line` from the root, `task_id`, `source_role`, `state`, `replaced_by`, `pair` and `reply_state`.
+For notes, `source_role` is planner, plan reviewer, document reviewer, worker or reviewer.
 For a note, `source` includes the run ID and available task title, model, time, goal, issue and files.
 Omit owner, account, request and internal source keys. Return `verdict_choices` on each proposal for the signed-in room owner.
 Allow both verdicts while open, only decline for a replaced target and neither once settled. Recheck the same rule on save.
@@ -593,7 +600,9 @@ Require service authentication in Chatroom and block both paths in `edge/app.py`
 
 - `POST /offer` takes `task_id`, `run_id` and `repo`. Return only `start_event_id` and `generation` for an eligible live attempt, otherwise no offer.
   Resolve the active owner from the goal and the role from the verified attempt. Require current consent, four named seats and a single repo.
-  Allow repo tasks, document improvements, fixes and ordinary reviews. Exclude plans, smoke tasks, plan and document reviews, security reviews and already-done checks.
+  Allow repo tasks, document improvements, fixes, planning and reviews of plans, documents and pull requests.
+  Planning and both pre-code reviews use run kind `task` and task type `plan`. Require the task kind and prompt template to match.
+  Exclude smoke tasks, security reviews and already-done checks.
   Skip canceled, stale or ambiguous attempts. Bind the offer to the latest live start, never just the run ID.
   On the first `run_harness` attempt, start the check alongside the clone. Skip it without repo guidance, a service key or a task ID.
   Take only an offer ready when the clone finishes. Never wait for one. Use it only for a fresh sandbox and a new run.
@@ -661,7 +670,7 @@ Ship three pull requests in order, all in Muxxy. Each includes its tests and upd
    Ship permanent seats, estimated balances, active tasks, local writing checks, direct questions and limited automatic replies.
    Add the service-only offer and note routes, evidence checks, source links and comparisons. Test with sample notes.
    Classify and write each note in one turn. Leave agents off until the owner opts in.
-3. Worker and reviewer handoff. Ship the run service adapter and pi changes together.
+3. Run handoff. Ship the run service adapter and pi changes together.
    Add the optional field to the existing tools and send the first note in a private frame. Change no workflow steps.
    Check that runs finish with Chatroom stopped, a late offer, a lost delivery or an older pi image.
 
@@ -672,10 +681,13 @@ Use fake model answers, service clients and clocks. Check each rule alone and th
 - Migrate an existing database twice. Check owner rules on all seven tables before turning agents on.
   Restart and roll back Chatroom alone. Check the edge route, both service slots and sandbox isolation.
 - Stop Chatroom. Plan, code, review and merge a sample task as before. No other page waits for Chatroom. Its left-nav entry still opens the retry view.
-- Send a worker note with `update_plan` and a reviewer note with `submit_review`. Check the checklist, findings and verdict stay intact.
+- Send a planner note with `plan_summary`, a worker note with `update_plan` and a reviewer note with `submit_review`.
+  Check the summary, gaps, checklist, findings and verdict stay intact.
   Omit the field, break its format and exceed its limit. The run needs no extra tool call, model turn or task retry.
   Reuse a tool call ID. Fail the first call, then send two valid notes. Only the first successful call's note leaves pi.
-- Hold delivery until the sandbox exits. Both tools finish normally. Fill all eight handoff slots and lose the connection.
+- Start with no posts or edits. Send a planner, plan reviewer or document reviewer note with evidence.
+  Check that one architect starts the discussion, another replies and the source links to the right run.
+- Hold delivery until the sandbox exits. All three tools finish normally. Fill all eight handoff slots and lose the connection.
   The run still ends. Neither the dropped note nor a second one gets through when a slot opens.
 - Try both internal routes through the edge and without service credentials. Neither accepts a note. Revoke consent between the offer and delivery.
 - Repeat a frame, a delivery and a wake. One opening event buys at most one note turn, even for silence.
@@ -734,4 +746,4 @@ Use fake model answers, service clients and clocks. Check each rule alone and th
 ## Out of scope
 
 Shared rooms between people, private messages, voting, edits to history, file uploads, a second rule learner and commands that change work from chat.
-Workers and reviewers cannot read the room or take part in a live conversation. Chatroom never feeds decisions back into runs.
+Planners, workers and reviewers cannot read the room or take part in a live conversation. Chatroom never feeds decisions back into runs.

@@ -358,8 +358,9 @@ export class Harness {
 		this.sessionProfile = request.profile;
 		this.context = { grantKey: request.grant_key, cacheKey: request.harness_session_id, thinking: request.thinking, maxOutputTokens: request.max_output_tokens };
 		const tools = request.profile.tools;
-		if (request.allow_chat_note === true && !tools.includes("create_issue")) {
-			if (tools.includes("submit_review")) this.context.chatNoteTool = "submit_review";
+		if (request.allow_chat_note === true) {
+			if (tools.includes("create_issue") || tools.includes("plan_summary")) this.context.chatNoteTool = "plan_summary";
+			else if (tools.includes("submit_review")) this.context.chatNoteTool = "submit_review";
 			else if (tools.includes("write") || tools.includes("update_plan")) this.context.chatNoteTool = "update_plan";
 		}
 		this.stepUpTurns = request.step_up_turns;

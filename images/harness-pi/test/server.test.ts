@@ -882,6 +882,7 @@ test("a planning profile decides on existing issues and summarizes its plan, wit
 	assert.equal(events.at(-1)!.data.status, "FINISHED");
 	const offered = (gateway.requests[0]!.body.tools as { name: string }[]).map((tool) => tool.name);
 	assert.equal(["create_issue", "plan_issue", "plan_summary"].every((name) => offered.includes(name)), true);
+	checkNoteOffer(gateway.requests[0]!);
 	assert.deepEqual(
 		events.filter((e) => e.type === "issue_planned").map((e) => e.data),
 		[
@@ -904,6 +905,30 @@ test("a planning profile decides on existing issues and summarizes its plan, wit
 		},
 	]);
 	assert.deepEqual(readdirSync(server.workspace), []);
+	await server.stop();
+	await gateway.close();
+});
+
+test("a planner can send one private note with its summary without changing the plan", async () => {
+	const plan = { summary: "Keep one receipt per order.", gaps: ["How long should receipts last?"] };
+	const gateway = await startGateway((n) => ({
+		body: n === 1 ? turn({
+			finish_reason: "tool_use",
+			tool_calls: [{ id: "summary", name: "plan_summary", input: { ...plan, chat_note: "private-retention" } }],
+			token: "private-token",
+		}) : DONE_TURN,
+	}));
+	const server = await startServer(gateway.url);
+	const profile = { name: "pi-plan", tools: ["read", "create_issue"], max_turns: 10, max_minutes: 5 };
+	await api(server, "POST", "/run", runBody({ profile, allow_chat_note: true }));
+	const events = await eventsUntilFinished(server, "task-1:0");
+	assert.equal(gateway.requests.length, 2);
+	checkNoteOffer(gateway.requests[0]!, "plan_summary");
+	assert.deepEqual(events.filter((e) => e.type === "plan_summarized").map((e) => e.data), [{ ...plan, choices: [], notes: [] }]);
+	assert.deepEqual(events.filter((e) => e.type === "chat_note").map((e) => e.data), [{ text: "private-retention" }]);
+	const visible = events.filter((e) => e.type !== "chat_note");
+	const record = await api(server, "GET", "/record");
+	assert.doesNotMatch(JSON.stringify([visible, record, gateway.requests, server.output()]), /private-/);
 	await server.stop();
 	await gateway.close();
 });

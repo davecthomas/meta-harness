@@ -69,7 +69,7 @@ export interface Entry {
   pair: Pair | null;
   reply_state: string | null;
   task_id: string | null;
-  source_role: "worker" | "reviewer" | null;
+  source_role: "planner" | "plan reviewer" | "document reviewer" | "worker" | "reviewer" | null;
   note_type: string | null;
   source?: {
     run_id?: string;

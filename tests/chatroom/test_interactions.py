@@ -200,3 +200,65 @@ def test_a_service_note_reaches_the_goal_owners_speaker_once_without_returning_r
     assert "Ticket 41" not in page.text + caplog.text and start not in page.text
     assert "Private prompt" not in str(ask.await_args_list)
     assert SECRET not in page.text + caplog.text + str(ask.await_args_list)
+
+
+@pytest.mark.parametrize(
+    ("kind", "template", "role", "event", "payload"),
+    [
+        ("", "plan-v1", "planner", "plan_summarized", {"summary": "No receipt on retry.", "notes": ["Private step"]}),
+        (
+            "plan_review",
+            "plan-review-v1",
+            "plan reviewer",
+            "review_submitted",
+            {"findings": [{"body": "No receipt on retry."}]},
+        ),
+        (
+            "document_review",
+            "document-review-v1",
+            "document reviewer",
+            "review_submitted",
+            {"findings": [{"body": "No receipt on retry."}]},
+        ),
+    ],
+)
+def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
+    records: Records,
+    conn: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    template: str,
+    role: str,
+    event: str,
+    payload: dict,
+) -> None:
+    records.planning(conn, kind)
+    start = records.start("task", template)
+    opening = {**OPENING, "text": f"The {role} flagged a missing receipt on retry."}
+    ask = AsyncMock(side_effect=[opening, REPLY, {"tool": "quiet"}])
+    monkeypatch.setattr(model, "ask", ask)
+    monkeypatch.setattr(model, "status", lambda owner: {"model": "speaker", "problem": None, "day": {}, "month": {}})
+    monkeypatch.setattr(changes, "announce", AsyncMock())
+    owner = {"X-MH-Actor": records.owner, "X-MH-Role": "user"}
+    ids = {"task_id": records.task_id, "run_id": records.run_id}
+    with TestClient(service.create_app(service_keys={"test-key": "worker"})) as http:
+        http.headers["Authorization"] = "Bearer test-key"
+        offer = http.post(f"{URL}/offer", json={**ids, "repo": REPO}).json()
+        assert offer == {"start_event_id": start, "generation": 1}
+        records.add(event, payload)
+        records.end()
+        sent = http.post(f"{URL}/notes", json={**ids, **offer, "text": f"Private note {SECRET}"})
+        assert sent.status_code == 204 and not sent.content
+        [latest] = http.get(f"{URL}/entries", headers=owner).json()["entries"]
+        thread = http.get(f"{URL}/entries", params={"thread_of": latest["root_id"]}, headers=owner)
+    first, reply = thread.json()["entries"]
+    assert first["source_role"] == role and first["source"]["run_id"] == records.run_id
+    assert first["evidence"] == "No receipt on retry." and first["source"]["files"] == []
+    assert reply["parent_id"] == first["id"] and reply["text"] == REPLY["text"]
+    assert reply["seat"] and reply["seat"] != first["seat"]
+    initial, follow_up, quiet = ask.await_args_list
+    assert json.loads(initial.args[4])["sources"] == [{"number": 1, "role": role, "text": first["evidence"]}]
+    assert "Private note" not in thread.text + follow_up.args[4] + quiet.args[4]
+    assert "Private prompt" not in str(ask.await_args_list)
+    assert "Private step" not in str(ask.await_args_list)
+    assert SECRET not in thread.text + str(ask.await_args_list)

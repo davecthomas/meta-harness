@@ -127,6 +127,10 @@ class Records:
     def end(self) -> dict:
         return self.add("attempt_finished", {"attempt": 1, "candidate": "sample-model"})
 
+    def planning(self, conn: Connection, kind: str) -> None:
+        conn.execute("UPDATE tasks.task SET task_type = 'plan', kind = %s WHERE id = %s", (kind, self.task_id))
+        self.task = tasks.get(conn, self.task_id)
+
     async def offer(self) -> dict:
         return await notes.offer(self.task_id, self.run_id, REPO)
 
@@ -322,6 +326,58 @@ async def test_offer_uses_the_task_apis_actual_fields(records: Records, conn: Co
     start = records.start()
     assert (await records.offer())["start_event_id"] == start
     assert await records.send(start) == records.owner
+
+
+@pytest.mark.parametrize(
+    ("kind", "run_kind", "template"),
+    [
+        ("", "task", "repo-task-v7"),
+        ("", "task", "plan-review-v1"),
+        ("plan_review", "task", "plan-v1"),
+        ("plan_review", "task", "document-review-v1"),
+        ("document_review", "review", "document-review-v1"),
+        ("document_review", "review", "review-v9"),
+        ("document_fix", "task", "plan-v1"),
+    ],
+)
+async def test_planning_requires_the_matching_task_and_prompt(
+    records: Records, conn: Connection, kind: str, run_kind: str, template: str
+) -> None:
+    records.planning(conn, kind)
+    records.start(run_kind, template)
+    assert not await records.offer()
+
+
+async def test_planner_can_cite_only_the_latest_summary_and_gaps_during_its_attempt(
+    records: Records, conn: Connection
+) -> None:
+    records.planning(conn, "")
+    start = records.start("task", "plan-v1")
+    assert await records.offer()
+    records.add("file_changed", {"path": "ignore.py"})
+    records.add("review_submitted", {"findings": [{"body": "Not the planner's finding."}]})
+    records.add("issue_drafted", {"body": "Private draft."})
+    assert await records.send(start) == records.owner
+    with records.work.run():
+        assert not await notes.evidence(records.owner, start)
+        records.add("plan_summarized", {"summary": "Superseded."})
+        final = records.add(
+            "plan_summarized",
+            {
+                "summary": f"Store receipts. {SECRET}",
+                "gaps": ["", "Retention?", "Retention?"],
+                "choices": [{"options": ["Private option."]}],
+                "notes": ["Private steps."],
+            },
+        )
+        records.end()
+        records.add("plan_summarized", {"summary": "After the attempt."})
+        summary, gap = await notes.evidence(records.owner, start)
+    assert summary["text"] == "Store receipts. [redacted]"
+    assert gap["text"] == "Open gap: Retention?"
+    assert summary["event_id"] == gap["event_id"] == final["event_id"]
+    assert summary["path"] == gap["path"] == ""
+    assert summary["role"] == gap["role"] == "planner"
 
 
 @pytest.mark.parametrize("finish", ["attempt", "refreshed", "closed", "closed_without_event"])
