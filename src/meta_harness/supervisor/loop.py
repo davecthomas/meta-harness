@@ -759,9 +759,10 @@ class Supervisor:
             owner = await asyncio.to_thread(owners.owner_of_goal, task.get("goal_id"))
             with work.current().paid_by(owner or None).about(task.get("repo")).run():
                 kind, why, model, cost = await self.diagnoser(reason)
-        except user_keys.NoKeys as err:
-            # The goal's owner has no model key: theirs to add, at every level (rules.PERMISSIONS).
-            log.info("task %s: its failure could not be read without a model key: %s", task["id"], err)
+        except user_keys.NoKeys:
+            # The goal's owner has no model key: theirs to add, at every level (rules.PERMISSIONS). The error names them,
+            # so its words stay out of the log.
+            log.info("task %s: its failure could not be read, since its goal's owner has no model key", task["id"])
             return NO_KEY
         except diagnose.DiagnoseError as err:
             # The model that reads failures did not answer. That says nothing about the task: it is read again

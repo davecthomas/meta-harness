@@ -3,6 +3,7 @@
 
 Each test here has the timer far away: a turn runs only for the event given."""
 
+import functools
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -10,16 +11,17 @@ from datetime import UTC, datetime
 from typing import Any
 
 import goal_rows
+import httpx
 import pytest
 from psycopg.rows import dict_row
 
-from meta_harness import db, signals, user_keys, waits
+from meta_harness import db, outside, signals, user_keys, waits
 from meta_harness.events import store as event_store
 from meta_harness.health import checks
 from meta_harness.passes import Woken
 from meta_harness.planner import check_limits, github_api, muxxy_devs, store as goal_store, updates, user_keys_api
 from meta_harness.run_service import checks_again, routing
-from meta_harness.supervisor import first_change, ledger
+from meta_harness.supervisor import diagnose, first_change, ledger
 from meta_harness.supervisor.loop import Supervisor
 from meta_harness.work import Work
 
@@ -614,25 +616,54 @@ async def test_a_model_key_that_its_owner_adds_changes_the_steps_of_their_task_a
     assert _told(world)[said:] == [first] and _steps(first) == ["run_again"]
 
 
+@pytest.fixture
+def models(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
+    """Users pay with their own keys. The model that reads failures answers, and gives each call it got."""
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway")
+    monkeypatch.setenv("GATEWAY_API_KEY", "k")
+    monkeypatch.setattr(user_keys, "enabled", lambda: True)
+    monkeypatch.setattr(user_keys, "_resolve", user_keys_api.resolve)
+    monkeypatch.setattr(user_keys, "_job_profile", None)
+    monkeypatch.setattr(user_keys_api, "_standing", {})
+    monkeypatch.setattr(updates, "settings", lambda: {"model": "claude:test-model"})
+    asked: list[httpx.Request] = []
+
+    def answers(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        data = {"kind": "permanent", "why": ""}
+        return httpx.Response(200, json={"finish_reason": "complete", "data": data, "usd_cost": "0"})
+
+    reads = functools.partial(diagnose.diagnose, transport=httpx.MockTransport(answers))
+    monkeypatch.setattr(diagnose, "diagnose", reads)
+    return asked
+
+
 async def test_a_key_reaches_a_task_whose_failure_no_model_may_read_without_one(
-    world: World, monkeypatch: pytest.MonkeyPatch
+    world: World,
+    models: list[httpx.Request],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ):
-    monkeypatch.setattr(updates, "settings", lambda: {"model": "claude:claude-haiku-5-5"})
-    monkeypatch.setattr(user_keys_api, "standing", lambda email: user_keys_api.NONE)
-
-    async def no_key(reason: str) -> tuple[str, str, str, str]:
-        raise user_keys.NoKeys("add a model key")
-
-    world.supervisor = Supervisor(world.tasks, world.events, Workflows(), world.host, diagnoser=no_key)
+    """No model was asked, so no system failed. No log says whose key is missing."""
+    gave_up: list[str] = []
+    monkeypatch.setattr(outside, "gave_up", lambda system, why="", *_: gave_up.append(system))
+    caplog.set_level("DEBUG", logger="meta_harness")
+    world.supervisor = Supervisor(world.tasks, world.events, Workflows(), world.host)
     first, second = world.two("new_code")
     await world.supervisor.pass_once()
     assert (_saved(first)["condition"], _saved(first)["about"]) == ("no_model_key", {"people": [PAT]})
-    _forget_steps()
+    assert (_saved(first)["situation"], models, gave_up) == ("needs_model_key", [], [])
+    assert PAT not in caplog.text and SAM not in caplog.text
     left = _saved(second)
 
-    await world.hears("user_key_set", actor=PAT, payload={"provider": "anthropic"})
+    user_keys_api._record(PAT, "anthropic", "ref", "WXYZ")
+    try:
+        await world.hears("user_key_set", actor=PAT, payload={"provider": "anthropic"})
+    finally:
+        user_keys_api._forget(PAT, "anthropic")
 
-    assert _saved(first)["steps"] != {} and _saved(second) == left
+    assert len(models) == 1 and _saved(first)["situation"] != "needs_model_key"
+    assert _saved(second) == left
 
 
 async def test_a_turn_that_changes_who_has_the_task_and_its_steps_tells_its_pages_once(world: World):
