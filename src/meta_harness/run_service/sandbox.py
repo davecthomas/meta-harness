@@ -52,6 +52,7 @@ import httpx
 
 from meta_harness import capacity, display, fallback
 from meta_harness.run_service.paths import REPO_ROOT
+from meta_harness.run_service.shared import CONTROL
 from meta_harness import errors
 from meta_harness import environment
 from meta_harness import passes
@@ -819,10 +820,6 @@ async def _docker(*args: str, env: dict[str, str] | None = None) -> tuple[int, s
         raise SandboxError("the docker command is not installed") from err
     out, err = await process.communicate()
     return process.returncode or 0, out.decode(errors="replace"), err.decode(errors="replace")
-
-
-# The main server, by its name among the servers. It holds task sandboxes too, on its own Docker.
-CONTROL = "control"
 
 
 @dataclass(frozen=True)

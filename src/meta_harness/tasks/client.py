@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import builtins
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 
@@ -20,6 +21,12 @@ PAGE = 1000
 # The most goals or tasks one read names (of_goals, of_ids), which keeps the request under the list's limit of 8,000
 # characters of ids.
 NAMED_AT_ONCE = 200
+
+
+def queue_order(task: dict) -> tuple[int, datetime, str]:
+    """What the queue's tasks are sorted by: highest priority, then oldest, then the id. It is the order the task service
+    lists them in (tasks/store.py list_tasks), for tasks that were read in more than one request."""
+    return -task["priority"], datetime.fromisoformat(task["created_at"]), task["id"]
 
 
 class TaskApiError(errors.OutsideError, RuntimeError):
@@ -99,7 +106,7 @@ class TaskClient:
         return self._named("goal_ids", goal_ids)
 
     def of_ids(self, task_ids: builtins.list[str]) -> builtins.list[dict]:
-        """These tasks, highest priority then oldest first, read for NAMED_AT_ONCE at a time. One that is gone, or that
+        """These tasks, read for NAMED_AT_ONCE at a time, so in no one order (queue_order). One that is gone, or that
         whoever the call is for may not read, is left out."""
         return self._named("ids", task_ids)
 

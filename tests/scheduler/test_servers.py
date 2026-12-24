@@ -2,6 +2,7 @@
 slots.py and admission.py). No server is called: a stand-in answers for its sandbox agent."""
 
 import asyncio
+import itertools
 import logging
 from types import TracebackType
 from typing import Any, LiteralString
@@ -824,6 +825,12 @@ def test_a_deployment_with_no_key_for_other_servers_reads_none(monkeypatch):
 
 
 DISK = "why = 'its disk is almost full'"
+FULL: LiteralString = ", disk_free_bytes = 1, disk_bytes = 100"
+# A row after looks that failed, which are too few to lose the server: one just now, and each one for 55 seconds.
+FAILED: LiteralString = f"ready = false, why = '{servers.NO_ANSWER}', silent_at = now(), silent_since = now()"
+FAILING: LiteralString = f"{FAILED} - interval '55 seconds'"
+# A row after a task sandbox that did not start.
+NOT_STARTED: LiteralString = f"ready = false, why = '{servers.NOT_STARTED}: the container is already in use'"
 
 
 @pytest.mark.parametrize(
@@ -831,9 +838,19 @@ DISK = "why = 'its disk is almost full'"
     [
         pytest.param({}, None, "ready", "", id="ready"),
         pytest.param({"ready": False}, DISK, "not_ready", "its disk is almost full", id="not ready"),
-        pytest.param({"ready": False, "answered": 20}, f"why = '{servers.NO_ANSWER}'", "not_ready", servers.NO_ANSWER,
-                     id="one look failed"),
+        pytest.param({"answered": 20}, FAILED, "ready", "", id="one look failed"),
+        pytest.param({"answered": 75}, FAILING, "ready", "", id="its looks fail, not yet for a minute"),
+        pytest.param({"answered": 20}, FAILED + FULL, "not_ready", "its disk is almost full",
+                     id="one look failed, on a full disk"),
+        pytest.param({}, NOT_STARTED, "ready", "", id="a task sandbox did not start on it"),
+        pytest.param({}, NOT_STARTED + FULL, "not_ready", "its disk is almost full",
+                     id="a task sandbox did not start on it, on a full disk"),
         pytest.param({"answered": 61}, None, "not_ready", servers.NOT_HEARD, id="no look was made for a minute"),
+        pytest.param({"answered": 600}, FAILED, "not_ready", servers.NOT_HEARD,
+                     id="the first look for ten minutes failed"),
+        pytest.param({"answered": 130}, f"{NOT_STARTED}, silent_since = now() - interval '110 seconds', "
+                     "silent_at = now() - interval '61 seconds'", "not_ready", servers.NOT_HEARD,
+                     id="a look failed, then none was made for a minute"),
         pytest.param({"commit": "older", "ready": False}, DISK, "updating", "", id="updating, whatever it lacks"),
         pytest.param({"answered": None, "commit": "", "ready": False}, None, "starting", "", id="it never answered"),
         pytest.param({"commit": "older", "emptying_at": "2027-01-01"}, None, "finishing", "",
@@ -863,6 +880,54 @@ def test_a_server_whose_looks_fail_before_it_ever_answered_is_still_starting():
         assert [server.state for server in servers.shown(conn)] == ["ready", "starting"]
 
 
+@pytest.mark.parametrize("main", [COMMIT, ""], ids=["the main server's commit known", "not known, as on a laptop"])
+def test_a_person_is_told_ready_exactly_when_a_new_run_may_start_there(main):
+    """The two cases that differ on purpose are in the table above: one failed look, and a failed start."""
+    _server(CONTROL, room=2, address=None, commit=main)
+    told_ready = 0
+    for ready, commit, answered, emptying, removed in itertools.product(
+        (True, False), (COMMIT, "older", ""), (0, 61, None), (None, "2027-01-01"), (None, "2027-01-01")
+    ):
+        _server(ONE, answered, ready=ready, commit=commit, emptying_at=emptying, removed_at=removed)
+        with db.connect(autocommit=True) as conn:
+            state = {server.key: server.state for server in servers.shown(conn, [ONE])}[ONE]
+        gets_one = servers.places({}, 9).best(CONTROL) == ONE
+        assert (state == "ready") == gets_one, (state, ready, commit, answered, emptying, removed)
+        told_ready += gets_one
+    assert told_ready == (1 if main else 0)
+
+
+def test_an_added_server_says_that_the_main_servers_version_is_not_known():
+    _set(CONTROL, "commit = ''")
+    _server(ONE)
+    with db.connect(autocommit=True) as conn:
+        main, one = servers.shown(conn)
+    assert (main.state, one.state, one.why) == ("ready", "not_ready", servers.NO_VERSION)
+
+
+def test_the_main_server_stays_ready_while_the_scheduler_makes_no_look():
+    """As in a restart: what asks runs on it, so its places are given whenever its row was filled last."""
+    _set(CONTROL, "answered_at = now() - interval '10 minutes'")
+    with db.connect(autocommit=True) as conn:
+        assert [(server.state, server.why) for server in servers.shown(conn)] == [("ready", "")]
+    assert servers.places({}, 9).best() == CONTROL
+
+
+def test_a_server_that_is_gone_is_shown_while_a_run_holds_a_place_on_it():
+    _server(ONE, removed_at="2027-01-01", emptying_at="2027-01-01")
+    _server(TWO, removed_at="2027-01-01", answered=None)
+    with db.connect(autocommit=True) as conn:
+        assert [server.key for server in servers.shown(conn)] == [CONTROL]
+        found = servers.shown(conn, [CONTROL, "mh-server-3", TWO, ONE])
+    assert [(server.key, server.name, server.state, server.why) for server in found] == [
+        (CONTROL, "Main server", "ready", ""),
+        (ONE, "Server 1", "not_answering", ""),
+        (TWO, "Server 2", "not_answering", ""),
+        ("mh-server-3", "Server 3", "not_answering", ""),
+    ], "the last has no row at all"
+    assert (found[1].room, found[3].room) == (7, None)
+
+
 def test_the_servers_are_shown_the_main_one_first_then_by_number_without_the_removed():
     with db.connect(autocommit=True) as conn:
         conn.execute("DELETE FROM scheduler.server")
@@ -884,8 +949,15 @@ def test_the_servers_are_shown_the_main_one_first_then_by_number_without_the_rem
         ]
 
 
-async def test_what_docker_said_of_a_sandbox_that_did_not_start_is_not_shown():
+def test_a_failed_look_and_a_failed_start_keep_new_runs_off_a_server_and_are_not_shown():
+    """Through the functions that write them, and until the server is lost."""
     _server(ONE)
     with db.connect(autocommit=True) as conn:
-        servers.start_failed(conn, ONE, "mh-server-1: the container mh-sandbox-t-1-run-1 is already in use")
-        assert servers.shown(conn)[1].why == servers.NOT_STARTED
+        servers.start_failed(conn, ONE, "the container mh-sandbox-t-1-run-1 is already in use")
+        for _ in range(2):
+            assert [(server.state, server.why) for server in servers.shown(conn)] == [("ready", ""), ("ready", "")]
+            assert servers.places({}, 9).best(CONTROL) is None
+            servers._silent(ONE, "no answer in time")
+        _set(ONE, "silent_since = now() - interval '61 seconds'")
+        servers._silent(ONE, "no answer in time")
+        assert servers.shown(conn)[1].state == "not_answering"

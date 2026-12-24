@@ -50,6 +50,13 @@ GRACE_MINUTES = 10
 IS_SMOKE = (
     "EXISTS (SELECT 1 FROM scheduler.repo_area_lock l WHERE l.task_id = slot.task_id AND l.repo = %(smoke_repo)s)"
 )
+# Each queued task that waits for a free sandbox and nothing else (holds.py, `system_parallel`), and since when. The pass
+# that starts one keeps its first run's slot at once and drops the hold only at its end, so a task with a slot, or a run
+# that asks for one, is left out: it waits in the queue no more.
+QUEUED_FOR_ONE: LiteralString = (
+    "SELECT hold.task_id, hold.since FROM scheduler.task_hold hold WHERE hold.kind = 'system_parallel' AND NOT EXISTS "
+    "(SELECT 1 FROM scheduler.sandbox_slot slot WHERE slot.task_id = hold.task_id AND slot.released_at IS NULL)"
+)
 # Whether a slot's task is in flight: it holds a lock row from its start until its run ends.
 IN_FLIGHT = "EXISTS (SELECT 1 FROM scheduler.repo_area_lock l WHERE l.task_id = slot.task_id)"
 
@@ -246,18 +253,24 @@ def standing() -> Standing:
             f"WHERE slot.given_at IS NOT NULL AND slot.released_at IS NULL AND NOT {IS_SMOKE} GROUP BY 1, 2",
             names,
         ).fetchall()
-        waiting = conn.execute(
-            f"SELECT run_id, task_id, workflow_id, {IS_SMOKE}, server, not_on, asked_at "
-            "FROM scheduler.sandbox_slot slot "
-            "WHERE slot.given_at IS NULL AND slot.released_at IS NULL ORDER BY server IS NULL, asked_at, run_id",
-            names,
-        ).fetchall()
+        waiting = waiting_runs(conn)
     held: dict[str | None, int] = {}
     on: dict[str, set[str]] = {}
     for task_id, server, runs in rows:
         held[task_id] = held.get(task_id, 0) + len(runs)
         on.setdefault(server, set()).update(runs)
-    return Standing(held, [WaitingRun(*row) for row in waiting], on)
+    return Standing(held, waiting, on)
+
+
+def waiting_runs(conn: psycopg.Connection) -> list[WaitingRun]:
+    """The runs that asked for a slot and have none, a deploy's smoke task's among them: first those whose server
+    stopped, then the longest-waiting."""
+    rows = conn.execute(
+        f"SELECT run_id, task_id, workflow_id, {IS_SMOKE}, server, not_on, asked_at FROM scheduler.sandbox_slot slot "
+        "WHERE slot.given_at IS NULL AND slot.released_at IS NULL ORDER BY server IS NULL, asked_at, run_id",
+        {"smoke_repo": _smoke_repo()},
+    ).fetchall()
+    return [WaitingRun(*row) for row in rows]
 
 
 def placed() -> dict[str, list[str]]:
@@ -287,13 +300,13 @@ def waiting(conn: psycopg.Connection) -> int:
 
 def waits(conn: psycopg.Connection) -> tuple[int, datetime | None]:
     """What waits for a free sandbox and nothing else, with when the longest of those waits began, None when nothing
-    waits: each run that asked for a slot and has none, and each queued task held for the limit alone (holds.py,
-    `system_parallel`). A deploy's smoke task's are left out. Every page that says how full the VM is reads this."""
+    waits: each run that asked for a slot and has none, and each queued task held for the limit alone (QUEUED_FOR_ONE).
+    A deploy's smoke task's are left out. Every page that says how full the VM is reads this."""
     row = conn.execute(
         "SELECT count(*), min(since) FROM ("
         "SELECT slot.asked_at AS since FROM scheduler.sandbox_slot slot WHERE slot.given_at IS NULL "
         f"AND slot.released_at IS NULL AND NOT {IS_SMOKE} "
-        "UNION ALL SELECT since FROM scheduler.task_hold WHERE kind = 'system_parallel') AS waits",
+        f"UNION ALL SELECT since FROM ({QUEUED_FOR_ONE}) AS queued) AS waits",
         {"smoke_repo": _smoke_repo()},
     ).fetchone()
     return (int(row[0]), row[1]) if row else (0, None)
@@ -301,9 +314,7 @@ def waits(conn: psycopg.Connection) -> tuple[int, datetime | None]:
 
 def queued_for_one(conn: psycopg.Connection) -> dict[str, datetime]:
     """Each queued task that waits for a free sandbox and nothing else, with since when: the second half of `waits`."""
-    return dict(
-        conn.execute("SELECT task_id, since FROM scheduler.task_hold WHERE kind = 'system_parallel'").fetchall()
-    )
+    return dict(conn.execute(QUEUED_FOR_ONE).fetchall())
 
 
 def _count(conn: psycopg.Connection, which: LiteralString) -> int:

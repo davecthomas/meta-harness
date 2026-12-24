@@ -78,6 +78,18 @@ def is_base_checks(run_id: str) -> bool:
     return run_id.endswith("-base")
 
 
+# The main server, by its name among the servers. It holds task sandboxes too, on its own Docker.
+CONTROL = "control"
+
+
+def server_said(name: str) -> str:
+    """A server's name for people, on every page that names one: "Main server", or "Server 2" for mh-server-2."""
+    if name == CONTROL:
+        return "Main server"
+    number = name.rpartition("-")[2]
+    return f"Server {number}" if number.isdecimal() else name
+
+
 # How a document review task's title starts (planner/document_review.py Document.title). Prepare reads it only for a
 # run workflow that started before every task stored its kind (activities._kind_before_kinds); every other run's kind
 # says.
