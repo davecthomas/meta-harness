@@ -5,7 +5,7 @@ from collections.abc import Collection
 from datetime import date, datetime
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any, LiteralString, Protocol
+from typing import Any, LiteralString, Protocol, cast
 
 import psycopg
 from psycopg.rows import TupleRow, dict_row, tuple_row
@@ -1983,3 +1983,11 @@ def waits_of_links(conn: psycopg.Connection, refs: list[str], task_ids: list[str
             "WHERE ref = ANY(%s) OR task_id = ANY(%s)",
             (refs, task_ids),
         ).fetchall()
+
+
+def repos_of_own(conn: psycopg.Connection, goal_ids: list[str], user: str) -> dict[str, list[str]]:
+    """The repos of those of these goals that the user owns, by goal id. Another person's goal is left out, and so is a
+    sysadmin goal (owners.OWN_SQL). user: their email in lower case."""
+    query = f"SELECT id, repos FROM planner.goal WHERE id = ANY(%s) AND {owners.OWN_SQL.format(user='%s')}"
+    # OWN_SQL is the code's own text; the user and the ids are parameters.
+    return dict(conn.execute(cast(LiteralString, query), (goal_ids, user)).fetchall())

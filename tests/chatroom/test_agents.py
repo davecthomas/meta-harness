@@ -184,6 +184,21 @@ def test_a_second_pick_uses_the_next_free_name_and_voice(room: Room) -> None:
 
 
 @pytest.mark.db
+def test_no_name_offered_is_the_owners_first_name_or_github_login(room: Room, conn: Connection) -> None:
+    with db.session() as asked:
+        assert {"Quill", "Rivet"} <= set(voices.choices(asked, room.owner)["names"])
+    conn.execute(
+        "INSERT INTO planner.console_user (email, invited_by, status, first_name) VALUES (%s, 'test', 'active', 'Quill')",
+        (room.owner,),
+    )
+    conn.execute(
+        "INSERT INTO planner.github_connection (identity, login) VALUES (%s, 'rivet-42')", (room.owner.upper(),)
+    )
+    with db.session() as asked:
+        assert not {"Quill", "Rivet"} & set(voices.choices(asked, room.owner)["names"])
+
+
+@pytest.mark.db
 async def test_direct_questions_go_first_without_inviting_a_reply_to_a_plain_message(room: Room) -> None:
     await room.enable()
     room.post("Retry once.", "insight")
