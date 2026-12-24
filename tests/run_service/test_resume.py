@@ -410,11 +410,12 @@ async def test_a_base_brought_in_again_and_again_before_the_merge_is_no_new_work
 
 
 @pytest.mark.parametrize(
-    ("stood", "same", "work", "compared"),
+    ("stood", "moved", "work", "compared"),
     [
         pytest.param(Commits("c5", "c4"), None, "c4", False, id="the head did not move"),
-        pytest.param(Commits("c3", "c2"), True, "c2", True, id="a person merged the base in"),
-        pytest.param(Commits("c3", "c2"), False, "c5", True, id="a person pushed work"),
+        pytest.param(Commits("c3", "c2"), [], "c2", True, id="a person merged the base in"),
+        pytest.param(Commits("c3", "c2"), ["a.py"], "c5", True, id="a person pushed work"),
+        pytest.param(Commits("c3", "c2"), None, "c5", True, id="only a part could be compared"),
         pytest.param(Commits("c3", "c2"), CodeHostError("GitHub answered 502"), "c5", True, id="nobody can compare"),
         pytest.param(None, None, "c5", False, id="the task's row does not say"),
         pytest.param(RuntimeError("the store is down"), None, "c5", False, id="the store cannot say"),
@@ -424,7 +425,7 @@ async def test_a_resume_keeps_the_last_commit_of_work_unless_a_newer_one_changed
     monkeypatch,
     caplog,
     stood: Commits | Exception | None,
-    same: bool | Exception | None,
+    moved: list[str] | Exception | None,
     work: str,
     compared: bool,
 ):
@@ -436,19 +437,22 @@ async def test_a_resume_keeps_the_last_commit_of_work_unless_a_newer_one_changed
             raise answer
         return answer
 
-    async def same_diff(repo: str, base: str, before: str, after: str) -> object:
+    async def moved_files(repo: str, base: str, before: str, after: str) -> object:
         asked.append((repo, base, before, after))
-        return answered(same)
+        return answered(moved)
 
     monkeypatch.setattr(base_activities, "_stood_at", lambda task_id, pr_url: answered(stood))
-    monkeypatch.setattr(code_hosts.GitHub, "same_diff", staticmethod(same_diff))
+    monkeypatch.setattr(code_hosts.GitHub, "moved_files", staticmethod(moved_files))
 
     with caplog.at_level(logging.WARNING):
         got = await base_activities.stands_at("t-1", REPO, "main", PR, "c5")
+        known = await base_activities.known_at("t-1", REPO, "main", PR, "c5")
 
     assert got == Commits("c5", work)
-    assert asked == ([(REPO, "main", "c3", "c5")] if compared else [])
-    unread = [said for said in (stood, same) if isinstance(said, Exception)]
+    unsaid = isinstance(stood, Exception) or (compared and not isinstance(moved, list))
+    assert known == (None if unsaid else got), "what nobody could compare is no known answer"
+    assert asked == ([(REPO, "main", "c3", "c5")] * 2 if compared else [])
+    unread = [said for said in (stood, moved) if isinstance(said, Exception)]
     assert all(any(str(said) in r.getMessage() for r in caplog.records) for said in unread), "the log says why"
 
 

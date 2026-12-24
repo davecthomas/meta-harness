@@ -1393,10 +1393,7 @@ async def _watch_pull_requests(
             pull = await host.read_pull_request(repo, number)
             if pull.state in ("open", "draft"):
                 if await _record_checks(goal, task, pull, host, events):
-                    # A person may have pushed since the task's last status. Its next stop, such as a cancel, says the
-                    # work that these checks ran on, so what they passed is known as newer than what failed before.
-                    at = await stands_at(task, pull)
-                    await asyncio.to_thread(tasks.pull_stands, task["id"], task["pr_url"], at.head, at.work)
+                    await _keep_stand(task, pull, tasks)
             else:
                 await end_by_pull_request(goal, task, pull, tasks, events, result)
         except (CodeHostError, TaskApiError) as err:
@@ -1519,9 +1516,25 @@ async def _record_checks(goal: dict, task: dict, pull: PullRequest, host: code_h
     return True
 
 
-async def stands_at(task: dict, pull: PullRequest) -> stops.Commits:
-    """Where the task's pull request stands at the head this read found, which no workflow of the task may have seen."""
-    return await base_activities.stands_at(task["id"], pull.repo, pull.base, task["pr_url"], pull.head_sha)
+async def stands_at(task: dict, pull: PullRequest) -> stops.Commits | None:
+    """Where the task's pull request stands at the head this read found, which no workflow of the task may have seen.
+    None when that could not be worked out."""
+    return await base_activities.known_at(task["id"], pull.repo, pull.base, task["pr_url"], pull.head_sha)
+
+
+async def _keep_stand(task: dict, pull: PullRequest, tasks: TaskClient) -> None:
+    """Keep the work that settled checks ran on. A person may have pushed since the task's last status, and its next
+    stop, such as a cancel, says what those checks passed as newer than what failed before. Only the record of a later
+    stop reads it, so a failure to keep it changes nothing of the sweep, and the next sweep tries again."""
+    at = await stands_at(task, pull)
+    if at is None:
+        return
+    try:
+        await asyncio.to_thread(tasks.pull_stands, task["id"], task["pr_url"], at.head, at.work)
+    except errors.OutsideError as err:
+        log.info(
+            "where the pull request of %s stands was not kept, and the next sweep tries again: %s", task["id"], err
+        )
 
 
 async def end_by_pull_request(
@@ -1537,9 +1550,10 @@ async def end_by_pull_request(
     await record_pull_request_end(goal, task, pull, events)
     stands: dict[str, str] = {}
     if status == stops.CANCELED and pull.head_sha:
-        # A person may have pushed since the task's last status, and its stop says what work was closed.
+        # A person may have pushed since the task's last status, and its stop says what work was closed. When that
+        # cannot be worked out, the stop says the last work the task's row knows.
         at = await stands_at(task, pull)
-        stands = {"pull_head": at.head, "work_sha": at.work}
+        stands = {"pull_head": at.head, "work_sha": at.work} if at is not None else {}
     await asyncio.to_thread(tasks.set_status, task["id"], status, reason, **stands)
     (result.merged if status == "closed" else result.canceled).append(task["id"])
 
