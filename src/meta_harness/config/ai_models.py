@@ -139,8 +139,8 @@ JOBS: tuple[Job, ...] = (
     ),
 )
 BY_KEY = {job.key: job for job in JOBS}
-# The jobs added after documents were saved: a saved document may lack them, and their services keep the file's
-# model until it names one. Every other job must be in a document.
+# The jobs added after documents were saved: a saved document may lack them, and `upgraded` adds each with the
+# default model config/planner.json names. Every other job must be in a document.
 ADDED_LATER = ("health_issue", "health_check", "talk", "chatroom")
 JOB_KEYS = tuple(BY_KEY)
 
@@ -198,18 +198,25 @@ def _tier_models(tier: dict[str, Any]) -> list[str]:
 
 
 def upgraded(document: dict[str, Any]) -> dict[str, Any]:
-    """Show the model Chatroom uses for older versions and convert the old top-level `allowed` list.
-    A list already there stays, even when empty."""
+    """Show the default model of each job in ADDED_LATER that an older document does not list, and convert the
+    old top-level `allowed` list. A job the document lists stays as saved, even when it has no model (off). A job
+    with no default model in config/planner.json is left out, and shows as off. A list already there stays."""
     if not isinstance(document, dict):
         return document
     jobs = document.get("jobs")
-    if isinstance(jobs, dict) and "chatroom" not in jobs:
+    if isinstance(jobs, dict):
+        missing = [key for key in ADDED_LATER if key not in jobs]
         # Without the inherited choice the form would say the job was off and offer no way to clear it.
-        section = planner_file().get("chatroom")
-        if isinstance(section, dict):
-            job = _calls(_model(section.get("engine"), section.get("model")))
-            job["allowed"] = list(job["models"])
-            document = {**document, "jobs": {**jobs, "chatroom": job}}
+        planner = planner_file() if missing else {}
+        added = {}
+        for key in missing:
+            section = planner.get(key)
+            if isinstance(section, dict):
+                job = _calls(_model(section.get("engine"), section.get("model")))
+                if job["models"]:
+                    added[key] = {**job, "allowed": list(job["models"])}
+        if added:
+            document = {**document, "jobs": {**jobs, **added}}
     if "allowed" not in document:
         return document
     changed = json.loads(json.dumps(document))
@@ -372,7 +379,7 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[s
             reasons.append(f"jobs.{key} is not a job. The jobs are {', '.join(JOB_KEYS)}")
     for job in JOBS:
         mine = jobs.get(job.key)
-        # A document saved before the job was added has none, and its service keeps the file's model.
+        # A document saved before the job was added has none, and `upgraded` adds it before this check.
         if job.key not in jobs and job.key in ADDED_LATER:
             continue
         if not isinstance(mine, dict) or not isinstance(mine.get("models"), list):
