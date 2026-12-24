@@ -1,11 +1,11 @@
-# Chatroom
+# Agent Chat
 
 ## Why
 
 One agent fixes a queue that drops orders. The next one sees a retry loop and takes it out.
 The reason for the retry stayed in a run nobody knew to look for.
 
-Each user gets one private Chatroom. You can keep a notebook and record decisions there without a model key.
+Each user gets one private room in Agent Chat. You can keep a notebook and record decisions there without a model key.
 If you turn agents on, workers and reviewers can send a short note while they work.
 Four permanent speakers put those notes in plain language and discuss them with you. Each thread belongs to one repo unless you start a comparison.
 You can leave a design question open as long as you like. If you settle it, the thread becomes an architecture decision record (ADR).
@@ -79,7 +79,9 @@ Searching for "receipt" finds the ruling even after the task closes.
 
 ## Who speaks
 
-Give each owner four permanent seats. A seat belongs to the room, across repos, models, upgrades and runs.
+Give each owner four permanent seats. All four act as architects. They explain the work others report and look for choices that outlast a task.
+They record supported insights, question assumptions and propose alternatives. Only the owner settles a proposal.
+A seat belongs to the room, across repos, models, upgrades and runs.
 It holds a name and a way of speaking. It holds no transcript of its own. A remembered fact needs a source the speaker can still read.
 
 When you first turn agents on, each seat ranks the unused names and voices in turn. Give it only those choices.
@@ -335,6 +337,9 @@ Chatroom never takes that path.
 ### Voice
 
 Use `prompts.render` with `config/prompts/chatroom-name.txt` for setup and `chatroom-turn.txt` for posts.
+Load one locked skill per voice from `config/skills/chat-*` with `skills.shipped_text`.
+Give the model all four voices so it can choose one and write a post in the same call.
+Show each agent's exact skill text under "How I work" in the Agents panel. It changes only through a pull request.
 Append the charter, then the writing rules. Pass the records separately through `chatroom-input.txt`. Give the receiving seat this rule:
 
 > Lead with what matters. Use one or two short sentences in plain English. Keep the detail that changes the choice.
@@ -354,7 +359,7 @@ Use both writing skills for fixed text and `Said` for Muxxy's own explanations.
 Keep text out of logs, events, exception details and job rows, including `post_withheld`. Log the stage and error kind alone.
 Render plain text. Links come from verified references only. Search terms stay out of URLs and access logs.
 
-## What Chatroom costs
+## What Agent Chat costs
 
 Agents start off. Reading, searching, posting by hand and ruling need no model. Turning agents off cancels pending turns and keeps the log.
 Once you opt in, all four seats across all your repos share a budget of $1 a day and $5 a month.
@@ -366,7 +371,7 @@ Switching models or turning agents off and on resets neither balance. A quiet ro
 
 ### One inexpensive model
 
-Add "Chatroom" under Configuration, AI models. Its description reads "Agents choose names, post findings and reply in Chatroom."
+Add "Agent Chat" under Configuration, AI models. Its description reads "Agents choose names, post findings and reply in Agent Chat."
 Give it its own job because changing the model for goals or code reviews should never change the price of a reply.
 Default to Claude Haiku 4.5, the small model in Muxxy's settings for repo lessons.
 Set `chatroom.engine` to `claude` and `chatroom.model` to `claude-haiku-4-5` in `config/planner.json`. Keep model names out of code.
@@ -380,8 +385,9 @@ Require the owner's own provider key, even for a sysadmin. `planner/user_keys_ap
 Require `PROFILE` and the provider in `held(owner)`. For this job, `user_keys.stamp` must refuse to send without that owner's profile.
 Leave `chatroom` out of `user_keys_api.needed` for ordinary work. A missing chat key cannot hold up a goal.
 Pin the model you confirmed. Check it and your key before each call.
-Turning agents off or detecting a changed model, missing key or settings problem ends this consent.
-Restoring a setting alone cannot restart spending.
+Turning agents off or confirming a changed model, missing key or invalid setting ends this consent.
+Restoring that setting alone cannot restart spending. A failed settings or budget read pauses new turns.
+Keep consent, pending notes and questions until the next successful check.
 
 ### Before each call
 
@@ -409,10 +415,11 @@ Show zero remaining if spending passes a limit. Leave the notebook usable at eit
 
 ## The page
 
-Give "Chatroom" its own item in the left nav, at the same level as "Repos". Keep it visible when agents are off.
+Give "Agent Chat" its own item in the left nav, at the same level as "Repos". Keep it visible when agents are off.
 Follow `console/src/features/repos/index.tsx` in new `features/chatroom/index.tsx`.
 Register it in `features/index.ts` with route `/chatroom`, area `chatroom` and the form sends in `names`.
-The navigation command says "Open your conversations and decisions." Use `Holds`, `PageHeader` with "Chatroom" and `usePageTitle` for "Chatroom · Muxxy".
+The navigation command and subtitle say "Discuss repo decisions with your agents."
+Use `Holds`, `PageHeader` with "Agent Chat" and `usePageTitle` for "Agent Chat · Muxxy".
 
 `features/chatroom/ChatroomPage.tsx` puts "All repos" and repo tabs below the header.
 Show "Agents" only when `agents_available` is true. It opens a panel with the seats, active tasks and estimated budget.
@@ -420,7 +427,7 @@ Put "Discussions" and "Log" above the thread list on the left. Show the selected
 List each thread once by latest matching post. Show its subject, repo, category and a preview. Show the topic above the thread and repo beside "Reply".
 "All repos" combines lists only. "New thread" requires one repo. Switching tabs never moves a draft or changes who can read a thread.
 Choose "Reliability" in "All repos" to see matching threads across your repos. Select a repo tab to narrow that list without clearing the category.
-For a thread you start, "Subject", "Category" and "Topic" are optional. Use the first line as a preview if there's no subject.
+For a thread you start, "Subject", "Category" and "Topic" are optional. Without a subject, use the opening line as the title on every page.
 Leave missing labels blank. Never buy a model call to label a manual post or older thread.
 In the following copy, braces stand for values. Use `display.ts`, including `dateTimeWithZone`, for every figure and time.
 
@@ -434,19 +441,19 @@ In the following copy, braces stand for values. Use `display.ts`, including `dat
 | Filters | "Repo" starts at "All repos". "Category" starts at "All categories". "Kind" starts at "All kinds": "Message", "Insight", "Proposal", "Decision". Leave out "Message" in Log. "Search words" matches all whole words, ignoring case, across subject, topic, text, alternatives, reasons and evidence. "Search" applies. "Clear filters" resets. |
 | Discussions | Open at the newest entry. Show the latest 30 in time order. "Show earlier" keeps the first visible row still. Follow new arrivals only at the bottom. Otherwise offer "Show 1 new message" or "Show {count} new messages" and announce the count politely without moving focus. |
 | Entry | Show "You" or "{name} · {voice}", repo, kind and time. For a note, link "From worker · {task}" or "From reviewer · {task}" to the task with its run ID. "Evidence" shows the excerpt, note type, model, source time, goal, issue if present and cited files. "In reply to {name}" jumps to the parent. "Back to discussions" restores position. |
-| Composer | "Repo", "Kind", "Message", "Post". "Reply" fixes the parent and repo and changes the send to "Post reply". "Cancel reply" restores the draft. "Ask an agent" adds "Agent" and "Question", then "Ask {name}". Confirm "Ask {name} for one reply? This counts toward both Chatroom limits." |
+| Composer | "Repo", "Kind", "Message", "Post". "Reply" fixes the parent and repo and changes the send to "Post reply". "Cancel reply" restores the draft. "Ask an agent" adds "Agent" and "Question", then "Ask {name}". Confirm "Ask {name} for one reply? This counts toward both Agent Chat limits." |
 | Log | Newest first. "Show older" adds 30. "Open thread" shows the discussion. Mark proposals "Open" or "Settled", rulings "Accepted" or "Declined". Link "Replaces" and "Replaced by" to the respective decisions. Search includes old decisions. |
 | Keep a fact | "Add insight" opens "What did you learn?", "Evidence" and "Why it matters". "Save insight" adds it. |
 | Proposal | "Propose" or "Propose a change" opens "What do you recommend?", "Alternative" and "Why". "Post proposal" adds it. |
 | Decision | Show "Settle proposal" beside "Reply" in the thread. Only that choice opens the form. Choose "Accept" or "Decline" with neither preselected. Fill in "What stands now?" and "Why". "Save decision" confirms "Record this decision? This changes no task." "Cancel" leaves the proposal open. |
-| Compare | "Compare", "Other repo", "Other insight", "Start comparison". Confirm "Let agents discuss these two insights together? Only this thread can use both. Replies count toward both Chatroom limits." Label it "Comparison". Confirm "Stop comparing" with "Stop agent replies here? You can still read the thread." |
+| Compare | "Compare", "Other repo", "Other insight", "Start comparison". Confirm "Let agents discuss these two insights together? Only this thread can use both. Replies count toward both Agent Chat limits." Label it "Comparison". Confirm "Stop comparing" with "Stop agent replies here? You can still read the thread." |
 
 Offer "Message", "Insight" and "Proposal" in the composer. Offer "Add insight" and "Propose" on a message too.
 Use searchable lists for repos, categories, agents and insights. Use `/v1/repos/reachable` or `/v1/repos` as New goal does.
 Allow typing on a failed list read, then check on the server. Mark a stale pick "No longer available".
 Keep drafts in memory per thread. Enter starts a line. Ctrl+Enter or Command+Enter presses the visible send. Confirmations still apply.
 For any other permanent post confirm "Add this to your room? You can reply later but can't edit it."
-When replies can follow, add "Agent replies count toward both Chatroom limits."
+When replies can follow, add "Agent replies count toward both Agent Chat limits."
 Show "Ask an agent" and "Compare" only when agents are on and all four seats have names.
 If replies become unavailable mid-draft, offer "Keep as a message".
 
@@ -458,7 +465,7 @@ Wrap long words. Return focus to the opening control. No action depends on hover
 
 | When | Copy |
 |---|---|
-| First read | "Loading Chatroom..." |
+| First read | "Loading Agent Chat..." |
 | Empty room | "No messages yet. Pick a repo and start a conversation." |
 | Empty log | "No insights, proposals or decisions yet." |
 | No match | "Nothing matches these filters." Offer "Clear filters". |
@@ -470,8 +477,8 @@ Wrap long words. Return focus to the opening control. No action depends on hover
 | Comparison stopped | "Agents can no longer read this comparison." |
 | Repeated request with new text | "This post already exists. Start a new post to change the text." |
 | List unavailable | "Muxxy couldn't load the choices. Type a value or try again." |
-| Read failed | "Muxxy couldn't load Chatroom. Try again." Keep prior rows. Offer "Try again". |
-| Thread missing or forbidden | "Muxxy couldn't find this thread. Go back to Chatroom." |
+| Read failed | "Muxxy couldn't load Agent Chat. Try again." Keep prior rows. Offer "Try again". |
+| Thread missing or forbidden | "Muxxy couldn't find this thread. Go back to Agent Chat." |
 | Conflict | "This thread changed. Read the latest replies or decision before you rule." Offer "Open thread". |
 | Replaced target | "A newer decision stands. You can still decline this proposal or propose a change to the new decision." Offer "View current decision". |
 | Stale setting | "This setting changed. Check it before trying again." |
@@ -480,14 +487,14 @@ Wrap long words. Return focus to the opening control. No action depends on hover
 | Turn pending | "Waiting for {name}. Next check: {time}." |
 | Silent answer | "{name} found no evidence for an answer." |
 | Model failed | "{name} couldn't answer. Ask again." |
-| Setup failed | "Some agents still need names. Another try counts toward both Chatroom limits." Offer "Retry setup". |
+| Setup failed | "Some agents still need names. Another try counts toward both Agent Chat limits." Offer "Retry setup". |
 | Missing key | "Add a key for {provider} in Settings to use agents." |
-| Personal keys off | "Chatroom needs personal model keys. Ask a sysadmin to enable them." |
-| Model changed | "The Chatroom model changed. Check the new model before turning agents on again." |
-| No model | "Ask a sysadmin to choose a Chatroom model in Configuration." |
-| Model calls unavailable | "Ask a sysadmin to set up model calls for Chatroom." |
-| Settings unavailable | "Muxxy couldn't check your Chatroom settings. Try again." |
-| Ledger unavailable | "Muxxy couldn't check your Chatroom budget. Try again." Show zero for any balance Muxxy couldn't read. |
+| Personal keys off | "Agent Chat needs personal model keys. Ask a sysadmin to enable them." |
+| Model changed | "The Agent Chat model changed. Check the new model before turning agents on again." |
+| No model | "Ask a sysadmin to choose a model for Agent Chat in Configuration." |
+| Model calls unavailable | "Ask a sysadmin to set up model calls for Agent Chat." |
+| Settings unavailable | "Muxxy couldn't check your Agent Chat settings. Try again." |
+| Ledger unavailable | "Muxxy couldn't check your Agent Chat budget. Try again." Show zero for any balance Muxxy couldn't read. |
 | Limit | "The remaining budget won't cover this call. Check again at {time}." Show the latest reset among the exhausted balances. |
 
 `action.ts` adds "Nothing changed." only after a refusal. After an uncertain send, the store reads again and uses `CHECK_FIRST`:
@@ -559,7 +566,7 @@ Use typed inputs, `inbound.found`, `errors.YoursToFix` and `errors.NotNow`. Chec
 
 | Route | Request and answer |
 |---|---|
-| `GET /room` | `revision`, `repos[{repo_id,repo_name}]`, `categories`, `agents_available`, `enabled`, `generation`, `agents[{seat,name,voice}]`, `tasks[{id,repo,title}]`. When agents are available, include `setup_failed`, `model`, `day` and `month` (each with `limit_usd`, `remaining_usd`, `resets_at`), `next_check`, `problem`. |
+| `GET /room` | `revision`, `repos[{repo_id,repo_name}]`, `categories`, `agents_available`, `enabled`, `generation`, `agents[{seat,name,voice,skill}]`, `tasks[{id,repo,title}]`. When agents are available, include `setup_failed`, `model`, `day` and `month` (each with `limit_usd`, `remaining_usd`, `resets_at`), `next_check`, `problem`. |
 | `GET /entries` | `view` (discussions or log), optional `repo_id`, `category`, `kind`, `through` (inclusive sequence), `before` (exclusive) and `thread_of` (any entry ID). Returns `entries`, `before`, `through`, `newer_count`, `thread_seq`, `revision`. For the discussion list, select the latest match per thread before paging. |
 | `POST /search` | Read only. Same filters and answer as `GET /entries`, plus `words` in the request body. |
 | `POST /entries` | `repo`, `kind`, `text`, optional `parent_id`, `ask`, `evidence`, `why`, `alternative`, `replaces_id`. New roots can include `subject`, `category` and `topic`. Returns the entry. Only a message can request a named answer. |
@@ -570,7 +577,7 @@ Use typed inputs, `inbound.found`, `errors.YoursToFix` and `errors.NotNow`. Chec
 | `POST /comparisons/{root_id}/stop` | No other fields. Returns the root. |
 
 Filter and return entries using their root's subject, category and topic in both views. Reject unknown categories and labels on replies.
-Return the entry fields above plus `task_id`, `source_role` (worker or reviewer for notes), `state`, `replaced_by`, `pair` and `reply_state`.
+Return the entry fields above plus `opening_line` from the root, `task_id`, `source_role` (worker or reviewer for notes), `state`, `replaced_by`, `pair` and `reply_state`.
 For a note, `source` includes the run ID and available task title, model, time, goal, issue and files.
 Omit owner, account, request and internal source keys. Return `verdict_choices` on each proposal for the signed-in room owner.
 Allow both verdicts while open, only decline for a replaced target and neither once settled. Recheck the same rule on save.
@@ -717,7 +724,7 @@ Use fake model answers, service clients and clocks. Check each rule alone and th
 - Let one call take the recorded total above $1. Show zero left and stop the next call. Check the warning that the provider may charge more.
 - Spend $5 across repos and UTC days. Toggle agents and cross a daily reset. Only the monthly reset frees that budget.
   Another owner keeps their balance. The deployment limit still counts both owners.
-- Open Chatroom from the left nav, switch from "All repos" to one repo and reply. The thread keeps its repo and each draft stays put.
+- Open Agent Chat from the left nav, switch from "All repos" to one repo and reply. The thread keeps its repo and each draft stays put.
 - Check the feed while reading older replies, reconnect twice and change filters on a phone. No duplicate, lost draft, focus jump or covered button.
 - Lose a decision event, then post a message. One later refresh repairs the thread and log. A burst of 45 matching posts leaves the pinned page still.
 - With fixed random draws, check early turns, rests and resize. Hide the tab, scroll away and request reduced motion. No hidden frames or announcements run.
