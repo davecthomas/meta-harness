@@ -20,6 +20,7 @@ from meta_harness.planner import store as goal_store
 from meta_harness.check_endings import STOPPED, TIME_LIMIT
 from meta_harness.code_hosts import FAILED, PASSED, CheckRun, CodeHostError, PullRequest
 from meta_harness.run_service import base_activities
+from meta_harness.stop_steps.checked import Seen
 from meta_harness.stop_steps.stops import Commits
 from meta_harness.supervisor import loop, pulls, standing
 from meta_harness.supervisor.loop import GRACE, Supervisor, TemporalWorkflows, spent_so_far
@@ -102,7 +103,9 @@ class Tasks:
         self.tasks[task_id].update(status="canceled", goal_ended=goal_ended)
         return self.tasks[task_id]
 
-    def set_status(self, task_id, status, reason=None, **fields):
+    def set_status(self, task_id, status, reason=None, seen=None, **fields):
+        if seen is not None and seen.moved(Seen.of(self.tasks[task_id])):
+            raise TaskApiError(409, "the task moved")
         self.tasks[task_id].update(status=status, status_reason=reason)
         return self.tasks[task_id]
 
@@ -321,6 +324,24 @@ async def test_a_parked_task_no_sweep_covers_is_ended_when_its_pull_request_ends
     reads = host.reads
     await supervisor.pass_once()
     assert host.reads == reads
+
+
+@pytest.mark.parametrize("state", ["merged", "closed"])
+async def test_a_parked_task_started_again_as_its_pull_request_was_read_is_not_ended_by_it(world, state):
+    supervisor, tasks, events, _, host = world
+    task = tasks.add("ready", pr_url=f"https://github.com/{REPO}/pull/16")
+    host.pulls[16] = state
+    read = host.read_pull_request
+
+    async def started_over(repo, number):
+        tasks.tasks[task["id"]] = {**task, "status": "queued", "resume": "restart", "retries": 1}
+        return await read(repo, number)
+
+    host.read_pull_request = started_over
+    result = await supervisor.pass_once()
+    assert result.ended == [] and result.errors == []
+    assert tasks.tasks[task["id"]]["status"] == "queued"
+    assert not {kind for kind, _, _ in events.emitted} & {"pull_request_merged", "pull_request_closed"}
 
 
 async def test_tasks_of_an_ended_goal_that_have_not_started_are_canceled(world):

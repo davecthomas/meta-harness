@@ -979,12 +979,16 @@ HEALTH_KINDS: dict[str, Kind] = {
 _KNOWN: dict[str, Kind] = {**KINDS, **HEALTH_KINDS}
 
 
+# The space that text taken out leaves before a mark. A path that starts with a dot, such as .github, keeps its own.
+_GAP = re.compile(r"\s+([,;:]|\.(?!\w))")
+
+
 def _scrub(text: str) -> str:
     """The reason with every piece a person never needs taken out (`INTERNALS`)."""
     for internal in INTERNALS:
         text = internal.takes.sub(internal.put, text)
     text = re.sub(r"\(\s*\)", "", text)
-    text = re.sub(r"\s+([,.;:])", r"\1", text)
+    text = _GAP.sub(r"\1", text)
     text = re.sub(r"\b(?:at|on|by|with|from)\s*(?=[;.,]|$)", "", text)
     text = re.sub(r"[,:]\s*(?=[;.]|$)", "", text)
     return re.sub(r"\s{2,}", " ", text).strip(" ;,:")
@@ -1020,7 +1024,7 @@ def _internals_out(text: str) -> str:
     for internal in INTERNALS:
         if internal.in_errors:
             text = internal.takes.sub(internal.put, text)
-    text = re.sub(r"\s+([,.;:])", r"\1", text)
+    text = _GAP.sub(r"\1", text)
     # The colon that led to a request line taken out: "refused: PUT /x answered 405." reads "refused."
     text = re.sub(r"[,:]\s*(?=[;.]|$)", "", text)
     text = re.sub(r"\s{2,}", " ", text).strip(" ;,:")

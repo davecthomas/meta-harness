@@ -575,14 +575,18 @@ class Admission:
                 return task
             return self._hold_for_issue(task, f"{err.detail} The scheduler tries again by itself")
         except errors.OutsideError as err:
+            log.warning("the issue of task %s could not be checked before it starts: %s", task["id"], err)
             return self._hold_for_issue(
-                task, f"Muxxy could not check the task's issue: {err}. The scheduler tries again by itself"
+                task, "Muxxy could not check the task's issue. The scheduler tries again by itself"
             )
         if found["state"] == "held":
             return self._hold_for_issue(task, f"The task has not started: {found['why']}")
         if found["state"] != "go":
             return None
-        return await asyncio.to_thread(self.tasks.get, task["id"]) if found["written"] else task
+        if not found["written"]:
+            return task
+        now = await asyncio.to_thread(self.tasks.get, task["id"])
+        return now if now["status"] == "queued" else None
 
     def _hold_for_issue(self, task: dict, reason: str) -> Hold:
         hold = Hold("issue", reason)

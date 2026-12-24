@@ -6,11 +6,12 @@ from decimal import Decimal
 import pytest
 import starts
 
-from meta_harness import db, migrations
+from meta_harness import db, migrations, remote
 from meta_harness.scheduler import holds
 from meta_harness.scheduler.admission import LOCK_TTL, Admission, areas_for, conflicts, has_open_pull_request
 from meta_harness.tasks import kinds
 from meta_harness.tasks import store as task_store
+from meta_harness.tasks.client import TaskApiError
 
 pytestmark = pytest.mark.db
 
@@ -403,6 +404,106 @@ async def test_a_task_started_over_holds_its_paths_by_its_new_pull_request_once_
         "that pull request merges or closes"
     )
     assert _held(later)["detail"]["pull_requests"] == {over: NEW_PULL}
+
+
+async def test_a_task_that_starts_again_has_its_issue_looked_at_first_and_no_other_task_does(repo):
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g"] = {"status": "active", "max_usd": None}
+    first, merge = tasks.add(repo, goal_id="g"), tasks.add(repo, goal_id="g", resume="merge")
+    document, alone = tasks.add(repo, goal_id="g"), tasks.add(repo)
+    again, back, pressed = (tasks.add(repo, goal_id="g", resume=resume) for resume in (None, "review", "restart"))
+    freed = tasks.add(repo, goal_id="g")
+    for task_id in (merge, document, alone, again, back, pressed):
+        tasks.tasks[task_id]["retries"] = 1
+    tasks.tasks[document]["kind"] = "document_fix"
+    tasks.tasks[pressed]["resume_by"] = "operator"
+    tasks.tasks[freed]["depends_on"] = ["github:o/r#1"]
+    admission, started = _admission(tasks, goals, max_running=20)
+    await admission.pass_once()
+    assert sorted(started) == sorted([first, merge, document, alone, again, back, pressed, freed])
+    looks = {(again, True, False), (back, False, False), (pressed, True, True), (freed, True, False)}
+    assert set(goals.refreshed) == looks and len(goals.refreshed) == len(looks)
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (
+            {"state": "held", "why": "somebody moved its issue to Parked. Move the issue back to Ready to start it"},
+            "The task has not started: somebody moved its issue to Parked. Move the issue back to Ready to start it",
+        ),
+        (
+            TaskApiError(502, "Muxxy could not read the task's issue from its tracker: it answered 503."),
+            "Muxxy could not read the task's issue from its tracker: it answered 503. The scheduler tries again by "
+            "itself",
+        ),
+        (
+            remote.Unreachable("planner", "POST /v1/refresh/t"),
+            "Muxxy could not check the task's issue. The scheduler tries again by itself",
+        ),
+    ],
+    ids=["its issue holds it", "its tracker is down", "the planner is down"],
+)
+async def test_a_task_its_issue_holds_waits_and_goes_on_by_itself_with_one_look_a_minute(repo, answer, reason):
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g"] = {"status": "active", "max_usd": None}
+    held = tasks.add(repo, goal_id="g", paths=["src"], priority=1)
+    tasks.tasks[held]["retries"] = 1
+    other = tasks.add(repo, paths=["src/a.py"])
+    goals.issues[held] = answer
+    admission, started = _admission(tasks, goals)
+    now = [0.0]
+    admission.clock = lambda: now[0]
+    result = await admission.pass_once()
+    assert result.held == {held: reason} and _held(held)["kind"] == "issue"
+    assert started == [other], "a task that its issue holds keeps no other from its files"
+    tasks.tasks[other]["status"] = "closed"
+    del goals.issues[held]
+    now[0] = 59.0
+    assert (await admission.pass_once()).held == {held: reason}
+    assert len(goals.refreshed) == 1
+    now[0] = 60.0
+    assert (await admission.pass_once()).started == [held]
+
+
+async def test_a_task_that_an_open_issue_blocks_now_does_not_start_and_has_no_hold(repo):
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g"] = {"status": "active", "max_usd": None}
+    blocked = tasks.add(repo, goal_id="g")
+    tasks.tasks[blocked]["retries"] = 1
+    goals.issues[blocked] = {"state": "blocked", "waits": ["github:o/r#1"]}
+    admission, started = _admission(tasks, goals)
+    result = await admission.pass_once()
+    assert (started, result.held) == ([], {})
+
+
+async def test_a_task_waits_for_the_files_its_issue_names_now(repo):
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g"] = {"status": "active", "max_usd": None}
+    running = tasks.add(repo, priority=1, paths=["src"])
+    again = tasks.add(repo, goal_id="g", paths=["docs"])
+    tasks.tasks[again]["retries"] = 1
+    goals.issues[again] = {"written": True}
+
+    def edited(task_id, anew, person):
+        tasks.tasks[task_id] = {**tasks.tasks[task_id], "paths": ["src/a.py"]}
+        return Goals.refresh(goals, task_id, anew, person)
+
+    goals.refresh = edited
+    admission, started = _admission(tasks, goals)
+    result = await admission.pass_once()
+    assert started == [running] and "is changing the same files" in result.held[again]
+
+
+async def test_a_planner_from_before_the_look_lets_a_task_start(repo):
+    tasks, goals = Tasks(), Goals()
+    goals.goals["g"] = {"status": "active", "max_usd": None}
+    again = tasks.add(repo, goal_id="g")
+    tasks.tasks[again]["retries"] = 1
+    goals.issues[again] = TaskApiError(404, "Not Found")
+    admission, started = _admission(tasks, goals)
+    await admission.pass_once()
+    assert started == [again]
 
 
 async def test_a_task_back_only_to_merge_waits_on_no_area(repo):

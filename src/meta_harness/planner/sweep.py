@@ -9,6 +9,10 @@ with open dependencies in `blocked`. A sweep also records issues that closed,
 and moves a blocked task to `queued` once every issue it depends on is
 closed. An issue already in another goal stays there.
 
+Each sweep also gives every task of the goal that is stopped or blocked its
+issue's text as it is now (refresh.py), from the issues it has read already.
+That starts no stopped task.
+
 An issue no plan of the goal decided on is made ready by the issue builder
 first, once it is in its pick-up status (taking_in.py): what it lacks is
 written into it, it is sized, and one too large for one run is split into
@@ -103,7 +107,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Any
 
 from meta_harness import acting, db, errors, goal_repos, outbound, remote
@@ -1647,19 +1651,20 @@ def goal_tracker(tracker: Tracker, goal: dict) -> Tracker:
     return tracker.for_goal(goal) if hasattr(tracker, "for_goal") else tracker
 
 
-async def is_open(ref: str, tracker: Tracker, read: Mapping[str, Issue] | None = None) -> bool:
+async def is_open(ref: str, tracker: Tracker, read: dict[str, Issue] | None = None) -> bool:
     """Whether the issue is still open: by the goal's own record once it closed, else as its tracker says now. read: the
-    issues the caller has read already, by ref."""
+    issues the caller has read already, by ref, which keeps one read here too."""
     known = await asyncio.to_thread(_link, ref)
     if known and known["state"] == "closed":
         return False
-    if read is not None and ref in read:
-        return read[ref].state == "open"
+    read = {} if read is None else read
     try:
-        return (await tracker.read(ref)).state == "open"
+        if ref not in read:
+            read[ref] = await tracker.read(ref)
     except (TrackerError, ValueError):
         # An issue the app cannot read still blocks, so a typo never lets work run early.
         return True
+    return read[ref].state == "open"
 
 
 def split_part(goal_id: str, ref: str) -> bool:

@@ -925,7 +925,7 @@ def set_status(
         if seen is not None and seen.moved(Seen.of(row)):
             raise StatusChanged(f"the task moved after it was read, so it was not made {status}")
         if status != previous and status not in TRANSITIONS[previous]:
-            raise TaskError(f"a {previous} task cannot become {status}")
+            raise TaskError(f"a {previous.replace('_', ' ')} task cannot become {status.replace('_', ' ')}")
         sets = ["status = %s", "status_reason = %s", "updated_at = now()"]
         replaced = bool(fields.get("pr_url")) and fields["pr_url"] != row["pr_url"]
         if replaced and pulls.starting_over(row):

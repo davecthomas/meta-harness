@@ -22,7 +22,9 @@ from meta_harness import errors
 from meta_harness.stop_steps import stops
 
 CHANGED = "The task changed after it was read, so nothing was started. Reload the page to see where it stands now."
-SPLITTING = "Its issue is being split into smaller ones, so nothing was started. Wait for the split to end, then reload the page."
+SPLITTING = (
+    "Muxxy is splitting its issue into smaller ones, so nothing was started. Reload the page once the split ends."
+)
 # What only `check` has, so only it makes a Checked.
 _CHECK = object()
 
