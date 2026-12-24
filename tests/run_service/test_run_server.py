@@ -103,6 +103,23 @@ async def test_with_no_store_a_run_is_where_this_worker_last_knew_it_else_on_the
     )
 
 
+async def test_with_no_store_a_step_that_must_know_a_runs_server_takes_only_what_this_worker_knows(store_down, run_id):
+    """The steps that bring a run's files back. One that took a run on another server to be here would leave its work."""
+    await run_server.keep(run_id, ONE)
+    await run_server.keep("was-there", ONE)
+    await run_server.keep("was-there", None)
+    store_down()
+
+    assert await run_server.of(run_id, must_know=True) == ONE
+    assert not (await run_server.sandboxes(run_id, must_know=True)).here
+    assert await run_server.of("was-there", must_know=True) is None, "known to be on the main server"
+    with pytest.raises(run_server.ServerUnknown, match="could not read which server run other is on"):
+        await run_server.of("other", must_know=True)
+    with pytest.raises(run_server.ServerUnknown):
+        await run_server.sandboxes("other", must_know=True)
+    assert await run_server.of("other") is None, "every other step goes on"
+
+
 async def test_with_no_store_only_a_run_that_is_or_was_on_an_added_server_cannot_be_placed(store_down, caplog, run_id):
     await run_server.keep(run_id, ONE)
     store_down()

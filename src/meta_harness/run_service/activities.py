@@ -828,7 +828,13 @@ async def _bring_files_back(tag: str, request: HarnessRequest, ref: str, progres
         ApplicationError: They did not come, so the run is not finished: HarnessUnavailable, tried again on the same
             sandbox. CodeHostError when they never can come, and DiskLimit, with the run ended, when they are too many.
     """
-    if progress.get("files_back") or (await run_server.sandboxes(request.run_id)).here:
+    if progress.get("files_back"):
+        return
+    try:
+        here = (await run_server.sandboxes(request.run_id, must_know=True)).here
+    except run_server.ServerUnknown as err:
+        raise ApplicationError(str(err), type="HarnessUnavailable") from err
+    if here:
         return
     try:
         came = await _beating(progress, _files_back(tag, request.run_id, ref, int(progress["disk_limit_gb"])))
@@ -871,16 +877,21 @@ FILES_BACK_SECONDS = 180.0
 
 
 async def _files_back_for_cleanup(tag: str, run_id: str, ref: str) -> None:
-    """_files_back for a run that ended with no result. Files that never can come, and those that did not come on the
-    last try, are logged as lost: the run's grant and sandbox still have to go.
+    """_files_back for a run on another server that ended with no result. Files that never can come, and those that did
+    not come on the last try, are logged as lost: the run's grant and sandbox still have to go.
+
+    Which server the run is on has to be known, until the last try: then a run this process never met is taken to be
+    here (run_server.of), so that its grant and sandbox go.
 
     Raises:
-        ApplicationError: They did not come, and cleanup_run is tried again.
+        ApplicationError: They did not come, or the run's server is not known, and cleanup_run is tried again.
     """
     try:
+        if (await run_server.sandboxes(run_id, must_know=not _last_try(activity.info()))).here:
+            return
         gb = await asyncio.to_thread(disk_watch.limit_gb)
         await asyncio.wait_for(_files_back(tag, run_id, ref, gb), timeout=FILES_BACK_SECONDS)
-    except (ApplicationError, run_files.OverLimit, TimeoutError) as err:
+    except (ApplicationError, run_files.OverLimit, run_server.ServerUnknown, TimeoutError) as err:
         why = str(err) or f"they did not come within {display.number(FILES_BACK_SECONDS)} seconds"
         if isinstance(err, run_files.OverLimit) or (isinstance(err, ApplicationError) and err.non_retryable):
             activity.logger.error(
@@ -1345,8 +1356,7 @@ async def cleanup_run(run_id: str, grant: str = "") -> CleanupResult:
     """
     ref = ref_for(activity.info().workflow_id)
     tag = f"[{run_id} cleanup]"
-    if not (await run_server.sandboxes(run_id)).here:
-        await _files_back_for_cleanup(tag, run_id, ref)
+    await _files_back_for_cleanup(tag, run_id, ref)
     await _keep_end(tag, run_id)
     spent = await _revoke_grant(tag, grant or run_id)
     return CleanupResult(grant_spent_usd=spent, sandbox_left=await _release(tag, run_id, ref))
