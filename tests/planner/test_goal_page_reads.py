@@ -5,7 +5,8 @@
 The edge warned about reads of a goal's updates, its issues and the needs list that took over half a second
 (edge/slow.py). Each waited on outside calls one after another: the tracker for each issue of a goal no sweep
 covers, the Task API for each open goal, and the update's check before the goal's needs. Each test here makes
-one outside call slow and fails when the route makes those calls one at a time again.
+one outside call slow and fails when the route makes those calls one at a time again. The needs list reads every
+open goal's tasks in one Task API read, and its test fails when it reads them goal by goal again.
 """
 
 import asyncio
@@ -73,14 +74,17 @@ class SlowTracker(FakeTracker):
 
 
 class SlowTasks(FakeTasks):
-    """A Task API whose list of a goal's tasks is slow, while `slow` is set."""
+    """A Task API whose list of a goal's tasks is slow, while `slow` is set. It counts each list read made while
+    `slow` is set, for one goal or for all of them."""
 
     def __init__(self) -> None:
         super().__init__()
         self.overlap = Overlap()
         self.slow = False
+        self.reads = 0
 
     def list(self, statuses=None, goal_id=None, limit=100):
+        self.reads += self.slow
         if not (self.slow and goal_id):
             return super().list(statuses, goal_id, limit)
         self.overlap.start()
@@ -134,8 +138,9 @@ def test_a_goal_no_sweep_covers_reads_its_issues_states_together(api, parts):
     assert tracker.overlap.most > 1, "the issues' states were read one at a time"
 
 
-def test_the_needs_list_reads_the_open_goals_together(api, parts):
-    """The list reads each open goal's tasks: one goal at a time, it grew with every open goal."""
+def test_the_needs_list_reads_the_open_goals_tasks_at_once(api, parts):
+    """The list reads every open goal's tasks in one Task API read: a read for each goal, even run together, grew
+    with every open goal."""
     _, tracker, tasks = parts
     for _ in range(3):
         _goal(api, tracker, 1)
@@ -144,7 +149,7 @@ def test_the_needs_list_reads_the_open_goals_together(api, parts):
     answer = api.get("/v1/needs", headers=OPERATOR)
 
     assert answer.status_code == 200
-    assert tasks.overlap.most > 1, "the goals' tasks were read one goal at a time"
+    assert tasks.reads == 1, "the goals' tasks were read goal by goal"
 
 
 def test_a_goals_updates_check_the_update_and_read_the_needs_together(api, parts):
