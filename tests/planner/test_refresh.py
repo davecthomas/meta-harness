@@ -1,16 +1,19 @@
 """A task takes its issue's text as it is now before each start, over the real Task API (planner/refresh.py,
 tasks/refreshing.py): what is written, what is kept, and what the issue then says of the start."""
 
+import asyncio
 import dataclasses
 import json
 from collections.abc import Iterator
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import clients, code_hosts, db, remote, work
-from meta_harness.planner import copies, issue_task, muxxy_devs, ready, repos, store
+from meta_harness.planner import copies, issue_task, muxxy_devs, ready, refresh, repos, store
+from meta_harness.planner.client import GoalsClient
 from meta_harness.planner.service import create_app
 from meta_harness.stop_steps import checked, stops
 from meta_harness.stop_steps.checked import Seen
@@ -49,11 +52,14 @@ class Tracker(FakeTracker):
         super().__init__()
         self.reads: list[str] = []
         self.fails: TrackerError | None = None
+        self.hangs = False
 
     async def read(self, ref: str) -> Any:
         self.reads.append(ref)
         if self.fails is not None:
             raise self.fails
+        if self.hangs:
+            await asyncio.Event().wait()
         return await super().read(ref)
 
     def change(self, ref: str, **fields: Any) -> None:
@@ -140,7 +146,7 @@ class World:
 def _through(client: TestClient, system: str) -> Any:
     """A service's client whose calls reach the other service's app."""
 
-    def call(method: str, path: str, headers: dict[str, str] | None = None, **kwargs: Any) -> Any:
+    def call(method: str, path: str, headers: dict[str, str] | None = None, timeout: float = 0, **kwargs: Any) -> Any:
         answer = client.request(method, path, headers={**SERVICE, **(headers or {})}, **kwargs)
         if answer.is_error:
             raise remote.Refused(system, path, answer.status_code, remote._detail(answer), answer.text)
@@ -151,8 +157,6 @@ def _through(client: TestClient, system: str) -> Any:
 
 @pytest.fixture
 def world(monkeypatch) -> Iterator[World]:
-    from meta_harness.planner.client import GoalsClient
-
     events, tracker = Events(), Tracker()
     task_app = task_service.create_app(CheckedEvents(events), caller_keys={}, service_keys={"svc": "planner"})
     tasks = TaskClient("http://tasks.test", "svc")
@@ -434,6 +438,40 @@ def test_a_press_is_refused_while_the_tracker_is_down_and_a_queued_task_goes_on_
         world.look(queued)
     world.tracker.fails = None
     assert world.look(queued)["state"] == "go" and world.press(ref).status_code == 202
+
+
+@pytest.mark.parametrize("starts", ["press", "drive"])
+def test_a_tracker_that_does_not_answer_in_time_refuses_the_start_before_any_caller_gives_up(
+    world: World, monkeypatch, starts: str
+):
+    ref = world.issue()
+    before = world.failed(ref)
+    world.tracker.hangs = True
+    monkeypatch.setattr(refresh, "LOOK_SECONDS", 0.05)
+    refused = getattr(world, starts)(ref)
+    assert refused.status_code == 502
+    assert refused.json()["detail"] == (
+        "Muxxy could not check the task's issue in time. Nothing was started. Try again in a minute"
+    )
+    assert world.task(ref)["status_changed_at"] == before["status_changed_at"]
+
+
+def test_each_service_that_asks_for_a_look_waits_longer_than_the_look_and_less_than_its_own_caller(monkeypatch):
+    asked = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.extensions["timeout"]["read"])
+        return httpx.Response(200, json={})
+
+    planner = GoalsClient("http://planner.test", "svc")
+    planner.http = remote.connect_sync("planner", "http://planner.test", transport=httpx.MockTransport(answer))
+    planner.refresh("t-1", True, False)
+    # A planner that is starting refuses the connection, and the call is made again until this long after it began.
+    tried_until = remote.SYSTEMS["planner"].policy.deadline_seconds
+    assert (
+        refresh.LOOK_SECONDS < asked[0]
+        and tried_until + asked[0] < TaskClient("http://tasks.test", "svc").http.http.timeout.read
+    )
 
 
 def test_a_task_whose_issue_is_gone_from_its_tracker_starts_with_the_text_it_has(world: World):

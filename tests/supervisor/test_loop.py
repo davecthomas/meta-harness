@@ -15,7 +15,7 @@ import starts
 from temporalio.service import RPCError, RPCStatusCode
 
 from meta_harness.run_service.shared import NO_REVIEWER, WAITS_FOR_BASE
-from meta_harness import db, migrations
+from meta_harness import db, migrations, remote
 from meta_harness.planner import store as goal_store
 from meta_harness.check_endings import STOPPED, TIME_LIMIT
 from meta_harness.code_hosts import FAILED, PASSED, CheckRun, CodeHostError, PullRequest
@@ -300,6 +300,31 @@ async def test_a_recovery_the_task_service_refuses_is_tried_again_after_a_longer
     tasks.refuse = None
     assert (await supervisor.pass_once(datetime.now(UTC) + timedelta(seconds=20))).recovered == [], "too soon"
     assert (await supervisor.pass_once(datetime.now(UTC) + GRACE + timedelta(minutes=2))).recovered == [task["id"]]
+
+
+async def test_a_step_that_was_not_answered_ends_no_pass_and_is_decided_again_from_where_the_task_stands(world):
+    """The Task API waits for the planner, which waits for the task's tracker. It may have taken the step by then."""
+    supervisor, tasks, _, workflows, _ = world
+    unanswered, other = tasks.add("running"), tasks.add("running")
+    plain = tasks.recover
+
+    def recover(task_id: str, *said: Any) -> dict[str, Any]:
+        answer = plain(task_id, *said)
+        if task_id == unanswered["id"]:
+            raise remote.Unreachable("tasks", "POST /v1/tasks/t/recover")
+        return answer
+
+    tasks.recover = recover
+    start = datetime.now(UTC)
+    await supervisor.pass_once(start)
+    result = await supervisor.pass_once(start + GRACE + timedelta(seconds=30))
+    assert result.recovered == [other["id"]] and len(result.errors) == 1
+    assert "did not answer" in _standing(unanswered["id"])["last_error"]
+    with db.connect() as conn:
+        tried = "SELECT count(*) FROM supervisor.remedy WHERE task_id = %s"
+        assert conn.execute(tried, (unanswered["id"],)).fetchone() == (0,), "nobody knows whether it was tried"
+    await supervisor.pass_once(start + GRACE + timedelta(minutes=5))
+    assert [each[0] for each in tasks.recovered] == [unanswered["id"], other["id"]], "it is queued, so nothing is due"
 
 
 async def test_a_task_whose_action_fails_for_days_is_tried_each_hour_and_stops_no_other_task(world):

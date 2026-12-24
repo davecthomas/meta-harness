@@ -34,6 +34,8 @@ from meta_harness.trackers.base import TrackerError
 
 # What a look at a task's issue says of its next start. MOVED: somebody started or ended the task meanwhile.
 GO, BLOCKED, HELD, MOVED = "go", "blocked", "held", "moved"
+# How long one look may take. Whoever asks for it waits longer (client.py LOOK_WAIT_SECONDS), so they hear why.
+LOOK_SECONDS = 10.0
 
 
 class Unread(errors.OutsideError):
@@ -167,15 +169,33 @@ def register(app: FastAPI, operator: Callable[..., str], events: Events, tracker
         link, goal = await asyncio.to_thread(_whose, task)
         if link is None or goal is None or not from_issue(task, link):
             return asdict(Found())
-        with work.Work.for_goal(goal).run():
-            mine = sweep.goal_tracker(tracker, goal)
-            issue = await _read(mine, link["ref"])
-            if issue is None:
-                return asdict(Found())
-            found = await refresh(goal, link, task, issue, mine, tasks, events, body.anew, body.person)
-            if found.state == BLOCKED and task["status"] == "queued":
-                await _block(task, found.waits, tasks)
+        try:
+            async with asyncio.timeout(LOOK_SECONDS):
+                with work.Work.for_goal(goal).run():
+                    mine = sweep.goal_tracker(tracker, goal)
+                    found = await _look(goal, link, task, mine, tasks, events, body)
+        except TimeoutError as err:
+            raise Unread("Muxxy could not check the task's issue in time.") from err
         return asdict(found)
+
+
+async def _look(
+    goal: dict[str, Any],
+    link: dict[str, Any],
+    task: dict[str, Any],
+    tracker: Tracker,
+    tasks: TaskClient,
+    events: Events,
+    asked: RefreshIn,
+) -> Found:
+    """Reads the task's issue, and refreshes the task from it."""
+    issue = await _read(tracker, link["ref"])
+    if issue is None:
+        return Found()
+    found = await refresh(goal, link, task, issue, tracker, tasks, events, asked.anew, asked.person)
+    if found.state == BLOCKED and task["status"] == "queued":
+        await _block(task, found.waits, tasks)
+    return found
 
 
 async def _read(tracker: Tracker, ref: str) -> Issue | None:

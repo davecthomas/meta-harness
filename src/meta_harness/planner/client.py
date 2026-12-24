@@ -10,6 +10,9 @@ from meta_harness.tasks.client import TaskApiError
 from meta_harness import environment, remote
 
 DEFAULT_URL = "http://127.0.0.1:8303"
+# How long a caller waits for the planner's look at a task's issue, which gives up a little sooner (refresh.py
+# LOOK_SECONDS). A service that asks has a caller of its own, and the Task API's waits 30 seconds.
+LOOK_WAIT_SECONDS = 12.0
 
 
 class GoalsClient:
@@ -49,7 +52,9 @@ class GoalsClient:
     def refresh(self, task_id: str, anew: bool, person: bool) -> dict:
         """Has the task take its issue's text as it is now, and says whether it may start (planner/refresh.py Found).
         anew: the start runs the issue's work again. person: a person asked for it. For a service's own work."""
-        return self._call("POST", f"/v1/refresh/{task_id}", json={"anew": anew, "person": person})
+        return self._call(
+            "POST", f"/v1/refresh/{task_id}", json={"anew": anew, "person": person}, timeout=LOOK_WAIT_SECONDS
+        )
 
     def repo_guidance_seen(self, repo: str, blob: str, text: str, task_id: str = "") -> list[dict]:
         """Keeps the repo's AGENTS.md as a coding run read it; returns the rules waiting to go into it, with the ones
