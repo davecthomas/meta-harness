@@ -135,7 +135,7 @@ test("an admin sees the AI costs' totals, the chart with its trend, where the mo
   expect(within(screen.getByTestId("chart-table")).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Day", "Model", "Cost", "Total that day"]);
   expect(window.localStorage.getItem("mh:cost-chart-view")).toBe("table");
   fireEvent.click(screen.getByRole("radio", { name: "Area" }));
-  expect(screen.getByTestId("cost-legend").textContent).toBe("AICloudTrend");
+  expect(screen.getByTestId("cost-legend").textContent).toBe("AICloudShow allHide allTrend");
   const breakdown = screen.getByTestId("cost-breakdown").textContent ?? "";
   expect(breakdown).toContain("AI$4.51 52%");
   expect(breakdown).toContain("Cloud$4.20 48%");
@@ -519,7 +519,7 @@ test("one control shows every hidden series again, and the chips come from the l
   expect(within(legend).getByRole("button", { name: "Write code" }).getAttribute("aria-pressed")).toBe("false");
   fireEvent.click(within(legend).getByRole("button", { name: "Show all" }));
   await waitFor(() => expect(screen.getByTestId("cost-chart").querySelectorAll("path[data-series]").length).toBe(2));
-  expect(within(screen.getByTestId("cost-legend")).queryByRole("button", { name: "Show all" })).toBeNull();
+  expect((within(screen.getByTestId("cost-legend")).getByRole("button", { name: "Show all" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 test("the chip for a series with no key hides it and shows it again", async () => {
