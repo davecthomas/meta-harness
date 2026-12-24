@@ -450,8 +450,9 @@ person canceled and tasks of goals that are not running.
 **The API's `POST /v1/tasks/{id}/retry` stays.** It gains an optional `step`, which every page and service sends. For a
 caller that sends none, it picks the step from the rest of the body. `complexity: high` is `stronger`, or `fix_stronger`
 with a pull request. A `max_usd` over the task's limit is `spend_more`. With neither, it is the first offered step that
-starts a run on the same model within the task's limit, so a plain retry never costs more than the caller knows. When
-there is none, it answers 409 with the steps that are offered.
+is a plain retry today: the same model, within the task's limit, on the pull request the task has. So it never costs
+more than the caller knows, and never starts over, merges or closes anything: those need their own `step`. When there is
+none, it answers 409 with the steps that are offered.
 
 **Muxxy's caps.** Its own steps share the 3 sends of `MAX_DRIVES` and the task policy's caps, as today. `start_over` has
 only the policy's cap, and starts the count again. A start because a condition is over is not one of the 3, as one after
@@ -543,7 +544,7 @@ decided last, since it depends on which step came first.
 
 **The issue and its pull request**
 
-- **The issue is split, or being split.** No steps. When a split made only some of its parts, Undo split.
+- **The issue is split, or being split.** No steps. While a part is missing, Undo split.
 - **The pull request merged.** `end_merged`.
 - **A person closed the pull request.** `start_over`, when the task may start over.
 - **A security finding stands.** No `merge` and no `merge_as_is`. Such a stop is over only when a security review
@@ -622,9 +623,12 @@ task starts with the new text.
 **Every start runs the issue as it is now.** One function of the planner's, `refresh(task)`, sees to it. It reads the
 issue and does three things:
 
-1. When the title, text, checks, paths or `depends_on` differ from the task's in any character, it writes the new ones
-   to the task, through a new route. `depends_on` goes to the issue's link too, since the sweep frees a blocked task by
-   the link's.
+1. It builds the task's title, text, checks, paths and `depends_on` with the function that made the task at first. Today
+   that is code inside the sweep's intake, and it moves out so both call it. It adds what the tracker does not hold: the
+   parts an undone split had finished (`splits.with_done_parts`), and the dependencies the plan added or a person waived
+   (`store.waits_of`). When a field differs from the task's in any character, it writes the new one to the task, through
+   a new route, and `depends_on` to the issue's link too, since the sweep frees a blocked task by the link's. It leaves
+   the size, the spend limit and the tier as they are, since a step may have set them.
 2. It compares the issue's words with the task's `words`. That says only whether a person changed what the issue asks
    for. The hash leaves out marks, so a path that gained a slash is written and does not start the task by itself.
 3. It makes the checks a restart needs (below), and answers that the task may start, waits as `blocked`, or is held and
@@ -632,11 +636,14 @@ issue and does three things:
 
 Each of these calls it, and does what it answers:
 
-- the sweep, for every stopped task in every kind of goal. `_take_in_added` skips an issue with a task today;
+- the sweep, for every stopped or blocked task in every kind of goal, and before it frees a blocked one. So an edit
+  that takes out the last dependency frees the task, which `_release_unblocked` skips today. `_take_in_added` skips an
+  issue with a task today;
 - a press that starts a run, through the Task API, before the lock;
 - the Task Manager, before a start of its own;
-- the scheduler, for a queued task that has run before, once nothing else holds it and before it locks the task's
-  areas. So an edit made while the task waits for a sandbox counts too, and the areas are the new ones.
+- the scheduler, for a queued task that was sent back to the queue, whether or not a run of it began, once nothing else
+  holds it and before it locks the task's areas. So an edit made while the task waits for a sandbox counts too, and the
+  areas are the new ones.
 
 When the tracker does not answer, the press is refused, as for any system a run needs (see Before any step), and a
 queued task waits.
@@ -700,11 +707,11 @@ Run again gives them work that is not theirs.
 | The state changed between the page and the press | `check` refuses with the current steps. The page shows them in place, with one line on what changed. Nothing is spent. |
 | Two people press at once, or Muxxy and a person do | The row's lock orders them. The second is refused, since the task is queued. |
 | A step's own call fails, such as a reopen GitHub refuses | The stop is not answered. The step is offered again with the error beside it. |
-| A split is under way | The Task API sets `splitting_at` before the planner's `claim_split`. While it is set, no step is offered, Cancel included. |
-| The split ends | One that made every part closes the task and answers the stop in one write. `splitting_at` is what allows that close, whatever else changed. One that made none clears `splitting_at`. |
-| The split made only some of its parts | The claim records how many it plans (nullable `issue_link.split_parts`). The task stays stopped, the page says how many are missing, and it offers Undo split. While parts are missing, neither `splits.replaced_done` nor `splits.settled` counts the issue as done, so its goal is not met. Today both do once the parts that were made have closed. Undo split is offered even when every part that was made is done, which `undo_offer` and `undo_split` refuse today. The original then runs what the missing parts would have done. |
-| A split goes on after it lapsed | The planner's claim holds the attempt's id too (nullable `issue_link.split_id`). Every write of the claim names it: each part recorded, the end, and the release after a failure. A write by an old attempt changes nothing, and that attempt files no more parts. When its last request still made a part, it closes the part only when no claim has it. It first takes the part off the record of filings, in one write that fails when a claim has it. So the sweep never takes a part that is being closed, and a part the sweep took stays open. |
-| The planner stops during a split | After 15 minutes the split lapses, and only the sweep ends it, by the parts it finds, as above. No other split starts before that. A tracker may have made a part whose answer never came. So the sweep first looks there for each part the split began to file, by its key (`filings.once`), and records what it finds on the claim. It ends nothing while the tracker does not answer. With no part, it also clears the claim, an empty `split_into` that would refuse every later split. |
+| A split is under way | The Task API sets `splitting_id` before the planner's `claim_split`. While it is set, no step is offered, Cancel included, and no start is accepted. The claim holds that id, the title and text of every part the split will make, and which worker has it. It clears `run_anyway`, which today stays set and lets `covered.py` close the original too early. |
+| The split ends | One that made every part closes the task and answers the stop in one write. `splitting_id` is what allows that close, whatever else changed. One that made none clears it, and the steps come back. |
+| The planner stops during a split | **A split that began is finished, never left half done.** Its worker notes the time before it files each part, and stops when another worker has the split. When 15 minutes pass with no part begun, the sweep takes the split over and files the parts that are missing, by the same keys. A request to a tracker is given up long before that. So the sweep finds a part whose answer was lost (`filings.once`), and no part is made twice. |
+| The tracker refuses a part | With no part made, the split ends. With some made, the page says which are missing and why, the sweep tries again at each turn, and Undo split is offered. It is offered even when every part that was made is done, which `undo_offer` and `undo_split` refuse today. The original then does what the missing parts would have done. Undo's confirmation and comment have words for taking back no part, where `splits._names` fails today. |
+| A part is missing | One function, `splits.missing(link)`, says so. `replaced_done`, `settled` and `covered.is_covered` ask it. While a part is missing, the issue is not done and its goal is not met. Today all three count only the parts that were made. |
 | The original of a split is a canceled task | `TRANSITIONS` gains canceled to closed. Today the close is refused and only logged, so the original could run beside its parts. |
 | A person undoes the split | `undo_split` and `store.renew` accept a closed task whose stop a split answered, and it runs as one task again. Today Undo is not offered once the original is closed. |
 | The Task Manager has not looked since the task stopped | The page shows the stop and no steps until it has, as `moves.behind` does today. |
@@ -747,8 +754,9 @@ Each part is one pull request, merged in order.
    what today's rules offer, what `of` offers, and how its next run ended. It writes nothing. For each cause it counts
    the past retries the new rules would have refused, what those that failed the same way cost, and how many went on to
    pass. It reads closed tasks too, since a retry that passed ends in one. An old record may lack what a decision needs,
-   such as the issue's words at that time. Those are counted apart, never as agreeing. From this part on, the Task
-   Manager also logs each retry that `of` would have refused, and the command says how it ended. Part 5 waits until both
+   such as the issue's words at that time. Those are counted apart, never as agreeing. From this part on, the Task API
+   also works out `of` before each retry changes the task, a person's or Muxxy's. It notes on the stop whether `of`
+   offered that step (nullable `was_offered`), and the command says how the run after it ended. Part 5 waits until both
    have been read: a row that would have refused retries that passed is corrected first. It also counts stops where a
    provider refused the payer's own key or credit, which read as an outage today and would need their own reading.
 3. **Events find the stopped task.** The standing's `condition` and `about`, `Woken.people`, the wakes in the table of
@@ -757,14 +765,14 @@ Each part is one pull request, merged in order.
    part on, a task that waits for a merge goes on at the merge.
 4. **Every start is checked under the lock.** `Checked` in the store. It refuses a start when the task or its stop
    changed since they were read, or while its issue is being split. It does not yet refuse a step the table leaves out.
-   `refresh`, its callers, and the planner's side of a split: the claim's id, the sweep that ends a lapsed one, and the
-   count of missing parts.
+   `refresh`, its callers, and the planner's side of a split: the parts saved on the claim, the sweep that finishes one,
+   `splits.missing`, Undo with parts missing, and the close of a canceled original.
 5. **Muxxy acts from it.** The optional `step` on the retry route, `NotOffered`, and `pressed`; the Task Manager's and
-   `auto_split`'s own steps; the start once a condition is over, or after an edit; version 2 of `task_stopped`; the
-   close of a canceled original; `end_merged`; a person's cancel; a sysadmin's need for each stop whose first step is
-   theirs. Those are the stops version 2 leaves out of the Inbox. Steps on a `ready` task pass as they do today until
-   part 7. This comes before the pages, because their sentences promise it. A page from before part 6 sends no step, and
-   is answered by the rule for a caller that sends none (see Steps): the same model within the task's limit, or a 409.
+   `auto_split`'s own steps; the start once a condition is over, or after an edit; version 2 of `task_stopped`;
+   `end_merged`; a person's cancel; a sysadmin's need for each stop whose first step is theirs. Those are the stops
+   version 2 leaves out of the Inbox. Steps on a `ready` task pass as they do today until part 7. This comes before the
+   pages, because their sentences promise it. A page from before part 6 sends no step, and is answered by the rule for a
+   caller that sends none (see Steps): the same model within the task's limit, or a 409.
 6. **Every page reads it.** The surfaces above, the new labels, and the deletions they allow.
 7. **Holds and merges.** A held task's step (`holds.LIFTED_BY`), a held issue's (`actions.LIFTS`) and a ready pull
    request's moves (the rest of `moves.ranked`) move in with their rows as they are, and `moves.py` goes.
@@ -812,24 +820,26 @@ No test calls a model, a tracker or GitHub.
   owner has gives an item.
 - **An issue another goal took.** The old goal's task offers nothing and links to the new goal, also when the old goal
   is met or canceled, and when the new goal is another person's.
-- **The press.** A step made wrong after it was offered is refused with the new steps, and nothing is queued. Two
-  presses start one run. No outside call is made under the lock.
+- **The press.** A step made wrong after it was offered is refused with the new steps, and nothing is queued. A retry
+  with no `step` never starts over, merges or changes the model. Two presses start one run. No outside call is made
+  under the lock.
 - **The edit.** The run's prompt holds the new words. Jira's conversion, a ticked checkbox and Muxxy's own edit start
   nothing. An edit followed by Run on a stronger model runs the new words. So does one made with the sweep stopped,
   before the press or while the task is queued. One that adds an open dependency leaves the task `blocked`, and the
-  close of that issue frees it. One that changes only a path's slash is written. An issue in In Progress from its own
-  task starts, and one a person moved to another status is held. The fourth edit waits for a press. An edited run
-  canceled early offers the new text again.
+  close of that issue frees it. One that changes only a path's slash is written. An edit keeps the plan's dependencies,
+  the ones a person waived, and the finished parts of an undone split. Taking out the last open dependency frees the
+  task. An issue in In Progress from its own task starts, and one a person moved to another status is held. The fourth
+  edit waits for a press. An edited run canceled early offers the new text again.
 - **The cancel.** A canceled healthy run goes on from its work, also when an outage stopped the run before it. A press,
   then a cancel, then the key arriving starts nothing. A goal reopened after 3 days starts its tasks from the base. A
   label goal's sweep leaves a task a person canceled. A reopened goal starts its tasks again. A step pressed in a met
   goal reopens it, and the goal is not met again before the task starts. An issue that waits on a canceled one names it.
-- **The split.** Splitting a canceled task closes it, and the original never runs beside its parts. A tracker that
-  answers for the first part only after the split lapsed leaves no second copy of it and no part beside a task that
-  runs. A part the sweep took is not closed by the late answer. A failure of an old split leaves a newer one's claim
-  alone. With 2 of 5 parts made and closed, the goal is not met and Undo is offered. A split that begins between a
-  Retry's read and its write refuses the Retry. A split cut short before its first part can be made again. One that made
-  2 of 5 parts says so, and the issue is not done when those 2 close. Undo runs the original as one task.
+- **The split.** Splitting a canceled task closes it, and the original never runs beside its parts. A planner that stops
+  after 2 of 5 parts, or before the first answer arrives, ends with 5 parts and no copy. The first worker, coming back
+  after the sweep took over, files nothing. With a part refused, its goal is not met when the others close, and Undo
+  works with nothing to take back, its answer included. An issue once set to Run anyway is not closed early. A split
+  that begins between a Retry's read and its write refuses the Retry. One refused before its first part can be made
+  again.
 - **VL-16755** as a recorded case gives the steps above.
 - **Guards.** `tests/stop_steps/test_one_home.py` fails code outside the package that picks a step from a cause, a store
   call with no `Checked` outside those named, a cause, permission or diagnosis with no row, and a console file that
