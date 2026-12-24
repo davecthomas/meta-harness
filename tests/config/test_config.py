@@ -997,28 +997,29 @@ def test_the_models_document_starts_as_what_each_service_read_and_changes_nothin
     assert client.put("/v1/config/ai_models", json={"document": seeded["document"]}).status_code == 200
 
 
-def test_an_older_models_version_shows_the_chatroom_default_and_an_admin_can_clear_it(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("job", ai_models.ADDED_LATER)
+def test_an_older_models_version_shows_each_added_jobs_default_and_an_admin_can_clear_it(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, job: str
 ) -> None:
     monkeypatch.setenv(store.SOURCE_ENV, "db")
     path = "/v1/config/ai_models"
     document = client.get(path).json()["document"]
-    shipped = document["jobs"].pop("chatroom")
+    shipped = document["jobs"].pop(job)
     assert client.put(path, json={"document": document}).status_code == 200
 
     older = client.get(path).json()
-    assert older["document"]["jobs"]["chatroom"] == shipped
-    assert ai_models.call_models("chatroom") == shipped["models"]
+    assert older["document"]["jobs"][job] == shipped
+    assert ai_models.call_models(job) == shipped["models"]
 
     edited = older["document"]
-    edited["jobs"]["chatroom"]["models"] = []
+    edited["jobs"][job]["models"] = []
     assert client.put(path, json={"document": edited}).status_code == 200
-    assert client.get(path).json()["document"]["jobs"]["chatroom"] == {**shipped, "models": []}
-    assert ai_models.call_models("chatroom") == []
+    assert client.get(path).json()["document"]["jobs"][job] == {**shipped, "models": []}
+    assert ai_models.call_models(job) == []
 
     rolled_back = client.post(f"{path}/rollback", json={"version": older["version"]})
-    assert rolled_back.json()["document"]["jobs"]["chatroom"] == shipped
-    assert ai_models.call_models("chatroom") == shipped["models"]
+    assert rolled_back.json()["document"]["jobs"][job] == shipped
+    assert ai_models.call_models(job) == shipped["models"]
 
 
 def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monkeypatch):
