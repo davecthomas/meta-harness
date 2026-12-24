@@ -187,10 +187,6 @@ mkdir -p "$(dirname "$PLANNED_ORIGIN")"
 printf '{"repos": {"%s": {"tracker": "mh", "default_checks": []}}}\n' "$PLANNED_ORIGIN" >"$(dirname "$PLANNED_ORIGIN")/repos.json"
 export MH_REPOS_CONFIG="$(dirname "$PLANNED_ORIGIN")/repos.json"
 export MH_PLANNER_SWEEP_SECONDS=${MH_PLANNER_SWEEP_SECONDS:-5}
-# For the server step: the key a second server's agent is called with, and a main server that holds fewer task sandboxes
-# than that one does, so the scheduler places a task there. No other step has a second server.
-MH_SERVERS_KEY=$("$PY" -c 'import secrets; print(secrets.token_hex(32))')
-export MH_SERVERS_KEY MH_MAX_SANDBOXES=${MH_MAX_SANDBOXES:-12}
 started_services=
 export E2E_STARTED_CHATROOM=
 control_plane_up() {
@@ -201,7 +197,7 @@ control_plane_up() {
   ../../scripts/services.sh start
 }
 
-if { wanted task-api || wanted admission || wanted planned-goal || wanted service-restart || wanted stack-restart || wanted server; } \
+if { wanted task-api || wanted admission || wanted planned-goal || wanted service-restart || wanted stack-restart; } \
   && ! step control-plane control_plane_up; then
   fail "control-plane: expected the events, tasks, planner, scheduler and Chatroom services to start" control-plane
 fi
@@ -250,13 +246,21 @@ if wanted egress; then
   fi
 fi
 
+# The last step: no other has a second server, as production has none, so each of them runs without its settings.
 if wanted server; then
   if step server env REF="e2e-$STAMP-server" ./stack.sh server-check; then
     pass "server: a run's files went to another server, its sandbox ran there, and what it changed came back"
   else
     fail "server" server
   fi
-  if step server-task env REF="e2e-$STAMP-server-task" DEMO=server ./stack.sh run; then
+  # Its services start anew, with the key a second server's agent is called with, and a main server that holds fewer
+  # task sandboxes than that one does, so the scheduler places the task there.
+  [ -z "$started_services" ] || ../../scripts/services.sh stop >/dev/null
+  MH_SERVERS_KEY=$("$PY" -c 'import secrets; print(secrets.token_hex(32))')
+  export MH_SERVERS_KEY MH_MAX_SANDBOXES=${MH_MAX_SANDBOXES:-12}
+  if ! step server-services control_plane_up; then
+    fail "server: expected the control plane to start with a second server's key" server-services
+  elif step server-task env REF="e2e-$STAMP-server-task" DEMO=server ./stack.sh run; then
     pass "server: the scheduler placed a task on another server, whose runs were there, and it became ready with its branch"
   else
     fail "server: expected the scheduler to place a task's runs on another server and the task to end ready" server-task

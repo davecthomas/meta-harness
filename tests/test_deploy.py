@@ -1507,6 +1507,15 @@ def test_the_end_to_end_parts_run_every_step_once():
     assert '[ "$PARTS" = success ]' in result
 
 
+def test_only_the_end_to_end_server_step_runs_with_a_second_server():
+    """Production has none, so every other step has to run as it does: with no key for one and no limit of its own."""
+    script = (ROOT / "samples/temporal-run-task/e2e.sh").read_text()
+    before, server = script.split("\nif wanted server; then\n")
+    assert "export MH_SERVERS_KEY MH_MAX_SANDBOXES=" in server
+    assert "MH_SERVERS_KEY" not in before and "MH_MAX_SANDBOXES" not in before
+    assert server.count("\nif wanted ") == 0, "the settings last until the script ends"
+
+
 def test_the_e2e_script_refuses_a_step_it_does_not_have(tmp_path):
     script = ROOT / "samples/temporal-run-task/e2e.sh"
     refused = subprocess.run(

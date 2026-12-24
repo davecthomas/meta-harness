@@ -28,6 +28,8 @@ def log(text: str) -> None:
 
 
 def add(address: str) -> None:
+    # A check that was cut off may have left it there, and a server that is there is not added again.
+    servers.remove(NAME)
     servers.add(NAME, address)
     deadline = time.monotonic() + READY_SECONDS
     while (goes_to := servers.places(slots.standing().on, 100).best()) != NAME:

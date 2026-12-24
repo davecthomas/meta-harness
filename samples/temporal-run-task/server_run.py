@@ -9,8 +9,8 @@ machine's Docker. It makes, over the local bare repo ORIGIN:
   1. each call to the agent, in a run's order, with a database beside the sandbox and changes made in the sandbox;
   2. one whole run of run_harness, against the fake HTTP Gateway, whose change comes back.
 
-It needs MH_SERVERS_KEY, the agent, the gateway, the egress proxy and Postgres, migrated. Exits 0 when all of that happened, and 1 saying
-what did not.
+It needs MH_SERVERS_KEY, the agent, the gateway, the egress proxy and Postgres, migrated. Exits 0 when all of that
+happened, and 1 saying what did not.
 """
 
 import asyncio
