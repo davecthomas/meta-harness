@@ -42,6 +42,8 @@ calls cleanup_run, which revokes the grant and removes the per-run sandbox.
 import asyncio
 import contextlib
 import hashlib
+import math
+import time
 from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
 from pathlib import Path
@@ -89,6 +91,7 @@ from meta_harness import code_hosts
 from meta_harness.config import skills as shipped_skills
 from meta_harness.scheduler.client import SchedulerClient
 from meta_harness.supervisor import failures
+from meta_harness.run_service.base_activities import same_work
 from meta_harness.run_service.prompt_activities import REVIEW_SKILL, loop_template
 from meta_harness.planner.tracker import task_text
 from meta_harness.tasks import kinds as task_kinds
@@ -612,6 +615,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 )
             if finished is None:
                 raise ApplicationError("the event stream ended before run_finished", type="HarnessUnavailable")
+            await _keep_end(tag, run_id, finished)
             usage = await client.get("/usage", params={"run_id": run_id})
             record = await summaries.fetch(client, run_id)
     except ApplicationError as err:
@@ -1078,31 +1082,50 @@ async def cleanup_run(run_id: str) -> CleanupResult:
     counts a failed or canceled run's spend too. run_harness has often revoked
     the grant already, so this reads the cost that revoke kept (_revoke_grant).
     None: no one learned it. A sandbox that cannot be removed keeps that cost:
-    the result says why it was left (_release). It counts the run's turns too,
-    since such a run has no result to say them.
+    the result says why it was left (_release). It counts the turns the run
+    finished too, since such a run has no result to say them.
     """
-    ref = ref_for(activity.info().workflow_id)
+    began, info = time.monotonic(), activity.info()
+    ref = ref_for(info.workflow_id)
     tag = f"[{run_id} cleanup]"
     spent = await _revoke_grant(tag, run_id)
-    left, turns = await asyncio.gather(_release(tag, run_id, ref), _turns_told(tag, run_id))
+    limit = info.start_to_close_timeout.total_seconds() if info.start_to_close_timeout else math.inf
+    # What is left of this activity's own time, with enough of it kept to hand the cost over: a cleanup that times out
+    # loses a cost it has read, and the run then counts its whole spend limit.
+    seconds = min(TURNS_SECONDS, limit - (time.monotonic() - began) - KEPT_SECONDS)
+    left, turns = await asyncio.gather(_release(tag, run_id, ref), _turns_told(tag, run_id, seconds))
     return CleanupResult(grant_spent_usd=spent, sandbox_left=left, turns=turns)
 
 
-# The longest a cleanup waits to learn a run's turns: the event service being down must not cost it the run's spend.
+# The longest a cleanup takes to learn a run's turns, and what it keeps of its own time to return what it read.
 TURNS_SECONDS = 15.0
+KEPT_SECONDS = 5.0
 
 
-async def _turns_told(tag: str, run_id: str) -> int | None:
-    """How many turns the run took, counted from the turn_finished events this worker sent for it. None when they
-    cannot be read in time: the run's record then says no turns, and its task ends as it would have."""
+async def _turns_told(tag: str, run_id: str, seconds: float) -> int | None:
+    """How many turns the run finished, in at most this many seconds: as its result said them, when one was made, else
+    counted from its turn_finished events. A turn it was stopped in is not counted, though the harness server's own
+    count has it: a run stopped in its first turn, as in an outage, did no work.
 
-    def count() -> int:
+    None when the count cannot be learned in time, or when this worker still holds events it could not send, which may
+    be more of its turns. The run's record then says no turns, and its task ends as it would have."""
+    until = time.monotonic() + seconds
+
+    def count() -> int | None:
+        kept = _kept_turns(run_id)
+        if kept is not None:
+            return kept
+        client = events.client()
         # The run's last events may still be waiting to be sent.
-        events.client().flush()
-        return len(pages.every(events.client().read, run_id=run_id, event_type="turn_finished"))
+        if not client.flush(max(0.0, until - time.monotonic()) / 2):
+            raise TimeoutError("its last events were not sent in time")
+        with client.reading_within(max(0.1, until - time.monotonic())) as read:
+            return len(pages.every(read, run_id=run_id, event_type="turn_finished"))
 
     try:
-        return await asyncio.wait_for(asyncio.to_thread(count), TURNS_SECONDS)
+        if seconds <= 0:
+            raise TimeoutError("the cleanup had no time left for it")
+        return await asyncio.wait_for(asyncio.to_thread(count), seconds)
     except Exception as err:  # noqa: BLE001 - only the count is missing
         activity.logger.warning(
             "%s could not count run %s's turns: %s",
@@ -1112,6 +1135,16 @@ async def _turns_told(tag: str, run_id: str) -> int | None:
             extra={"problem": "outside"},
         )
         return None
+
+
+def _kept_turns(run_id: str) -> int | None:
+    """The turns the run's own result said, None when it made none or the store cannot be read."""
+    try:
+        with db.session(autocommit=True) as conn:
+            row = conn.execute("SELECT turns FROM run_service.run_cost WHERE run_id = %s", (run_id,)).fetchone()
+    except Exception:  # noqa: BLE001 - its events still say
+        return None
+    return row[0] if row else None
 
 
 async def _guidance(tag: str, request: HarnessRequest, ref: str) -> str:
@@ -1522,7 +1555,10 @@ async def _revoke_grant(tag: str, run_id: str) -> str | None:
     the gateway has none live: the run never had a grant. With the store unread, nothing proves that. The
     gateway answers the same for a grant revoked before, and this worker's copy is gone after a restart, so
     the cost is unknown, and the workflow counts the run's whole spend limit.
+
+    A run whose grant is revoked has stopped, so this keeps when it did, unless the run said so itself.
     """
+    await _keep_end(tag, run_id)
     seen: list[Decimal] = []
     live = await run_grants.get(run_id)
     if live is not None:
@@ -1603,9 +1639,12 @@ def _write_cost(run_id: str, spent: Decimal | None) -> None:
 
 
 async def _keep_start(tag: str, request: HarnessRequest, ref: str, disk_gb: int) -> None:
-    """Keeps what the run started from and what it may use, in its run_cost row: the base commit of its clone, and its
-    turns, minutes, dollars and disk. The run's record takes them when it is written, after the run
-    (task_activities._insert_run), so a run its task's cancel ended has them too. The run goes on without them."""
+    """Keeps when the run started, what it started from and what it may use, in its run_cost row: the base commit of its
+    clone, and its turns, minutes, dollars and disk. The run's record takes them when it is written, after the run
+    (task_activities._insert_run), so a run its task's cancel ended has them too. The run goes on without them.
+
+    It has its grant by now. The row says so too, and is made here when the store could not take it then. A run that
+    is taken up again keeps what it started from first. It is going again, so how it had stopped is taken away."""
     from meta_harness.run_service import guidance
 
     profile, run_id = request.candidate.profile, request.run_id
@@ -1628,9 +1667,11 @@ async def _keep_start(tag: str, request: HarnessRequest, ref: str, disk_gb: int)
     def write() -> None:
         with db.session(autocommit=True) as conn:
             conn.execute(
-                "UPDATE run_service.run_cost SET base_sha = coalesce(base_sha, %s), limits = coalesce(limits, %s) "
-                "WHERE run_id = %s",
-                (base, Jsonb(limits), run_id),
+                "INSERT INTO run_service.run_cost AS kept (run_id, started_at, base_sha, limits) "
+                "VALUES (%s, now(), %s, %s) ON CONFLICT (run_id) DO UPDATE SET "
+                "started_at = coalesce(kept.started_at, EXCLUDED.started_at), stopped_at = NULL, turns = NULL, "
+                "base_sha = coalesce(kept.base_sha, EXCLUDED.base_sha), limits = coalesce(kept.limits, EXCLUDED.limits)",
+                (run_id, base, Jsonb(limits)),
             )
 
     try:
@@ -1638,6 +1679,33 @@ async def _keep_start(tag: str, request: HarnessRequest, ref: str, disk_gb: int)
     except Exception as err:  # noqa: BLE001 - only the record of its start is missing
         activity.logger.warning(
             "%s could not keep what run %s started from in the run service's store: %s",
+            tag,
+            run_id,
+            err,
+            extra={"problem": "outside"},
+        )
+
+
+async def _keep_end(tag: str, run_id: str, finished: dict[str, Any] | None = None) -> None:
+    """Keeps when the run stopped, in its run_cost row, unless that is kept already. A run with no row had no grant, and
+    is left without one. finished: the run's own last event, which says when it ended and how many turns it took. None
+    for a run that was stopped, which is now."""
+    said = finished or {}
+    at, turns = said.get("time"), (said.get("data") or {}).get("turns")
+
+    def write() -> None:
+        with db.session(autocommit=True) as conn:
+            conn.execute(
+                "UPDATE run_service.run_cost SET stopped_at = coalesce(stopped_at, %s::timestamptz, now()), "
+                "turns = coalesce(turns, %s) WHERE run_id = %s",
+                (at, turns, run_id),
+            )
+
+    try:
+        await asyncio.to_thread(write)
+    except Exception as err:  # noqa: BLE001 - only the record of its end is missing
+        activity.logger.warning(
+            "%s could not keep when run %s stopped in the run service's store: %s",
             tag,
             run_id,
             err,
@@ -2116,7 +2184,8 @@ async def _answer(
             state="stopped", passed=passed, inherited=inherited, cause=cause, system=system, stopped=stopped
         )
     if state == "replaced":
-        return ChecksResult(state="replaced", passed=passed, inherited=inherited, head=head)
+        same = await same_work(request.repo, request.base, request.head_sha, head)
+        return ChecksResult(state="replaced", passed=passed, inherited=inherited, head=head, same_diff=same)
     if state == "passed":
         return ChecksResult(state="passed", passed=passed, inherited=inherited)
     # Never a pass for a state this does not know: a check to run again, or a state added later.

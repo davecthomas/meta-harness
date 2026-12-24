@@ -88,6 +88,8 @@ class Script:
     statuses: list[TaskStatusRequest] = field(default_factory=list)
     # The runs cleanup_run stopped, in order.
     cleaned: list[str] = field(default_factory=list)
+    # The record of each run, in order.
+    recorded: list[AttemptRecord] = field(default_factory=list)
 
     def activities(self):
         @activity.defn(name="prepare")
@@ -180,7 +182,7 @@ class Script:
 
         @activity.defn(name="record_attempt")
         async def record_attempt(record: AttemptRecord) -> None:
-            return None
+            self.recorded.append(record)
 
         @activity.defn(name="record_prompt")
         async def record_prompt(record: RunPromptRecord) -> None:
@@ -441,6 +443,7 @@ async def test_a_cancel_while_the_run_waits_to_be_taken_up_again_stops_it(env):
             await handle.result()
 
     _canceled_once(script)
+    assert [r.ended_on for r in script.recorded] == ["HarnessUnavailable"], "its record says what it ended on"
 
 
 async def test_a_cancel_that_comes_with_the_runs_failure_stops_it(env):

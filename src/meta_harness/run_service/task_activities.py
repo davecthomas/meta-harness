@@ -300,15 +300,18 @@ async def record_route(record: RouteRecord) -> None:
 def _insert_run(record: AttemptRecord) -> None:
     a, h = record.attempt, record.harness
     with db.session(autocommit=True) as conn, conn.transaction():
+        # When the run worked, what it started from and what it was allowed, kept beside its cost as it started and as it
+        # stopped (activities._keep_start and _keep_end).
+        kept = conn.execute(
+            "SELECT started_at, stopped_at, base_sha, limits FROM run_service.run_cost WHERE run_id = %s", (a.run_id,)
+        ).fetchone()
+        started, stopped, base, limits = kept or (None, None, None, None)
         conn.execute(
             "INSERT INTO run_service.run (id, task_id, attempt_no, route_tier, candidate, harness_profile, model, "
             "decision, detail, status, end_reason, turns, tokens_in, tokens_out, spent_usd, files_changed, pr_review, "
-            "started_at, base_sha, limits) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
-            # What the run started from and was allowed, kept beside its cost as it started (activities._keep_start).
-            "(SELECT issued_at FROM run_service.run_cost WHERE run_id = %s), "
-            "(SELECT base_sha FROM run_service.run_cost WHERE run_id = %s), "
-            "(SELECT limits FROM run_service.run_cost WHERE run_id = %s)) ON CONFLICT (id) DO NOTHING",
+            "started_at, stopped_at, base_sha, limits, ended_on) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "ON CONFLICT (id) DO NOTHING",
             (
                 a.run_id,
                 record.task_id,
@@ -327,7 +330,11 @@ def _insert_run(record: AttemptRecord) -> None:
                 Decimal(a.spent_usd),
                 Jsonb(h.files_changed if h else []),
                 a.pr_review,
-                *[a.run_id] * 3,
+                started,
+                stopped,
+                base,
+                Jsonb(limits) if limits is not None else None,
+                record.ended_on or None,
             ),
         )
 

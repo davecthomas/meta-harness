@@ -22,8 +22,8 @@ import queue
 import threading
 import time
 import uuid
-from collections.abc import AsyncGenerator, Collection, Iterator
-from dataclasses import dataclass, field
+from collections.abc import AsyncGenerator, Callable, Collection, Iterator
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
@@ -316,8 +316,25 @@ class EventClient:
         params: dict[str, Any] = {**filters, "from_position": from_position, "limit": limit}
         if before_position is not None:
             params["before_position"] = before_position
+        return self._get(self.http, params)
+
+    def _get(self, http: remote.SyncRemote, params: dict[str, Any]) -> dict[str, Any]:
         # The console user this read is made for goes with it (owners.for_headers).
-        return self.http.get("/v1/events", params=params, headers=owners.for_headers() or None)
+        return http.get("/v1/events", params=params, headers=owners.for_headers() or None)
+
+    @contextlib.contextmanager
+    def reading_within(self, seconds: float) -> Iterator[Callable[..., dict[str, Any]]]:
+        """A `read` for a caller with this many seconds left: it answers or raises by then, its tries included. The
+        client's own waits out a restart of the event service, which may take longer."""
+        # A try may start as the time for new ones ends, and takes a connection and an answer.
+        each = seconds / 3
+        policy = replace(retrying.QUICK, deadline_seconds=min(retrying.QUICK.deadline_seconds, each))
+        with remote.connect_sync("events", self.base_url, self.auth, timeout=each, policy=policy) as http:
+
+            def read(from_position: int = 0, limit: int = 500, **filters: str) -> dict[str, Any]:
+                return self._get(http, {**filters, "from_position": from_position, "limit": limit})
+
+            yield read
 
     def tail(self, from_position: int = 0, reconnect: bool = True, **filters: str) -> Iterator[dict[str, Any]]:
         """Every event matching the filters after from_position, then new ones as they commit.

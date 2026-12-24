@@ -118,6 +118,24 @@ def test_another_stop_of_the_tasks_own_still_gets_a_stronger_model(monkeypatch: 
     assert rules.decide(replace(facts, **left)).action == "retry_stronger"
 
 
+@pytest.mark.parametrize(
+    ("ends", "cause"),
+    [
+        pytest.param([("max_turns", 40), ("max_turns", 40)], "max_turns", id="all on one cause"),
+        pytest.param([("model_error", 0), ("model_error", 3)], "model_error", id="all on one outage"),
+        pytest.param([("model_error", 9), ("ServiceLost", 2)], "", id="each on an outage of its own"),
+        pytest.param([("max_turns", 40), ("blocked", 12)], "max_turns", id="the one that used the most turns"),
+        pytest.param([("model_error", 60), ("blocked", 12)], "blocked", id="an outage says nothing of the work"),
+        pytest.param([("", 0), ("max_turns", 40)], "max_turns", id="one that gave no reason"),
+        pytest.param([("", 0), ("", 0)], "", id="none gave a reason"),
+    ],
+)
+def test_parallel_attempts_ended_on_the_cause_they_share_else_on_that_of_the_most_work(
+    ends: list[tuple[str, int]], cause: str
+) -> None:
+    assert failures.attempts_cause(ends) == cause
+
+
 def _imported(path: str) -> set[str]:
     """The modules a file imports at its top level, as `meta_harness.x` for the package's own and by their first
     name for the rest."""

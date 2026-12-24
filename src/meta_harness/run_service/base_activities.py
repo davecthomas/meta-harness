@@ -16,6 +16,24 @@ from meta_harness.said import capped
 from meta_harness.run_service.shared import BaseRequest, MergeResult
 
 
+async def same_work(repo: str, base: str, before: str, after: str) -> bool:
+    """Whether a commit that no workflow made left the pull request's work as it was before, as a person's merge of the
+    base does. False when the code host cannot say, so the commit counts as new work."""
+    if code_hosts.is_local(repo):
+        return False
+    try:
+        return await code_hosts.of().same_diff(repo, base, before, after)
+    except code_hosts.CodeHostError as err:
+        activity.logger.warning(
+            "the pull request's change at %s could not be compared with the one at %s, so it counts as new work: %s",
+            after[:12],
+            before[:12],
+            err,
+            extra={"problem": "outside"},
+        )
+        return False
+
+
 @activity.defn
 async def bring_base(request: BaseRequest) -> MergeResult:
     """Brings the base into the pull request's branch. state is current (the branch holds the base's newest

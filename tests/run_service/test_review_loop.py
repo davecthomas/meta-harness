@@ -177,6 +177,8 @@ class Script:
     cancel_runs: bool = False
     # The type of the error a canceled run ends with when it ends on its own as the cancel comes; "": the cancel.
     cancel_ends_as: str = ""
+    # Whether a canceled run finishes on its own instead, with its result, as the cancel comes.
+    cancel_finishes: bool = False
     started: asyncio.Event = field(default_factory=asyncio.Event)
     # What cleanup_run reads off a run's grant: None for a cost no one learned.
     cleanup_cost: str | None = "0"
@@ -271,11 +273,12 @@ class Script:
                         activity.heartbeat()
                         await asyncio.sleep(0.05)
                 except asyncio.CancelledError:
-                    if not self.cancel_ends_as:
+                    if self.cancel_ends_as:
+                        raise ApplicationError(
+                            f"{self.cancel_ends_as}: no answer", type=self.cancel_ends_as, non_retryable=True
+                        ) from None
+                    if not self.cancel_finishes:
                         raise
-                    raise ApplicationError(
-                        f"{self.cancel_ends_as}: no answer", type=self.cancel_ends_as, non_retryable=True
-                    ) from None
             review = None
             if self.run_blocked is not None and request.prompt == "task":
                 return HarnessResult(

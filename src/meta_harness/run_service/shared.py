@@ -345,8 +345,8 @@ class CleanupResult:
     # Why the run's per-run sandbox was left in place; "" once it is removed. The grant is revoked first, so a
     # sandbox left behind spends nothing more on models, and the cost read stands.
     sandbox_left: str = ""
-    # How many turns the run took, from its own events. None when they could not be read, and in a result from before
-    # the count was carried.
+    # How many turns the run finished, from its own events: not one it was stopped in. None when they could not all be
+    # read, and in a result from before the count was carried.
     turns: int | None = None
 
 
@@ -469,8 +469,11 @@ class AttemptRecord:
     attempt: Attempt
     candidate: Candidate
     harness: HarnessResult | None = None
-    # The turns of a run with no harness result, as its cleanup counted them. None when nobody could.
+    # Of a run with no harness result: the turns it finished, as its cleanup counted them, None when nobody could. And
+    # what it ended on, "" for a run that only its task's cancel ended: the type of the error, or the end reason of a
+    # result that the cancel met.
     turns: int | None = None
+    ended_on: str = ""
 
 
 @dataclass
@@ -561,8 +564,10 @@ class ChecksResult:
     cause: str = ""
     system: str = ""
     stopped: list[StoppedCheck] = field(default_factory=list)
-    # For replaced: the pull request's head now, which the review loop goes on at.
+    # For replaced: the pull request's head now, which the review loop goes on at. And whether that head only brought the
+    # base in, so the last commit that changed the work stays the one it was. False in a result from before the field.
     head: str = ""
+    same_diff: bool = False
 
 
 # How a task ends when its run changed nothing because the base branch already has the work: its outcome, and

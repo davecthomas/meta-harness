@@ -695,6 +695,32 @@ def cause_of(reason_kind: str | None, facts: dict[str, Any] | None) -> str:
     return ""
 
 
+# The fact of a stop of parallel attempts (no_attempt_finished) that holds what they ended on (attempts_cause). It is
+# not the `cause` fact, which cause_of reads: the Task Manager's rules and every page go on as the kind says, and only
+# the record of the stop reads this one (stop_steps/stops.py).
+ATTEMPTS_CAUSE = "attempts_cause"
+
+
+def attempts_cause(ends: Iterable[tuple[str, int]]) -> str:
+    """What parallel attempts that all stopped ended on, from what each ended on (its end reason, or its error's type)
+    and the turns it took: the cause they share.
+
+    When they differ, it is an outage only if each one was, which is what their stop's kind says already: empty.
+    Otherwise it is the cause of the attempt that took the most turns, of those that met no outage, since an outage
+    says nothing of the work."""
+    causes = [(cause, turns) for cause, turns in ends if cause]
+    if len({cause for cause, _ in causes}) == 1:
+        return causes[0][0]
+    works = [(cause, turns) for cause, turns in causes if not _let_down(cause)]
+    return max(works, key=lambda end: end[1])[0] if works else ""
+
+
+def _let_down(end: str) -> bool:
+    """Whether a run that ended on this was let down by a system it needs, whatever its work was."""
+    cause = CAUSES.get(end)
+    return cause is not None and cause.decision in ("retry_free", "retry", "wait") and not cause.unmerged
+
+
 def wrapped_cause(reason_kind: str, facts: dict[str, Any]) -> str:
     """The cause a stop that wraps an inner review loop's end records (merge_fix_unresolved): the cause that loop ended
     on, its `cause` fact when the table knows it, else its kind. Not a check that stopped (CHECK_CAUSES): the Task
