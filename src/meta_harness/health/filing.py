@@ -71,7 +71,9 @@ from meta_harness.health import settings as health_settings
 from meta_harness.outbound import credentials
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import issue_builder, own_edits
+from meta_harness.planner import store as planner_store
 from meta_harness.run_service.paths import REPO_ROOT
+from meta_harness.tasks import store as task_store
 from meta_harness.trackers.base import CLOSED_WONT_DO, TODO, Issue, Source, TrackerError, scheme_of
 from meta_harness import errors
 from meta_harness import work
@@ -242,16 +244,9 @@ def titles(named: list[str], with_names: bool = False) -> dict[str, str]:
     try:
         with db.session(autocommit=True) as conn:
             if goals:
-                found.update(
-                    conn.execute(
-                        "SELECT id, title FROM planner.goal WHERE id = ANY(%s) AND title IS NOT NULL", (goals,)
-                    ).fetchall()
-                )
+                found.update(planner_store.titles(conn, goals))
             if tasks:
-                column = "concat_ws(' · ', title, name)" if with_names else "title"
-                found.update(
-                    conn.execute(f"SELECT id, {column} FROM tasks.task WHERE id = ANY(%s)", (tasks,)).fetchall()
-                )
+                found.update(task_store.titles(conn, tasks, with_names))
     except psycopg.Error as err:
         log.info("system health could not read the titles of %s, so only their quoted text is masked: %s", named, err)
     return {k: str(v) for k, v in found.items() if v}
@@ -1054,8 +1049,6 @@ def _followed() -> list[str]:
 
 def _held_by_goal(ref: str) -> bool:
     """Whether a goal holds the issue: its close is that goal's work, not a person's choice."""
-    from meta_harness.planner import store as planner_store
-
     with db.session(autocommit=True) as conn:
         return planner_store.link(conn, ref) is not None
 
@@ -1291,7 +1284,6 @@ def _left_out_goal(goal_id: str, ref: str) -> tuple[dict[str, Any], str] | None:
     """The goal a plan left the issue out of, and the repo its link names, while the goal is open and the issue
     is still listed as removed from it (planner/membership.py); None otherwise."""
     from meta_harness.planner import membership
-    from meta_harness.planner import store as planner_store
 
     with db.session(autocommit=True) as conn:
         try:
@@ -1345,7 +1337,6 @@ async def take_back_sent(tracker: Any, events: Any, row: dict[str, Any]) -> bool
     into that goal, so it is no longer listed under Removed. False when it is not left out of an open goal.
     row: the problem's row as store.send gives it."""
     from meta_harness.planner import take_back
-    from meta_harness.planner import store as planner_store
 
     left = row.get("plan_left_out")
     ref, goal_id = str(row.get("issue_ref") or ""), str(left.get("goal_id") or "") if isinstance(left, dict) else ""
@@ -1373,8 +1364,6 @@ async def back_from_left_out(
     issue's title and body written again from the check, and the issue goes back into the goal. A check that finds
     no fault leaves the issue out, and the Health card says why. An unsure one leaves the problem as it is, with
     the verdict kept. Returns the signatures taken back. One that fails is logged and tried at the next pass."""
-    from meta_harness.planner import store as planner_store
-
     now = now or datetime.now(UTC)
     taken: list[str] = []
     for signature in await asyncio.to_thread(_logged_after_left_out):

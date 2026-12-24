@@ -505,7 +505,8 @@ def get(conn: psycopg.Connection, task_id: str) -> dict:
 def rows_of(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, dict]:
     """These tasks' rows by id, as `get` gives them, with what the row keeps for a stop: the hash of the issue's words
     and where the pull request stands (stop_steps/stops.py). A task that is not there is left out. It asks nothing about
-    who may see them, so it is for the deployment's own work."""
+    who may see them, so it is for the deployment's own work, or for the tasks of a goal its caller has loaded for whoever
+    is asking."""
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(f"SELECT {_STOPPED_AS} FROM tasks.task WHERE id = ANY(%s)", (task_ids,))
         return {row["id"]: _jsonable(row) for row in cur.fetchall()}
@@ -1412,3 +1413,29 @@ def pending_messages(conn: psycopg.Connection, limit: int = 100) -> list[dict]:
 def mark_delivered(conn: psycopg.Connection, message_id: int) -> None:
     with conn.transaction():
         conn.execute("UPDATE tasks.task_message SET delivered_at = now() WHERE id = %s", (message_id,))
+
+
+# The columns of a task that another package's query joins: the query puts this where the table's name would be, and
+# each name in it stays when the table changes.
+TASKS_TO_JOIN: LiteralString = (
+    "SELECT id, goal_id, external_ref, owner, repo, title, words, status, status_changed_at, reason_kind, "
+    "reason_facts, pr_url, created_at, updated_at FROM tasks.task"
+)
+
+
+def in_repos(
+    conn: psycopg.Connection, goal_id: str, repos: list[str], statuses: list[str]
+) -> list[tuple[str, str, str, str, str | None]]:
+    """The goal's tasks in these repos, named in lower case, that have one of these statuses, oldest first: each one's
+    id, title, repo, status and pull request."""
+    return conn.execute(
+        "SELECT id, title, repo, status, pr_url FROM tasks.task "
+        "WHERE goal_id = %s AND lower(repo) = ANY(%s) AND status = ANY(%s) ORDER BY created_at, id",
+        (goal_id, repos, statuses),
+    ).fetchall()
+
+
+def titles(conn: psycopg.Connection, task_ids: list[str], with_names: bool = False) -> list[tuple[str, str]]:
+    """Each of these tasks' id and title. with_names: its short name follows its title."""
+    column: LiteralString = "concat_ws(' · ', title, name)" if with_names else "title"
+    return conn.execute(f"SELECT id, {column} FROM tasks.task WHERE id = ANY(%s)", (task_ids,)).fetchall()

@@ -24,9 +24,11 @@ from psycopg.rows import dict_row
 from meta_harness.work import Work
 from meta_harness import access_levels, inbound, kept, owners, shown
 from meta_harness.config import kinds
+from meta_harness.costs import store as cost_store
 from meta_harness.planner import activity, goal_types, store, trust_over_time, user_activity
 from meta_harness.planner.progress import EventReader
 from meta_harness.scheduler import slots
+from meta_harness.tasks import store as task_store
 
 # A task in the Running stage, as the Board and the Tasks page count it (shown.py).
 RUNNING = shown.stage_sql([shown.RUNNING], "task")
@@ -36,7 +38,10 @@ RUNNING = shown.stage_sql([shown.RUNNING], "task")
 # owner, or its creator where it names none (owners.owner_of), in lower case as console users are kept.
 WHOSE = "CASE WHEN goal.audience = 'sysadmin' THEN 'system' ELSE lower(COALESCE(goal.owner, goal.created_by)) END"
 # What each one's work cost each day: the costs' operator, which names the user whose work it was or `system`.
-SPEND = "SELECT lower(operator) AS who, day, sum(usd) AS usd FROM costs.daily_cost WHERE operator <> '' GROUP BY 1, 2"
+SPEND = (
+    f"SELECT lower(operator) AS who, day, sum(usd) AS usd FROM ({cost_store.DAILY_COSTS_TO_JOIN}) cost "
+    "WHERE operator <> '' GROUP BY 1, 2"
+)
 
 # Each one's goals and open goals, tasks and running tasks, and spend, by whose they are: what a user's line and
 # System's both count, joined on `email`.
@@ -44,9 +49,9 @@ GOALS_BY = """
 SELECT WHOSE AS email, count(*) AS goals, count(*) FILTER (WHERE goal.status = ANY(%(open)s)) AS open_goals
 FROM planner.goal goal GROUP BY 1
 """.replace("WHOSE", WHOSE)
-TASKS_BY = """
+TASKS_BY = f"""
 SELECT WHOSE AS email, count(*) AS tasks, count(*) FILTER (WHERE RUNNING_STAGE) AS running
-FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id GROUP BY 1
+FROM ({task_store.TASKS_TO_JOIN}) task JOIN planner.goal goal ON goal.id = task.goal_id GROUP BY 1
 """.replace("WHOSE", WHOSE).replace("RUNNING_STAGE", RUNNING)
 SPENT_BY = f"SELECT who AS email, sum(usd) AS usd FROM ({SPEND}) spend GROUP BY 1"
 
@@ -164,7 +169,7 @@ GOAL_ROWS = f"SELECT goal.id, {WHOSE} AS who, goal.started_at, {goal_types.colum
 # Every task of a goal with whose it is, when it was made and whether it opened a pull request.
 TASK_ROWS = (
     f"SELECT task.id, {WHOSE} AS who, task.created_at, task.pr_url IS NOT NULL AS has_pr "
-    "FROM tasks.task task JOIN planner.goal goal ON goal.id = task.goal_id"
+    f"FROM ({task_store.TASKS_TO_JOIN}) task JOIN planner.goal goal ON goal.id = task.goal_id"
 )
 
 
