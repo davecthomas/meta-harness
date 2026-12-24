@@ -15,6 +15,7 @@ from meta_harness import clients, code_hosts, db, remote, work
 from meta_harness.planner import copies, issue_task, muxxy_devs, ready, refresh, repos, store
 from meta_harness.planner.client import GoalsClient
 from meta_harness.planner.service import create_app
+from meta_harness.scheduler import admission
 from meta_harness.stop_steps import checked, stops
 from meta_harness.stop_steps.checked import Seen
 from meta_harness.tasks import refreshing
@@ -345,6 +346,18 @@ def test_a_queued_task_whose_issue_gained_a_dependency_is_blocked_and_freed_by_a
     world.tracker.change(ref, body="It breaks.")
     assert ref in world.sweep()["unblocked"]
     assert (world.task(ref)["status"], world.task(ref)["depends_on"]) == ("queued", [])
+
+
+def test_a_task_freed_by_the_edit_that_took_out_its_last_dependency_is_looked_at_before_it_starts(world: World):
+    other = world.issue()
+    ref = world.issue(f"It breaks.\n\nDepends on: #{other.rsplit('#', 1)[1]}")
+    world.sweep()
+    assert not admission.takes_issue(world.task(other)), "it was made from its issue a moment ago"
+    world.tracker.change(ref, body="It breaks.")
+    assert ref in world.sweep()["unblocked"]
+    freed = world.task(ref)
+    assert (freed["status"], freed["depends_on"], freed["retries"]) == ("queued", [], 0)
+    assert admission.takes_issue(freed)
 
 
 def test_a_goal_that_ended_blocks_no_task_since_nothing_would_free_it(world: World):
