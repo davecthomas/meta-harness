@@ -144,7 +144,12 @@ SYSTEMS: tuple[System, ...] = (
     System("tracker_jira", "Jira", "Jira", "issue updates are waiting", "https://status.atlassian.com"),
     System("model_provider", "Model provider", "The model provider", "task runs and reviews are waiting"),
     System("model_gateway", "Model gateway", "The gateway to the models", "task runs and reviews are waiting"),
-    System("sandbox_host", "Task machine", "The machine that runs tasks", "task runs are waiting"),
+    System(
+        "sandbox_host",
+        "The main server's task sandbox host",
+        "The part of the main server that runs tasks",
+        "task runs are waiting",
+    ),
     System("temporal", "Muxxy's task runner", "Muxxy's task runner", "tasks are waiting", ours=True),
     System("database", "Muxxy's database", "Muxxy's database", "tasks and pages are waiting", ours=True),
     System("event_service", "Muxxy's event record", "Muxxy's event record", "updates arrive late", ours=True),

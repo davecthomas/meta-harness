@@ -69,10 +69,10 @@ export function Reasons({ reasons }: { reasons: string[] }) {
   );
 }
 
-// The line under Task sandboxes at once: the VM's ceiling, which a save above it is refused by.
+// The line under Task sandboxes at once: what the servers can run, which a save above it is refused by.
 function ceilingLine(maxSandboxes: number | null): string {
   return maxSandboxes
-    ? `At most ${maxSandboxes}, the number of task sandboxes the server can run.`
+    ? `At most ${maxSandboxes}, the number of task sandboxes the servers can run.`
     : "This deployment sets no maximum (MH_MAX_SANDBOXES).";
 }
 
@@ -180,7 +180,7 @@ export function TaskPolicyView({ policy, maxSandboxes, autoscale = false, stagin
               onCommit={(v) => s.stage(["max_parallel"], v)}
             />
             <Text size="sm" c="dimmed">
-              {autoscale ? <>Auto-scaling sets this to what the server can run. Turn it off on <Anchor component={Link} to="/sysadmin/scale" size="sm">Scale and cost</Anchor> to set it here.</> : ceilingLine(maxSandboxes)}
+              {autoscale ? <>Auto-scaling sets this to what the servers can run. Turn it off on <Anchor component={Link} to="/sysadmin/scale" size="sm">Scale and cost</Anchor> to set it here.</> : ceilingLine(maxSandboxes)}
             </Text>
           </Stack>,
           `${TASK_SANDBOX_INFO} This is the most in use at the same time. Each run uses one. A task between its runs uses none.`,

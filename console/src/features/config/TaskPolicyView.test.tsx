@@ -17,7 +17,7 @@ test("the task policy shows its parallel limit beside the VM's ceiling, and says
     </MantineProvider>,
   );
   expect(screen.getByText("6, across all goals")).toBeTruthy();
-  expect(screen.getByText(/At most 8, the number of task sandboxes the server can run/)).toBeTruthy();
+  expect(screen.getByText(/At most 8, the number of task sandboxes the servers can run/)).toBeTruthy();
   // No slots are kept for System health: its goals' tasks run in these.
   expect(screen.queryByText("System health tasks")).toBeNull();
   // The reviewers are under AI models.
@@ -64,7 +64,7 @@ test("with auto-scaling on, Task sandboxes at once shows the VM's slots and is r
   );
   expect(screen.getByText("28, across all goals")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Edit Task sandboxes at once" })).toBeNull();
-  expect(screen.getByText(/^Auto-scaling sets this/).textContent).toBe("Auto-scaling sets this to what the server can run. Turn it off on Scale and cost to set it here.");
+  expect(screen.getByText(/^Auto-scaling sets this/).textContent).toBe("Auto-scaling sets this to what the servers can run. Turn it off on Scale and cost to set it here.");
   expect(screen.getByRole("link", { name: "Scale and cost" }).getAttribute("href")).toBe("/sysadmin/scale");
   // Every other setting of the policy still edits.
   expect(screen.getAllByRole("button", { name: /^Edit / }).length).toBeGreaterThan(0);
