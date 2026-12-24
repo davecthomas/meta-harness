@@ -149,6 +149,22 @@ def test_no_ask_is_written_down_for_more_than_the_limit(conn: psycopg.Connection
 
 
 @pytest.mark.db
+def test_the_limit_holds_to_the_cent(conn: psycopg.Connection, saved, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A server costs $278.82: a limit of a cent less than that holds none, and one of exactly that holds it."""
+    found = added.budget()
+    for limit, holds in (("278.81", False), ("278.82", True)):
+        held = added.Budget(Decimal(limit), found.kind, found.kinds)
+        monkeypatch.setattr(added, "budget", lambda held=held: held)
+        assert (held.more({}), held.allows(ONE, [])) == (int(holds), holds)
+        if holds:
+            restart.ask_servers(conn, ONE, "ada", T0)
+        else:
+            with pytest.raises(added.OverLimit):
+                restart.ask_servers(conn, ONE, "ada", T0)
+    assert _asks(conn) == [ONE]
+
+
+@pytest.mark.db
 def test_servers_that_are_all_there_and_pass_the_limit_are_no_ask_either(conn: psycopg.Connection, saved) -> None:
     """A deploy makes a server again that was deleted by hand, so an ask for it could pass the limit."""
     servers.there_are({name: (f"10.10.1.{n}", SMALL) for n, name in enumerate([*TWO, "mh-server-3"], 2)})

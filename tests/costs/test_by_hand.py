@@ -289,6 +289,10 @@ def test_a_deploy_github_would_not_start_leaves_the_ask_for_the_next_one(conn, p
     planner.github = code_hosts.CodeHostError("GitHub POST answered 403: Resource not accessible by integration", False)
     answer = _press(client, add=1)
     assert answer["started"] is False and "403" in answer["why"]
+    # Muxxy does not try again at each turn: it starts one by itself a day after the press, or the next deploy takes it.
+    planner.github = None
+    planner.turn(after=23 * HOUR)
+    assert planner.deploys == [{}] and asks(conn) == [([ONE], "ada", None)], "only the one GitHub would not start"
     assert deploy_takes(conn, planner.now) == {ONE: SMALL}
 
 
