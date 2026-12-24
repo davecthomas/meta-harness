@@ -10,6 +10,7 @@ from typing import Any
 import dataclasses
 
 import pytest
+import starts
 
 from temporalio.service import RPCError, RPCStatusCode
 
@@ -75,7 +76,7 @@ class Tasks:
         task["status"] = "canceled" if task.get("cancel_requested") else "queued"
         return task
 
-    def drive(self, task_id, action, why, spent_usd="0", counted=True, complexity=None, after_restart=None):
+    def drive(self, task_id, action, why, spent_usd="0", counted=True, complexity=None, after_restart=None, seen=None):
         self.driven.append((task_id, action, why, spent_usd))
         self.uncounted += [] if counted else [task_id]
         task = self.tasks[task_id]
@@ -989,7 +990,7 @@ async def test_a_manual_retry_sent_as_the_remedy_runs_leaves_one_retry(world):
     )
     sent: list[str] = []
 
-    def manual_first(task_id, action, why, spent_usd="0", counted=True, complexity=None, after_restart=None):
+    def manual_first(task_id, action, why, spent_usd="0", counted=True, complexity=None, after_restart=None, seen=None):
         # The operator's retry reaches the Task API between the supervisor's read and its drive.
         sent.append("operator")
         tasks.tasks[task_id].update(status="queued", drives=0, retries=1)
@@ -1308,7 +1309,7 @@ async def test_a_task_started_over_ends_as_merged_once_a_person_merges_its_new_p
         task_id = task_store.create(conn, "dave", made)[0]["id"]
         task_store.set_status(conn, task_id, "running", "Muxxy started the task's run")
         task_store.set_status(conn, task_id, "ready", "its review passed", pr_url=old)
-        task_store.requeue(conn, task_id, "restart", None, "dave")
+        starts.requeue(conn, task_id, "restart", None, "dave")
         task_store.set_status(conn, task_id, "running", "Muxxy started the task's run", reason_kind="run_started")
         tasks.tasks[task_id] = task_store.get(conn, task_id)
     workflows.states[task_id] = "running"

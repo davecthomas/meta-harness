@@ -49,6 +49,13 @@ def _move(api: Any, task_id: str, status: str, **said: Any) -> dict[str, Any]:  
     return moved.json()
 
 
+def _retry(api: Any, task_id: str) -> None:  # noqa: F811
+    """Muxxy's own retry of the task."""
+    body = {"action": "retry", "why": "it is fixed", "spent_usd": "0"}
+    sent = api.post(f"/v1/tasks/{task_id}/drive", json=body, headers=_as(SERVICE_KEY))
+    assert sent.status_code == 202, sent.text
+
+
 def _stops(task_id: str) -> list[Stop]:
     with db.connect() as conn:
         return stops.saved(conn, [task_id]).get(task_id, [])
@@ -146,7 +153,8 @@ def test_where_a_pull_request_stands_is_kept_only_for_the_one_a_parked_task_wait
         return api.post(f"/v1/tasks/{task_id}/pull_stands", json=body, headers=_as(SERVICE_KEY)).json()["kept"]
 
     assert not kept(PR + "1", "h3"), "another pull request is not this one"
-    _move(api, task_id, "queued")
+    again = {"action": "review", "why": "its checks run again", "spent_usd": "0"}
+    assert api.post(f"/v1/tasks/{task_id}/drive", json=again, headers=_as(SERVICE_KEY)).status_code == 202
     assert not kept(PR, "h3"), "its workflow says where it stands from now on"
     body = {"pr_url": PR, "pull_head": "h3", "work_sha": "h3"}
     assert api.post("/v1/tasks/t-none/pull_stands", json=body, headers=_as(SERVICE_KEY)).status_code == 404
@@ -321,7 +329,7 @@ def test_a_sysadmin_says_an_error_is_fixed_for_every_task_it_stopped_whoever_own
     mine, theirs = [_broken(api, person("user"), f"run 1 at /work/{n} met {named}") for n in ("a1", "b2")]
     another = _broken(api, person("user"), "something else broke")
     started = _broken(api, person("user"), f"run 1 at /work/c3 met {named}")
-    _move(api, started, "queued")
+    _retry(api, started)
     key = _stops(mine)[0].error_key
     assert key == _stops(theirs)[0].error_key == _stops(started)[0].error_key != _stops(another)[0].error_key
 
@@ -347,7 +355,7 @@ def test_a_fix_is_marked_on_the_stop_that_stands_though_a_retry_answered_it(api,
     task_id = _broken(api, person("user"), f"it met {_unique()}")
     [failed] = _stops(task_id)
     # Retried, and canceled before its next run took a turn: the first failure is still what is in the way.
-    _move(api, task_id, "queued")
+    _retry(api, task_id)
     _move(api, task_id, "canceled", reason="stop")
     assert _stops(task_id)[0].answered_at is not None
 
@@ -360,7 +368,7 @@ def test_a_fix_is_not_marked_on_a_stop_that_the_task_got_past(api, events):  # n
     named = f"it met {_unique()}"
     task_id = _broken(api, person("user"), named)
     key = _stops(task_id)[0].error_key
-    _move(api, task_id, "queued")
+    _retry(api, task_id)
     _move(api, task_id, "running")
     _move(api, task_id, "failed", reason="its turns ran out", reason_kind="max_turns")
     assert _fixed(api, key) == [] and all(stop.fixed_at is None for stop in _stops(task_id))
@@ -439,7 +447,7 @@ def test_a_task_that_starts_as_the_fix_is_marked_is_left_out(api, events, monkey
     def then_starts(*args: Any) -> Any:
         found = reads(*args)
         if task_id in found and _stops(task_id)[-1].answered_at is None:
-            _move(api, task_id, "queued")
+            _retry(api, task_id)
         return found
 
     monkeypatch.setattr(stops, "read", then_starts)
@@ -504,6 +512,6 @@ def test_what_a_stopped_task_waits_for_is_told_when_it_changes(api, events):  # 
         waits(refs)
     stop = str(_stops(task_id)[0].id)
     assert _noted(events, task_id) == [{"stop": stop, "what": "waits"}] * 3, "none for the one that changed nothing"
-    _move(api, task_id, "queued")
+    _retry(api, task_id)
     waits(["github:o/r#2"])
     assert len(_noted(events, task_id)) == 3, "a task that is not stopped has no stop to tell of"

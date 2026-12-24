@@ -4,6 +4,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 import pytest
+import starts
 
 from meta_harness import db, migrations
 from meta_harness.scheduler import holds
@@ -335,7 +336,7 @@ def _started_over(repo: str, paths: list[str]) -> str:
         task_id = task_store.create(conn, "dave", new)[0]["id"]
         task_store.set_status(conn, task_id, "running", "Muxxy started the task's run")
         task_store.set_status(conn, task_id, "ready", "its review passed", pr_url=PULL)
-        task_store.requeue(conn, task_id, "restart", None, "dave")
+        starts.requeue(conn, task_id, "restart", None, "dave")
     return task_id
 
 

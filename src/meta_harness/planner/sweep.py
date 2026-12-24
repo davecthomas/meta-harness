@@ -149,6 +149,7 @@ from meta_harness.run_service import base_activities, base_failures
 from meta_harness.run_service.events import CHECKS_VERSION, checks_id, checks_payload
 from meta_harness.scheduler.admission import AT_PULL_REQUEST
 from meta_harness.stop_steps import stops
+from meta_harness.stop_steps.checked import Seen
 from meta_harness.supervisor import failures, pulls
 from meta_harness.supervisor.goals import GoalEnd
 from meta_harness.tasks import kinds
@@ -1537,25 +1538,49 @@ async def _keep_stand(task: dict, pull: PullRequest, tasks: TaskClient) -> None:
         )
 
 
+async def still_there(tasks: TaskClient, task: dict[str, Any]) -> bool:
+    """Whether the task has not moved since it was listed. A sweep and a pass read many tasks, and a task that starts
+    again meanwhile may keep its pull request's address: that pull request's end is not the end of its new run."""
+    now = await asyncio.to_thread(tasks.get, task["id"])
+    return not Seen.of(task).moved(Seen.of(now))
+
+
 async def end_by_pull_request(
     goal: dict | None, task: dict, pull: PullRequest, tasks: TaskClient, events: Events, result: SweepResult
-) -> None:
+) -> bool:
     """A merged pull request closes its task; one closed without merging cancels it (pulls.end_of). One the wait for its
     checks closed and GitHub would not reopen ends nothing: a person reopens it (pulls.left_closed). The sweep's watch
     and the Task Manager's remedy for a task whose pull request ended (supervisor/remedies/end_at_pull_request.py) end a
-    task this way."""
+    task this way.
+
+    A task that moved since it was listed is left as it is, for the next turn to read again. So the end is recorded once
+    the task has ended, never before. Returns whether it ended."""
     if pulls.left_closed(task, pull):
-        return
+        return False
     status, reason = pulls.end_of(pull.state)
-    await record_pull_request_end(goal, task, pull, events)
     stands: dict[str, str] = {}
     if status == stops.CANCELED and pull.head_sha:
         # A person may have pushed since the task's last status, and its stop says what work was closed. When that
         # cannot be worked out, the stop says the last work the task's row knows.
         at = await stands_at(task, pull)
         stands = {"pull_head": at.head, "work_sha": at.work} if at is not None else {}
-    await asyncio.to_thread(tasks.set_status, task["id"], status, reason, **stands)
+    if not await _ended_as_listed(tasks, task, status, reason, **stands):
+        return False
+    await record_pull_request_end(goal, task, pull, events)
     (result.merged if status == "closed" else result.canceled).append(task["id"])
+    return True
+
+
+async def _ended_as_listed(tasks: TaskClient, task: dict, status: str, reason: str, **stands: str) -> bool:
+    """Ends the task when it is still as it was listed. Returns whether it did."""
+    try:
+        await asyncio.to_thread(tasks.set_status, task["id"], status, reason, seen=Seen.of(task), **stands)
+    except TaskApiError as err:
+        if err.status != 409 or await still_there(tasks, task):
+            raise
+        log.info("%s moved as its pull request's end was read, so the next turn looks at it again", task["id"])
+        return False
+    return True
 
 
 async def record_pull_request_end(goal: dict | None, task: dict, pull: PullRequest, events: Events) -> None:
@@ -1747,15 +1772,14 @@ def _merged_by_hand(task: dict, events: Events) -> bool:
 
 
 async def _close_merged(task: dict, tasks: TaskClient, result: SweepResult) -> None:
-    """Close a failed task whose pull request a person merged, as end_by_pull_request closes one parked at it. Only a
-    task still failed moves: one retried since is left to its new run."""
+    """Close a failed task whose pull request a person merged, as end_by_pull_request closes one parked at it. One
+    retried since it was listed is left to its new run."""
     status, reason = pulls.end_of("merged")
     try:
-        await asyncio.to_thread(tasks.set_status, task["id"], status, reason, only_from="failed")
+        if await _ended_as_listed(tasks, task, status, reason):
+            result.merged.append(task["id"])
     except TaskApiError as err:
         result.errors.append(f"{task['id']}: {err}")
-        return
-    result.merged.append(task["id"])
 
 
 def _merged(held: dict[str, str]) -> set[str]:

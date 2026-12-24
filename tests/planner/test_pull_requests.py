@@ -22,6 +22,7 @@ from meta_harness.code_hosts import (
     PullRequest,
 )
 from meta_harness.stop_steps.stops import Commits
+from meta_harness.stop_steps.checked import Seen
 from meta_harness.supervisor import pulls
 from meta_harness.tasks.client import TaskApiError
 import checks_said
@@ -60,9 +61,9 @@ class Tasks:
         found = self.list(statuses, goal_id, len(self.tasks))
         return {"tasks": found[offset : offset + limit], "total": len(found), "offset": offset, "limit": limit}
 
-    def set_status(self, task_id, status, reason=None, only_from=None, **fields):
-        if only_from and self.tasks[task_id]["status"] != only_from:
-            raise TaskApiError(409, f"the task is {self.tasks[task_id]['status']} now, not {only_from}")
+    def set_status(self, task_id, status, reason=None, seen=None, **fields):
+        if seen is not None and seen.moved(Seen.of(self.tasks[task_id])):
+            raise TaskApiError(409, "the task moved")
         self.moves.append((task_id, status, reason))
         self.said = fields
         self.tasks[task_id]["status"] = status

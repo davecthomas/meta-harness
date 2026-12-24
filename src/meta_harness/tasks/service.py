@@ -40,7 +40,8 @@ from meta_harness import code_hosts
 from meta_harness.planner import trust
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import explain, failures, ledger, moves, pulls, rules, standing
-from meta_harness.stop_steps import noted, stops
+from meta_harness.stop_steps import checked, noted, steps, stops
+from meta_harness.stop_steps.checked import Seen
 from meta_harness.supervisor.goals import GoalEnd
 from meta_harness.tasks import (
     approval_api,
@@ -93,6 +94,15 @@ class TaskIn(BaseModel):
     # The hash of its issue's title and body as the tracker returned them (planner/copies.py issue_words), from the
     # planner, which sends it whenever it sends the text.
     words: str | None = Field(default=None, max_length=64)
+    # Why a control-plane service submits an issue that has a task already, which starts that task again when it ended.
+    # retake: Muxxy takes up a canceled one of its goal, which is a start like any other (stop_steps/checked.py). The
+    # rest have a reason of their own: a plan or a document's review made it, another goal took the issue in, or a person
+    # added the issue back or undid its split. Left out by a service from before it, as during a deploy: as the rest.
+    renews: Literal["retake", "plan", "other_goal", "taken_back", "undo_split"] | None = None
+
+    def new(self) -> store.NewTask:
+        """The task to make, or to make one over from."""
+        return store.NewTask(**self.model_dump(exclude={"renews"}))
 
 
 # A task left with its pull request open and no workflow watching it; an operator clears it.
@@ -128,6 +138,21 @@ class CancelIn(BaseModel):
     ended_by: stops.EndedBy | None = None
 
 
+class SeenIn(BaseModel):
+    """The task as a service read it before it acts on it (stop_steps/checked.py Seen)."""
+
+    status: str
+    status_changed_at: datetime
+    retries: int = Field(ge=0)
+    pr_url: str | None = Field(default=None, max_length=500)
+    reason_kind: str | None = None
+    status_reason: str | None = None
+
+
+def _seen(given: SeenIn | None) -> Seen | None:
+    return Seen.of(given.model_dump()) if given is not None else None
+
+
 class StatusIn(BaseModel):
     status: str
     reason: str | None = None
@@ -141,6 +166,8 @@ class StatusIn(BaseModel):
     reason_facts: dict | None = None
     # The status the move is for: a task that has left it since is not moved (store.StatusChanged).
     only_from: str | None = None
+    # The task as its sender read it: one that moved since is not moved (store.StatusChanged).
+    seen: SeenIn | None = None
     # What canceled it, for a move to canceled by a service that knows.
     ended_by: stops.EndedBy | None = None
     # Where its pull request stands, for its stop: the head, and the last commit that changed the work, which one that
@@ -235,6 +262,9 @@ class DriveIn(BaseModel):
     # True: a retry after the worker's own restart, which counts against the task's restart retries. False: any
     # other drive. Left out by a supervisor from before it, as during a deploy: every uncounted retry counts there.
     after_restart: bool | None = None
+    # The task as the supervisor read it when it decided. Left out by one from before it, as during a deploy: the task as
+    # it is when the request arrives.
+    seen: SeenIn | None = None
 
 
 class DismissIn(BaseModel):
@@ -675,13 +705,17 @@ def create_app(
         renewed = None
         added: list[trust.Added] = []
         with app.state.pool.connection() as conn:
-            new = store.NewTask(**body.model_dump())
+            new = body.new()
             task, created = store.create(conn, who.label, new, internal=who.service)
             # The issue has a task already. One that ended with no pull request is made over from what
             # is submitted now, for a control-plane service (the planner taking the issue in again).
             if not created and who.service:
                 with conn.transaction():
-                    renewed = store.renew(conn, task["id"], new, who.actor, person_asking(who))
+                    if body.renews == "retake":
+                        start = checked.check(conn, task["id"], steps.RUN_FROM_START, who.actor, Seen.of(task))
+                        renewed = store.renew(conn, start, new, person_asking(who))
+                    else:
+                        renewed = store.renew_decided(conn, task["id"], new, who.actor, person_asking(who))
                     if renewed:
                         added = approving.left(conn, task["id"], who.actor)
         if renewed:
@@ -727,7 +761,7 @@ def create_app(
         within_ceiling(body.max_usd)
         check_repos(body)
         with app.state.pool.connection() as conn, conn.transaction():
-            task, previous = store.reopen(conn, task_id, store.NewTask(**body.model_dump()), who.actor)
+            task, previous = store.reopen(conn, task_id, body.new(), who.actor)
             added = approving.left(conn, task_id, who.actor)
         trust.tell(events, added)
         emit_status(task, previous, who.actor)
@@ -988,6 +1022,8 @@ def create_app(
         # These are a person's moves: they start a new count of what the task spent, and a person's merge is
         # the approval of a held change. A service acting for itself, under its own name or none, has /drive,
         # which carries the spend over and leaves the security review in place.
+        from meta_harness.run_service import task_activities
+
         if who.service and owners.asking() is None:
             raise inbound.NotAllowed(
                 f"{action} is a person's move, and {who.actor!r} is a service. "
@@ -999,10 +1035,15 @@ def create_app(
             found = visible(load(conn, task_id), who)
             if action in ("retry", "restart") and _fix_left(found):
                 raise errors.NotNow(said.FIX_TASK_LEFT)
-            added: list[trust.Added] = []
-            ended = ""
+        # Everything that reads another system or the settings comes before the lock.
+        limits = task_activities.limits() if action == steps.RETRY and max_usd is not None else None
+        added: list[trust.Added] = []
+        ended = ""
+        with app.state.pool.connection() as conn:
             with conn.transaction():
-                task, previous = store.requeue(conn, task_id, action, max_usd, who.actor, complexity)
+                seen = press.seen if press is not None else Seen.of(found)
+                start = checked.check(conn, task_id, action, who.actor, seen)
+                task, previous = store.requeue(conn, start, max_usd, complexity, limits)
                 if press is not None:
                     press.keep(conn)
                 elif action == "restart":
@@ -1366,9 +1407,12 @@ def create_app(
         return await noted.started(events, lambda: driven(task_id, body, who))
 
     def driven(task_id: str, body: DriveIn, who: Caller) -> dict:
+        with app.state.pool.connection() as conn:
+            seen = _seen(body.seen) or Seen.of(store.get(conn, task_id))
         with app.state.pool.connection() as conn, conn.transaction():
+            start = checked.check(conn, task_id, body.action, stops.MUXXY, seen)
             task, previous = store.drive(
-                conn, task_id, body.action, body.why, body.spent_usd, body.counted, body.complexity, body.after_restart
+                conn, start, body.why, body.spent_usd, body.counted, body.complexity, body.after_restart
             )
             # A start over is new work, which nobody has read. Its author asked for none of it, so nothing counts as
             # withdrawn.
@@ -1462,7 +1506,7 @@ def create_app(
                 ended = stops.Ended(body.ended_by) if body.ended_by else None
                 pull = stops.Commits(body.pull_head, body.work_sha) if body.pull_head and body.work_sha else None
                 task, previous = store.set_status(
-                    conn, task_id, body.status, body.reason, body.only_from, ended, pull, **fields
+                    conn, task_id, body.status, body.reason, body.only_from, ended, pull, _seen(body.seen), **fields
                 )
                 task, waits = approving.parked(conn, task)
                 # Its pull request was closed on GitHub, or its cancel ended its run.

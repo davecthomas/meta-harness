@@ -2,14 +2,19 @@
 workflow sandbox can load."""
 
 import ast
+import re
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 import meta_harness
-from meta_harness import outside
-from meta_harness.stop_steps import conditions, steps, table
+from meta_harness import errors, outside
+from meta_harness.stop_steps import conditions, steps, stops, table
+from meta_harness.stop_steps.checked import Checked
 from meta_harness.supervisor import failures
+from meta_harness.tasks import store
 
 SOURCE = Path(meta_harness.__file__).parent
 PACKAGE = SOURCE / "stop_steps"
@@ -116,13 +121,14 @@ def _reads_what_comes_next(source: str, package: str = "meta_harness.tasks") -> 
 
 
 def test_nothing_a_person_sees_reads_what_comes_next_yet():
-    # Part 3 of docs/specs/actions-that-fix-the-cause.md has the services read it, and changes this test.
+    # A refused start says the steps the task has now (noted.py). Part 3 of docs/specs/actions-that-fix-the-cause.md has
+    # the services read it, and changes this test.
     readers = {
         str(path.relative_to(SOURCE))
         for path in SOURCE.rglob("*.py")
         if _reads_what_comes_next(path.read_text(), _package(path))
     }
-    assert readers == {"stop_steps/compare.py"}
+    assert readers == {"stop_steps/compare.py", "stop_steps/noted.py"}
 
 
 def test_the_scan_finds_code_that_reads_what_comes_next():
@@ -134,10 +140,66 @@ def test_the_scan_finds_code_that_reads_what_comes_next():
     assert not _reads_what_comes_next("from meta_harness.stop_steps import noted, stops")
 
 
+# What starts a task with no Checked: a new task, one whose run broke under it, one whose issue was opened again, and
+# one that something other than its stop makes over (service.py TaskIn renews).
+_WITH_NONE = {"create", "recover", "reopen", "renew_decided"}
+
+
+def _starts(source: str) -> dict[str, bool]:
+    """Each public function of a task store that puts a task in the queue, and whether it takes a Checked."""
+    queues = re.compile(r"""status = 'queued'|"queued"|\b_(remake|renew)\(""")
+    return {
+        node.name: any(
+            isinstance(arg.annotation, ast.Name) and arg.annotation.id == "Checked" for arg in node.args.args
+        )
+        for node in ast.parse(source).body
+        if isinstance(node, ast.FunctionDef)
+        and not node.name.startswith("_")
+        and queues.search(ast.get_source_segment(source, node) or "")
+    }
+
+
+def _makes_a_checked(source: str, package: str = "meta_harness.tasks") -> bool:
+    if not any(name.startswith("meta_harness.stop_steps") for name in _reached(source, package)):
+        return False
+    calls = [node.func for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Call)]
+    return any((func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")) == "Checked" for func in calls)
+
+
+def test_every_start_takes_a_checked_but_those_named_here():
+    found = _starts((SOURCE / "tasks" / "store.py").read_text())
+    assert {name for name, checked in found.items() if not checked} == _WITH_NONE
+    assert {name for name, checked in found.items() if checked} == {"requeue", "drive", "renew"}
+    assert not [status for status in (*stops.STOPPED, "ready") if "queued" in store.TRANSITIONS[status]]
+
+
+def test_only_check_makes_a_checked():
+    makers = {
+        str(path.relative_to(SOURCE))
+        for path in SOURCE.rglob("*.py")
+        if _makes_a_checked(path.read_text(), _package(path))
+    }
+    assert makers == {"stop_steps/checked.py"}
+    with pytest.raises(errors.Fault):
+        Checked(steps.RETRY, "pat", {"id": "t-1"})
+
+
+def test_the_scans_find_a_start_with_no_checked_and_code_that_makes_one():
+    sends = "def again(conn, {}):\n    conn.execute(\"UPDATE tasks.task SET status = 'queued'\")"
+    assert _starts(sends.format("task_id: str")) == {"again": False}
+    assert _starts(sends.format("start: Checked")) == {"again": True}
+    assert _starts("def look(conn, task_id: str):\n    return task_id") == {}
+    reads = "from meta_harness.stop_steps import checked\n"
+    assert _makes_a_checked(reads + "checked.Checked(step, who, row)") and _makes_a_checked(reads + "Checked(step)")
+    assert not _makes_a_checked(reads + "checked.check(conn, task_id, step, who, seen)")
+    assert not _makes_a_checked("from meta_harness import outbound\noutbound.Checked(text)"), "another Checked"
+
+
 def test_no_module_of_the_package_imports_a_store_when_it_loads():
     code = (
         "import sys\n"
-        "from meta_harness.stop_steps import compare, conditions, decide, facts, noted, past, steps, stops, table\n"
+        "from meta_harness.stop_steps import checked, compare, conditions, decide, facts, noted, past\n"
+        "from meta_harness.stop_steps import steps, stops, table\n"
         "print([name for name in sys.modules if name.startswith('meta_harness') and name.endswith(('.store', '.loop'))])"
     )
     loaded = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=60)

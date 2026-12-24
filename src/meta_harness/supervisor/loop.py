@@ -896,7 +896,7 @@ class Supervisor:
         )
         named = {**(task.get("reason_facts") or {}), **decision.facts}
         try:
-            await asyncio.to_thread(
+            settled = await asyncio.to_thread(
                 self.tasks.set_status,
                 task["id"],
                 "ready",
@@ -905,6 +905,8 @@ class Supervisor:
                 reason_facts=named,
                 only_from="ready",
             )
+            # The rest of the pass has the reason it wrote itself, or its own step would be for a task that changed.
+            task.update({each: settled.get(each) for each in ("status_reason", "reason_kind", "reason_facts")})
         except TaskApiError as err:
             log.info("%s: could not say what GitHub answered of its reviews: %s", task["id"], err)
 

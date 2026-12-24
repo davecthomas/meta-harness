@@ -27,7 +27,8 @@ from meta_harness.planner import change_authors, muxxy_devs, trust
 from meta_harness.planner.change_authors import Need, Standing
 from meta_harness.run_service import change_facts, change_gate, security_review
 from meta_harness.run_service.change_facts import Change
-from meta_harness.stop_steps import noted
+from meta_harness.stop_steps import checked, noted, steps
+from meta_harness.stop_steps.checked import Seen
 from meta_harness.supervisor import failures
 from meta_harness.tasks import approvals, reviews, store
 from meta_harness.tasks.approvals import ApprovalError, Approver
@@ -60,6 +61,8 @@ class Press:
     standing: Standing
     need: Need
     change: Change
+    # The task as it was before GitHub was asked, which the start it asks for is checked against.
+    seen: Seen
 
     def begin(self, conn: psycopg.Connection) -> None:
         """Puts the change to wait when its approver presses before it did. Each press calls it in the transaction
@@ -199,7 +202,7 @@ class Approvals:
         await asyncio.to_thread(self._held, press, pressing, standing, need, waited)
         if standing.authors:
             await asyncio.to_thread(self._same, task_id, row, change, head, who.service and bool(need.who))
-        return Press(task_id, approver, standing, need, change)
+        return Press(task_id, approver, standing, need, change, Seen.of(task))
 
     def _may(self, approver: Approver | None, standing: Standing, need: Need) -> bool:
         """Whether this person may approve the change (change_gate.may_approve). A service with nobody asking may not."""
@@ -511,7 +514,8 @@ def register(
         with app.state.pool.connection() as conn, conn.transaction():
             # The task's row first, as every press takes it: a press that landed while this one read GitHub has moved
             # the task, and this one then changes nothing.
-            task, previous = store.requeue(conn, task_id, "review", None, who.actor)
+            start = checked.check(conn, task_id, steps.REVIEW, who.actor, press.seen)
+            task, previous = store.requeue(conn, start)
             if yolo:
                 press.keep(conn, yolo=True)
             else:

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import math
 from collections.abc import AsyncGenerator, Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -103,6 +104,14 @@ class Refused(errors.OutsideError):
         self.headers: dict[str, str] = {k.lower(): v for k, v in dict(headers or {}).items()}
         told = f": {said.capped(detail)}" if detail else ""
         super().__init__(f"{SYSTEMS[system].says} answered {status}{told}")
+
+    def said(self) -> dict[str, Any]:
+        """The answer's own fields when it is a JSON object, as Muxxy's services answer (errors.body), else none."""
+        try:
+            found = json.loads(self.body)
+        except ValueError:
+            return {}
+        return found if isinstance(found, dict) else {}
 
 
 def bearer(token: str) -> dict[str, str]:

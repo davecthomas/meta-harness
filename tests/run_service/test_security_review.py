@@ -5,6 +5,7 @@ import re
 import uuid
 
 import pytest
+import starts
 from temporalio.testing import ActivityEnvironment
 
 from meta_harness import db, migrations
@@ -336,7 +337,6 @@ async def test_a_refused_change_gets_one_fix_run_until_a_person_acts_on_the_task
 
     with db.connect(autocommit=True) as conn:
         conn.execute("UPDATE tasks.task SET status = 'failed' WHERE id = %s", (stored,))
-        from meta_harness.tasks import store as task_store
 
-        task_store.requeue(conn, stored, "retry", None, "op@example.com")
+        starts.requeue(conn, stored, "retry", None, "op@example.com")
     assert (await world.keep(stored, "d4", LEAKS)).fix is True, "a person's retry gives it one more"

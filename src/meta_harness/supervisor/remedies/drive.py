@@ -5,6 +5,7 @@ counts and caps (tasks.store.MAX_DRIVES); past the cap rules.decide asks an oper
 import asyncio
 
 from meta_harness.config import kinds
+from meta_harness.stop_steps.checked import Seen
 from meta_harness.supervisor import rules
 from meta_harness.supervisor.remedies import Context, Outcome, Remedy
 from meta_harness.tasks.client import TaskApiError
@@ -52,7 +53,7 @@ class Drive(Remedy):
 
         sup, task = ctx.supervisor, ctx.task
         spent = await asyncio.to_thread(spent_so_far, sup.events, task["id"])
-        status = task.get("status")
+        seen = Seen.of(task)
         try:
             await asyncio.to_thread(
                 sup.tasks.drive,
@@ -63,12 +64,13 @@ class Drive(Remedy):
                 self.counted(task) and ctx.decision.situation not in UNCOUNTED_SITUATIONS,
                 self.complexity,
                 self.after_restart(task),
+                seen,
             )
         except TaskApiError as err:
             # Someone sent the task back first, such as an operator's retry sent as this pass ran: the Task API
             # refuses the second send, and the task has its one retry. Nothing is tried or recorded.
             now = await asyncio.to_thread(sup.tasks.get, task["id"]) if err.status == 409 else task
-            if now.get("status") == status:
+            if Seen.of(now) == seen:
                 raise
             sup.forget_reads(task["id"])
             return None
