@@ -15,6 +15,7 @@ from typing import Any
 import psycopg
 
 from meta_harness import display, stop_steps
+from meta_harness.events import pages
 from meta_harness.stop_steps import facts, past, stops, table
 from meta_harness.stop_steps.decide import Next
 from meta_harness.stop_steps.past import CANCELED, GOING, OTHER, PASSED, SAME, Start
@@ -23,8 +24,17 @@ from meta_harness.supervisor import failures
 
 # The tasks read: those stopped, and those a start may have brought to their end.
 _STATUSES = [*stops.STOPPED, "closed"]
-_PAGE = 500
+# How many tasks are read together. One read of their events names no more than this.
+_BATCH = pages.IDS_PER_READ
 _OUT_OF_TURNS = ("max_turns", "turn_limit")
+# How much of its own checklist a run that ran out of turns had done.
+MOST, HALF, NO_LIST, NO_RUN = "most", "half", "no list", "no run"
+_CHECKLIST = {
+    MOST: "most of the run's own checklist was done",
+    HALF: "half of it or less was done",
+    NO_LIST: "the run kept no checklist",
+    NO_RUN: "the records do not name the run",
+}
 
 _ENDED = {
     SAME: "stopped the same way",
@@ -91,67 +101,59 @@ class Compared:
 @dataclass(frozen=True)
 class Report:
     """Everything the command prints. refused_key: how many stops of each cause a provider's refusal of the payer's own
-    key or credit made. out_of_turns: how many tasks ran out of turns with no pull request, by whether most of the steps
-    of the run's own checklist were done, None when it kept none."""
+    key or credit made. out_of_turns: how many stops ran out of turns with no pull request, by how much of the run's own
+    checklist was done (_CHECKLIST)."""
 
     tasks: list[Compared]
     causes: dict[str, Tally]
     refused_key: Counter[str]
-    out_of_turns: Counter[bool | None]
+    out_of_turns: Counter[str]
 
 
 def read(conn: psycopg.Connection, events: Any, now: datetime | None = None) -> Report:
-    """Reads every stopped and closed task. events: the event client."""
+    """Reads every stopped and closed task. It takes their ids once and then reads _BATCH of them at a time, so a task
+    that moves meanwhile hides no other. events: the event client. No transaction is open while events are read, so conn
+    must be autocommit."""
     from meta_harness import outside
-    from meta_harness.events import pages
+    from meta_harness.tasks import store
 
-    rows = _rows(conn)
-    stories = stops.history(conn, events.read, rows, also=past.ALSO)
+    ids = store.matching_ids(conn, None, _STATUSES, None)
     seen = past.Seen(outside.seen_in(pages.every(events.read, event_type=outside.EVENT)))
+    report = Report([], {}, Counter(), Counter())
+    for start in range(0, len(ids), _BATCH):
+        _add(report, conn, events, store.rows_of(conn, ids[start : start + _BATCH]), seen, now)
+    return report
+
+
+def _add(
+    report: Report,
+    conn: psycopg.Connection,
+    events: Any,
+    rows: dict[str, dict[str, Any]],
+    seen: past.Seen,
+    now: datetime | None,
+) -> None:
+    """Counts these tasks in the report."""
+    stories = stops.history(conn, events.read, rows, also=past.ALSO)
     costs = _costs(conn, list(rows))
     stopped = {task_id: row for task_id, row in rows.items() if row["status"] in stops.STOPPED}
     current = stop_steps.of(stopped.values(), events, now)
     today = facts.today(stopped.values())
-    causes: dict[str, Tally] = {}
-    tasks = []
-    refused_key: Counter[str] = Counter()
-    out_of_turns: Counter[bool | None] = Counter()
     for task_id, row in rows.items():
         story = stories[task_id]
         starts = past.starts(row, story, costs.get(task_id, []), seen)
         for start in starts:
-            causes.setdefault(start.stop.reads_as or table.UNKNOWN, Tally()).add(start)
+            report.causes.setdefault(start.stop.reads_as or table.UNKNOWN, Tally()).add(start)
         for stop in (each for each in story.stops if each.status != stops.CANCELED):
             reads_as = table.reading(stop, row)
             if failures.from_words(stop.reason).refused_key:
-                refused_key[reads_as] += 1
+                report.refused_key[reads_as] += 1
             if reads_as in _OUT_OF_TURNS and not stop.pr_url:
-                out_of_turns[_mostly_done(story, stop)] += 1
+                report.out_of_turns[_mostly_done(story, stop)] += 1
         if task_id in current:
-            tasks.append(
-                Compared(
-                    task_id,
-                    row["status"],
-                    tuple(today.get(task_id, ())),
-                    current[task_id],
-                    _after(starts, current[task_id].stop),
-                )
-            )
-    return Report(tasks, causes, refused_key, out_of_turns)
-
-
-def _rows(conn: psycopg.Connection) -> dict[str, dict[str, Any]]:
-    """The tasks' rows as the Task API serves them, with the hash of their issue's words, which it does not serve."""
-    from meta_harness.tasks import store
-
-    found: dict[str, dict[str, Any]] = {}
-    while True:
-        page, _ = store.list_tasks(conn, None, _STATUSES, None, _PAGE, len(found))
-        found |= {row["id"]: row for row in page}
-        if len(page) < _PAGE:
-            break
-    words = dict(conn.execute("SELECT id, words FROM tasks.task WHERE id = ANY(%s)", (list(found),)).fetchall())
-    return {task_id: {**row, "words": words.get(task_id)} for task_id, row in found.items()}
+            found = current[task_id]
+            after = _after(starts, found.stop)
+            report.tasks.append(Compared(task_id, row["status"], tuple(today.get(task_id, ())), found, after))
 
 
 def _costs(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, list[tuple[datetime, Decimal | None]]]:
@@ -169,17 +171,26 @@ def _after(starts: list[Start], stop: Stop | None) -> Start | None:
     return next((start for start in reversed(starts) if stop is not None and start.at > stop.at), None)
 
 
-def _mostly_done(story: Story, stop: Stop) -> bool | None:
-    """Whether more than half the steps of the checklist that the stop's run kept were done."""
-    before = max((each.at for each in story.stops if each.at < stop.at), default=None)
-    kept = [
-        each.says.get("steps") or []
+def _mostly_done(story: Story, stop: Stop) -> str:
+    """How much of its own checklist the run that ran out of turns had done, by that run's newest checklist: a run
+    beside it or before it kept another."""
+    ran_out = [run["id"] for run in stop.runs if run.get("end_reason") in _OUT_OF_TURNS]
+    if not ran_out and len(stop.runs) == 1:
+        ran_out = [stop.runs[0]["id"]]
+    if not ran_out:
+        return NO_RUN
+    kept = {
+        each.says["run_id"]: each.says.get("steps") or []
         for each in story.told
-        if each.what == "plan_updated" and each.at <= stop.at and (before is None or each.at > before)
-    ]
-    if not kept or not kept[-1]:
-        return None
-    return sum(step.get("status") == "done" for step in kept[-1]) * 2 > len(kept[-1])
+        if each.what == "plan_updated" and each.says.get("run_id") in ran_out
+    }
+    if not any(kept.values()):
+        return NO_LIST
+    return MOST if any(_most(list_) for list_ in kept.values()) else HALF
+
+
+def _most(checklist: list[dict[str, Any]]) -> bool:
+    return sum(step.get("status") == "done" for step in checklist) * 2 > len(checklist)
 
 
 # What is printed.
@@ -202,10 +213,9 @@ def lines(report: Report) -> Iterator[str]:
     )
     turns = report.out_of_turns
     yield f"Stops that ran out of turns with no pull request: {_n(turns.total())}"
-    if turns:
-        yield f"  most of the run's own checklist was done: {_n(turns[True])}"
-        yield f"  half of it or less was done: {_n(turns[False])}"
-        yield f"  the run kept no checklist: {_n(turns[None])}"
+    for done, words in _CHECKLIST.items():
+        if turns[done]:
+            yield f"  {words}: {_n(turns[done])}"
 
 
 def _task_lines(task: Compared) -> Iterator[str]:
@@ -224,7 +234,8 @@ def _said(found: Next) -> Iterator[str]:
         yield f"Muxxy's own {found.own}"
     yield from found.names
     if found.waits_for:
-        yield f"waits for {' and '.join(found.waits_for)}"
+        # Which ones is another goal's own business, and this output is copied around.
+        yield f"waits for other work ({_n(len(found.waits_for))})"
     if found.says and found.says != found.reads_as:
         yield f"says {found.says}"
     if found.unread:

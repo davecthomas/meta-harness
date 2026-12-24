@@ -14,6 +14,7 @@ from click.testing import CliRunner
 from meta_harness import cli, clients, outside
 from meta_harness.stop_steps import compare, past, steps, stops, table
 from meta_harness.stop_steps.compare import Report, Tally
+from meta_harness.stop_steps.decide import Next
 from meta_harness.stop_steps.past import Seen, Start
 from meta_harness.stop_steps.stops import Stop, Story, Told
 from meta_harness.supervisor import failures
@@ -289,14 +290,22 @@ def test_undecided_starts_are_counted_apart_and_never_as_agreeing():
     assert "recorded as not offered, and it stopped on something else: 1" in printed
 
 
-def test_a_checklist_is_counted_for_the_run_that_stopped():
+def test_a_checklist_is_counted_for_the_run_that_ran_out_of_turns():
     done, left = {"step": "a", "status": "done"}, {"step": "b", "status": "pending"}
-    first, second = stopped("max_turns", False, 10), stopped("max_turns", False, 30)
-    story = Story([first, second], [], [_told(5, "plan_updated", steps=[done])])
-    assert compare._mostly_done(story, first) is True
-    assert compare._mostly_done(story, second) is None, "its own run kept none"
-    kept = Story([first], [], [_told(5, "plan_updated", steps=[done]), _told(6, "plan_updated", steps=[done, left])])
-    assert compare._mostly_done(kept, first) is False, "the newest says it, and half is not most"
+
+    def kept(minute: int, run_id: str, *checklist: dict[str, str]) -> Told:
+        return _told(minute, "plan_updated", run_id=run_id, steps=list(checklist))
+
+    def ran(*runs: tuple[str, str]) -> Stop:
+        return stopped("max_turns", False, 10, runs=[{"id": run_id, "end_reason": end} for run_id, end in runs])
+
+    beside = [kept(5, "r-1", done, left), kept(6, "r-2", done), kept(7, "r-3", done), kept(12, "r-1", left)]
+    out, crashed = ("r-1", "max_turns"), ("r-2", "error")
+    assert compare._mostly_done(Story([], [], beside), ran(out, crashed)) == compare.HALF, "the run beside it did more"
+    assert compare._mostly_done(Story([], [], beside), ran(("r-3", ""))) == compare.MOST, "the only run it can be"
+    assert compare._mostly_done(Story([], [], beside), ran(("r-9", "max_turns"))) == compare.NO_LIST
+    assert compare._mostly_done(Story([], [], beside), ran(crashed, ("r-3", ""))) == compare.NO_RUN
+    assert compare._mostly_done(Story([], [], beside), ran()) == compare.NO_RUN, "only an event told this stop"
 
 
 def test_only_a_start_after_the_stop_that_stands_is_shown_beside_it():
@@ -343,14 +352,13 @@ def test_the_command_prints_each_stopped_task_and_the_causes_and_writes_nothing(
         reason_kind="model_error",
     )
     plan = [{"step": "a", "status": "done"}, {"step": "b", "status": "done"}, {"step": "c", "status": "pending"}]
-    events = _Events(
-        _event(task_id, "plan_updated", -5, steps=plan), _event(closed, "plan_updated", -5, steps=[*plan, *plan[2:]])
+    ran_out = [_run_of(conn, task_id), _run_of(conn, closed)]
+    _asks_events(
+        monkeypatch,
+        _event(task_id, "plan_updated", -5, ran_out[0], steps=plan),
+        _event(closed, "plan_updated", -5, ran_out[1], steps=[*plan, *plan[2:]]),
     )
-    read = events.read
-    events.read = lambda *args, **filters: read(*args, **{"task_id": "", **filters})
-    events.emit = _no_event
-    monkeypatch.setattr(clients, "events", lambda source="": events)
-    monkeypatch.setattr(compare, "_PAGE", 2)
+    monkeypatch.setattr(compare, "_BATCH", 2)
     before = _all(conn)
     assert len(before["tasks.task"]) == 4 and len(before["tasks.stop"]) == 4
     ran = CliRunner().invoke(cli.main, ["stop-steps"], catch_exceptions=False)
@@ -363,6 +371,60 @@ def test_the_command_prints_each_stopped_task_and_the_causes_and_writes_nothing(
     assert "refused the payer's own key or credit: 1\n  model_error: 1" in printed
     assert "Stops that ran out of turns with no pull request: 2" in printed
     assert "most of the run's own checklist was done: 1\n  half of it or less was done: 1" in printed
+
+
+def _run_of(conn: psycopg.Connection, task_id: str) -> str:
+    return conn.execute("SELECT id FROM run_service.run WHERE task_id = %s", (task_id,)).fetchone()[0]
+
+
+def _asks_events(monkeypatch: pytest.MonkeyPatch, *told: dict[str, Any]) -> _Events:
+    """The event service that the command reads."""
+    events = _Events(*told)
+    read = events.read
+    events.read = lambda *args, **filters: read(*args, **{"task_id": "", **filters})
+    events.emit = _no_event
+    monkeypatch.setattr(clients, "events", lambda source="": events)
+    return events
+
+
+def test_a_task_that_moves_while_the_command_reads_hides_no_other(conn, monkeypatch):
+    conn.execute("TRUNCATE tasks.task CASCADE")
+    tasks = [_new(conn) for _ in range(4)]
+    for task_id in tasks:
+        store.set_status(conn, task_id, "running")
+        store.set_status(conn, task_id, "failed", "it ran out", reason_kind="max_turns")
+    monkeypatch.setattr(compare, "_BATCH", 2)
+    history, read = stops.history, []
+
+    def moves(*args: Any, **kwargs: Any) -> Any:
+        read.append(list(args[2]))
+        if len(read) == 1:
+            store.requeue(conn, read[0][0], "retry", None, "pat")
+        return history(*args, **kwargs)
+
+    monkeypatch.setattr(stops, "history", moves)
+    found = compare.read(conn, _asks_events(monkeypatch))
+    assert sorted(each for batch in read for each in batch) == sorted(tasks) and len(read) == 2
+    assert {each.task_id for each in found.tasks} == set(tasks) - {read[0][0]}, "that one is stopped no more"
+
+
+def test_a_read_that_would_write_fails_and_writes_nothing(conn, monkeypatch):
+    from meta_harness.run_service import routing
+
+    conn.execute("TRUNCATE tasks.task CASCADE")
+    monkeypatch.setenv("MH_CONFIG_SOURCE", "db")
+    conn.execute("DELETE FROM config.active WHERE kind = 'ai_models'")
+    _asks_events(monkeypatch)
+    monkeypatch.setattr(compare, "lines", lambda report: iter([str(routing.tier_names())]))
+    before = _all(conn)
+    ran = CliRunner().invoke(cli.main, ["stop-steps"])
+    assert isinstance(ran.exception, psycopg.errors.ReadOnlySqlTransaction) and _all(conn) == before
+
+
+def test_what_a_task_waits_for_is_counted_and_never_named():
+    waits = Next(None, "needs_change", "change_not_merged", "holds", "needs_change", waits_for=("o/r#7", "g-secret"))
+    [said] = [line for line in compare._said(waits) if "waits" in line]
+    assert said == "waits for other work (2)"
 
 
 def _no_event(*_: Any, **__: Any) -> None:
