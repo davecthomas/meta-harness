@@ -29,7 +29,7 @@ from meta_harness.events.following import Follower
 from meta_harness.planner import plan_holds, reach, repo_pick, service, sizing, store, wakes
 from meta_harness.planner.service import create_app
 from meta_harness.supervisor import diagnose, standing
-from meta_harness.trackers.base import TrackerError
+from meta_harness.trackers.base import Moved, TrackerError
 
 from . import test_intake
 from .test_plan_holds import _in_a_chain
@@ -113,10 +113,10 @@ class ToldTracker(Tracker):
             self.went_on.set()
         return await super().list_open(repo, label)
 
-    async def set_status(self, ref: str, status: str) -> str:
+    async def set_status(self, ref: str, status: str) -> Moved:
         if status == "done":
             self.issues[ref].state = "closed"
-        return status
+        return Moved(status, True)
 
 
 class Workflows:

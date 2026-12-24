@@ -9,7 +9,7 @@ import pytest
 
 from meta_harness.planner import closing, tracker_progress
 from meta_harness.run_service.shared import ALREADY_DONE, ALREADY_DONE_REASON
-from meta_harness.trackers.base import DONE, TrackerError
+from meta_harness.trackers.base import DONE, Moved, TrackerError
 from meta_harness.trackers.router import WithOwn
 
 REF = "github:o/r#1"
@@ -39,7 +39,7 @@ class Fake:
         if self.refuse == "status":
             raise TrackerError("refused")
         self.calls.append(("status", ref, status))
-        return status
+        return Moved(status, True)
 
 
 @pytest.fixture

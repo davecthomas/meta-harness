@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness import db, outbound
 from meta_harness.trackers import TrackerError
-from meta_harness.trackers.base import NO_STATUS, Pickup, Ready
+from meta_harness.trackers.base import NO_STATUS, Moved, Pickup, Ready
 from meta_harness.planner import issue_builder, split_issue, yolo
 from meta_harness.planner.service import create_app
 from meta_harness.planner.tracker import Issue
@@ -866,12 +866,12 @@ class GitHubIssues(WritingTracker):
 
         return parse_ref(ref)[0]
 
-    async def set_status(self, ref: str, status: str) -> str:
+    async def set_status(self, ref: str, status: str) -> Moved:
         """Closes the issue for the done status, as GitHub does."""
         from dataclasses import replace
 
         self.issues[ref] = replace(self.issues[ref], state="closed")
-        return status
+        return Moved(status, True)
 
 
 @pytest.fixture

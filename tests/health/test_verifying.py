@@ -15,7 +15,7 @@ from meta_harness.health import rules, store, verifying
 from meta_harness.health.settings import LABEL
 from meta_harness.planner import actions, repos
 from meta_harness.code_hosts import FAILED, PASSED, CheckRun
-from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, DONE, TODO, Issue, TrackerError
+from meta_harness.trackers.base import CLOSED_DONE, CLOSED_WONT_DO, DONE, TODO, Issue, Moved, TrackerError
 
 from .test_store import NOW, conn, migrated  # noqa: F401
 
@@ -67,14 +67,14 @@ class Tracker:
         self.comments.append((ref, str(body)))
         return ""
 
-    async def set_status(self, ref: str, status: str) -> str:
+    async def set_status(self, ref: str, status: str) -> Moved:
         self._gone()
         if self.fail["set_status"]:
             raise self.fail["set_status"][0]
         self.moves.append((ref, status))
         self.state = "open" if status == TODO else "closed"
         self.closed_as = "" if status == TODO else CLOSED_DONE
-        return status
+        return Moved(status, True)
 
 
 def run(name: str, status: str = "completed", ended: str | None = PASSED, done: datetime | None = None, **more: Any):

@@ -31,6 +31,7 @@ from meta_harness.trackers.base import (
     NO_STATUS,
     STATUSES,
     Issue,
+    Moved,
     Login,
     Pickup,
     Ready,
@@ -254,16 +255,16 @@ class OwnTracker:
         query = "UPDATE planner.own_issue SET title = %s, body = %s, updated_at = now() WHERE id = %s"
         await asyncio.to_thread(self._all, query, (title, body, parse_ref(ref)))
 
-    async def set_status(self, ref: str, status: str) -> str:
+    async def set_status(self, ref: str, status: str) -> Moved:
         if status not in STATUSES:
             raise ValueError(f"{status!r} is not one of {', '.join(STATUSES)}")
         row = await asyncio.to_thread(self._one, ref)
         state = "closed" if status == DONE else "open"
         if (row["status"], row["state"]) == (status, state):
-            return ""
+            return Moved(status, False)
         query = "UPDATE planner.own_issue SET status = %s, state = %s, updated_at = now() WHERE id = %s RETURNING id"
         await asyncio.to_thread(self._all, query, (status, state, row["id"]))
-        return status
+        return Moved(status, True)
 
     async def link_branch(self, ref: str, url: str, branch: str) -> None:
         """Nothing to do: the issue keeps its pull request, which shows its branch."""

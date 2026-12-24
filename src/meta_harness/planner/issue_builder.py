@@ -523,11 +523,11 @@ async def write_sections(
     if whose := await asyncio.to_thread(muxxy_devs.people, [signed.by]):
         # The tracker names Muxxy as who changed the issue, so the person whose words these are is kept here.
         await asyncio.to_thread(muxxy_devs.keep, ref, whose)
-    async with own_edits.edit(writer, ref, source):
+    async with own_edits.edit(writer, ref, source) as issue:
         for heading, text in sections:
             title = await outbound.for_tracker(heading, ref, outbound.TITLE, outbound.FIXED)
             said = await outbound.for_tracker(text, ref, outbound.BODY, source, provenance=signed)
-            await writer.add_section(ref, title, said)
+            await issue.add_section(title, said)
             added.append(heading)
     await writer.mark(ref)
     return added

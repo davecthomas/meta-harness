@@ -19,7 +19,7 @@ from meta_harness import db
 from meta_harness.events.client import stable_event_id
 from meta_harness.planner import assignees, settings, sizing, updates
 from meta_harness.planner.service import create_app
-from meta_harness.trackers.base import unknown_person
+from meta_harness.trackers.base import Moved, unknown_person
 
 from .test_planner import OPERATOR, Events, FakeTasks, _label, _no_title, _number, migrated, registry  # noqa: F401
 from .test_planning import WritingTracker, _feature, _planned, draft
@@ -209,7 +209,7 @@ async def test_an_original_still_unassigned_is_assigned_then_closed(monkeypatch)
 
         async def set_status(self, ref, status):
             self.order.append("close")
-            return status
+            return Moved(status, True)
 
     async def person(goal, ref):
         return assignees.Who(who[0])

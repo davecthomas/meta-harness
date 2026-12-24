@@ -13,7 +13,7 @@ import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 from meta_harness import errors
 
 # Where an issue stands, in the words every tracker's adapter maps to its own: an issue no one has started,
@@ -69,6 +69,15 @@ class TrackerSettingError(errors.SettingError, TrackerError):
         super().__init__(message, retryable=False, status=status)
         if fix_at:
             self.fix_at = fix_at
+
+
+class Moved(NamedTuple):
+    """What `set_status` found or did. status: the one the issue is in now, by the tracker's own name for it, "" when the
+    tracker has no state for the one asked for. moved: whether this call moved it there. False when it was there
+    already."""
+
+    status: str
+    moved: bool
 
 
 # What `make_ready` did with an issue: moved it to the status its project asks for, or found it there already.
@@ -364,11 +373,10 @@ class Tracker(Protocol):
         """Takes the label off the issue. Taking off a label the issue lacks changes nothing."""
         ...
 
-    async def set_status(self, ref: str, status: str) -> str:
+    async def set_status(self, ref: str, status: str) -> Moved:
         """Moves the issue to one of STATUSES, as far as the tracker has such a state. Returns the status it is in
-        now, by the tracker's own name for it, and "" when the issue did not change: it was there already or the
-        tracker has no state for it. Code outside the trackers moves one through `own_edits.move`, which keeps that
-        name."""
+        now and whether this call moved it. Code outside the trackers moves one through `own_edits.move`, which keeps
+        the status when the move was Muxxy's."""
         ...
 
     async def close_unplanned(self, ref: str) -> bool:

@@ -28,6 +28,7 @@ from meta_harness.trackers.base import (
     NO_STATUS,
     TODO,
     Issue,
+    Moved,
     Login,
     Marked,
     Pickup,
@@ -378,21 +379,21 @@ class GitHubTracker:
             repo, WRITE_ISSUES, "PATCH", f"/repos/{repo}/issues/{number}", json={"title": title, "body": body}
         )
 
-    async def set_status(self, ref: str, status: str) -> str:
+    async def set_status(self, ref: str, status: str) -> Moved:
         """A GitHub issue is open or closed, nothing between: done closes it, todo opens it again, and a status
         in progress or in review changes nothing. A pull request's `Closes` line closes its issue by itself
         when it merges; this is for an issue no merged pull request names."""
         wanted = {DONE: "closed", TODO: "open"}.get(status)
         if wanted is None:
-            return ""
+            return Moved("", False)
         repo, number = parse_ref(ref)
         now = await self._call(repo, READ_ISSUES, "GET", f"/repos/{repo}/issues/{number}")
         if now["state"] == wanted:
-            return ""
+            return Moved(wanted, False)
         await self.mark(ref)
         change = {"state": wanted, **({"state_reason": "completed"} if wanted == "closed" else {})}
         await self._call(repo, WRITE_ISSUES, "PATCH", f"/repos/{repo}/issues/{number}", json=change)
-        return wanted
+        return Moved(wanted, True)
 
     async def ready_status(self) -> Pickup:
         """No statuses: this tracker has none but open and closed, so an open issue is ready."""

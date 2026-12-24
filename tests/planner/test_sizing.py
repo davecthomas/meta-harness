@@ -21,6 +21,7 @@ from meta_harness.planner.sizing import size_issue  # as it is, before conftest.
 from meta_harness.planner.tracker import Issue
 from meta_harness.run_service import provenance
 from meta_harness.trackers import github as github_issues
+from meta_harness.trackers.base import Moved
 
 from .test_planner import OPERATOR, Events, FakeTasks, _label, _no_title, _number, migrated, registry  # noqa: F401
 from .test_planning import WritingTracker
@@ -1136,7 +1137,7 @@ def test_a_split_drafts_complete_parts_links_both_ways_and_closes_the_original_o
     async def set_status(ref, status):
         statuses.append((ref, status))
         tracker.issues[ref] = dataclasses.replace(tracker.issues[ref], state="closed")
-        return status
+        return Moved(status, True)
 
     tracker.set_status = set_status
     goal = _goal(client)

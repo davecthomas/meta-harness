@@ -1329,8 +1329,8 @@ async def _rewrite_and_take_back(
     text = scrub(body(problem, found, health.repo, named), named)
     new_title = await outbound.for_tracker(title, ref, outbound.TITLE, outbound.GENERATED)
     new_body = await outbound.for_tracker(text, ref, outbound.BODY, outbound.GENERATED)
-    async with own_edits.edit(writer, ref, outbound.GENERATED):
-        await writer.rewrite(ref, new_title, new_body)
+    async with own_edits.edit(writer, ref, outbound.GENERATED) as issue:
+        await issue.rewrite(new_title, new_body)
     await asyncio.to_thread(_set, signature, summary_told=found.reports, summary_told_at=now)
     added = await take_back.take_back(goal, MUXXY_HEALTH, [(ref, repo)], events, tracker)
     if added:
