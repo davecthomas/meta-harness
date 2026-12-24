@@ -302,6 +302,23 @@ async def test_a_recovery_the_task_service_refuses_is_tried_again_after_a_longer
     assert (await supervisor.pass_once(datetime.now(UTC) + GRACE + timedelta(minutes=2))).recovered == [task["id"]]
 
 
+async def test_a_task_whose_action_fails_for_days_is_tried_each_hour_and_stops_no_other_task(world):
+    supervisor, tasks, _, workflows, _ = world
+    stuck = tasks.add("running")
+    tasks.refuse = "the task service is down"
+    start = datetime.now(UTC)
+    await supervisor.pass_once(start)
+    await supervisor.pass_once(start + GRACE + timedelta(seconds=30))
+    with db.connect(autocommit=True) as conn:
+        conn.execute("UPDATE supervisor.standing SET attempts = 500 WHERE task_id = %s", (stuck["id"],))
+    tasks.refuse, other = None, tasks.add("running")
+
+    waited = await supervisor.pass_once(start + GRACE + timedelta(minutes=50))
+    assert (waited.looked_at, waited.recovered) == (2, [])
+    due = await supervisor.pass_once(start + GRACE + timedelta(minutes=70))
+    assert sorted(due.recovered) == sorted([stuck["id"], other["id"]])
+
+
 async def test_a_parked_task_no_sweep_covers_is_ended_when_its_pull_request_ends(world):
     supervisor, tasks, events, _, host = world
     url = f"https://github.com/{REPO}/pull"
