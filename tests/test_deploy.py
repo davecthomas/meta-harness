@@ -1585,12 +1585,12 @@ def test_only_the_units_that_run_containers_run_as_the_docker_user():
         named = [line.split("=", 1)[1] for line in unit.read_text().splitlines() if line.startswith("User=")]
         users[unit.stem] = named[0] if named else "root"
     assert {name for name, user in users.items() if user == "mh"} == {
-        "mh-worker", "mh-images", "mh-egress", "mh-temporal", "mh-migrate",
+        "mh-worker", "mh-images", "mh-egress", "mh-temporal", "mh-migrate", "mh-sandbox-agent",
     }  # fmt: skip
     assert {name for name, user in users.items() if user == "mh-svc"} == {
         "mh-planner@", "mh-tasks@", "mh-events@", "mh-scheduler@", "mh-chatroom@",
     }  # fmt: skip
-    assert users["mh-postgres"] == "root" and len(users) == 12
+    assert users["mh-postgres"] == "root" and len(users) == 13
     assert users["mh-gateway@"] == "root"
     assert "--user ${GATEWAY_USER}" in (UNITS / "mh-gateway@.service").read_text()
     services = (ROOT / "deploy/vm/services.sh").read_text()
@@ -1599,6 +1599,28 @@ def test_only_the_units_that_run_containers_run_as_the_docker_user():
     assert "usermod -aG mh mh-svc" in boot and "usermod -aG docker mh\n" in boot
     assert "docker mh-svc" not in boot.replace("gpasswd -d mh-svc docker", ""), "nothing adds mh-svc to docker"
     assert "grep -qx docker" in boot, "a boot stops when mh-svc is in the docker group"
+
+
+def test_nothing_starts_the_sandbox_agent_on_the_main_server():
+    """A deploy copies every unit file to the main server, where the worker uses Docker itself. The agent is for a
+    server that holds only task sandboxes, and that server's own boot starts it."""
+    agent = "mh-sandbox-agent"
+    for script in (ROOT / "deploy/vm").glob("*.sh"):
+        text = script.read_text()
+        assert agent not in text, f"{script.name} names the agent"
+        assert not re.search(r"systemctl [^\n]*mh-[\w-]*\*", text), f"{script.name} starts units by a pattern"
+    for unit in UNITS.glob("*.service"):
+        if unit.stem != agent:
+            assert agent not in unit.read_text(), f"{unit.name} brings the agent up with it"
+
+
+def test_the_sandbox_agent_listens_on_the_servers_private_address_alone():
+    unit = (UNITS / "mh-sandbox-agent.service").read_text()
+    assert "sandbox-agent serve --host ${MH_SERVER_ADDRESS} --port 8306\n" in unit
+    assert """ExecStartPre=/bin/sh -c 'test -n "$$MH_SERVER_ADDRESS"'\n""" in unit, "with none, it does not start"
+    assert "Restart=always\n" in unit
+    boot = (ROOT / "deploy/vm/boot.sh").read_text()
+    assert "MH_SERVER_ADDRESS" not in boot, "the main server has none, so the agent cannot start there by hand either"
 
 
 def test_the_planner_reads_an_images_programs_from_the_file_the_image_builder_writes():
@@ -1856,6 +1878,7 @@ elif args[0] == "run":
     labels = dict(l.partition("=")[::2] for l in flag("--label"))
     containers[name] = {"id": f"id{len(state['calls'])}", "labels": labels, "running": True, "open": 0}
     state["calls"].append(f"run {name}")
+    state["publish"] = flag("--publish")
 elif args[0] == "rename":
     containers[args[2]] = containers.pop(args[1])
     state["calls"].append(f"rename {args[1]} {args[2]}")
@@ -1888,7 +1911,10 @@ sys.exit(code)
 """
 
 
-def _stack(tmp_path: Path, *command: str, image_id: str = "sha256:a", allow: str = "github.com:443") -> str:
+def _stack(
+    tmp_path: Path, *command: str, image_id: str = "sha256:a", allow: str = "github.com:443", publish: str = "",
+    fails: bool = False,
+) -> str:  # fmt: skip
     """Runs stack.sh COMMAND against the stand-in docker; returns what it logged."""
     state = tmp_path / "state"
     bindir = tmp_path / "bin"
@@ -1906,6 +1932,7 @@ def _stack(tmp_path: Path, *command: str, image_id: str = "sha256:a", allow: str
         "EGRESS_ALLOW": allow,
         "WAIT_SECONDS": "2",
         "RETIRE_RECHECK_SECONDS": "0",
+        "EGRESS_CONTROL_PUBLISH": publish,
     }
     run = subprocess.run(
         ["bash", str(ROOT / "samples" / "temporal-run-task" / "stack.sh"), *command],
@@ -1913,7 +1940,7 @@ def _stack(tmp_path: Path, *command: str, image_id: str = "sha256:a", allow: str
         capture_output=True,
         text=True,
     )
-    assert run.returncode == 0, run.stdout + run.stderr
+    assert (run.returncode != 0) is fails, run.stdout + run.stderr
     return run.stdout
 
 
@@ -1934,6 +1961,22 @@ def test_start_egress_keeps_a_proxy_with_the_same_image_and_allowlist(tmp_path):
         "run mh-egress-proxy-next",
         "rename mh-egress-proxy-next mh-egress-proxy",
     ], "nothing replaced it"
+
+
+def test_the_control_listener_is_this_machines_alone_unless_the_server_gives_its_address(tmp_path):
+    _stack(tmp_path, "egress")
+    assert _docker_state(tmp_path)["publish"] == ["127.0.0.1::8091"], "as it has always been"
+    _stack(tmp_path, "egress", image_id="sha256:b", publish="10.10.1.2:8091-8099")
+    assert _docker_state(tmp_path)["publish"] == ["10.10.1.2:8091-8099:8091"], "a new proxy finds a port beside the old"
+
+
+@pytest.mark.parametrize(
+    "publish", ("0.0.0.0:8091-8099", ":8091", "8091", "10.10.1.2", "[::]:8091", "10.10.1.2:80 -v /:/x")
+)
+def test_the_control_listener_is_never_open_to_every_address(tmp_path, publish):
+    said = _stack(tmp_path, "egress", publish=publish, fails=True)
+    assert f"EGRESS_CONTROL_PUBLISH is {publish}. Set it to one address of this server" in said
+    assert _docker_state(tmp_path)["calls"] == [], "no proxy started"
 
 
 def test_a_new_proxy_starts_beside_the_old_one_and_takes_its_name_on_every_run_network(tmp_path):

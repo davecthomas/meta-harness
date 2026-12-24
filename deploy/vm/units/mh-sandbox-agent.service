@@ -1,0 +1,26 @@
+[Unit]
+Description=meta-harness sandbox agent: starts and removes the task sandboxes of a server that holds nothing else
+# Every deploy copies each unit file to the main server, and nothing there enables or starts this one: the worker
+# there uses Docker itself. An added server's own boot does.
+After=network-online.target docker.service mh-images.service mh-egress.service
+# Wants, not Requires: a replaced egress proxy must not restart the agent under a call.
+Wants=network-online.target mh-egress.service
+
+[Service]
+# In the docker group, and the owner of the runs' files.
+User=mh
+WorkingDirectory=/opt/meta-harness-current
+# On an added server this file holds no secret but the agent's own key. With one of the main server's the agent stops
+# as it starts (sandbox_agent.py MUST_NOT_HOLD).
+EnvironmentFile=/etc/meta-harness/env
+# The server's private address, which the main server reaches. With none, the agent would listen on every address.
+ExecStartPre=/bin/sh -c 'test -n "$$MH_SERVER_ADDRESS"'
+ExecStart=/opt/meta-harness-current/.venv/bin/mh sandbox-agent serve --host ${MH_SERVER_ADDRESS} --port 8306
+Restart=always
+RestartSec=3
+# The signal goes to the agent alone: a docker command it runs for a call that is almost done can finish.
+KillMode=mixed
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

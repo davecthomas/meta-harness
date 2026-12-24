@@ -10,4 +10,5 @@ runs/
 stack/
 redis.log
 egress-proxy.log
+sandbox-agent.log
 e2e-logs/
