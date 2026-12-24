@@ -66,7 +66,7 @@ def from_issue(task: Mapping[str, Any], link: Mapping[str, Any] | None) -> bool:
     return link is not None and link["task_id"] == task["id"] and not link.get("dropped") and not kinds.of(task)
 
 
-def waits_for(issue: Issue, link: Mapping[str, Any] | None) -> list[str]:
+def waits_for(issue: Issue, link: dict[str, Any] | None) -> list[str]:
     """Every issue the task of this one waits for: those the issue names and those its plan does, without the ones a
     person waived (store.waits_of)."""
     return [ref for ref in store.waits_of(issue.depends_on, link) if ref != issue.ref]

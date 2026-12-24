@@ -336,6 +336,7 @@ def take_text(conn: psycopg.Connection, task_id: str, seen: Seen, text: IssueTex
             ),
         )
         taken = cur.fetchone()
+        assert taken is not None  # the row is locked
         if text.words == row["words"]:
             return _jsonable(taken), None
         return _jsonable(taken), stops.reworded(conn, task_id, row["words"], text.words if text.own else None)
