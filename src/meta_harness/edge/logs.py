@@ -21,6 +21,7 @@ from meta_harness import display
 from meta_harness import remote
 from meta_harness import user_keys
 from meta_harness.edge import added_servers
+from meta_harness.run_service.shared import server_said
 
 METADATA_TOKEN = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
 ENTRIES_LIST = "https://logging.googleapis.com/v2/entries:list"
@@ -212,7 +213,8 @@ def model_call_line(payload: dict[str, Any], people: dict[str, str]) -> str:
 def added_server(entry: dict[str, Any]) -> str:
     """The server that holds only task sandboxes this entry came from, by the name people read. Empty for the main
     server and the edge. The journal gives each line its host's name, short or with its domain."""
-    return added_servers.said(str((entry.get("jsonPayload") or {}).get("_HOSTNAME") or "").partition(".")[0])
+    host = str((entry.get("jsonPayload") or {}).get("_HOSTNAME") or "").partition(".")[0]
+    return server_said(host) if added_servers.NAME.fullmatch(host) else ""
 
 
 def entry_row(entry: dict[str, Any], people: dict[str, str] | None = None) -> dict[str, Any]:
