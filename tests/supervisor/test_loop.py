@@ -60,7 +60,7 @@ class Tasks:
         self.tasks[task_id] = {"id": task_id, "status": status, "repo": REPO, "goal_id": None, **fields}
         return self.tasks[task_id]
 
-    def page(self, statuses=None, goal_id=None, limit=25, offset=0):
+    def page(self, statuses=None, goal_id=None, limit=25, offset=0, brief=False, pr=None):
         found = [t for t in self.tasks.values() if not statuses or t["status"] in statuses]
         return {"tasks": found[offset : offset + limit], "total": len(found)}
 

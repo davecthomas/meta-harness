@@ -8,6 +8,7 @@ Performance page's, from GET /v1/costs.
 """
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, datetime, timezone, tzinfo
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -20,7 +21,6 @@ from meta_harness.supervisor import pulls
 
 END_TYPES = ("pull_request_merged", "pull_request_closed")
 EVENT_TYPES = (
-    "attempt_finished",
     "pull_request_opened",
     "pull_request_reviewed",
     "pull_request_summary",
@@ -30,6 +30,11 @@ EVENT_TYPES = (
 COUNTS = ("pushes", "opened", "merged", "closed", "reviews", "goals_met")
 # The one event the merged pull requests are counted from.
 MERGE_TYPES = ("pull_request_merged",)
+# The events that change what the tab counts (Facts): those it counts, and the making of a task, which may hold a pull
+# request from the start (kinds.ADOPTED). No other event of a task or a goal changes a count, so none drops what is kept.
+CHANGED_BY = (*EVENT_TYPES, "goal_met", "task_created")
+# The longest the facts are kept with no such event, such as when a task starts over and its pull request leaves it.
+KEPT_SECONDS = 600.0
 
 
 class UnknownZone(errors.YoursToFix):
@@ -76,8 +81,8 @@ def _read(reader: EventReader, types: tuple[str, ...], name: str, ids: list[str]
 def task_events(
     reader: EventReader, task_ids: list[str] | None, types: tuple[str, ...] = EVENT_TYPES
 ) -> dict[str, list[dict]]:
-    """Each task's events of these types, in position order: by default its attempts and pull request events. With
-    task_ids None, every task's."""
+    """Each task's events of these types, in position order: by default its pull request events. With task_ids None,
+    every task's."""
     by_task: dict[str, list[dict]] = {}
     for event in _read(reader, types, "task_id", task_ids):
         by_task.setdefault(event.get("task_id") or "", []).append(event)
@@ -253,9 +258,51 @@ def _by_repo(prs: list[dict], contributed: dict[str, str], days: dict[str, dict[
     return repos
 
 
+@dataclass(frozen=True)
+class Facts:
+    """What both of the tab's answers are counted from, read once: the tasks with a pull request, each one's own events
+    in position order, and each time a goal was met. It holds every year, in no zone, so a year or a zone is a count
+    of what is kept and never another read."""
+
+    tasks: list[dict]
+    events: dict[str, list[dict]]
+    met: list[dict]
+
+
+# What a count reads of an event and of its payload. The rest, such as a summary's text, is not kept.
+_KEPT = ("position", "event_id", "event_type", "time_utc", "goal_id")
+_KEPT_PAYLOAD = ("pr_url", "fix_round", "changed", "goal_id")
+
+
+def _slim(event: dict) -> dict:
+    payload = event.get("payload") or {}
+    return {
+        **{key: event[key] for key in _KEPT if key in event},
+        "payload": {key: payload[key] for key in _KEPT_PAYLOAD if key in payload},
+    }
+
+
+def facts(tasks: list[dict], reader: EventReader) -> Facts:
+    """Reads what the tab counts: the tasks here with a pull request, their events, and when their goals were met.
+
+    A few tasks' events are read by the tasks' ids. More than one read's worth is read whole and the others' left out:
+    one read of every pull request event is quicker than one for each hundred tasks."""
+    with_pr = [task for task in tasks if task.get("pr_url")]
+    if not with_pr:
+        return Facts([], {}, [])
+    ids = {task["id"] for task in with_pr}
+    goals = {str(task["goal_id"]) for task in with_pr if task.get("goal_id")}
+    events = task_events(reader, sorted(ids) if len(ids) <= TASKS_PER_READ else None)
+    met = goal_events(reader, sorted(goals) if len(goals) <= TASKS_PER_READ else None) if goals else []
+    return Facts(
+        with_pr,
+        {task_id: [_slim(event) for event in own] for task_id, own in events.items() if task_id in ids},
+        [_slim(event) for event in met if goal_of(event) in goals],
+    )
+
+
 def activity(
-    tasks: list[dict],
-    reader: EventReader,
+    found: Facts,
     now: datetime | None = None,
     tz: str | None = None,
     year: int | None = None,
@@ -275,12 +322,11 @@ def activity(
     check_year(year, zone, now)
     first, last = date(year, 1, 1), min(date(year, 12, 31), today)
     end = datetime(year + 1, 1, 1, tzinfo=zone)
-    with_pr = [t for t in tasks if t.get("pr_url")]
     first_year = min(
-        (datetime.fromisoformat(t["created_at"]).astimezone(zone).year for t in with_pr), default=today.year
+        (datetime.fromisoformat(t["created_at"]).astimezone(zone).year for t in found.tasks), default=today.year
     )
-    recent = [t for t in with_pr if datetime.fromisoformat(t["created_at"]) < end]
-    events = task_events(reader, [t["id"] for t in recent]) if recent else {}
+    recent = [t for t in found.tasks if datetime.fromisoformat(t["created_at"]) < end]
+    events = found.events
     prs = []
     contributed: dict[str, str] = {}
     counted: dict[str, dict[str, dict[str, int]]] = {}
@@ -307,7 +353,7 @@ def activity(
                 counted[repo].setdefault(day.isoformat(), dict.fromkeys(COUNTS, 0))["merged"] += count
     # A goal met counts in each repo where it has a pull request.
     seen: set[str] = set()
-    for event in goal_events(reader, sorted(goal_repos)) if goal_repos else []:
+    for event in found.met:
         goal = goal_of(event)
         key = str(event.get("event_id") or event.get("position"))
         if goal in goal_repos and key not in seen:
@@ -324,22 +370,18 @@ def activity(
     }
 
 
-def merged(
-    tasks: list[dict], reader: EventReader, now: datetime | None = None, tz: str | None = None
-) -> dict[str, Any]:
+def merged(found: Facts, now: datetime | None = None, tz: str | None = None) -> dict[str, Any]:
     """The pull requests Muxxy has merged, in every repo and all time, for the Activity tab's chart: the total, and
     for each repo how many merged in each bucket from the day the first one merged to today, dated in the viewer's
     zone (tz, UTC when none). The bucket follows the span (series.bucket_for), and the buckets are the Performance
     page's (series.buckets), so both charts follow one rule. A bucket with no merge counts 0. The repos come most
     merged first, then by name, each with its newest task's spelling.
 
-    Merges are counted as the days of activity count them (merged_by_day), from the tasks with a pull request and
-    only their pull_request_merged events, so the read stays small."""
+    Merges are counted as the days of activity count them (merged_by_day), from the same facts."""
     zone = zone_of(tz)
     today = (now or datetime.now(timezone.utc)).astimezone(zone).date()
-    with_pr = sorted((t for t in tasks if t.get("pr_url")), key=lambda t: datetime.fromisoformat(t["created_at"]))
-    events = task_events(reader, [t["id"] for t in with_pr], MERGE_TYPES) if with_pr else {}
-    by_repo = merged_by_day(with_pr, events, zone, repo_of)
+    with_pr = sorted(found.tasks, key=lambda t: datetime.fromisoformat(t["created_at"]))
+    by_repo = merged_by_day(with_pr, found.events, zone, repo_of)
     span = series.span_of((day for merges in by_repo.values() for day in merges), today)
     names = {repo_of(task): task["repo"] for task in with_pr}
     repos = []

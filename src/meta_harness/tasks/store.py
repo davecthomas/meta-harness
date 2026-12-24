@@ -64,6 +64,8 @@ COLUMNS = (
     "work_began_at, waits_on, "
     "kind"
 )
+# What a count of many tasks reads of each: which it is, whose, where and when, how it stands, and its pull request.
+BRIEF = "id, goal_id, repo, title, status, pr_url, created_at"
 # A task's short name: at most this many words and characters, so it fits where an id did.
 NAME_WORDS = 4
 NAME_CHARS = 28
@@ -701,6 +703,7 @@ def list_tasks(
     sort: str | None = None,
     descending: bool = False,
     goal_ids: list[str] | None = None,
+    brief: bool = False,
 ) -> tuple[list[dict], int]:
     """One page of tasks, highest priority then oldest first, and how many match in all.
 
@@ -716,6 +719,7 @@ def list_tasks(
     ids: only these tasks, such as the ones the planner's list of needs asks about (the Tasks page's Waits on you).
     goal_ids: only the tasks of these goals, such as the open goals the planner's list of needs reads at once.
     sort: a name in SORTS: the whole list is ordered by it before the page is taken, in place of the order above.
+    brief: only the columns in BRIEF of each task.
     """
     where, params, order = _filtered(
         caller, statuses, goal_id, pr, q, waiting, smoke, has_it, stages, claimed, ids, goal_ids
@@ -724,7 +728,10 @@ def list_tasks(
         order = sorting.order_by(SORTS, sort, descending, TIE_ORDER)
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            cast(LiteralString, f"SELECT {COLUMNS} FROM tasks.task {where} ORDER BY {order} LIMIT %s OFFSET %s"),
+            cast(
+                LiteralString,
+                f"SELECT {BRIEF if brief else COLUMNS} FROM tasks.task {where} ORDER BY {order} LIMIT %s OFFSET %s",
+            ),
             [*params, limit, offset],
         )
         rows = [_jsonable(row) for row in cur.fetchall()]
@@ -956,10 +963,11 @@ def mark_stopped_by_switch(conn: psycopg.Connection, task_id: str, retries: int)
 
 def _jsonable(row: dict) -> dict:
     for key in ("created_at", "updated_at"):
-        row[key] = row[key].isoformat()
+        if key in row:
+            row[key] = row[key].isoformat()
     if row.get("status_changed_at") is not None:
         row["status_changed_at"] = row["status_changed_at"].isoformat()
-    if row["max_usd"] is not None:
+    if row.get("max_usd") is not None:
         row["max_usd"] = str(row["max_usd"])
     if "spent_carried_usd" in row:
         row["spent_carried_usd"] = str(row["spent_carried_usd"])

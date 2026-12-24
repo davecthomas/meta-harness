@@ -145,15 +145,26 @@ class TaskClient:
         return self._call("GET", "/v1/tasks", params={"q": q, "limit": limit})["tasks"]
 
     def page(
-        self, statuses: list[str] | None = None, goal_id: str | None = None, limit: int = 25, offset: int = 0
+        self,
+        statuses: list[str] | None = None,
+        goal_id: str | None = None,
+        limit: int = 25,
+        offset: int = 0,
+        brief: bool = False,
+        pr: bool | None = None,
     ) -> dict:
         """One page of tasks: {tasks, total, offset, limit}. Deploys' smoke tasks included: this client is the
-        services', which must see every task; the console's own lists leave them out."""
+        services', which must see every task; the console's own lists leave them out. brief: each task's own facts
+        alone (store.BRIEF), for a count of many. pr: only the tasks with a pull request, or only those without."""
         params: dict[str, Any] = {"limit": limit, "offset": offset, "smoke": "true"}
         if statuses:
             params["status"] = ",".join(statuses)
         if goal_id:
             params["goal_id"] = goal_id
+        if brief:
+            params["brief"] = "true"
+        if pr is not None:
+            params["pr"] = "true" if pr else "false"
         return self._call("GET", "/v1/tasks", params=params)
 
     def held_by(self, owner: str) -> builtins.list[dict]:

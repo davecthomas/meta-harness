@@ -838,6 +838,7 @@ def create_app(
         sort: Literal["title", "status", "why_waiting", "repo", "pull_request", "running_time", "last_updated"]
         | None = None,
         descending: bool = False,
+        brief: bool = False,
         who: Caller = Depends(caller),
     ) -> dict:
         owner = None if who.service else who.label
@@ -876,9 +877,11 @@ def create_app(
                     has_it,
                     sort=sort,
                     descending=descending,
+                    brief=brief,
                     **filters,
                 )
-        return {"tasks": rows(tasks), "total": total, "offset": offset, "limit": limit}
+        # brief: each task's own facts alone, for a service that counts many, not what a page adds to a task (rows).
+        return {"tasks": tasks if brief else rows(tasks), "total": total, "offset": offset, "limit": limit}
 
     @app.get("/v1/tasks/unnamed")
     def unnamed(limit: int = Query(60, ge=1, le=200), who: Caller = Depends(service_only)) -> dict:
