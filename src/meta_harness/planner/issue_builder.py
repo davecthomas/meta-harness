@@ -66,7 +66,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from meta_harness import ai, errors, issue_text, logins, outbound, spend
+from meta_harness import ai, errors, issue_text, logins, outbound, retrying, spend
 from meta_harness.outbound import credentials
 from meta_harness.planner import assignees, completing, copies, filings, muxxy_devs, own_edits, ready, sizing, splits
 from meta_harness.planner.tracker import Issue, acceptance_checks, issue_paths
@@ -800,7 +800,7 @@ async def _failed(kept: _Kept, text: str, reason: str, do: str, now: datetime, *
     failed try in a row for the same text, up to COMPLETE_WAIT_MOST. MORE: what else to keep with it."""
     before = kept.values["not_completed"]
     tries = int(before["tries"]) + 1 if before and before.get("text") == text else 1
-    due = (now + min(COMPLETE_WAIT * 2 ** (tries - 1), COMPLETE_WAIT_MOST)).isoformat()
+    due = (now + retrying.wait_after(tries, COMPLETE_WAIT, COMPLETE_WAIT_MOST)).isoformat()
     failed = {"reason": reason, "do": do, "tries": tries, "text": text, "next_at": due}
     await kept.keep(not_completed=failed, **more)
     return failed
