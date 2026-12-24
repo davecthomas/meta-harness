@@ -752,6 +752,8 @@ def stop_steps_compared() -> None:
     outside.install(lambda *_, **__: None, events.read)
     with (
         Work.for_deployment("comparing the steps of the stopped tasks").run(),
+        # Some reads would write what they do not find, such as the first version of a setting. Here they fail.
+        db.reads_only(statement_seconds=60),
         db.session(autocommit=True) as conn,
     ):
         for line in compare.lines(compare.read(conn, events)):

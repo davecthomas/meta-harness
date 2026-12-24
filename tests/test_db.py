@@ -44,6 +44,22 @@ def test_a_closed_connection_holds_no_session_lock_for_the_next_caller(conn):
     assert left[0] == 0
 
 
+def test_work_that_only_reads_can_write_through_no_connection_and_leaves_none_behind(conn):
+    import psycopg
+
+    with db.reads_only(statement_seconds=0.2):
+        with db.session(autocommit=True) as first, db.session() as second:
+            for held in (first, second):
+                assert held.execute("SELECT 1").fetchone() == (1,)
+                with pytest.raises(psycopg.errors.ReadOnlySqlTransaction):
+                    held.execute("CREATE TABLE public.never_made (n integer)")
+        with db.connect(autocommit=True) as again, pytest.raises(psycopg.errors.QueryCanceled):
+            again.execute("SELECT pg_sleep(5)")
+    with db.connect(autocommit=True) as after:
+        assert after.execute("SHOW default_transaction_read_only").fetchone() == ("off",)
+        assert after.execute("SHOW statement_timeout").fetchone() == ("0",)
+
+
 def test_a_database_that_is_not_there_is_said_at_once():
     import time
 
