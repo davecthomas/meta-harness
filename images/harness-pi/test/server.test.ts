@@ -1022,15 +1022,18 @@ test("the first valid plan note travels only in a private frame, even with share
 		plan("private-null\0"), plan("private-unpaired\uD800"),
 		plan("private-invalid-plan", []), plan(note), plan("private-second"),
 	];
-	const gateway = await startGateway((n) => ({
-		// The token replays the original arguments, even after the client removes the note from tool_calls.
-		body: n > 2 ? DONE_TURN : turn({ finish_reason: "tool_use", token: `private-replay-${n}`, tool_calls: n === 1 ? calls : [plan("private-later")] }),
-	}));
+	// The first two tokens would replay private arguments. The next call needs normal native replay.
+	const turns = [
+		turn({ finish_reason: "tool_use", token: "private-replay-1", tool_calls: calls }),
+		turn({ finish_reason: "tool_use", token: "private-replay-2", text: "One more check.", tool_calls: [plan("private-later")] }),
+		LS_TURN,
+	];
+	const gateway = await startGateway((n) => ({ body: turns[n - 1] ?? DONE_TURN }));
 	const sessions = mkdtempSync(join(tmpdir(), "harness-test-sessions-"));
 	const server = await startServer(gateway.url, { SESSION_DIR: sessions });
 	await api(server, "POST", "/run", runBody({ allow_chat_note: true }));
 	const events = await eventsUntilFinished(server, "task-1:0");
-	assert.equal(gateway.requests.length, 3);
+	assert.equal(gateway.requests.length, 4);
 	for (const request of gateway.requests) checkNoteOffer(request, "update_plan");
 	assert.equal(events.at(-1)!.data.status, "FINISHED");
 	assert.deepEqual(events.filter((e) => e.type === "chat_note").map((e) => e.data), [{ text: note }]);
@@ -1043,8 +1046,14 @@ test("the first valid plan note travels only in a private frame, even with share
 	assert.doesNotMatch(JSON.stringify(gateway.requests), /private-/);
 	const history = gateway.requests[1]!.body.messages as { role: string; content: string }[];
 	assert.deepEqual(history.map((m) => m.role), ["user", "assistant", "user"]);
-	assert.match(history[1]!.content, /Check the retry/);
+	assert.equal(history[1]!.content, "[Tools called]");
+	assert.match(history[2]!.content, /Check the retry/);
 	assert.match(history[2]!.content, /Plan recorded/);
+	const resumed = gateway.requests[3]!.body.messages as Record<string, unknown>[];
+	assert.deepEqual(resumed[3], { role: "assistant", content: "One more check." });
+	assert.deepEqual(resumed[5], { role: "assistant", content: "tok-ls" });
+	assert.equal(resumed[6]!.type, "tool_result");
+	assert.equal(resumed[6]!.tool_call_id, "toolu_ls");
 	const saved = readdirSync(sessions, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".jsonl"));
 	assert.ok(saved.length > 0);
 	for (const file of saved) assert.doesNotMatch(readFileSync(join(sessions, file), "utf8"), /private-/);
