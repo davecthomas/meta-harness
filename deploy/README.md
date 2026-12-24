@@ -101,21 +101,25 @@ before there were any.
   secret is the key the main server calls that agent with. The main server
   works the key out from `MH_SERVERS_KEY`, and the deploy that makes the server
   puts it in the server's metadata. No log or plan shows it. The deploy waits up
-  to 30 minutes for the boot, once the edge and the console have moved.
+  to 20 minutes for the boot, once the edge and the console have moved.
 - **Updated:** after the main server, in every deploy, all at once. Task
   sandboxes keep running through an update.
 - **A failed update:** the server goes back to the commit it ran. It gets no new
   task sandboxes until a deploy brings it to the main server's commit. The rest
   of the deploy goes on, then fails at its end, and its issue names the server.
 - **Left as it was:** a deploy does not touch a server it could update only by
-  making it again, or one that Google Cloud has and Terraform's state does not.
-  The issue names it. Delete that server in Google Cloud, then run the deploy
-  again. A task on it starts again on another server.
+  making it again. The issue names it. Press Remove beside it on the console's
+  Scale and cost page, and it goes once its tasks finish. Nor does a deploy touch
+  one that Google Cloud has and Terraform's state does not. Delete that one in
+  Google Cloud, then run the deploy again. A task on it starts again on another
+  server.
 - **A failed smoke task:** each added server goes back with the main server.
 - **Paused:** `make gcp-pause` stops the added servers after the main one, and
   `make gcp-resume` starts them again.
 
-The `machine_type` of a deploy run by hand is the main server's.
+The `machine_type` of a deploy run by hand is the main server's. Another one than
+it runs lets the running tasks finish, then stops Muxxy while the server changes
+size.
 
 ## The Jira sign-in
 

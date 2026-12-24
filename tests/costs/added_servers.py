@@ -14,7 +14,7 @@ import pytest
 from meta_harness import clients, code_hosts, db
 from meta_harness.config import store as config
 from meta_harness.costs import added, autoscale, by_hand, machine, restart, scale, sizing
-from meta_harness.scheduler import admission, drain
+from meta_harness.scheduler import admission
 
 from .test_sizing import Events, record
 
@@ -43,7 +43,6 @@ def one_main_server() -> Iterator[psycopg.Connection]:
         def clear() -> None:
             for table in TABLES:
                 conn.execute(f"DELETE FROM {table}")
-            # A drain that a deploy ended in another file's test is later than NOW, so it would end this file's deploys.
             admission.set_draining(False, "test", None)
 
         clear()
@@ -179,9 +178,6 @@ def deploy_takes(conn: psycopg.Connection, at: datetime) -> dict[str, str] | Non
 
 
 def deploy_ends(at: datetime) -> None:
-    """A deploy that ran is over: it ends its drain last."""
+    """The deploy that ran in the last hour is over, as its last step says."""
     with db.connect(autocommit=True) as conn:
-        conn.execute(
-            "UPDATE scheduler.kill_switch SET draining = false, changed_by = %s, changed_at = %s WHERE id = 1",
-            (drain.DEPLOY, at),
-        )
+        restart.over(conn, at - HOUR, at)

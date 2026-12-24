@@ -18,9 +18,8 @@ variable "edge_image" {
 }
 
 variable "machine_type" {
-  # The first VM's size. Each deploy passes the size to use: the one an admin asked for on the Scale and cost
-  # page (src/meta_harness/costs/restart.py) or gave Run workflow, else the one the VM runs, so a merge never
-  # changes it. At boot the VM works out how many runs it holds from its own memory
+  # The first VM's size. Each deploy passes the size to use: the one given to Run workflow, else the one the VM
+  # runs, so a merge never changes it. At boot the VM works out how many runs it holds from its own memory
   # (src/meta_harness/capacity.py) and the scheduler admits no more. A run's vCPU are a cap, and an agent spends
   # most of a run waiting on its model, so runs share the vCPU and slow down when several test at once. A new
   # size stops the VM, changes it and starts it again (allow_stopping_for_update). The deploy first waits up to

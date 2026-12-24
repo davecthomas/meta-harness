@@ -55,7 +55,7 @@ def test_every_unit_runs_muxxy_from_the_running_release():
 
 
 def test_the_scripts_a_deploy_runs_over_ssh_use_the_running_release():
-    for script in ("drain.sh", "smoke.sh", "size.sh", "servers.sh"):
+    for script in ("drain.sh", "smoke.sh", "servers.sh"):
         text = (ROOT / "deploy" / "vm" / script).read_text()
         assert "cd /opt/meta-harness-current 2>/dev/null || cd /opt/meta-harness" in text, script
 
@@ -514,8 +514,8 @@ def test_the_update_logs_in_until_the_vm_takes_the_jobs_key_and_starts_the_updat
         assert run.count("vm_startup") == 1, "the update itself is not in the retry loop"
     vm_ssh = VM_SSH.read_text()
     login = vm_ssh[vm_ssh.index("vm_login() {") : vm_ssh.index("\n}\n", vm_ssh.index("vm_login() {"))]
-    assert "for try in 1 2 3 4 5 6" in login and "vm_ssh true 120" in login and "systemd-run" not in login
-    assert "could not log in to the VM in 6 tries" in login
+    assert "tries=${1:-6}" in login and "vm_ssh true 120" in login and "systemd-run" not in login
+    assert "could not log in to the VM in $tries tries" in login
 
 
 def test_a_failed_smoke_task_puts_the_vm_back_before_the_edge_and_the_console_move():
@@ -607,20 +607,24 @@ def test_the_drains_end_time_covers_its_wait_and_every_step_until_the_new_vms_bo
     after = [step for step in steps[drain + 1 : booted + 1] if step["name"] != "update the running VM in place"]
     assert len(after) == 3, "a new step before the boot has ended the drain takes time too"
     left_after_the_wait = steps[drain]["timeout-minutes"] - times["wait"]
-    assert times["minutes"] == times["wait"] + left_after_the_wait + sum(step["timeout-minutes"] for step in after), (
+    limits = [_limit_of_a_vm_that_boots(step) for step in after]
+    assert times["minutes"] == times["wait"] + left_after_the_wait + sum(limits), (
         "a step's limit changed: change the minutes in the step that works out how long a drain may last"
     )
-    # An ask that waits for a quiet moment starts the drain earlier, in the size step. The drain step gives it its
-    # time again, and until then it lasts well past the steps between.
-    size = names.index("work out the VM's size")
-    assert names.index("work out how long a drain may last") < size < drain
-    assert sum(step["timeout-minutes"] for step in steps[size:drain]) < times["minutes"] / 2
-    assert 'drain.sh on $DRAIN_MINUTES"' in steps[drain]["run"] and 'size.sh $DRAIN_MINUTES"' in steps[size]["run"]
-    for step in (steps[size], steps[drain]):
-        assert step["env"]["DRAIN_MINUTES"] == "${{ steps.drain.outputs.minutes }}"
+    assert 'drain.sh on $DRAIN_MINUTES"' in steps[drain]["run"]
+    assert steps[drain]["env"]["DRAIN_MINUTES"] == "${{ steps.drain.outputs.minutes }}"
+
+
+def _limit_of_a_vm_that_boots(step: dict) -> int:
+    """A step's limit in a deploy that stops the VM and starts it again, in minutes."""
+    either = re.fullmatch(
+        r"\$\{\{ steps\.release_plan\.outputs\.boots == 'true' && (\d+) \|\| \d+ \}\}", str(step["timeout-minutes"])
+    )
+    return int(either[1]) if either else step["timeout-minutes"]
 
 
 END_DRAIN = "end the drain of a deploy that stopped before the VM restarted"
+OVER = "tell the main server that this deploy is over"
 
 
 def test_a_deploy_that_fails_or_is_canceled_ends_its_drain():
@@ -628,12 +632,15 @@ def test_a_deploy_that_fails_or_is_canceled_ends_its_drain():
     steps = _deploy_steps()
     names = [step.get("name") for step in steps]
     end = steps[names.index(END_DRAIN)]
-    assert end["if"] == "(failure() || cancelled()) && steps.size.outcome != 'skipped'"
+    assert end["if"] == "(failure() || cancelled()) && steps.draining.outcome != 'skipped'"
+    draining = [step["name"] for step in steps if step.get("id") == "draining"]
+    assert draining == ["drain the sandboxes before the VM is replaced"], "the one step that starts a drain"
+    assert [step["name"] for step in steps if "drain.sh on" in step.get("run", "")] == draining
     assert "drain.sh off" in end["run"]
     # It never fails the job further, and GitHub stops a canceled job's last steps after five minutes.
     assert end["continue-on-error"] is True and end["timeout-minutes"] < 5
-    # Only the issue comes after it, and that runs only once a step before this one failed.
-    assert names[names.index(END_DRAIN) + 1 :] == ["open an issue for the failed deploy"]
+    # Only the deploy's word that it is over comes after it, and the issue, which runs only once a step before failed.
+    assert names[names.index(END_DRAIN) + 1 :] == [OVER, "open an issue for the failed deploy"]
     assert steps[-1]["if"] == "failure()"
 
 
@@ -644,62 +651,36 @@ def test_ending_the_drain_tries_three_times_and_never_fails(tmp_path: Path):
     assert "it ends by itself at its end time" in run.stdout
 
 
-@pytest.mark.parametrize(
-    ("answer", "status", "size", "ends_the_drain"),
-    [
-        # No ask is open, or its quiet moment is not now: the command left no drain on.
-        ("", 0, "e2-highmem-16", False),
-        # The VM moves: the drain stays on until the new size has booted.
-        ("n2-highmem-32", 0, "n2-highmem-32", False),
-        ("a warning\nn2-highmem-32", 255, "n2-highmem-32", False),
-        # The VM does not move, and the command may have left its drain on, which no boot would end.
-        ("", 255, "e2-highmem-16", True),
-        ("e2-highmem-16", 0, "e2-highmem-16", True),
-        ("Traceback!", 1, "e2-highmem-16", True),
-    ],
-)
-def test_the_deploy_keeps_the_drain_of_a_quiet_ask_only_when_the_vm_moves(
-    tmp_path: Path, answer: str, status: int, size: str, ends_the_drain: bool
+@pytest.mark.parametrize(("given", "size"), [("", "e2-highmem-16"), ("n2-highmem-32", "n2-highmem-32")])
+def test_a_deploy_keeps_the_machine_type_the_main_server_runs_unless_it_is_given_one(
+    tmp_path: Path, given: str, size: str
 ):
-    run, calls = _run_size_step(tmp_path, answer, status)
+    """Nothing but the person who starts a deploy by hand changes the main server's size, so no pass of the planner's,
+    and no ask left from before added servers, stops the tasks on it."""
+    run, calls = _run_size_step(tmp_path, given)
     assert run.returncode == 0, run.stdout + run.stderr
     assert (tmp_path / "outputs").read_text() == f"machine_type={size}\n"
-    assert sum("size.sh 210" in call for call in calls) == 1, "read once, so it counts one try"
-    assert any("drain.sh off" in call for call in calls) == ends_the_drain
+    assert not [call for call in calls if "ssh" in call], "the main server is asked nothing"
 
 
-def test_a_deploy_given_a_size_never_reads_the_ask(tmp_path: Path):
-    run, calls = _run_size_step(tmp_path, "n2-highmem-32", 0, given="e2-highmem-8")
-    assert run.returncode == 0 and not [call for call in calls if "compute ssh" in call]
-    assert (tmp_path / "outputs").read_text() == "machine_type=e2-highmem-8\n"
+def test_a_deploy_given_no_machine_type_of_google_clouds_stops_before_it_changes_anything(tmp_path: Path):
+    run, _calls = _run_size_step(tmp_path, "large; rm -rf /")
+    assert run.returncode == 1 and "is not a Compute Engine machine type" in run.stdout
 
 
-def _run_size_step(tmp_path: Path, answer: str, status: int, given: str = ""):
-    """Runs the step that works out the VM's size on a VM at e2-highmem-16, whose size.sh prints ANSWER and ends with
-    STATUS. Returns the run and gcloud's calls."""
+def _run_size_step(tmp_path: Path, given: str):
+    """Runs the step that works out the VM's size on a VM at e2-highmem-16. Returns the run and gcloud's calls."""
     bin_dir, calls = tmp_path / "bin", tmp_path / "gcloud-calls"
     bin_dir.mkdir()
-    (bin_dir / "gcloud").write_text(
-        f"""#!/bin/bash
-echo "$*" >>{calls}
-case "$*" in
-  *"instances list"*) echo e2-highmem-16 ;;
-  *size.sh*) printf '%b\\n' {answer!r}; exit {status} ;;
-esac
-"""
-    )
-    (bin_dir / "timeout").write_text('#!/bin/sh\nshift\nexec "$@"\n')
-    for stub in bin_dir.iterdir():
-        stub.chmod(0o755)
-    (tmp_path / "deploy").mkdir()
-    (tmp_path / "deploy" / "vm_ssh.sh").write_text(VM_SSH.read_text())
+    calls.touch()
+    (bin_dir / "gcloud").write_text(f'#!/bin/bash\necho "$*" >>{calls}\necho e2-highmem-16\n')
+    (bin_dir / "gcloud").chmod(0o755)
     env = {
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "ZONE": "z",
         "PROJECT": "p",
         "GIVEN": given,
-        "DRAIN_MINUTES": "210",
         "GITHUB_OUTPUT": str(tmp_path / "outputs"),
     }
     script = _step_run("work out the VM's size")
@@ -716,11 +697,10 @@ esac
         ("drain.sh", ["off", "the deploy stopped"], "scheduler|drain|off|--reason|the deploy stopped"),
         # The slots held, never the tasks that run: a task between its runs has no sandbox to wait for.
         ("drain.sh", ["running"], "scheduler|sandboxes"),
-        ("size.sh", ["210"], "deploy|size|--minutes|210"),
-        ("size.sh", [], "deploy|size"),
         ("servers.sh", [], "deploy|servers"),
         ("servers.sh", ["--keys", "mh-server-1,mh-server-2"], "deploy|servers|--keys|mh-server-1,mh-server-2"),
         ("servers.sh", ["--there", '{"mh-server-1": {}}'], 'deploy|servers|--there|{"mh-server-1": {}}'),
+        ("servers.sh", ["--over", "900"], "deploy|servers|--over|900"),
     ],
 )
 def test_the_scripts_a_deploy_runs_on_the_vm_run_these_commands(
@@ -821,10 +801,10 @@ def test_terraform_init_is_tried_again_after_a_passing_storage_error():
 def test_each_plan_is_tried_again_when_reading_the_state_fails():
     """A deploy failed once on 'error loading state: Failed to open state file at gs://...'."""
     deploy = (WORKFLOWS / "deploy.yml").read_text()
-    assert deploy.count("for try in 1 2 3; do") == 9, (
+    assert deploy.count("for try in 1 2 3; do") == 10, (
         "init and plan in both stacks, the edge's plan and the state it reads before it, the VM's size, the edge's "
-        "commit to go back to, and the end of a stopped deploy's drain. The added servers' plan has its own loop "
-        "(tests/test_deploy_servers.py)"
+        "commit to go back to, the end of a stopped deploy's drain, and a deploy's word that it is over. The added "
+        "servers' plan has its own loop (tests/test_deploy_servers.py)"
     )
     for reads in ("vm_read", "vm_servers", "vm_keep_commit"):
         body = VM_SSH.read_text().split(f"\n{reads}() {{")[1].split("\n}")[0]
@@ -860,16 +840,13 @@ def test_a_deploy_that_replaces_the_vm_drains_its_sandboxes_first():
     assert 'drain.sh" off' in boot, "the new VM's boot ends the drain"
 
 
-def test_a_deploy_keeps_the_vms_size_unless_an_admin_asked_for_another():
-    """A merge once could move the VM back to the release stack's default size. Each deploy now plans the VM at the
-    size given to it, else the one an admin asked for on the Scale and cost page, else the one it runs."""
+def test_both_plans_of_the_vm_are_given_the_size_worked_out_before_them():
+    """A merge once could move the VM back to the release stack's default size."""
     deploy = (WORKFLOWS / "deploy.yml").read_text()
     size, plan = deploy.index("name: work out the VM's size"), deploy.index("name: plan the VM's move to the commit")
     assert size < plan
     step = deploy[size:plan]
     assert "GIVEN: ${{ inputs.machine_type }}" in step, "the input is read from the environment, never the script"
-    assert "deploy/vm/size.sh" in step and "machineType.basename()" in step
-    assert "size=${GIVEN:-${asked:-$runs}}" in step
     assert deploy.count('[ -n "$MACHINE_TYPE" ] && sizing=(-var "machine_type=$MACHINE_TYPE")') == 2, "both plans"
     assert deploy.count('"${sizing[@]}" && break') == 2
     assert "machine_type:" in deploy[: deploy.index("concurrency:")], "Run workflow takes a machine type"

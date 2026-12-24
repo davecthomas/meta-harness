@@ -201,6 +201,17 @@ def test_the_deploy_of_a_merge_applies_an_open_ask_before_muxxys_own(conn, plann
     assert planner.turn(after=2 * HOUR) == "" and len(planner.deploys) == 1
 
 
+def test_a_deploy_that_failed_is_said_to_add_the_server_no_longer(conn, planner):
+    """The page went on saying that a deploy added it for hours after that deploy had ended."""
+    wants(conn, 14, days=7)
+    assert planner.turn() == "adding"
+    deploy_takes(conn, NOW + 5 * MINUTE)
+    planner.now = NOW + 20 * MINUTE
+    assert planner.stands() == "adding"
+    deploy_ends(planner.now)
+    assert planner.stands() == "add_waits" and _stands(conn, planner).after == NOW + 5 * MINUTE + DAY
+
+
 def test_a_turn_waits_for_the_size_the_planner_started_on(conn, planner):
     """Or the first turn after the main server was resized would count with what it held before."""
     wants(conn, 14, days=7)

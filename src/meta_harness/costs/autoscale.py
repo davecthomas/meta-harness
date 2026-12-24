@@ -287,7 +287,7 @@ def _ask(conn: psycopg.Connection, fleet: Fleet, plan: sizing.Plan | None, rule:
             fleet.now,
             when_quiet=bool(theirs and theirs.when_quiet),
         )
-    if restart.under_way(conn, asked, fleet.now) or not servers.emptied(conn):
+    if restart.under_way(asked, fleet.now) or not servers.emptied(conn):
         return None
     if asked.when_quiet:
         return restart.mark_started(conn, asked, fleet.now)

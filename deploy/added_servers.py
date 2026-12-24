@@ -112,8 +112,10 @@ def guard(plan: dict[str, Any], want: dict[str, Any]) -> dict[str, Any]:
             f"Delete {name} in Google Cloud, then run the deploy again. A task on it starts again on another server."
         )
         if len(actions) == 2:
+            # Its removal needs no more than an ask that leaves it out, which a press of Remove makes.
             refused[name] = (
-                f"{said(name)} was left as it was, since the deploy could update it only by making it again. {repair}"
+                f"{said(name)} was left as it was, since the deploy could update it only by making it again. Press "
+                "Remove beside it on Scale and cost. It goes once its tasks finish."
             )
         elif actions == ["create"] and name not in want["makes"]:
             refused[name] = (

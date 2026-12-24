@@ -186,6 +186,6 @@ def read(conn: psycopg.Connection, now: datetime) -> Fleet | None:
         failed=restart.failed(conn),
         disk_gib=servers.disk_gib(conn),
         number=restart.next_number(conn),
-        under_way=bool(asked and restart.under_way(conn, asked, now)),
+        under_way=bool(asked and restart.under_way(asked, now)),
         next_start=restart.next_start(conn, asked),
     )

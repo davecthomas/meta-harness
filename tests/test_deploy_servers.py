@@ -10,11 +10,13 @@ import re
 import shutil
 import subprocess
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
-from test_deploy import A, B, ROOT, _change, _deploy_steps, _guard, _stack_blocks
+from meta_harness.costs import restart
+from test_deploy import A, B, ROOT, WORKFLOWS, _change, _deploy_steps, _guard, _stack_blocks
 from test_deploy_rollback import PROXY_ENV, STUBS, _git, _ready_release, _repo
 
 BOOT_SERVER = ROOT / "deploy" / "vm" / "boot-server.sh"
@@ -398,6 +400,8 @@ def gcloud():
     elif "servers.sh --there" in line:
         print(says["refuses"] or "recorded")
         return int(bool(says["refuses"]))
+    elif "servers.sh --over" in line:
+        return int(fails("over"))
     elif "servers.sh" in line:
         print(says["ask"])
         return says["ask_status"]
@@ -502,6 +506,7 @@ LIST, WANTED = "list the added servers", "work out which added servers there sho
 BRING, BACK = "bring the added servers to the commit", "put the added servers back with the main server"
 EDGE, CHECK = "move the edge and the console to the commit", "check that every added server runs the commit"
 SMOKE, ISSUE = "run a smoke task through the deployed system", "open an issue for the failed deploy"
+OVER = "tell the main server that this deploy is over"
 KEYS = {f"mh-server-{n}": f"{n}" * 64 for n in range(1, 5)}
 TWO = {"mh-server-1": "e2-highmem-8", "mh-server-2": "e2-standard-8"}
 RELEASE = ROOT / "deploy" / "terraform" / "release"
@@ -509,6 +514,8 @@ RELEASE = ROOT / "deploy" / "terraform" / "release"
 GIVES = {
     "before": {"commit": A},
     "size": {"machine_type": "e2-highmem-16"},
+    # The usual deploy: the main server runs on, and is updated in place.
+    "release_plan": {"replaced": "false", "boots": "false"},
     "wait": {"result": f"ok {B}"},
     "smoke": {"result": "passed"},
 }
@@ -557,18 +564,22 @@ class _Deploy:
     def job(self, given: str = "", **outcomes: str) -> str:
         """Runs the job from the list of the added servers to the issue, and returns all its steps printed. The steps
         that touch the added servers run for real. Each other one ends as OUTCOMES says by its id, or works. given: the
-        machine type the run was started with. Fills self.outcomes, by a step's name, and self.failed."""
+        machine type the run was started with. Fills self.outcomes and self.limits, by a step's name, and
+        self.failed."""
         for name in ("cloud", "state", "says"):
             (self.world / f"{name}.json").write_text(json.dumps(getattr(self, name)))
         steps, said = _deploy_steps(), ""
-        self.failed, self.outcomes = False, {}
+        self.failed, self.outcomes, self.limits = False, {}, {}
         context = {"github.sha": B, "inputs.machine_type": given, "github.token": "t"}
         for step in steps:
             name, key = step.get("name", ""), step.get("id", "")
             after_the_list = LIST in self.outcomes or name == LIST
-            if not self.when(step, context):
+            runs = self.when(step, context)
+            if runs:
+                self.limits[name or step["uses"]] = self.value(str(step.get("timeout-minutes", 0)), context)
+            if not runs:
                 outcome, gives = "skipped", {}
-            elif after_the_list and name in (LIST, WANTED, BRING, BACK, EDGE, CHECK):
+            elif after_the_list and name in (LIST, WANTED, BRING, BACK, EDGE, CHECK, OVER):
                 run, gives = self.run(step, context)
                 outcome = "failure" if run.returncode else "success"
                 said += run.stdout + run.stderr
@@ -604,6 +615,7 @@ class _Deploy:
             "success": lambda: not self.failed,
             "failure": lambda: self.failed,
             "cancelled": lambda: False,
+            "always": lambda: True,
             "startsWith": lambda text, start: str(text).startswith(start),
             "format": lambda text, *values: text.format(*values),
         }
@@ -622,6 +634,7 @@ class _Deploy:
             "PROJECT": "p",
             "GITHUB_SHA": B,
             "GITHUB_RUN_ID": "7",
+            "BEGAN": "400",
             "GITHUB_OUTPUT": str(outputs),
             "GITHUB_WORKSPACE": str(self.at),
             "RUNNER_TEMP": str(self.at / "temp"),
@@ -767,14 +780,15 @@ def test_the_added_servers_change_only_once_the_main_server_runs_the_commit(tmp_
         deploy = _Deploy(tmp_path / step, TWO, ask="{}")
         deploy.job(**{step: "failure"})
         assert deploy.failed and deploy.outcomes[WANTED] == deploy.outcomes[BRING] == "skipped", step
-        assert not deploy.calls("terraform") and not deploy.calls("servers.sh") and deploy.cloud.keys() == TWO.keys()
+        assert not deploy.calls("terraform") and deploy.cloud.keys() == TWO.keys()
+        assert all("--over" in call for call in deploy.calls("servers.sh")), "it reads no ask"
 
 
 def test_an_ask_makes_and_removes_servers_and_no_key_reaches_a_log_or_a_command(tmp_path: Path) -> None:
     ask = {"mh-server-2": "e2-highmem-16", "mh-server-3": "e2-highmem-8"}
     deploy = _Deploy(tmp_path, TWO, ask=json.dumps(ask))
     said = deploy.job()
-    assert len(deploy.calls("servers.sh", "ssh mh-vm")) == 3, "the ask once, the keys once, and what there is"
+    assert len(deploy.calls("servers.sh", "ssh mh-vm")) == 4, "the ask once, the keys, what there is, and its end"
     kept = {"mh-server-2": "e2-standard-8", "mh-server-3": "e2-highmem-8"}
     assert deploy.given(0) == {"servers": kept, "server_keys": {"mh-server-3": KEYS["mh-server-3"]}}, (
         "one that is there keeps its machine type, since another would stop its task sandboxes"
@@ -817,7 +831,8 @@ def test_the_servers_stay_when_the_main_server_names_none_it_can_read(tmp_path: 
     assert json.loads((tmp_path / "servers.json").read_text()) == {"servers": TWO, "makes": [], "removes": []}
     assert deploy.cloud.keys() == TWO.keys()
     if given:
-        assert all("--there" in call for call in deploy.calls("servers.sh")), "so the ask keeps its tries"
+        read = [call for call in deploy.calls("servers.sh") if not re.search("--(there|over) ", call)]
+        assert read == [], "so the ask keeps its tries"
 
 
 def test_a_new_server_whose_key_is_not_known_is_not_made_and_the_rest_go_on(tmp_path: Path) -> None:
@@ -854,7 +869,7 @@ def test_a_server_whose_update_fails_is_named_and_leaves_the_rest_of_the_deploy_
 
 # A server Google Cloud did not make whole, one whose making was cut off, and one the list left out by mistake.
 TROUBLE = {
-    "half made": "since the deploy could update it only by making it again. Delete mh-server-1 in Google Cloud, then",
+    "half made": "since the deploy could update it only by making it again. Press Remove beside it on Scale and cost.",
     "not in the state": "Google Cloud has it, and Terraform's state does not. Delete mh-server-1 in Google Cloud, then",
     "not in the list": "Google Cloud's list left it out, and Terraform still found it. Run",
 }
@@ -878,7 +893,8 @@ def test_a_server_the_deploy_may_not_change_is_left_as_it_was_and_named_and_the_
     said = deploy.job()
     (left,) = deploy.left()
     assert left.startswith("Server 1 was left as it was") and TROUBLE[trouble] in left
-    assert left.count(" the deploy again.") + left.count("Run the deploy again.") >= 1 and "google_" not in left
+    assert "the deploy again." in left or trouble == "half made"
+    assert "google_" not in left
     assert json.dumps(deploy.state.get("mh-server-1")) == held and "mh-server-1" in deploy.cloud
     assert deploy.updated() == ["mh-server-2"] and "mh-server-3" in deploy.cloud, "the others are updated and made"
     assert deploy.moved() and deploy.outcomes[CHECK] == "failure" and f"::error::{left}" in said
@@ -999,9 +1015,9 @@ def test_a_new_servers_first_boot_holds_up_neither_the_smoke_task_nor_the_edge(
         return done
 
     monkeypatch.setattr(_Deploy, "run", run)
-    deploy = _Deploy(tmp_path / "slow", TWO, ask=ask, boots={"mh-server-3": 1200})
+    deploy = _Deploy(tmp_path / "slow", TWO, ask=ask, boots={"mh-server-3": 900})
     deploy.job()
-    assert waits[BRING] == waits[EDGE] == 0 and 1200 <= waits[CHECK] < 1800
+    assert waits[BRING] == waits[EDGE] == 0 and 900 <= waits[CHECK] < 1200
     assert not deploy.failed and deploy.left() == []
     deploy = _Deploy(tmp_path / "never", TWO, ask=ask, boots={"mh-server-3": 9999})
     deploy.job()
@@ -1148,3 +1164,74 @@ def test_a_resume_goes_on_without_a_server_that_does_not_start(tmp_path: Path) -
         run, calls = _shutdown(tmp_path, "resume", listed=LISTED, fails=fails)
         assert run.returncode == 1 and "Tasks run on the main server." in run.stderr and "resume again" in run.stderr
         assert calls[-1] == "workflow enable deploy.yml"
+
+
+def test_a_press_of_remove_mends_a_server_that_could_only_be_made_again(tmp_path: Path) -> None:
+    """The message names Remove, so the ask it makes must have the deploy remove that server."""
+    deploy = _Deploy(tmp_path, TWO, ask=json.dumps({"mh-server-2": "e2-standard-8"}))
+    deploy.state["mh-server-1"]["tainted"] = True
+    deploy.job()
+    assert not deploy.failed and deploy.left() == [] and deploy.cloud.keys() == {"mh-server-2"}
+
+
+def test_a_server_no_deploy_can_remove_is_named_with_what_to_do(tmp_path: Path) -> None:
+    """Terraform's state does not hold it, so a press of Remove changes nothing in Google Cloud."""
+    deploy = _Deploy(tmp_path, TWO, ask=json.dumps({"mh-server-2": "e2-standard-8"}))
+    del deploy.state["mh-server-1"]
+    deploy.job()
+    (left,) = deploy.left()
+    assert left.startswith(
+        "Server 1 was to go, and Google Cloud still has it. Run the deploy again. If it stays, delete"
+    )
+    assert "mh-server-1" in deploy.cloud and deploy.updated() == ["mh-server-2"]
+    assert deploy.moved() and deploy.outcomes[CHECK] == "failure"
+
+
+@pytest.mark.parametrize("fails", [{}, {"smoke": "failure"}, {"wait": "failure"}, {"apply": "failure"}])
+def test_every_deploy_says_when_it_is_over_whatever_came_of_it(tmp_path: Path, fails: dict[str, str]) -> None:
+    """Scale and cost said a deploy was adding a server for hours after that deploy had failed."""
+    deploy = _Deploy(tmp_path, TWO)
+    deploy.job(**fails)
+    (told,) = deploy.calls("servers.sh --over")
+    assert "ssh mh-vm" in told and "--over 600 " in f"{told} ".replace("'", " "), "it began 600 seconds ago"
+    assert deploy.calls("servers.sh")[-1] == told and deploy.outcomes[OVER] == "success"
+
+
+def test_a_deploy_that_cannot_say_it_is_over_tries_three_times_and_fails_for_nothing(tmp_path: Path) -> None:
+    deploy = _Deploy(tmp_path, fails={"over": 3})
+    said = deploy.job()
+    assert len(deploy.calls("servers.sh --over")) == 3 and "::warning::Could not tell the main server" in said
+    assert not deploy.failed and deploy.moved()
+
+
+# The steps with no limit of their own: the checkout, the version's check, the settings, the sign-in and its tools, and
+# how long a drain may last. Together they take a minute or two.
+QUICK = 6
+# Each way a deploy that updates the main server in place may go, by the steps that fail.
+WAYS = {
+    "it works": {},
+    "a new server never boots": {},
+    "the smoke task fails": {"smoke": "failure"},
+    "the update fails": {"wait": "failure"},
+    "the edge fails": {},
+}
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_every_step_of_a_deploy_that_adds_a_server_fits_in_the_jobs_time(tmp_path: Path, way: str) -> None:
+    """The limits of the steps once added up to more than the job's, so a deploy that added a server and ran long could
+    be canceled before it opened its issue."""
+    import yaml
+
+    ask = json.dumps({**TWO, "mh-server-3": "e2-highmem-8"})
+    never = {"mh-server-3": 9999} if way == "a new server never boots" else {}
+    deploy = _Deploy(tmp_path, TWO, ask=ask, boots=never, fails={"state": 3} if way == "the edge fails" else {})
+    deploy.job(**WAYS[way])
+    assert deploy.failed == (way != "it works") and deploy.failed == (ISSUE in deploy.limits)
+    assert "update the running VM in place" in deploy.limits and (BRING in deploy.limits) == (way != "the update fails")
+    assert (BACK in deploy.limits) == (way == "the smoke task fails"), "each added server goes back too"
+    job = yaml.safe_load((WORKFLOWS / "deploy.yml").read_text())["jobs"]["deploy"]["timeout-minutes"]
+    assert job == 360 and restart.DEPLOY_MOST == timedelta(minutes=job), "the planner counts with the same"
+    unlimited = [name for name, limit in deploy.limits.items() if not limit]
+    assert len(unlimited) == 7, "a step that can run long has a limit of its own"
+    assert sum(deploy.limits.values()) + QUICK <= job, deploy.limits

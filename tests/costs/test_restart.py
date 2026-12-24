@@ -172,7 +172,35 @@ def test_a_server_a_running_deploy_removes_is_in_no_ask_until_that_deploy_is_ove
     restart.ask_servers(added, {**ONE, "mh-server-3": "e2-highmem-8"}, "ada", soon)
     with pytest.raises(errors.NotNow):
         restart.ask_servers(added, TWO, "ada", soon + timedelta(minutes=1))
+    restart.over(added, T0 - timedelta(minutes=9), soon + timedelta(minutes=2))
+    assert restart.ask_servers(added, TWO, "ada", soon + timedelta(minutes=3)).wanted == TWO
+
+
+def test_a_deploy_that_never_said_it_was_over_is_once_the_longest_one_would_be(added: psycopg.Connection) -> None:
+    """It was canceled by hand, or could not reach the main server at its end."""
+    added.execute("UPDATE scheduler.server SET created_at = %s", (T0 - timedelta(days=9),))
+    restart.ask_servers(added, ONE, "ada", T0)
+    assert restart.servers_for_deploy(added, T0) == ONE
+    with pytest.raises(errors.NotNow):
+        restart.ask_servers(added, TWO, "ada", T0 + restart.DEPLOY_MOST - timedelta(minutes=1))
     assert restart.ask_servers(added, TWO, "ada", T0 + restart.DEPLOY_MOST).wanted == TWO
+
+
+def test_a_deploy_that_ends_says_nothing_of_the_one_a_press_started_while_it_ran(added: psycopg.Connection) -> None:
+    began, minute = T0, timedelta(minutes=1)
+    asked = restart.mark_started(added, restart.ask_servers(added, {}, "ada", T0 + minute), T0 + minute)
+    restart.over(added, began, T0 + 2 * minute)
+    now = restart.open_ask(added)
+    assert now and restart.under_way(now, T0 + 3 * minute), "its deploy waits its turn, and runs next"
+    # That deploy began after the press, and failed before it read the ask.
+    restart.over(added, T0 + 4 * minute, T0 + 9 * minute)
+    now = restart.open_ask(added)
+    assert now and now.asked_at == asked.asked_at and not restart.under_way(now, T0 + 10 * minute)
+    # Muxxy still starts none by itself for a day, and a later deploy for it runs until it says so too.
+    assert restart.next_start(added, now) == T0 + minute + restart.ONE_START_IN
+    assert restart.servers_for_deploy(added, T0 + 11 * minute) == {}
+    now = restart.open_ask(added)
+    assert now and restart.under_way(now, T0 + 12 * minute)
 
 
 def test_two_asks_close_together_never_pass_the_limit_between_them(
@@ -235,6 +263,16 @@ def test_the_deploys_command_prints_the_key_each_servers_agent_is_called_with(mo
     monkeypatch.setenv("MH_SERVERS_KEY", "a secret of the main server's, long enough")
     keys = json.loads(_mh("--keys", "mh-server-1,mh-server-2"))
     assert keys == {name: clients.server_key(name) for name in ("mh-server-1", "mh-server-2")}
+
+
+def test_the_deploys_command_records_that_it_is_over(added: psycopg.Connection) -> None:
+    restart.ask_servers(added, TWO, "ada", T0)
+    assert json.loads(_mh()) == TWO
+    taken = restart.open_ask(added)
+    assert taken and restart.under_way(taken, datetime.now(UTC))
+    assert _mh("--over", "900") == "recorded: the deploy is over\n"
+    now = restart.open_ask(added)
+    assert now and not restart.under_way(now, datetime.now(UTC)) and now.tries == 1, "it takes no try"
 
 
 def test_the_deploys_command_records_which_servers_there_are(added: psycopg.Connection) -> None:

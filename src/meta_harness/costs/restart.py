@@ -33,7 +33,7 @@ from psycopg.types.json import Jsonb
 from meta_harness import code_hosts, db, errors
 from meta_harness.costs import added, machine
 from meta_harness.run_service.shared import server_said
-from meta_harness.scheduler import drain, servers
+from meta_harness.scheduler import servers
 
 log = logging.getLogger(__name__)
 
@@ -41,9 +41,7 @@ MAX_TRIES = 3
 WORKFLOW = "deploy.yml"
 BRANCH = "main"
 OPEN, DONE, FAILED, REPLACED, CANCELED = None, "done", "failed", "replaced", "canceled"
-COLUMNS = (
-    "asked_at, machine_type, asked_by, tries, settled_at, outcome, when_quiet, deploy_at, servers, self_started_at"
-)
+COLUMNS = "asked_at, machine_type, asked_by, tries, settled_at, outcome, when_quiet, deploy_at, servers, self_started_at, over_at"
 # The two kinds of row: for a machine type, from before added servers, and for the servers that hold only task sandboxes.
 FOR_SIZE: LiteralString = "servers IS NULL"
 FOR_SERVERS: LiteralString = "servers IS NOT NULL"
@@ -52,8 +50,9 @@ SERVER_NAME = re.compile(r"mh-server-([1-9][0-9]*)")
 MACHINE_TYPE = re.compile(r"[a-z][a-z0-9]*(-[a-z0-9]+)+")
 # Who asked, for an ask Muxxy made by itself.
 AUTO = machine.AUTO
-# The longest a deploy runs, as deploy.yml's `timeout-minutes` ends it: one started before that is over.
-DEPLOY_MOST = timedelta(minutes=320)
+# The longest a deploy runs, as deploy.yml's `timeout-minutes` ends it: one started before that is over, though it never
+# said so.
+DEPLOY_MOST = timedelta(minutes=360)
 # Muxxy starts at most one deploy by itself in this long, for whatever it asks.
 ONE_START_IN = timedelta(hours=24)
 # Why Configuration's history says auto-scaling went off.
@@ -80,6 +79,8 @@ class Ask:
     servers: dict[str, str] | None = None
     # When Muxxy last started a deploy for it by itself.
     self_started_at: datetime | None = None
+    # When a deploy started for it, or that took it, last said it was over.
+    over_at: datetime | None = None
 
     @property
     def muxxys(self) -> bool:
@@ -228,12 +229,23 @@ def next_start(conn: psycopg.Connection, found: Ask | None) -> datetime | None:
     return max(last) + ONE_START_IN if last else None
 
 
-def under_way(conn: psycopg.Connection, found: Ask, now: datetime) -> bool:
-    """Whether a deploy started for an ask, or one that took it, may still run. It is over once its drain has ended, and
-    past the longest a deploy runs."""
+def under_way(found: Ask, now: datetime) -> bool:
+    """Whether a deploy started for an ask, or one that took it, may still run: until it says it is over (`over`), and for
+    as long as a deploy may run."""
     if found.deploy_at is None or now - found.deploy_at >= DEPLOY_MOST:
         return False
-    return not drain.ended_since(conn, found.deploy_at)
+    return found.over_at is None or found.over_at < found.deploy_at
+
+
+def over(conn: psycopg.Connection, began: datetime, now: datetime) -> None:
+    """Records that the deploy which began then is over, whatever came of it: for each ask it took, and each it was
+    started for. One deploy runs at a time, so any that took an ask before it is over too. A deploy started since it
+    began still waits its turn, and says so for itself."""
+    conn.execute(
+        f"UPDATE costs.size_ask SET over_at = %s WHERE {FOR_SERVERS} AND deploy_at IS NOT NULL "
+        "AND (tries > 0 OR deploy_at <= %s)",
+        (now, began),
+    )
 
 
 def being_removed(conn: psycopg.Connection, now: datetime) -> set[str]:
@@ -244,7 +256,7 @@ def being_removed(conn: psycopg.Connection, now: datetime) -> set[str]:
         "AND coalesce(outcome, '') NOT IN (%s, %s)",
         (now - DEPLOY_MOST, DONE, FAILED),
     ).fetchall()
-    taken = [found for row in rows if under_way(conn, found := Ask(*row), now)]
+    taken = [found for row in rows if under_way(found := Ask(*row), now)]
     return {
         server.name
         for server in servers.added(conn)
@@ -302,7 +314,7 @@ def settle(conn: psycopg.Connection, now: datetime) -> Ask | None:
         _settle(conn, found, now, DONE)
         log.info("the added servers are the ones asked for: %s", ", ".join(sorted(found.wanted)) or "none")
         return replace(found, settled_at=now, outcome=DONE)
-    if found.outcome is OPEN and found.tries >= MAX_TRIES and not under_way(conn, found, now):
+    if found.outcome is OPEN and found.tries >= MAX_TRIES and not under_way(found, now):
         _fail(conn, found, now)
     return None
 

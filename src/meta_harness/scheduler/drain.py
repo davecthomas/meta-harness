@@ -14,7 +14,6 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any, LiteralString
 
-import psycopg
 
 from meta_harness import db
 
@@ -73,17 +72,6 @@ async def end_late(events: Any) -> None:
         extra={"problem": "outside"},
     )
     await asyncio.to_thread(tell, events, reason, LATE)
-
-
-def ended_since(conn: psycopg.Connection, at: datetime) -> bool:
-    """Whether a deploy's drain has ended since a time, by the deploy, the VM's boot or its end time, with no drain
-    after it."""
-    row = conn.execute(
-        "SELECT 1 FROM scheduler.kill_switch WHERE id = 1 AND NOT draining AND changed_by IN (%s, %s) "
-        "AND changed_at > %s",
-        (DEPLOY, LATE, at),
-    ).fetchone()
-    return row is not None
 
 
 def a_persons() -> bool:
