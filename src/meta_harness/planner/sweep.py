@@ -157,7 +157,7 @@ from meta_harness.stop_steps.checked import Seen
 from meta_harness.supervisor import failures, pulls
 from meta_harness.supervisor.goals import GoalEnd
 from meta_harness.tasks import kinds
-from meta_harness.tasks.client import TaskApiError, TaskClient
+from meta_harness.tasks.client import StartRefused, TaskApiError, TaskClient
 from meta_harness import shown, work
 from meta_harness.events.client import Events
 
@@ -1179,7 +1179,12 @@ async def _retake(
             **issue_task.text_of(issue, repo, link),
             depends_on=open_waits or None,
             renews="retake",
+            seen=Seen.of(task).sent(),
         )
+    except StartRefused as refused:
+        # Somebody started it since, or is splitting its issue: the next sweep decides from where it stands then.
+        log.info("%s: its canceled task %s was not sent back to work: %s", issue.ref, task_id, refused)
+        return
     except (TaskApiError, Unplanned) as err:
         result.errors.append(f"{issue.ref}: its canceled task {task_id} could not be sent back to work: {err}")
         return

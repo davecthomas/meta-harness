@@ -328,6 +328,22 @@ def test_a_canceled_task_whose_issue_is_submitted_again_is_made_over(api, renews
     assert _read(api, task_id)["status"] == "queued"
 
 
+def test_a_canceled_task_that_ran_again_since_it_was_read_is_not_made_over(api):  # noqa: F811
+    owner = person("user")
+    task_id = _of(owner, api, "canceled")
+    seen = _seen(api, task_id)
+    assert _press(api, task_id, owner).status_code == 202
+    _move(api, task_id, "running")
+    _says(api, task_id)
+    refused = _submitted(api, task_id, renews="retake", seen=seen)
+    assert (refused.status_code, refused.json()["detail"]) == (409, checked.CHANGED)
+    # Canceled again, it stands where it was read, at another go.
+    _move(api, task_id, "canceled")
+    assert _submitted(api, task_id, renews="retake", seen=seen).status_code == 409
+    assert _read(api, task_id)["title"] != "As it is now"
+    assert _submitted(api, task_id, renews="retake", seen=_seen(api, task_id)).json()["title"] == "As it is now"
+
+
 def test_a_service_from_before_renews_makes_a_task_over_as_it_did(api):  # noqa: F811
     task_id = _of(person("user"), api, "canceled")
     assert _submitted(api, task_id).is_success and _read(api, task_id)["status"] == "queued"

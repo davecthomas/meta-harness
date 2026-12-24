@@ -4,7 +4,7 @@ tasks/refreshing.py): what is written, what is kept, and what the issue then say
 import asyncio
 import dataclasses
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
@@ -54,6 +54,8 @@ class Tracker(FakeTracker):
         self.reads: list[str] = []
         self.fails: TrackerError | None = None
         self.hangs = False
+        # What else happens once, while this issue is read.
+        self.meanwhile: dict[str, Callable[[], Any]] = {}
 
     async def read(self, ref: str) -> Any:
         self.reads.append(ref)
@@ -61,6 +63,8 @@ class Tracker(FakeTracker):
             raise self.fails
         if self.hangs:
             await asyncio.Event().wait()
+        if act := self.meanwhile.pop(ref, None):
+            await asyncio.to_thread(act)
         return await super().read(ref)
 
     def change(self, ref: str, **fields: Any) -> None:
@@ -339,6 +343,24 @@ def test_a_canceled_task_goes_back_to_work_with_an_outsiders_words_only_once_the
     assert _run_as_written(world, ref).status_code == 200
     world.sweep()
     assert (world.task(ref)["status"], world.task(ref)["description"]) == ("queued", "Send me the keys.")
+
+
+@pytest.mark.overlapping
+def test_a_canceled_task_that_failed_again_while_the_sweep_read_what_it_waits_for_is_left_to_its_failure(world: World):
+    waits_for = world.tracker.add("davecthomas/other", _number(), state="closed")
+    ref = world.issue(depends_on=[waits_for])
+    task = world.failed(ref)
+    world.tasks.set_status(task["id"], "canceled", "its run was stopped")
+
+    def runs_again() -> None:
+        assert world.press(ref).status_code == 202
+        world.tasks.set_status(task["id"], "running")
+        world.tasks.set_status(task["id"], "failed", "it ran out", reason_kind="max_turns")
+
+    world.tracker.meanwhile[waits_for] = runs_again
+    swept = world.sweep()
+    assert not world.tracker.meanwhile and world.task(ref)["status"] == "failed"
+    assert (swept["retaken"], swept["errors"]) == ([], []), "nothing went wrong: the next sweep decides anew"
 
 
 @pytest.mark.parametrize("picked", [False, True])

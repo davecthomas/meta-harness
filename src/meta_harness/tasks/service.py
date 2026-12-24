@@ -66,6 +66,21 @@ from meta_harness.work import Work
 Caller = inbound.Caller
 
 
+class SeenIn(BaseModel):
+    """The task as a service read it before it acts on it (stop_steps/checked.py Seen)."""
+
+    status: str
+    status_changed_at: datetime
+    retries: int = Field(ge=0)
+    pr_url: str | None = Field(default=None, max_length=500)
+    reason_kind: str | None = None
+    status_reason: str | None = None
+
+
+def _seen(given: SeenIn | None) -> Seen | None:
+    return Seen.of(given.model_dump()) if given is not None else None
+
+
 class TaskIn(BaseModel):
     external_ref: str = Field(min_length=1, max_length=300)
     repo: str = Field(min_length=1)
@@ -100,10 +115,13 @@ class TaskIn(BaseModel):
     # rest have a reason of their own: a plan or a document's review made it, another goal took the issue in, or a person
     # added the issue back or undid its split. Left out by a service from before it, as during a deploy: as the rest.
     renews: Literal["retake", "plan", "other_goal", "taken_back", "undo_split"] | None = None
+    # For a retake: the canceled task its sender decided on, so one that started again since is refused. Left out by a
+    # service from before it, which has the task as it is taken.
+    seen: SeenIn | None = None
 
     def new(self) -> store.NewTask:
         """The task to make, or to make one over from."""
-        return store.NewTask(**self.model_dump(exclude={"renews"}))
+        return store.NewTask(**self.model_dump(exclude={"renews", "seen"}))
 
 
 # A task left with its pull request open and no workflow watching it; an operator clears it.
@@ -137,21 +155,6 @@ class CancelIn(BaseModel):
     # What cancels it, as one of Muxxy's services knows it. Left out: its goal when goal_ended says so, else Muxxy. A
     # request a person makes themselves is always the person's, whatever it says here.
     ended_by: stops.EndedBy | None = None
-
-
-class SeenIn(BaseModel):
-    """The task as a service read it before it acts on it (stop_steps/checked.py Seen)."""
-
-    status: str
-    status_changed_at: datetime
-    retries: int = Field(ge=0)
-    pr_url: str | None = Field(default=None, max_length=500)
-    reason_kind: str | None = None
-    status_reason: str | None = None
-
-
-def _seen(given: SeenIn | None) -> Seen | None:
-    return Seen.of(given.model_dump()) if given is not None else None
 
 
 class StatusIn(BaseModel):
@@ -731,7 +734,8 @@ def create_app(
             if not created and who.service:
                 with conn.transaction():
                     if body.renews == "retake":
-                        start = checked.check(conn, task["id"], steps.RUN_FROM_START, who.actor, Seen.of(task))
+                        seen = _seen(body.seen) or Seen.of(task)
+                        start = checked.check(conn, task["id"], steps.RUN_FROM_START, who.actor, seen)
                         renewed = store.renew(conn, start, new, person_asking(who))
                     else:
                         renewed = store.renew_decided(conn, task["id"], new, who.actor, person_asking(who))
