@@ -57,6 +57,11 @@ _ANSWERS: LiteralString = "answered_at > now() - interval '1 minute'"
 # Every look has failed for a minute, from the first that did to the last. Not until now: after the scheduler itself was
 # down, a server is lost only once it was asked again for as long (_silent).
 _LOST: LiteralString = "(removed_at IS NOT NULL OR coalesce(silent_at - silent_since >= interval '1 minute', false))"
+# A run holds a place on the server, or one is kept there for a task's first run (slots.py).
+_HOLDS_A_RUN: LiteralString = (
+    "EXISTS (SELECT 1 FROM scheduler.sandbox_slot slot WHERE slot.server = server.name "
+    "AND slot.given_at IS NOT NULL AND slot.released_at IS NULL)"
+)
 
 
 @dataclass(frozen=True)
@@ -245,15 +250,17 @@ def _stands(row: dict[str, Any], main: str) -> tuple[State, str]:
     return "not_ready", why or (NO_VERSION if row["heard"] else NOT_HEARD)
 
 
-def add(name: str, address: str) -> bool:
+def add(name: str, address: str, machine_type: str = "") -> bool:
     """Tells the scheduler of a server that holds only task sandboxes, new or made again under the name of one that was
-    removed. address: where its sandbox agent answers. It gets its first run once a look finds it ready. Returns False,
-    and changes nothing, for a name whose server is still there: runs may be on it."""
+    removed. address: where its sandbox agent answers. It gets its first run once a look finds it ready. machine_type:
+    what it was made with, until it says so itself. Returns False, and changes nothing, for a name whose server is still
+    there: runs may be on it."""
     with db.session(autocommit=True) as conn, conn.transaction():
         conn.execute("DELETE FROM scheduler.server WHERE name = %s AND removed_at IS NOT NULL", (name,))
         added = conn.execute(
-            "INSERT INTO scheduler.server (name, address) VALUES (%s, %s) ON CONFLICT (name) DO NOTHING",
-            (name, address),
+            "INSERT INTO scheduler.server (name, address, machine_type) VALUES (%s, %s, %s) "
+            "ON CONFLICT (name) DO NOTHING",
+            (name, address, machine_type),
         )
     return added.rowcount > 0
 
@@ -265,6 +272,34 @@ def remove(name: str) -> None:
             "UPDATE scheduler.server SET removed_at = now() WHERE name = %s AND name <> %s AND removed_at IS NULL",
             (name, CONTROL),
         )
+
+
+def there_are(found: Mapping[str, tuple[str, str]]) -> None:
+    """Records which added servers there are, as Google Cloud lists them to a deploy: each name with its address and its
+    machine type. One that is new is added, and one that is not among them is gone. Nothing else of a server changes."""
+    for server in _added():
+        if server.name not in found:
+            remove(server.name)
+    for name, (address, machine_type) in found.items():
+        add(name, address, machine_type)
+
+
+def keep_only(conn: psycopg.Connection, names: Collection[str] | None) -> None:
+    """Gives every added server not named no new run from now on, since a deploy is to remove it, and lets each named one
+    take runs again. None: no server is to go."""
+    conn.execute(
+        "UPDATE scheduler.server SET emptying_at = CASE WHEN %(all)s OR name = ANY(%(names)s) THEN NULL "
+        "ELSE coalesce(emptying_at, now()) END WHERE name <> %(control)s AND removed_at IS NULL",
+        {"all": names is None, "names": list(names or ()), "control": CONTROL},
+    )
+
+
+def emptied(conn: psycopg.Connection) -> bool:
+    """Whether no server that is to be removed holds a run, so a deploy that removes them stops no task."""
+    row = conn.execute(
+        f"SELECT 1 FROM scheduler.server WHERE emptying_at IS NOT NULL AND removed_at IS NULL AND {_HOLDS_A_RUN}"
+    ).fetchone()
+    return row is None
 
 
 def added_room() -> Room:
@@ -418,20 +453,22 @@ async def _look_at(server: Server, runs: Collection[str]) -> None:
 def _silent(name: str, err: str) -> None:
     """Keeps that a look failed. Once every look has failed for a minute it is told, once: the words kept then say that
     it was. A minute with no look at all, as while the scheduler was down, says nothing of the server, so the count
-    starts again after one. A server that has never answered is not told: it may still be starting."""
+    starts again after one. A server that has never answered is not told: it may still be starting. Neither is one that is
+    to be removed and holds no run: a deploy deletes it."""
     with db.session(autocommit=True) as conn, conn.transaction():
         row = conn.execute("SELECT why FROM scheduler.server WHERE name = %s FOR UPDATE", (name,)).fetchone()
         now = conn.execute(
             "UPDATE scheduler.server SET ready = false, silent_at = now(), silent_since = "
             "CASE WHEN silent_at > now() - interval '1 minute' THEN silent_since ELSE now() END "
-            f"WHERE name = %s RETURNING {_LOST}, answered_at IS NOT NULL",
+            f"WHERE name = %s RETURNING {_LOST}, "
+            f"answered_at IS NOT NULL AND (emptying_at IS NULL OR {_HOLDS_A_RUN})",
             (name,),
         ).fetchone()
         if row is None or now is None:
             return
-        is_lost, has_answered = now
+        is_lost, tells = now
         conn.execute("UPDATE scheduler.server SET why = %s WHERE name = %s", (LOST if is_lost else NO_ANSWER, name))
-    if is_lost and has_answered and row[0] != LOST:
+    if is_lost and tells and row[0] != LOST:
         log.error(
             "server %s has given no usable answer for a minute, so it gets no task sandboxes and its runs start again "
             "on another server: %s. Look at the server in Google Cloud, and start it again if it stopped",

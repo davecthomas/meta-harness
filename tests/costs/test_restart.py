@@ -1,13 +1,18 @@
 """The Scale and cost page's Restart button: an ask for a machine type, which each deploy applies and counts."""
 
+import json
+import logging
 from datetime import UTC, datetime, timedelta
 
+import psycopg
 import pytest
+from click.testing import CliRunner
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from meta_harness import auth, code_hosts, db, migrations, said
+from meta_harness import auth, cli, clients, code_hosts, db, errors, migrations, said
 from meta_harness.costs import machine, restart
+from meta_harness.scheduler import servers
 
 T0 = datetime(2026, 12, 8, 12, tzinfo=UTC)
 
@@ -186,3 +191,150 @@ def test_without_its_own_repo_muxxy_cannot_start_a_deploy(conn, monkeypatch):
         answer = client.post("/v1/costs/scale/restart", json={"machine_type": "e2-highmem-8"})
     assert answer.status_code == 409 and "own repo is not known" in answer.text
     assert restart.open_ask(conn) is None
+
+
+ONE, TWO = {"mh-server-1": "e2-highmem-8"}, {"mh-server-1": "e2-highmem-8", "mh-server-2": "n2-highmem-8"}
+
+
+@pytest.fixture
+def added(conn: psycopg.Connection) -> psycopg.Connection:
+    """Two added servers, both there."""
+    conn.execute("DELETE FROM scheduler.server")
+    conn.execute("DELETE FROM scheduler.sandbox_slot")
+    servers.there_are({"mh-server-1": ("10.10.1.2", "e2-highmem-8"), "mh-server-2": ("10.10.1.3", "n2-highmem-8")})
+    return conn
+
+
+def _going(conn: psycopg.Connection) -> list[str]:
+    """The servers that get no new run, since a deploy is to remove them."""
+    rows = conn.execute("SELECT name FROM scheduler.server WHERE emptying_at IS NOT NULL ORDER BY name").fetchall()
+    return [name for (name,) in rows]
+
+
+def _holds(conn: psycopg.Connection, server: str, run_id: str = "t-1:run-1") -> None:
+    conn.execute(
+        "INSERT INTO scheduler.sandbox_slot (run_id, server, asked_at, given_at) VALUES (%s, %s, now(), now())",
+        (run_id, server),
+    )
+
+
+def test_with_no_ask_for_servers_a_deploy_is_told_to_keep_the_ones_there_are(added: psycopg.Connection) -> None:
+    restart.ask(added, "e2-highmem-8", "ada", T0)
+    assert restart.servers_for_deploy(added, T0) is None, "an ask for the size of the VM says nothing of them"
+    assert restart.open_ask(added).tries == 0
+    assert _going(added) == []
+
+
+def test_each_deploy_brings_the_servers_asked_for_and_the_last_try_fails_the_ask(
+    added: psycopg.Connection, caplog: pytest.LogCaptureFixture
+) -> None:
+    three = {**TWO, "mh-server-3": "e2-highmem-8"}
+    restart.ask_servers(added, three, "ada", T0)
+    assert [restart.servers_for_deploy(added, T0) for _ in range(restart.MAX_TRIES)] == [three] * 3
+    with caplog.at_level(logging.ERROR):
+        assert restart.servers_for_deploy(added, T0) is None
+    assert "3 deploys could not bring the added servers to what was asked for: mh-server-1 at" in caplog.text
+    outcome = added.execute("SELECT outcome, tries FROM costs.size_ask").fetchone()
+    assert outcome == ("failed", 3)
+    assert restart.servers_for_deploy(added, T0) is None
+
+
+def test_an_ask_that_removes_a_server_stops_its_new_runs_at_once_and_waits_for_those_it_holds(
+    added: psycopg.Connection,
+) -> None:
+    _holds(added, "mh-server-1", "t-2:run-1")
+    _holds(added, "mh-server-2")
+    restart.ask_servers(added, ONE, "ada", T0)
+    assert _going(added) == ["mh-server-2"]
+    assert restart.servers_for_deploy(added, T0) is None, "a run is on the server that goes"
+    assert added.execute("SELECT tries, outcome FROM costs.size_ask").fetchone() == (0, None), "and that is no try"
+
+    added.execute("UPDATE scheduler.sandbox_slot SET released_at = now() WHERE server = 'mh-server-2'")
+    assert restart.servers_for_deploy(added, T0) == ONE, "the run on the server that stays holds nothing up"
+    assert added.execute("SELECT tries FROM costs.size_ask").fetchone() == (1,)
+
+
+def test_a_server_a_later_ask_keeps_gets_runs_again_and_so_does_one_whose_removal_failed(
+    added: psycopg.Connection,
+) -> None:
+    restart.ask_servers(added, ONE, "ada", T0)
+    restart.ask_servers(added, TWO, "ada", T0 + timedelta(minutes=1))
+    assert _going(added) == []
+    outcomes = added.execute("SELECT servers, outcome FROM costs.size_ask ORDER BY asked_at").fetchall()
+    assert outcomes == [(ONE, "replaced"), (TWO, None)]
+
+    restart.ask_servers(added, {}, "ada", T0 + timedelta(minutes=2))
+    assert _going(added) == ["mh-server-1", "mh-server-2"]
+    # An ask for none is an ask: the deploy removes them all.
+    assert [restart.servers_for_deploy(added, T0) for _ in range(restart.MAX_TRIES + 1)] == [{}, {}, {}, None]
+    assert _going(added) == [], "nothing asks for them to go any more"
+
+
+def test_an_ask_for_servers_leaves_the_size_of_the_vm_and_its_ask_alone(added: psycopg.Connection) -> None:
+    """One of each kind may be open, and neither is ever taken for the other."""
+    machine.add(added, Events(), machine.Size("e2-highmem-16", 12), T0, None, "x")
+    restart.ask(added, "n2-highmem-32", "ada", T0)
+    made = restart.ask_servers(added, ONE, "ada", T0 + timedelta(minutes=1))
+    assert made.machine_type == "e2-highmem-16", "code from before servers keeps the VM at the size it runs"
+
+    assert restart.open_ask(added).machine_type == "n2-highmem-32"
+    assert restart.latest(added, T0).machine_type == "n2-highmem-32"
+    assert restart.newest_for(added, "e2-highmem-16") is None
+    assert restart.for_deploy(added, T0) == "n2-highmem-32"
+    restart.servers_for_deploy(added, T0)
+    assert restart.brought(added, "e2-highmem-16", T0 + timedelta(minutes=5)) is None
+
+    restart.cancel(added, T0 + timedelta(minutes=6))
+    assert restart.for_deploy(added, T0) == ""
+    restart.settle(added, "e2-highmem-16", T0 + timedelta(minutes=7))
+    assert restart.servers_for_deploy(added, T0) == ONE, "no start of the planner settles it"
+
+
+@pytest.mark.parametrize("wanted", [{"mh-vm": "e2-highmem-8"}, {"mh-server-0": "e2-highmem-8"}, {"mh-server-1": "big"}])
+def test_an_ask_for_servers_takes_only_what_a_deploy_can_make(
+    added: psycopg.Connection, wanted: dict[str, str]
+) -> None:
+    with pytest.raises(errors.YoursToFix):
+        restart.ask_servers(added, wanted, "ada", T0)
+    assert added.execute("SELECT count(*) FROM costs.size_ask").fetchone() == (0,)
+
+
+def _mh(*args: str) -> str:
+    found = CliRunner().invoke(cli.main, ["deploy", "servers", *args])
+    assert found.exit_code == 0, found.output
+    return found.output
+
+
+def test_the_deploys_command_prints_the_servers_asked_for_and_nothing_with_no_ask(added: psycopg.Connection) -> None:
+    assert _mh() == ""
+    restart.ask_servers(added, TWO, "ada", T0)
+    assert json.loads(_mh()) == TWO
+    assert added.execute("SELECT tries FROM costs.size_ask").fetchone() == (1,)
+    restart.ask_servers(added, {}, "ada", T0 + timedelta(minutes=1))
+    assert _mh() == "{}\n", "an ask for none is not the same as no ask"
+
+
+def test_the_deploys_command_prints_the_key_each_servers_agent_is_called_with(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MH_SERVERS_KEY", "a secret of the main server's, long enough")
+    keys = json.loads(_mh("--keys", "mh-server-1,mh-server-2"))
+    assert keys == {name: clients.server_key(name) for name in ("mh-server-1", "mh-server-2")}
+
+
+def test_the_deploys_command_records_which_servers_there_are(added: psycopg.Connection) -> None:
+    restart.ask_servers(added, {"mh-server-1": "e2-highmem-8", "mh-server-3": "e2-highmem-8"}, "ada", T0)
+    there = {
+        "mh-server-1": {"address": "10.10.1.99", "machine_type": "x"},
+        "mh-server-3": {"address": "10.10.1.4", "machine_type": "e2-highmem-8"},
+    }
+    assert _mh("--there", json.dumps(there)) == "recorded: mh-server-1, mh-server-3\n"
+    rows = added.execute(
+        "SELECT name, address, machine_type, removed_at IS NULL FROM scheduler.server ORDER BY name"
+    ).fetchall()
+    assert rows == [
+        ("mh-server-1", "10.10.1.2", "e2-highmem-8", True),
+        ("mh-server-2", "10.10.1.3", "n2-highmem-8", False),
+        ("mh-server-3", "10.10.1.4", "e2-highmem-8", True),
+    ], "the one that was there is as it was, the one that is gone is removed, and the new one is added"
+
+    refused = CliRunner().invoke(cli.main, ["deploy", "servers", "--there", '["mh-server-1"]'])
+    assert refused.exit_code == 2 and "give JSON such as" in refused.output
