@@ -274,9 +274,33 @@ def remove(name: str) -> None:
         )
 
 
+class StillAnswers(errors.OutsideError, RuntimeError):
+    """A deploy says a server is gone that still answers, and that nobody asked to remove."""
+
+
 def there_are(found: Mapping[str, tuple[str, str]]) -> None:
-    """Records which added servers there are, as Google Cloud lists them to a deploy: each name with its address and its
-    machine type. One that is new is added, and one that is not among them is gone. Nothing else of a server changes."""
+    """Records which added servers there are, as a deploy found them on Google Cloud: each name with its address and its
+    machine type. One that is new is added, and one that is not among them is gone. Nothing else of a server changes.
+
+    Raises:
+        StillAnswers: One that no ask removes is not among them, and answered in the last minute. Its runs would start
+            again elsewhere for nothing, so nothing is recorded: Google Cloud's list was wrong, or that server was
+            deleted just now.
+    """
+    with db.session(autocommit=True) as conn:
+        still = conn.execute(
+            "SELECT name FROM scheduler.server WHERE name <> %s AND NOT name = ANY(%s) AND removed_at IS NULL "
+            f"AND emptying_at IS NULL AND {_ANSWERS} ORDER BY name",
+            (CONTROL, list(found)),
+        ).fetchall()
+    if still:
+        listed = ", ".join(server_said(name) for name in sorted(found)) or "no server that holds only task sandboxes"
+        one = len(still) == 1
+        raise StillAnswers(
+            f"Google Cloud listed {listed}, but {', '.join(server_said(name) for (name,) in still)} still "
+            f"{'answers' if one else 'answer'}. Muxxy kept its list of servers as it was.",
+            f"Run the deploy again. If you deleted {'that server' if one else 'those servers'}, wait a minute first.",
+        )
     for server in _added():
         if server.name not in found:
             remove(server.name)

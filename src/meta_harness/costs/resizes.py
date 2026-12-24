@@ -26,8 +26,9 @@ Change = tuple[datetime, machine.Size, machine.Size | None]
 
 def recent(conn: psycopg.Connection, events: Any, now: datetime) -> list[dict[str, Any]]:
     """Each ask and each change of size in the last DAYS days, newest first. An ask and the change it led to are one
-    entry, at the time of the change. asked_by is None for a change nobody asked for with the Restart button, as a
-    deploy run by hand makes. events: the event client, None to leave out how long no sandbox could start."""
+    entry, at the time of the change. An ask for added servers resizes nothing, so it is left out. asked_by is None for
+    a change nobody asked for with the Restart button, as a deploy run by hand makes. events: the event client, None to
+    leave out how long no sandbox could start."""
     since = now - timedelta(days=DAYS)
     # Every size ever recorded: there are few, and the one before an ask is the size it would have moved.
     changes: list[Change] = [
@@ -40,7 +41,9 @@ def recent(conn: psycopg.Connection, events: Any, now: datetime) -> list[dict[st
     asks = [
         restart.Ask(*row)
         for row in conn.execute(
-            f"SELECT {restart.COLUMNS} FROM costs.size_ask WHERE asked_at >= %s ORDER BY asked_at DESC", (since,)
+            f"SELECT {restart.COLUMNS} FROM costs.size_ask WHERE asked_at >= %s AND {restart.FOR_SIZE} "
+            "ORDER BY asked_at DESC",
+            (since,),
         ).fetchall()
     ]
     found, matched = [], set()

@@ -86,6 +86,18 @@ def _own_listener(control: str) -> tuple[str, str]:
     return "the HTTP Gateway", f"http://127.0.0.1:{gateway.port or 80}/healthz"
 
 
+def _remedy(at: str, own: str | None) -> str:
+    """What to do about a service a sandbox reached at an address of this machine. own: an added server's private
+    address, which the firewall's rule leaves out: no sandbox has a way there while its network is an internal one."""
+    if at == own:
+        return (
+            f"a run's network has a way out to {at}, so it is not an internal one: fix how "
+            "run_service/sandbox.py makes it, then deploy again"
+        )
+    ports = environment.MH_GUARDED_PORTS()
+    return f"run {f'MH_GUARDED_PORTS={ports} ' if ports else ''}deploy/vm/host-firewall.sh"
+
+
 def _answers_here(url: str) -> bool:
     """Whether something on this machine answers at url: the check below proves nothing if nothing listens."""
     try:
@@ -163,7 +175,7 @@ async def main() -> int:
         report(_answers_here(url), f"{name} answers on this machine at port {own.port}, so the next check can tell")
         # An added server's private address is this machine too, and its agent and control listener are on it alone.
         hosts = [host] if own.hostname in ("127.0.0.1", None) else [host, own.hostname]
-        reached = []
+        reached: dict[str, list[str]] = {}
         for at, port in itertools.product(hosts, guarded_ports()):
             # --noproxy: the sandbox's http_proxy would send this to the egress proxy, whose refusal is an answer
             # (curl exit 0), and the check would say nothing about the direct way. 7 is "could not connect" and
@@ -172,11 +184,17 @@ async def main() -> int:
                 box.name, "curl", "-s", "-o", "/dev/null", "-m", "4", "--noproxy", "*", f"http://{at}:{port}/"
             )
             if code not in (7, 28):
-                reached.append(f"{at}:{port} (curl exit {code})")
+                reached.setdefault(at, []).append(f"{port} (curl exit {code})")
         report(
             not reached,
             f"this machine's own services from inside the sandbox, at {' and '.join(hosts)}: "
-            + ("out of reach" if not reached else f"reachable on {', '.join(reached)}; run deploy/vm/host-firewall.sh"),
+            + (
+                "; ".join(
+                    f"{at} reachable on {', '.join(ports)}; {_remedy(at, own.hostname)}"
+                    for at, ports in reached.items()
+                )
+                or "out of reach"
+            ),
         )
 
         code, out = await _exec(box.name, "head", "-c", "1", "/proc/self/maps")

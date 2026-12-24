@@ -267,7 +267,11 @@ def servers_for_deploy(conn: psycopg.Connection, now: datetime) -> dict[str, str
 def _take(conn: psycopg.Connection, now: datetime, kind: LiteralString, ready: Callable[[Ask], bool]) -> Ask | None:
     """The open ask of a kind, for the deploy that applies it, counted as one of its tries. None when none is open, and
     when the open one has had its tries, which fails it. Also None while it is not ready, which leaves it to a later
-    deploy and counts no try."""
+    deploy and counts no try.
+
+    The planner marks an ask for a size done as it starts on that size (`settle`). Nothing marks an ask for servers done:
+    it stays open after a deploy made it so. Each later deploy takes it again and finds nothing to change, until its
+    tries are spent and the next one fails it."""
     with conn.transaction():
         found = _open(conn, kind, "FOR UPDATE")
         if found is None:

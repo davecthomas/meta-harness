@@ -220,7 +220,7 @@ def create_app(
             # server has it, so this is no ImageMissing, which can come of one harness profile (remote_sandbox.py).
             if "postgres" in body.services and not await sandbox.has_image(sandbox.DATABASE_IMAGE):
                 raise sandbox.SandboxError(
-                    f"the image {sandbox.DATABASE_IMAGE} is not on this server. Start mh-images on it, which pulls it"
+                    f"the image {sandbox.DATABASE_IMAGE} is not on this server. Run the deploy again, which pulls it"
                 )
             resources = sandbox.Resources(cpus=body.cpus, memory_gb=body.memory_gb)
             return asdict(await sandbox.at().ensure(run.id, run.ref, body.image, resources, tuple(body.services)))

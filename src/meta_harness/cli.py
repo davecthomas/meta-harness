@@ -247,7 +247,8 @@ def deploy_servers(keys: str | None, there: dict[str, tuple[str, str]] | None) -
 
     The deploy runs it over IAP SSH once the main server runs the commit (deploy/vm/servers.sh). It also reads each
     server's key here, since only the main server holds the secret they are made from (clients.server_key), and says
-    here which servers there are (scheduler/servers.py)."""
+    here which servers there are (scheduler/servers.py). A list that leaves out a server that still answers, and that no
+    ask removes, records nothing: this prints why and exits 1."""
     from datetime import UTC, datetime
 
     from meta_harness.costs import restart
@@ -259,7 +260,12 @@ def deploy_servers(keys: str | None, there: dict[str, tuple[str, str]] | None) -
         return
     with Work.for_deployment("the servers a deploy brings there").run():
         if there is not None:
-            servers.there_are(there)
+            try:
+                servers.there_are(there)
+            except servers.StillAnswers as err:
+                # On stdout, for the deploy to quote in its issue: SSH writes lines of its own to stderr.
+                click.echo(str(err))
+                raise SystemExit(1) from err
             click.echo(f"recorded: {', '.join(sorted(there)) or 'no added server'}")
             return
         with db.session(autocommit=True) as conn, restart.deciding(conn):
