@@ -221,7 +221,8 @@ def _holds(conn: psycopg.Connection, server: str, run_id: str = "t-1:run-1") -> 
 def test_with_no_ask_for_servers_a_deploy_is_told_to_keep_the_ones_there_are(added: psycopg.Connection) -> None:
     restart.ask(added, "e2-highmem-8", "ada", T0)
     assert restart.servers_for_deploy(added, T0) is None, "an ask for the size of the VM says nothing of them"
-    assert restart.open_ask(added).tries == 0
+    ask = restart.open_ask(added)
+    assert ask and ask.tries == 0
     assert _going(added) == []
 
 
@@ -277,8 +278,8 @@ def test_an_ask_for_servers_leaves_the_size_of_the_vm_and_its_ask_alone(added: p
     made = restart.ask_servers(added, ONE, "ada", T0 + timedelta(minutes=1))
     assert made.machine_type == "e2-highmem-16", "code from before servers keeps the VM at the size it runs"
 
-    assert restart.open_ask(added).machine_type == "n2-highmem-32"
-    assert restart.latest(added, T0).machine_type == "n2-highmem-32"
+    for ask in (restart.open_ask(added), restart.latest(added, T0)):
+        assert ask and ask.machine_type == "n2-highmem-32"
     assert restart.newest_for(added, "e2-highmem-16") is None
     assert restart.for_deploy(added, T0) == "n2-highmem-32"
     restart.servers_for_deploy(added, T0)
