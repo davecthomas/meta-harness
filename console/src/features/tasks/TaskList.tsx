@@ -40,6 +40,10 @@ export type TaskRow = {
   testId?: string;
   // When the row last changed, as the page gives it. Else the task's status_changed_at.
   changedAt?: string | null;
+  // Who owns its goal, by name.
+  owner?: string | null;
+  // Since when it is in the task sandbox the row is for.
+  sandboxSince?: string | null;
 };
 
 const STAGES: TaskStage[] = ["queued", "running", "review", "done", "stopped"];
@@ -92,7 +96,7 @@ function valueOf(r: TaskRow, column: SortColumn): number | string | null {
 }
 
 // The columns a page turns on. Task, Status, Pull request and Running time show in every list.
-export type TaskColumns = { repo?: boolean; issueState?: boolean; why?: boolean; waitsOn?: boolean; updated?: boolean };
+export type TaskColumns = { repo?: boolean; issueState?: boolean; why?: boolean; owner?: boolean; inSandbox?: boolean; waitsOn?: boolean; updated?: boolean };
 
 // The time a task has run: its finished runs plus the run going now. A dash when it never ran.
 export function runningTime(t: { run_seconds?: number; running_since?: string | null }, now: number): string {
@@ -118,8 +122,10 @@ export function TaskList(props: {
   actions?: (row: TaskRow) => ReactNode;
   // More under a task's status: a review verdict, a line on what it waits for.
   statusExtra?: (row: TaskRow) => ReactNode;
-  // The row the keyboard has picked.
+  // The row the keyboard has picked, or the one a page lights up.
   picked?: number;
+  // Told the row the pointer or the keyboard is on, and null once it leaves.
+  onPoint?: (row: TaskRow | null) => void;
   // Sorting by the headings, from the newest change first. True sorts the rows given, in the list. A sort state
   // (from useSort) only draws the headings and the marks: the page's server orders the rows, and the list keeps
   // the order it is given.
@@ -129,6 +135,7 @@ export function TaskList(props: {
 }) {
   const navigate = useNavigate();
   const cols = props.columns ?? {};
+  const point = props.onPoint;
   const mine = useSort(COLUMNS, { column: "updated", direction: -1 });
   const sort = typeof props.sort === "object" ? props.sort : mine;
   const clientSort = props.sort === true;
@@ -142,8 +149,8 @@ export function TaskList(props: {
   const rows = sorted.slice(0, limit);
   const more = rows.length < sorted.length;
   const sentinel = useNearEnd(() => setLimit((w) => w + (props.pageSize ?? 0)), !!props.pageSize && more, rows.length);
-  // One clock for every row, ticking only while a listed task is running.
-  const now = useNow(rows.some((r) => !!r.task?.running_since));
+  // One clock for every row, ticking only while a listed task is running or a row counts its time in a task sandbox.
+  const now = useNow(rows.some((r) => !!r.task?.running_since || (!!cols.inSandbox && !!r.sandboxSince)));
 
   // A row with a task opens it: a click, Enter, or Ctrl- or Cmd-click for a new tab, as a link does.
   const to = (r: TaskRow) => (r.task ? `/tasks/${r.task.id}` : null);
@@ -195,6 +202,8 @@ export function TaskList(props: {
       issueState: <Text size="sm">{r.issueState}</Text>,
       pr: t?.pr_url ? <PrLink url={t.pr_url} /> : null,
       ran: t ? <Text size="sm">{runningTime(t, now)}</Text> : null,
+      owner: r.owner ? <Text size="sm">{r.owner}</Text> : null,
+      inSandbox: r.sandboxSince ? <Text size="sm">{stopwatch(now - Date.parse(r.sandboxSince))}</Text> : null,
       waitsOn: <Stack gap={2}>{(r.dependsOn ?? []).map((d) => <IssueLink key={d} issueRef={d} />)}</Stack>,
       updated: changedOf(r) ? <Text size="sm" c="dimmed">{dateTimeWithZone(changedOf(r)!)}</Text> : null,
     };
@@ -213,8 +222,10 @@ export function TaskList(props: {
     col("status", "Status", (r) => cells(r).status, { cellProps: { maw: 320 } }),
     ...(cols.why ? [col("why", "Why it is waiting", (r) => cells(r).waits, { cellProps: { maw: 360 } })] : []),
     ...(cols.repo ? [col("repo", "Repo", (r) => cells(r).repo)] : []),
+    ...(cols.owner ? [col(undefined, "Goal's owner", (r) => cells(r).owner)] : []),
     col("pr", "Pull request", (r) => cells(r).pr),
     col("ran", "Running time", (r) => cells(r).ran, { info: TIPS.runningTime }),
+    ...(cols.inSandbox ? [col(undefined, "In its task sandbox", (r) => cells(r).inSandbox)] : []),
     ...(cols.waitsOn ? [col("waitsOn", "Waits on", (r) => cells(r).waitsOn, { info: TIPS.waitsOn, cellProps: { "data-testid": "waits-on" } })] : []),
     ...(cols.updated ? [col("updated", "Last updated", (r) => cells(r).updated)] : []),
   ];
@@ -245,6 +256,7 @@ export function TaskList(props: {
             bg: props.picked === i ? "var(--mantine-color-default-hover)" : undefined,
             onClick: path ? (e) => !own(e.target) && open(r, e.ctrlKey || e.metaKey) : panel ? (e) => !own(e.target) && panel.open() : undefined,
             onKeyDown: path ? (e) => e.key === "Enter" && !own(e.target) && open(r, e.ctrlKey || e.metaKey) : undefined,
+            ...(point && { onMouseEnter: () => point(r), onMouseLeave: () => point(null), onFocus: () => point(r), onBlur: () => point(null) }),
             style: {
               cursor: path || panel ? "pointer" : "default",
               boxShadow: isRunning(r.task) ? "inset 3px 0 0 var(--mantine-color-teal-6)" : undefined,

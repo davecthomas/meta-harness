@@ -375,7 +375,29 @@ const scaleDays = Array.from({ length: 28 }, (_, n) => {
 });
 const cameFrom = scaleDays.filter((d) => d.demand === 14).map((d) => ({ day: d.day, demand: d.demand }));
 const GB = 1024 ** 3;
-const SCALE_NOW = { sandboxes: 3, limit: 8, waiting: 2, longest_wait_since: new Date(Date.now() - 245_000).toISOString(), tasks_in_flight: 9, drain: { by: "deploy", why: "a deploy replaces the server", since: "2026-12-01T15:00:00Z", until: null } };
+const SCALE_NOW = { sandboxes: 4, limit: 22, waiting: 2, longest_wait_since: new Date(Date.now() - 245_000).toISOString(), tasks_in_flight: 9, drain: { by: "deploy", why: "a deploy replaces the server", since: "2026-12-01T15:00:00Z", until: null } };
+// Three servers: one ready, one that takes no run and one being removed. The first task's second task sandbox checks
+// its repo's default branch, and two runs wait.
+const IN_SANDBOX = ["Export the report as CSV", "Read the time zone from the profile", "Retry a failed upload", "Name the owner on each row", "Sort the list by date"];
+function scaleServers(all: ReturnType<typeof tasks>) {
+  const since = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const run = (n: number, minutes: number, more: { base_check?: boolean; waits?: boolean } = {}) => {
+    const status = more.waits ? "queued" : "running";
+    // A task with two task sandboxes has run since the first of them.
+    const runs = { run_seconds: 0, running_since: more.waits ? null : since(n ? minutes : 64) };
+    const task = { ...all[0], id: `t-1${n}`, external_ref: `github:o/r#1${n}`, title: IN_SANDBOX[n], status, shown: status, status_reason: null, pr_url: null, standing: null, ...runs };
+    return { run_id: more.base_check ? `${task.id}-base` : `${task.id}:run-1`, since: since(minutes), task, owner: ["Ada", "Grace"][n % 2], base_check: !!more.base_check };
+  };
+  const server = (name: string, room: number, state: string, runs: ReturnType<typeof run>[], why = "") => ({ name, machine_type: "e2-highmem-8", room, state, why, in_use: runs.length, runs });
+  return {
+    servers: [
+      { ...server("Main server", 8, "ready", [run(0, 64), run(0, 61, { base_check: true }), run(1, 12)]), machine_type: "e2-highmem-16" },
+      server("Server 1", 7, "not_ready", [], "its disk is almost full"),
+      server("Server 2", 7, "finishing", [run(2, 131)]),
+    ],
+    waiting: [run(3, 4, { waits: true }), run(4, 1, { waits: true })],
+  };
+}
 const SCALE = {
   demand: {
     days: scaleDays, slots_needed: 14, spare_percent: 15, slots_with_spare: 17, came_from: cameFrom.map((d) => d.day), minutes: 10, repeat_days: 2, days_read: 28, days_recorded: 23,
@@ -507,6 +529,7 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/costs/harnesses") return harnesses(q);
   if (path === "/v1/costs/scale") return SCALE;
   if (path === "/v1/costs/scale/now") return SCALE_NOW;
+  if (path === "/v1/costs/scale/servers") return scaleServers(all);
   if (path === "/v1/repos/available") return { repos: [{ name: "o/r", private: true }, { name: "o/docs", private: false }], install_urls: ["https://github.com/apps/muxxy/installations/new"] };
   // A repo is named in the path, so a read about the long repo the phone pass serves is answered too.
   if (/^\/v1\/repos\/[^/]+\/[^/]+\/checks$/.test(path)) return { repo: path.split("/").slice(3, 5).join("/"), checks: ["ci", "lint", "deploy"] };

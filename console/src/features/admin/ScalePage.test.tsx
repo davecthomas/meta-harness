@@ -46,12 +46,15 @@ const SCALE: Scale = {
 
 const NOW: VmNow = { sandboxes: 3, limit: 14, waiting: 0, longest_wait_since: null, tasks_in_flight: 9, drain: null };
 
+// What the parts of the page that every task changes read, each on its own.
+const LIVE: Record<string, unknown> = { "/v1/costs/scale/now": NOW, "/v1/costs/scale/servers": { servers: [{ name: "Main server", machine_type: "n2-standard-48", room: 14, state: "ready", in_use: 3 }] } };
+
 const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 
 function show(found: Scale = SCALE, restart?: (body: { machine_type: string }) => unknown, at = "/sysadmin/scale") {
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (url === "/v1/costs/scale/restart" && restart) return json(restart(JSON.parse(String(init?.body))));
-    return json(url === "/v1/costs/scale" ? found : url === "/v1/costs/scale/now" ? NOW : {});
+    return json(url === "/v1/costs/scale" ? found : (LIVE[url] ?? {}));
   });
   render(<MantineProvider theme={theme}><MemoryRouter initialEntries={[at]}><ScalePage /></MemoryRouter></MantineProvider>);
 }
@@ -73,11 +76,18 @@ test("the page opens on the size Muxxy runs on, and picking a row models another
   expect(screen.getByRole("button", { pressed: true }).getAttribute("data-size")).toBe("e2-highmem-8");
 });
 
+test("the servers are under the three tiles, before the rest", async () => {
+  show();
+  const servers = await screen.findByTestId("scale-servers");
+  expect(servers.previousElementSibling).toBe(screen.getByTestId("scale-now"));
+  expect(servers.nextElementSibling).toBe(screen.getByTestId("scale-autoscale"));
+});
+
 test("one who may only read the page models a size and is offered no restart", async () => {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     asked.push(`${init?.method ?? "GET"} ${url}`);
-    return json(url === "/v1/costs/scale/now" ? NOW : SCALE);
+    return json(LIVE[url] ?? SCALE);
   });
   render(<MantineProvider theme={theme}><MemoryRouter><Holds level="read"><ScalePage /></Holds></MemoryRouter></MantineProvider>);
 
@@ -104,7 +114,7 @@ test("the Restart button is off at the size Muxxy runs, and on another size asks
   show(SCALE, (body) => {
     asked.push(body.machine_type);
     found = { ...SCALE, ask };
-    vi.stubGlobal("fetch", (url: string) => json(url === "/v1/costs/scale" ? found : {}));
+    vi.stubGlobal("fetch", (url: string) => json(url === "/v1/costs/scale" ? found : (LIVE[url] ?? {})));
     return { ask, canceled: null, started: true, why: "" };
   });
   const button = await screen.findByRole("button", { name: "Restart with new settings" });
@@ -176,18 +186,19 @@ test("a planner that has yet to restart, which serves none of the new facts, sti
   expect(screen.queryByTestId("scale-autoscale")).toBeNull();
 });
 
-test("a task's change reads the sandboxes in use again, and not the sizes", async () => {
+test("a task's change reads the sandboxes in use and the servers again, and not the sizes", async () => {
   const reads: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
     reads.push(url);
-    return json(url === "/v1/costs/scale" ? SCALE : NOW);
+    return json(url === "/v1/costs/scale" ? SCALE : (LIVE[url] ?? {}));
   });
   render(<MantineProvider theme={theme}><MemoryRouter><ScalePage /></MemoryRouter></MantineProvider>);
   await screen.findByTestId("scale-now");
-  expect(reads.filter((url) => url.startsWith("/v1/costs/")).sort()).toEqual(["/v1/costs/scale", "/v1/costs/scale/now"]);
+  expect(reads.filter((url) => url.startsWith("/v1/costs/")).sort()).toEqual(["/v1/costs/scale", "/v1/costs/scale/now", "/v1/costs/scale/servers"]);
   await act(() => changed({ kinds: ["task"] }));
   expect(reads.filter((url) => url === "/v1/costs/scale")).toHaveLength(1);
   expect(reads.filter((url) => url === "/v1/costs/scale/now")).toHaveLength(2);
+  expect(reads.filter((url) => url === "/v1/costs/scale/servers")).toHaveLength(2);
 });
 
 test("a price list problem points at its field", () => {
@@ -199,7 +210,7 @@ test("Restart is busy from the press, and a refusal shows under it", async () =>
   let answer: (status: number, body: unknown) => void = () => undefined;
   vi.stubGlobal("fetch", (url: string) => {
     if (url === "/v1/costs/scale/restart") return new Promise<Response>((resolve) => (answer = (status, body) => resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }))));
-    return json(url === "/v1/costs/scale" ? SCALE : {});
+    return json(url === "/v1/costs/scale" ? SCALE : (LIVE[url] ?? {}));
   });
   render(<MantineProvider theme={theme}><MemoryRouter><ScalePage /></MemoryRouter></MantineProvider>);
   await screen.findByRole("button", { name: "Restart with new settings" });
@@ -239,7 +250,7 @@ function showScaling(standing: Partial<AutoscaleStanding>, settings: Record<stri
     }
     if (url === "/v1/config/advanced") return json({ kind: "advanced", version: 4, document });
     if (url === "/v1/config") return json({ kinds: [], source: "db", advanced: { autoscale: { type: "switch", section: "runs", default: false }, autoscale_ceiling: choices, autoscale_floor: choices } });
-    return json(url === "/v1/costs/scale" ? { ...scale, autoscale: { ...SCALE.autoscale, ...standing } } : url === "/v1/costs/scale/now" ? NOW : {});
+    return json(url === "/v1/costs/scale" ? { ...scale, autoscale: { ...SCALE.autoscale, ...standing } } : (LIVE[url] ?? {}));
   });
   render(<MantineProvider theme={theme}><MemoryRouter initialEntries={[at]}><Holds level={level}><ScalePage /></Holds></MemoryRouter></MantineProvider>);
   return sent;
