@@ -445,7 +445,7 @@ def _startable(facts: Facts, found: Next) -> Next:
     unread = {found.condition} if found.state == UNREADABLE else set()
 
     def stays(step: str) -> bool:
-        return not (says and steps.starts(step)) and not set(_reads(step)) & facts.unread
+        return not (says and steps.starts(step)) and not set(reads(step)) & facts.unread
 
     kept = tuple(each for each in found.steps if stays(each.step))
     own = found.own if found.own and stays(found.own) else ""
@@ -457,7 +457,7 @@ def _startable(facts: Facts, found: Next) -> Next:
     return replace(found, steps=kept, own=own, unread=tuple(sorted({*found.unread, *facts.unread, *unread})))
 
 
-def _reads(step: str) -> tuple[str, ...]:
+def reads(step: str) -> tuple[str, ...]:
     """What has to be read before the step can be offered."""
     return (*(_EVERY_START if steps.starts(step) else ()), *_NEEDS.get(step, ()))
 

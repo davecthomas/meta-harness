@@ -41,7 +41,7 @@ from meta_harness import code_hosts
 from meta_harness.planner import trust
 from meta_harness.scheduler import holds
 from meta_harness.supervisor import explain, failures, ledger, moves, pulls, rules, standing
-from meta_harness.stop_steps import stops
+from meta_harness.stop_steps import noted, stops
 from meta_harness.supervisor.goals import GoalEnd
 from meta_harness.tasks import (
     approval_api,
@@ -665,13 +665,14 @@ def create_app(
         with app.state.pool.connection() as conn:
             new = store.NewTask(**body.model_dump())
             task, created = store.create(conn, who.label, new, internal=who.service)
-            # The issue has a task already. One that ended with no pull request is made over from what
-            # is submitted now, for a control-plane service (the planner taking the issue in again).
-            if not created and who.service:
-                with conn.transaction():
-                    renewed = store.renew(conn, task["id"], new, who.actor, person_asking(who))
-                    if renewed:
-                        added = approving.left(conn, task["id"], who.actor)
+        # The issue has a task already. One that ended with no pull request is made over from what
+        # is submitted now, for a control-plane service (the planner taking the issue in again).
+        if not created and who.service and task["status"] in store.RENEWABLE:
+            offered = noted.in_a_route(events, task["id"], "retry")
+            with app.state.pool.connection() as conn, conn.transaction():
+                renewed = store.renew(conn, task["id"], new, who.actor, person_asking(who), offered)
+                if renewed:
+                    added = approving.left(conn, task["id"], who.actor)
         if renewed:
             trust.tell(events, added)
             task, previous = renewed
@@ -975,8 +976,10 @@ def create_app(
         who: Caller,
         complexity: str | None = None,
         press: approval_api.Press | None = None,
+        was_offered: bool | None = None,
     ) -> dict:
-        """press: a person's Merge on a change to Muxxy's own repo, held to who may make it (approval_api.py)."""
+        """press: a person's Merge on a change to Muxxy's own repo, held to who may make it (approval_api.py).
+        was_offered: whether the table of a stopped task's steps offered it (stop_steps/noted.py)."""
         # These are a person's moves: they start a new count of what the task spent, and a person's merge is
         # the approval of a held change. A service acting for itself, under its own name or none, has /drive,
         # which carries the spend over and leaves the security review in place.
@@ -994,7 +997,7 @@ def create_app(
             added: list[trust.Added] = []
             ended = ""
             with conn.transaction():
-                task, previous = store.requeue(conn, task_id, action, max_usd, who.actor, complexity)
+                task, previous = store.requeue(conn, task_id, action, max_usd, who.actor, complexity, was_offered)
                 if press is not None:
                     press.keep(conn)
                 elif action == "restart":
@@ -1021,7 +1024,8 @@ def create_app(
         review_unresolved, failed or canceled. Its runs start from nothing spent, against max_usd when given."""
         body = body or RetryIn()
         within_ceiling(body.max_usd)
-        return requeue(task_id, "restart", body.max_usd, who, body.complexity)
+        offered = noted.in_a_route(events, task_id, "restart")
+        return requeue(task_id, "restart", body.max_usd, who, body.complexity, was_offered=offered)
 
     @app.post("/v1/tasks/{task_id}/retry", status_code=202)
     def retry(task_id: str, body: RetryIn | None = None, who: Caller = Depends(caller)) -> dict:
@@ -1030,7 +1034,8 @@ def create_app(
         Its runs start from nothing spent, against max_usd when given. complexity high: on a stronger model."""
         body = body or RetryIn()
         within_ceiling(body.max_usd)
-        return requeue(task_id, "retry", body.max_usd, who, body.complexity)
+        offered = noted.in_a_route(events, task_id, "retry", body.complexity, body.max_usd)
+        return requeue(task_id, "retry", body.max_usd, who, body.complexity, was_offered=offered)
 
     @app.post("/v1/tasks/{task_id}/merge", status_code=202)
     async def merge(task_id: str, body: approval_api.PressIn | None = None, who: Caller = Depends(caller)) -> dict:
@@ -1042,7 +1047,8 @@ def create_app(
         if who.service and owners.asking() is None:
             return requeue(task_id, "merge", None, who)
         press = await approving.pressing(task_id, who, approval_api.MERGE, (body or approval_api.PressIn()).head)
-        return await asyncio.to_thread(requeue, task_id, "merge", None, who, None, press)
+        offered = await noted.was_offered(events, task_id, "merge")
+        return await asyncio.to_thread(requeue, task_id, "merge", None, who, None, press, offered)
 
     approval_api.register(app, events, caller, approving, row, emit_status)
 
@@ -1352,9 +1358,18 @@ def create_app(
         """The supervisor's move for a ready or review_unresolved task it can move on: back to the queue for
         its pull request's merge, or through its review loop, with what it spent carried over. 409 for a task
         in any other status, one with no pull request, or one already sent back as often as allowed."""
+        offered = noted.in_a_route(events, task_id, body.action, body.complexity)
         with app.state.pool.connection() as conn, conn.transaction():
             task, previous = store.drive(
-                conn, task_id, body.action, body.why, body.spent_usd, body.counted, body.complexity, body.after_restart
+                conn,
+                task_id,
+                body.action,
+                body.why,
+                body.spent_usd,
+                body.counted,
+                body.complexity,
+                body.after_restart,
+                offered,
             )
             # A start over is new work, which nobody has read. Its author asked for none of it, so nothing counts as
             # withdrawn.

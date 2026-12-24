@@ -5,6 +5,7 @@ A step says nothing about when it helps. That is the table's (stop_steps/table.p
 are also what a stop's record says answered it (stop_steps/stops.py). This module imports nothing of Muxxy.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 # Who may press a step. A person is whoever may change the task's goal.
@@ -91,14 +92,21 @@ def spends(step: str) -> bool:
 
 def request_of(action: str, complexity: str | None = None, more: bool = False) -> str:
     """The request a send-back is, by what was asked of the Task API. more: it raises the task's limit."""
-    if action in (MERGES, RESTART):
-        return action
     if complexity == "high":
         return HIGH
+    if action in (MERGES, RESTART, REVIEW):
+        return action
     return MORE if more else RETRY
 
 
-def among(request: str, offered: tuple[str, ...]) -> bool:
+def among(request: str, offered: Iterable[str]) -> bool:
     """Whether one of the offered steps is sent as this request. A request names no step, so it is taken as offered when
-    any step it may be is."""
-    return any(STEPS[step].request == request for step in offered)
+    any step it may be is. REVIEW sends a pull request back through its checks, its review and its fixes, which is how the
+    Task Manager retries one and resolves its conflict."""
+    return any(_may_be(request, step) for step in offered)
+
+
+def _may_be(request: str, step: str) -> bool:
+    if request == REVIEW:
+        return STEPS[step].request == RETRY or step == RESOLVE_AND_MERGE
+    return STEPS[step].request == request
