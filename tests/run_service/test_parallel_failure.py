@@ -274,7 +274,8 @@ async def test_a_run_that_is_being_recorded_is_not_cut_short(env, monkeypatch): 
 
     # The activities that go on meanwhile keep the server's clock from skipping the wait before a run is started again.
     monkeypatch.setattr(workflows, "WORKER_RESTART_WAIT", timedelta(milliseconds=50))
-    await task.fail(env, task.beside, first=pause, workflow_runner=UnsandboxedWorkflowRunner())
+    # The wait for a slot asks again and again, so its history never rests. `pause` waits until it asks.
+    await task.fail(env, lambda _: task.there.is_set(), first=pause, workflow_runner=UnsandboxedWorkflowRunner())
 
     assert task.told() == {"run-1": ("harness_error", Decimal("1.20")), "run-2": ("", Decimal("1.20"))}
     assert task.recorded() == ["run-1", "run-2"]
