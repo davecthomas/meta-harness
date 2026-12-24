@@ -7,7 +7,7 @@ supervisor's. The row of a stopped task also keeps what the task waits on (`Wait
 the steps of a stopped task read.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -118,28 +118,36 @@ def acted(conn: psycopg.Connection, task_id: str, error: str = "") -> None:
 
 
 def save_waits(conn: psycopg.Connection, found: dict[str, Waits], others: list[str]) -> dict[str, dict[str, Any]]:
-    """Saves what each of these stopped tasks waits on, and takes it off `others`, which are not stopped. Returns the
-    steps saved before, of each task that had some."""
+    """Saves what each of these stopped tasks waits on, where it changed, and takes it off `others`, which are not
+    stopped. What GitHub answered stays with those: it names its stop, and the note on their start asks for it
+    (stop_steps/noted.py). Returns the steps saved before, of each task that had some."""
     with conn.transaction():
         rows = conn.execute(
-            "SELECT task_id, steps FROM supervisor.standing WHERE task_id = ANY(%s) AND steps IS NOT NULL FOR UPDATE",
+            "SELECT task_id, condition, about, answer, steps FROM supervisor.standing WHERE task_id = ANY(%s) FOR UPDATE",
             (list(found),),
         ).fetchall()
+        last = {
+            task_id: Waits(condition or "", about, answer, steps) for task_id, condition, about, answer, steps in rows
+        }
+        news = {
+            task_id: replace(found[task_id], answer=found[task_id].answer or was.answer)
+            for task_id, was in last.items()
+        }
         with conn.cursor() as cur:
             cur.executemany(
-                "UPDATE supervisor.standing SET condition = %s, about = %s, answer = coalesce(%s, answer), steps = %s "
-                "WHERE task_id = %s",
+                "UPDATE supervisor.standing SET condition = %s, about = %s, answer = %s, steps = %s WHERE task_id = %s",
                 [
-                    (each.condition, _json(each.about), _json(each.answer), _json(each.steps), task_id)
-                    for task_id, each in found.items()
+                    (each.condition or None, _json(each.about), _json(each.answer), _json(each.steps), task_id)
+                    for task_id, each in news.items()
+                    if each != last[task_id]
                 ],
             )
         conn.execute(
-            "UPDATE supervisor.standing SET condition = NULL, about = NULL, answer = NULL, steps = NULL "
-            "WHERE task_id = ANY(%s) AND condition IS NOT NULL",
+            "UPDATE supervisor.standing SET condition = NULL, about = NULL, steps = NULL "
+            "WHERE task_id = ANY(%s) AND steps IS NOT NULL",
             (others,),
         )
-    return dict(rows)
+    return {task_id: each.steps for task_id, each in last.items() if each.steps}
 
 
 def _json(value: dict[str, Any] | None) -> Jsonb | None:

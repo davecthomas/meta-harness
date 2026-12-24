@@ -123,9 +123,9 @@ class Next:
 
 def offered(stop: Stop | None, facts: Facts) -> Next:
     """What comes next for the task whose standing stop this is, from what was read of it."""
-    ended = _ended(stop, facts)
-    if ended is not None:
-        return ended
+    over = ended(stop, facts)
+    if over is not None:
+        return over
     found = _healthy(facts) if stop is None else _by_row(stop, facts)
     if "stops" in facts.unread:
         return replace(_draft(stop, facts), says=NOT_READ, who=WAIT, unread=("stops",), cancel=_cancelable(facts))
@@ -140,7 +140,7 @@ def offered(stop: Stop | None, facts: Facts) -> Next:
 # The rules that leave no step at all.
 
 
-def _ended(stop: Stop | None, facts: Facts) -> Next | None:
+def ended(stop: Stop | None, facts: Facts) -> Next | None:
     """What comes next for a task whose issue, goal or pull request ended its work. None when none did."""
     says, own, waits = "", "", ()
     if facts.left:

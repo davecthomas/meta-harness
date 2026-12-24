@@ -321,19 +321,62 @@ def read_together(
     tasks: Iterable[dict[str, Any]], events: Any, now: datetime | None = None
 ) -> tuple[Together, dict[str, Facts]]:
     """As `read`, with everything that was read of the tasks."""
+    from meta_harness.supervisor import ledger
     from meta_harness.work import Work
 
     stopped = {str(task["id"]): task for task in tasks if task.get("status") in stops.STOPPED}
     if not stopped:
         return Together(now or datetime.now(UTC), Heard(events, [])), {}
     holders, unheld = _part("goal", {}, lambda: _holders(stopped.values()))
-    with Work.for_deployment("what comes next for a stopped task").run():
-        together = Together(now or datetime.now(UTC), Heard(events, list(stopped)), holders)
+    together = Together(now or datetime.now(UTC), Heard(events, []), holders)
+    with Work.for_deployment("what comes next for a stopped task").run(), ledger.held(lambda: _tried(together)):
+        together.events.hear(list(stopped))
         _read_stops(together, {task_id: task.get("status_changed_at") for task_id, task in stopped.items()})
+        _part("issue", None, lambda: _size_each(together))
         together.known = {task_id: known(together.rows[task_id], story) for task_id, story in together.stories.items()}
         return together, {
             task_id: _facts(task, together, {unheld} if unheld else set()) for task_id, task in together.known.items()
         }
+
+
+def read_ended(tasks: Iterable[dict[str, Any]], now: datetime | None = None) -> dict[str, Facts]:
+    """What the task's row, its goal and its link say of each of these tasks that is stopped: enough to tell that its
+    goal ended, or that its issue left or was split (decide.ended), before its events, its runs or its spend are read."""
+    from meta_harness import db
+    from meta_harness.tasks import store
+
+    together = Together(now or datetime.now(UTC), Heard(None, []))
+    with db.session(autocommit=True) as conn:
+        rows = store.rows_of(conn, [str(task["id"]) for task in tasks])
+    together.rows = {task_id: row for task_id, row in rows.items() if row["status"] in stops.STOPPED}
+
+    def reads(row: dict[str, Any]) -> dict[str, Any]:
+        task = Known(row, Story([], [], []), None, [])
+        return _goal(task, together) | _issue(task, together)
+
+    found = {}
+    for task_id, row in together.rows.items():
+        says, _ = _part("goal", {}, lambda row=row: reads(row))
+        found[task_id] = replace(Facts(together.now, status=row["status"]), **says)
+    return found
+
+
+def _tried(together: Together) -> Any:
+    """What the record of remedies holds of the tasks that are read together and of their issues."""
+    from meta_harness.supervisor import ledger
+
+    refs = [str(row["external_ref"]) for row in together.rows.values() if row.get("external_ref")]
+    return together.once("tried", lambda: ledger.of(list(together.rows), refs))
+
+
+def _size_each(together: Together) -> None:
+    """Puts the size of its issue on each task's row, for what counts its turns (loop.over_turns)."""
+    from meta_harness.supervisor import loop
+
+    links = _links(together)
+    for row in together.rows.values():
+        link = links.get(str(row.get("external_ref") or "")) or {}
+        row[loop.SIZE] = link.get("size") if link.get("goal_id") == row.get("goal_id") else None
 
 
 def just_before(row: dict[str, Any], events: Any, at: datetime) -> tuple[Stop | None, Facts]:
@@ -531,11 +574,17 @@ def _goal_of(task: Known, together: Together) -> dict[str, Any] | None:
 
     goal_id = str(task.row.get("goal_id") or "")
 
-    def reads() -> dict[str, Any]:
+    def reads() -> dict[str, dict[str, Any]]:
+        ids = sorted({str(row["goal_id"]) for row in together.rows.values() if row.get("goal_id")})
         with db.session(autocommit=True) as conn:
-            return goals.get(conn, goal_id)
+            return goals.get_all(conn, ids)
 
-    return together.once(("goal", goal_id), reads) if goal_id else None
+    if not goal_id:
+        return None
+    found = together.once("goals", reads).get(goal_id)
+    if found is None:
+        raise goals.NotFound(goal_id)
+    return found
 
 
 def owner_of(task: Known, together: Together) -> str:
@@ -563,9 +612,9 @@ def _goal(task: Known, together: Together) -> dict[str, Any]:
     }
 
 
-def _issue(task: Known, together: Together) -> dict[str, Any]:
+def _links(together: Together) -> dict[str, dict[str, Any]]:
+    """The goal's link of each task's issue, by its ref."""
     from meta_harness import db
-    from meta_harness.planner import splits
     from meta_harness.planner import store as goals
 
     def reads() -> dict[str, dict[str, Any]]:
@@ -573,7 +622,14 @@ def _issue(task: Known, together: Together) -> dict[str, Any]:
         with db.session(autocommit=True) as conn:
             return goals.links_of(conn, refs)
 
-    link = together.once("links", reads).get(str(task.row.get("external_ref") or ""))
+    return together.once("links", reads)
+
+
+def _issue(task: Known, together: Together) -> dict[str, Any]:
+    from meta_harness.planner import splits
+    from meta_harness.planner import store as goals
+
+    link = _links(together).get(str(task.row.get("external_ref") or ""))
     if link is None:
         return {}
     goal, aside = _goal_of(task, together), bool(link.get("set_aside"))
@@ -627,12 +683,27 @@ def _reviews(task: Known, together: Together) -> dict[str, Any]:
         asked = [each for each in task.story.told if each.at > last and _asks_for_a_round(each)]
         # The approval keeps the last ask only, which may be the start that is looked back at: its event tells of one before.
         again = bool(together.started and asked and muxxy_devs.holds_changes())
-        found["review_passed"] = not (again or approvals.round_asked_after(task.id, last, before=together.now))
+        found["review_passed"] = not (
+            again or approvals.asked_after(_approvals(together).get(task.id), last, before=together.now)
+        )
     return {
         **found,
         "pushed": None not in (then, work) and then != work,
         "new_words": new_words,
     }
+
+
+def _approvals(together: Together) -> dict[str, dict[str, Any]]:
+    """What an approver said of each task, by its id. Nothing where changes wait for no approver."""
+    from meta_harness import db
+    from meta_harness.planner import muxxy_devs
+    from meta_harness.tasks import approvals
+
+    def reads() -> dict[str, dict[str, Any]]:
+        with db.session(approvals.KEEPS, autocommit=True) as conn:
+            return approvals.for_tasks(conn, list(together.rows))
+
+    return together.once("approvals", reads) if muxxy_devs.holds_changes() else {}
 
 
 def _asks_for_a_round(each: Told) -> bool:
@@ -750,7 +821,7 @@ def _models(task: Known, together: Together) -> dict[str, Any]:
     most, pinned = str(task.row.get("max_tier") or top), bool(task.row.get("pin"))
     owner = owner_of(task, together)
     reached = top in names and most in names and names.index(most) >= names.index(top)
-    may_go_up = reached and not pinned and together.once(("runs", owner), lambda: routing.runs_on(top, owner))
+    may_go_up = reached and not pinned and _runs_on(top, owner, together)
     stronger = may_go_up and not asked and routed in names and names.index(routed) < names.index(top)
     found = {
         "stronger": stronger,
@@ -765,6 +836,13 @@ def _models(task: Known, together: Together) -> dict[str, Any]:
     strongest = pinned or (bool(routed) and not stronger)
     too_big = again or (ran_out and too_large.larger(task.row, together.events, strongest))
     return {**found, "too_big": too_big}
+
+
+def _runs_on(tier: str, owner: str, together: Together) -> bool:
+    """Whether the owner's keys can run a model of the tier."""
+    from meta_harness.run_service import routing
+
+    return together.once(("runs", tier, owner), lambda: routing.runs_on(tier, owner))
 
 
 def tier_then(task: Known, names: list[str], given_up: bool) -> str:
@@ -874,13 +952,13 @@ def _key(task: Known, together: Together) -> dict[str, Any]:
     from meta_harness.run_service import routing
 
     owner = owner_of(task, together)
-    if task.row.get("pin"):
-        return {"has_key": routing.pin_runs_on(str(task.row["pin"]), owner)}
+    if pin := str(task.row.get("pin") or ""):
+        return {"has_key": together.once(("pin", pin, owner), lambda: routing.pin_runs_on(pin, owner))}
     names = together.once("tiers", routing.tier_names)
     routes = [str(each.says.get("tier") or "") for each in task.story.told if each.what == "task_routed"]
     ran = [str(run.get("tier") or "") for run in (task.stop.runs if task.stop else ())]
     tier = next((name for name in reversed([*routes, *ran]) if name in names), "")
-    return {"has_key": routing.runs_on(tier or routing.default_tier(), owner)}
+    return {"has_key": _runs_on(tier or routing.default_tier(), owner, together)}
 
 
 def _readable(task: Known, together: Together) -> dict[str, Any]:
@@ -892,7 +970,7 @@ def _readable(task: Known, together: Together) -> dict[str, Any]:
     assert task.stop is not None
     owner = owner_of(task, together)
     paid = user_keys_api.standing(owner)
-    keyed_at = _keyed_at(owner) if paid == user_keys_api.PROFILE else None
+    keyed_at = together.once(("keyed", owner), lambda: _keyed_at(owner)) if paid == user_keys_api.PROFILE else None
     if paid == user_keys_api.NONE or (paid == user_keys_api.PROFILE and keyed_at is None):
         return {"has_key": False}
     health = together.once("systems", outside.observed)
@@ -917,7 +995,7 @@ def _keyed_at(owner: str) -> datetime | None:
     return min(usable.values(), default=None)
 
 
-def _github(task: Known, _: Together) -> dict[str, Any]:
+def _github(task: Known, together: Together) -> dict[str, Any]:
     """Whether the connection the task uses works, as its last use left it. A task that uses none has nothing that says
     whether its access came back."""
     from meta_harness import acting
@@ -926,7 +1004,7 @@ def _github(task: Known, _: Together) -> dict[str, Any]:
     identity = acting.of_task_row(task.row)
     if not identity:
         return {"unread": {"github"}}
-    row = github_api.row_of(identity)
+    row = together.once(("github", identity), lambda: github_api.row_of(identity))
     return {"has_github": row is not None and row["state"] == "connected"}
 
 
@@ -934,7 +1012,9 @@ def _dev(task: Known, together: Together) -> dict[str, Any]:
     from meta_harness.planner import muxxy_devs
 
     goal = _goal_of(task, together)
-    return {"muxxy_dev": goal is not None and muxxy_devs.may_work(goal)}
+    if goal is None:
+        return {"muxxy_dev": False}
+    return {"muxxy_dev": together.once(("dev", goal["id"]), lambda: muxxy_devs.may_work(goal))}
 
 
 def _answer(task: Known, together: Together) -> dict[str, Any]:
@@ -977,40 +1057,72 @@ def _disk(*_: Any) -> dict[str, Any]:
 
 
 def _change(task: Known, together: Together) -> dict[str, Any]:
-    from meta_harness import db
-    from meta_harness.supervisor import first_change, loop, rules, standing
-    from meta_harness.tasks import store
+    change = _waits(task, together)
+    return {"change": replace(change, merged=_goes_by_a_merge(change) and _merged_since(task, together))}
 
-    assert task.stop is not None
-    then = task.then()
-    with db.session(autocommit=True) as conn:
-        open_issues = loop.open_waits(conn, then)
-        ids = [str(link["task_id"]) for _, link in open_issues if link and link.get("task_id")]
-        others = store.rows_of(conn, ids)
-        given_up = _given_up(conn, others)
-        before = together.once("before", lambda: standing.read(conn)) if open_issues else {}
-    # A task never waits for its own issue, which only it would close.
-    own = str(task.row.get("external_ref") or "")
-    waits = [ref for ref, _ in open_issues if ref != own]
-    how, name = loop.dependency(then, others, before) if waits else ("open", "")
-    way = name if how in rules.IN_THE_WAY else ""
-    if not way:
-        # Muxxy starts no task that a person canceled, so only a person's step closes its issue.
-        left = [ref for ref, link in open_issues if ref != own and link and link.get("task_id") in given_up]
-        way = left[0].removeprefix("github:") if left else ""
-    of_way = [str(link["task_id"]) for ref, link in open_issues if link and ref.removeprefix("github:") == way]
-    # The planner finds and files nothing for a task that a person canceled.
-    looks = task.newest.status != stops.CANCELED and first_change.due(_goal_of(task, together), then)
-    return {
-        "change": Change(
+
+def _goes_by_a_merge(change: Change) -> bool:
+    """Whether only a merge in the task's repo ends its wait. One whose every issue closed is over already."""
+    return not (change.closed or change.waits or change.looks)
+
+
+def _waits(task: Known, together: Together) -> Change:
+    """The issues that make the change the task needs, but for what merged since its stop."""
+    from meta_harness.supervisor import first_change, loop, rules, standing
+
+    def reads() -> Change:
+        then = task.then()
+        waited, others, given_up = together.once("waited", lambda: _waited(together))
+        open_issues = waited.open[task.id]
+        before = together.once("before", _all_standings) if open_issues else {}
+        # A task never waits for its own issue, which only it would close.
+        own = str(task.row.get("external_ref") or "")
+        waits = [ref for ref, _ in open_issues if ref != own]
+        how, name = loop.dependency(then, others, before, waited) if waits else ("open", "")
+        way = name if how in rules.IN_THE_WAY else ""
+        if not way:
+            # Muxxy starts no task that a person canceled, so only a person's step closes its issue.
+            left = [ref for ref, link in open_issues if ref != own and link and link.get("task_id") in given_up]
+            way = left[0].removeprefix("github:") if left else ""
+        of_way = [str(link["task_id"]) for ref, link in open_issues if link and ref.removeprefix("github:") == way]
+        return Change(
             waits=tuple(ref.removeprefix("github:") for ref in waits),
             closed=then.get("waits_on") is not None and not open_issues,
-            looks=looks,
-            merged=not waits and not looks and _merged_since(task, together.events),
+            # The planner finds and files nothing for a task that a person canceled.
+            looks=task.newest.status != stops.CANCELED and first_change.due(_goal_of(task, together), then),
             way=way,
             way_task=next((each for each in of_way if each in others and others[each]["status"] in stops.STOPPED), ""),
         )
-    }
+
+    def _all_standings() -> dict[str, Any]:
+        from meta_harness import db
+
+        with db.session(autocommit=True) as conn:
+            return standing.read(conn)
+
+    return together.once(("waits", task.id), reads)
+
+
+def _need_a_change(together: Together) -> list[Known]:
+    return [
+        each
+        for each in together.known.values()
+        if each.stop is not None and table.condition_of(each.stop) == conditions.CHANGE_NOT_MERGED
+    ]
+
+
+def _waited(together: Together) -> tuple[Any, dict[str, dict[str, Any]], set[str]]:
+    """For every task that needs another change first: the issues it waits on (loop.Waited), the tasks of those issues by
+    id, and which of these a person canceled."""
+    from meta_harness import db
+    from meta_harness.supervisor import loop
+    from meta_harness.tasks import store
+
+    waited = loop.Waited([each.then() for each in _need_a_change(together)])
+    links = [link for waits in waited.open.values() for _, link in waits]
+    with db.session(autocommit=True) as conn:
+        others = store.rows_of(conn, sorted({str(link["task_id"]) for link in links if link and link.get("task_id")}))
+        return waited, others, _given_up(conn, others)
 
 
 def _given_up(conn: Any, tasks: dict[str, dict[str, Any]]) -> set[str]:
@@ -1024,31 +1136,57 @@ def _no_events(*_: Any, **__: Any) -> dict[str, Any]:
     return {"events": []}
 
 
-def _merged_since(task: Known, events: Any) -> bool:
-    """Whether another task's pull request merged in this repo since the stop, by its merge's own event. The run that
-    merged tells of it at once. Whoever only found a merge says when it happened, and one that does not say so proves
-    nothing. One whose commit the stopped run began from is no news to it."""
+@dataclass(frozen=True)
+class Merge:
+    """A pull request that merged in a repo: its task's, when, and its commit."""
+
+    task_id: str
+    at: datetime
+    commit: str
+
+
+def _merged_since(task: Known, together: Together) -> bool:
+    """Whether another task's pull request merged in this repo since the stop. One whose commit the stopped run began
+    from is no news to it."""
+    assert task.stop is not None
+    at, repo = task.stop.at, str(task.row.get("repo") or "")
+    began_from = {run.get("base_sha") for run in task.stop.runs} - {None}
+    merges = together.once(("merges", repo), lambda: _merges(repo, together))
+    return any(each.at > at and each.task_id != task.id and each.commit not in began_from for each in merges)
+
+
+def _merges(repo: str, together: Together) -> list[Merge]:
+    """What merged in the repo since the oldest stop there that only a merge ends, by each merge's own event. The run
+    that merged tells of it at once. Whoever only found a merge says when it happened, and one that does not say so
+    proves nothing."""
     from meta_harness import db
     from meta_harness.planner import store as goals
 
-    assert task.stop is not None
-    at = task.stop.at
+    since = min(at for each in _need_a_change(together) if (at := _asks_since(each, repo, together)))
     with db.session(autocommit=True) as conn:
         # A merge that was only found moves no task that had ended before it.
         rows = conn.execute(
-            "SELECT id FROM tasks.task WHERE repo = %s AND id <> %s "
-            "AND (pr_url IS NOT NULL AND updated_at > %s OR id = ANY(%s))",
-            (task.row.get("repo"), task.id, at, goals.merges_found_since(conn, at)),
+            "SELECT id FROM tasks.task WHERE repo = %s AND (pr_url IS NOT NULL AND updated_at > %s OR id = ANY(%s))",
+            (repo, since, goals.merges_found_since(conn, since)),
         ).fetchall()
-    others = [task_id for (task_id,) in rows]
-    told = pages.for_tasks(events.read, others, event_type="pull_request_merged", since=at.isoformat())
-    began_from = {run.get("base_sha") for run in task.stop.runs} - {None}
-    for each in told:
+    merged = [task_id for (task_id,) in rows]
+    found = []
+    for each in pages.for_tasks(
+        together.events.read, merged, event_type="pull_request_merged", since=since.isoformat()
+    ):
         says = each.get("payload") or {}
-        merged_at = each["time_utc"] if each.get("source") == "run" else says.get("merged_at")
-        if merged_at and datetime.fromisoformat(str(merged_at)) > at and says.get("merge_sha") not in began_from:
-            return True
-    return False
+        if at := each["time_utc"] if each.get("source") == "run" else says.get("merged_at"):
+            found.append(Merge(each["task_id"], datetime.fromisoformat(str(at)), str(says.get("merge_sha") or "")))
+    return found
+
+
+def _asks_since(task: Known, repo: str, together: Together) -> datetime | None:
+    """Since when a merge in the repo ends the task's wait: its stop. None when none does."""
+    if task.stop is None or task.row.get("repo") != repo:
+        return None
+    # A task whose own issues could not be read asks nothing, and keeps no other from its answer.
+    change, _ = _part("change", None, lambda: _waits(task, together))
+    return task.stop.at if change is not None and _goes_by_a_merge(change) else None
 
 
 def _today(task: Known, together: Together) -> dict[str, Any]:

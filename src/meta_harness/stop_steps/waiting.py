@@ -56,8 +56,10 @@ class Question:
 
 @dataclass
 class Looked:
-    """What was read of the stopped tasks. questions: by task id. said: what GitHub answered of them on this pass."""
+    """What was read of the stopped tasks. ended: those that wait on nothing, as their issue, goal or split ended their
+    work. The rest is of the others. questions: by task id. said: what GitHub answered of them on this pass."""
 
+    ended: dict[str, Next]
     together: Together
     read: dict[str, Facts]
     before: dict[str, Next]
@@ -73,10 +75,14 @@ class Looked:
 
 def look(tasks: Iterable[dict[str, Any]], events: Any, now: datetime | None = None) -> Looked:
     """What comes next for each of these tasks that is stopped, from what Muxxy has recorded, and what GitHub is to be
-    asked of it."""
+    asked of it. A task whose goal ended, or whose issue left or was split, stays on the list for good, so nothing more
+    is read of it: its events, its runs and its spend would cost each pass more as it ends more goals."""
+    tasks = list(tasks)
     with Work.for_deployment("what stopped tasks wait on").run():
-        together, read = facts.read_together(tasks, events, now)
-        looked = Looked(together, read, _next(together, read, events), events)
+        says = {task_id: decide.ended(None, found) for task_id, found in facts.read_ended(tasks, now).items()}
+        ended = {task_id: comes for task_id, comes in says.items() if comes is not None}
+        together, read = facts.read_together([task for task in tasks if task["id"] not in ended], events, now)
+        looked = Looked(ended, together, read, _next(together, read, events), events)
     for task_id, comes in looked.before.items():
         stop = together.known[task_id].stop
         # Nothing starts a task whose issue, goal or pull request ended its work, so GitHub is not asked about it.
@@ -112,11 +118,14 @@ def save(looked: Looked, task_ids: Iterable[str], told: Collection[str]) -> set[
             )
             for task_id, comes in after.items()
         }
+        # What a task whose work ended stopped on is over, and no event about it is worth a look.
+        rows |= {task_id: standing.Waits("", None, None, _steps(comes)) for task_id, comes in looked.ended.items()}
+        before = looked.before | looked.ended
         with db.session(autocommit=True) as conn:
             last = standing.save_waits(conn, rows, [each for each in task_ids if each not in rows])
     changed = set()
     for task_id, row in rows.items():
-        unsaid = _steps(looked.before[task_id])
+        unsaid = _steps(before[task_id])
         # A row from before steps were saved says nothing of a change, so a deploy tells of none.
         if row.steps != unsaid or (task_id not in told and row.steps != last.get(task_id, unsaid)):
             changed.add(task_id)

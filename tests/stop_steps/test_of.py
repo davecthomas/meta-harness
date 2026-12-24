@@ -226,7 +226,7 @@ def test_a_review_that_an_approver_asked_to_have_again_passed_nothing(conn, monk
     _parks(conn, task_id)
     asked = {"round_asked_at": test_stops.NOW - timedelta(minutes=5)}
     monkeypatch.setattr(approvals.muxxy_devs, "holds_changes", lambda: True)
-    monkeypatch.setattr(approvals, "get", lambda conn, id_: asked)
+    monkeypatch.setattr(approvals, "for_tasks", lambda conn, ids: dict.fromkeys(ids, asked))
     assert not _facts(conn, task_id, _review(task_id, -10, "head")).review_passed
     assert _facts(conn, task_id, _review(task_id, -1, "head")).review_passed
     asked["round_asked_at"] = test_stops.NOW
@@ -244,7 +244,7 @@ def test_a_review_asked_for_before_the_start_that_is_looked_back_at_counts_when_
     row, at = store.rows_of(conn, [task_id])[task_id], test_stops.NOW + timedelta(minutes=1)
     held = [True]
     monkeypatch.setattr(approvals.muxxy_devs, "holds_changes", lambda: held[0])
-    monkeypatch.setattr(approvals, "get", lambda conn, id_: {"round_asked_at": at})
+    monkeypatch.setattr(approvals, "for_tasks", lambda conn, ids: dict.fromkeys(ids, {"round_asked_at": at}))
 
     def passed(*events: dict[str, Any]) -> bool:
         return facts.just_before(row, _Events(_review(task_id, -10, "head"), *events), at)[1].review_passed
@@ -726,7 +726,7 @@ def test_many_tasks_are_read_together(conn, monkeypatch):
         _ends(conn, task_id)
     counts: dict[str, int] = {}
     for module, name in (
-        (goals, "get"),
+        (goals, "get_all"),
         (goals, "links_of"),
         (membership, "gone"),
         (admission, "kill_switch_state"),
