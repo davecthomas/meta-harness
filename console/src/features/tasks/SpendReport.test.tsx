@@ -54,6 +54,19 @@ test("the spend tab shows each run's kind, turns, tokens and cost, marks the mos
   expect(totals).toContain("8.7M tokens in (86% from the cache)");
 });
 
+test.each([
+  ["canceled", { decision: "canceled", usd: "2.40", turns: 7 }],
+  ["canceled", { decision: "canceled", usd: "0", turns: null }],
+  ["failed", { decision: "final", usd: "2.40", turns: null }],
+  ["failed", { decision: "next_candidate", usd: "0", turns: 7 }],
+  ["did not start", { decision: "final", usd: "0", turns: null }],
+  ["did not start", { usd: "0", turns: 0 }],
+])("a run with no result reads %s for %o", async (reads, { usd, ...ended }) => {
+  show({ ...SPEND, runs: [run(1, "task", usd, { status: null, end_reason: null, ...ended })] });
+  const cells = (await screen.findByTestId("spend-run-1")).querySelectorAll("td");
+  expect(cells[cells.length - 1].textContent).toBe(reads);
+});
+
 test("the writing pass's cost is named beside the runs', with the total the Costs page gives", async () => {
   show(SPEND);
   await screen.findByTestId("spend-run-1");

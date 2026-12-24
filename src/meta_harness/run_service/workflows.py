@@ -4031,11 +4031,11 @@ class RunTask:
     async def _record_canceled(
         self, run_id: str, candidate: Candidate, limit: Decimal, attempt: int, tier: str | None, end: str = ""
     ) -> None:
-        """Counts a run canceled with its workflow, or stopped beside an attempt that failed, once: cleanup_run stops it and reads what it spent, kept when
-        run_harness revoked its grant, and a Task API task records it as its attempt, which its goal's spend adds
-        up. A cleanup that fails leaves the cost unknown, so the run counts its whole spend limit. The record
-        waits out an outage (RUN_COST_RETRY). A record refused for good is logged, and the task still ends
-        canceled. end: what the run had ended on by itself when the cancel came (_ends)."""
+        """Counts a run canceled with its workflow, or stopped beside an attempt that failed, once: cleanup_run stops it
+        and reads what it spent, kept when run_harness revoked its grant, and a Task API task records it as its attempt,
+        which its goal's spend adds up. A cleanup that fails leaves the cost unknown, so the run counts its whole spend
+        limit. The record waits out an outage (RUN_COST_RETRY). A record refused for good is logged, and the task still
+        ends as it was to. end: what the run had ended on by itself when it was stopped (_ends)."""
         if run_id in self._canceled_runs:
             return
         self._canceled_runs.add(run_id)
