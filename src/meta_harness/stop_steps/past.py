@@ -272,7 +272,7 @@ def _cases(kind: Kind) -> Iterator[tuple[Stop, Facts]]:
             "has_key": over,
             "has_github": over,
             "muxxy_dev": over,
-            "limit_raised": over,
+            "answered_over": over,
             "checks_passed": over,
             "new_words": over,
             "disk_gb": 2 if over else 1,

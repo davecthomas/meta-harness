@@ -29,6 +29,8 @@ ISSUE_LEFT, GOAL_CANCELED, GOAL_MET, GOAL_WAITS = "issue_left", "goal_canceled",
 SPLIT, SPLITTING, MERGED, PULL_CLOSED = "split", "splitting", "merged", "pull_closed"
 SWITCHED_OFF, SYSTEM_DOWN, NOT_READ = "switched_off", "system_down", "not_read"
 HEALTHY, NEW_TASK, NO_ROOM = "healthy", "new_task", "no_room"
+# Those that leave no step at all.
+ENDS = (ISSUE_LEFT, GOAL_CANCELED, GOAL_MET, SPLITTING, SPLIT, MERGED)
 
 # The conditions that stop any run until somebody gives what is missing.
 _MISSING = (

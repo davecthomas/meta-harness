@@ -9,6 +9,7 @@ from typing import Any
 import goal_rows
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from meta_harness import db, outside, stop_steps
 from meta_harness.planner import store as goals
@@ -494,22 +495,26 @@ def test_a_task_that_used_no_connection_says_nothing_of_one(conn):
     assert (found.own, found.names) == ("", (steps.RECONNECT_GITHUB,)) and "github" in found.unread
 
 
-def test_a_check_limit_counts_as_raised_only_when_it_was_seen_since_the_stop(conn):
+def test_what_github_said_counts_only_for_the_stop_and_the_condition_it_was_asked_of(conn):
     _, _, task_id = _held(conn)
     _parks(conn, task_id, "check_limit_low")
+    stopped = _of(conn, task_id).stop
+    conn.execute(
+        "INSERT INTO supervisor.standing (task_id, owner, situation, reason) VALUES (%s, 'supervisor', 'x', 'x')",
+        (task_id,),
+    )
 
-    def own(minutes: int) -> tuple[str, bool]:
-        conn.execute("DELETE FROM supervisor.standing WHERE task_id = %s", (task_id,))
-        conn.execute(
-            "INSERT INTO supervisor.standing (task_id, owner, situation, reason, checked_at) "
-            "VALUES (%s, 'supervisor', 'check_limit_raised', 'x', now() + make_interval(mins => %s))",
-            (task_id, minutes),
-        )
+    def own(at: datetime, condition: str, over: bool) -> tuple[str, bool]:
+        said = {"stop": at.isoformat(), "condition": condition, "over": over}
+        conn.execute("UPDATE supervisor.standing SET answer = %s WHERE task_id = %s", (Jsonb(said), task_id))
         found = _of(conn, task_id)
-        return found.own, "limit" in found.unread
+        return found.own, "answer" in found.unread
 
-    assert "limit" in _of(conn, task_id).unread
-    assert own(-5) == ("", True) and own(5) == (steps.RERUN_CHECK, False)
+    assert "answer" in _of(conn, task_id).unread, "GitHub was not asked yet"
+    assert own(stopped.at, "check_limit_low", True) == (steps.RERUN_CHECK, False)
+    assert own(stopped.at, "check_limit_low", False) == ("", False)
+    assert own(stopped.at - timedelta(minutes=5), "check_limit_low", True) == ("", True)
+    assert own(stopped.at, "conflict", True) == ("", True)
 
 
 def test_a_github_connection_that_works_again_starts_the_task(conn, monkeypatch):

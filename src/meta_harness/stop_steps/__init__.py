@@ -23,10 +23,16 @@ def of(tasks: Iterable[dict[str, Any]], events: Any = None, now: datetime | None
     tasks: their rows, as the Task API serves them. events: the event client, else this service's own. It reads the
     database and the events, so a caller in an async function gives it a thread."""
     from meta_harness import clients
-    from meta_harness.stop_steps import decide, facts
+    from meta_harness.stop_steps import facts
 
     events = events or clients.events("stop_steps")
-    read = facts.read(tasks, events, now)
+    return offers(facts.read(tasks, events, now), events, now)
+
+
+def offers(read: dict[str, tuple[Stop | None, Facts]], events: Any, now: datetime | None) -> dict[str, Next]:
+    """What comes next for each of these tasks, from what was read of it."""
+    from meta_harness.stop_steps import decide
+
     blocking = {found.change.way_task for _, found in read.values() if found.change.way_task}
     helped = _with_steps(blocking, events, now) if blocking else set()
     return {task_id: decide.offered(stop, _linked(found, helped)) for task_id, (stop, found) in read.items()}
