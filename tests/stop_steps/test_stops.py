@@ -575,6 +575,32 @@ def test_a_stop_nothing_recorded_on_a_task_with_older_ones_is_read_and_logged_as
     assert task_id in error and "nothing recorded that stop" in error
 
 
+def test_a_canceled_task_is_read_from_its_saved_stops_and_from_what_its_runs_did_since(conn, caplog):
+    task_id = _failed(conn, "sandbox_broke")
+    store.requeue(conn, task_id, "retry", None, "pat")
+    store.set_status(conn, task_id, "running")
+    # A canceled run from before its turns were counted: only its events say that it got to work.
+    run = _run(conn, task_id, 1, 5, turns=None)
+    store.set_status(conn, task_id, "canceled", "stop")
+    log = _Events(*(_event(task_id, "turn_finished", 2 + n, run) for n in range(3)))
+
+    worked = stops.read(conn, log.read, [task_id])[task_id]
+    unsaid = stops.read(conn, _Events().read, [task_id])[task_id]
+
+    assert worked.stops == unsaid.stops == _stops(conn, task_id) and len(worked.stops) == 2
+    assert [(ran.id, ran.turns) for ran in worked.runs] == [(run, 3)]
+    assert stops.standing(*worked) is None, "the run got past the sandbox that broke"
+    assert stops.standing(*unsaid) == worked.stops[0], "nothing says that it did"
+    assert _errors(caplog) == []
+
+
+def test_a_healthy_task_that_was_canceled_has_no_stop_that_stands(conn):
+    task_id = _running(conn)
+    store.set_status(conn, task_id, "canceled", "stop")
+    story = stops.read(conn, _Events().read, [task_id])[task_id]
+    assert [stop.status for stop in story.stops] == ["canceled"] and stops.standing(*story) is None
+
+
 def test_a_task_that_goes_on_has_no_story(conn):
     task_id = _failed(conn)
     store.requeue(conn, task_id, "retry", None, "pat")

@@ -382,6 +382,16 @@ async def test_a_status_says_where_its_pull_request_stands_and_its_last_commit_t
     ]
 
 
+async def test_a_base_brought_in_again_and_again_before_the_merge_is_no_new_work(env):  # noqa: F811
+    again = [("head_changed", "c8", "same"), ("head_changed", "c9", "same"), "merged"]
+    script = Script(verdicts=[CLEAN], auto_merge=True, merges=again)
+
+    result, statuses = await _resume(env, script, "review", _open(), goal_id="g-1")
+
+    assert result.outcome == "merged"
+    assert (statuses[-1].pull_head, statuses[-1].work_sha) == ("c9", "c5")
+
+
 def test_a_resume_reads_its_last_commit_of_work_and_goes_on_from_the_head_when_no_stop_says(monkeypatch, caplog):
     def work_at(conn, task_id: str, pr_url: str, head: str) -> str:
         if task_id == "t-lost":
