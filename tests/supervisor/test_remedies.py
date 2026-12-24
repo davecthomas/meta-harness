@@ -523,4 +523,11 @@ def test_the_record_as_of_a_moment_leaves_out_what_was_written_since():
 
     with ledger.as_of(at):
         assert counts() == (1, 1, 3, "before")
+        with db.connect(autocommit=True) as conn:
+            conn.execute("UPDATE supervisor.remedy SET created_at = created_at - interval '3 hours'")
+        with ledger.as_of(at - timedelta(hours=3)):
+            assert counts() == (1, 1, 3, "before"), "a refusal is as old as it was at that moment"
+            assert ledger.refused_in_a_row(task_id, "split") == 1
+        with db.connect(autocommit=True) as conn:
+            conn.execute("UPDATE supervisor.remedy SET created_at = created_at + interval '3 hours'")
     assert counts() == (2, 2, 7, "since"), "and outside it the record is read as it is now"

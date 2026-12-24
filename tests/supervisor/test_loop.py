@@ -1094,7 +1094,7 @@ class _Temporal:
             self.sent.append((run_id or self.ran[-1], "cancel", reason))
 
         async def describe() -> Any:
-            return SimpleNamespace(run_id=self.ran[-1])
+            return SimpleNamespace(run_id=self.ran[-1], status=None)
 
         return SimpleNamespace(signal=signal, cancel=cancel, describe=describe)
 
@@ -1123,6 +1123,22 @@ async def test_where_the_pull_request_stood_reaches_the_workflow_before_its_canc
         assert await _reached(monkeypatch, temporal).end_at_pull_request("t-1", "closed", _CLOSED, stands)
         sent.append(temporal.sent)
     assert sent == [[("run-1", "pull_stood", ["h1", "w1"]), cancel], [cancel], [cancel]]
+
+
+@pytest.mark.parametrize("state", ["merged", "closed"])
+async def test_the_run_that_was_found_running_is_the_one_canceled_however_long_the_reads_after_it_take(
+    monkeypatch, state: str
+):
+    """The Task Manager reads the pull request between the two, and the task may start again meanwhile."""
+    temporal = _Temporal()
+    workflows = _reached(monkeypatch, temporal)
+    assert await workflows.state("t-1") == "running"
+    temporal.ran.append("run-2")
+    assert not await workflows.end_at_pull_request("t-1", state, _CLOSED, None if state == "merged" else _stands)
+    assert [each for each in temporal.sent if each[0] == "run-2" or each[1] == "cancel"] == []
+    assert await workflows.state("t-1") == "running", "the next pass finds the new one"
+    assert await workflows.end_at_pull_request("t-1", state, _CLOSED, None)
+    assert [each[:2] for each in temporal.sent][-1] == ("run-2", "cancel")
 
 
 @pytest.mark.parametrize("when", ["it is read", "it is told"])

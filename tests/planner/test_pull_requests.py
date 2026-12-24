@@ -303,7 +303,8 @@ async def test_a_failed_tasks_pull_request_a_person_merged_closes_the_task_as_me
     task whose pull request merged holds its work on the base: it closes as merged, its timeline names who merged it,
     and nobody is asked. One whose pull request closed without merging stays failed."""
     tasks = Tasks(_task("t-f", 31, "failed"), _task("t-x", 32, "failed"))
-    merged = PullRequest(REPO, 31, _url(31), "merged", "h31", "m31", base="main", merged_by="rob-gh")
+    at = "2026-12-20T10:00:00Z"
+    merged = PullRequest(REPO, 31, _url(31), "merged", "h31", "m31", base="main", merged_by="rob-gh", ended_at=at)
     host = Host({31: merged, 32: _pull(32, "closed")})
     events = Events()
 
@@ -314,6 +315,7 @@ async def test_a_failed_tasks_pull_request_a_person_merged_closes_the_task_as_me
     assert result.merged == ["t-f"] and result.ended == ["t-x"]
     [found] = [e for e in events.events if e["task_id"] == "t-f"]
     assert found["event_type"] == "pull_request_merged" and found["payload"]["merged_by"] == "rob-gh"
+    assert found["payload"]["merged_at"] == at, "the event's own time is when it was found"
 
 
 async def test_a_failed_task_whose_merge_was_recorded_already_closes_without_reading_github_again(ends):

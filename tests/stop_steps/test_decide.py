@@ -244,13 +244,13 @@ def test_only_a_later_pass_of_the_same_change_clears_a_security_refusal():
 
 def test_a_fix_of_what_a_security_review_refused_that_changed_nothing_leaves_it_refused():
     # The verdict's own event may come later than the stop, or never.
-    def insecure(asked: str, *told: Told) -> bool:
-        stop = stopped(
-            "fix_changed_nothing", True, 10, reason_kind="fix_changed_nothing", reason_facts={"asked": asked}
-        )
+    def insecure(asked: str, *told: Told, kind: str = "fix_changed_nothing") -> bool:
+        cause = "fix_changed_nothing"
+        stop = replace(stopped(cause, True, 10, reason_facts={"asked": asked}), reason_kind=kind, cause=cause)
         return reviewed(told, stop, "h")["insecure"]
 
     assert insecure("security") and not insecure("findings")
+    assert insecure("security", kind="merge_fix_unresolved"), "in the pull request of a merge's own fix too"
     assert not insecure("security", _told(15, "security_reviewed", subject="pull:b", passed=True))
 
 

@@ -2983,8 +2983,13 @@ class RunTask:
                 # task, at every level, and the Task Manager spends no try on it.
                 if not (self._why and self._why[0] in ("security_refused", *failures.HELD_KINDS.values())):
                     # The cause the fix's own loop ended on, which the table reads (failures.RECORDS_CAUSE).
-                    cause = failures.wrapped_cause(*(self._why or ("", {})))
-                    self._because("merge_fix_unresolved", checks=failed, cause=cause, **_pr_facts(merged_pr))
+                    why, facts = self._why or ("", {})
+                    cause = failures.wrapped_cause(why, facts)
+                    # What a fix that changed nothing was asked for: a refusal of the security review still stands.
+                    asked = facts.get("asked") if cause == "fix_changed_nothing" else None
+                    self._because(
+                        "merge_fix_unresolved", checks=failed, cause=cause, asked=asked, **_pr_facts(merged_pr)
+                    )
                 return outcome, f"the fix for {names} after {merged_pr}: {reason}"
 
     async def _review_hold(self, loop: "_Loop", round_no: int, findings: list[dict], minutes: int) -> list[dict]:

@@ -103,9 +103,9 @@ def refused_in_a_row(task_id: str, remedy: str) -> int:
     with db.session(autocommit=True) as conn:
         rows = conn.execute(
             "SELECT outcome, error FROM supervisor.remedy WHERE task_id = %s AND remedy = %s "
-            "AND created_at > now() - make_interval(hours => %s) AND created_at < coalesce(%s::timestamptz, 'infinity') "
-            "ORDER BY id DESC LIMIT %s",
-            (task_id, remedy, REFUSED_WITHIN_HOURS, _until.get(), REFUSALS + 1),
+            "AND created_at > coalesce(%s::timestamptz, now()) - make_interval(hours => %s) "
+            "AND created_at < coalesce(%s::timestamptz, 'infinity') ORDER BY id DESC LIMIT %s",
+            (task_id, remedy, _until.get(), REFUSED_WITHIN_HOURS, _until.get(), REFUSALS + 1),
         ).fetchall()
     count = 0
     for outcome, error in rows:

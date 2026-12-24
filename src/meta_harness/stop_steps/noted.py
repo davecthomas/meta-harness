@@ -55,8 +55,10 @@ async def _worked_out(events: Any, start: Answered) -> None:
 
 
 def _note(events: Any, start: Answered) -> None:
+    from meta_harness.tasks import store
+
     with Work.for_deployment("the step that started a stopped task").run():
-        offered = _offered(start, *facts.just_before(start.before, events, start.at))
+        offered = _offered(start, *facts.just_before(store.as_got(start.before), events, start.at))
         if offered is None:
             return
         with db.session(autocommit=True) as conn:

@@ -118,7 +118,7 @@ class Facts:
 
 
 # The events read beside those `stops.read` reads.
-_ALSO = ("security_reviewed", "task_routed")
+_ALSO = ("security_reviewed", "task_routed", "approval_review_asked")
 # Those that today's rules read again for each task.
 _COUNTED = ("attempt_finished", "run_finished")
 # How often a task that moves while it is read is read again.
@@ -178,13 +178,18 @@ class Heard:
                 self._told[event["task_id"]].append(event)
 
     def _from_the_client(self, from_position: int, limit: int, **filters: str) -> dict[str, Any]:
-        """As the event client reads, up to the moment asked for. A page with an event from after it is the last one that
-        says anything, so whoever reads page after page may stop at it."""
+        """As the event client reads, up to the moment asked for. An event may arrive late, after ones of a later time. So
+        this reads on until the page is full or nothing is left, as whoever reads page after page stops at a short one."""
         page = self._live.read(from_position, limit, **filters)
         if self._until is None:
             return page
-        told = [each for each in page["events"] if datetime.fromisoformat(str(each["time_utc"])) < self._until]
-        return {**page, "events": told}
+        told: list[dict[str, Any]] = []
+        found = page["events"]
+        while True:
+            told += [each for each in found if datetime.fromisoformat(str(each["time_utc"])) < self._until]
+            if len(found) < limit or len(told) >= limit:
+                return {**page, "events": told[:limit]}
+            found = self._live.read(found[-1]["position"], limit, **filters)["events"]
 
     def _of(self, batch: list[str], **filters: str) -> list[dict[str, Any]]:
         found, missed = _part("events", [], lambda: pages.for_tasks(self._from_the_client, batch, **filters))
@@ -593,6 +598,7 @@ def _reviews(task: Known, together: Together) -> dict[str, Any]:
     """What the pull request's reviews and checks came to at its current commit, from its events, and what the task's row
     says changed since the stop: its pull request's work, or the issue's words it was made again from. What the tracker
     says now is in no record."""
+    from meta_harness.planner import muxxy_devs
     from meta_harness.tasks import approvals
 
     newest, stop, row = task.newest, task.stop, task.row
@@ -605,7 +611,10 @@ def _reviews(task: Known, together: Together) -> dict[str, Any]:
     if found["review_passed"]:
         # As the workflow reads it: what an approver asked to have read again does not stand (resume_activities.py).
         last = max(each.at for each in task.story.told if each.what == "pull_request_reviewed")
-        found["review_passed"] = not approvals.round_asked_after(task.id, last, before=together.now)
+        asked = [each for each in task.story.told if each.what == "approval_review_asked" and each.at > last]
+        # The approval keeps the last ask only, which may be the start that is looked back at: its event tells of one before.
+        again = bool(together.started and asked and muxxy_devs.holds_changes())
+        found["review_passed"] = not (again or approvals.round_asked_after(task.id, last, before=together.now))
     return {
         **found,
         "pushed": None not in (then, work) and then != work,
@@ -647,7 +656,10 @@ def _insecure(told: Iterable[Told], stop: Stop | None) -> bool:
     recorded = stop is not None and (
         "insecure_no_round" in (stop.cause, stop.reason_kind)
         or stop.reason_kind == "security_refused"
-        or (stop.reason_kind == "fix_changed_nothing" and (stop.reason_facts or {}).get("asked") == "security")
+        or (
+            "fix_changed_nothing" in (stop.cause, stop.reason_kind)
+            and (stop.reason_facts or {}).get("asked") == "security"
+        )
     )
     verdicts = [each for each in told if each.what == "security_reviewed"]
     if stop is not None and recorded:
@@ -874,15 +886,16 @@ def _readable(task: Known, together: Together) -> dict[str, Any]:
 
 
 def _keyed_at(owner: str) -> datetime | None:
-    """Since when these keys of a user's own pay for a model that reads failures, None when none of them does. Where the
-    configuration names no such model, any key counts."""
+    """Since when these keys of a user's own pay for a model that reads failures (supervisor/diagnose.py), None when none
+    of them does."""
     from meta_harness.config import ai_models
-    from meta_harness.planner import user_keys_api
+    from meta_harness.planner import updates, user_keys_api
     from meta_harness.run_service import routing
 
     keys = {provider: datetime.fromisoformat(key["set_at"]) for provider, key in user_keys_api.held(owner).items()}
-    needs = {routing.provider_of(model.partition(":")[0]) for model in ai_models.call_models("report") or ()}
-    usable = keys if not needs or None in needs else {name: at for name, at in keys.items() if name in needs}
+    models = ai_models.call_models("report") or [updates.settings()["model"]]
+    needs = {routing.provider_of(str(model).partition(":")[0]) for model in models}
+    usable = keys if None in needs else {name: at for name, at in keys.items() if name in needs}
     return min(usable.values(), default=None)
 
 
@@ -978,8 +991,9 @@ def _no_events(*_: Any, **__: Any) -> dict[str, Any]:
 
 
 def _merged_since(task: Known, events: Any) -> bool:
-    """Whether another task's pull request merged in this repo since the stop, by its merge's own event. A merge that a
-    sweep found is as old as when it was found, but one whose commit the stopped run began from is no news to it."""
+    """Whether another task's pull request merged in this repo since the stop, by its merge's own event. The run that
+    merged tells of it at once. Whoever only found a merge says when it happened, and one that does not say so proves
+    nothing. One whose commit the stopped run began from is no news to it."""
     from meta_harness import db
 
     assert task.stop is not None
@@ -992,11 +1006,12 @@ def _merged_since(task: Known, events: Any) -> bool:
     others = [task_id for (task_id,) in rows]
     told = pages.for_tasks(events.read, others, event_type="pull_request_merged", since=at.isoformat())
     began_from = {run.get("base_sha") for run in task.stop.runs} - {None}
-    return any(
-        datetime.fromisoformat(str(each["time_utc"])) > at
-        and (each.get("payload") or {}).get("merge_sha") not in began_from
-        for each in told
-    )
+    for each in told:
+        says = each.get("payload") or {}
+        merged_at = each["time_utc"] if each.get("source") == "run" else says.get("merged_at")
+        if merged_at and datetime.fromisoformat(str(merged_at)) > at and says.get("merge_sha") not in began_from:
+            return True
+    return False
 
 
 def _today(task: Known, together: Together) -> dict[str, Any]:

@@ -173,6 +173,8 @@ class TemporalWorkflows:
 
     def __init__(self) -> None:
         self._client = None
+        # The run that each task's workflow was in when it was last read as running, which what is decided of it is for.
+        self._ran: dict[str, str] = {}
 
     async def state(self, task_id: str) -> str:
         from temporalio.client import WorkflowExecutionStatus
@@ -195,7 +197,11 @@ class TemporalWorkflows:
             outside.gave_up("temporal", str(err))
             return "unknown"
         outside.worked("temporal")
-        return "running" if described.status in (None, WorkflowExecutionStatus.RUNNING) else "ended"
+        if described.status not in (None, WorkflowExecutionStatus.RUNNING):
+            self._ran.pop(task_id, None)
+            return "ended"
+        self._ran[task_id] = described.run_id
+        return "running"
 
     async def end_at_pull_request(self, task_id: str, state: str, pr_url: str, stands: Stands | None) -> bool:
         """Cancels the task's RunTask workflow with a reason that names its pull request's end (pulls.cancel_reason).
@@ -203,8 +209,8 @@ class TemporalWorkflows:
         the pull request stood goes ahead of the cancel as a signal of its own: a worker from before it ignores that
         one, and still reads the reason. The cancel goes out whatever becomes of that signal.
 
-        Reading and telling it take a while, and a task that starts again has a workflow of the same id. So both go to
-        the run that was there before the read, and never to one that began since."""
+        A task that starts again has a workflow of the same id. So both go to the run that `state` found, which the
+        pull request was then read for, and never to one that began since."""
         from temporalio.service import RPCError, RPCStatusCode
 
         from meta_harness.run_service import start
@@ -212,12 +218,10 @@ class TemporalWorkflows:
         try:
             if self._client is None:
                 self._client = await start.client()
-            workflow = self._client.get_workflow_handle(task_id)
-            if stands is not None:
-                run_id = (await workflow.describe()).run_id
-                workflow = self._client.get_workflow_handle(task_id, run_id=run_id)
-                if (stood := await stands()) is not None:
-                    await _say_stood(workflow, stood)
+            run_id = self._ran.pop(task_id, None) or (await self._client.get_workflow_handle(task_id).describe()).run_id
+            workflow = self._client.get_workflow_handle(task_id, run_id=run_id)
+            if stands is not None and (stood := await stands()) is not None:
+                await _say_stood(workflow, stood)
             await workflow.cancel(reason=pulls.cancel_reason(state, pr_url))
         except RPCError as err:
             if err.status == RPCStatusCode.NOT_FOUND:

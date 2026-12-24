@@ -458,9 +458,7 @@ def renew(
         renewed = _remake(cur, task_id, task, row, reason, "review" if row["pr_url"] else None)
         # New words are what the table of a stopped task's steps waits for, so nobody asks whether it offered those.
         same = task.words is not None and task.words == row["words"]
-        stops.answer(
-            conn, task_id, _answers(renewed["resume"]), person or stops.MUXXY, _jsonable(row) if same else None
-        )
+        stops.answer(conn, task_id, _answers(renewed["resume"]), person or stops.MUXXY, row if same else None)
         return renewed, row["status"]
 
 
@@ -508,6 +506,11 @@ def rows_of(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, dict]:
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(f"SELECT {_STOPPED_AS} FROM tasks.task WHERE id = ANY(%s)", (task_ids,))
         return {row["id"]: _jsonable(row) for row in cur.fetchall()}
+
+
+def as_got(row: dict[str, Any]) -> dict[str, Any]:
+    """A row of `_moving`'s as `rows_of` gives it, for a reader that has it once its lock is gone."""
+    return _jsonable(dict(row))
 
 
 def hold(conn: psycopg.Connection, task_id: str) -> dict:
@@ -1127,7 +1130,7 @@ def requeue(
         sent = cur.fetchone()
         # Its own limit, or the one a task with none runs with.
         more = limits is not None and max_usd is not None and max_usd > Decimal(task_activities.limit_of(row, limits))
-        stops.answer(conn, task_id, _answers(resume, complexity, more), actor, _jsonable(row))
+        stops.answer(conn, task_id, _answers(resume, complexity, more), actor, row)
         return _jsonable(sent), row["status"]
 
 
@@ -1215,7 +1218,7 @@ def drive(
             ),
         )
         sent = cur.fetchone()
-        stops.answer(conn, task_id, _answers(resume, complexity), stops.MUXXY, _jsonable(row))
+        stops.answer(conn, task_id, _answers(resume, complexity), stops.MUXXY, row)
         return _jsonable(sent), row["status"]
 
 

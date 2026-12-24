@@ -680,12 +680,8 @@ def read(
         tasks = {row["id"]: row for row in cur.fetchall()}
     stops = saved(conn, tasks)
     unsaved = {}
-    # The runs a saved stop keeps with something missing. One with its limits is from after these columns, and lacks
-    # only what it never had.
-    lacking = {}
     for task_id, task in tasks.items():
         known = stops.setdefault(task_id, [])
-        lacking |= {run["id"]: task_id for stop in known for run in stop.runs if run["id"] not in stop.limits}
         if known and known[-1].at >= task["status_changed_at"] and known[-1].status == task["status"]:
             continue
         unsaved[task_id] = _last_runs(conn, task)
@@ -702,19 +698,12 @@ def read(
     runs = runs_of(conn, heard)
     unsaid = [task_id for task_id in heard if unsaid_turns(runs.get(task_id, ()))]
     unsaid += [task_id for task_id, ran in unsaved.items() if any(_lacks(run) for run in ran)]
-    old = {run["id"]: run for run in _named(conn, list(lacking)) if _lacks(run)}
-    unsaid += [lacking[run_id] for run_id in old]
+    old = _old_runs(conn, stops)
+    unsaid += [task_id for task_id, _ in old.values()]
     used = _used_by(events_of(events, unsaid, USED))
+    stops = _with_use(stops, old, used)
 
     for task_id, known in stops.items():
-        for index, stop in enumerate(known):
-            runs_then = [
-                _used(_filled(old[run["id"]], used))
-                if run["id"] in old
-                else run | {"turns": _turns(run["id"], run["turns"], used)}
-                for run in stop.runs
-            ]
-            known[index] = replace(stop, runs=runs_then)
         if task_id in unsaved:
             known.append(_built(tasks[task_id], [_filled(run, used) for run in unsaved[task_id]]))
     told = events_of(events, heard, tuple(dict.fromkeys((*TOLD, *also))))
@@ -834,7 +823,10 @@ def history(
         cur.execute(f"SELECT {_TASK} FROM tasks.task WHERE id = ANY(%s)", (list(task_ids),))
         tasks = {row["id"]: row for row in cur.fetchall()}
     rows, runs = saved(conn, tasks), runs_of(conn, list(tasks))
-    used = _used_by(events_of(events, [each for each in tasks if unsaid_turns(runs.get(each, ()))], USED))
+    old = _old_runs(conn, rows)
+    unsaid = [each for each in tasks if unsaid_turns(runs.get(each, ()))] + [task_id for task_id, _ in old.values()]
+    used = _used_by(events_of(events, unsaid, USED))
+    rows = _with_use(rows, old, used)
     told = events_of(events, list(tasks), tuple(dict.fromkeys((*TOLD, *also))))
     found = {}
     for task_id, task in tasks.items():
@@ -854,18 +846,22 @@ def history(
 def _answered(before: Sequence[Stop], saved: Sequence[Stop], told: Sequence[Told]) -> list[Stop]:
     """Stops that only events told, each with the start after it. saved: the first stop with a row, if any. A cancel is no
     start: what started the task after it answered the stop before it too. Once the task runs, is ready, stops or closes
-    again, whatever started it did so before, so a later start is another stop's. A start that no event told, but that a
-    task left its stop for the queue by, is one that nobody knows more of."""
+    again, whatever started it did so before, so a later start is another stop's. So it is once a task that left its stop
+    for the queue is canceled there. A start that no event told, but that a task left its stop for the queue by, is one
+    that nobody knows more of."""
     found = []
     later = (*before, *saved)
     for index, stop in enumerate(before):
         since = [each for each in told if each.at > stop.at]
         ends = [each.at for each in later[index + 1 :] if each.status != CANCELED]
         ends += [each.at for each in since if _moved(each) in ("running", "ready", "closed")]
+        left = next((each for each in since if _moved(each) in ("queued", "blocked")), None)
+        if left is not None:
+            ends += [each.at for each in later[index + 1 :] if each.at > left.at]
         until = min(ends, default=None)
         since = [each for each in since if until is None or each.at < until]
+        left = left if left in since else None
         start = next((each for each in since if each.what in STARTS), None)
-        left = next((each for each in since if _moved(each) in ("queued", "blocked")), None)
         first = min((each.at for each in (start, left) if each is not None), default=None)
         by = next((each for each in saved if each.status == CANCELED and each.answered_at is not None), None)
         if by is not None and (until is None or by.at < until) and (first is None or first > by.at):
@@ -933,6 +929,35 @@ def _began_again(each: Told) -> bool:
 
 def _lacks(run: dict[str, Any]) -> bool:
     return run["turns"] is None or run["started_at"] is None or run["base_sha"] is None
+
+
+def _old_runs(conn: psycopg.Connection, stops: dict[str, list[Stop]]) -> dict[str, tuple[str, dict[str, Any]]]:
+    """The runs that these saved stops keep with something missing, by id, each with its task's. A run kept with its
+    limits is from after these columns, and lacks only what it never had."""
+    of = {
+        run["id"]: task_id
+        for task_id, known in stops.items()
+        for stop in known
+        for run in stop.runs
+        if run["id"] not in stop.limits
+    }
+    return {run["id"]: (of[run["id"]], run) for run in _named(conn, list(of)) if _lacks(run)}
+
+
+def _with_use(
+    stops: dict[str, list[Stop]], old: dict[str, tuple[str, dict[str, Any]]], used: dict[str, dict[str, Any]]
+) -> dict[str, list[Stop]]:
+    """The stops with what their runs used filled in, by the runs' own events."""
+
+    def filled(run: dict[str, Any]) -> dict[str, Any]:
+        if run["id"] in old:
+            return _used(_filled(old[run["id"]][1], used))
+        return run | {"turns": _turns(run["id"], run["turns"], used)}
+
+    return {
+        task_id: [replace(stop, runs=[filled(run) for run in stop.runs]) for stop in known]
+        for task_id, known in stops.items()
+    }
 
 
 def _used_by(told: dict[str, list[Told]]) -> dict[str, dict[str, Any]]:

@@ -191,6 +191,18 @@ def test_a_start_reads_nothing_for_the_note_until_it_is_saved(api, told, monkeyp
     assert _last(task_id).was_offered is not None and order.index("saved") < order.index("read")
 
 
+def test_what_was_offered_is_worked_out_from_the_row_as_every_reader_of_a_task_has_it(api, told, monkeypatch):  # noqa: F811
+    """The start keeps its row as the database gave it, so that nothing is worked out of it under the lock."""
+    owner = person("user")
+    task_id = _of(owner, api)
+    with db.connect(autocommit=True) as conn:
+        before = store.rows_of(conn, [task_id])[task_id]
+    given, just_before = [], noted.facts.just_before
+    monkeypatch.setattr(noted.facts, "just_before", lambda row, *args: (given.append(row), just_before(row, *args))[1])
+    _send(api, task_id, "retry", _for(owner, "user"))
+    assert given == [before]
+
+
 def test_a_start_is_noted_on_the_stops_it_answered_and_on_no_other_requests(api, offers, monkeypatch):  # noqa: F811
     """A service takes the issue in again with new words, and the task is canceled, while a retry waits for its turn."""
     owner = person("user")

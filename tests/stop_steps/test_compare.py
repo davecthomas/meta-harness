@@ -21,9 +21,10 @@ from meta_harness.supervisor import failures
 from meta_harness.tasks import store
 from meta_harness.work import Work
 
+from . import test_stops
 from .cases import AT, PR
 from .cases import stopped as _stopped
-from .test_stops import _event, _Events, _new, _run, migrated  # noqa: F401
+from .test_stops import _event, _Events, _new, _run, _since, migrated  # noqa: F401
 
 pytestmark = pytest.mark.db
 
@@ -162,7 +163,8 @@ def test_a_start_that_was_canceled_counts_as_a_try_once_it_used_as_much_as_the_r
         return _starts(parked, canceled)[-1].kind
 
     assert (second("2").before, second("1").before) == (stops.PERSON, "")
-    assert (past.says(second("2")), past.says(second("1"))) == (past.NEVER, past.OFFERED)
+    # A push since is reviewed first, which a retry asks for.
+    assert (past.says(second("2")), past.says(second("1"))) == (past.AFTER, past.OFFERED)
 
 
 def test_a_try_at_other_work_of_the_pull_request_is_none_at_this():
@@ -214,7 +216,6 @@ def test_how_a_start_ended_is_the_first_thing_that_came_after_it():
         ("ready", "ready_for_merge", past.PASSED),
         ("ready", "ready_no_goal", past.PASSED),
         ("ready", "held_for_approval", past.PASSED),
-        ("ready", "base_failing", past.PASSED),
         ("ready", "unreviewed", past.WAITS),
         ("ready", "security_refused", past.WAITS),
         ("ready", "merge_refused_by_github", past.WAITS),
@@ -230,6 +231,22 @@ def test_a_start_passed_only_when_a_review_passed_or_its_run_merged_it(status: s
     [told] = _starts(stop, told=(_moved(8, status, reason_kind=why),))
     [by_its_row] = _starts(stop, status=status, reason_kind=why)
     assert (told.ended, by_its_row.ended) == (ended, ended)
+
+
+@pytest.mark.parametrize("why", ("base_failing", "merge_waits_for_review", "merge_changes_requested"))
+def test_a_merge_that_waits_passed_a_start_only_when_its_review_did(why: str):
+    """A person may ask for a merge past the findings, and GitHub may want one more approval of what passed."""
+    stop = _answered(0, "fix_rounds_used", steps.MERGE, has_pull=True)
+
+    def ended(*reviews: tuple[int, str]) -> str:
+        told = [_told(minute, "pull_request_reviewed", verdict=verdict, round=1) for minute, verdict in reviews]
+        [start] = _starts(stop, told=(*told, _moved(8, "ready", reason_kind=why)))
+        return start.ended
+
+    assert ended((-5, "changes")) == past.WAITS == ended()
+    assert ended((-5, "clean")) == past.PASSED, "the review from before the start still stands"
+    assert ended((-5, "clean"), (7, "changes")) == past.WAITS
+    assert ended((7, "clean"), (9, "changes")) == past.PASSED, "the later one is of what came after"
 
 
 def test_an_older_close_passed_only_when_the_run_told_of_its_merge_before_it():
@@ -302,6 +319,8 @@ def test_a_start_costs_what_its_own_runs_did():
         (Kind("sandbox_broke", False, steps.RETRY, stops.MUXXY, past.UNKNOWN), past.EITHER),
         (Kind(table.UNKNOWN, False, steps.RETRY, past.UNKNOWN), past.EITHER),
         (Kind("fix_rounds_used", True, past.AGAIN, stops.MUXXY), past.EITHER),
+        # Work that was pushed since is reviewed, also after a person's one try.
+        (Kind("fix_spend_used", True, steps.RETRY, stops.PERSON, stops.PERSON), past.AFTER),
     ),
 )
 def test_the_table_says_of_each_kind_of_start_what_its_own_rules_do(kind: Kind, says: str):
@@ -364,6 +383,24 @@ def test_a_start_that_no_event_told_is_known_by_the_task_leaving_its_stop(conn):
     )
 
 
+def test_a_start_that_was_canceled_in_the_queue_is_one_and_the_start_after_that_another(conn):
+    task_id, changed = _new(conn), "task_status_changed"
+    story = _history(
+        conn,
+        task_id,
+        _event(task_id, changed, 1, **{"from": "running", "to": "failed", "reason_kind": "max_turns"}),
+        _event(task_id, changed, 2, **{"from": "failed", "to": "queued"}),
+        _event(task_id, changed, 3, **{"from": "queued", "to": "canceled"}),
+        _event(task_id, changed, 4, **{"from": "canceled", "to": "queued"}),
+        _event(task_id, "task_retried", 4.1, action="retry", retries=1),
+    )
+    assert [stop.answered_who for stop in story.stops] == [None, stops.PERSON]
+    assert [stop.answered_at for stop in story.stops] == [
+        test_stops.NOW + timedelta(minutes=2),
+        test_stops.NOW + timedelta(minutes=4.1),
+    ]
+
+
 def test_a_cancels_answer_is_not_given_to_a_failure_the_task_had_left_before_it(conn):
     task_id = _new(conn)
     store.set_status(conn, task_id, "canceled", "stopped by hand")
@@ -379,6 +416,20 @@ def test_the_turns_of_an_older_run_are_read_from_its_events_for_a_past_stop_too(
     run_id = _run(conn, task_id, 1, 2, turns=None)
     turns = [_event(task_id, "turn_finished", 1 + n / 10, run_id) for n in range(3)]
     assert [run.turns for run in _history(conn, task_id, *turns).runs] == [3]
+
+
+def test_a_saved_stop_lacks_no_turns_that_its_runs_events_tell(conn):
+    task_id = _new(conn)
+    store.set_status(conn, task_id, "running")
+    _since(conn, task_id, -60)
+    run_id = _run(conn, task_id, -20, -10, turns=None, started_at=None, stopped_at=None, base_sha=None, limits=None)
+    said = {"reason_kind": "max_turns", "reason_facts": {"run": 1}}
+    store.set_status(conn, task_id, "failed", "run 1 stopped at 81 turns", **said)
+    turns = [_event(task_id, "turn_finished", -20 + n, run_id) for n in range(4)]
+    now = stops.read(conn, _Events(*turns).read, [task_id])[task_id]
+    then = _history(conn, task_id, *turns)
+    assert [run["turns"] for stop in then.stops for run in stop.runs] == [4]
+    assert [stop.runs for stop in then.stops] == [stop.runs for stop in now.stops]
 
 
 def test_a_failure_with_no_start_told_before_it_is_never_given_the_next_ones(conn):

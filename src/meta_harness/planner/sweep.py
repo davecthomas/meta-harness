@@ -1572,6 +1572,9 @@ def _emit_end(goal: dict | None, task: dict, pull: PullRequest, events: Events) 
     if pull.state == "merged":
         event_type = "pull_request_merged"
         payload = {"pr_url": task["pr_url"], "head_sha": pull.head_sha, "merge_sha": pull.merge_sha}
+        if pull.ended_at:
+            # The planner only found the merge, so the event's own time says nothing of when it happened.
+            payload["merged_at"] = pull.ended_at
         if pull.merged_by:
             # Who merged it on GitHub: the planner only found the merge, and the timeline names that person.
             payload["merged_by"] = pull.merged_by
