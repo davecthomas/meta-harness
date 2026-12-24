@@ -29,7 +29,6 @@ import asyncio
 import contextlib
 import logging
 import os
-import re
 import time
 import uuid
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
@@ -50,13 +49,10 @@ from meta_harness.config import kinds
 from meta_harness.costs import machine
 from meta_harness.run_service import run_files, run_folders, sandbox
 from meta_harness.run_service.paths import deployed_commit
-from meta_harness.run_service.shared import WORKFLOW_ID_PREFIX, ref_for
+from meta_harness.run_service.shared import is_run, ref_for
 
 log = logging.getLogger("meta_harness.run_service.sandbox_agent")
 
-# A run's id, as shared.run_id_for makes it: its task's workflow id, which is the task's id or the sample's
-# run-task-<ref>, and its number. The ref and run-<number> are its two folders, so neither may lead out of one.
-RUN_ID = re.compile(rf"(?:{WORKFLOW_ID_PREFIX})?(?P<ref>[A-Za-z0-9][A-Za-z0-9._-]*):run-[0-9]+")
 # An image's name, which Docker is given as an argument: it starts with no dash and holds no space.
 IMAGE_NAME = r"^[a-z0-9][A-Za-z0-9._/:@-]*$"
 # How long every look must have left a run out before what is here of it is removed. One list can be wrong, or older
@@ -64,7 +60,7 @@ IMAGE_NAME = r"^[a-z0-9][A-Za-z0-9._/:@-]*$"
 LEFT_OVER_SECONDS = 300.0
 # How many removals' answers are kept for a call that is sent again. Each holds a whole log.
 REMOVALS_KEPT = 20
-# What a run's folder is named while it is deleted. No run's folder starts with a dot (RUN_ID).
+# What a run's folder is named while it is deleted. No run's folder starts with a dot (shared.RUN_ID).
 GONE = ".gone-"
 
 
@@ -107,11 +103,9 @@ class Run:
 
 
 def _run(run_id: str) -> Run:
-    # The ref is read as every part of the run service reads it (shared.ref_for), then held to the pattern.
-    ref = ref_for(run_id.rpartition(":")[0])
-    if not (found := RUN_ID.fullmatch(run_id)) or found["ref"] != ref:
+    if not is_run(run_id):
         raise errors.YoursToFix(f"{run_id!r} is not a run's id.", "Send it as <task id>:run-<number>.")
-    return Run(run_id, ref)
+    return Run(run_id, ref_for(run_id.rpartition(":")[0]))
 
 
 class StartIn(BaseModel):
@@ -182,7 +176,7 @@ def create_app(
         over = [folder for folder in here - placed if now - missing.setdefault(folder, now) >= LEFT_OVER_SECONDS]
         # A folder does not say whether its run's id has the sample's prefix, and the run's containers are named by it.
         ids = await sandbox.runs_with_containers() if over else set()
-        runs = {run.folder: run for run in map(_run, filter(RUN_ID.fullmatch, ids))}
+        runs = {run.folder: run for run in map(_run, filter(is_run, ids))}
         for folder in over:
             run = runs.get(folder) or _run(f"{folder.parent.name}:{folder.name}")
             lock = one_at_a_time(run.id)
@@ -222,9 +216,10 @@ def create_app(
             # On no files its sandbox would start in an empty folder, which would come back as all of them deleted.
             inbound.found(run if run_files.are_here(run.ref, run.id) else None, "run")
             removed.pop(run.id, None)
-            # Docker pulls a run's database image when it is missing (sandbox.database_args), and here it may not.
+            # Docker pulls a run's database image when it is missing (sandbox.database_args), and here it may not. It is
+            # every run's image, so this is no ImageMissing, which would cost the task its harness profile.
             if "postgres" in body.services and not await sandbox.has_image(sandbox.DATABASE_IMAGE):
-                raise sandbox.ImageMissing(
+                raise sandbox.SandboxError(
                     f"the image {sandbox.DATABASE_IMAGE} is not on this server. Start mh-images on it, which pulls it"
                 )
             resources = sandbox.Resources(cpus=body.cpus, memory_gb=body.memory_gb)
@@ -288,6 +283,9 @@ def create_app(
             with contextlib.suppress(errors.OutsideError):
                 if found := await asyncio.to_thread(size):
                     known["machine_type"] = found.machine_type
+        holds = None
+        with contextlib.suppress(sandbox.SandboxError):
+            holds = sorted(await sandbox.runs_with_containers())
         free, total = await asyncio.to_thread(run_folders.disk)
         why = await sandbox.not_ready() or run_folders.too_full(free, total)
         return {
@@ -298,6 +296,8 @@ def create_app(
             "commit": known["commit"],
             "disk_free_bytes": free,
             "disk_bytes": total,
+            # The runs that have a container here, placed here or not. None when Docker does not say.
+            "holds": holds,
         }
 
     app.include_router(api)
@@ -375,5 +375,5 @@ def _folders() -> set[Path]:
     return {
         folder
         for folder in sandbox.RUNS_DIR.glob("*/*")
-        if folder.is_dir() and RUN_ID.fullmatch(f"{folder.parent.name}:{folder.name}")
+        if folder.is_dir() and is_run(f"{folder.parent.name}:{folder.name}")
     }

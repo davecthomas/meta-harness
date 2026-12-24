@@ -74,6 +74,10 @@ class OverLimit(FilesError):
     answers_with = 413
 
 
+class NotTaken(FilesError):
+    """A tar of a run's files is cut short, or holds what no run's files may. The disk it goes to is not why."""
+
+
 class Unpackable(FilesError):
     """What the run left can never be packed, such as a git repository inside its workspace: each try ends the same."""
 
@@ -359,15 +363,15 @@ class _Bounded(io.BufferedIOBase):
         return self.tar.tell()
 
 
-def _refused(name: str, why: str) -> FilesError:
-    return FilesError(
+def _refused(name: str, why: str) -> NotTaken:
+    return NotTaken(
         f"The run's files hold {name[:NAME_SHOWN]!r}, which {why}. Muxxy took none of them.", "Start the task again."
     )
 
 
-def _cut_short() -> FilesError:
+def _cut_short() -> NotTaken:
     """For a tar that does not read to its end: it stopped on the way, or its headers are broken."""
-    return FilesError("The run's files were cut short on their way.", "Muxxy tries again.")
+    return NotTaken("The run's files were cut short on their way.", "Muxxy tries again.")
 
 
 @contextlib.contextmanager

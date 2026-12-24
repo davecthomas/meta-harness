@@ -49,6 +49,8 @@ class Docker:
         self.control = control
         self.answers = True
         self.keeps_containers = False
+        # What docker run fails with, in place of starting a container.
+        self.run_fails = ""
 
     async def __call__(self, *args: str, env: dict[str, str] | None = None) -> tuple[int, str, str]:
         self.commands.append(args)
@@ -79,6 +81,8 @@ class Docker:
                 return 0, "4096\n", ""
             case "logs":
                 return 0, f"the log of {last}\n", ""
+            case "run" if self.run_fails:
+                return 125, "", self.run_fails
             case "run":
                 if last not in self.images:
                     return 125, "", f"No such image: {last}"
@@ -265,7 +269,7 @@ async def test_a_run_that_is_taken_up_again_never_has_its_work_written_over(agen
                 await there.find(RUN)
             with pytest.raises(sandbox.SandboxError, match="exited with code 137") as stopped:
                 await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
-            assert not isinstance(stopped.value, sandbox.StartFailed), "one run's trouble keeps no other run away"
+            assert isinstance(stopped.value, sandbox.StartFailed) and not stopped.value.nothing_there, "its work is"
 
     # As on the main server, a sandbox that is gone is started again on the workspace the first one left.
     agent.calls.clear()
@@ -410,8 +414,9 @@ async def test_a_removal_that_hangs_there_is_given_up_on_in_time(agent: Agent, m
 async def test_the_agent_pulls_no_image_and_names_the_one_that_is_missing(agent: Agent):
     there = sandbox.at(SERVER)
     agent.docker.images = {sandbox.IMAGE}
-    with pytest.raises(sandbox.ImageMissing, match=f"mh-server-1: the image {sandbox.DATABASE_IMAGE} is not"):
+    with pytest.raises(sandbox.StartFailed, match=f"mh-server-1: the image {sandbox.DATABASE_IMAGE} is not") as failed:
         await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ("postgres",))
+    assert failed.value.servers_fault, "it is every run's image, so no other model would start there"
     assert agent.docker.ran("run") == [], "docker would have pulled the database's"
 
     agent.docker.images = {sandbox.DATABASE_IMAGE}
@@ -419,6 +424,156 @@ async def test_the_agent_pulls_no_image_and_names_the_one_that_is_missing(agent:
         await there.ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
     assert [args[args.index("--pull") + 1] for args in agent.docker.ran("run")] == ["never"]
     assert agent.docker.ran("pull") == []
+
+
+# A start that fails: whose cause it is, and whether anything of the run is there.
+
+PROFILES_OWN = "profile-image:1"
+
+
+def _patch(name: str, value: Any, on: Any = sandbox) -> Callable[[Agent, pytest.MonkeyPatch], None]:
+    return lambda agent, monkeypatch: monkeypatch.setattr(on, name, value)
+
+
+def _docker_run_fails(why: str) -> Callable[[Agent, pytest.MonkeyPatch], None]:
+    return lambda agent, monkeypatch: setattr(agent.docker, "run_fails", why)
+
+
+def _raises(err: Exception) -> Callable[..., Any]:
+    def fails(*args: object, **kwargs: object) -> None:
+        raise err
+
+    return fails
+
+
+async def _never_ready(*args: object) -> None:
+    raise sandbox.SandboxError("the harness server did not answer in 60 seconds")
+
+
+async def _sends_nothing(*args: object) -> None:
+    return None
+
+
+def _no_answer_to(method: str, ending: str) -> Callable[[Agent, pytest.MonkeyPatch], None]:
+    """The server stops answering this call of the run, and every later one."""
+
+    def stop(agent: Agent, monkeypatch: pytest.MonkeyPatch) -> None:
+        answers = Agent.__call__
+
+        async def gone(self: Agent, scope: MutableMapping[str, Any], receive: Any, send: Send) -> None:
+            if scope["method"] == method and scope["path"].endswith(ending):
+                raise httpx.ConnectError("no route to host")
+            await answers(self, scope, receive, send)
+
+        monkeypatch.setattr(Agent, "__call__", gone)
+
+    return stop
+
+
+NO_ROOM = run_files.FilesError("The run's files could not be unpacked: No space left on device.", "Free some disk.")
+
+
+@pytest.mark.parametrize(
+    ("breaks", "image", "cpus", "why", "nothing_there"),
+    [
+        pytest.param(_patch("server_key", lambda name: "wrong", clients), None, 2, "401", False, id="its key"),
+        pytest.param(_no_answer_to("GET", "run-1"), None, 2, "did not answer", False, id="no answer at all"),
+        pytest.param(_no_answer_to("POST", "/start"), None, 2, "did not answer", True, id="no answer to the start"),
+        pytest.param(_patch("unpack_out", _raises(NO_ROOM), run_files), None, 2, "No space left", True, id="its disk"),
+        pytest.param(_docker_run_fails("no such runtime"), None, 2, "no such runtime", True, id="its Docker"),
+        pytest.param(_patch("_wait_ready", _never_ready), None, 2, "did not answer in 60", True, id="never ready"),
+        pytest.param(
+            lambda agent, monkeypatch: setattr(agent.docker, "control", "10.10.9.9:8091"),
+            None,
+            2,
+            "not at the server's own address",
+            True,
+            id="its proxy",
+        ),
+    ],
+)
+async def test_a_start_that_fails_for_a_cause_of_the_servers_says_so(
+    agent: Agent, at_once: None, monkeypatch, breaks, image, cpus, why, nothing_there
+):
+    breaks(agent, monkeypatch)
+    failed = await _fails_to_start(image, cpus)
+    assert why in str(failed) and str(failed).startswith("mh-server-1: ")
+    assert (failed.servers_fault, failed.nothing_there) == (True, nothing_there)
+
+
+@pytest.mark.parametrize(
+    ("breaks", "image", "cpus", "why"),
+    [
+        pytest.param(_docker_run_fails("exec: no sh"), PROFILES_OWN, 2, "exec: no sh", id="its profile's image"),
+        pytest.param(_patch("_wait_ready", _never_ready), PROFILES_OWN, 2, "in 60 seconds", id="which is never ready"),
+        pytest.param(
+            _docker_run_fails("Range of CPUs is from 0.01 to 8.00, as there are only 8 CPUs available"),
+            None,
+            16,
+            "Range of CPUs",
+            id="more processors than the server has",
+        ),
+        pytest.param(lambda *_: None, None, 2000, "422", id="a limit the agent takes from nobody"),
+        pytest.param(
+            _patch("unpack_out", _raises(run_files.NotTaken("It holds a device.", "Remove it.")), run_files),
+            None,
+            2,
+            "It holds a device",
+            id="files no run may have",
+        ),
+        pytest.param(
+            _patch("pack_out", _raises(run_files.FilesError("They could not be read.", "Try again.")), run_files),
+            None,
+            2,
+            "They could not be read",
+            id="files the main server could not pack",
+        ),
+        pytest.param(_no_answer_to("PUT", "/files"), None, 2, "did not take the run's files", id="its one upload"),
+        pytest.param(_patch("_send_files", _sends_nothing, RemoteSandboxes), None, 2, "no such run", id="files gone"),
+    ],
+)
+async def test_a_start_that_fails_for_a_cause_of_the_runs_keeps_no_other_run_away(
+    agent: Agent, at_once: None, monkeypatch, breaks, image, cpus, why
+):
+    agent.docker.images.add(PROFILES_OWN)
+    breaks(agent, monkeypatch)
+    failed = await _fails_to_start(image, cpus)
+    assert why in str(failed)
+    assert (failed.servers_fault, failed.nothing_there) == (False, True)
+
+
+@pytest.mark.parametrize(("image", "raised"), [(sandbox.IMAGE, "SandboxError"), (PROFILES_OWN, "OnlyThisRun")])
+async def test_a_first_try_that_is_never_ready_says_whether_its_image_may_be_why(
+    main_docker: Docker, monkeypatch, image, raised
+):
+    """It may take longer than the client goes on trying, so no second try finds the sandbox and says it."""
+    main_docker.images.add(PROFILES_OWN)
+    monkeypatch.setattr(sandbox, "_wait_ready", _never_ready)
+    with pytest.raises(sandbox.SandboxError) as failed:
+        await sandbox.ensure(RUN, REF, image, SMALL)
+    assert type(failed.value).__name__ == raised
+
+
+async def _fails_to_start(image: str | None, cpus: float) -> sandbox.StartFailed:
+    resources = sandbox.Resources(cpus=cpus, memory_gb=4)
+    with pytest.raises(sandbox.StartFailed) as failed:
+        await sandbox.at(SERVER).ensure(RUN, REF, image or sandbox.IMAGE, resources, ())
+    return failed.value
+
+
+async def test_an_upload_is_sent_once(agent: Agent, at_once: None, monkeypatch: pytest.MonkeyPatch):
+    """It fails the start, and the run gets a place on another server."""
+    _no_answer_to("PUT", "/files")(agent, monkeypatch)
+    sent = []
+    send = SandboxAgentClient.send_files
+
+    async def counted(self: SandboxAgentClient, *args: Any) -> Any:
+        sent.append(args[0])
+        return await send(self, *args)
+
+    monkeypatch.setattr(SandboxAgentClient, "send_files", counted)
+    await _fails_to_start(None, 2)
+    assert sent == [RUN] and agent.calls == ["GET runs/RUN"], "nor is a start asked for without them"
 
 
 async def test_an_error_there_is_the_one_the_same_call_raises_here(agent: Agent):
@@ -724,6 +879,7 @@ async def test_a_look_says_what_the_server_is_and_whether_it_can_take_a_run(agen
         "commit": "abc123",
         "disk_free_bytes": 15,
         "disk_bytes": 100,
+        "holds": [],
     }
 
     disk = Disk(100, 86, 14)
@@ -739,6 +895,14 @@ async def test_a_look_says_what_the_server_is_and_whether_it_can_take_a_run(agen
         ends()
         found = await _look()
         assert not found["ready"] and found["why"].startswith(why)
+
+
+async def test_a_look_says_which_runs_have_a_container_here_placed_or_not(agent: Agent):
+    await sandbox.at(SERVER).ensure(RUN, REF, sandbox.IMAGE, SMALL, ())
+    assert (await _look(RUN))["holds"] == (await _look())["holds"] == [RUN]
+    agent.docker.answers = False
+    found = await _look()
+    assert found["holds"] is None and not found["ready"], "a Docker that does not answer does not say"
 
 
 async def test_a_look_goes_on_without_a_machine_type_and_asks_for_it_again(agent: Agent):

@@ -35,6 +35,7 @@ sandbox goes through it.
 """
 
 import asyncio
+import contextlib
 import logging
 import random
 import hashlib
@@ -42,7 +43,7 @@ import json
 import os
 import re
 import secrets
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -83,9 +84,22 @@ class SandboxError(errors.OutsideError):
     """The per-run sandbox could not start, or its harness server is gone."""
 
 
+class OnlyThisRun(SandboxError):
+    """A run's sandbox did not start, and the cause says nothing of its server: its harness profile asks for what the
+    server cannot give, its files cannot go there, or their one upload broke off. Another run may start there."""
+
+
 class StartFailed(SandboxError):
-    """A server that holds only task sandboxes answered, and could not start a run's sandbox. The scheduler is told, so
-    that server gets no other run for a while."""
+    """A server that holds only task sandboxes did not start a run's sandbox, or could not be asked to. A run with no
+    sandbox there yet gets a place on another server (activities._lease).
+
+    nothing_there: the server said it holds nothing of the run. servers_fault: whether the cause is the server's own, so
+    that it gets no other run for a while."""
+
+    def __init__(self, what: str, nothing_there: bool = False, servers_fault: bool = True) -> None:
+        super().__init__(what)
+        self.nothing_there = nothing_there
+        self.servers_fault = servers_fault
 
 
 class ImageMissing(errors.SettingError):
@@ -380,12 +394,18 @@ async def ensure(
     Waits until the harness server's /health is green, which includes reaching
     the HTTP Gateway through the egress proxy. With the postgres service, the run's database starts
     first, and the sandbox is given its URL.
+
+    Raises:
+        ImageMissing: This machine does not have the image.
+        OnlyThisRun: It did not start, as its harness profile's own image or processors may be why.
+        SandboxError: It did not start, or its harness server exited.
     """
-    existing = await find(run_id)
-    if existing:
-        # A worker that restarted between starting the sandbox and handing its server the token does that now.
-        await _wait_ready(existing, run_id, ref)
-        return existing
+    with _maybe_its_image(image):
+        existing = await find(run_id)
+        if existing:
+            # A worker that restarted between starting the sandbox and handing its server the token does that now.
+            await _wait_ready(existing, run_id, ref)
+            return existing
     name = container_name(run_id)
     network = network_name(run_id)
     await _ensure_network(network, run_id, ref)
@@ -424,10 +444,28 @@ async def ensure(
             raise ImageMissing(
                 f"the image {image} is not on this machine. Build it, or name an image it has in the harness profile"
             )
-        raise SandboxError(f"docker run {name} failed: {err.strip()}")
+        why = f"docker run {name} failed: {err.strip()}"
+        # Docker's words for more processors than the machine has.
+        if "range of cpus is" in err.lower():
+            raise OnlyThisRun(why)
+        with _maybe_its_image(image):
+            raise SandboxError(why)
     sandbox = Sandbox(name=name, url=f"http://{name}:{CONTAINER_PORT}", token=token, proxy=proxy, created=True)
-    await _wait_ready(sandbox, run_id, ref)
+    with _maybe_its_image(image):
+        await _wait_ready(sandbox, run_id, ref)
     return sandbox
+
+
+@contextlib.contextmanager
+def _maybe_its_image(image: str) -> Iterator[None]:
+    """Raises a sandbox's failure to start as OnlyThisRun when its harness profile brings an image of its own, which can
+    itself be why. Muxxy's own image starts wherever the machine is sound."""
+    try:
+        yield
+    except SandboxError as err:
+        if image == IMAGE:
+            raise
+        raise OnlyThisRun(str(err)) from err
 
 
 async def run_in(run_id: str, command: str, seconds: float) -> tuple[int, str]:
