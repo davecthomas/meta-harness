@@ -1,5 +1,6 @@
 """A pass of the supervisor against Postgres, with the Task API, Temporal and the code host faked."""
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -9,6 +10,8 @@ from typing import Any
 import dataclasses
 
 import pytest
+
+from temporalio.service import RPCError, RPCStatusCode
 
 from meta_harness.run_service.shared import NO_REVIEWER, WAITS_FOR_BASE
 from meta_harness import db, migrations
@@ -1093,6 +1096,42 @@ async def test_where_the_pull_request_stood_reaches_the_workflow_before_its_canc
     assert handle.sent == [("pull_stood", ["h1", "w1"]), cancel]
     assert await workflows.end_at_pull_request("t-1", "closed", url, None)
     assert handle.sent[2:] == [cancel], "nothing is said when it is not known"
+
+
+@pytest.mark.parametrize("fails", ["it raises", "it hangs"])
+async def test_a_run_is_canceled_when_it_cannot_be_told_where_its_pull_request_stood(monkeypatch, fails: str):
+    class Deaf(_Handle):
+        async def signal(self, name: str, *, args: list[str]) -> None:
+            if fails == "it hangs":
+                await asyncio.Event().wait()
+            raise RPCError("the signal was refused", RPCStatusCode.UNAVAILABLE, b"")
+
+    handle = Deaf()
+    workflows = TemporalWorkflows()
+    monkeypatch.setattr(workflows, "_client", SimpleNamespace(get_workflow_handle=lambda task_id: handle))
+    monkeypatch.setattr(pulls, "STOOD_SECONDS", 0.05)
+    url = f"https://github.com/{REPO}/pull/61"
+    assert await workflows.end_at_pull_request("t-1", "closed", url, Commits("h1", "w1"))
+    assert handle.sent == [("cancel", pulls.cancel_reason("closed", url))]
+
+
+@pytest.mark.parametrize("fails", ["it raises", "it hangs"])
+async def test_a_run_is_stopped_when_where_its_closed_pull_request_stood_cannot_be_read(world, monkeypatch, fails: str):
+    from meta_harness.planner import sweep
+
+    async def unread(task: dict, pull: object) -> None:
+        if fails == "it hangs":
+            await asyncio.Event().wait()
+        raise RuntimeError("no answer")
+
+    supervisor, tasks, _, workflows, host = world
+    monkeypatch.setattr(sweep, "stands_at", unread)
+    monkeypatch.setattr(pulls, "STOOD_SECONDS", 0.05)
+    closed = tasks.add("running", pr_url=f"https://github.com/{REPO}/pull/61")
+    workflows.states[closed["id"]] = "running"
+    host.pulls[61] = "closed"
+    await supervisor.pass_once()
+    assert workflows.stopped == [(closed["id"], "closed", closed["pr_url"])] and workflows.stood is None
 
 
 async def test_a_queued_task_sent_back_to_its_pull_request_is_ended_as_its_pull_request_ended(world):

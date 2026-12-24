@@ -155,6 +155,15 @@ class PassResult:
     owners: dict[str, int] = field(default_factory=dict)
 
 
+async def _say_stood(workflow: Any, stood: Commits) -> None:
+    """Tells a run that is about to be canceled where its pull request stood. It is given pulls.STOOD_SECONDS and may fail:
+    the run spends until its cancel, which matters more than what the record of its stop says."""
+    try:
+        await asyncio.wait_for(workflow.signal("pull_stood", args=[stood.head, stood.work]), pulls.STOOD_SECONDS)
+    except Exception as err:  # noqa: BLE001 - the cancel after it says whether Temporal answers
+        log.info("a run was not told where its closed pull request stood: %r", err)
+
+
 class TemporalWorkflows:
     """Whether a task's RunTask workflow is running, from Temporal."""
 
@@ -188,7 +197,7 @@ class TemporalWorkflows:
         """Cancels the task's RunTask workflow with a reason that names its pull request's end (pulls.cancel_reason).
         The run stops and is counted as for any cancel, and the workflow ends the task as merged or as closed. Where
         the pull request stood goes ahead of the cancel as a signal of its own: a worker from before it ignores that
-        one, and still reads the reason."""
+        one, and still reads the reason. The cancel goes out whatever becomes of that signal."""
         from temporalio.service import RPCError, RPCStatusCode
 
         from meta_harness.run_service import start
@@ -198,7 +207,7 @@ class TemporalWorkflows:
                 self._client = await start.client()
             workflow = self._client.get_workflow_handle(task_id)
             if stood is not None:
-                await workflow.signal("pull_stood", args=[stood.head, stood.work])
+                await _say_stood(workflow, stood)
             await workflow.cancel(reason=pulls.cancel_reason(state, pr_url))
         except RPCError as err:
             if err.status == RPCStatusCode.NOT_FOUND:

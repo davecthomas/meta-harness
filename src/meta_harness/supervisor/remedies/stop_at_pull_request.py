@@ -8,8 +8,27 @@ and is counted as for any cancel, and the workflow ends the task as pulls.end_of
 the pull request is recorded as the goal sweep records it.
 """
 
+import asyncio
+import logging
+from typing import Any
+
+from meta_harness.code_hosts import PullRequest
 from meta_harness.planner import sweep
+from meta_harness.stop_steps.stops import Commits
+from meta_harness.supervisor import pulls
 from meta_harness.supervisor.remedies import Context, Outcome, Remedy
+
+log = logging.getLogger(__name__)
+
+
+async def _stood(task: dict[str, Any], pull: PullRequest) -> Commits | None:
+    """Where a closed pull request stood: a person may have pushed before they closed it, and the run knows only the
+    commits it saw itself. None when that fails or is slow, since the run is stopped either way."""
+    try:
+        return await asyncio.wait_for(sweep.stands_at(task, pull), pulls.STOOD_SECONDS)
+    except Exception as err:  # noqa: BLE001 - only the record of the stop is less exact
+        log.info("where the closed pull request of %s stood could not be read: %r", task["id"], err)
+        return None
 
 
 class StopAtPullRequest(Remedy):
@@ -17,8 +36,7 @@ class StopAtPullRequest(Remedy):
 
     async def apply(self, ctx: Context) -> Outcome | None:
         sup, task, pull = ctx.supervisor, ctx.task, ctx.pull
-        # A person may have pushed before they closed it, and the run knows only the commits it saw itself.
-        stood = await sweep.stands_at(task, pull) if pull.state == "closed" and pull.head_sha else None
+        stood = await _stood(task, pull) if pull.state == "closed" and pull.head_sha else None
         if not await sup.workflows.end_at_pull_request(task["id"], pull.state, task["pr_url"], stood):
             # Its workflow ended as this pass ran: the next pass finds no run, and decides from there.
             return None
