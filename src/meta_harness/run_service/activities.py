@@ -601,7 +601,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 if await _on_cancel(client, tag):
                     await _end_stopped(tag, request, ref, progress)
                     await _keep_end(tag, run_id, progress)
-                    await _revoke_grant(tag, run_id)
+                    await _beating(progress, _revoke_grant(tag, run_id))
                     await _beating(progress, _release(tag, run_id, ref))
                 raise
             except (remote.Unreachable, remote.Refused) as err:
@@ -620,8 +620,8 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             if not progress.get("finished"):
                 raise ApplicationError("the event stream ended before run_finished", type="HarnessUnavailable")
             await _keep_end(tag, run_id, progress, progress["finished"])
-            usage = await _usage(client, info, progress["finished"])
-            record = await summaries.fetch(client, run_id)
+            usage = await _beating(progress, _usage(client, info, progress["finished"]))
+            record = await _beating(progress, summaries.fetch(client, run_id))
     except ApplicationError as err:
         # On its last try too: nothing after this one knows how many turns the run finished. It may be going still.
         if err.non_retryable or _last_try(info):
@@ -657,8 +657,8 @@ async def _go_on_from_end(
             raise
     else:
         async with harness_client.client(box) as client:
-            usage = await _usage(client, activity.info(), finished)
-            record = await summaries.fetch(client, run_id)
+            usage = await _beating(progress, _usage(client, activity.info(), finished))
+            record = await _beating(progress, summaries.fetch(client, run_id))
     return await _result(tag, request, ref, progress, usage, record, reattached=True)
 
 
@@ -686,9 +686,9 @@ async def _result(
     """What a run that ended comes to, once its grant and its sandbox are gone. usage and record: what its harness server
     said of it."""
     info, run_id = activity.info(), request.run_id
-    # The run has ended, so its grant key and its per-run sandbox have nothing left to do.
-    grant_spent = await _revoke_grant(tag, run_id)
-    # It heartbeats: past the timeout, Temporal would start this finished run again.
+    # The run has ended, so its grant key and its per-run sandbox have nothing left to do. Each wait heartbeats: past
+    # the timeout, Temporal would start this finished run again.
+    grant_spent = await _beating(progress, _revoke_grant(tag, run_id))
     await _beating(progress, _release(tag, run_id, ref))
     data = progress["finished"]["data"]
     answer, source = summaries.choose(progress["answer"], record, progress["files_changed"])
@@ -729,24 +729,27 @@ async def _result(
 
 def _keep_cause(progress: dict[str, Any], cause: str, why: str) -> None:
     """Keeps why Muxxy stops the run (DISK_LIMIT or SERVICE_LOST) in its progress, and heartbeats it, so this attempt or
-    the next ends the run for that, whatever the run's own last event says. The first cause seen stays."""
-    if not progress.get("stopped_for"):
+    the next ends the run for that. The first cause seen stays, but for a full disk, which replaces a lost service: its
+    folders must go, and no other model starts."""
+    kept = progress.get("stopped_for")
+    if not kept or (cause == disk_watch.DISK_LIMIT and kept["cause"] != cause):
         progress["stopped_for"] = {"cause": cause, "why": why}
         activity.heartbeat(progress)
 
 
 async def _end_stopped(tag: str, request: HarnessRequest, ref: str, progress: dict[str, Any]) -> None:
-    """Ends a run that Muxxy stopped (_keep_cause) with that cause. Does nothing for any other run.
+    """Ends a run that Muxxy stopped (_keep_cause) with that cause. Does nothing for any other run, nor for one whose
+    last event says it had finished by itself before the stop reached it: its work is done and paid for.
 
     Raises:
         ApplicationError: The run was stopped. It is not tried again, and its grant and its sandbox are gone.
     """
-    stopped = progress.get("stopped_for")
-    if not stopped:
+    stopped, finished = progress.get("stopped_for"), progress.get("finished")
+    if not stopped or (finished and finished["data"]["status"] == "FINISHED"):
         return
     run_id, why = request.run_id, stopped["why"]
-    await _keep_end(tag, run_id, progress, progress.get("finished"))
-    await _revoke_grant(tag, run_id)
+    await _keep_end(tag, run_id, progress, finished)
+    await _beating(progress, _revoke_grant(tag, run_id))
     await _beating(progress, _release(tag, run_id, ref))
     if stopped["cause"] == disk_watch.DISK_LIMIT:
         # The run is over its disk limit: its container and folders go now, so the disk is free again.

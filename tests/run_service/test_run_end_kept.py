@@ -41,8 +41,10 @@ class Server:
         self.streams_after: list[int] = []
         # The stream breaks once these many turns are told. None: it does not.
         self.breaks_after: int | None = None
-        # GET /usage does not answer.
-        self.mute = False
+        # GET /usage does not answer, or answers after these seconds.
+        self.mute, self.slow = False, 0.0
+        # What a run that ends by itself waits for before it does. None: nothing.
+        self.ends_after: asyncio.Event | None = None
         # POST /cancel is not answered, or is answered once the run's last event is told.
         self.answers_cancel = False
         self.asked = asyncio.Event()
@@ -64,7 +66,10 @@ class Server:
             raise httpx.ReadError("the stream broke")
         if not self.ends:
             await self.asked.wait()
-        ends = {"status": "FINISHED", "end_reason": self.ends or "canceled", "turns": self.turns, "usage": USAGE}
+        elif self.ends_after is not None:
+            await self.ends_after.wait()
+        status = "FINISHED" if self.ends else "CANCELED"
+        ends = {"status": status, "end_reason": self.ends or "canceled", "turns": self.turns, "usage": USAGE}
         if after < self.turns + 2:
             yield self._event(self.turns + 2, "run_finished", **ends)
         await asyncio.Event().wait()
@@ -85,6 +90,7 @@ class Server:
                 return httpx.Response(200, json={"status": "CANCELED"})
             case "/usage" if self.run_id:
                 self.usage_asked += 1
+                await asyncio.sleep(self.slow)
                 if self.mute:
                     raise httpx.ConnectError("no answer", request=request)
                 return httpx.Response(200, json=USAGE)
@@ -179,6 +185,34 @@ async def test_a_stop_whose_answer_comes_after_the_runs_last_event_keeps_its_cau
     assert run.beats[-1]["finished"]["data"]["end_reason"] == "canceled", "the last event was read"
     assert run.folder.exists() == (cause == SERVICE), "a full disk is freed"
     assert run.run_id not in run.gateway.grants
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("cause", (DISK, SERVICE))
+async def test_a_run_that_finished_before_its_stop_reached_it_keeps_its_work(run, cause):
+    """The watch saw its failure while the run's own last event was on its way, so there was nothing left to stop."""
+    run.server = Server(2, ends="completed")
+    run.server.ends_after = run.server.asked
+    run.folder.mkdir(parents=True)
+    run.layer, run.lost = (2 * 1024**3, "") if cause == DISK else (0, "its database stopped")
+
+    result = await run.try_()
+
+    assert run.beats[-1]["stopped_for"]["cause"] == cause, "the watch saw it"
+    assert (result.status, result.end_reason, result.turns) == ("FINISHED", "completed", 2)
+    assert run.folder.exists(), "its work is still there to publish"
+
+
+@pytest.mark.parametrize("order", ((SERVICE, DISK), (DISK, SERVICE)))
+def test_a_full_disk_counts_over_a_lost_service(monkeypatch, order):
+    """Only a full disk frees the run's folders and starts no other model."""
+    monkeypatch.setattr(activity, "heartbeat", lambda progress: None)
+    progress: dict = {}
+
+    for cause in order:
+        activities._keep_cause(progress, cause, f"saw {cause}")
+
+    assert progress["stopped_for"] == {"cause": DISK, "why": f"saw {DISK}"}
 
 
 @pytest.mark.db
@@ -319,6 +353,24 @@ async def test_a_run_whose_usage_could_not_be_read_goes_on_from_its_last_event(r
     assert (result.status, result.end_reason, result.turns) == ("FINISHED", "completed", 2)
     assert Decimal(result.usd) == Decimal("0.01")
     assert (run.server.started, run.server.streams_after) == (1, [0]), "nothing is started or waited for again"
+
+
+@pytest.mark.db
+async def test_a_run_that_ended_heartbeats_while_its_usage_is_awaited(run, monkeypatch):
+    """Without one, Temporal times the attempt out after ten seconds, and the last try never gets to its fallback."""
+    run.server = Server(2, ends="completed")
+    run.server.slow = 0.2
+    monkeypatch.setattr(activities, "SETUP_HEARTBEAT_SECONDS", 0.01)
+    before = 0
+
+    async def fetch(client: remote.Remote, run_id: str) -> None:
+        nonlocal before
+        before = len(run.beats)
+
+    monkeypatch.setattr(activities.summaries, "fetch", fetch)
+    await run.try_()
+
+    assert before > 10, "it heartbeat while the usage was on its way"
 
 
 @pytest.mark.db
