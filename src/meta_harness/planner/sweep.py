@@ -169,6 +169,9 @@ FOLLOW_UP_SECONDS = 3600.0
 
 log = logging.getLogger("meta_harness.planner")
 
+# The issues one sweep has read, by ref, with why for each that could not be read.
+Read = dict[str, Issue | Exception]
+
 
 @dataclass
 class SweepResult:
@@ -238,8 +241,8 @@ async def sweep_goal(
     # would leave an issue that nothing holds and nothing plans until then.
     await asyncio.to_thread(plan_holds.release_ended, goal["id"], events)
     seen: set[str] = set()
-    # Each issue as this sweep read it, so its task takes its text from here and not from a read of its own.
-    read: dict[str, Issue] = {}
+    # What this sweep read, so a task takes its text from here and an issue that several wait for is asked for once.
+    read: Read = {}
     for repo in goal["repos"]:
         try:
             # A goal with no label lists none by label: listing with no label would list every open issue in
@@ -252,20 +255,18 @@ async def sweep_goal(
         except TrackerError as err:
             result.errors.append(f"{repo}: {err}")
             continue
+        read.update({issue.ref: issue for issue in issues})
         for issue in issues:
             if issue.ref in seen:
                 continue
             seen.add(issue.ref)
-            read[issue.ref] = issue
-            await _take_in(goal, issue, tracker, tasks, events, result, sizer)
-    await _take_in_added(goal, seen, tracker, tasks, events, result, sizer)
+            await _take_in(goal, issue, tracker, tasks, events, result, read, sizer)
+    await _take_in_added(goal, seen, tracker, tasks, events, result, read, sizer)
     await _watch_pull_requests(goal, tasks, events, host or code_hosts.of(), result)
     await _watch_canceled_pull_requests(goal, tasks, events, host or code_hosts.of(), result)
     await _record_closed(goal, seen, tracker, events, result, tasks, read)
     await _cancel_for_closed_issues(goal, tasks, result)
-    # The issue builder may have written into an issue after this sweep read it, and its task was made from that.
-    made = set(result.joined)
-    await _refresh(goal, {ref: issue for ref, issue in read.items() if ref not in made}, tracker, tasks, events, result)
+    await _refresh(goal, read, tracker, tasks, events, result)
     # Before the replies: an issue held for a person is told the step there.
     await _hold_for_people(goal, tracker, tasks, events, result)
     result.replied = await tracker_replies.write(goal, tracker, result.errors)
@@ -648,6 +649,7 @@ async def _take_in_added(
     tasks: TaskClient,
     events: Events,
     result: SweepResult,
+    read: Read,
     sizer: sizing.Sizer | None = None,
 ):
     """Take in the issues an operator added to the goal by ref, or its label watch did, which its label did not
@@ -662,13 +664,13 @@ async def _take_in_added(
         if link["repo"].lower() not in names:
             continue
         try:
-            issue = await tracker.read(link["ref"])
+            issue = await _read_once(link["ref"], tracker, read)
         except (TrackerError, ValueError) as err:
             result.errors.append(f"{link['ref']}: {err}")
             continue
         if issue.state == "open":
             seen.add(issue.ref)
-            await _take_in(goal, issue, tracker, tasks, events, result, sizer)
+            await _take_in(goal, issue, tracker, tasks, events, result, read, sizer)
 
 
 async def _take_in(
@@ -678,12 +680,13 @@ async def _take_in(
     tasks: TaskClient,
     events: Events,
     result: SweepResult,
+    read: Read,
     sizer: sizing.Sizer | None = None,
 ):
     """Take one issue into the goal, or hold it saying why. What its work is, is then kept on its link, so a
     copy of it that turns up later, or later in this same sweep, is told from it (copies.py)."""
     try:
-        await _take_in_one(goal, issue, tracker, tasks, events, result, sizer)
+        await _take_in_one(goal, issue, tracker, tasks, events, result, read, sizer)
     finally:
         if content := copies.content_hash(issue.title[:300], issue.body):
             await asyncio.to_thread(_set_content, issue.ref, goal["id"], content)
@@ -711,6 +714,7 @@ async def _take_in_one(
     tasks: TaskClient,
     events: Events,
     result: SweepResult,
+    read: Read,
     sizer: sizing.Sizer | None = None,
 ):
     existing = await asyncio.to_thread(_link, issue.ref)
@@ -761,7 +765,7 @@ async def _take_in_one(
         result.held.append(issue.ref)
         return
     if existing and existing["task_id"]:
-        await _retake(existing, goal, issue, tracker, tasks, result)
+        await _retake(existing, goal, issue, tracker, tasks, result, read)
         return
     if existing and existing.get("split_into") is not None and not existing.get("run_anyway"):
         # Split by an operator or by Muxxy: it stays held, saying what it was split into, and is neither sized nor
@@ -951,7 +955,7 @@ async def _take_in_one(
     max_usd = sizing.issue_limit(issue.body) or await asyncio.to_thread(config_store.max_usd_for_size, size)
     # What it waits on: what its own text names, and what its goal's plan says.
     waits = store.waits_of(issue.depends_on, existing)
-    open_deps = [ref for ref in waits if await is_open(ref, tracker)]
+    open_deps = [ref for ref in waits if await is_open(ref, tracker, read)]
     # The link was read before the sizer's call: an operator may have split or removed the issue since, or another
     # goal taken it. Look again under the row's lock, so the original makes no task beside its smaller issues and
     # keeps the reason its split recorded, and a removed issue or another goal's makes none for this goal.
@@ -1138,7 +1142,7 @@ def _renews(link: dict | None, other_goal: bool) -> str:
 
 
 async def _retake(
-    link: dict, goal: dict, issue: Issue, tracker: Tracker, tasks: TaskClient, result: SweepResult
+    link: dict, goal: dict, issue: Issue, tracker: Tracker, tasks: TaskClient, result: SweepResult, read: Read
 ) -> None:
     """An open issue the goal still holds whose task was canceled goes back to work, so the goal does not wait
     on an issue nothing works on. Its task is submitted again as the issue is now, which makes the task over
@@ -1168,7 +1172,7 @@ async def _retake(
             # from the issue (document_improve.again).
             return
         repo = issue.repo or task["repo"]
-        open_waits = [ref for ref in refresh.waits_for(issue, link) if await is_open(ref, tracker)]
+        open_waits = [ref for ref in refresh.waits_for(issue, link) if await is_open(ref, tracker, read)]
         await new_task(
             tasks,
             goal,
@@ -1267,13 +1271,14 @@ async def _record_closed(
     events: Events,
     result: SweepResult,
     tasks: TaskClient,
-    read: dict[str, Issue] | None = None,
+    read: Read | None = None,
 ) -> None:
     """Record each held issue the label's listing left out that has closed, and refresh the title and labels
     of every one the listing left out: one taken in already, one closed, one an operator added by ref. Costs by
     label read them (cost_facts.py), so a relabel shows even after the issue was taken in or closed. A
-    watching goal's sweep leaves out the closed issues whose task ended: the follow-up refreshes those. read: takes each
-    issue read here, for the sweep's next steps."""
+    watching goal's sweep leaves out the closed issues whose task ended: the follow-up refreshes those. read: what the
+    sweep has read already; None reads each anew."""
+    read = {} if read is None else read
     unended = await _unended_task_ids(goal, tasks, result) if watch.watching(goal) else None
     for link in await asyncio.to_thread(_links, goal["id"]):
         if link["ref"] in seen or (link["state"] != "open" and not link["task_id"]):
@@ -1281,14 +1286,12 @@ async def _record_closed(
         if unended is not None and _ended_and_closed(link, unended):
             continue
         try:
-            issue = await tracker.read(link["ref"])
+            issue = await _read_once(link["ref"], tracker, read)
         except TrackerError as err:
             # A closed issue is read only for its labels: one that cannot be read keeps those it had.
             if link["state"] == "open":
                 result.errors.append(f"{link['ref']}: {err}")
             continue
-        if read is not None:
-            read[issue.ref] = issue
         await _refresh_link(link, issue)
         if link["state"] == "open" and issue.state == "closed" and await _closed(link, events):
             result.closed.append(link["ref"])
@@ -1336,7 +1339,7 @@ async def _cancel_for_closed_issues(goal: dict, tasks: TaskClient, result: Sweep
 
 
 async def _refresh(
-    goal: dict, read: dict[str, Issue], tracker: Tracker, tasks: TaskClient, events: Events, result: SweepResult
+    goal: dict, read: Read, tracker: Tracker, tasks: TaskClient, events: Events, result: SweepResult
 ) -> None:
     """Gives each stopped or blocked task of the goal its issue's text as this sweep read it, and queues each blocked one
     whose every issue has closed. read: those issues, by ref. A task whose issue is not among them keeps its text, and is
@@ -1363,7 +1366,7 @@ async def _refresh_one(
     goal: dict,
     link: dict,
     task: dict,
-    read: dict[str, Issue],
+    read: Read,
     tracker: Tracker,
     tasks: TaskClient,
     events: Events,
@@ -1373,7 +1376,7 @@ async def _refresh_one(
 
     issue = read.get(link["ref"])
     waits = link["depends_on"] or []
-    if issue is not None and refresh.from_issue(task, link):
+    if issue is not None and not isinstance(issue, Exception) and refresh.from_issue(task, link):
         taken = await refresh.take(goal, link, task, issue, tracker, tasks, events)
         if taken is None:
             return
@@ -1668,20 +1671,35 @@ def goal_tracker(tracker: Tracker, goal: dict) -> Tracker:
     return tracker.for_goal(goal) if hasattr(tracker, "for_goal") else tracker
 
 
-async def is_open(ref: str, tracker: Tracker, read: dict[str, Issue] | None = None) -> bool:
-    """Whether the issue is still open: by the goal's own record once it closed, else as its tracker says now. read: the
-    issues the caller has read already, by ref, which keeps one read here too."""
+async def _read_once(ref: str, tracker: Tracker, read: Read) -> Issue:
+    """The issue as the sweep has it in read, asked of its tracker the first time only. One that could not be read fails
+    in the same way for the rest of the sweep.
+
+    Raises:
+        TrackerError: Its tracker did not give it.
+        ValueError: No connected tracker has issues of this kind.
+    """
+    if ref not in read:
+        try:
+            read[ref] = await tracker.read(ref)
+        except (TrackerError, ValueError) as err:
+            read[ref] = err
+    if isinstance(found := read[ref], Exception):
+        raise found
+    return found
+
+
+async def is_open(ref: str, tracker: Tracker, read: Read | None = None) -> bool:
+    """Whether the issue is still open: by the goal's own record once it closed, else as its tracker says now. read: what
+    the caller's sweep has read already (_read_once)."""
     known = await asyncio.to_thread(_link, ref)
     if known and known["state"] == "closed":
         return False
-    read = {} if read is None else read
     try:
-        if ref not in read:
-            read[ref] = await tracker.read(ref)
+        return (await _read_once(ref, tracker, {} if read is None else read)).state == "open"
     except (TrackerError, ValueError):
         # An issue the app cannot read still blocks, so a typo never lets work run early.
         return True
-    return read[ref].state == "open"
 
 
 def split_part(goal_id: str, ref: str) -> bool:

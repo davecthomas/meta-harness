@@ -153,7 +153,7 @@ async def test_a_sweep_makes_no_task_for_a_picked_issue_outside_the_goals_repos(
     monkeypatch.setattr(sweep, "_take_in", take_in)
     goal = {"id": "g-1", "repos": [REPO.upper()]}
 
-    await sweep._take_in_added(goal, set(), Tracker(), None, None, sweep.SweepResult("g-1"))
+    await sweep._take_in_added(goal, set(), Tracker(), None, None, sweep.SweepResult("g-1"), {})
 
     assert read == taken == [f"github:{REPO}#6"]
 
@@ -182,7 +182,7 @@ async def test_a_sweep_reads_each_added_issue_as_its_tracker_gives_it(monkeypatc
     monkeypatch.setattr(sweep, "_take_in", take_in)
 
     await sweep._take_in_added(
-        {"id": "g-1", "repos": [REPO, other]}, set(), Tracker(), None, None, sweep.SweepResult("g-1")
+        {"id": "g-1", "repos": [REPO, other]}, set(), Tracker(), None, None, sweep.SweepResult("g-1"), {}
     )
 
     assert taken == [("jira:PICK-1", ""), ("jira:PICK-2", "")]

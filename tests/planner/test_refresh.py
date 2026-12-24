@@ -54,6 +54,7 @@ class Tracker(FakeTracker):
         self.reads: list[str] = []
         self.fails: TrackerError | None = None
         self.hangs = False
+        self.gone: set[str] = set()
         # What else happens once, while this issue is read.
         self.meanwhile: dict[str, Callable[[], Any]] = {}
 
@@ -61,6 +62,8 @@ class Tracker(FakeTracker):
         self.reads.append(ref)
         if self.fails is not None:
             raise self.fails
+        if ref in self.gone:
+            raise TrackerError(f"{ref} was not found", retryable=False, status=404)
         if self.hangs:
             await asyncio.Event().wait()
         if act := self.meanwhile.pop(ref, None):
@@ -824,6 +827,58 @@ def test_a_sweep_reads_no_issue_again_for_its_task(world: World):
     assert world.task(listed)["description"] == "Fix the cap instead."
     assert world.task(unlabeled)["description"] == "Fix this one too."
     assert world.task(waits)["status"] == "blocked"
+
+
+@pytest.mark.parametrize("answers", [True, False])
+def test_a_sweep_asks_once_for_an_issue_that_several_wait_for(world: World, answers: bool):
+    """Two new tasks, two canceled ones sent back to work and two blocked ones, which the sweep looks at last."""
+    outside = world.tracker.add("davecthomas/other", _number(), labels=[])
+    canceled = [world.issue(), world.issue()]
+    for ref in canceled:
+        world.tasks.set_status(world.failed(ref)["id"], "canceled", "its run was stopped")
+        world.tracker.change(ref, depends_on=[outside])
+    blocked = [world.issue(depends_on=[outside]), world.issue(depends_on=[outside])]
+    world.sweep()
+    new = [world.issue(depends_on=[outside]), world.issue(depends_on=[outside])]
+    for ref in canceled:
+        world.tasks.set_status(world.task(ref)["id"], "canceled", "its run was stopped")
+    if not answers:
+        world.tracker.gone.add(outside)
+    world.tracker.reads.clear()
+    world.sweep()
+    assert world.tracker.reads == [outside]
+    assert [world.task(ref)["status"] for ref in (*canceled, *blocked, *new)] == ["blocked"] * 6
+
+
+def test_a_sweep_asks_for_no_issue_it_has_listed(world: World):
+    later, first = _number(), _number()
+    waits = world.tracker.add(REPO, first, body="It breaks.", labels=[world.label])
+    waits_for = world.tracker.add(REPO, later, body="It breaks too.", labels=[world.label])
+    world.tracker.change(waits, depends_on=[waits_for])
+    world.sweep()
+    assert world.tracker.reads == [] and world.task(waits)["status"] == "blocked"
+
+
+def test_a_task_whose_issue_cannot_be_read_keeps_its_text_and_the_sweep_goes_on(world: World):
+    ref, other = world.issue(), world.issue()
+    world.failed(ref)
+    world.failed(other)
+    world.tracker.change(ref, labels=[])
+    world.tracker.change(other, body="Fix the cap instead.")
+    world.tracker.gone.add(ref)
+    assert world.sweep()["errors"] == [f"{ref}: {ref} was not found"]
+    assert world.task(ref)["description"] == "It breaks."
+    assert world.task(other)["description"] == "Fix the cap instead."
+
+
+def test_why_an_issue_could_not_be_read_is_said_though_another_issue_asked_first(world: World):
+    added = world.tracker.add(REPO, _number(), body="It breaks.", labels=[])
+    with db.connect(autocommit=True) as conn:
+        store.add_refs(conn, world.goal["id"], [(added, REPO)])
+    world.issue(depends_on=[added])
+    world.tracker.gone.add(added)
+    assert set(world.sweep()["errors"]) == {f"{added}: {added} was not found"}
+    assert world.tracker.reads == [added]
 
 
 # Who may ask
