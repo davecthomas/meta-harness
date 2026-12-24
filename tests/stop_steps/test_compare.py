@@ -81,14 +81,14 @@ def test_a_step_the_table_offers_was_not_refused_and_passed():
     assert (start.offered, start.ended, start.usd) == (True, past.PASSED, Decimal("1.25"))
 
 
-def test_muxxys_own_retries_are_offered_until_none_is_left_and_a_persons_only_once():
+def test_muxxys_own_retries_are_offered_until_a_person_has_used_theirs():
     def again(minute: float, who: str = stops.MUXXY) -> Stop:
         return _answered(minute, "sandbox_broke", steps.RUN_AGAIN, who)
 
     own = [again(minute) for minute in (10, 20, 30)]
     assert len(own) == store.MAX_DRIVES
     found = _starts(again(0, "pat"), *own, again(40))
-    assert [start.offered for start in found] == [True, True, True, True, False], "a person's start gives them back"
+    assert [start.offered for start in found] == [True, False, False, False, False], "a person had tried it already"
     found = _starts(*own, again(40, "pat"))
     assert [start.offered for start in found] == [True] * 4, "the person had not used theirs"
 

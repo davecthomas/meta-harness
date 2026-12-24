@@ -40,15 +40,20 @@ def _linked(found: Facts, helped: set[str]) -> Facts:
 
 
 def _with_steps(task_ids: set[str], events: Any, now: datetime | None) -> set[str]:
-    """Which of these stopped tasks have a step of their own. One that only opens another goal has none, as two tasks
-    that wait on each other."""
-    from meta_harness import db
+    """Which of these stopped tasks have a step of their own, of those whoever asks may see. One that only opens another
+    goal has none, as two tasks that wait on each other."""
+    from meta_harness import db, work
     from meta_harness.stop_steps import decide, facts, steps
     from meta_harness.tasks import store
-    from meta_harness.work import Work
 
-    with db.session(Work.for_deployment("the task in the way of a stopped one"), autocommit=True) as conn:
-        rows = [store.get(conn, task_id) for task_id in sorted(task_ids)]
+    rows = []
+    with db.session(work.current(), autocommit=True) as conn:
+        for task_id in sorted(task_ids):
+            try:
+                rows.append(store.get(conn, task_id))
+            except store.NotFound:
+                # The goal is linked in its place, which says no more than the issue does.
+                continue
     read: dict[str, tuple[Stop | None, Facts]] = facts.read(rows, events, now)
     return {
         task_id for task_id, (stop, found) in read.items() if set(decide.offered(stop, found).names) - {steps.OPEN_GOAL}

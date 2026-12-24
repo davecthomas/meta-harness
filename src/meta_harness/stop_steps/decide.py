@@ -6,7 +6,7 @@ nothing. The row of the table says which steps act on what stopped the task. The
 that would be useless, refused by its route or paid for twice.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import timedelta
 
@@ -57,17 +57,22 @@ _NO_WAY_BACK = (*_MISSING, conditions.MONEY_TASK, conditions.MONEY_GOAL, conditi
 # The goals whose tasks may start. `none`: the task has no goal.
 _RUNNING_GOALS = ("none", "active", "budget_exhausted")
 _ON_A_PULL_REQUEST = (steps.REVIEW_AGAIN, steps.RERUN_CHECK, steps.FIX_AGAIN, steps.FIX_STRONGER)
-# What each step needs to have been read, beside what every start of a run does.
-_EVERY_START = ("goal", "issue", "pull", "switch", "systems", "room")
+# Those a person used once and Muxxy then does not take by itself.
+_TRIES = (steps.RUN_AGAIN, steps.RERUN_CHECK, steps.REVIEW_AGAIN)
+# The steps that need GitHub Actions.
+_ON_ACTIONS = (steps.RERUN_CHECK, steps.REOPEN_PULL_REQUEST)
+# A fact that could not be read leaves out each step that starts a run, but for these, which only some of them rest on.
+_ONLY = {
+    "tier": (steps.STRONGER, steps.FIX_STRONGER),
+    "amount": (steps.SPEND_AGAIN, steps.SPEND_MORE),
+    "work": (steps.RUN_AGAIN,),
+    # No read failed: a model has not read the failure yet, and that offers no start at all.
+    "model": (),
+}
+# What a step that starts none needs to have been read.
 _NEEDS = {
-    steps.STRONGER: ("router", "tier"),
-    steps.FIX_STRONGER: ("router", "tier"),
-    steps.SPEND_AGAIN: ("amount",),
-    steps.SPEND_MORE: ("amount",),
     steps.SPLIT: ("goal", "issue", "router"),
     steps.EDIT_ISSUE: ("goal", "issue"),
-    steps.MERGE: ("reviews",),
-    steps.MERGE_AS_IS: ("reviews",),
     steps.RAISE_GOAL_BUDGET: ("goal", "room"),
 }
 
@@ -158,7 +163,8 @@ def _draft(stop: Stop | None, facts: Facts) -> Next:
     if stop is None:
         return Next(None, "", conditions.NOTHING, OVER, HEALTHY)
     reads_as = stop.reads_as or table.reading(stop)
-    if reads_as == table.UNREAD and facts.now - stop.at > UNREAD_FOR and facts.has_key:
+    since = facts.readable_since
+    if reads_as == table.UNREAD and since is not None and facts.now - since > UNREAD_FOR:
         reads_as = table.UNKNOWN
     condition = table.row(reads_as, bool(stop.pr_url)).condition
     return Next(stop, reads_as, condition, conditions.state(condition, stop, facts), reads_as)
@@ -246,6 +252,8 @@ def _change_first(stop: Stop, facts: Facts, found: Next) -> Next:
         )
     if change.looks:
         return replace(found, own=steps.FIND_CHANGE)
+    if "tries" in facts.unread:
+        return found
     if facts.now - stop.at < CHANGE_FOR and steps.RUN_AGAIN in facts.own_left:
         return replace(found, waits_for=("default_branch",))
     # A start over would begin from a base that has no such change.
@@ -258,12 +266,12 @@ def _change_first(stop: Stop, facts: Facts, found: Next) -> Next:
 def _listed(stop: Stop, row: table.Row, facts: Facts, found: Next) -> Next:
     """The row's own step of Muxxy's, and a person's steps in order. A one-off or an outage that Muxxy tries again itself
     offers nothing until it has."""
-    own = "" if found.state == UNREADABLE else _own(stop, row, facts, found)
-    if own and row.condition in (conditions.NOTHING, conditions.SYSTEM_DOWN):
-        return replace(found, own=own)
     used = _used(stop, facts)
     if row.fails and all(offer.when == table.ONCE and offer.step in used for offer in row.offers):
         return _failed(facts, found)
+    own = "" if found.state == UNREADABLE else _own(stop, row, facts, found, used)
+    if own and row.condition in (conditions.NOTHING, conditions.SYSTEM_DOWN):
+        return replace(found, own=own)
     wanted = [offer.step for offer in row.offers if _wanted(offer, used, found, facts)]
     listed = [step for step in _shaped(wanted, facts) if _applies(step, stop, found, facts)]
     if found.state == UNREADABLE:
@@ -281,12 +289,14 @@ def _failed(facts: Facts, found: Next) -> Next:
     return replace(found, steps=_named(*(offer.step for offer in table.MUXXY_FAILED.offers)))
 
 
-def _own(stop: Stop, row: table.Row, facts: Facts, found: Next) -> str:
-    """Muxxy's own next step in this row: the first that applies and that today's rules leave a try for."""
+def _own(stop: Stop, row: table.Row, facts: Facts, found: Next, used: set[str]) -> str:
+    """Muxxy's own next step in this row: the first that applies and that today's rules leave a try for. A person's send
+    back gives Muxxy its tries again, and one that then stopped the same way is no reason to spend them."""
     if facts.asks or facts.status == stops.CANCELED:
         return ""
-    left = [step for step in _shaped(row.own, facts) if step in facts.own_left and _applies(step, stop, found, facts)]
-    return left[0] if left else ""
+    left = facts.own_left - {step for step in _TRIES if step in used}
+    may = [step for step in _shaped(row.own, facts) if step in left and _applies(step, stop, found, facts)]
+    return may[0] if may else ""
 
 
 def _wanted(offer: table.Offer, used: set[str], found: Next, facts: Facts) -> bool:
@@ -397,14 +407,16 @@ def _starts_itself(facts: Facts) -> bool:
 
 
 def _pull_first(stop: Stop | None, facts: Facts, found: Next) -> Next:
-    """The step that the pull request's own state puts first."""
+    """The step that the pull request's own state puts first. None is, before anything has read why the task stopped: the
+    run would stop on the same thing."""
+    if found.reads_as == table.UNREAD:
+        return found
     held = found.state != OVER
     if facts.pull == "closed" and found.reads_as != "pull_left_closed":
-        # A start over would stop on the same thing while a key, a setting or the change it needs is missing,
-        # and nothing says whether it would while the failure is unread.
+        # A start over would stop on the same thing while a key, a setting or the change it needs is missing.
         waits = found.condition == conditions.CHANGE_NOT_MERGED and bool(found.waits_for or found.own)
         may = facts.muxxys and (stop is None or stop.reason_kind != table.FIX_OF_MERGED)
-        may = may and not (held and (found.condition in _MISSING or waits or found.reads_as == table.UNREAD))
+        may = may and not (held and (found.condition in _MISSING or waits))
         kept = [each for each in found.steps if not steps.starts(each.step) and each.step != steps.OPEN_PULL_REQUEST]
         if may:
             return replace(found, says=PULL_CLOSED, own="", waits_for=(), steps=_named(steps.START_OVER))
@@ -437,44 +449,63 @@ def _startable(facts: Facts, found: Next) -> Next:
     """Leaves out each step that starts a run while none may start, and each that rests on what could not be read."""
     says = ""
     waits: tuple[str, ...] = ()
-    if facts.goal not in _RUNNING_GOALS and not (facts.goal == "met" and facts.set_aside):
+    runs = facts.goal in _RUNNING_GOALS or (facts.goal == "met" and facts.set_aside)
+    if not runs and "goal" not in facts.unread:
         says = GOAL_WAITS
-    elif facts.switch:
+    elif facts.switch and "switch" not in facts.unread:
         says = SWITCHED_OFF
     elif facts.down:
         says, waits = SYSTEM_DOWN, tuple(sorted(facts.down))
-    unread = {found.condition} if found.state == UNREADABLE else set()
+    unread = {*found.unread, *facts.unread, *((found.condition,) if found.state == UNREADABLE else ())}
+    no_actions = facts.actions_down and "systems" not in facts.unread
 
     def stays(step: str) -> bool:
-        return not (says and steps.starts(step)) and not set(reads(step)) & facts.unread
+        return not (says and steps.starts(step)) and not rests_on(step, unread)
 
-    kept = tuple(each for each in found.steps if stays(each.step))
-    own = found.own if found.own and stays(found.own) else ""
+    def goes(step: str) -> bool:
+        return stays(step) and not (no_actions and step in _ON_ACTIONS)
+
+    if not says and no_actions and any(stays(step) and not goes(step) for step in (*found.names, found.own) if step):
+        waits = ("github_actions",)
+    kept = tuple(each for each in found.steps if goes(each.step))
+    own = found.own if found.own and goes(found.own) else ""
     left_out = len(kept) < len(found.steps) or own != found.own
+    if waits and not says and not kept and not own:
+        says = SYSTEM_DOWN
     if says and left_out:
-        found = replace(found, says=says, waits_for=tuple(dict.fromkeys((*found.waits_for, *waits))))
+        found = replace(found, says=says)
     elif left_out and not kept and not own:
         found = replace(found, says=NOT_READ)
-    return replace(found, steps=kept, own=own, unread=tuple(sorted({*found.unread, *facts.unread, *unread})))
+    if left_out:
+        found = replace(found, waits_for=tuple(dict.fromkeys((*found.waits_for, *waits))))
+    return replace(found, steps=kept, own=own, unread=tuple(sorted(unread)))
 
 
-def reads(step: str) -> tuple[str, ...]:
-    """What has to be read before the step can be offered."""
-    return (*(_EVERY_START if steps.starts(step) else ()), *_NEEDS.get(step, ()))
+def rests_on(step: str, unread: Collection[str]) -> set[str]:
+    """Which of these facts, which could not be read, leave the step out."""
+    if steps.starts(step):
+        return {name for name in unread if step in _ONLY.get(name, (step,))}
+    return {name for name in _NEEDS.get(step, ()) if name in unread}
 
 
 def _with_room(facts: Facts, found: Next) -> Next:
-    """What is left when the goal has no room for a run. The goal's budget comes first when a run would have, and one
-    line says the rest when a step that starts none does."""
-    if facts.room or "room" in facts.unread or facts.goal == "none":
+    """What is left when the goal has no room for a run: the steps whose own first run it still covers, and those that
+    start none. The goal's budget comes first when a run it does not cover would have."""
+    if "room" in facts.unread:
+        return found
+
+    def lacks(step: str) -> bool:
+        return steps.starts(step) and not facts.room_for(step)
+
+    if not any(lacks(step) for step in (steps.RUN_AGAIN, *found.names, found.own) if step):
         return found
     short = "ceiling" if facts.at_ceiling else "goal"
     raises = Offered(steps.OPEN_SETTING, steps.SYSADMIN) if facts.at_ceiling else Offered(steps.RAISE_GOAL_BUDGET)
     first = found.own or (found.steps[0].step if found.steps else "")
     kept = tuple(
-        raises if each.step == steps.RAISE_GOAL_BUDGET else each for each in found.steps if not steps.spends(each.step)
+        raises if each.step == steps.RAISE_GOAL_BUDGET else each for each in found.steps if not lacks(each.step)
     )
-    if first and steps.spends(first):
+    if first and lacks(first):
         others = tuple(each for each in kept if each.step != raises.step)
         return replace(found, own="", says=NO_ROOM, steps=(raises, *others), short=short)
     return replace(found, steps=kept, short=short)

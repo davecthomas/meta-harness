@@ -1,6 +1,6 @@
 {
  "no pull request: held_for_operator, improve_held, held_for_approval, sent_back, security_refused, unreviewed": {
-  "owner: run_again; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; over; over at ask; goal met, issue set aside; no issue",
+  "owner: run_again; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; over; over at ask; goal met, issue set aside; no issue; unread for hours; GitHub Actions down",
   "owner: raise_goal_budget; says no_room; short at goal": "no room",
   "sysadmin: open_setting; says no_room; short at ceiling": "no room at the ceiling",
   "goal: no step; says goal_waits": "goal paused",
@@ -8,10 +8,10 @@
   "wait: no step; says switched_off": "switch on"
  },
  "on a pull request: held_for_operator, improve_held, held_for_approval, sent_back, security_refused, unreviewed": {
-  "owner: merge_as_is, open_pull_request; says its reading": "first; at ask; no try and no stronger model left; over; over at ask; goal met, issue set aside; no issue; review passed; review passed, goal merges; checks passed, no review; somebody pushed; not Muxxy's pull request",
+  "owner: merge_as_is, open_pull_request; says its reading": "first; at ask; no try and no stronger model left; over; over at ask; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; review passed; review passed, goal merges; checks passed, no review; somebody pushed; not Muxxy's pull request",
   "owner: open_pull_request; says its reading": "canceled early; canceled late; canceled before it ran; failed; failed, review passed; review passed, security review did not; review only",
-  "owner: merge_as_is, open_pull_request; says its reading; short at goal": "no room",
-  "owner: merge_as_is, open_pull_request; says its reading; short at ceiling": "no room at the ceiling",
+  "owner: raise_goal_budget, open_pull_request; says no_room; short at goal": "no room",
+  "sysadmin: open_setting, open_pull_request; says no_room; short at ceiling": "no room at the ceiling",
   "owner: open_pull_request; says goal_waits": "goal paused",
   "owner: open_pull_request; says system_down; waits for temporal": "system down",
   "owner: open_pull_request; says switched_off": "switch on",
@@ -19,11 +19,11 @@
   "muxxy: no step; says merged; Muxxy end_merged": "pull request merged"
  },
  "on a pull request: merge_checks_pending, merge_checks_no_output, merge_checks_fix_nothing, merge_checks_rounds_used, merge_checks_spend_used, merge_checks_fix_unfinished": {
-  "muxxy: no step; says merged; Muxxy end_merged": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; over; over at ask; no room; no room at the ceiling; goal paused; goal met, issue set aside; no issue; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; somebody pushed; pull request closed; pull request merged; not Muxxy's pull request; review only"
+  "muxxy: no step; says merged; Muxxy end_merged": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; over; over at ask; no room; no room at the ceiling; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; somebody pushed; pull request closed; pull request merged; not Muxxy's pull request; review only"
  },
  "no pull request: WorkerShutdown, TimeoutError, PlannerUnavailable, BudgetUnavailable, sandbox_broke, reviewer_limit, reviewer_disk_limit, reviewer_cut_off, reviewer_no_verdict, no_verdict, transient": {
-  "muxxy: no step; says its reading; Muxxy run_again": "first; over",
-  "owner: run_again; says its reading": "at ask; no try and no stronger model left; canceled early; canceled before it ran; over at ask; goal met, issue set aside; no issue",
+  "muxxy: no step; says its reading; Muxxy run_again": "first; over; unread for hours",
+  "owner: run_again; says its reading": "at ask; no try and no stronger model left; canceled early; canceled before it ran; over at ask; goal met, issue set aside; no issue; GitHub Actions down",
   "sysadmin: setting_fixed; says muxxy_failed": "again after run_again; canceled late",
   "owner: raise_goal_budget; says no_room; short at goal": "no room",
   "sysadmin: open_setting; says no_room; short at ceiling": "no room at the ceiling",
@@ -32,8 +32,8 @@
   "wait: no step; says switched_off": "switch on"
  },
  "on a pull request: WorkerShutdown, TimeoutError, PlannerUnavailable, BudgetUnavailable, sandbox_broke, transient": {
-  "muxxy: no step; says its reading; Muxxy run_again": "first; over; checks passed, no review",
-  "owner: run_again; says its reading": "at ask; no try and no stronger model left; canceled early; canceled before it ran; over at ask; goal met, issue set aside; no issue; failed; failed, review passed; review passed, security review did not; not Muxxy's pull request",
+  "muxxy: no step; says its reading; Muxxy run_again": "first; over; unread for hours; checks passed, no review",
+  "owner: run_again; says its reading": "at ask; no try and no stronger model left; canceled early; canceled before it ran; over at ask; goal met, issue set aside; no issue; GitHub Actions down; failed; failed, review passed; review passed, security review did not; not Muxxy's pull request",
   "sysadmin: setting_fixed; says muxxy_failed": "again after run_again; canceled late",
   "owner: raise_goal_budget; says no_room; short at goal": "no room",
   "sysadmin: open_setting; says no_room; short at ceiling": "no room at the ceiling",
@@ -48,7 +48,7 @@
   "owner: open_pull_request; says its reading": "review only"
  },
  "no pull request: SandboxUnavailable, HarnessUnavailable, ServiceLost, harness_error, server_shutdown": {
-  "wait: no step; says its reading; waits for sandbox_host": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on",
+  "wait: no step; says its reading; waits for sandbox_host": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "wait: no step; says its reading; waits for sandbox_host; cannot read system_down, systems": "unreadable",
@@ -56,7 +56,7 @@
   "sysadmin: open_setting; says no_room; short at ceiling": "no room at the ceiling"
  },
  "on a pull request: SandboxUnavailable, HarnessUnavailable, ServiceLost, harness_error, server_shutdown": {
-  "wait: no step; says its reading; waits for sandbox_host": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
+  "wait: no step; says its reading; waits for sandbox_host": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "wait: no step; says its reading; waits for sandbox_host; cannot read system_down, systems": "unreadable",
@@ -68,7 +68,7 @@
   "owner: open_pull_request; says its reading; waits for sandbox_host": "review only"
  },
  "no pull request: GatewayUnavailable": {
-  "wait: no step; says its reading; waits for model_gateway": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on",
+  "wait: no step; says its reading; waits for model_gateway": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "wait: no step; says its reading; waits for model_gateway; cannot read system_down, systems": "unreadable",
@@ -76,7 +76,7 @@
   "sysadmin: open_setting; says no_room; short at ceiling": "no room at the ceiling"
  },
  "on a pull request: GatewayUnavailable": {
-  "wait: no step; says its reading; waits for model_gateway": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
+  "wait: no step; says its reading; waits for model_gateway": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "wait: no step; says its reading; waits for model_gateway; cannot read system_down, systems": "unreadable",
@@ -88,7 +88,7 @@
   "owner: open_pull_request; says its reading; waits for model_gateway": "review only"
  },
  "no pull request: model_error, every_candidate_failed, no_attempt_finished": {
-  "wait: no step; says its reading; waits for model_provider": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on",
+  "wait: no step; says its reading; waits for model_provider": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "wait: no step; says its reading; waits for model_provider; cannot read system_down, systems": "unreadable",
@@ -96,7 +96,7 @@
   "sysadmin: open_setting; says no_room; short at ceiling": "no room at the ceiling"
  },
  "on a pull request: model_error, every_candidate_failed, no_attempt_finished": {
-  "wait: no step; says its reading; waits for model_provider": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
+  "wait: no step; says its reading; waits for model_provider": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "wait: no step; says its reading; waits for model_provider; cannot read system_down, systems": "unreadable",
@@ -108,7 +108,7 @@
   "owner: open_pull_request; says its reading; waits for model_provider": "review only"
  },
  "on a pull request: checks_stopped_outside": {
-  "wait: no step; says its reading; waits for github_actions": "first; at ask; no try and no stronger model left; again after rerun_check; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
+  "wait: no step; says its reading; waits for github_actions": "first; at ask; no try and no stronger model left; again after rerun_check; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
   "muxxy: no step; says its reading; Muxxy rerun_check": "over",
   "owner: rerun_check, open_pull_request; says its reading": "over at ask",
   "wait: no step; says its reading; waits for github_actions; cannot read system_down, systems": "unreadable",
@@ -120,7 +120,7 @@
   "owner: open_pull_request; says its reading; waits for github_actions": "review only"
  },
  "no pull request: needs_work": {
-  "wait: no step; says its reading; waits for o/r#2": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on",
+  "wait: no step; says its reading; waits for o/r#2": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "wait: no step; says its reading; cannot read change, change_not_merged": "unreadable",
@@ -128,7 +128,7 @@
   "wait: no step; says its reading; waits for o/r#2; short at ceiling": "no room at the ceiling"
  },
  "on a pull request: needs_work": {
-  "wait: no step; says its reading; waits for o/r#2": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on; failed; failed, review passed; review passed, security review did not; checks passed, no review; pull request closed; not Muxxy's pull request",
+  "wait: no step; says its reading; waits for o/r#2": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on; failed; failed, review passed; review passed, security review did not; checks passed, no review; pull request closed; not Muxxy's pull request",
   "muxxy: no step; says its reading; Muxxy review_again": "over",
   "owner: review_again; says its reading": "over at ask",
   "wait: no step; says its reading; cannot read change, change_not_merged": "unreadable",
@@ -141,7 +141,7 @@
   "owner: open_pull_request; says its reading; waits for o/r#2": "review only"
  },
  "on a pull request: check_limit_low": {
-  "wait: no step; says its reading; waits for check_limit_low": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
+  "wait: no step; says its reading; waits for check_limit_low": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
   "muxxy: no step; says its reading; Muxxy rerun_check": "over",
   "owner: rerun_check; says its reading": "over at ask",
   "wait: no step; says its reading; waits for check_limit_low; cannot read check_limit_low, limit": "unreadable",
@@ -153,7 +153,7 @@
   "owner: open_pull_request; says its reading; waits for check_limit_low": "review only"
  },
  "on a pull request: check_limit_unknown, check_stopped, merge_refused_check_stopped": {
-  "muxxy: rerun_check, open_pull_request; says its reading; Muxxy rerun_check": "first",
+  "muxxy: rerun_check, open_pull_request; says its reading; Muxxy rerun_check": "first; unread for hours",
   "owner: rerun_check, open_pull_request; says its reading": "at ask; no try and no stronger model left; canceled early; canceled before it ran; goal met, issue set aside; no issue; failed; failed, review passed; review passed, security review did not; not Muxxy's pull request",
   "owner: open_pull_request; says its reading": "again after rerun_check; again after merge_as_is; canceled late; review only",
   "muxxy: no step; says its reading; Muxxy review_again": "over; checks passed, no review",
@@ -162,6 +162,7 @@
   "owner: raise_goal_budget, open_pull_request; says no_room; short at goal": "no room",
   "sysadmin: open_setting, open_pull_request; says no_room; short at ceiling": "no room at the ceiling",
   "owner: open_pull_request; says goal_waits": "goal paused",
+  "owner: open_pull_request; says its reading; waits for github_actions": "GitHub Actions down",
   "owner: open_pull_request; says system_down; waits for temporal": "system down",
   "owner: open_pull_request; says switched_off": "switch on",
   "owner: rerun_check, merge_as_is, open_pull_request; says its reading": "review passed; review passed, goal merges",
@@ -170,17 +171,17 @@
   "muxxy: no step; says merged; Muxxy end_merged": "pull request merged"
  },
  "no pull request: max_turns, turn_limit, max_minutes, time_limit, limit": {
-  "muxxy: stronger; says its reading; Muxxy stronger": "first; over",
+  "muxxy: stronger; says its reading; Muxxy stronger": "first; over; unread for hours",
   "owner: stronger; says its reading": "at ask; canceled early; canceled before it ran; over at ask",
-  "owner: split, edit_issue; says its reading": "no try and no stronger model left; again after stronger; canceled late; goal paused; goal met, issue set aside; system down; switch on",
+  "owner: split, edit_issue; says its reading": "no try and no stronger model left; again after stronger; canceled late; goal paused; goal met, issue set aside; GitHub Actions down; system down; switch on",
   "owner: split, edit_issue; says its reading; short at goal": "no room",
   "owner: split, edit_issue; says its reading; short at ceiling": "no room at the ceiling",
   "nobody: no step; says new_task": "no issue"
  },
  "on a pull request: max_turns, turn_limit, max_minutes, time_limit, limit": {
-  "muxxy: fix_stronger, open_pull_request, start_over; says its reading; Muxxy fix_stronger": "first; checks passed, no review",
+  "muxxy: fix_stronger, open_pull_request, start_over; says its reading; Muxxy fix_stronger": "first; unread for hours; checks passed, no review",
   "owner: fix_stronger, open_pull_request, start_over; says its reading": "at ask; again after merge_as_is; canceled early; canceled before it ran",
-  "owner: open_pull_request, start_over; says its reading": "no try and no stronger model left; again after fix_stronger; canceled late; goal met, issue set aside; no issue; failed; review passed, security review did not",
+  "owner: open_pull_request, start_over; says its reading": "no try and no stronger model left; again after fix_stronger; canceled late; goal met, issue set aside; no issue; GitHub Actions down; failed; review passed, security review did not",
   "owner: merge; says its reading": "over; over at ask; review passed",
   "owner: open_pull_request; says its reading; cannot read fix_unfinished, reviews": "unreadable",
   "owner: open_pull_request; says its reading; short at goal": "no room",
@@ -196,16 +197,16 @@
   "owner: open_pull_request; says its reading": "not Muxxy's pull request; review only"
  },
  "no pull request: cut_off": {
-  "owner: stronger, edit_issue; says its reading": "first; at ask; over; over at ask",
-  "owner: split, edit_issue; says its reading": "no try and no stronger model left; again after stronger; canceled late; goal paused; goal met, issue set aside; system down; switch on",
+  "owner: stronger, edit_issue; says its reading": "first; at ask; over; over at ask; unread for hours",
+  "owner: split, edit_issue; says its reading": "no try and no stronger model left; again after stronger; canceled late; goal paused; goal met, issue set aside; GitHub Actions down; system down; switch on",
   "owner: stronger, split, edit_issue; says its reading": "canceled early; canceled before it ran",
   "owner: split, edit_issue; says its reading; short at goal": "no room",
   "owner: split, edit_issue; says its reading; short at ceiling": "no room at the ceiling",
   "nobody: no step; says new_task": "no issue"
  },
  "on a pull request: cut_off": {
-  "owner: fix_stronger, open_pull_request, start_over; says its reading": "first; at ask; canceled early; canceled before it ran; over; over at ask; checks passed, no review",
-  "owner: open_pull_request, start_over; says its reading": "no try and no stronger model left; again after stronger; canceled late; goal met, issue set aside; no issue; failed; review passed, security review did not",
+  "owner: fix_stronger, open_pull_request, start_over; says its reading": "first; at ask; canceled early; canceled before it ran; over; over at ask; unread for hours; checks passed, no review",
+  "owner: open_pull_request, start_over; says its reading": "no try and no stronger model left; again after stronger; canceled late; goal met, issue set aside; no issue; GitHub Actions down; failed; review passed, security review did not",
   "owner: open_pull_request; says its reading; short at goal": "no room",
   "owner: open_pull_request; says its reading; short at ceiling": "no room at the ceiling",
   "owner: open_pull_request; says goal_waits": "goal paused",
@@ -220,17 +221,17 @@
   "owner: open_pull_request; says its reading": "not Muxxy's pull request; review only"
  },
  "no pull request: nothing_changed, workflow_change_insecure, no_change": {
-  "muxxy: stronger; says its reading; Muxxy stronger": "first; over",
+  "muxxy: stronger; says its reading; Muxxy stronger": "first; over; unread for hours",
   "owner: stronger; says its reading": "at ask; canceled early; canceled before it ran; over at ask",
-  "owner: edit_issue; says its reading": "no try and no stronger model left; again after stronger; canceled late; goal paused; goal met, issue set aside; system down; switch on",
+  "owner: edit_issue; says its reading": "no try and no stronger model left; again after stronger; canceled late; goal paused; goal met, issue set aside; GitHub Actions down; system down; switch on",
   "owner: edit_issue; says its reading; short at goal": "no room",
   "owner: edit_issue; says its reading; short at ceiling": "no room at the ceiling",
   "nobody: no step; says new_task": "no issue"
  },
  "on a pull request: nothing_changed, workflow_change_insecure, no_change": {
-  "muxxy: fix_stronger; says its reading; Muxxy fix_stronger": "first; over; checks passed, no review",
+  "muxxy: fix_stronger; says its reading; Muxxy fix_stronger": "first; over; unread for hours; checks passed, no review",
   "owner: fix_stronger; says its reading": "at ask; canceled early; canceled before it ran; over at ask",
-  "owner: open_pull_request, start_over; says its reading": "no try and no stronger model left; again after stronger; canceled late; goal met, issue set aside; no issue; failed; review passed, security review did not",
+  "owner: open_pull_request, start_over; says its reading": "no try and no stronger model left; again after stronger; canceled late; goal met, issue set aside; no issue; GitHub Actions down; failed; review passed, security review did not",
   "owner: open_pull_request; says its reading; short at goal": "no room",
   "owner: open_pull_request; says its reading; short at ceiling": "no room at the ceiling",
   "owner: open_pull_request; says goal_waits": "goal paused",
@@ -245,7 +246,7 @@
   "owner: open_pull_request; says its reading": "not Muxxy's pull request; review only"
  },
  "no pull request: DiskLimit": {
-  "owner: edit_issue, raise_disk; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; system down; switch on",
+  "owner: edit_issue, raise_disk; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; unread for hours; GitHub Actions down; system down; switch on",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "owner: edit_issue, raise_disk; says its reading; cannot read disk, disk_full": "unreadable",
@@ -254,7 +255,7 @@
   "sysadmin: raise_disk; says its reading": "no issue"
  },
  "on a pull request: DiskLimit": {
-  "owner: open_pull_request, start_over, raise_disk; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal met, issue set aside; no issue; failed; failed, review passed; review passed, security review did not; checks passed, no review; somebody pushed",
+  "owner: open_pull_request, start_over, raise_disk; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; failed; failed, review passed; review passed, security review did not; checks passed, no review; somebody pushed",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "owner: open_pull_request, raise_disk; says its reading; cannot read disk, disk_full": "unreadable",
@@ -271,7 +272,7 @@
   "owner: open_pull_request; says its reading": "review only"
  },
  "no pull request: NoModelKey, model_key": {
-  "owner: add_model_key; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on",
+  "owner: add_model_key; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "owner: add_model_key; says its reading; cannot read key, no_model_key": "unreadable",
@@ -279,7 +280,7 @@
   "owner: add_model_key; says its reading; short at ceiling": "no room at the ceiling"
  },
  "on a pull request: NoModelKey, model_key": {
-  "owner: add_model_key; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on; failed; failed, review passed; review passed, security review did not; checks passed, no review; somebody pushed; pull request closed; not Muxxy's pull request",
+  "owner: add_model_key; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on; failed; failed, review passed; review passed, security review did not; checks passed, no review; somebody pushed; pull request closed; not Muxxy's pull request",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "owner: add_model_key; says its reading; cannot read key, no_model_key": "unreadable",
@@ -291,19 +292,19 @@
   "owner: open_pull_request; says its reading": "review only"
  },
  "no pull request: GrantMissing, RepoNotInstalled, github_app, github_app_permission": {
-  "sysadmin: install_app; says its reading; cannot read app_missing": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; over; over at ask; goal paused; goal met, issue set aside; no issue; system down; switch on",
+  "sysadmin: install_app; says its reading; cannot read app_missing": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; over; over at ask; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on",
   "sysadmin: install_app; says its reading; cannot read app_missing; short at goal": "no room",
   "sysadmin: install_app; says its reading; cannot read app_missing; short at ceiling": "no room at the ceiling"
  },
  "on a pull request: GrantMissing, RepoNotInstalled, github_app, github_app_permission": {
-  "sysadmin: install_app; says its reading; cannot read app_missing": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; over; over at ask; goal paused; goal met, issue set aside; no issue; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; somebody pushed; pull request closed; not Muxxy's pull request",
+  "sysadmin: install_app; says its reading; cannot read app_missing": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; over; over at ask; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; somebody pushed; pull request closed; not Muxxy's pull request",
   "sysadmin: install_app; says its reading; cannot read app_missing; short at goal": "no room",
   "sysadmin: install_app; says its reading; cannot read app_missing; short at ceiling": "no room at the ceiling",
   "muxxy: no step; says merged; Muxxy end_merged": "pull request merged",
   "owner: open_pull_request; says its reading; cannot read app_missing": "review only"
  },
  "no pull request: sandbox_blocked, sandbox": {
-  "owner: edit_issue, allow_in_sandbox, setting_fixed; says its reading": "first; at ask; no try and no stronger model left; again after setting_fixed; canceled early; canceled late; canceled before it ran; goal met, issue set aside",
+  "owner: edit_issue, allow_in_sandbox, setting_fixed; says its reading": "first; at ask; no try and no stronger model left; again after setting_fixed; canceled early; canceled late; canceled before it ran; goal met, issue set aside; unread for hours; GitHub Actions down",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "owner: edit_issue, allow_in_sandbox; says its reading; short at goal": "no room",
@@ -314,7 +315,7 @@
   "owner: edit_issue, allow_in_sandbox; says switched_off": "switch on"
  },
  "on a pull request: sandbox_blocked, sandbox": {
-  "owner: open_pull_request, start_over, allow_in_sandbox, setting_fixed; says its reading": "first; at ask; no try and no stronger model left; again after setting_fixed; canceled early; canceled late; canceled before it ran; goal met, issue set aside; no issue; failed; failed, review passed; review passed, security review did not; checks passed, no review; somebody pushed",
+  "owner: open_pull_request, start_over, allow_in_sandbox, setting_fixed; says its reading": "first; at ask; no try and no stronger model left; again after setting_fixed; canceled early; canceled late; canceled before it ran; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; failed; failed, review passed; review passed, security review did not; checks passed, no review; somebody pushed",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "owner: open_pull_request, allow_in_sandbox; says its reading; short at goal": "no room",
@@ -330,7 +331,7 @@
   "owner: open_pull_request; says its reading": "review only"
  },
  "no pull request: HarnessConfigError, ImageMissing, grant_refused, config": {
-  "sysadmin: open_setting, setting_fixed; says its reading": "first; at ask; no try and no stronger model left; again after setting_fixed; canceled early; canceled late; canceled before it ran; goal met, issue set aside; no issue",
+  "sysadmin: open_setting, setting_fixed; says its reading": "first; at ask; no try and no stronger model left; again after setting_fixed; canceled early; canceled late; canceled before it ran; goal met, issue set aside; no issue; unread for hours; GitHub Actions down",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "sysadmin: open_setting; says its reading; short at goal": "no room",
@@ -340,7 +341,7 @@
   "sysadmin: open_setting; says switched_off": "switch on"
  },
  "on a pull request: HarnessConfigError, ImageMissing, grant_refused, config": {
-  "sysadmin: open_setting, setting_fixed; says its reading": "first; at ask; no try and no stronger model left; again after setting_fixed; canceled early; canceled late; canceled before it ran; goal met, issue set aside; no issue; failed; failed, review passed; review passed, security review did not; checks passed, no review; somebody pushed; not Muxxy's pull request",
+  "sysadmin: open_setting, setting_fixed; says its reading": "first; at ask; no try and no stronger model left; again after setting_fixed; canceled early; canceled late; canceled before it ran; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; failed; failed, review passed; review passed, security review did not; checks passed, no review; somebody pushed; not Muxxy's pull request",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "sysadmin: open_setting; says its reading; short at goal": "no room",
@@ -355,7 +356,7 @@
   "owner: open_pull_request; says its reading": "review only"
  },
  "no pull request: NotAMuxxyDev, not_held": {
-  "sysadmin: make_muxxy_dev; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on",
+  "sysadmin: make_muxxy_dev; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "sysadmin: make_muxxy_dev; says its reading; cannot read dev, not_a_muxxy_dev": "unreadable",
@@ -363,7 +364,7 @@
   "sysadmin: make_muxxy_dev; says its reading; short at ceiling": "no room at the ceiling"
  },
  "on a pull request: NotAMuxxyDev, not_held": {
-  "sysadmin: make_muxxy_dev; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; somebody pushed; pull request closed; not Muxxy's pull request",
+  "sysadmin: make_muxxy_dev; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; somebody pushed; pull request closed; not Muxxy's pull request",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "sysadmin: make_muxxy_dev; says its reading; cannot read dev, not_a_muxxy_dev": "unreadable",
@@ -373,8 +374,8 @@
   "owner: open_pull_request; says its reading": "review only"
  },
  "no pull request: spend_limit, spend_limit_used, fix_spend_used": {
-  "owner: spend_again, spend_more; says its reading": "first; at ask; over; over at ask; no issue",
-  "owner: spend_again, split, spend_more; says its reading": "no try and no stronger model left; canceled early; canceled before it ran; goal met, issue set aside",
+  "owner: spend_again, spend_more; says its reading": "first; at ask; over; over at ask; no issue; unread for hours",
+  "owner: spend_again, split, spend_more; says its reading": "no try and no stronger model left; canceled early; canceled before it ran; goal met, issue set aside; GitHub Actions down",
   "owner: split, spend_more; says its reading": "again after spend_again; again after spend_more; canceled late",
   "owner: raise_goal_budget, split; says no_room; short at goal": "no room",
   "sysadmin: open_setting, split; says no_room; short at ceiling": "no room at the ceiling",
@@ -383,7 +384,7 @@
   "owner: split; says switched_off": "switch on"
  },
  "on a pull request: spend_limit, spend_limit_used, fix_spend_used": {
-  "owner: spend_again, spend_more, open_pull_request; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled before it ran; over; over at ask; goal met, issue set aside; no issue; failed; failed, review passed; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
+  "owner: spend_again, spend_more, open_pull_request; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled before it ran; over; over at ask; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; failed; failed, review passed; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
   "owner: spend_more, open_pull_request; says its reading": "again after spend_again; again after spend_more; canceled late",
   "owner: raise_goal_budget, open_pull_request; says no_room; short at goal": "no room",
   "sysadmin: open_setting, open_pull_request; says no_room; short at ceiling": "no room at the ceiling",
@@ -398,7 +399,7 @@
   "owner: open_pull_request; says its reading": "review only"
  },
  "no pull request: run_cleanup_failed": {
-  "owner: spend_again; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled before it ran; over; over at ask; goal met, issue set aside; no issue",
+  "owner: spend_again; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled before it ran; over; over at ask; goal met, issue set aside; no issue; unread for hours; GitHub Actions down",
   "sysadmin: setting_fixed; says muxxy_failed": "again after spend_again; canceled late",
   "owner: raise_goal_budget; says no_room; short at goal": "no room",
   "sysadmin: open_setting; says no_room; short at ceiling": "no room at the ceiling",
@@ -407,7 +408,7 @@
   "wait: no step; says switched_off": "switch on"
  },
  "on a pull request: run_cleanup_failed": {
-  "owner: spend_again; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled before it ran; over; over at ask; goal met, issue set aside; no issue; failed; failed, review passed; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
+  "owner: spend_again; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled before it ran; over; over at ask; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; failed; failed, review passed; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
   "sysadmin: setting_fixed; says muxxy_failed": "again after spend_again; canceled late",
   "owner: raise_goal_budget; says no_room; short at goal": "no room",
   "sysadmin: open_setting; says no_room; short at ceiling": "no room at the ceiling",
@@ -422,30 +423,26 @@
   "owner: open_pull_request; says its reading": "review only"
  },
  "no pull request: goal_budget_ended": {
-  "owner: raise_goal_budget; says its reading; short at goal": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; no room; goal paused; goal met, issue set aside; system down; switch on",
+  "owner: raise_goal_budget; says its reading; short at goal": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; no room; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "wait: no step; says not_read; cannot read money_goal, room": "unreadable",
-  "sysadmin: open_setting; says its reading; short at ceiling": "no room at the ceiling",
-  "owner: raise_goal_budget; says its reading": "no issue"
+  "sysadmin: open_setting; says its reading; short at ceiling": "no room at the ceiling"
  },
  "on a pull request: goal_budget_ended": {
-  "owner: raise_goal_budget; says its reading; short at goal": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; no room; goal paused; goal met, issue set aside; system down; switch on; failed; failed, review passed; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
+  "owner: raise_goal_budget; says its reading; short at goal": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; no room; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on; failed; failed, review passed; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "wait: no step; says not_read; cannot read money_goal, room": "unreadable",
   "sysadmin: open_setting; says its reading; short at ceiling": "no room at the ceiling",
-  "owner: raise_goal_budget; says its reading": "no issue",
-  "owner: merge, raise_goal_budget; says its reading; short at goal": "review passed",
-  "muxxy: merge, raise_goal_budget; says its reading; Muxxy merge; short at goal": "review passed, goal merges",
-  "owner: raise_goal_budget; says no_room; short at goal": "somebody pushed; pull request closed",
+  "owner: raise_goal_budget; says no_room; short at goal": "review passed; review passed, goal merges; somebody pushed; pull request closed",
   "muxxy: no step; says merged; Muxxy end_merged": "pull request merged",
   "owner: open_pull_request; says its reading; short at goal": "review only"
  },
  "on a pull request: fix_rounds_used, fix_changed_nothing, insecure_no_round, fix_rounds": {
-  "muxxy: fix_stronger, fix_again, merge_as_is, open_pull_request, start_over; says its reading; Muxxy fix_stronger": "first; checks passed, no review",
+  "muxxy: fix_stronger, fix_again, merge_as_is, open_pull_request, start_over; says its reading; Muxxy fix_stronger": "first; unread for hours; checks passed, no review",
   "owner: fix_stronger, fix_again, merge_as_is, open_pull_request, start_over; says its reading": "at ask",
-  "owner: fix_again, merge_as_is, open_pull_request, start_over; says its reading": "no try and no stronger model left; goal met, issue set aside; no issue",
+  "owner: fix_again, merge_as_is, open_pull_request, start_over; says its reading": "no try and no stronger model left; goal met, issue set aside; no issue; GitHub Actions down",
   "owner: merge_as_is, open_pull_request, start_over; says its reading": "again after fix_stronger",
   "owner: fix_stronger, merge_as_is, open_pull_request, start_over; says its reading": "again after fix_again",
   "owner: fix_stronger, open_pull_request, start_over; says its reading": "again after merge_as_is",
@@ -453,8 +450,8 @@
   "owner: open_pull_request, start_over; says its reading": "canceled late",
   "owner: merge; says its reading": "over; over at ask; review passed",
   "owner: open_pull_request; says its reading; cannot read findings, reviews": "unreadable",
-  "owner: raise_goal_budget, merge_as_is, open_pull_request; says no_room; short at goal": "no room",
-  "sysadmin: open_setting, merge_as_is, open_pull_request; says no_room; short at ceiling": "no room at the ceiling",
+  "owner: raise_goal_budget, open_pull_request; says no_room; short at goal": "no room",
+  "sysadmin: open_setting, open_pull_request; says no_room; short at ceiling": "no room at the ceiling",
   "owner: open_pull_request; says goal_waits": "goal paused",
   "owner: open_pull_request; says system_down; waits for temporal": "system down",
   "owner: open_pull_request; says switched_off": "switch on",
@@ -468,7 +465,7 @@
   "owner: open_pull_request; says its reading": "review only"
  },
  "on a pull request: checks_still_fail": {
-  "muxxy: fix_stronger, open_pull_request, rerun_check, merge_as_is; says its reading; Muxxy fix_stronger": "first",
+  "muxxy: fix_stronger, open_pull_request, rerun_check, merge_as_is; says its reading; Muxxy fix_stronger": "first; unread for hours",
   "owner: fix_stronger, open_pull_request, rerun_check, merge_as_is; says its reading": "at ask",
   "owner: open_pull_request, rerun_check, merge_as_is; says its reading": "no try and no stronger model left; goal met, issue set aside; no issue; review passed; review passed, goal merges; not Muxxy's pull request",
   "owner: open_pull_request, merge_as_is; says its reading": "again after fix_stronger",
@@ -479,9 +476,10 @@
   "muxxy: no step; says its reading; Muxxy review_again": "over; checks passed, no review",
   "owner: review_again; says its reading": "over at ask",
   "owner: open_pull_request; says its reading; cannot read check_failing, reviews": "unreadable",
-  "owner: open_pull_request, merge_as_is; says its reading; short at goal": "no room",
-  "owner: open_pull_request, merge_as_is; says its reading; short at ceiling": "no room at the ceiling",
+  "owner: open_pull_request; says its reading; short at goal": "no room",
+  "owner: open_pull_request; says its reading; short at ceiling": "no room at the ceiling",
   "owner: open_pull_request; says goal_waits": "goal paused",
+  "owner: open_pull_request, merge_as_is; says its reading; waits for github_actions": "GitHub Actions down",
   "owner: open_pull_request; says system_down; waits for temporal": "system down",
   "owner: open_pull_request; says switched_off": "switch on",
   "owner: open_pull_request, rerun_check; says its reading": "failed; failed, review passed; review passed, security review did not",
@@ -490,8 +488,8 @@
   "muxxy: no step; says merged; Muxxy end_merged": "pull request merged"
  },
  "on a pull request: conflict_unresolved, clean_conflict_no_round, clean_conflict": {
-  "muxxy: resolve_and_merge, open_pull_request, start_over; says its reading; Muxxy resolve_and_merge": "first; over; checks passed, no review",
-  "owner: resolve_and_merge, open_pull_request, start_over; says its reading": "at ask; no try and no stronger model left; over at ask; goal met, issue set aside; no issue; review passed; review passed, goal merges; review passed, security review did not",
+  "muxxy: resolve_and_merge, open_pull_request, start_over; says its reading; Muxxy resolve_and_merge": "first; over; unread for hours; checks passed, no review",
+  "owner: resolve_and_merge, open_pull_request, start_over; says its reading": "at ask; no try and no stronger model left; over at ask; goal met, issue set aside; no issue; GitHub Actions down; review passed; review passed, goal merges; review passed, security review did not",
   "owner: open_pull_request, start_over; says its reading": "again after resolve_and_merge; canceled late",
   "owner: run_again, open_pull_request, start_over; says its reading": "canceled early; canceled before it ran; failed; failed, review passed",
   "owner: raise_goal_budget, open_pull_request; says no_room; short at goal": "no room",
@@ -506,19 +504,20 @@
   "owner: open_pull_request; says its reading": "review only"
  },
  "on a pull request: pull_left_closed": {
-  "owner: reopen_pull_request, start_over; says its reading": "first; at ask; no try and no stronger model left; over; over at ask; goal met, issue set aside; no issue; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; somebody pushed; pull request closed",
+  "owner: reopen_pull_request, start_over; says its reading": "first; at ask; no try and no stronger model left; over; over at ask; goal met, issue set aside; no issue; unread for hours; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; somebody pushed; pull request closed",
   "owner: start_over; says its reading": "canceled early; canceled late; canceled before it ran; failed; failed, review passed",
   "owner: raise_goal_budget; says no_room; short at goal": "no room",
   "sysadmin: open_setting; says no_room; short at ceiling": "no room at the ceiling",
   "goal: no step; says goal_waits": "goal paused",
+  "owner: start_over; says its reading; waits for github_actions": "GitHub Actions down",
   "wait: no step; says system_down; waits for temporal": "system down",
   "wait: no step; says switched_off": "switch on",
   "muxxy: no step; says merged; Muxxy end_merged": "pull request merged",
   "owner: reopen_pull_request; says its reading": "not Muxxy's pull request; review only"
  },
  "on a pull request: reviewer_limit, reviewer_disk_limit, reviewer_cut_off, reviewer_no_verdict, no_verdict": {
-  "muxxy: no step; says its reading; Muxxy review_again": "first; over; checks passed, no review",
-  "owner: review_again, open_pull_request; says its reading": "at ask; no try and no stronger model left; canceled early; canceled before it ran; over at ask; goal met, issue set aside; no issue; failed; review passed, security review did not; somebody pushed; not Muxxy's pull request",
+  "muxxy: no step; says its reading; Muxxy review_again": "first; over; unread for hours; checks passed, no review",
+  "owner: review_again, open_pull_request; says its reading": "at ask; no try and no stronger model left; canceled early; canceled before it ran; over at ask; goal met, issue set aside; no issue; GitHub Actions down; failed; review passed, security review did not; somebody pushed; not Muxxy's pull request",
   "owner: open_pull_request; says its reading": "again after review_again; canceled late; review only",
   "owner: raise_goal_budget, open_pull_request; says no_room; short at goal": "no room",
   "sysadmin: open_setting, open_pull_request; says no_room; short at ceiling": "no room at the ceiling",
@@ -532,7 +531,7 @@
   "muxxy: no step; says merged; Muxxy end_merged": "pull request merged"
  },
  "no pull request: workflow_change_not_approved": {
-  "owner: ask_again; says its reading": "first; at ask; no try and no stronger model left; again after ask_again; canceled early; canceled late; canceled before it ran; over; over at ask; goal met, issue set aside; no issue",
+  "owner: ask_again; says its reading": "first; at ask; no try and no stronger model left; again after ask_again; canceled early; canceled late; canceled before it ran; over; over at ask; goal met, issue set aside; no issue; unread for hours; GitHub Actions down",
   "owner: raise_goal_budget; says no_room; short at goal": "no room",
   "sysadmin: open_setting; says no_room; short at ceiling": "no room at the ceiling",
   "goal: no step; says goal_waits": "goal paused",
@@ -540,7 +539,7 @@
   "wait: no step; says switched_off": "switch on"
  },
  "on a pull request: workflow_change_not_approved": {
-  "owner: ask_again; says its reading": "first; at ask; no try and no stronger model left; again after ask_again; canceled early; canceled late; canceled before it ran; over; over at ask; goal met, issue set aside; no issue; failed; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
+  "owner: ask_again; says its reading": "first; at ask; no try and no stronger model left; again after ask_again; canceled early; canceled late; canceled before it ran; over; over at ask; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; failed; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
   "owner: raise_goal_budget; says no_room; short at goal": "no room",
   "sysadmin: open_setting; says no_room; short at ceiling": "no room at the ceiling",
   "goal: no step; says goal_waits": "goal paused",
@@ -555,7 +554,7 @@
   "owner: open_pull_request; says its reading": "review only"
  },
  "no pull request: github_connection": {
-  "owner: reconnect_github; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on",
+  "owner: reconnect_github; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "owner: reconnect_github; says its reading; cannot read github, no_github": "unreadable",
@@ -563,7 +562,7 @@
   "owner: reconnect_github; says its reading; short at ceiling": "no room at the ceiling"
  },
  "on a pull request: github_connection": {
-  "owner: reconnect_github; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; somebody pushed; pull request closed; not Muxxy's pull request",
+  "owner: reconnect_github; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; somebody pushed; pull request closed; not Muxxy's pull request",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "owner: reconnect_github; says its reading; cannot read github, no_github": "unreadable",
@@ -573,7 +572,7 @@
   "owner: open_pull_request; says its reading": "review only"
  },
  "no pull request: grant_spend_limit, unknown, a_cause_from_later_code": {
-  "owner: run_again; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled before it ran; over; over at ask; goal met, issue set aside; no issue",
+  "owner: run_again; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled before it ran; over; over at ask; goal met, issue set aside; no issue; unread for hours; GitHub Actions down",
   "sysadmin: setting_fixed; says muxxy_failed": "again after run_again; canceled late",
   "owner: raise_goal_budget; says no_room; short at goal": "no room",
   "sysadmin: open_setting; says no_room; short at ceiling": "no room at the ceiling",
@@ -582,7 +581,7 @@
   "wait: no step; says switched_off": "switch on"
  },
  "on a pull request: grant_spend_limit, unknown, a_cause_from_later_code": {
-  "owner: run_again; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled before it ran; over; over at ask; goal met, issue set aside; no issue; failed; failed, review passed; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
+  "owner: run_again; says its reading": "first; at ask; no try and no stronger model left; canceled early; canceled before it ran; over; over at ask; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; failed; failed, review passed; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
   "sysadmin: setting_fixed; says muxxy_failed": "again after run_again; canceled late",
   "owner: raise_goal_budget; says no_room; short at goal": "no room",
   "sysadmin: open_setting; says no_room; short at ceiling": "no room at the ceiling",
@@ -597,7 +596,7 @@
   "owner: open_pull_request; says its reading": "review only"
  },
  "no pull request: model, infrastructure": {
-  "wait: no step; says its reading; waits for github_api": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; switch on",
+  "wait: no step; says its reading; waits for github_api": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; switch on",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "wait: no step; says its reading; waits for github_api; cannot read system_down, systems": "unreadable",
@@ -606,7 +605,7 @@
   "wait: no step; says its reading; waits for temporal": "system down"
  },
  "on a pull request: model, infrastructure": {
-  "wait: no step; says its reading; waits for github_api": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
+  "wait: no step; says its reading; waits for github_api": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "wait: no step; says its reading; waits for github_api; cannot read system_down, systems": "unreadable",
@@ -618,24 +617,20 @@
   "owner: open_pull_request; says its reading; waits for github_api": "review only"
  },
  "no pull request: unread": {
-  "wait: no step; says its reading; waits for model; cannot read model": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; over; over at ask; goal paused; goal met, issue set aside; no issue; system down; switch on",
-  "wait: no step; says its reading; waits for model; cannot read model; short at goal": "no room",
-  "wait: no step; says its reading; waits for model; cannot read model; short at ceiling": "no room at the ceiling"
- },
- "on a pull request: unread": {
-  "wait: no step; says its reading; waits for model; cannot read model": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; over; over at ask; goal paused; goal met, issue set aside; no issue; system down; switch on; failed; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
+  "wait: no step; says its reading; waits for model; cannot read model": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; over; over at ask; goal paused; goal met, issue set aside; no issue; GitHub Actions down; system down; switch on",
   "wait: no step; says its reading; waits for model; cannot read model; short at goal": "no room",
   "wait: no step; says its reading; waits for model; cannot read model; short at ceiling": "no room at the ceiling",
-  "owner: run_again; says its reading; waits for model; cannot read model": "failed, review passed",
-  "owner: merge; says its reading; waits for model; cannot read model": "review passed",
-  "muxxy: merge; says its reading; Muxxy merge; waits for model; cannot read model": "review passed, goal merges",
-  "owner: review_again; says its reading; waits for model; cannot read model": "somebody pushed",
-  "owner: start_over; says pull_closed; cannot read model": "pull request closed",
-  "muxxy: no step; says merged; Muxxy end_merged": "pull request merged",
-  "owner: open_pull_request; says its reading; waits for model; cannot read model": "review only"
+  "owner: run_again; says its reading": "unread for hours"
+ },
+ "on a pull request: unread": {
+  "wait: no step; says its reading; waits for model; cannot read model": "first; at ask; no try and no stronger model left; canceled early; canceled late; canceled before it ran; over; over at ask; goal paused; goal met, issue set aside; no issue; GitHub Actions down; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; somebody pushed; pull request closed; not Muxxy's pull request; review only",
+  "wait: no step; says its reading; waits for model; cannot read model; short at goal": "no room",
+  "wait: no step; says its reading; waits for model; cannot read model; short at ceiling": "no room at the ceiling",
+  "owner: run_again; says its reading": "unread for hours",
+  "muxxy: no step; says merged; Muxxy end_merged": "pull request merged"
  },
  "no pull request: tracker_jira": {
-  "wait: no step; says its reading; waits for tracker_jira": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on",
+  "wait: no step; says its reading; waits for tracker_jira": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "wait: no step; says its reading; waits for tracker_jira; cannot read system_down, systems": "unreadable",
@@ -643,7 +638,7 @@
   "sysadmin: open_setting; says no_room; short at ceiling": "no room at the ceiling"
  },
  "on a pull request: tracker_jira": {
-  "wait: no step; says its reading; waits for tracker_jira": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
+  "wait: no step; says its reading; waits for tracker_jira": "first; at ask; no try and no stronger model left; again after run_again; canceled early; canceled late; canceled before it ran; goal paused; goal met, issue set aside; no issue; unread for hours; GitHub Actions down; system down; switch on; failed; failed, review passed; review passed; review passed, goal merges; review passed, security review did not; checks passed, no review; not Muxxy's pull request",
   "muxxy: no step; says its reading; Muxxy run_again": "over",
   "owner: run_again; says its reading": "over at ask",
   "wait: no step; says its reading; waits for tracker_jira; cannot read system_down, systems": "unreadable",

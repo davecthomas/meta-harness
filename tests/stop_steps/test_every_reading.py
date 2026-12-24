@@ -2,10 +2,12 @@
 hold over all of them."""
 
 import json
+from dataclasses import replace
 
 import pytest
 
-from meta_harness.stop_steps import conditions, decide, steps
+from meta_harness.stop_steps import conditions, decide, steps, table
+from meta_harness.stop_steps.facts import Facts
 
 from . import cases
 from .cases import Case
@@ -25,6 +27,27 @@ _BY_A_RULE = {
 
 def _failing(broken: list[Case]) -> str:
     return "; ".join(f"{case.reading}, {case.state}: {case.next.names}, own {case.next.own!r}" for case in broken[:8])
+
+
+def _starts(found: decide.Next) -> bool:
+    return any(steps.starts(name) for name in (*found.names, found.own) if name)
+
+
+def test_facts_that_nobody_gave_start_and_merge_nothing():
+    found = [
+        replace(case, next=decide.offered(case.stop, Facts(now=case.facts.now, status=case.facts.status)))
+        for case in EVERY
+        if case.state in ("first", "unread for hours")
+    ]
+    broken = [case for case in found if _starts(case.next)]
+    assert len(found) > 100 and not broken, _failing(broken)
+
+
+def test_a_failure_that_nothing_has_read_starts_nothing_whatever_its_pull_request_says():
+    found = [case for case in EVERY if case.reading == table.UNREAD and case.state != "unread for hours"]
+    broken = [case for case in found if _starts(case.next)]
+    assert {"review passed", "somebody pushed", "pull request closed"} <= {case.state for case in found}
+    assert not broken, _failing(broken)
 
 
 def test_every_reading_in_every_state_gives_what_is_recorded():
@@ -80,7 +103,7 @@ def test_no_step_is_offered_twice_and_none_that_was_tried():
 @pytest.mark.parametrize("state", ("no room", "no room at the ceiling"))
 def test_no_run_is_offered_that_the_goal_has_no_room_for(state):
     found = [case for case in EVERY if case.state == state]
-    broken = [case for case in found if any(steps.spends(name) for name in (*case.next.names, case.next.own) if name)]
+    broken = [case for case in found if _starts(case.next)]
     assert found and not broken, _failing(broken)
 
 

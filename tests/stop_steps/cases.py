@@ -7,6 +7,7 @@ import json
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ _ON_A_PULL_REQUEST = (
 # The states in which every reading has the same answer. They have a test of their own and are not recorded.
 ENDED = ("goal met", "goal canceled", "issue left", "issue split", "issue being split")
 _ALL_LEFT = frozenset(steps.STEPS)
+NO_ROOM: dict[str, Any] = {"share": Decimal(0)}
 # What a fact says once each condition is over. One not here is over from the start, or no fact ends it.
 _ENDED: dict[str, tuple[dict[str, Any], dict[str, Any], str]] = {
     # condition: what holds it, what ends it, and the name it is unread by.
@@ -46,7 +48,7 @@ _ENDED: dict[str, tuple[dict[str, Any], dict[str, Any], str]] = {
     conditions.NO_MODEL_KEY: ({"has_key": False}, {"has_key": True}, "key"),
     conditions.NO_GITHUB: ({}, {"has_github": True}, "github"),
     conditions.NOT_A_MUXXY_DEV: ({}, {"muxxy_dev": True}, "dev"),
-    conditions.MONEY_GOAL: ({"room": False}, {"room": True}, "room"),
+    conditions.MONEY_GOAL: (NO_ROOM, {"share": None}, "room"),
     conditions.FINDINGS: ({}, {"review_passed": True}, "reviews"),
     conditions.FIX_UNFINISHED: ({}, {"review_passed": True}, "reviews"),
     conditions.CHECK_FAILING: ({}, {"checks_passed": True}, "reviews"),
@@ -81,6 +83,18 @@ def known(stop: Stop, **changed: Any) -> Facts:
         "now": stop.at + timedelta(minutes=1),
         "status": stop.status,
         "streak": (stop,),
+        "goal": "active",
+        "share": None,
+        "issue": True,
+        "muxxys": True,
+        "work_kept": True,
+        "insecure": False,
+        "switch": False,
+        "system_down": False,
+        "actions_down": False,
+        "over_turns": False,
+        "has_key": True,
+        "readable_since": stop.at,
         "pull": ("closed" if stop.reads_as == "pull_left_closed" else "open") if stop.pr_url else "",
         "stronger": True,
         "own_left": _ALL_LEFT,
@@ -139,8 +153,8 @@ def _states(stop: Stop) -> Iterator[tuple[str, Stop, Facts]]:
     if name:
         yield "unreadable", stop, known(stop, unread=frozenset({name}))
     up = {"system_down": False, "down": frozenset()}
-    yield "no room", stop, _used_up(stop, room=False, **up)
-    yield "no room at the ceiling", stop, _used_up(stop, room=False, at_ceiling=True, **up)
+    yield "no room", stop, _used_up(stop, **NO_ROOM, **up)
+    yield "no room at the ceiling", stop, _used_up(stop, at_ceiling=True, **NO_ROOM, **up)
     yield "goal paused", stop, _used_up(stop, goal="paused")
     yield "goal met", stop, known(stop, goal="met")
     yield "goal met, issue set aside", stop, _used_up(stop, goal="met", set_aside=True)
@@ -149,6 +163,8 @@ def _states(stop: Stop) -> Iterator[tuple[str, Stop, Facts]]:
     yield "issue split", stop, known(stop, split=True)
     yield "issue being split", stop, known(stop, splitting=True)
     yield "no issue", stop, _used_up(stop, goal="none", issue=False)
+    yield "unread for hours", stop, known(stop, now=stop.at + timedelta(hours=2))
+    yield "GitHub Actions down", stop, _used_up(stop, actions_down=True)
     yield "system down", stop, _used_up(stop, down=frozenset({"temporal"}))
     yield "switch on", stop, _used_up(stop, switch=True)
     if stop.pr_url:

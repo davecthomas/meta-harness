@@ -18,6 +18,9 @@ WORK, PULL_REQUEST, BASE = "work", "pull_request", "base"
 # step yet: HIGH is a retry with `complexity: high`, and MORE one with a higher limit.
 RETRY, HIGH, MORE, MERGES, RESTART, REVIEW = "retry", "high", "more", "merge", "restart", "review"
 
+# What a run is for, as the run service names it (run_service/workflows.py `_need`).
+CODING, REVIEWING, FIXING = KINDS = "task", "review", "fix"
+
 RUN_AGAIN, RUN_FROM_START, STRONGER = "run_again", "run_from_start", "stronger"
 REVIEW_AGAIN, FIX_STRONGER, MERGE = "review_again", "fix_stronger", "merge"
 SPEND_MORE, START_OVER = "spend_more", "start_over"
@@ -84,10 +87,16 @@ def starts(step: str) -> bool:
     return bool(STEPS[step].starts)
 
 
-def spends(step: str) -> bool:
-    """Whether the step starts a run that the goal's budget has to cover. A merge runs no model unless something new
-    stands in its way, and then its run holds for budget by itself."""
-    return starts(step) and step not in (MERGE, MERGE_AS_IS)
+def runs(step: str, has_pull: bool) -> tuple[str, ...]:
+    """The kinds of run the step begins with, which its goal needs room for. A pull request is reviewed again before a
+    model fixes it. A merge may run none, and still needs what a goal must have left to start any task."""
+    if step in (MERGE, MERGE_AS_IS):
+        return ()
+    if step == RESOLVE_AND_MERGE:
+        return (FIXING,)
+    if step in (FIX_AGAIN, FIX_STRONGER):
+        return (REVIEWING, FIXING)
+    return (REVIEWING,) if has_pull and STEPS[step].starts != BASE else (CODING,)
 
 
 def request_of(action: str, complexity: str | None = None, more: bool = False) -> str:

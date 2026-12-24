@@ -122,12 +122,15 @@ class Stop:
 
 class Ran(NamedTuple):
     """One of a task's runs, as run_service.run holds it. turns: those it finished, None when nothing says how many.
-    end_reason: why it ended, or the type of the error that ended it."""
+    end_reason: why it ended, or the type of the error that ended it. tier: the model tier of a coding run, else what the
+    run was for."""
 
     id: str
     ended_at: datetime
     turns: int | None = None
     end_reason: str | None = None
+    tier: str | None = None
+    usd: Decimal | None = None
 
 
 class Told(NamedTuple):
@@ -578,17 +581,25 @@ def _used(run: dict[str, Any]) -> dict[str, Any]:
 
 # The columns of a row that `Stop` holds, which are all of them.
 _COLUMNS = cast(LiteralString, ", ".join(Stop.__dataclass_fields__))
+# What a person did with a review, which may change its verdict (`settled`).
+_REVIEWED = (
+    "operator_review_claimed",
+    "operator_review_submitted",
+    "operator_review_released",
+    "finding_dismissed",
+)
+# What each start of a task is told as.
+_STARTS = ("task_restarted", "task_retried", "task_driven")
 # What a canceled task's events say of the work since it stopped, and what an older run's say it used.
-_TOLD = (
+TOLD = (
     "pull_request_opened",
     "pull_request_reviewed",
     "pull_request_checks",
     "pull_request_summary",
     "base_brought_in",
     "task_status_changed",
-    "task_restarted",
-    "task_retried",
-    "task_driven",
+    *_STARTS,
+    *_REVIEWED,
 )
 _USED = ("turn_finished", "run_prompt", "run_guidance", "run_finished")
 
@@ -665,7 +676,7 @@ def read(
             known[index] = replace(stop, runs=runs_then)
         if task_id in unsaved:
             known.append(_built(tasks[task_id], [_filled(run, used) for run in unsaved[task_id]]))
-    told = events_of(events, heard, tuple(dict.fromkeys((*_TOLD, *also))))
+    told = events_of(events, heard, tuple(dict.fromkeys((*TOLD, *also))))
     found = {}
     for task_id, known in stops.items():
         ran = [run._replace(turns=turns(run.id, run.turns)) for run in runs.get(task_id, [])]
@@ -689,11 +700,47 @@ def events_of(
     return found
 
 
+def settled(told: Iterable[Told]) -> list[Told]:
+    """The events, each review with the verdict that stood. A person who took a review over decides its round, whatever
+    the agent said of it, and a round whose every finding they dismissed is clean (run_service/workflows.py). A round
+    they held and gave no verdict on has none, "", since nothing says what they found."""
+    found: list[Told] = []
+    last, held, dismissed = -1, False, set[Any]()
+
+    def came_to(verdict: str, findings: int) -> None:
+        if last >= 0:
+            review = found[last]
+            found[last] = review._replace(says={**review.says, "verdict": verdict, "findings": findings})
+
+    for each in told:
+        found.append(each)
+        if each.what == "pull_request_reviewed":
+            last, dismissed = len(found) - 1, set()
+        elif each.what == "operator_review_claimed":
+            held = True
+        elif each.what == "operator_review_released":
+            held = False
+        elif each.what == "operator_review_submitted":
+            held = False
+            came_to(str(each.says.get("verdict")), (each.says.get("kept") or 0) + (each.says.get("findings") or 0))
+        elif each.what == "finding_dismissed" and last >= 0 and each.says.get("round") == found[last].says.get("round"):
+            dismissed.add(each.says.get("finding"))
+            if len(dismissed) == found[last].says.get("findings"):
+                came_to("clean", 0)
+        elif each.what in _STARTS and held:
+            # The start took the review from whoever held it.
+            held = False
+            came_to("", 0)
+    if held:
+        came_to("", 0)
+    return found
+
+
 def runs_of(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, list[Ran]]:
     """Each task's runs, oldest first."""
     found: dict[str, list[Ran]] = {}
     for task_id, *run in conn.execute(
-        "SELECT task_id, id, ended_at, turns, coalesce(end_reason, ended_on) FROM run_service.run "
+        "SELECT task_id, id, ended_at, turns, coalesce(end_reason, ended_on), route_tier, spent_usd FROM run_service.run "
         "WHERE task_id = ANY(%s) ORDER BY ended_at",
         (task_ids,),
     ):
@@ -739,7 +786,7 @@ def history(
         cur.execute(f"SELECT {_TASK} FROM tasks.task WHERE id = ANY(%s)", (list(task_ids),))
         tasks = {row["id"]: row for row in cur.fetchall()}
     rows, runs = saved(conn, tasks), runs_of(conn, list(tasks))
-    told = events_of(events, list(tasks), tuple(dict.fromkeys((*_TOLD, *also))))
+    told = events_of(events, list(tasks), tuple(dict.fromkeys((*TOLD, *also))))
     found = {}
     for task_id, task in tasks.items():
         known, ran, heard = rows.get(task_id, []), runs.get(task_id, []), told.get(task_id, [])
@@ -753,10 +800,6 @@ def history(
         ]
         found[task_id] = Story([*_answered(before, heard), *known], ran, heard)
     return found
-
-
-# The step that a start's event says it was. A retry that kept nothing began from the base.
-_STARTS = ("task_restarted", "task_retried", "task_driven")
 
 
 def _answered(before: Sequence[Stop], told: Sequence[Told]) -> list[Stop]:
@@ -775,6 +818,7 @@ def _answered(before: Sequence[Stop], told: Sequence[Told]) -> list[Stop]:
 
 
 def _step_told(start: Told) -> str:
+    """The step that a start's event says it was. A retry that kept nothing began from the base."""
     action, resume = start.says.get("action"), start.says.get("resume")
     if start.what == "task_restarted" or "restart" in (action, resume):
         return steps.START_OVER
@@ -940,7 +984,7 @@ def _got_past(stop: Stop, later: Sequence[Stop], runs: Sequence[Ran], told: Sequ
         after = [run for run in runs if run.ended_at > stop.at and run.id not in ended]
         return any(run.turns and not _same_way(run, stop) for run in after)
     fixes = [each for each in since if each.what == "pull_request_summary" and each.says.get("changed") is True]
-    reviews = [each for each in since if each.what == "pull_request_reviewed"]
+    reviews = [each for each in settled(told) if each.what == "pull_request_reviewed" and each.at > stop.at]
     if asks == _MOVED:
         return bool(fixes or reviews)
     # A fix run asked to resolve a conflict that pushed one resolved it, and a review runs on a branch that holds its

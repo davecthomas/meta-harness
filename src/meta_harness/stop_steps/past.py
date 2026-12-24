@@ -88,7 +88,7 @@ def starts(
     own = 0
     for asked in _asked(story):
         then = _until(story, asked)
-        task = facts.known(row, then, {})
+        task = facts.known(row, then)
         if task.stop is not None:
             until, ended = _ended(row, story, task.stop, asked.at)
             asked = _stronger_than_before(story, task, asked, until)
@@ -190,6 +190,14 @@ def _facts(task: Known, at: datetime, own: int, seen: Seen) -> Facts:
     closed = task.reads_as == "pull_left_closed"
     return Facts(
         now=at,
+        goal="active",
+        share=None,
+        issue=True,
+        switch=False,
+        actions_down=False,
+        over_turns=False,
+        work_kept=True,
+        has_key=True,
         status=newest.status,
         ended_by=newest.ended_by or "",
         streak=tuple(task.streak),

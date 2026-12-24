@@ -58,6 +58,11 @@ def _parks(conn: psycopg.Connection, task_id: str, kind: str = "fix_rounds_used"
     store.set_status(conn, task_id, "review_unresolved", f"it met {kind}", reason_kind=kind, pull=pull)
 
 
+def _again(conn: psycopg.Connection, task_id: str) -> None:
+    store.requeue(conn, task_id, "retry", None, "pat")
+    store.set_status(conn, task_id, "running")
+
+
 def _of(conn: psycopg.Connection, task_id: str, *events: dict[str, Any], client: Any = None, later: int = 0) -> Next:
     now = test_stops.NOW + timedelta(minutes=later)
     return stop_steps.of([store.get(conn, task_id)], client or _Events(*events), now)[task_id]
@@ -112,6 +117,25 @@ def test_a_canceled_healthy_task_goes_on_from_its_work_while_muxxy_keeps_it(conn
     store.set_status(conn, task_id, "canceled", "the task was canceled", reason_kind="run_canceled")
     assert _of(conn, task_id).names == (steps.RUN_AGAIN, steps.RUN_FROM_START)
     assert _of(conn, task_id, later=60 * 24 * 3).names == (steps.RUN_FROM_START,)
+
+
+def test_the_work_of_a_canceled_task_is_kept_from_when_it_was_canceled(conn):
+    _, _, task_id = _held(conn)
+    _run(conn, task_id, -60 * 24 * 9, -60 * 24 * 8, turns=20)
+    store.request_cancel(conn, task_id, "stop", ended=Ended("person", "pat"))
+    store.set_status(conn, task_id, "canceled", "the task was canceled", reason_kind="run_canceled")
+    assert _of(conn, task_id).names == (steps.RUN_AGAIN, steps.RUN_FROM_START), "it waited a week for an approval"
+
+
+def test_the_kill_switch_stops_every_start_while_the_scheduler_drains_too(conn, monkeypatch):
+    from meta_harness.scheduler import admission
+
+    _, _, task_id = _held(conn)
+    _ends(conn, task_id, "sandbox_broke")
+    monkeypatch.setattr(admission, "kill_switch_state", lambda: (False, True))
+    assert _of(conn, task_id).own == steps.RUN_AGAIN, "a drain alone ends by itself"
+    monkeypatch.setattr(admission, "kill_switch_state", lambda: (True, True))
+    assert (_of(conn, task_id).own, _of(conn, task_id).says) == ("", "switched_off")
 
 
 @pytest.mark.parametrize(
@@ -211,9 +235,32 @@ def test_a_task_held_to_its_tier_is_never_offered_a_stronger_model(conn, monkeyp
         _ends(conn, task_id)
         return _of(conn, task_id, _event(task_id, "task_routed", -20, tier="standard")).names
 
-    assert names(max_tier="standard") == names(pin="harness:p/m") == (steps.SPLIT, steps.EDIT_ISSUE)
+    assert names(max_tier="standard") == (steps.SPLIT, steps.EDIT_ISSUE)
     monkeypatch.setattr(routing, "runs_on", lambda tier, email: tier != "complex")
     assert names() == (steps.SPLIT, steps.EDIT_ISSUE), "nor one whose keys run no model of the stronger tier"
+
+
+def test_a_pinned_task_that_was_never_routed_has_nothing_stronger_and_can_be_split(conn):
+    _, _, task_id = _held(conn, autonomy="ask")
+    conn.execute("UPDATE tasks.task SET pin = 'harness:p/m' WHERE id = %s", (task_id,))
+    _run(conn, task_id, 1, 2, route_tier="pinned")
+    _ends(conn, task_id)
+    found = _of(conn, task_id)
+    assert (found.names, found.unread) == ((steps.SPLIT, steps.EDIT_ISSUE), ())
+
+
+def test_muxxy_sends_no_task_back_that_used_its_sizes_turns(conn):
+    _, ref, task_id = _held(conn)
+    conn.execute("UPDATE planner.issue_link SET size = 'small' WHERE ref = %s", (ref,))
+    routed = _event(task_id, "task_routed", -20, tier="standard")
+    _parks(conn, task_id)
+    assert _of(conn, task_id, routed).own == steps.FIX_STRONGER
+    used = (
+        _event(task_id, "run_finished", -5, "r-1", turns=100_000),
+        _event(task_id, "attempt_finished", -4, "r-1", spent_usd="1"),
+    )
+    found = _of(conn, task_id, routed, *used)
+    assert found.own == "" and steps.FIX_STRONGER in found.names, "a person may still choose to"
 
 
 def test_the_spend_steps_name_the_tasks_own_amounts_and_stop_at_the_ceiling(conn, monkeypatch):
@@ -256,6 +303,63 @@ def test_a_key_that_has_come_starts_the_task(conn, monkeypatch):
     monkeypatch.setattr(routing, "runs_on", lambda tier, email: False)
     found = _of(conn, task_id)
     assert (found.names, found.own) == ((steps.ADD_MODEL_KEY,), "")
+
+
+def test_a_pinned_task_needs_a_key_for_its_own_pair(conn, monkeypatch):
+    from meta_harness.run_service import routing
+
+    _, _, task_id = _held(conn)
+    conn.execute("UPDATE tasks.task SET pin = 'harness:p/m' WHERE id = %s", (task_id,))
+    _ends(conn, task_id, "NoModelKey")
+    monkeypatch.setattr(routing, "pin_runs_on", lambda pin, email: False)
+    assert _of(conn, task_id).names == (steps.ADD_MODEL_KEY,)
+    monkeypatch.undo()
+    conn.execute("UPDATE tasks.task SET pin = 'no pair' WHERE id = %s", (task_id,))
+    found = _of(conn, task_id)
+    assert found.own == "" and "key" in found.unread, "a pin that names no pair says nothing of a key"
+
+
+def test_an_unread_failure_waits_from_when_a_model_could_first_read_it(conn, monkeypatch):
+    from meta_harness.planner import user_keys_api
+
+    _, _, task_id = _held(conn)
+    store.set_status(conn, task_id, "failed", "something new went wrong", reason_kind="new_code")
+    standing, held = [user_keys_api.NONE], {}
+    monkeypatch.setattr(user_keys_api, "standing", lambda email: standing[0])
+    monkeypatch.setattr(user_keys_api, "held", lambda email: held)
+    assert _of(conn, task_id, later=300).names == (steps.ADD_MODEL_KEY,)
+    standing[0], held["claude"] = "profile", {"set_at": (test_stops.NOW + timedelta(minutes=290)).isoformat()}
+    assert (_of(conn, task_id, later=300).reads_as, _of(conn, task_id, later=300).names) == ("unread", ())
+    assert _of(conn, task_id, later=360).reads_as == "unknown"
+    outside.gave_up("model_provider")
+    outside.gave_up("model_provider")
+    outside.gave_up("model_provider")
+    assert _of(conn, task_id, later=360).reads_as == "unread", "no model answers now"
+
+
+def test_a_task_that_used_no_connection_says_nothing_of_one(conn):
+    _, _, task_id = _held(conn)
+    store.set_status(conn, task_id, "failed", "pat has no working GitHub connection. Connect GitHub again")
+    found = _of(conn, task_id)
+    assert (found.own, found.names) == ("", (steps.RECONNECT_GITHUB,)) and "github" in found.unread
+
+
+def test_a_check_limit_counts_as_raised_only_when_it_was_seen_since_the_stop(conn):
+    _, _, task_id = _held(conn)
+    _parks(conn, task_id, "check_limit_low")
+
+    def own(minutes: int) -> tuple[str, bool]:
+        conn.execute("DELETE FROM supervisor.standing WHERE task_id = %s", (task_id,))
+        conn.execute(
+            "INSERT INTO supervisor.standing (task_id, owner, situation, reason, checked_at) "
+            "VALUES (%s, 'supervisor', 'check_limit_raised', 'x', now() + make_interval(mins => %s))",
+            (task_id, minutes),
+        )
+        found = _of(conn, task_id)
+        return found.own, "limit" in found.unread
+
+    assert "limit" in _of(conn, task_id).unread
+    assert own(-5) == ("", True) and own(5) == (steps.RERUN_CHECK, False)
 
 
 def test_a_github_connection_that_works_again_starts_the_task(conn, monkeypatch):
@@ -309,6 +413,56 @@ def test_a_task_waits_for_the_issue_that_makes_its_change_and_starts_when_that_c
     assert _of(conn, task_id).own == steps.RUN_AGAIN
 
 
+def test_a_task_that_waits_for_one_a_person_canceled_links_to_it(conn):
+    _, _, task_id = _held(conn)
+    _, first, other = _held(conn)
+    _needs(conn, task_id, first)
+    store.request_cancel(conn, other, "stop", ended=Ended("person", "pat"))
+    store.set_status(conn, other, "canceled", "the task was canceled")
+    [link] = _of(conn, task_id).steps
+    assert (link.step, link.about) == (steps.OPEN_GOAL, other)
+
+
+def test_a_merge_counts_from_when_it_was_told_and_not_from_when_its_task_closed(conn, monkeypatch):
+    from meta_harness.supervisor import first_change
+
+    monkeypatch.setattr(first_change, "due", lambda goal, task: False)
+    _, _, other = _held(conn)
+    store.set_status(conn, other, "ready", pr_url=PR)
+    _, _, task_id = _held(conn)
+    conn.execute("UPDATE tasks.task SET repo = 'o/merges' WHERE id = ANY(%s)", ([other, task_id],))
+    _needs(conn, task_id)
+    store.set_status(conn, other, "closed", "its pull request merged", reason_kind="merged")
+    assert _of(conn, task_id, _event(other, "pull_request_merged", -5)).own == ""
+    assert _of(conn, task_id, _event(other, "pull_request_merged", 5)).own == steps.RUN_AGAIN
+
+
+def test_a_task_that_stops_again_while_it_is_read_is_read_again(conn, monkeypatch):
+    _, _, task_id = _held(conn)
+    _, first, _ = _held(conn)
+    _needs(conn, task_id)
+    conn.execute("UPDATE tasks.task SET waits_on = '{}' WHERE id = %s", (task_id,))
+    then = store.get(conn, task_id)
+    _again(conn, task_id)
+    _needs(conn, task_id, first)
+    found = stop_steps.of([then], _Events(), test_stops.NOW)[task_id]
+    assert (found.own, found.waits_for) == ("", (first.removeprefix("github:"),)), (
+        "the caller's row is of the stop before"
+    )
+
+    rows, reads = store.rows_of, []
+
+    def moves(connection: psycopg.Connection, task_ids: list[str]) -> dict[str, dict[str, Any]]:
+        reads.append(task_ids)
+        if len(reads) == 1:
+            _again(conn, task_id)
+            _ends(conn, task_id, "sandbox_broke")
+        return rows(connection, task_ids)
+
+    monkeypatch.setattr(store, "rows_of", moves)
+    assert _of(conn, task_id).reads_as == "sandbox_broke" and len(reads) == 2
+
+
 def test_two_tasks_that_wait_for_each_other_each_offer_the_goal(conn):
     _, one, first = _held(conn)
     _, two, second = _held(conn)
@@ -333,6 +487,100 @@ class _Down:
         raise OSError("the event service does not answer")
 
 
+class _Counted(_Events):
+    """The event service, which counts the reads and fails for some tasks."""
+
+    def __init__(self, *events: dict[str, Any], fails_for: str = "") -> None:
+        super().__init__(*events)
+        self.reads, self.fails_for = 0, fails_for
+
+    def read(self, from_position: int = 0, limit: int = 500, **filters: str) -> dict[str, Any]:
+        self.reads += 1
+        if self.fails_for and self.fails_for in filters["task_id"]:
+            raise OSError("the event service does not answer")
+        return super().read(from_position, limit, **filters)
+
+
+def test_many_tasks_are_read_together(conn, monkeypatch):
+    from meta_harness.planner import membership
+    from meta_harness.scheduler import admission
+
+    goal_id, _, first = _held(conn, max_usd=50)
+    tasks = [first]
+    for _ in range(8):
+        _, ref, task_id = _held(conn)
+        conn.execute("UPDATE tasks.task SET goal_id = %s WHERE id = %s", (goal_id, task_id))
+        conn.execute("UPDATE planner.issue_link SET goal_id = %s WHERE ref = %s", (goal_id, ref))
+        tasks.append(task_id)
+    for task_id in tasks:
+        _run(conn, task_id, 1, 2)
+        _ends(conn, task_id)
+    counts: dict[str, int] = {}
+    for module, name in (
+        (goals, "get"),
+        (goals, "links_of"),
+        (membership, "gone"),
+        (admission, "kill_switch_state"),
+        (outside, "observed"),
+    ):
+
+        def counted(*args: Any, _name: str = name, _reads: Any = getattr(module, name), **kwargs: Any) -> Any:
+            counts[_name] = counts.get(_name, 0) + 1
+            return _reads(*args, **kwargs)
+
+        monkeypatch.setattr(module, name, counted)
+    client = _Counted(*(_event(task_id, "task_routed", -20, tier="standard") for task_id in tasks))
+    found = stop_steps.of([store.get(conn, task_id) for task_id in tasks], client, test_stops.NOW)
+    assert [each.own for each in found.values()] == [steps.STRONGER] * 9
+    assert client.reads == 1 and set(counts.values()) == {1} and len(counts) == 5
+
+
+def test_events_that_fail_for_some_tasks_leave_the_answers_of_the_others(conn, monkeypatch):
+    from meta_harness.events import pages
+
+    monkeypatch.setattr(pages, "IDS_PER_READ", 1)
+    tasks = [_held(conn)[2] for _ in range(3)]
+    for task_id in tasks:
+        _ends(conn, task_id)
+    client = _Counted(*(_event(each, "task_routed", -20, tier="standard") for each in tasks), fails_for=tasks[1])
+    found = stop_steps.of([store.get(conn, task_id) for task_id in tasks], client, test_stops.NOW)
+    assert [found[task_id].own for task_id in tasks] == [steps.STRONGER, "", steps.STRONGER]
+    assert "reviews" in found[tasks[1]].unread and not found[tasks[0]].unread
+
+
+def test_a_task_in_the_way_that_whoever_asks_may_not_see_leaves_every_answer(conn):
+    _, _, task_id = _held(conn)
+    _, first, other = _held(conn)
+    _needs(conn, task_id, first)
+    store.request_cancel(conn, other, "stop", ended=Ended("person", "pat"))
+    store.set_status(conn, other, "canceled", "the task was canceled")
+    row = store.get(conn, task_id)
+    with Work.as_user("sam@example.com").run():
+        [link] = stop_steps.of([row], _Events(), test_stops.NOW)[task_id].steps
+    assert (link.step, link.about) == (steps.OPEN_GOAL, first.removeprefix("github:"))
+
+
+def test_an_event_that_was_not_read_for_every_task_is_asked_of_the_event_service(conn):
+    client = _Counted(_event("t-1", "task_routed", -20, tier="standard"), _event("t-1", "budget_raised", -10))
+    heard = facts.Heard(client, ["t-1"])
+    assert client.reads == 1
+    assert len(heard.read(task_id="t-1", event_type="task_routed")["events"]) == 1 == client.reads
+    assert len(heard.read(task_id="t-1", event_type="budget_raised")["events"]) == 1, "none is not what was heard"
+
+
+def test_todays_steps_are_those_of_the_page_with_what_the_task_manager_says_it_does(conn, monkeypatch):
+    from meta_harness.supervisor import standing
+    from meta_harness.tasks import service
+
+    _, _, task_id = _held(conn)
+    _ends(conn, task_id, "sandbox_broke")
+    record = {"owner": "manager", "situation": "failed", "status": "failed", "moves": [], "checked_at": None}
+    monkeypatch.setattr(standing, "for_tasks", lambda conn, ids: dict.fromkeys(ids, record))
+    late = {"coming": False, "reason": "It did not come. It is up to you now."}
+    monkeypatch.setattr(service, "retry_coming", lambda task, record, now=None: late)
+    assert facts.today([store.get(conn, task_id)])[task_id][0] == steps.RUN_AGAIN, "its retry is 2 minutes late"
+
+
 def test_with_no_events_a_canceled_task_offers_nothing_and_says_so(conn, caplog):
     _, _, task_id = _held(conn)
     _ends(conn, task_id)
@@ -355,8 +603,8 @@ def test_with_no_events_a_failed_task_offers_no_run_and_names_what_is_missing(co
     ("place", "name", "unread"),
     (
         ("meta_harness.planner.membership.gone", "goal", "goal"),
-        ("meta_harness.planner.store.link", "issue", "issue"),
-        ("meta_harness.planner.store.merged_pull_requests", "pull", "pull"),
+        ("meta_harness.planner.store.links_of", "issue", "issue"),
+        ("meta_harness.planner.store.pull_request_ends", "pull", "pull"),
         ("meta_harness.scheduler.admission.kill_switch_state", "switch", "switch"),
         ("meta_harness.outside.observed", "systems", "systems"),
         ("meta_harness.run_service.goal_grants.outstanding", "room", "room"),

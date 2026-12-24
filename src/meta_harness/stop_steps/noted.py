@@ -25,8 +25,6 @@ WITHIN = 2.0
 # How long nothing is worked out after one that took longer. Its thread still runs, and a turn of the Task Manager may
 # start many tasks, one after another.
 REST_SECONDS = 60.0
-# What the table's answer always rests on, whatever step was asked for.
-_ALWAYS = {"stops", "tries", "today"}
 
 _NOT_NOTED = "whether the table offered the step that starts task %s again was not noted"
 
@@ -76,5 +74,5 @@ def _offered(events: Any, task_id: str, action: str, complexity: str | None, max
     if steps.among(request, offered):
         return True
     # The step may be left out only because something could not be read.
-    rests_on = {fact for step in steps.STEPS if steps.among(request, (step,)) for fact in decide.reads(step)}
-    return None if set(found.unread) & (rests_on | _ALWAYS | {found.condition}) else False
+    asked = [step for step in steps.STEPS if steps.among(request, (step,))]
+    return None if any(decide.rests_on(step, found.unread) for step in asked) else False
