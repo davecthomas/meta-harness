@@ -18,7 +18,8 @@ from meta_harness.stop_steps.stops import Commits, Ended
 from meta_harness.tasks import store
 from meta_harness.work import Work
 
-from .test_stops import NOW, PR, _event, _Events, _new, _run, migrated  # noqa: F401
+from . import test_stops
+from .test_stops import PR, _event, _Events, _new, _run, migrated  # noqa: F401
 
 pytestmark = pytest.mark.db
 
@@ -58,12 +59,12 @@ def _parks(conn: psycopg.Connection, task_id: str, kind: str = "fix_rounds_used"
 
 
 def _of(conn: psycopg.Connection, task_id: str, *events: dict[str, Any], client: Any = None, later: int = 0) -> Next:
-    now = NOW + timedelta(minutes=later)
+    now = test_stops.NOW + timedelta(minutes=later)
     return stop_steps.of([store.get(conn, task_id)], client or _Events(*events), now)[task_id]
 
 
 def _facts(conn: psycopg.Connection, task_id: str, *events: dict[str, Any], client: Any = None) -> Facts:
-    return facts.read([store.get(conn, task_id)], client or _Events(*events), NOW)[task_id][1]
+    return facts.read([store.get(conn, task_id)], client or _Events(*events), test_stops.NOW)[task_id][1]
 
 
 def _review(task_id: str, minutes: float, head: str, verdict: str = "clean", **said: Any) -> dict[str, Any]:
@@ -319,7 +320,7 @@ def test_two_tasks_that_wait_for_each_other_each_offer_the_goal(conn):
                 "INSERT INTO supervisor.standing (task_id, owner, situation, reason) VALUES (%s, 'operator', 'x', 'y')",
                 (task_id,),
             )
-    read = stop_steps.of([store.get(conn, first), store.get(conn, second)], _Events(), NOW)
+    read = stop_steps.of([store.get(conn, first), store.get(conn, second)], _Events(), test_stops.NOW)
     assert [found.names for found in read.values()] == [(steps.OPEN_GOAL,)] * 2
     assert read[first].steps[0].about == two.removeprefix("github:"), "neither has a step to link to"
 
@@ -384,4 +385,4 @@ def test_an_outage_that_other_services_may_have_seen_is_not_taken_for_none(conn,
 
 def test_only_stopped_tasks_are_answered_for(conn):
     _, _, running = _held(conn)
-    assert stop_steps.of([store.get(conn, running)], _Events(), NOW) == {} == stop_steps.of([], _Events())
+    assert stop_steps.of([store.get(conn, running)], _Events(), test_stops.NOW) == {} == stop_steps.of([], _Events())
