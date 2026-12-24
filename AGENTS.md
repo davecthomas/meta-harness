@@ -40,13 +40,17 @@ is. Its Classes section lists the main classes.
   in `samples/temporal-run-task`): what a task's agent meets when it runs
   them. A check that passes on a developer's machine and fails there is a
   sandbox or image problem to fix, not a check to weaken.
-- Those two checks are skipped on a pull request that touches only the
-  console's source (`console/src`) or the docs, which cannot change what they
-  prove (`deploy/checks_scope.py`). A pull request that touches only the
-  console's source and the docs runs only the console check. That check also
-  runs every Python test that reads the console's source. Each such file has
-  the `console_source` mark (`tests/test_console_source_mark.py`) and needs no
-  database, and a skip fails the check. Every other pull request runs them.
+- `deploy/checks_scope.py` says which checks a pull request runs:
+  - Only `AGENTS.md`, `README.md` or `docs/` changed: none. So no test reads
+    those files, and `tests/test_deploy.py` fails one that does.
+  - Only the console's source (`console/src`) changed, with or without those
+    files: the console check alone. It then also runs every Python test that
+    reads the console's source. Each such file has the `console_source` mark
+    (`tests/test_console_source_mark.py`) and needs no database, and a skip
+    fails the check.
+  - Anything else changed: every check. The sandbox's run of this repo's checks
+    is the exception: it runs only for a change to the image, the sandbox, or
+    what installs or runs the repo's tools.
 - A push to main skips each check that passed on the pull request, when the
   merged files are the ones it passed on. It also skips what a pull request
   would for the same change, once the commit before has passed it. So a check
@@ -79,8 +83,8 @@ is. Its Classes section lists the main classes.
 - A service calls an AI model through `ai.ask` (`src/meta_harness/ai.py`) and nothing else. It takes the `Work`
   the call is for, refuses work that named nobody to pay, checks the spend limits (`src/meta_harness/spend.py`),
   makes the call under the payer's keys and records its cost. A feature builds no gateway request and holds no
-  spend limit of its own: a limit is a rule registered with `spend.limit`. `tests/test_ai.py` lists the files
-  still to move, and the list only shrinks. A spoken conversation is `ai.converse`, under the same rules.
+  spend limit of its own: a limit is a rule registered with `spend.limit`. `tests/test_ai.py` fails code that
+  calls one another way. A spoken conversation is `ai.converse`, under the same rules.
 - A transient failure is retried before anything reports it. Every HTTP client
   is built with `retrying.transport()` or `retrying.async_transport()`
   (`src/meta_harness/retrying.py`): exponential backoff with jitter, a bounded
@@ -134,7 +138,7 @@ is. Its Classes section lists the main classes.
   `tests/test_inbound.py` fails a file that does. A WebSocket a caller opens is taken with `inbound.accept`,
   which gives a `Socket`: a caller who has gone is a value it returns. The same test fails a file that reads
   one another way.
-- A list of files still to move (`NOT_MOVED` in the tests named above) never grows, and no count in one rises.
+- A list of files still to move (`NOT_MOVED` in a test) never grows, and no count in one rises.
   New code uses the interface the list waits on. When the interface lacks what the code needs, the same pull
   request adds it to the interface. Every coding run and review loads the `design-and-scope` skill
   (`config/skills/design-and-scope/`), whose scan reports an entry a change added, and a review blocks on it.
@@ -189,8 +193,8 @@ is. Its Classes section lists the main classes.
   changed, a minor bump for a feature, a patch bump for a fix, none for a
   change that ships nothing. Leave `VERSION`, `pyproject.toml`,
   `src/meta_harness/__init__.py`, `console/package.json` and the version
-  lines of the lock files as main has them; CI fails a pull request that
-  changes one. A pull request says its kind in its title, which becomes the
+  lines of the lock files as main has them, whatever an issue's `Paths:` say;
+  CI fails a pull request that changes one. A pull request says its kind in its title, which becomes the
   merge commit's subject: `feat/<name>: ...` for a feature, `fix/<name>: ...`
   for a fix, `chore`, `docs`, `test` or `ci` for a change that ships nothing.
   A task's pull request needs no prefix: the run service writes a
@@ -228,9 +232,6 @@ from colliding:
   `Paths: console/src/features/goals, src/meta_harness/planner`. Keep to them;
   a change outside them with no reason in the summary is a review finding.
   Two issues whose paths overlap run one at a time.
-- No task changes the version files, whatever its issue's `Paths:` say: the
-  version is worked out when its pull request merges (the versioning rule
-  above), so parallel pull requests never meet there.
 
 ## Design and scope
 
@@ -284,9 +285,8 @@ from colliding:
   (through `planner/actions.py`), and served as `GET /v1/needs`. Every page that
   lists it, counts it or offers a button for it reads that list through
   `console/src/features/overview/needsYou.ts` and draws the shared `NeedButton`.
-  No page, control or prompt works it out from a task's or a goal's fields: that
-  is how the Overview came to say a plan waited while the list under it said
-  nothing did. The goal's banner (`planner/goal_standing.py`), the Tasks page's
+  No page, control or prompt works it out from a task's or a goal's fields.
+  The goal's banner (`planner/goal_standing.py`), the Tasks page's
   Waits on you, Unstick and the Activity tab read it too. A new kind of need is a new action in `planner/actions.py`, with
   its sentence (`said`) and its label (`ASKS`). A send that can change the list
   names `needs` among the kinds it changes. The store reads the list again, and
