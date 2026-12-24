@@ -39,7 +39,7 @@ OWNER_EXCEPTIONS = {
 # for who may see a goal, and row_rules.py sets the same rule on the tables themselves.
 ALLOWED = {
     "owners.py": 8,
-    "row_rules.py": 49,
+    "row_rules.py": 56,
 }
 # The files that keep a table's name alone, outside a query, with how many.
 ALLOWED_NAMES = {
@@ -89,10 +89,8 @@ ALLOWED_ARRIVING = {
     # PR #2040, the stop check.
     "planner/refresh.py": 1,
     "planner/sweep.py": 1,
-    # PR #2048, the chatroom. Its seven tables join the ones row_rules.py holds the rule for.
+    # PR #2049, the chatroom's agents. It moves the one read in chatroom/service.py to its other files.
     "chatroom/service.py": 1,
-    "row_rules.py": 56,
-    # PR #2049, the chatroom's agents.
     "chatroom/jobs.py": 1,
     "chatroom/notes.py": 2,
     "chatroom/voices.py": 2,

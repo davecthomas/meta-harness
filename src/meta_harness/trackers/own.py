@@ -25,7 +25,7 @@ from psycopg.rows import dict_row
 from meta_harness import outbound
 from meta_harness import db
 from meta_harness.issue_text import acceptance_checks, issue_paths
-from meta_harness.planner import users
+from meta_harness.planner import rows as planner_rows
 from meta_harness.trackers.base import (
     ASSIGNEE,
     DONE,
@@ -132,7 +132,7 @@ class OwnTracker:
             return cur.fetchall() if cur.description else []
 
     def _users(self, read: Callable[..., list[dict[str, str]]], *asked: str) -> list[dict[str, str]]:
-        """The console's users that a read of the planner's gives (planner/users.py)."""
+        """The console's users that a read of the planner's gives (planner/rows.py)."""
         with self.connect() as conn:
             return read(conn, *asked)
 
@@ -297,7 +297,7 @@ class OwnTracker:
         """Assigns an issue that has no assignee to a console user, by email in any case. A deprovisioned user
         or an email the console does not know is refused before anything is written."""
         issue_id = self._id(ref)
-        found = await asyncio.to_thread(self._users, users.email_kept, person.strip())
+        found = await asyncio.to_thread(self._users, planner_rows.email_kept, person.strip())
         if not found:
             raise unknown_person(ref, person, "the console's users")
         email = found[0]["email"]
@@ -313,7 +313,7 @@ class OwnTracker:
 
     async def people(self, repo: str) -> list[dict[str, str]]:
         """The console's users who may sign in, by email: any of them can be assigned an issue of any repo."""
-        found = await asyncio.to_thread(self._users, users.emails_that_sign_in)
+        found = await asyncio.to_thread(self._users, planner_rows.emails_that_sign_in)
         return [{"value": row["email"], "label": row["email"]} for row in found]
 
     async def choices(self, setting: str, scope: dict[str, str] | None = None) -> list[dict[str, str]]:
