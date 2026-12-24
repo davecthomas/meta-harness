@@ -52,6 +52,17 @@ def usd(amount: Any) -> str:
     return display.money(amount, locale=display.DEFAULT_LOCALE)
 
 
+# The least a run may be given: less would end before it did anything.
+MIN_RUN_USD = Decimal("0.10")
+
+
+def room(share: Decimal | None, need: Decimal) -> bool:
+    """Whether a goal has room for a task's next run: its share for the task covers what that run needs, and never less
+    than MIN_RUN_USD. share: None for a goal with no budget (GoalBudget.share). need: what the task's last run of that
+    kind cost."""
+    return share is None or share >= max(need, MIN_RUN_USD)
+
+
 def _amount(written: str) -> Decimal:
     """An amount `_AMOUNT` matched, as a number."""
     return Decimal(written.replace("$", "").replace(",", ""))

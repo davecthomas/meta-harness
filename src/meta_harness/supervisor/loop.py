@@ -569,7 +569,7 @@ class Supervisor:
                 start_over_left=status in ("ready", "review_unresolved")
                 and pull_state == "open"
                 and not past_turns
-                and await asyncio.to_thread(_start_over_left, task, self.events),
+                and await asyncio.to_thread(start_over_left, task, self.events),
                 raise_left=task.get("waiting_on") == "budget" and await asyncio.to_thread(self._may_raise, task, goal),
                 own_limit=task.get("waiting_on") == "budget" and for_task(task),
                 ended_outside=ended_outside,
@@ -1140,7 +1140,7 @@ def _needs_change(task: dict) -> bool:
     return task["status"] in ("failed", "review_unresolved") and failures.of(task).unmerged
 
 
-def _open_waits(conn: Any, task: dict) -> list[tuple[str, dict | None]]:
+def open_waits(conn: Any, task: dict) -> list[tuple[str, dict | None]]:
     """The issues the task waits on (_waits_on) that are still open, each with its goal's link, or None for one no goal
     has. That one is open as far as the records say: the planner's sweep reads it in its tracker, and takes it off a
     stopped task once it closed. While the planner has not looked at a stop, or found nothing open for it, only an
@@ -1157,7 +1157,7 @@ def _open_waits(conn: Any, task: dict) -> list[tuple[str, dict | None]]:
 def _first_open(task: dict) -> str:
     """The first open issue the stopped task waits on, by the name a person writes, or empty when there is none."""
     with db.session(autocommit=True) as conn:
-        waits = _open_waits(conn, task)
+        waits = open_waits(conn, task)
     return waits[0][0].removeprefix("github:") if waits else ""
 
 
@@ -1178,7 +1178,7 @@ def dependency(task: dict, by_id: dict[str, dict], before: dict[str, standing.St
     unheld = ""
     held_by: tuple[str, str] | None = None
     with db.session(autocommit=True) as conn:
-        waits = _open_waits(conn, task)
+        waits = open_waits(conn, task)
         open_goals = goal_store.holders(conn, [ref for ref, _ in waits])
         for ref, held in waits:
             name = str(ref).removeprefix("github:")
@@ -1258,7 +1258,7 @@ def last_tier(events: Events, task_id: str) -> str:
     return str((found[-1].get("payload") or {}).get("tier") or "") if found else ""
 
 
-def _start_over_left(task: dict, events: Events | None = None) -> bool:
+def start_over_left(task: dict, events: Events | None = None) -> bool:
     """Whether the supervisor may still start the task over: the task policy's tries, less those in the ledger,
     and room under the task's spend limit for a run that costs what its last one did. A start over keeps what
     the task spent, so one with no room would only be held for budget at its first run. Never for a pull request

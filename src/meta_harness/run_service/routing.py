@@ -248,6 +248,22 @@ def with_a_key(candidates: list[Candidate], providers: list[str] | None, tier: s
     return kept
 
 
+def runs_on(tier: str, email: str) -> bool:
+    """Whether the keys that pay for this user's work can run a model of the tier, with the user's own models for it."""
+    from meta_harness import overrides
+    from meta_harness.planner import user_keys_api
+
+    if user_keys_api.standing(email) == user_keys_api.NONE:
+        return False
+    models = overrides.tier_models(overrides.tiers(_router_document(), overrides.of(email))).get(tier) or []
+    try:
+        return bool(
+            with_a_key([candidate(*model.split(":", 1)) for model in models], user_keys_api.providers_of(email))
+        )
+    except ValueError:
+        return False
+
+
 def above(config: Any, tier: str, providers: list[str] | None) -> tuple[str, list[Candidate], str | None]:
     """The tier above TIER in the router's order, its candidates that the payer's keys can run (with_a_key), and its
     thinking level, else the router's: where a run still going at its turn checkpoint steps up to (workflows.py,

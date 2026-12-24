@@ -348,7 +348,7 @@ APPROVAL_HOLD = timedelta(hours=24)
 # How often a task held for its goal's budget looks again, so raising the goal's budget lets its tasks go on.
 BUDGET_RECHECK = timedelta(minutes=5)
 # The least a run is started with. A run given less ends on its spend limit before it can do anything.
-MIN_RUN_USD = Decimal("0.10")
+MIN_RUN_USD = budget_request.MIN_RUN_USD
 CODE_HOST_TIMEOUT = timedelta(minutes=2)
 # The base's checks, in a sandbox of their own: a clone, the sandbox's start, and each check at its own limit.
 BASE_CHECKS_TIMEOUT = timedelta(hours=2)
@@ -841,7 +841,7 @@ class RunTask:
                     goal_budget, goal_id, start_to_close_timeout=TASK_API_TIMEOUT, retry_policy=TASK_API_RETRY
                 )
                 share = goal.share()
-                if not why and share is not None and share < need:
+                if not why and not budget_request.room(share, need):
                     why = budget_request.goal_why(
                         goal_id, goal.spent_usd, goal.max_usd, share, goal.running, goal.granted_usd
                     )

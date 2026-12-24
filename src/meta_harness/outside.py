@@ -527,6 +527,7 @@ _shared_at: dict[str, float] = {}
 _emit: Callable[..., Any] | None = None
 _read_events: Callable[..., dict[str, Any]] | None = None
 _remote: tuple[float, list[Seen]] | None = None
+_shared_unread = False
 _page_down: set[str] = set()
 # The systems down at the watch's last reading; None before its first.
 _watched: frozenset[str] | None = None
@@ -541,13 +542,14 @@ def install(emit: Callable[..., Any], read: Callable[..., dict[str, Any]] | None
 
 def forget() -> None:
     """Drop everything observed and installed: a test starts from every system up."""
-    global _emit, _read_events, _remote, _watched
+    global _emit, _read_events, _remote, _shared_unread, _watched
     with _lock:
         _local.clear()
         _suspect.clear()
         _shared_at.clear()
         _page_down.clear()
     _emit = _read_events = _remote = _watched = None
+    _shared_unread = False
 
 
 def gave_up(system: "str | System | None", why: str = "", source: str = OBSERVED) -> None:
@@ -624,7 +626,7 @@ def _observe(system: "str | System | None", ok: bool, why: str, source: str) -> 
 
 def _shared(now: float) -> list[Seen]:
     """The other services' observations, read at most once every FRESH_SECONDS. Unreadable reads as none."""
-    global _remote
+    global _remote, _shared_unread
     if _read_events is None:
         return []
     if _remote is not None and now - _remote[0] < FRESH_SECONDS:
@@ -655,8 +657,16 @@ def _shared(now: float) -> list[Seen]:
             extra={"problem": "outside"},
         )
         found = _remote[1] if _remote is not None else []
+        _shared_unread = True
+    else:
+        _shared_unread = False
     _remote = (now, found)
     return found
+
+
+def unread() -> bool:
+    """Whether the last reading of what the other services observed failed, so a system that reads as up may be down."""
+    return _shared_unread
 
 
 def observed(now: float | None = None) -> Health:
