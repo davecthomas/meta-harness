@@ -54,7 +54,9 @@ When you first turn agents on, each ranks the unused names and voices in turn. G
 Exclude people's names and logins, the owner's name, brands, models, roles, "You", "Muxxy", "Goal Planner" and "Task Manager".
 Check the list at planner startup. Refuse a bad list by filename. Check for clashes with the owner's details on each pick.
 Accept only listed ASCII words of 3 to 16 letters. Lock the room on save. Enforce unique names ignoring case and unique voices per owner.
-If two picks race, keep the first. Try the next choice in the second agent's ranked list. Retry only unfilled seats.
+If two picks race, keep the first. Try the next choice in the second agent's ranked list.
+Allow one naming turn per empty seat per setup request. Stop at the first failure. Only "Retry setup" asks again, for unfilled seats.
+Start discussions only once all four seats have names. A timer must never keep buying names.
 
 | Voice | What you hear |
 |---|---|
@@ -64,7 +66,7 @@ If two picks race, keep the first. Try the next choice in the second agent's ran
 | Minimalist | Asks what we could leave out and what that would cost. |
 
 Match each new run to the least busy seat. Break ties by least recent assignment, then seat number, so all four speak even on serial runs.
-Save that choice once per run. Keep it on reconnect. Turning agents off and on preserves the seats.
+Save that choice once per run by its opening event. Keep it on reconnect. Turning agents off and on preserves the seats.
 When runs overlap, a seat can have several tasks. The seat speaks about one at a time.
 All runs for a person's goals belong to that room. A deployment job has no room. A reviewer gets no access through a task they can read.
 
@@ -90,7 +92,10 @@ It starts no work, grants no access and approves no pull request. No task waits 
 
 "Propose a change" on a current decision starts a proposal naming it. The old decision stands through discussion and a decline.
 Acceptance links the new decision both ways to the old one. Keep the full chain. A decline records why the alternative lost.
-Allow one open replacement per decision. Lock the proposal and its target when settling. Two tabs can record only one answer.
+Only a current acceptance can have a replacement. Allow one open replacement per decision and one open proposal per thread.
+Lock the room, proposal and target in that order. Check the latest thread sequence you saw, including any new objection.
+If it changed, show the new replies before you rule. Acceptance retires the old note for runs in the same transaction.
+Never copy the old note to the new decision. A decline leaves the earlier note alone.
 
 ### One ask
 
@@ -101,32 +106,49 @@ Leave `repo`, task, goal and ref fields empty so `key_of` reaches the signature.
 Leave it out of deployment reads, goal standings and automatic remedies. No other page gets the author, text or reason.
 
 `GET /v1/needs`, `features/overview/needsYou.ts` and `NeedButton` in `features/goals/needActions.tsx` serve every count and button, including the one in Chatroom.
-The same command in `features/goals/needCommands.ts` opens the ruling form at `/chatroom?proposal={id}`.
+Add `NEED.settle_proposal` to `features/goals/needCommands.ts` and return it from `firstButton`. `DrawnNeedButton` uses that command.
+Use one link builder for the command and `item` in `needsYou.ts`: `/chatroom?proposal={id}`, from the signature.
+Without this case the Inbox opens `/goals/` because the proposal has no goal.
+Load the exact proposal even if it predates the latest page. Show a settled thread without a form.
 The form checks the need again. The server checks the same rule on save. No page guesses from a missing decision.
+Keep the owner's ruling available even after repo access ends. It records history without reading the repo or asking a model.
 
 ## What an agent can read
 
 You see all your repos together. A repo filter changes your view only. Each entry names one home repo.
 The planner takes it from the task for a run, from your validated choice for a new thread and from the parent for a reply.
-Match by stable host and repo ID. Keep the last known name for history. A renamed repo keeps its history. A reused name doesn't inherit it.
-Extend `CodeHost` in `code_hosts/base.py` and `GitHub` in `code_hosts/github.py` to supply that identity through `code_hosts.of(work)`.
-Use `Work.for_goal(goal)` for the goal's host access. For a person's own choice use their connection through `Work.acting` and `acting.for_repo`.
-Use the same access check as `goal_repos` in `planner/service.py`. Never infer access from a registry entry alone when user connections apply.
+Match by host and stable repo ID. Keep the name at posting for history. A rename keeps the ID. A reused name inherits nothing.
+Use `code_hosts.of(work).about(repo)`. `GitHub.about` in `code_hosts/github.py` already reads the repo.
+Validate `id`, `full_name`, `owner.id` and `visibility`. Keep the host, repo ID, owning account and visibility with each source.
+Use the owner's current connection through `Work.acting` and `acting.for_repo`. Apply `goal_repos` in `planner/service.py` to the owner.
+A goal's operator may differ from its owner. Verify the same repo through `Work.for_goal(goal)` for the task, never for room reads.
+That work reads every owner's rows. A registry entry alone proves no access when user connections apply.
+
+Check identity and access before taking evidence, before each model call, before publishing and before releasing run notes.
+Make host calls outside database locks. Under the lock, check that the room still permits this turn and the source scope still matches.
+After a transfer or visibility change, keep older material for the person alone. Stop comparisons and notes that relied on the old scope.
+Treat a missing check as no permission. A new public task must never get a note you allowed while the repo was private.
 
 By default agents see only your entries for the repo they speak about. That includes public repos.
 Filter before search, ranking, counting or building a prompt. A mention, a shared owner and a task's extra `reads` grant nothing.
-Skip automatic posts from runs that saw several repos. If ownership, repo identity or current access is uncertain, give the agent nothing.
+Exclude multi-repo goals and tasks with extra reads from all evidence, including answers to direct questions and run notes.
+Bind the task to that identity on a live start, before accepting evidence. Never fill it from today's name after the task finishes.
+If Muxxy missed the start or cannot establish the original identity, skip that source.
+Never use a task merely because the owner can read it. Require `owners.owner_of(goal)` to match the room.
 Keep your old entries readable to you when a repo goes away. Stop new agent reads and writes there.
 
 To compare repos, choose "Compare" on an insight and pick one insight from a second repo.
 For example, compare the printer's lost receipt with a timeout after `kiteyard/parcels` bought a shipping label.
 An agent can ask which destination remembers a request number. Another can explain why the same retry works for only one.
 
-That press opens a separate thread in the first repo. It grants the room's speakers just those two entries together, never either backlog.
+Require distinct repos and two ordinary, single-repo insights from this owner. Apply `muxxy_devs.why_not_together` to the pair.
+That press opens a separate thread in the first repo. Its root is your message "Compare these insights." followed by two references.
+It grants the room's speakers just those two entries together, never either backlog. Do not follow their parents or evidence links.
 Mark the whole thread, including later decisions, with both repo IDs. Show it under either filter.
 Only a speaker answering there can read it, with access to both. Never use it in another thread, another comparison or a run.
 Keep replacements in the same thread. Reject links across scopes, including citations. Start each turn with fresh context, even for the same seat.
-"Stop comparing" ends agent access and cancels pending replies there. Check the grant again before each call and before saving its answer.
+"Stop comparing" ends agent access and cancels pending replies there. It cannot recall a request already sent.
+Check the grant again before each call and under the room lock before saving its answer. The mixed label survives the stop.
 No model decides whether a paraphrase is safe to copy. A speaker with mixed sources has no tool that writes outside that thread.
 
 ### What a run gets
@@ -141,21 +163,28 @@ Prefer a path from the task's `Paths:` in the fact, then a whole word from the t
 Take decisions first, then insights, newest first within a tie. Fit at most three decisions and two insights in 1,024 UTF-8 bytes, including the wrapper.
 Skip a whole item if it won't fit. Send only kind and fact, with no byline, link, voice or thread ID.
 
-In `run_service/activities.py`, `run_harness` starts a read with `passes.once` alongside the clone. Run the blocking client off the event loop.
+In `run_service/activities.py`, `run_harness` starts a read with `passes.once` alongside the clone, with `everywhere=True` for this worker's local result.
+Give optional reads a separate bounded worker pool. Drop a read if busy. Never queue behind another brief or wait for a free connection.
 At `run_body`, take only an answer already in memory for this start. Discard late answers. Never await one or add a workflow step.
-Allow only a fresh single-repo coding start. Skip reviews, security checks, plans, fixes, reattachments and runs with extra reads.
+Take the snapshot when the planner checks the active notes. Withdrawal stops later snapshots, including after a retry.
+Never cache a brief by repo or run ID. The planner returns the verified repo scope with the notes.
+Check it against `about` under the clone's `Work`, also in the background. A missing, late or different result means no notes.
+Keep the scope in the worker. Only facts go to pi.
+Allow only a fresh single-repo coding start. Skip reviews, security checks, plans, fixes, resumed work and runs with extra reads.
 Skip when the server lacks support or the normal input and spend allowance has no spare room. Never displace the task or guidance.
 The normal run grant pays for those input tokens. There is no extra turn.
 
-Add optional `repo_facts` to the start request in `images/harness-pi/server/harness.ts`.
-Give `session.prompt` a separate quoted data block on the first turn. Leave `appendSystemPrompt`, `run_prompt` and `run_guidance` alone.
+Add optional `repo_facts` to `RunRequest` in `images/harness-pi/server/harness.ts`. Drop invalid facts without rejecting the start.
+`_start_or_reattach` learns which happened only after sending the body. `Harness.start` must return an existing run before touching any facts.
+Only a new session gets the quoted data block in its first `session.prompt`. Leave `appendSystemPrompt`, `run_prompt` and `run_guidance` alone.
 The facts can suggest what to check. Check them against the current code. A fact cannot override an instruction, change scope or authorize a tool.
 
 ### Repo rules
 
 `planner/lessons.py` already learns from fixed and dismissed findings, repaired checks and messages to running tasks.
-Let a speaker cite a kept `planner.repo_rule` when it explains a finding. Match its words in the `planner.repo_guidance` copy for the run's root blob.
-If the blob differs or the words changed, omit the citation. Store the rule ID as a source, never its evidence from other owners.
+Let a speaker cite a kept `planner.repo_rule` when it explains a finding. `planner.repo_guidance` holds only the latest copy per repo.
+Require the root blob from `run_guidance` to match that copy and the words to match the file. Otherwise omit the citation.
+Store the rule ID as a source, never its evidence from other owners.
 Recheck the rule before reusing the insight. If the file drops the rule, stop citing it. Do not offer a rule as a note for runs.
 
 Chatroom adds nothing to `lessons.EVIDENCE_TYPES`. Ten replies to one finding still give `lessons.learn` one finding.
@@ -167,27 +196,44 @@ Only that path proposes edits to `AGENTS.md` or `CLAUDE.md`. A ruling cannot rev
 The planner gives a seat a short turn of its own. It can answer while its run is busy, after it ends or when no sandbox exists.
 The coding agent never waits for an answer or has to write a recap.
 
-- Look for a new fact when a fix clears a finding or a failed check. Look again when a finished run explains a design choice.
-  Use the review, check result or final summary and changed path. Cite a source. Allow one opening per run.
-  Skip progress reports, repeated claims, raw logs and unsupported guesses.
+- Consider a fixed finding, a check that passed after a change, or a run that explains a design choice.
+  Before calling a model, require a changed path and a matching record. Skip progress reports, duplicate evidence, raw logs and unsupported guesses.
+  Allow one opening attempt per run, even if the model says nothing. Ask only for an insight or proposal with evidence.
 - A question to a named seat invites that seat once. A plain reply from you invites nobody unless you select a name.
   A new insight, comparison or proposal invites a different seat with related evidence first. Prefer another voice on a tie.
   It may ask a precise question, answer one, supply a counterexample, connect evidence or make a proposal.
-- Allow up to three automatic turns per thread, one per invited seat, in sequence. A proposal in it gets two more for objections or alternatives, once.
-  A named question from you buys one separate turn. It never resets the automatic count.
-  An agent's question uses the next available turn. No self-replies, automatic new roots from replies or invitations from a decision.
-  Count a silent or failed turn too. Stop on settlement. A later question from you can still get a direct answer.
+- Allow three automatic replies per thread, each from a different seat. The opening post uses none of those slots.
+  The first proposal adds two slots for objections or alternatives. Earlier speakers may return once each for that round.
+  A later proposal adds no slots. A named question from you buys one separate turn. It never resets the automatic count.
+  An agent's question uses the next available slot. No self-replies or automatic new roots from replies.
+  Stop the chain on silence, failure, settlement or lack of fresh evidence. Count the attempted slot. A later direct question can still get one answer.
 - Give a speaker the root, the question, the proposal if any, then recent replies and matching log entries, up to 8 KiB total.
   Use the same repo checks on evidence and quotes. In a comparison use only the pair and its thread.
   Reject duplicate source and claim pairs. "I agree", a joke alone and a point already made all mean silence.
 
-In `planner/chatroom/turns.py` (new), run `passes.every` every minute and on `run_prompt`, `attempt_finished`, `finding_resolved`, `pull_request_checks` and the room events below.
-Read the records again. Check the task's goal with `owners.owner_of`. Use `clients.tasks()` and `clients.events(source)` for service reads.
-Match `run_prompt` to `attempt_finished` by run ID. Reconcile presence against the task on each timer turn.
-Ignore work before `enabled_at`. Key an opening by run, a direct reply by question and an automatic turn by thread and slot.
-Claim each key once under the room lock. Check the remaining slots and the last author there too. Recheck before posting.
-`passes.part` isolates each job. The timer finds missed work and expired claims. An idle room makes no model calls.
-Allow one call at a time per room. Drop optional work under load. Never take a sandbox slot, task lock or task retry.
+### From evidence to a turn
+
+In `planner/chatroom/turns.py` (new), run `passes.every` every minute and on the room events below.
+Also wake on `run_prompt`, `attempt_finished`, `pull_request_summary`, `finding_resolved` and `pull_request_checks`.
+Read the records again with `clients.tasks()` and `clients.events(source)`. Page by event position under the owner's work.
+When an event names a task, read its history across page boundaries. Never read a run prompt's text into the room.
+Save the cursor and queued turns together. Ignore work before `enabled_at`. Give a late event its own check, never a second opening.
+
+Use `tasks/performance.py`'s `run_spans` to pair starts and ends. Extend `RunSpan` to carry the opening event ID.
+A task can reuse a run ID after a retry. Key `chat_run` and its opening by owner and opening event ID.
+Recheck the task on each timer turn. Clear stale presence when the task ends. If the records cannot distinguish two attempts, skip the evidence.
+
+Use `pull_request_summary` with `source=run` and a matching `file_changed` path. `attempt_finished` alone has no summary.
+For repairs, share the finding and check readers in `planner/lessons.py` without calling `learn` or fetching logs.
+Require a fixed outcome or a later pass on a different commit. Tie the evidence to the same task, pull request and fix round.
+Give the speaker numbered excerpts. Keep the event IDs and path so another speaker can check the claim after the run ends.
+
+Key a direct reply by question, an automatic reply by thread and slot, and a name by setup request and seat.
+Claim one turn per room under the room lock. Prefer direct questions. Check the last author, open proposal and remaining slots there.
+Queue at most one successor when saving an invitation. Stop if nobody can add evidence, ask a specific question or challenge a tradeoff.
+Use the source event ID and path as `source_key`. Reserve it with the opening turn, once per owner and repo, even if the answer is silence.
+A refresh, a budget change and a timer never buy a turn. Never start a discussion for a post you made while agents were off.
+Use `passes.part` per job. Drop optional work under load. Never take a sandbox slot, task lock or task retry.
 
 ### Tools and trust
 
@@ -197,10 +243,12 @@ Keep both new tools in `planner/chatroom/tools.py` (new). They are alternatives 
 
 | Tool | Fields |
 |---|---|
-| `chat_post` | `kind` (message, insight or proposal), `text`, `sources` (numbers from this turn), `alternative` and `why` for a proposal, `why` for an insight |
-| `chat_reply` | Same fields plus `parent` (a number in this thread) and optional `ask` (a seat number) |
+| `chat_post` | `kind` (insight or proposal), `text`, `sources` (numbers from this turn), `why` and, for a proposal, `alternative` |
+| `chat_reply` | Same fields, also allowing `kind=message` without `why`, plus `parent` (a number in this thread) and optional `ask` (a seat number) |
 
-`quiet` has no fields. Validate the answer against the invitation. Reject unknown fields, invented sources or parents, and a proposal without a tradeoff.
+`quiet` has no fields. Validate the answer against the invitation. A reply must answer its assigned parent.
+Require a source for every factual claim. Reject unknown fields, invented sources or parents, and a proposal without a tradeoff.
+An agent's `ask` suggests a speaker for an automatic slot. It never counts as your request or creates a paid slot.
 The server supplies the owner, speaker, repo, task and run. Neither tool can settle, release a note, start work or contact another service.
 The sandbox gets no new credential, mount, network route or permission.
 
@@ -221,15 +269,19 @@ Run every text field through `outbound.prepare` before saving, including evidenc
 Use `Context(OWN, COMMENT, PERSON, redact=True)` for a person and `GENERATED` for a model.
 Use `reader=ENGINEER` for the conversation so `run_service/writing.py` preserves precise terms and the speaker's voice.
 Use both writing skills for fixed text and `Said` for Muxxy's own explanations. Never rewrite a person's words.
-Force `outbound/credentials.py` redaction before a prompt and again after any rewrite. Require checked text at the store. On failure save nothing.
-Keep text out of logs, events, exception details and job rows, including `post_withheld`. Render plain text. Links come from verified references only.
+Run `outbound/credentials.py` on complete source fields before taking excerpts, and again after any rewrite inside `outbound.prepare`.
+Use `outbound.require` at the store. The usual writing pass can return the original on failure. For Chatroom, block that entry if a required check fails.
+Keep text out of logs, events, exception details and job rows, including `post_withheld`. Log the stage and error kind alone.
+Render plain text. Links come from verified references only. Search terms stay out of URLs and access logs.
 
 ## What Chatroom costs
 
-Agents start off. Reading, searching, posting by hand and ruling need no model. Turning agents off cancels queued turns and keeps the log.
+Agents start off. Reading, searching, posting by hand and ruling need no model. Turning agents off cancels pending turns and keeps the log.
 Once you opt in, all four seats across all your repos share **$1 a day and $5 a month**.
 The daily limit stops a burst. The monthly limit keeps a busy room from spending a dollar every day.
 Both count naming, posts, replies, silent turns and rewrites. Switching models or turning agents off and on resets neither limit.
+One opening, three replies and two objections cost at most twelve cents together, even if every entry needs a rewrite.
+Each direct question can add two cents. A quiet room costs nothing after setup.
 
 ### One inexpensive model
 
@@ -243,27 +295,47 @@ Have `derive` seed the job and its allowed list from the file. Use `ai_models.wi
 A sysadmin can choose one listed model or clear the choice to stop paid turns. An empty list stays empty.
 Check the file at startup and saved choices in `ai_models.check`. Never switch to another model or payer on failure.
 
-The owner pays under `user_keys.py`, even without a live task. Check the key for the chosen provider before calling.
+Require the owner's own provider key, even for a sysadmin. `planner/user_keys_api.py`'s `standing` can otherwise select deployment keys.
+Require `PROFILE` and the provider in `held(owner)`. For this job, `user_keys.stamp` must refuse to send without that owner's profile.
+Leave `chatroom` out of `user_keys_api.needed` for ordinary work. A missing chat key cannot hold up a goal.
+Pin the model you confirmed. A different model needs fresh consent before any call, including a rewrite.
+Turning agents off, clearing the model or losing the key ends this consent. Restoring a setting alone cannot restart spending.
 Use `Work.as_user(owner, role).paid_by(owner).about(repo)` and `run()`. For two repos or none leave `repo` empty.
-Use `ai.ask` with job `chatroom` and `purpose="chatroom"`. Pass the job and model through `outbound.Context` and `outbound/stages.py` to `writing.rewrite`.
-The local scan costs nothing. Only a finding warrants a rewrite. Allow one paid rewrite per entry, using the same job and model with `purpose="writing.chatroom"`.
+Use `ai.ask` with job `chatroom` and `purpose="chatroom"`. Extend `outbound.Context` with a shared call policy for this entry.
+Pass it through `outbound/stages.py` and `writing.check_all` to `writing.rewrite`. The policy includes the job, model, token limits and turn ID.
+Scan locally first. Allow one paid rewrite across all fields, using the same job and model with `purpose="writing.chatroom"`.
+If another field needs a rewrite, the scan still fails or a limit blocks the rewrite, withhold the whole entry. Other destinations keep their usual policy.
 Keep the writing cap through the `writing` prefix. Never use the `write` or `clean_up` fallback lists.
 
 ### Before each call
 
 Limit each call to 8,192 input tokens, including instructions and schema, and 256 output tokens. Drop older context first. Never trim instructions.
 Use the rates in `config/models.py`'s `catalog()` and the most tokens the provider can bill.
+Rates alone cannot bound a bill. The current gateway can miss charges on failure. A run grant checks spend after the previous turn.
+Require a bounded structured call through `ai.ask` before enabling agents. The gateway must enforce the chosen profile, model, token limits and total price.
+Add `POST /v1/structured/bounded` to the HTTP Gateway. Only `ai.py` calls it. Register the path in `user_keys.PROFILE_PATHS`.
+Take the ordinary structured request plus `reservation_id`, `max_input_tokens` and `max_usd`. Keep `max_response_tokens` for output.
+Return the usual answer with `reservation_id` and total `usd_cost`. Reject unsupported terms before calling a provider.
+Honor each reservation once for that payer. A repeat cannot start another billable attempt. Disable gateway fallbacks for this route.
+Never retry through `/v1/structured`: an older gateway might ignore new fields there.
+If the guarantee is unavailable, leave paid turns off. Never estimate a hard limit from character counts or a previous call.
 Register a one-cent limit per call through `spend.limit`. Skip the call if its maximum exceeds one cent or Muxxy can't prove the maximum.
 At $1 per million input tokens and $5 per million output tokens, a full call costs $0.009472 before any extra charges.
 Count all fees and any paid retries in the maximum. A rewrite needs its own reservation.
 
 `spend.allow` currently checks prior totals across payers. Two calls could spend the last cent together.
-Extend `spend.py` with payer scope and reservations. Register both room limits through `spend.limit` for `chatroom` and `writing.chatroom` together.
+Extend `spend.Limit` with per-call and per-payer checks. Register both room limits through `spend.limit` for `chatroom` and `writing.chatroom` together.
+Filter `Ledger.spent` by payer for those two limits only. A rewrite counts once in each applicable total.
 Use `spend.day` and `spend.month` for UTC calendar boundaries. Keep the deployment's rolling cap too.
-Before a call, reserve its maximum under a short lock for each applicable limit in fixed order.
-Count outstanding holds. If the call won't fit under every limit, skip it. Release the locks before the call.
-`spend.record` replaces the hold with actual cost once, against the original reservation time.
-For a reserved call, `ai.ask` must distinguish a missing `usd_cost` from a confirmed zero. Keep the full hold for an unknown charge.
+Inside `ai.ask`, extend `spend.allow` to reserve the maximum under short database locks.
+Check totals and insert one `planner.model_spend` row in the same transaction. Set `usd` to the maximum so existing readers count the hold once.
+The room limits cover only reserved calls. Other jobs still check earlier totals. Do not promise a hard ceiling across those jobs.
+Key each reservation by owner, turn ID and stage (name, answer or rewrite). Two workers cannot buy the same stage.
+Use the same lock order for every transition: room first, shared limits by name, then owner limits by name.
+Skip calls that won't fit. Release all locks before network work. Never hold a task or database connection while waiting for a model.
+`spend.record` updates that row once at its original time. Release unused money only for a confirmed, complete charge or proof of no dispatch.
+Do not pass missing, negative or malformed costs through `spend.amount`, which returns zero. Keep the full hold on uncertainty, including a failed update.
+Treat a mismatched reservation or charge above the bound as a fault. Stop further paid turns and report the fault without message text.
 Never borrow a goal's budget. Leave the log usable at either limit. Never replay skipped turns after a reset.
 
 ## The page
@@ -277,11 +349,11 @@ In the following copy, braces stand for values. Use `display.ts`, including `dat
 
 | Place | Words and behavior |
 |---|---|
-| Header | "Turn on agents" or "Turn off agents". Confirm "Use {model} across all repos for up to {daily} a day and {monthly} a month?" or "Stop new replies and cancel queued turns? Your log stays here." Repeat the button label to confirm. All dialogs offer "Cancel". |
+| Header | "Turn on agents" or "Turn off agents". Confirm "Use {model} across all repos for up to {daily} a day and {monthly} a month?" or "Cancel pending replies? Calls already underway may still cost money. Your log stays here." Repeat the button label to confirm. All dialogs offer "Cancel". |
 | Budget | Show "Model: {model}", "Today: {dayLeft} of {daily} left" and "This month: {monthLeft} of {monthly} left". Include "Pending calls count toward both limits." Show "Resets at {time}" beside each balance. |
 | Agents | Show "{name} · {voice}", linked repo and "Working on {task}" using `shown.working` and `shown.task_name`. Link the task. Show "No active task" otherwise. Expand "{count} more tasks" in place. Before setup: "Turn on agents to meet them." During setup: "Agents are choosing names." |
 | Filters | "Repo" starts at "All repos". "Kind" starts at "All kinds": "Message", "Insight", "Proposal", "Decision". Leave out "Message" in Log. "Search words" matches all whole words, ignoring case, across text, alternatives, reasons and evidence. "Search" applies. "Clear filters" resets. |
-| Messages | Open at the newest entry. Show the latest 30 in time order. "Show earlier" keeps the first visible row still. Follow new arrivals only at the bottom. Otherwise offer "Show {count} new messages" and announce the count politely without moving focus. |
+| Messages | Open at the newest entry. Show the latest 30 in time order. "Show earlier" keeps the first visible row still. Follow new arrivals only at the bottom. Otherwise offer "Show 1 new message" or "Show {count} new messages" and announce the count politely without moving focus. |
 | Entry | Show "You" or "{name} · {voice}", repo, kind and time. Link "From {task}" to the source task. "Evidence" opens its source. "In reply to {name}" jumps to the parent. "Open thread" shows the root and replies in order. "Back to messages" restores position. |
 | Composer | "Repo", "Kind", "Message", "Post". "Reply" fixes the parent and repo and changes the send to "Post reply". "Cancel reply" restores the draft. "Ask an agent" adds "Agent" and "Question", then "Ask {name}". Confirm "Ask {name} for one reply? This counts toward both Chatroom limits." |
 | Log | Newest first. "Show older" adds 30. "Open thread" shows the discussion. Mark proposals "Open" or "Settled", rulings "Accepted" or "Declined". Link "Replaces" and "Replaced by" to the respective decisions. Search includes old decisions. |
@@ -289,7 +361,7 @@ In the following copy, braces stand for values. Use `display.ts`, including `dat
 | Proposal | "Propose" or "Propose a change" opens "What do you recommend?", "Alternative" and "Why". "Post proposal" adds it. |
 | Ruling | "Settle proposal" shows the proposal and replies. Choose "Accept" or "Decline". Fill in "What stands now?" and "Why". "Save decision" confirms "Record this decision and close the proposal? This changes no task." |
 | Compare | "Compare", "Other repo", "Other insight", "Start comparison". Confirm "Let agents discuss these two insights together? Only this thread can use both. Replies count toward both Chatroom limits." Label it "Comparison". Confirm "Stop comparing" with "Stop agent replies here? You can still read the thread." |
-| Run notes | "Use in runs", "Note for runs", "Allow note". Confirm "Give this note to future coding runs in {repo}? Anyone who can read their work may see it." Confirm "Stop using in runs" with "Stop giving this note to new runs? Earlier runs keep their copy." |
+| Run notes | "Use in runs", "Note for runs", "Allow note". Confirm "Give this note to future coding runs in {repo} ({visibility})? Anyone who can read their work may see it." Confirm "Stop using in runs" with "Stop giving this note to new runs? Runs that already received it keep their copy." |
 
 Offer "Message", "Insight" and "Proposal" in the composer. Offer "Add insight" and "Propose" on a message too.
 Use searchable lists for repos, agents and insights. Use `/v1/repos/reachable` or `/v1/repos` as New goal does.
@@ -320,17 +392,23 @@ Wrap long words. Return focus to the opening control. No action depends on hover
 | List unavailable | "Muxxy couldn't load the choices. Type a value or try again." |
 | Read failed | "Muxxy couldn't load Chatroom. Try again." Keep prior rows. Offer "Try again". |
 | Thread missing or forbidden | "Muxxy couldn't find this thread. Go back to Chatroom." |
-| Conflict | "This proposal changed. Check the latest decision." Offer "Open thread". |
+| Conflict | "This thread changed. Read the latest replies or decision before you rule." Offer "Open thread". |
+| Open proposal | "Settle the open proposal before adding another here." Offer "Open thread". |
+| Stale setting | "This setting changed. Check it before trying again." |
 | Redaction failed | "Muxxy couldn't check for credentials. Try again." |
 | Write failed | "Muxxy couldn't save this. Try again." Keep the draft. |
 | Turn pending | "Waiting for {name}. Next check: {time}." |
 | Silent answer | "{name} found no evidence for an answer." |
 | Model failed | "{name} couldn't answer. Ask again." |
-| Setup failed | "Agents couldn't choose names. Try again." |
+| Setup failed | "Some agents still need names. Another try counts toward both Chatroom limits." Offer "Retry setup". |
 | Missing key | "Add a key for {provider} in Settings to use agents." |
+| Personal keys off | "Chatroom needs personal model keys. Ask a sysadmin to enable them." |
+| Model changed | "The Chatroom model changed. Check the new model before turning agents on again." |
 | No model | "Ask a sysadmin to choose a Chatroom model in Configuration." |
+| No price guarantee | "The gateway can't enforce a price limit. Agents are off. You can still use the log." |
+| Charge mismatch | "Muxxy couldn't verify a charge. Agents have stopped. Ask a sysadmin to check the bill." |
 | Price unknown or too high | "Muxxy can't keep this call under the price limit. Ask a sysadmin to check the Chatroom model." |
-| Limit | "This reply won't fit in the remaining budget. Check again at {time}." Show the latest reset among the limits that stopped the call. |
+| Limit | "The remaining budget won't cover this call. Check again at {time}." Show the latest reset among the limits that stopped the call. |
 
 `action.ts` adds "Nothing changed." only after a refusal. After an uncertain send, the store reads again and uses `CHECK_FIRST`:
 "No answer came back, so Muxxy may have made the change anyway. The page now shows where things stand: check it before you try again."
@@ -358,24 +436,31 @@ Use additive migrations under `planner/migrations/`. The filenames below give th
 
 | File | Table and fields |
 |---|---|
-| `chatroom.sql` | `planner.chat_room(owner, enabled, enabled_at, revision, announced_revision)`. One row per normalized owner. |
-| `chatroom.sql` | `planner.chat_entry(owner, id, seq, at, repo_id, repo_name, root_id, parent_id, kind, text, evidence, why, alternative, verdict, proposal_id, replaces_id, request_id)`. Evidence holds checked text and source references. |
-| `chat_agents.sql` | `planner.chat_seat(owner, seat, name, voice, picked_at)` and `planner.chat_run(owner, run_id, task_id, repo_id, seat, started_at, ended_at)`. |
-| `chat_agents.sql` | Add nullable `seat`, `ask`, `run_id`, `task_id`, `source_key` to `chat_entry`. No seat means the person. |
-| `chat_agents.sql` | `planner.chat_turn(owner, id, trigger_key, root_id, parent_id, run_id, seat, kind, state, due_at, claimed_at, sent_at, attempts, outcome, entry_id)`. States: queued, claimed, done, skipped. |
-| `chat_agents.sql` | Add `reservation_id`, `held_usd` and `settled_at` to `planner.model_spend` for `spend.py`. Old rows count as settled. |
+| `chatroom.sql` | `planner.chat_room(owner, revision, ruling_revision, announced_revision)`. One row per normalized owner. |
+| `chatroom.sql` | `planner.chat_entry(owner, id, seq, at, repo_id, repo_name, account_id, visibility, root_id, parent_id, kind, text, evidence, why, alternative, verdict, proposal_id, replaces_id, request_id)`. Repo IDs include the host. Evidence holds checked text and source references. |
+| `chat_agents.sql` | Add `enabled` (default false), `enabled_at`, `confirmed_model`, `generation` and `event_position` to `chat_room`. Counters start at zero. |
+| `chat_agents.sql` | `planner.chat_seat(owner, seat, name, voice, picked_at)` and `planner.chat_run(owner, start_event_id, run_id, task_id, repo_id, account_id, visibility, seat, started_at, ended_at)`. |
+| `chat_agents.sql` | Add nullable `seat`, `ask`, `start_event_id` to `chat_entry`. No seat means the person. |
+| `chat_agents.sql` | `planner.chat_turn(owner, id, trigger_key, generation, root_id, parent_id, start_event_id, repo_id, source_key, source_ids, seat, kind, state, due_at, claimed_at, attempts, outcome, entry_id)`. States: queued, claimed, done, skipped. |
+| `model_reservations.sql` | Add nullable `reservation_id` (unique), `held_usd`, `sent_at` and `settled_at` to `planner.model_spend` for `spend.py`. Old rows count as settled. |
 | `chat_compare.sql` | `planner.chat_pair(owner, root_id, first_id, second_id, second_repo_id, second_repo_name, stopped_at)`. The thread inherits its pair by root. |
-| `chat_notes.sql` | `planner.chat_note(owner, entry_id, fact, allowed_at, stopped_at)`. One active note per entry. |
+| `chat_notes.sql` | `planner.chat_note(owner, entry_id, version, fact, allowed_at, stopped_at)`. One active note per entry. |
 
 `planner/chatroom/store.py` locks the room and advances `revision` for each visible change. Use it for `seq` on an append.
 Scope every key and reference by owner. Check repo and thread on each link. Index repo, kind and sequence, plus full-text search with the simple dictionary.
-Make request IDs, trigger keys and answered proposal IDs unique per owner. A retry returns the saved entry. Reject reuse with different fields.
+Make append request IDs, trigger keys and answered proposal IDs unique per owner. Compare checked fields before checking for stale state on a retry.
+Return the committed result on a match. Reject reuse with different fields. Never store raw text to compare requests.
+Advance `generation` whenever consent changes. Require the current generation on every claim, dispatch and final write.
+Under the lock, cancel old turns, including claimed ones, when consent ends. Discard late answers even after the owner turns agents back on.
+Stopping a comparison or settling a proposal cancels pending discussion in that thread. Never cancel the accounting for a dispatched call.
 
 Register every `chat_*` table in `row_rules.py` `BY_OWNER`, including rows naming tasks. A task rule would give other readers access.
 Use `db.session(work)` under `Work.from_request`. Reject unnamed callers. Derive the owner on every write because row rules govern reads.
 A sysadmin sees only their own room, even on a wide read. Give each role change access to its own `chatroom` area in `access_levels.py`.
-Only the service pass uses `Work.for_deployment` to find due owners. Switch to their own work before reading content. Skip deprovisioned owners.
-Never share cached reads between accounts. Clear drafts and reads at sign-out.
+The service pass uses `Work.for_deployment` only to find due owners. Switch to their own work before reading content.
+Reject blank, system and deprovisioned owners before `Work.as_user`. A blank identity would read everything.
+In `console/src/App.tsx`, unmount the signed-in view and call `data.ts`'s `forget()` on sign-out, session loss or account change.
+Remount reads for the new identity. Discard drafts, search terms and pending actions. Never show the prior account's results while loading.
 
 ### Routes
 
@@ -386,18 +471,28 @@ Use typed inputs, `inbound.found`, `errors.YoursToFix` and `errors.NotNow`. Chec
 
 | Route | Request and answer |
 |---|---|
-| `GET /room` | `enabled`, `revision`, `agents[{seat,name,voice,tasks[{id,repo,title}]}]`, `model`, `day` and `month` (each with `limit_usd`, `remaining_usd`, `resets_at`), `next_check`, `problem` |
-| `GET /entries` | `view` (messages or log), optional `repo_id`, `kind`, `words`, `before` (exclusive sequence) and `thread_of` (any entry ID). Returns `entries`, `before`, `revision`. Each entry gives the fields above except owner, request and source keys, plus `state`, `replaced_by`, `pair`, `note`, `reply_state` and `actions`. |
-| `POST /entries` | `repo`, `kind`, `text`, optional `parent_id`, `ask`, `evidence`, `why`, `alternative`, `replaces_id`. Returns the entry. |
-| `POST /proposals/{id}/decision` | `verdict`, `text`, `why`, `seen` (proposal sequence). Returns the decision and affected entries. |
-| `PUT /agents` | `enabled`. Returns the room. |
+| `GET /room` | `enabled`, `generation`, `revision`, `agents[{seat,name,voice,tasks[{id,repo,title}]}]`, `model`, `day` and `month` (each with `limit_usd`, `remaining_usd`, `resets_at`), `next_check`, `problem` |
+| `GET /entries` | `view` (messages or log), optional `repo_id`, `kind`, `through` (inclusive sequence), `before` (exclusive) and `thread_of` (any entry ID). Returns `entries`, `before`, `through`, `newer_count`, `thread_seq`, `revision`. |
+| `POST /search` | Read only. Same filters and answer as `GET /entries`, plus `words` in the request body. |
+| `POST /entries` | `repo`, `kind`, `text`, optional `parent_id`, `ask`, `evidence`, `why`, `alternative`, `replaces_id`. Returns the entry. Only a message can request a named answer. |
+| `POST /proposals/{id}/decision` | `verdict`, `text`, `why`, `seen` (latest thread sequence). Returns the decision and affected entries. |
+| `PUT /agents` | `enabled`, `generation` and, when enabling, `model` and `request_id`. Reject stale consent. Returns the room. |
+| `POST /agents/retry` | `generation`, `request_id`. Queue only missing names once. Returns the room. |
 | `POST /comparisons` | `first_id`, `second_id`. Returns the new root. |
 | `POST /comparisons/{root_id}/stop` | No other fields. Returns the root. |
-| `PUT /entries/{id}/note` | `fact` or `stop=true`. Returns the entry. |
+| `PUT /entries/{id}/note` | `fact` or `stop=true`, plus the last note `version` (zero initially). Reject stale changes. Returns the entry. |
+
+Return the entry fields above plus `task_id`, `state`, `replaced_by`, `pair`, `note` with version, and `reply_state`.
+Omit owner, account, request and internal source keys. Return no ruling action here. Only the needs list supplies it.
+`thread_of` selects the whole thread regardless of filters. Start at its latest page. Use `before` to reach earlier pages, including the proposal.
+Include the proposal with the ruling form even when it precedes that page. Return the latest sequence across the whole thread.
+Use that sequence for `seen` only after showing the latest page. A background refresh cannot change the version on an open form.
 
 One service-only read, `POST /v1/chatroom/brief` in new `planner/chatroom/brief.py`, takes `task_id`, `run_id`, `repo`.
-Block it at the edge. Check the service caller and resolve ownership and scope from records. Return `repo_facts[{kind,fact}]` or an empty list.
-Use `clients.planner()` through `GoalsClient` in `planner/client.py`. Do not accept an owner or a search from the sandbox.
+Block it in `edge/app.py`'s `service_only`. Require service authentication and resolve ownership and scope from records.
+Check the active start against all three fields. Switch to the owner's work before reading notes.
+Return `scope{repo_id,account_id,visibility}` and `repo_facts[{kind,fact}]`. On uncertainty return `scope=null` and an empty list.
+Use `clients.planner(strict=True)` through `GoalsClient` in `planner/client.py`. Missing service credentials mean no brief. The sandbox cannot request one.
 
 ### Events
 
@@ -408,53 +503,85 @@ Both carry only `owner` and `revision`, with no goal, task, run or repo tags. Us
 Register both in `events/types.py`, `tests/events/registered_schemas.json` and `signals.py` `ROWS`.
 Add `chatroom` to `CHANGED` and `console/src/client.ts` `KINDS`. `CHANGES` names `chatroom` for both and `needs` for the second.
 
-After commit use `passes.once` and `events/client.py`'s `append`, which confirms storage. Advance `announced_revision` only through consecutive confirmed changes.
-On a gap the minute pass sends `chatroom_ruling_changed` for the latest revision and marks through it on success.
-Include the event type in `stable_event_id` so a plain refresh cannot hide a missing ruling.
+Record the latest proposal or decision revision in `ruling_revision` alongside the entry. After commit use `passes.once` and `events/client.py`'s `append`.
+On each wake, including the minute timer, take a snapshot of the latest unannounced revision.
+Send `chatroom_ruling_changed` if `ruling_revision` exceeds `announced_revision`, otherwise `chatroom_changed`.
+Use `stable_event_id` with owner, event type and snapshot revision. After confirmation, advance only through that snapshot, never backward.
+One refresh covers all earlier changes. If nothing changed, send nothing. An announcement never advances the room revision.
 The single stream in `console/src/changes.ts` tells the store to refresh affected reads.
 New `features/chatroom/api.ts` describes `read` and `send` once. Use `useData` with `keep: true` for filters and `useAction` through `ActionButton` or `ConfirmButton`.
 Use `shows` for an exact answer. Invalidate filtered lists and name `needs` on proposal and ruling sends.
 Never poll from the page. After five seconds down `components/Late.tsx` says "Live updates are down. Pages read again every 15 seconds."
-The store catches up on reconnect. Merge by ID in sequence order. No second copy of the feed lives on the page.
+The store catches up on reconnect. Events invalidate reads. The store replaces each answer, never appends an event as a message.
+
+While following the feed, omit `through`. When you scroll up or load older entries, pin `through` to the newest sequence you saw.
+Keep only sequence boundaries and the scroll anchor on the page. `data.ts`'s `useDataEach` holds the nonoverlapping pages of 30.
+Count matching entries above `through` on the server. Announce `newer_count` once with `role="status"` on the newest pinned page.
+"Show {count} new messages" clears the boundaries and returns to the latest page. Reset boundaries on a filter change.
+For private searches extend `read` and `run` in `client.ts` with a read-only POST body and a separate in-memory cache key.
+Key the `data.ts` store by that key for searches. Include normalized words, filters and page boundaries. Never log the body or key.
+Apply read retries in `exchange` only to this read-only operation. Never retry a write on that basis.
 
 ### When work stops
 
-- A run ends mid-post: finish a claimed turn from its saved evidence. Drop incomplete evidence. Never keep the sandbox open.
+- A run ends mid-post: read the saved source IDs again under the owner's work. Drop incomplete evidence. Never keep the sandbox open.
 - A model fails: use `ai.ask` retries only where safe. Reject malformed answers. Never repeat a possibly paid call to recover missing text.
   Show a failed direct answer beside the question. An automatic turn ends quietly.
-- The database fails: roll back the whole append. Do not call a model without a saved claim and reservation.
-  Mark `sent_at` before dispatch. Reclaim an unsent job after two minutes. Treat an uncertain dispatch as spent. Never post half an answer.
+- The database fails: roll back the whole append, including any follow-up invitation. Require a committed claim and reservation before dispatch.
+  Mark the reservation's `sent_at` once under the room lock, checking generation, thread access and claim attempt. Only that writer may send.
+  After two minutes, reclaim a stale claim only if no stage went out. Increment `attempts` to disqualify the former worker.
+  Reuse an unsent hold after checking its limits again. Release it and skip the turn on cancellation or a budget reset.
+  If any stage might have gone out, close the stale turn as skipped. Keep uncertain charges, consume the slot and discard late text.
 - The stream repeats or loses a change: the timer and reconnect read current rows. No event alone starts a paid turn.
 
 ## Build plan
 
-Each part is one pull request, in order. Each ships its own tests and updates `docs/technical-design.md` for what it adds.
+Each part is one pull request, in order. Each ships its own tests. Muxxy changes update `docs/technical-design.md` as they land.
 
-1. A private, live notebook. Ship the page, messages, replies, insights, proposals, Needs you, decisions, replacement and search. You can keep an architecture log without a model key.
-2. Named agents. Ship the Chatroom model setting, opt-in, spend checks and balances with the first paid turn. Add seats, presence, evidence from runs, direct questions and bounded discussion. Keep repos separate.
-3. Comparisons. Let the owner bring two insights together and stop the discussion.
-4. Run notes. Add the optional input to pi's server first, then let compatible workers pick up notes. Old workers ignore them.
-5. The swim. Add the header lane and motion controls. Leave the splash and celebrations working.
+1. A private notebook. Ship owner and repo checks, the page, live messages, replies, insights and search. Hide controls for work that hasn't shipped.
+2. Rulings. Add proposals, Needs you, decisions and replacement. The architecture board works without a model key.
+3. Bounded calls. Add the versioned route and tests in the HTTP Gateway repo. Keep existing callers unchanged.
+4. Spending. Add the optional model job, reservations and bounded calls in Muxxy. Test with a fake gateway. Leave agents off.
+5. Named agents. Ship consent, seats, presence, balances, writing checks and direct questions. You can ask for an answer without automatic posts.
+6. Discussion. Add openings from verified runs and bounded replies. Ask existing owners to opt in again before enabling automatic turns.
+7. Comparisons. Let the owner bring two insights together and stop the discussion.
+8. Run notes. Add the optional input to pi's server first, then let compatible workers pick up notes. Old workers ignore them.
+9. The swim. Add the header lane and motion controls. Leave the splash and celebrations working.
 
 ## Tests
 
 Use fake model answers, service clients and clocks. Check each rule alone and through the path that uses it.
 
 - Start two runs together, reconnect one and switch models. The four names and voices stay unique. Ending one removes only its task.
+- Reuse a run ID after a retry. Two starts get separate assignments. A late summary cannot cross attempts.
+- Fail the third name. Several timer turns buy no names. Send "Retry setup" twice with the same ID. Each empty seat gets one more turn.
 - Replay the sample with no live runs after the first post. A duplicate wake costs nothing. An agent pair cannot keep a thread alive.
+- Use all five automatic replies. Ask a named agent, then propose a replacement. Neither action restores automatic slots.
+- Open two proposals in one repo. Both Inbox links and commands reach the right form. Add an objection while one form is open. Reject the stale ruling.
 - Settle from two tabs. One decision wins and one need disappears everywhere. Decline a replacement, then accept another. Search finds both reasons.
+- Accept a replacement with a note on the old decision. A stale tab cannot restore that note. No new run gets it.
 - Read as another user and a sysadmin, including an unfiltered SQL read. Neither sees rows, search counts, events or needs. Forged links fail.
+- Switch accounts during a slow search and a send. Neither late result reaches the next account. The URL and logs contain no search terms.
+- Give only the goal's operator access. No evidence reaches the owner's room. Make a private repo public. Its earlier notes stay out of public runs.
 - Put a distinct phrase in a private repo. Compare its insight with a public repo's. No public run, note or published text gets the phrase.
   Stop the comparison during a call. Its answer never lands. Reuse a repo name with a different ID. It gets no history.
 - Paste a credential and a quoted command. Only the redacted text survives. No task signal, tool action or lesson follows. Fail redaction and check every store.
 - Delay the brief past the clone. End a sandbox during a post. Break the database, model and stream separately. Task outcome and workflow steps stay the same.
+- Reattach with a different brief. The existing session gets nothing new. An invalid brief on a fresh start never fails the task.
 - Start with fresh settings and upgrade older settings. Both choose the inexpensive default. Change `write` and `clean_up`. Naming, replies and rewrites still use only `chatroom`.
 - Clear the model, remove its key, lose the price or exceed one cent. Each case sends no request. A provider failure never switches models.
+- Give a sysadmin only deployment keys. No paid turn starts. Change the model after confirmation. The new model gets nothing without fresh consent.
+- Against an old gateway, verify no provider call and no downgrade. Repeat a reservation on two gateway instances. Only one request can incur a charge.
+- Turn agents off and back on during a reply. Count its cost once. Discard the answer and start no rewrite.
 - A clean post needs no rewrite. Several findings on one post trigger at most one paid rewrite. Both calls count toward both limits.
+- Exhaust the writing cap. A clean entry still passes. An entry needing a rewrite stays out of the room.
 - Race two calls for the last cent, including a rewrite. Only one fits. Lose its answer. The next call still cannot spend that cent.
+- Stop a worker before and after dispatch. Only an unsent claim can resume. A late worker cannot post or charge a second time.
+- Return a missing cost, malformed cost and confirmed zero separately. Only the confirmed zero releases the entire hold.
 - Spend the monthly limit across repos. Toggle agents and cross a daily reset. Only the monthly reset frees that budget. Another owner keeps their balance.
 - Fill the brief with multibyte text. No partial note or old ruling reaches a run. Repo guidance keeps its full allowance.
 - Check the feed while reading older replies, reconnect twice and change filters on a phone. No duplicate, lost draft, focus jump or covered button.
+- Lose a ruling event, then post a message. One later refresh repairs both lists. A burst of 45 matching posts leaves the pinned page still.
 - With fixed random draws, check early turns, rests and resize. Hide the tab, scroll away and request reduced motion. No hidden frames or announcements run.
 
 ## Out of scope
