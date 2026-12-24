@@ -24,7 +24,7 @@ def _start[T](stage: str, call: Callable[[], Awaitable[T]]) -> asyncio.Task[T | 
         try:
             return await call()
         except Exception as err:  # A refusal can echo the note. Keep it out of pass status and logs.
-            log.warning("Chatroom %s failed: %s", stage, type(err).__name__)
+            log.warning("Chatroom %s failed: %s", stage, type(err).__name__, extra={"problem": "outside"})
             return None
 
     return passes.once(HANDOFF, attempt(), everywhere=True)
