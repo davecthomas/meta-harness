@@ -4446,8 +4446,7 @@ def version_kind(task_type: str, adopted: bool = False) -> str:
 def _need(attempts: list[Attempt], kind: str) -> Decimal:
     """What a run of this kind (task, review or fix) is likely to need: what the task's last run of that kind
     spent, or nothing when it has made none."""
-    same = [a for a in attempts if (a.tier if a.tier in ("review", "fix") else "task") == kind]
-    return Decimal(same[-1].spent_usd) if same else Decimal(0)
+    return budget_request.last_cost([(attempt.tier, attempt.spent_usd) for attempt in attempts], kind)
 
 
 def _raised(answer: str | None, limit: Decimal) -> Decimal:
