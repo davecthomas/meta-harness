@@ -374,6 +374,43 @@ async def test_a_run_that_ended_heartbeats_while_its_usage_is_awaited(run, monke
 
 
 @pytest.mark.db
+async def test_an_attempt_that_goes_on_from_the_last_event_heartbeats_while_the_usage_is_awaited(run, monkeypatch):
+    run.server = Server(2, ends="completed")
+    run.server.mute = True
+    await run.fails()
+    run.server.mute, run.server.slow = False, 0.2
+    monkeypatch.setattr(activities, "SETUP_HEARTBEAT_SECONDS", 0.01)
+    counts: list[int] = []
+
+    async def fetch(client: remote.Remote, run_id: str) -> None:
+        counts.append(len(run.beats))
+
+    monkeypatch.setattr(activities.summaries, "fetch", fetch)
+    before = len(run.beats)
+    await run.try_(2)
+
+    assert counts[0] - before > 10
+
+
+@pytest.mark.db
+async def test_a_run_that_ended_heartbeats_while_its_grant_is_revoked(run, monkeypatch):
+    run.server = Server(2, ends="completed")
+    monkeypatch.setattr(activities, "SETUP_HEARTBEAT_SECONDS", 0.01)
+    revoke, counts = activities._revoke_grant, []
+
+    async def slowly(tag: str, run_id: str) -> str | None:
+        counts.append(len(run.beats))
+        await asyncio.sleep(0.2)
+        counts.append(len(run.beats))
+        return await revoke(tag, run_id)
+
+    monkeypatch.setattr(activities, "_revoke_grant", slowly)
+    await run.try_()
+
+    assert counts[1] - counts[0] > 10
+
+
+@pytest.mark.db
 async def test_a_run_whose_server_is_gone_after_its_last_event_ends_with_what_that_said(run):
     run.server = Server(2, ends="completed")
     run.server.mute = True
