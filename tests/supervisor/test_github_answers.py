@@ -199,6 +199,33 @@ async def test_a_connection_that_no_longer_works_keeps_no_other_persons_task_fro
     assert asked == [PAT, SAM] and _saved(second)["answer"]["over"] is False
 
 
+async def test_two_people_whose_work_in_a_repo_uses_the_app_wait_for_one_answer_of_it(
+    world: World,  # noqa: F811 - the fixture
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """As on Muxxy's own repo, where a Muxxy dev's work uses the App whoever it names (acting.for_repo)."""
+    first = world.stopped(PAT, "check_limit_low", LIMIT, 11)
+    second = world.stopped(SAM, "check_limit_low", LIMIT, 12)
+    repo = world.repos[first]
+    with db.connect(autocommit=True) as conn:
+        url = f"https://github.com/{repo}/pull/12"
+        conn.execute("UPDATE tasks.task SET repo = %s, pr_url = %s WHERE id = %s", (repo, url, second))
+    world.host.raw = dict.fromkeys((11, 12), {**CLEAN, "base": {"ref": "main"}})
+    monkeypatch.setattr(acting, "of_task_row", lambda task: PAT if task["id"] == first else SAM)
+    monkeypatch.setattr(acting, "for_repo", lambda who, repo: "")
+    asked: list[str] = []
+
+    async def base_head(repo: str) -> str:
+        asked.append(repo)
+        raise CodeHostError("GitHub did not answer")
+
+    world.host.base_head = base_head
+
+    await world.supervisor.pass_once()
+
+    assert asked == [repo]
+
+
 async def test_workflow_files_are_read_again_once_the_default_branch_moved_within_a_pass(
     world: World,  # noqa: F811 - the fixture
     monkeypatch: pytest.MonkeyPatch,

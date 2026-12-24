@@ -1010,8 +1010,7 @@ class Supervisor:
         cached = self._bases.get(repo)
         if cached and not fresh and cached.lasts(BASE_SECONDS, since):
             return cached.found
-        # Whose connection asks is part of each key here: one that no longer works says nothing of another's.
-        unread = ("base", repo, work.current().acts_as)
+        unread = ("base", repo, await _whose(repo))
         if unread in self._unanswered:
             return ""
         asked_at = datetime.now(UTC)
@@ -1060,7 +1059,7 @@ class Supervisor:
         if not head or not base_head or not base:
             return ref, None
         held = self._behind.get(task["id"])
-        whose = work.current().acts_as
+        whose = await _whose(repo)
         workflows, compared = ("workflows", repo, base, whose), ("behind", repo, base, head, whose)
         if held is not None and held[:2] == (base_head, head):
             behind, commits = held[2], held[3]
@@ -1354,6 +1353,12 @@ def reached(woken: Woken, found: list[dict], before: Mapping[str, standing.Stand
 # The events that tell of a blocker: one says that its task stopped or started, the other finds a close whose own event
 # was lost. Each reaches a task that waits for that issue, whatever its condition.
 BLOCKER_MOVED = frozenset({"task_status_changed", "change_found"})
+
+
+async def _whose(repo: str) -> str:
+    """Whose GitHub connection the running work's calls about the repo use, "" for the GitHub App. It is part of what is
+    remembered as unanswered: a connection that no longer works says nothing of another's."""
+    return await asyncio.to_thread(acting.for_repo, work.current().acts_as, repo)
 
 
 def _ends_wait(one: Woken, blockers: Collection[str], kept: standing.Standing) -> bool:
