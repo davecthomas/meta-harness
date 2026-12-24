@@ -254,6 +254,8 @@ def test_a_press_with_no_event_is_found_once_and_names_its_task(conn, log, caplo
     # An event of another stop, and one of this task that is not of its stop, announce nothing of it.
     log.emit("task_stop_changed", {"stop": others, "what": "pressed"}, task_id=other)
     log.emit("task_status_changed", {"to": "failed"}, task_id=pressed)
+    # And one of this stop that tells something else of it.
+    log.emit("task_stop_changed", {"stop": stop, "what": "waits"}, task_id=pressed)
 
     assert announced.watch(log) == [], "its event may come a turn late"
     assert [(change.row, change.field.column) for change in announced.watch(log)] == [(stop, "pressed_step")]
@@ -268,6 +270,29 @@ def test_a_press_with_no_event_is_found_once_and_names_its_task(conn, log, caplo
         "task_id": pressed,
     }
     assert event["task_id"] == pressed and len(_warnings(caplog)) == 1
+
+
+def test_a_fix_marked_on_the_stop_before_a_cancel_is_watched_too(conn, log):
+    task_id = _task(conn, goal_rows.insert(conn, "owner"))
+    failed = _stopped(conn, task_id)
+    _stopped(conn, task_id)
+    announced.watch(log)
+    conn.execute("UPDATE tasks.stop SET fixed_at = now() WHERE id = %s", (failed,))
+    announced.watch(log)
+    assert [(change.row, change.field.column) for change in announced.watch(log)] == [(failed, "fixed_at")]
+
+
+@pytest.mark.parametrize(
+    ("column", "what"), [("pressed_step", "pressed"), ("splitting_at", "splitting"), ("fixed_at", "fixed")]
+)
+def test_each_note_on_a_stop_is_announced_by_its_own_event(conn, log, column, what):
+    stop = _stopped(conn, _task(conn, goal_rows.insert(conn, "owner")))
+    announced.watch(log)
+    value = "'edit_issue'" if column == "pressed_step" else "now()"
+    conn.execute(f"UPDATE tasks.stop SET {column} = {value} WHERE id = %s", (stop,))
+    log.emit("task_stop_changed", {"stop": stop, "what": what})
+    announced.watch(log)
+    assert announced.watch(log) == []
 
 
 def test_a_press_made_just_before_its_task_starts_again_is_still_looked_for(conn, log):

@@ -11,7 +11,7 @@ from psycopg.types.json import Jsonb
 
 from meta_harness import access_levels, auth, code_hosts, owners, said, shown, sorting
 from meta_harness.stop_steps import stops
-from meta_harness.supervisor import failures
+from meta_harness.supervisor import failures, pulls
 from meta_harness.supervisor.goals import GoalEnd
 from meta_harness.tasks import kinds
 from meta_harness import display
@@ -320,6 +320,17 @@ NOT_CANCELED: LiteralString = "cancel_requested = false, cancel_by = NULL, cance
 AFRESH = (None, "restart")
 
 
+def _moving(conn: psycopg.Connection, task_id: str, columns: LiteralString) -> dict[str, Any] | None:
+    """These columns of a task that its caller is about to move, with the task's row locked until the caller's
+    transaction ends. None for no such task. Every function here that changes a task's status takes the task through
+    this, so the stop it leaves has its row first (stop_steps/stops.py settle), whatever code stopped it."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        row = cur.execute(f"SELECT {columns} FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,)).fetchone()
+    if row is not None:
+        stops.settle(conn, task_id)
+    return row
+
+
 def _next_work(row: dict[str, Any], resume: str | None) -> tuple[str | None, LiteralString]:
     """The one rule for the work a task carries back to the queue, for every send-back: renew, reopen, requeue,
     drive and recover. row is the task as it stands, with its pr_url and resume; resume is where the send-back asks
@@ -340,9 +351,11 @@ def _next_work(row: dict[str, Any], resume: str | None) -> tuple[str | None, Lit
     goes on only from a run that ended after it (run_service resume_state). Otherwise a recovery before the new
     work's first run would go on from the run before the send-back: for a reopened task, the work of the pull
     request that merged; after a retry on a stronger model or after the work's own failure, the work set aside."""
-    if resume == "review" and row.get("resume") == "restart" and row.get("pr_url"):
+    if resume == "review" and pulls.starting_over(row) and row.get("pr_url"):
         resume = "restart"
-    carries: LiteralString = "" if resume in ON_PULL_REQUEST else "pr_url = NULL, head_sha = NULL, "
+    carries: LiteralString = (
+        "" if resume in ON_PULL_REQUEST else "pr_url = NULL, head_sha = NULL, pull_head = NULL, pull_work = NULL, "
+    )
     if resume in AFRESH:
         carries += "work_began_at = now(), "
     return resume, carries
@@ -415,21 +428,14 @@ def renew(
 
     person: who asked for it, None when Muxxy took the issue in by itself. The stop it answers keeps it."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            "SELECT status, pr_url, resume, stopped_by_switch, task_type, goal_id FROM tasks.task "
-            "WHERE id = %s FOR UPDATE",
-            (task_id,),
-        )
-        row = cur.fetchone()
+        row = _moving(conn, task_id, "status, pr_url, resume, stopped_by_switch, task_type, goal_id")
         if row is None or row["status"] not in RENEWABLE:
             return None
         if row["stopped_by_switch"] and row["task_type"] != "plan" and row["goal_id"] == task.goal_id:
             return None
         reason = f"{actor} remade it from its issue's current text"
         renewed = _remake(cur, task_id, task, row, reason, "review" if row["pr_url"] else None)
-        stops.answer(
-            conn, task_id, stops.REVIEW_AGAIN if row["pr_url"] else stops.RUN_FROM_START, person or stops.MUXXY
-        )
+        stops.answer(conn, task_id, _answers(renewed["resume"]), person or stops.MUXXY)
         return renewed, row["status"]
 
 
@@ -445,8 +451,7 @@ def reopen(conn: psycopg.Connection, task_id: str, task: NewTask, actor: str) ->
     the earlier runs and events stay in its history. Returns (task, previous status). Raises TaskError for a task in
     any other status, and NotFound for no such task."""
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT status, pr_url, resume, kind FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
-        row = cur.fetchone()
+        row = _moving(conn, task_id, "status, pr_url, resume, kind")
         if row is None:
             raise NotFound(task_id)
         if row["status"] not in REOPENABLE:
@@ -763,8 +768,9 @@ def set_status(
     (scheduler/admission.py has_open_pull_request). Only this update sees both URLs.
 
     A move to a status a task stops in writes its stop (stop_steps/stops.py), and a new reason for the one it is in
-    goes on that stop. ended: what canceled it. pull: where its pull request stands now, which the row's head_sha does
-    not say: that is the commit it opened at. Both go on the stop alone, and None is for a caller that does not
+    goes on that stop. ended: what canceled it, which goes on the stop alone. pull: where its pull request stands now.
+    The row keeps it whatever the status, so a later stop whose writer does not know, such as a cancel of a ready task,
+    says it too. The row's head_sha stays the commit the pull request opened at. None is for a caller that does not
     know."""
     if status not in TRANSITIONS:
         raise TaskError(f"unknown status {status!r}")
@@ -781,10 +787,7 @@ def set_status(
     elif status != "running":
         fields["waiting_on"] = None
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            "SELECT status, status_changed_at, pr_url, resume FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,)
-        )
-        row = cur.fetchone()
+        row = _moving(conn, task_id, "status, status_changed_at, pr_url, resume")
         if row is None:
             raise NotFound(task_id)
         previous = row["status"]
@@ -793,9 +796,13 @@ def set_status(
         if status != previous and status not in TRANSITIONS[previous]:
             raise TaskError(f"a {previous} task cannot become {status}")
         sets = ["status = %s", "status_reason = %s", "updated_at = now()"]
-        if row["resume"] == "restart" and fields.get("pr_url") and fields["pr_url"] != row["pr_url"]:
+        replaced = bool(fields.get("pr_url")) and fields["pr_url"] != row["pr_url"]
+        if replaced and pulls.starting_over(row):
             # The run of a task started over opened its new pull request: the start over is done.
             sets.append("resume = NULL")
+        if replaced and pull is None and fields.get("head_sha"):
+            # It has just opened, so its first commit is all of it.
+            pull = stops.Commits(fields["head_sha"], fields["head_sha"])
         # A reason with no kind is cleaned when a person reads it: the kind of an earlier change must not stay.
         fields["reason_kind"] = fields.get("reason_kind") or None
         # Likewise the author: a later change with none is Muxxy's own.
@@ -815,7 +822,10 @@ def set_status(
             # What an earlier wait or stop of the task waited for is not what this stop does (set_waits_on).
             sets.append("waits_on = NULL")
         params: list[Any] = [status, reason]
-        for name, value in fields.items():
+        columns = dict(fields)
+        if pull is not None or replaced:
+            columns |= {"pull_head": pull.head if pull else None, "pull_work": pull.work if pull else None}
+        for name, value in columns.items():
             sets.append(f"{name} = %s")
             params.append(value)
         cur.execute(
@@ -826,9 +836,10 @@ def set_status(
         if status == previous and status in stops.STOPPED:
             stops.revise(conn, task_id)
         elif status in stops.STOPPED:
-            stops.record(conn, task_id, row["status_changed_at"], ended=ended, pull=pull)
+            stops.record(conn, task_id, row["status_changed_at"], ended=ended)
         elif previous in stops.STOPPED and status == "queued":
-            stops.answer(conn, task_id, stops.REVIEW_AGAIN if row["pr_url"] else stops.RUN_AGAIN, stops.MUXXY)
+            # This move leaves where the task goes on as it was.
+            stops.answer(conn, task_id, _answers(row["resume"]), stops.MUXXY)
         return _jsonable(moved), previous
 
 
@@ -849,11 +860,7 @@ def request_cancel(
     Muxxy or a goal takes its place: they have decided about the task."""
     ended = ended or stops.Ended(stops.GOAL if goal_ended else stops.MUXXY)
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            "SELECT status, cancel_requested, cancel_by, cancel_who FROM tasks.task WHERE id = %s FOR UPDATE",
-            (task_id,),
-        )
-        row = cur.fetchone()
+        row = _moving(conn, task_id, "status, cancel_requested, cancel_by, cancel_who")
         if row is None:
             raise NotFound(task_id)
         status = row["status"]
@@ -878,12 +885,16 @@ def mark_stopped_by_switch(conn: psycopg.Connection, task_id: str, retries: int)
     """Records that the kill switch stopped this try of the task, so nothing but a person starts it again.
 
     retries: the try the scheduler stopped. A later try is another one, and is not marked. Nor is a task
-    someone had already asked to cancel: the switch is not what ended it. Returns whether it is marked."""
+    someone had already asked to cancel: the switch is not what ended it. A person's cancel is read from who asked and
+    from the stop too, since the report may come after a recovery ended the task and cleared the request (recover).
+    Returns whether it is marked."""
     with conn.transaction(), conn.cursor() as cur:
         cur.execute(
-            "UPDATE tasks.task SET stopped_by_switch = true, updated_at = now() WHERE id = %s AND retries = %s "
-            "AND status IN ('running', 'canceled') AND NOT cancel_requested RETURNING id",
-            (task_id, retries),
+            "UPDATE tasks.task t SET stopped_by_switch = true, updated_at = now() WHERE id = %s AND retries = %s "
+            "AND status IN ('running', 'canceled') AND NOT cancel_requested AND cancel_by IS DISTINCT FROM %s "
+            "AND NOT EXISTS (SELECT 1 FROM tasks.stop s WHERE s.task_id = t.id AND s.at >= t.status_changed_at "
+            "AND s.ended_by = %s) RETURNING id",
+            (task_id, retries, stops.PERSON, stops.PERSON),
         )
         marked = cur.fetchone() is not None
         if marked:
@@ -982,18 +993,21 @@ def retried_from(row: dict[str, Any], complexity: str | None) -> str | None:
     return None
 
 
-def _answers(row: dict[str, Any], action: str, complexity: str | None, max_usd: Decimal | None = None) -> str:
-    """The step a send-back is, as the stop it answers records it. row: the task before it moved. The send-back names
-    no step, so this reads it from what was asked for: a stronger model, more money, or the same again."""
-    if action == "merge":
+def _answers(resume: str | None, complexity: str | None = None, more: bool = False) -> str:
+    """The step a send-back is, as the stop it answers records it. The send-back names no step, so this reads it from
+    what it did. resume: where the task goes on, as _next_work settled it, which may differ from what was asked: a
+    retry of a task that was starting over starts over. more: its spend limit went up."""
+    if resume == "merge":
         return stops.MERGE
-    if action == "restart":
+    if resume == "restart":
         return stops.START_OVER
     if complexity == "high":
-        return stops.FIX_STRONGER if row["pr_url"] else stops.STRONGER
-    if max_usd is not None and row["max_usd"] is not None and max_usd > row["max_usd"]:
+        return stops.FIX_STRONGER if resume == "review" else stops.STRONGER
+    if more:
         return stops.SPEND_MORE
-    return stops.REVIEW_AGAIN if row["pr_url"] else stops.RUN_AGAIN
+    if resume == "review":
+        return stops.REVIEW_AGAIN
+    return stops.RUN_AGAIN if resume == failures.GOES_ON else stops.RUN_FROM_START
 
 
 def requeue(
@@ -1021,8 +1035,7 @@ def requeue(
         raise TaskError(f"complexity {complexity!r} is not one of {sorted(COMPLEXITIES)}")
     allowed = {"retry": RETRYABLE, "merge": MERGEABLE, "restart": RESTARTABLE, "review": MERGEABLE}[action]
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(f"SELECT {RETRY_COLUMNS} FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
-        row = cur.fetchone()
+        row = _moving(conn, task_id, RETRY_COLUMNS)
         if row is None:
             raise NotFound(task_id)
         if row["status"] not in allowed:
@@ -1062,7 +1075,8 @@ def requeue(
             (f"{actor} {what}", resume, max_usd, complexity, task_id),
         )
         sent = cur.fetchone()
-        stops.answer(conn, task_id, _answers(row, action, complexity, max_usd), actor)
+        more = max_usd is not None and row["max_usd"] is not None and max_usd > row["max_usd"]
+        stops.answer(conn, task_id, _answers(resume, complexity, more), actor)
         return _jsonable(sent), row["status"]
 
 
@@ -1095,8 +1109,7 @@ def drive(
     if action not in ("merge", "review", "retry", "restart"):
         raise TaskError(f"a drive is merge, review, retry or restart, not {action!r}")
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(f"SELECT {RETRY_COLUMNS}, drives FROM tasks.task WHERE id = %s FOR UPDATE", (task_id,))
-        row = cur.fetchone()
+        row = _moving(conn, task_id, f"{RETRY_COLUMNS}, drives")
         if row is None:
             raise NotFound(task_id)
         if action == "retry":
@@ -1151,7 +1164,7 @@ def drive(
             ),
         )
         sent = cur.fetchone()
-        stops.answer(conn, task_id, _answers(row, action, complexity), stops.MUXXY)
+        stops.answer(conn, task_id, _answers(resume, complexity), stops.MUXXY)
         return _jsonable(sent), row["status"]
 
 
@@ -1168,23 +1181,24 @@ def recover(conn: psycopg.Connection, task_id: str, why: str, spent_usd: Decimal
     fails instead, for an operator. Returns (task, previous status).
     """
     with conn.transaction(), conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            "SELECT status, status_changed_at, pr_url, resume, cancel_requested, stopped_by_switch, recoveries "
-            "FROM tasks.task WHERE id = %s FOR UPDATE",
-            (task_id,),
+        row = _moving(
+            conn,
+            task_id,
+            "status, status_changed_at, pr_url, resume, cancel_requested, stopped_by_switch, recoveries",
         )
-        row = cur.fetchone()
         if row is None:
             raise NotFound(task_id)
         if row["status"] not in ("running", "queued"):
             raise TaskError(f"a {row['status']} task has no workflow to recover")
         carries = ""
+        # A task that ends while it was starting over is still to start over: its pr_url names the one it left.
+        resume = "restart" if pulls.starting_over(row) else None
         if row["cancel_requested"]:
-            status, reason, resume = "canceled", f"it was asked to cancel, and {why}", None
+            status, reason = "canceled", f"it was asked to cancel, and {why}"
         elif row["stopped_by_switch"]:
-            status, reason, resume = "canceled", f"the kill switch stopped it, and {why}", None
+            status, reason = "canceled", f"the kill switch stopped it, and {why}"
         elif row["recoveries"] >= MAX_RECOVERIES:
-            status, resume = "failed", None
+            status = "failed"
             reason = (
                 f"{why}, for the {row['recoveries'] + 1}th time: its workflows keep ending without finishing, "
                 "so it was not started again"

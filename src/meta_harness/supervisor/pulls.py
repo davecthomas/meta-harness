@@ -1,6 +1,7 @@
 """How an open pull request stands for a merge, from what the code host says of it and its head's checks, and how
 a pull request's end ends the task that held it."""
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -103,6 +104,12 @@ def mergeable(pull: dict[str, Any], checks: str) -> str:
     if state == "blocked":
         return "checks_pending" if checks == "none" else "blocked"
     return "unknown"
+
+
+def starting_over(task: Mapping[str, Any]) -> bool:
+    """Whether the task was started over and its run has not opened the new pull request yet. Its pr_url still names the
+    one it left, which is not its work. The record of the new one ends the `restart` (tasks/store.py set_status)."""
+    return task.get("resume") == "restart"
 
 
 def closes(task: dict[str, Any]) -> bool:

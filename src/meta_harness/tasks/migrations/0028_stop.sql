@@ -32,7 +32,8 @@ CREATE TABLE IF NOT EXISTS tasks.stop (
     head_sha text,
     work_sha text,
 
-    -- What started the task again after it: a step, and who pressed it, muxxy or a person.
+    -- What started the task again after it: a step, and who pressed it, muxxy or a person. Only answered_at for a task
+    -- that code from before this table started again, which kept neither.
     answered_by text,
     answered_who text,
     answered_at timestamptz,
@@ -47,10 +48,14 @@ CREATE TABLE IF NOT EXISTS tasks.stop (
     fixed_at timestamptz
 );
 CREATE INDEX IF NOT EXISTS stop_of_task ON tasks.stop (task_id, id DESC);
-CREATE INDEX IF NOT EXISTS stop_of_error ON tasks.stop (error_key) WHERE answered_at IS NULL;
+CREATE INDEX IF NOT EXISTS stop_of_error ON tasks.stop (error_key);
 
 -- Who asked for the task's cancel, kept from the press until its run has ended and the stop is written. words: the
--- hash of the issue's title and body the task was last made from.
+-- hash of the issue's title and body the task was last made from. pull_head and pull_work: where the pull request in
+-- pr_url stands, as the last status that named it said: its last commit, and its last one that changed the work.
+-- head_sha stays the commit it opened at.
 ALTER TABLE tasks.task ADD COLUMN IF NOT EXISTS cancel_by text;
 ALTER TABLE tasks.task ADD COLUMN IF NOT EXISTS cancel_who text;
 ALTER TABLE tasks.task ADD COLUMN IF NOT EXISTS words text;
+ALTER TABLE tasks.task ADD COLUMN IF NOT EXISTS pull_head text;
+ALTER TABLE tasks.task ADD COLUMN IF NOT EXISTS pull_work text;

@@ -206,6 +206,25 @@ def test_a_split_that_cannot_be_one_is_refused(api, events):  # noqa: F811
     assert _noted(events, task_id) == []
 
 
+def test_someone_who_may_only_read_the_task_splits_nothing(api, events):  # noqa: F811
+    # The planner calls for the person who asked it, who sees a system goal's task and changes none.
+    with db.connect(autocommit=True) as conn:
+        goal_id = goal_rows.insert(conn, owners.SYSTEM, label=None, audience=owners.SYSADMIN)
+    task_id = api.post("/v1/tasks", json=_task(goal_id=goal_id), headers=_as(SERVICE_KEY)).json()["id"]
+    _move(api, task_id, "running")
+    _move(api, task_id, "failed", reason="the sandbox broke")
+    for_a_reader = {**_as(SERVICE_KEY), owners.FOR_USER: person("muxxy_dev"), owners.FOR_ROLE: "muxxy_dev"}
+    assert api.get(f"/v1/tasks/{task_id}", headers=for_a_reader).json()["access"] == "read"
+
+    def sends(**body: str) -> int:
+        return api.post(f"/v1/tasks/{task_id}/splitting", json=body, headers=for_a_reader).status_code
+
+    assert sends(action="start") == 403 and _stops(task_id)[0].splitting_id is None
+    started = _split(api, task_id, "start").json()["splitting_id"]
+    assert sends(action="end", splitting_id=started) == 403 and _stops(task_id)[0].splitting_id == started
+    assert [note["what"] for note in _noted(events, task_id)] == ["splitting"]
+
+
 def _both(send: Callable[[], Any]) -> list[Any]:
     """Sends the same request twice at once."""
     ready, found = threading.Barrier(2), []
@@ -239,8 +258,13 @@ def _broken(api: Any, owner: str, line: str) -> str:  # noqa: F811
     return _of(owner, api, reason=line)
 
 
+def _unique() -> str:
+    """A word that no other test's error has: ids and numbers are left out of what names an error."""
+    return uuid.uuid4().hex.translate(str.maketrans("0123456789", "ghijklmnop"))
+
+
 def test_a_sysadmin_says_an_error_is_fixed_for_every_task_it_stopped_whoever_owns_it(api, events):  # noqa: F811
-    named = uuid.uuid4().hex.translate(str.maketrans("0123456789", "ghijklmnop"))
+    named = _unique()
     mine, theirs = [_broken(api, person("user"), f"run 1 at /work/{n} met {named}") for n in ("a1", "b2")]
     another = _broken(api, person("user"), "something else broke")
     started = _broken(api, person("user"), f"run 1 at /work/c3 met {named}")
@@ -258,6 +282,69 @@ def test_a_sysadmin_says_an_error_is_fixed_for_every_task_it_stopped_whoever_own
 
     again = api.post("/v1/stops/fixed", json={"error_key": key}, headers=admin)
     assert again.json() == {"tasks": []} and len(_noted(events, mine)) == 1, "said once"
+
+
+def _fixed(api: Any, key: str | None) -> list[str]:  # noqa: F811
+    said = api.post("/v1/stops/fixed", json={"error_key": key}, headers=_for(person("admin"), "admin"))
+    assert said.status_code == 200, said.text
+    return said.json()["tasks"]
+
+
+def test_a_fix_is_marked_on_the_stop_that_stands_though_a_retry_answered_it(api, events):  # noqa: F811
+    task_id = _broken(api, person("user"), f"it met {_unique()}")
+    [failed] = _stops(task_id)
+    # Retried, and canceled before its next run took a turn: the first failure is still what is in the way.
+    _move(api, task_id, "queued")
+    _move(api, task_id, "canceled", reason="stop")
+    assert _stops(task_id)[0].answered_at is not None
+
+    assert _fixed(api, failed.error_key) == [task_id]
+    assert [stop.fixed_at is not None for stop in _stops(task_id)] == [True, False]
+    assert _noted(events, task_id) == [{"stop": str(failed.id), "what": "fixed"}]
+
+
+def test_a_fix_is_not_marked_on_a_stop_that_the_task_got_past(api, events):  # noqa: F811
+    named = f"it met {_unique()}"
+    task_id = _broken(api, person("user"), named)
+    key = _stops(task_id)[0].error_key
+    _move(api, task_id, "queued")
+    _move(api, task_id, "running")
+    _move(api, task_id, "failed", reason="its turns ran out", reason_kind="max_turns")
+    assert _fixed(api, key) == [] and all(stop.fixed_at is None for stop in _stops(task_id))
+    assert _noted(events, task_id) == []
+
+
+def test_a_fix_gives_a_task_that_stopped_before_the_table_its_row(api, events):  # noqa: F811
+    named = f"it met {_unique()}"
+    failed, canceled, another = (_broken(api, person("user"), line) for line in (named, named, "something else"))
+    key = _stops(failed)[0].error_key
+    _move(api, canceled, "canceled", reason="stop")
+    with db.connect(autocommit=True) as conn:
+        conn.execute("DELETE FROM tasks.stop WHERE task_id = ANY(%s)", ([failed, canceled, another],))
+
+    # Of the canceled one, only its events say that it had failed.
+    assert _fixed(api, key) == sorted([failed, canceled])
+    assert [(stop.status, stop.fixed_at is not None) for stop in _stops(failed)] == [("failed", True)]
+    assert [(stop.status, stop.fixed_at is not None) for stop in _stops(canceled)] == [
+        ("failed", True),
+        ("canceled", False),
+    ]
+    assert _stops(another) == [], "nothing is written for an error that is not this one"
+    assert _fixed(api, key) == [], "said once"
+
+
+def test_a_task_that_starts_as_the_fix_is_marked_is_left_out(api, events, monkeypatch):  # noqa: F811
+    task_id = _broken(api, person("user"), f"it met {_unique()}")
+    key, reads = _stops(task_id)[0].error_key, stops.read
+
+    def then_starts(*args: Any) -> Any:
+        found = reads(*args)
+        if task_id in found and _stops(task_id)[-1].answered_at is None:
+            _move(api, task_id, "queued")
+        return found
+
+    monkeypatch.setattr(stops, "read", then_starts)
+    assert _fixed(api, key) == [] and _stops(task_id)[0].fixed_at is None and _noted(events, task_id) == []
 
 
 def test_only_a_sysadmin_says_an_error_is_fixed(api, events):  # noqa: F811
@@ -282,7 +369,7 @@ def test_the_task_client_calls_each_of_them(api, monkeypatch):  # noqa: F811
     client = TaskClient("http://tasks.test", SERVICE_KEY)
     monkeypatch.setattr(client.http, "call", call)
     owner, admin = person("user"), person("admin")
-    task_id = _of(owner, api, reason=f"it met {uuid.uuid4().hex}")
+    task_id = _of(owner, api, reason=f"it met {_unique()}")
 
     with work.current().seen_by(owner).run():
         client.pressed(task_id, "edit_issue", owner)

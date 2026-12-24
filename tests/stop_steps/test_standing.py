@@ -16,10 +16,10 @@ def _at(minute: int) -> datetime:
     return START + timedelta(minutes=minute)
 
 
-def _stop(minute: int, kind: str | None, status: str = "failed", **fields: Any) -> Stop:
-    """A stop on this cause, whose run ended then."""
-    fields.setdefault("runs", [{"id": f"r-{minute}"}])
-    return Stop(task_id="t-1", at=_at(minute), status=status, cause=kind, reason_kind=kind, **fields)
+def _stop(minute: int, kind: str | None, status: str = "failed", ends: tuple[str, ...] = (), **fields: Any) -> Stop:
+    """A stop on this cause, whose run ended then. ends: what each of its runs ended on, when that is known."""
+    fields.setdefault("runs", [{"id": f"r-{minute}", "end_reason": end} for end in ends or (None,)])
+    return Stop(task_id="t-1", at=_at(minute), status=status, cause=kind, **{"reason_kind": kind, **fields})
 
 
 def _parked(minute: int, kind: str, **fields: Any) -> Stop:
@@ -90,6 +90,34 @@ def test_an_outage_or_a_key_is_past_once_a_run_takes_a_turn_and_does_not_stop_th
         assert standing(after, [_ran(25, 5, kind), _ran(30, 5)]) is None, "any run since counts"
 
 
+def test_a_run_that_met_what_the_stopped_run_met_is_not_past_it():
+    # The task's failure has a name of its own, whatever its runs ended on.
+    down = _stop(10, "every_candidate_failed", ends=("GatewayUnavailable",))
+    after = [down, _cancel(30)]
+    assert standing(after, [_ran(30, 3, "model_error")]) is down, "another run that the model provider let down"
+    assert standing(after, [_ran(30, 3, "sandbox_broke")]) is None, "a turn past it, and then something else"
+
+    # The run did its work, and what stopped the task came after it. So the next one that does its work repeats nothing.
+    after_it = _stop(10, "publish_failed", ends=("completed",))
+    assert standing([after_it, _cancel(30)], [_ran(30, 3)]) is None
+
+    odd = _stop(10, "run_ended_for_good", ends=("OddError",))
+    assert standing([odd, _cancel(30)], [_ran(30, 3, "OddError")]) is odd, "an error that nothing here knows by name"
+
+
+def test_parallel_attempts_that_all_used_their_turns_are_past_only_a_pull_request():
+    facts = {"count": 2, "attempts": [1, 2], "attempts_cause": "max_turns"}
+    both = _stop(
+        10, "max_turns", reason_kind="no_attempt_finished", reason_facts=facts, ends=("max_turns", "max_turns")
+    )
+    after = [both, _cancel(30)]
+    assert standing(after, [_ran(30, 1)]) is both, "a turn of a retry is no way past work that is too big"
+    assert standing(after, [_ran(30, 40)], [_told(25, "pull_request_opened", pr_url=PR)]) is None
+
+    down = _stop(10, "no_attempt_finished", ends=("model_error", "GatewayUnavailable"))
+    assert standing([down, _cancel(30)], [_ran(30, 1)]) is None, "each met an outage, and this run got past it"
+
+
 # On its pull request.
 
 
@@ -129,8 +157,16 @@ def test_failing_checks_are_past_once_they_pass_on_newer_work():
     assert standing(after, [], [_review(30, "w2")]) is stop, "a review is not its checks"
 
 
-def test_a_conflict_is_past_once_a_fix_resolved_it():
-    stop = _parked(10, "conflict_unresolved")
+@pytest.mark.parametrize(
+    "stop",
+    [
+        _parked(10, "conflict_unresolved"),
+        # A fix run asked to resolve one that changed nothing left the conflict as it was.
+        _parked(10, "fix_changed_nothing", reason_facts={"round": 1, "asked": "conflict"}),
+    ],
+    ids=["conflict_unresolved", "fix_changed_nothing"],
+)
+def test_a_conflict_is_past_once_a_fix_resolved_it(stop):
     after = [stop, _cancel(40, pr_url=PR, work_sha="w2")]
     assert standing(after, [], [_fix(20, asked="conflict")]) is None
     assert standing(after, [], [_fix(20, asked="checks")]) is stop
@@ -158,6 +194,18 @@ def test_a_task_started_over_is_past_every_stop_before_it(made):
     assert standing([made, _cancel(20)], [], [_told(12, "task_restarted")]) is None
     assert standing([made, _cancel(20)], [], [_told(12, "task_driven", action="restart")]) is None
     assert standing([made, _cancel(20)], [], [_told(12, "task_driven", action="review")]) is made
+
+
+def test_a_closed_task_opened_again_is_past_the_stop_it_had_before():
+    # It was retried, closed as done and opened again, and the retry is the answer that its stop keeps.
+    made = _stop(10, "max_turns", answered_by="run_from_start", answered_at=_at(12))
+
+    def moved(was: str, to: str) -> list[Told]:
+        return [_told(20, "task_status_changed", **{"from": was, "to": to})]
+
+    for to in ("queued", "blocked"):
+        assert standing([made, _cancel(30)], [], moved("closed", to)) is None
+    assert standing([made, _cancel(30)], [], moved("failed", "queued")) is made, "a retry is no new start"
 
 
 # The three the spec names: none brings an old stop back.

@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -18,8 +19,11 @@ SERVICE_KEY = "service-key"
 class RecordedEvents:
     def __init__(self) -> None:
         self.events: list[tuple[str, dict, dict]] = []
+        # When each that was sent was told, by its place, as the event service gives it back.
+        self.times: dict[int, str] = {}
 
     def emit(self, event_type, payload=None, **fields):
+        self.times[len(self.events)] = datetime.now(UTC).isoformat()
         self.events.append((event_type, payload or {}, fields))
         return str(uuid.uuid4())
 
@@ -28,8 +32,8 @@ class RecordedEvents:
 
     def read(self, from_position=0, limit=500, before_position=None, **filters):
         found = [
-            {"event_type": t, "payload": p, **f}
-            for t, p, f in self.events
+            {"event_type": t, "payload": p, "time_utc": self.times.get(n, ""), **f}
+            for n, (t, p, f) in enumerate(self.events)
             if all(str(f.get(k, t if k == "event_type" else None)) in v.split(",") for k, v in filters.items())
         ]
         return {"events": found[:limit]}

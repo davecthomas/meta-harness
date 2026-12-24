@@ -1371,7 +1371,7 @@ def create_app(
         with app.state.pool.connection() as conn, conn.transaction():
             before = store.hold(conn, task_id)
             task = store.set_waits_on(conn, task_id, body.refs)
-            stop = stops.current(conn, task_id) if before["waits_on"] != task["waits_on"] else None
+            stop = stops.settle(conn, task_id) if before["waits_on"] != task["waits_on"] else None
         if stop is not None:
             tell_stop(task_id, stop, "waits", who.actor)
         return task
@@ -1390,14 +1390,15 @@ def create_app(
 
     @app.post("/v1/tasks/{task_id}/splitting")
     def splitting(task_id: str, body: SplittingIn, who: Caller = Depends(service_only)) -> dict:
-        """Start or end a split of the task's issue, for the planner. A start answers with the attempt's id, and only an
-        end that names it ends the split. 409 for a start while another split has not ended, however old it is, and for
-        an end of a split that is not the one under way: neither changes anything."""
+        """Start or end a split of the task's issue, for the planner, asked by someone who may change the task. A start
+        answers with the attempt's id, and only an end that names it ends the split. 409 for a start while another split
+        has not ended, however old it is, and for an end of a split that is not the one under way: neither changes
+        anything."""
         if body.action == "end" and not body.splitting_id:
             raise errors.YoursToFix("say which split ended. Send the splitting_id its start answered with")
         attempt = body.splitting_id or ""
         with app.state.pool.connection() as conn:
-            store.get(conn, task_id)
+            store.get_to_change(conn, task_id)
             if body.action == "start":
                 stop, attempt = stops.start_split(conn, task_id)
             else:
@@ -1414,7 +1415,7 @@ def create_app(
             raise inbound.NotAllowed("only a sysadmin can say that an error is fixed. Ask a sysadmin")
         everyones = Work.for_deployment("an error a sysadmin says is fixed")
         with everyones.run(), app.state.pool.connection() as conn:
-            marked = stops.fix(conn, body.error_key)
+            marked = stops.fix(conn, events.read, body.error_key)
         for stop, task_id in marked:
             tell_stop(task_id, stop, "fixed", who.actor)
         return {"tasks": sorted({task_id for _, task_id in marked})}
