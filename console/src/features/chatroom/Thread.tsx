@@ -27,7 +27,7 @@ export function repoLabel(entry: Entry) {
 }
 
 export function subject(entry: Entry) {
-  return entry.subject || entry.text.split("\n")[0];
+  return entry.subject || entry.opening_line || entry.text.split("\n")[0];
 }
 
 export interface Selection {

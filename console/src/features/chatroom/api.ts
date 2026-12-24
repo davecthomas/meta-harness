@@ -54,6 +54,7 @@ export interface Entry {
   alternative: string;
   why: string;
   subject: string | null;
+  opening_line?: string;
   category: string | null;
   topic: string | null;
   verdict: Verdict | null;

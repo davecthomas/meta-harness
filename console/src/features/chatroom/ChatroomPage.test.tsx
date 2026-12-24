@@ -253,6 +253,16 @@ test("a replaced target offers only decline, and the next proposal names the cur
   expect(service.sends[0].body).toMatchObject({ kind: "proposal", parent_id: "newest", replaces_id: "newest" });
 });
 
+test("a discussion without a subject keeps the opening line even when the first post is off the page", async () => {
+  const title = "Should we stream exports?";
+  const labels = { subject: null, opening_line: title };
+  show([{ ...entry, ...labels, text: `${title}\nSome are large.` },
+    ...Array.from({ length: 30 }, (_, i) => ({ ...reply(i + 2), ...labels }))]);
+  expect(await screen.findByRole("heading", { name: title })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Should we stream exports\?.*Reply number 31/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Show earlier" })).toBeTruthy();
+});
+
 test("a pinned discussion stays put through two reconnects and a burst larger than a page", async () => {
   const service = show([entry, ...Array.from({ length: 30 }, (_, i) => reply(i + 2))]);
   fireEvent.click(await screen.findByRole("button", { name: "Show earlier" }));

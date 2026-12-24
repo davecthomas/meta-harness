@@ -436,10 +436,13 @@ def test_page_the_latest_match_per_thread_not_the_latest_30_posts(room: Connecti
 
 
 def test_a_pinned_thread_keeps_its_page_and_counts_a_burst(room: Connection, owner: str) -> None:
-    proposal = _post(room, owner, "proposal")
+    proposal = _post(room, owner, "proposal", text=outbound.trusted("Keep the receipt.\nIt helps with returns."))
     replies = [_post(room, owner, parent_id=proposal["id"]) for _ in range(31)]
     top = store.entries(room, owner, thread_of=proposal["id"])
     assert top["entries"] == replies[1:] and top["proposal"] == proposal
+    assert top["entries"][0]["opening_line"] == "Keep the receipt."
+    [latest] = store.entries(room, owner)["entries"]
+    assert latest["opening_line"] == "Keep the receipt." and latest["text"] == replies[-1]["text"]
     for _ in range(45):
         newest = _post(room, owner, parent_id=replies[0]["id"])
     _post(room, owner)
