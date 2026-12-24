@@ -97,6 +97,10 @@ class GrantMissing(CodeHostSettingError):
         self.permissions = dict(permissions or {})
         self.fix_at = app_place(self.permissions)
 
+    @property
+    def facts(self) -> dict[str, Any]:
+        return {"permissions": self.permissions} if self.permissions else {}
+
 
 class RepoNotInstalled(CodeHostSettingError):
     """The GitHub App's installation does not include the repo. A sysadmin adds it to the installation's

@@ -683,24 +683,39 @@ async def test_a_turn_that_changes_who_has_the_task_and_its_steps_tells_its_page
 # What only GitHub knows.
 
 
-async def test_a_task_that_lacked_a_permission_waits_until_the_app_holds_each_one_muxxy_asks_for(
-    world: World, monkeypatch: pytest.MonkeyPatch
-):
-    grants = checks.asked()
-    lacking = {name: level for name, level in grants.items() if name != "workflows"}
-    answers = [lacking, grants]
+async def test_a_task_that_lacked_a_permission_waits_until_the_app_holds_that_one(world: World):
+    answers: list[dict[str, str]] = [{"checks": "read"}, {"checks": "read", "workflows": "write"}]
 
     async def app_grants(repo: str) -> dict[str, str] | None:
         return answers.pop(0)
 
-    monkeypatch.setattr(world.host, "app_grants", app_grants)
-    task_id = world.stopped(PAT, "GrantMissing")
+    world.host.app_grants = app_grants
+    lacked = {"cause": "GrantMissing", "permissions": {"workflows": "write"}}
+    task_id = world.stopped(PAT, "run_error", lacked)
     await world.supervisor.pass_once()
     assert (_saved(task_id)["answer"]["over"], _steps(task_id)) == (False, ["install_app"])
 
     world.supervisor._asked.clear()
     await world.supervisor.pass_once()
     assert (_saved(task_id)["answer"]["over"], _steps(task_id)) == (True, ["run_again"])
+
+
+async def test_a_stop_that_does_not_say_which_permission_the_app_lacked_is_not_read_as_over(world: World):
+    """One from before stops kept the permission. While the App does not reach the repo at all, it is not over."""
+    grants: list[dict[str, str] | None] = [checks.asked()]
+
+    async def app_grants(repo: str) -> dict[str, str] | None:
+        return grants[0]
+
+    world.host.app_grants = app_grants
+    task_id = world.stopped(PAT, "run_error", {"cause": "GrantMissing"})
+    await world.supervisor.pass_once()
+    assert (_saved(task_id)["condition"], _saved(task_id)["answer"]) == ("app_missing", None)
+
+    grants[0] = None
+    world.supervisor._asked.clear()
+    await world.supervisor.pass_once()
+    assert _saved(task_id)["answer"]["over"] is False
 
 
 async def test_github_is_not_asked_of_a_task_whose_goal_ended(world: World, monkeypatch: pytest.MonkeyPatch):

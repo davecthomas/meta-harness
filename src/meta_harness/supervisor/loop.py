@@ -292,7 +292,7 @@ class Supervisor:
         # read fresh, so the task goes back to its checks as soon as the change is on it.
         self._raised: dict[str, str] = {}
         # What GitHub last said of a stopped task's condition that nothing else here reads (_ask).
-        self._asked: dict[tuple, _Read[bool]] = {}
+        self._asked: dict[tuple, _Read[Any]] = {}
         # What GitHub did not answer in this pass, by the key of each read. It is not asked again until the next, so an
         # outage is waited for once and not once for each task.
         self._unanswered: set[tuple] = set()
@@ -502,15 +502,22 @@ class Supervisor:
         return None if commits is None or base is None else waiting.Said(bool(commits), min(read_at, base.at))
 
     async def _app_back(self, task: dict, since: datetime) -> waiting.Said | None:
-        """Whether the GitHub App reaches the task's repo now, and holds each permission Muxxy asks for when it lacked
-        one: a stop does not record which."""
-        repo, lacked_one = str(task["repo"]), failures.of(task).permission != "github_app"
+        """Whether the GitHub App reaches the task's repo now, and holds the permissions the task lacked when it lacked
+        one. None when the stop does not say which, as one from before stops kept them does not."""
+        repo, facts = str(task["repo"]), task.get("reason_facts") or {}
+        lacked = {} if failures.of(task).permission == "github_app" else facts.get("permissions")
 
-        async def reads() -> bool | None:
+        async def reads() -> tuple[bool, dict[str, str]]:
             granted = await self.host.app_grants(repo)
-            return granted is not None and not (lacked_one and checks.lacks(checks.asked(), granted))
+            return granted is not None, granted or {}
 
-        return await self._ask(("app", repo.lower(), lacked_one), reads, since)
+        read = await self._ask(("app", repo.lower()), reads, since)
+        if read is None:
+            return None
+        reached, granted = read.found
+        if reached and lacked is None:
+            return None
+        return waiting.Said(reached and not checks.lacks(lacked or {}, granted), read.at)
 
     async def _conflict_over(self, task: dict, pull: Any, since: datetime) -> waiting.Said | None:
         """Whether the task's open pull request no longer conflicts with its base. None while GitHub works it out."""
@@ -522,29 +529,31 @@ class Supervisor:
             raw = await self.host.pull_request(pull.repo, pull.number)
             return False if pulls.mergeable(raw, "none") == "conflict" else True if raw.get("mergeable") else None
 
-        return await self._ask(("conflict", task["id"]), reads, since)
+        read = await self._ask(("conflict", task["id"]), reads, since)
+        return None if read is None else waiting.Said(read.found, read.at)
 
     async def _ask(
-        self, key: tuple, reads: Callable[[], Awaitable[bool | None]], since: datetime
-    ) -> waiting.Said | None:
+        self, key: tuple, reads: Callable[[], Awaitable[Any | None]], since: datetime
+    ) -> "_Read[Any] | None":
         """What GitHub answers, kept for PULL_SECONDS under this key; None when it does not answer. since: one from
         before then is asked again."""
         kept = self._asked.get(key)
-        if kept is None or not kept.lasts(PULL_SECONDS, since):
-            if key in self._unanswered:
-                return None
-            asked_at = datetime.now(UTC)
-            try:
-                answer = await reads()
-            except Exception as err:  # noqa: BLE001 - not known, and the next pass asks again
-                # A refusal may name whose connection it was, so only its kind is told.
-                log.info("GitHub did not say whether what stopped a task is over: %s", type(err).__name__)
-                self._unanswered.add(key)
-                return None
-            if answer is None:
-                return None
-            kept = self._asked[key] = _Read(answer, asked_at)
-        return waiting.Said(kept.found, kept.at)
+        if kept is not None and kept.lasts(PULL_SECONDS, since):
+            return kept
+        if key in self._unanswered:
+            return None
+        asked_at = datetime.now(UTC)
+        try:
+            answer = await reads()
+        except Exception as err:  # noqa: BLE001 - not known, and the next pass asks again
+            # A refusal may name whose connection it was, so only its kind is told.
+            log.info("GitHub did not say whether what stopped a task is over: %s", type(err).__name__)
+            self._unanswered.add(key)
+            return None
+        if answer is None:
+            return None
+        self._asked[key] = _Read(answer, asked_at)
+        return self._asked[key]
 
     async def _read_health(self) -> outside.Health:
         """Which outside systems are down, for this pass. Unreadable reads as all up, as outside.py says."""
