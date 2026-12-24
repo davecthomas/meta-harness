@@ -196,6 +196,11 @@ def set_for(goal_id: str, identity: str) -> None:
     _held.pop(goal_id, None)
 
 
+def forget() -> None:
+    """Drops what is remembered of whom each goal acts as, once a person's role changed (`of`)."""
+    _held.clear()
+
+
 def connected(identity: str) -> bool:
     """Whether the operator has a working GitHub connection."""
     from meta_harness.planner import github_api
