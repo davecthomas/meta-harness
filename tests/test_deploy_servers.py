@@ -1181,7 +1181,7 @@ def test_a_server_no_deploy_can_remove_is_named_with_what_to_do(tmp_path: Path) 
     deploy.job()
     (left,) = deploy.left()
     assert left.startswith(
-        "Server 1 was to go, and Google Cloud still has it. Run the deploy again. If it stays, delete"
+        "Server 1 was to be removed, and Google Cloud still has it. Run the deploy again. If it stays, delete"
     )
     assert "mh-server-1" in deploy.cloud and deploy.updated() == ["mh-server-2"]
     assert deploy.moved() and deploy.outcomes[CHECK] == "failure"

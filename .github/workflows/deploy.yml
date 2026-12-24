@@ -574,7 +574,7 @@ jobs:
             # One that is still there after its removal is one that Terraform's state does not hold, so no deploy removes it.
             for name in $(jq -r '.removes[]' servers.json); do
               grep -q "^$name"$'\t' now.txt && ! grep -qx "$name" stays.txt &&
-                left "$(VM=$name vm_said) was to go, and Google Cloud still has it. Run the deploy again. If it stays, delete $name in Google Cloud."
+                left "$(VM=$name vm_said) was to be removed, and Google Cloud still has it. Run the deploy again. If it stays, delete $name in Google Cloud."
             done
             why=$(vm_ask_servers "--there '$(python3 deploy/added_servers.py listed now.txt)'") ||
               left "${why:-The main server was not told which added servers there are, so a new one gets no tasks. Run the deploy again.}"

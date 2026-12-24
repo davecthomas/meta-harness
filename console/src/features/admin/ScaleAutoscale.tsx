@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Anchor, Button, Group, Loader, Paper, Stack, Text } from "@mantine/core";
 import { api, type AutoscaleStanding, type NamedServer } from "../../api";
@@ -45,6 +45,7 @@ export function ScaleAutoscale({ autoscale, deploysUrl, unstarted, onStarted, op
   }, [opens]);
   const { waits } = autoscale;
   const said = standingSaid(autoscale);
+  const buttons = standingButtons(autoscale, onStarted);
   const deploys = waits === "adding" || waits === "removing_now" || waits === "failed" || !!unstarted;
   return (
     <Paper withBorder p="md" ref={box} data-testid="scale-autoscale">
@@ -57,7 +58,7 @@ export function ScaleAutoscale({ autoscale, deploysUrl, unstarted, onStarted, op
             {unstarted && <StateLabel state="attention" testId="scale-unstarted">GitHub did not start a deploy: {unstarted}</StateLabel>}
             {deploys && deploysUrl && <Anchor href={deploysUrl} target="_blank" rel="noreferrer" size="sm">Deploys on GitHub</Anchor>}
           </Stack>
-          <Group gap="sm"><StandingButtons autoscale={autoscale} onStarted={onStarted} /></Group>
+          {buttons && <Group gap="sm">{buttons}</Group>}
         </Group>
       </Stack>
     </Paper>
@@ -65,7 +66,7 @@ export function ScaleAutoscale({ autoscale, deploysUrl, unstarted, onStarted, op
 }
 
 // The button a case has, none where Muxxy goes on by itself and there is nothing to press.
-function StandingButtons({ autoscale, onStarted }: { autoscale: AutoscaleStanding; onStarted: (why: string) => void }) {
+function standingButtons(autoscale: AutoscaleStanding, onStarted: (why: string) => void): ReactNode {
   const { waits, more, goes, comes, raise_to: raise } = autoscale;
   const done = (answer: { why: string }) => onStarted(answer.why);
   const about = { server: (goes[0] ?? comes[0])?.key ?? "" };

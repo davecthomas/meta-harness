@@ -246,7 +246,7 @@ def test_no_press_starts_the_removal_of_a_server_that_holds_runs(conn, planner, 
     recorded(conn, ONE)
     wants(conn, 3)
     assert planner.turn() == "removing"
-    assert _refused(client, 409, now=True) == "A server that is to go still holds tasks. It goes once they finish."
+    assert _refused(client, 409, now=True) == "A server Muxxy is removing still runs tasks. It goes once they finish."
     assert planner.deploys == []
 
 

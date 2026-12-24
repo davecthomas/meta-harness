@@ -139,7 +139,7 @@ def _wanted(found: Fleet, body: ServersIn) -> dict[str, str]:
         return found.replacing(found.within_limit(left), found.names(left))
     name = body.keep or ""
     if name not in found.there or name in there:
-        raise errors.NotNow(f"{server_said(name)} is not a server that is to go.", READ_AGAIN)
+        raise errors.NotNow(f"{server_said(name)} is not a server Muxxy is removing.", READ_AGAIN)
     if name in found.going:
         raise errors.NotNow(
             f"A deploy is removing {server_said(name)} now.", "Add a server on Scale and cost once it is gone."
@@ -178,7 +178,7 @@ def _start_now(conn: psycopg.Connection, found: Fleet, who: str) -> restart.Ask 
         if found.under_way:
             raise errors.NotNow("A deploy for this is running.", READ_AGAIN)
         if not servers.emptied(conn):
-            raise errors.NotNow("A server that is to go still holds tasks.", "It goes once they finish.")
+            raise errors.NotNow("A server Muxxy is removing still runs tasks.", "It goes once they finish.")
         return restart.mark_started(conn, found.asked, found.now)
     failed = found.failed
     if failed is None or not autoscale.failure_told(conn, found):

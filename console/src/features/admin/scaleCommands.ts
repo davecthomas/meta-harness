@@ -16,7 +16,7 @@ export const SCALE = {
     area,
   },
   keep_server: {
-    ...sending("scale.keep_server", { label: "Keep the server", short: "Keep it" }, "Keeps a server that was to go and turns Auto-scaling off.", ["server"], sends("scaleServers", (given) => [{ keep: taken(given, "server") }])),
+    ...sending("scale.keep_server", { label: "Keep the server", short: "Keep it" }, "Keeps a server Muxxy is removing and turns Auto-scaling off.", ["server"], sends("scaleServers", (given) => [{ keep: taken(given, "server") }])),
     area,
   },
   set_limit: {
