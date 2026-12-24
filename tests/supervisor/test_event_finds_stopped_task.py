@@ -22,7 +22,7 @@ from meta_harness.passes import Woken
 from meta_harness.planner import check_limits, github_api, muxxy_devs, store as goal_store, updates, user_keys_api
 from meta_harness.run_service import checks_again, routing
 from meta_harness.supervisor import diagnose, first_change, ledger
-from meta_harness.supervisor.loop import Supervisor
+from meta_harness.supervisor.loop import Supervisor, _Read
 from meta_harness.work import Work
 
 from .kept import KeptTasks
@@ -522,7 +522,7 @@ async def test_a_turn_reads_again_what_was_kept_of_the_person_and_the_repo_its_e
     first, second = world.two("needs_work")
     user_keys_api._standing.update({PAT: (9e9, "none"), SAM: (9e9, "none")})
     acting._held[world.goals[first]] = (9e9, SAM)
-    world.supervisor._bases = {world.repos[first]: (9e9, "a"), world.repos[second]: (9e9, "a")}
+    world.supervisor._bases = {world.repos[first]: _Read("a"), world.repos[second]: _Read("a")}
 
     await world.hears("user_key_set", actor=PAT, payload={"provider": "openai"})
     assert PAT not in user_keys_api._standing and SAM in user_keys_api._standing

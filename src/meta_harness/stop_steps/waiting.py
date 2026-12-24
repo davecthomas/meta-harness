@@ -2,7 +2,7 @@
 (docs/specs/actions-that-fix-the-cause.md, How a change reaches a stopped task).
 
     looked = waiting.look(tasks, events, now)
-    looked.answer(question, over)      for each of looked.questions GitHub answered
+    looked.answer(task_id, said)       for each of looked.questions GitHub answered
     waiting.save(looked, ids, told)    gives the tasks whose steps changed
 
 What a task waits on is its condition and what that condition is about: people, issues, repos and goals. waits.py says
@@ -18,7 +18,7 @@ from typing import Any
 
 from meta_harness.stop_steps import conditions, decide, facts, offers, table
 from meta_harness.stop_steps.decide import Next
-from meta_harness.stop_steps.facts import Facts, Known, Together
+from meta_harness.stop_steps.facts import Facts, Known, Said, Together
 from meta_harness.work import Work
 
 log = logging.getLogger("meta_harness.stop_steps")
@@ -48,10 +48,12 @@ type About = dict[str, list[str]]
 
 @dataclass(frozen=True)
 class Question:
-    """What only GitHub can say: whether this task's condition is over. task: its row as it was at the stop."""
+    """What only GitHub can say: whether this task's condition is over. task: its row as it was at the stop. since: when
+    it stopped."""
 
     condition: str
     task: dict[str, Any]
+    since: datetime
 
 
 @dataclass
@@ -65,12 +67,12 @@ class Looked:
     before: dict[str, Next]
     events: Any
     questions: dict[str, Question] = field(default_factory=dict)
-    said: dict[str, bool] = field(default_factory=dict)
+    said: dict[str, Said] = field(default_factory=dict)
 
-    def answer(self, task_id: str, over: bool) -> None:
+    def answer(self, task_id: str, said: Said) -> None:
         """Keeps what GitHub said of the task's condition. One it did not answer keeps what it said last."""
-        self.said[task_id] = over
-        self.read[task_id] = facts.with_answer(self.read[task_id], self.questions[task_id].condition, over)
+        self.said[task_id] = said
+        self.read[task_id] = facts.with_answer(self.read[task_id], self.questions[task_id].condition, said.over)
 
 
 def look(tasks: Iterable[dict[str, Any]], events: Any, now: datetime | None = None) -> Looked:
@@ -90,7 +92,7 @@ def look(tasks: Iterable[dict[str, Any]], events: Any, now: datetime | None = No
             continue
         condition = table.condition_of(stop)
         if condition in facts.ONLY_GITHUB_SAYS:
-            looked.questions[task_id] = Question(condition, together.known[task_id].then())
+            looked.questions[task_id] = Question(condition, together.known[task_id].then(), stop.at)
     return looked
 
 

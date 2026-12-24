@@ -108,6 +108,8 @@ RETRY_LONGEST = timedelta(hours=1)
 PULL_SECONDS = 300.0
 # How long a read of how a pull request stands for a merge is kept: shorter, since a merge waits on it.
 MERGEABLE_SECONDS = 120.0
+# The systems of GitHub that a read of a repo or a pull request needs.
+GITHUB = ("github_api", "github_pulls")
 # The longest a wait of the supervisor's that no outside system ends lasts before it asks a person (rules.GOES_STALE):
 # a pull request's checks that have not reported, or a change a failed task's run needs that has not merged.
 WAIT_LONGEST = timedelta(hours=24)
@@ -271,13 +273,13 @@ class Supervisor:
         self._health = outside.Health()
         # When the supervisor last let one task try each system that had gone quiet (outside.State.unsettled).
         self._probed: dict[str, datetime] = {}
-        self._pulls: dict[str, tuple[float, Any]] = {}
+        self._pulls: dict[str, _Read[Any]] = {}
         # How each task's pull request stands for a merge, read at most once every MERGEABLE_SECONDS (_Mergeable).
         self._mergeable: dict[str, _Mergeable] = {}
         # What GitHub last said of each task's pull request's reviews, and at which head (_review_need).
         self._reviews: dict[str, tuple[str, Any]] = {}
         # Each repo's default branch head, for the tasks that wait for a change to merge (_base_moved).
-        self._bases: dict[str, tuple[float, str]] = {}
+        self._bases: dict[str, _Read[str]] = {}
         # For each task that waits for its repo's time limit: the default branch head and the pull request head its
         # last answer of checks_again.workflows_behind was for, that answer, and the default branch's workflow commits
         # it was read against (_limit_facts). Asked again only once either head moves.
@@ -289,8 +291,11 @@ class Supervisor:
         # The issue each waiting task waited for at its last look: once it is no longer open, the default branch is
         # read fresh, so the task goes back to its checks as soon as the change is on it.
         self._raised: dict[str, str] = {}
-        # What GitHub last said of a stopped task's condition that nothing else here reads, and when (_ask).
-        self._asked: dict[tuple, tuple[float, bool]] = {}
+        # What GitHub last said of a stopped task's condition that nothing else here reads (_ask).
+        self._asked: dict[tuple, _Read[bool]] = {}
+        # What GitHub did not answer in this pass, by the key of each read. It is not asked again until the next, so an
+        # outage is waited for once and not once for each task.
+        self._unanswered: set[tuple] = set()
 
     async def pass_once(self, now: datetime | None = None, woken: Woken | None = None) -> PassResult:
         """Look at every open task once. Raises only when the tasks cannot be listed at all.
@@ -301,7 +306,7 @@ class Supervisor:
         Every other task keeps its standing, with its tries, and what was read of its pull request."""
         now = now or datetime.now(UTC)
         result = PassResult()
-        self._workflow_reads, self._raising = {}, {}
+        self._workflow_reads, self._raising, self._unanswered = {}, {}, set()
         self._health = await self._read_health()
         woken = woken or Woken.on_time(None)
         self._forget_named(woken)
@@ -375,7 +380,7 @@ class Supervisor:
         if not woken.by_timer:
             return result
         await asyncio.to_thread(_forget, [task["id"] for task in found])
-        self._asked = {key: kept for key, kept in self._asked.items() if time.monotonic() - kept[0] < PULL_SECONDS}
+        self._asked = {key: kept for key, kept in self._asked.items() if kept.lasts(PULL_SECONDS)}
         # What was read of the reviews of tasks this pass no longer looks at is let go.
         looked = {task["id"] for task in found}
         self._reviews = {task_id: kept for task_id, kept in self._reviews.items() if task_id in looked}
@@ -415,10 +420,7 @@ class Supervisor:
             return
         try:
             looked = await asyncio.to_thread(waiting.look, look, self.events, now)
-            for task_id, question in looked.questions.items():
-                over = await self._condition_over(question)
-                if over is not None:
-                    looked.answer(task_id, over)
+            await self._ask_github(looked)
             changed = await asyncio.to_thread(waiting.save, looked, [task["id"] for task in look], told)
         except Exception as err:  # noqa: BLE001 - the tasks were decided and moved, and the next pass saves this
             log.warning(
@@ -430,27 +432,58 @@ class Supervisor:
         for task_id in sorted(changed & decided.keys()):
             self._tell_standing(task_id, *decided[task_id])
 
-    async def _condition_over(self, question: waiting.Question) -> bool | None:
-        """Whether GitHub says that what stopped the task is over. None when it does not say: what it said last then
-        stands. Each answer is kept as long as a read of a pull request is, so a pass asks nothing it just asked."""
-        task = question.task
+    async def _ask_github(self, looked: waiting.Looked) -> None:
+        """Asks GitHub what only it knows of the stopped tasks. While it is down nothing is asked, and what it said last
+        stands, as it does for a question that fails: no other task waits for that one's answer."""
+        if self._health.first_down(GITHUB) is not None:
+            return
+        for task_id, question in looked.questions.items():
+            try:
+                said_now = await self._condition_over(question)
+            except Exception as err:  # noqa: BLE001 - not known, and the next pass asks again
+                # An error may name whose connection it was, so only its kind is told.
+                log.info("what GitHub says of task %s could not be read: %s", task_id, type(err).__name__)
+                continue
+            if said_now is not None:
+                looked.answer(task_id, said_now)
+
+    async def _condition_over(self, question: waiting.Question) -> waiting.Said | None:
+        """Whether GitHub says that what stopped the task is over, and when it said so. None when it does not say. Each
+        answer is kept as long as a read of a pull request is, so a pass asks nothing it just asked. One from before the
+        stop is of what the task met then, and is asked again."""
+        task, since = question.task, question.since
         with work.current().acting(await asyncio.to_thread(acting.of_task_row, task)).run():
             if question.condition == waiting.APP_MISSING:
-                return await self._app_back(task)
-            state, pull = await self._pull(task)
+                return await self._app_back(task, since)
+            if not task.get("pr_url"):
+                return None
+            state, pull = await self._pull(task, since=since)
+            read = self._pulls.get(task["id"])
+            if read is None:
+                return None
             if question.condition == waiting.PULL_CLOSED:
-                return {"open": True, "closed": False}.get(state)
+                return waiting.Said(state == "open", read.at) if state in ("open", "closed") else None
             if state != "open":
                 return None
             if question.condition == waiting.CONFLICT:
-                return await self._conflict_over(task, pull)
-            check = check_limits.of_task(task)
-            read = self._mergeable.get(task["id"])
-            base = (read.base if read else "") or pull.base
-            commits = (await self._limit_read(task, pull, check, base))[1] if check is not None else None
-            return None if commits is None else bool(commits)
+                return await self._conflict_over(task, pull, since)
+            return await self._limit_over(task, pull, read.at, since)
 
-    async def _app_back(self, task: dict) -> bool | None:
+    async def _limit_over(self, task: dict, pull: Any, read_at: datetime, since: datetime) -> waiting.Said | None:
+        """Whether the default branch has a workflow change that the checks of the task's pull request have not run with.
+        read_at: when the pull request was read."""
+        check = check_limits.of_task(task)
+        if check is None:
+            return None
+        repo = str(task.get("repo") or getattr(pull, "repo", "") or "")
+        if (kept := self._bases.get(repo)) is not None and kept.at <= since:
+            del self._bases[repo]
+        read = self._mergeable.get(task["id"])
+        _, commits = await self._limit_read(task, pull, check, (read.base if read else "") or pull.base)
+        base = self._bases.get(repo)
+        return None if commits is None or base is None else waiting.Said(bool(commits), min(read_at, base.at))
+
+    async def _app_back(self, task: dict, since: datetime) -> waiting.Said | None:
         """Whether the GitHub App reaches the task's repo now, and holds each permission Muxxy asks for when it lacked
         one: a stop does not record which."""
         repo, lacked_one = str(task["repo"]), failures.of(task).permission != "github_app"
@@ -459,34 +492,41 @@ class Supervisor:
             granted = await self.host.app_grants(repo)
             return granted is not None and not (lacked_one and checks.lacks(checks.asked(), granted))
 
-        return await self._ask(("app", repo.lower(), lacked_one), reads)
+        return await self._ask(("app", repo.lower(), lacked_one), reads, since)
 
-    async def _conflict_over(self, task: dict, pull: Any) -> bool | None:
+    async def _conflict_over(self, task: dict, pull: Any, since: datetime) -> waiting.Said | None:
         """Whether the task's open pull request no longer conflicts with its base. None while GitHub works it out."""
         kept = self._mergeable.get(task["id"])
-        if kept is not None and kept.how == "conflict" and time.monotonic() - kept.at < MERGEABLE_SECONDS:
-            return False
+        if kept is not None and kept.how == "conflict" and kept.read.lasts(MERGEABLE_SECONDS, since):
+            return waiting.Said(False, kept.read.at)
 
         async def reads() -> bool | None:
             raw = await self.host.pull_request(pull.repo, pull.number)
             return False if pulls.mergeable(raw, "none") == "conflict" else True if raw.get("mergeable") else None
 
-        return await self._ask(("conflict", task["id"]), reads)
+        return await self._ask(("conflict", task["id"]), reads, since)
 
-    async def _ask(self, key: tuple, reads: Callable[[], Awaitable[bool | None]]) -> bool | None:
-        """What GitHub answers, kept for PULL_SECONDS under this key; None when it does not answer."""
+    async def _ask(
+        self, key: tuple, reads: Callable[[], Awaitable[bool | None]], since: datetime
+    ) -> waiting.Said | None:
+        """What GitHub answers, kept for PULL_SECONDS under this key; None when it does not answer. since: one from
+        before then is asked again."""
         kept = self._asked.get(key)
-        if kept is not None and time.monotonic() - kept[0] < PULL_SECONDS:
-            return kept[1]
-        try:
-            answer = await reads()
-        except Exception as err:  # noqa: BLE001 - not known, and the next pass asks again
-            # A refusal may name whose connection it was, so only its kind is told.
-            log.info("GitHub did not say whether what stopped a task is over: %s", type(err).__name__)
-            return None
-        if answer is not None:
-            self._asked[key] = (time.monotonic(), answer)
-        return answer
+        if kept is None or not kept.lasts(PULL_SECONDS, since):
+            if key in self._unanswered:
+                return None
+            asked_at = datetime.now(UTC)
+            try:
+                answer = await reads()
+            except Exception as err:  # noqa: BLE001 - not known, and the next pass asks again
+                # A refusal may name whose connection it was, so only its kind is told.
+                log.info("GitHub did not say whether what stopped a task is over: %s", type(err).__name__)
+                self._unanswered.add(key)
+                return None
+            if answer is None:
+                return None
+            kept = self._asked[key] = _Read(answer, asked_at)
+        return waiting.Said(kept.found, kept.at)
 
     async def _read_health(self) -> outside.Health:
         """Which outside systems are down, for this pass. Unreadable reads as all up, as outside.py says."""
@@ -627,7 +667,7 @@ class Supervisor:
         ):
             waits_on = waits_on or ("github_actions" if self._health.is_down("github_actions") else "")
         if "unknown" in (pull_state, how if pull_state == "open" and (may_merge or stopped) else ""):
-            hosts = self._health.first_down(("github_api", "github_pulls"))
+            hosts = self._health.first_down(GITHUB)
             waits_on = waits_on or (hosts.id if hosts else "")
         needs = tuple(system for system in outside.RUN_NEEDS if self._health.is_down(system))
         # A task that has used more turns than its size allows is not converging: the Task Manager's own
@@ -806,31 +846,36 @@ class Supervisor:
     def _remedies_left(self, task: dict, past_turns: bool = False) -> dict[str, Any]:
         return remedies_left(task, self.events, past_turns)
 
-    async def _pull(self, task: dict, fresh: bool = False) -> tuple[str, Any]:
+    async def _pull(self, task: dict, fresh: bool = False, since: datetime | None = None) -> tuple[str, Any]:
         """The task's pull request's state on the code host, read at most once every PULL_SECONDS, or now when
-        fresh."""
+        fresh. since: what was read before then is read again."""
         cached = self._pulls.get(task["id"])
-        if cached and not fresh and time.monotonic() - cached[0] < PULL_SECONDS:
-            pull = cached[1]
+        if cached and not fresh and cached.lasts(PULL_SECONDS, since):
+            pull = cached.found
+        elif ("pull", task["id"]) in self._unanswered:
+            return "unknown", None
         else:
             try:
                 repo, number = code_hosts.pr_number(task["pr_url"])
             except CodeHostError:
                 # A local repo's pull request is a file, with no code host to read it from.
                 return "none", None
+            asked_at = datetime.now(UTC)
             try:
                 pull = await self.host.read_pull_request(repo, number)
             except Exception:  # noqa: BLE001 - the code host did not answer: unknown, and no one is moved on it
+                self._unanswered.add(("pull", task["id"]))
                 return "unknown", None
-            self._pulls[task["id"]] = (time.monotonic(), pull)
+            self._pulls[task["id"]] = _Read(pull, asked_at)
         return ("open" if pull.state in ("open", "draft") else pull.state), pull
 
     async def _how_mergeable(self, task: dict, pull: Any) -> str:
         """How the task's open pull request stands for a merge (pulls.MERGEABLE), read at most once every
         MERGEABLE_SECONDS. A code host that does not answer reads as unknown, which the supervisor waits on."""
         cached = self._mergeable.get(task["id"])
-        if cached and time.monotonic() - cached.at < MERGEABLE_SECONDS:
+        if cached and cached.read.lasts(MERGEABLE_SECONDS):
             return cached.how
+        asked_at = datetime.now(UTC)
         try:
             raw = await self.host.pull_request(pull.repo, pull.number)
             head = str((raw.get("head") or {}).get("sha") or pull.head_sha)
@@ -843,6 +888,7 @@ class Supervisor:
                 else code_hosts.ChecksState("none", [])
             )
         except Exception:  # noqa: BLE001 - unknown, and the next pass asks again
+            self._unanswered.add(("conflict", task["id"]))
             return "unknown"
         # A failure the base has too is not the change's, as the run's own wait judged it (base_failures.py).
         state, whose = await base_failures.state_of(pull.repo, base, head, checks, host=self.host)
@@ -863,7 +909,7 @@ class Supervisor:
                 how = "review_unread"
         stopped = [run for run in checks.unpassed if run.name in checks.stopped]
         self._mergeable[task["id"]] = _Mergeable(
-            time.monotonic(), how, tuple(checks.missing), _named_facts(said.stopped_facts(stopped)), base, need
+            _Read(how, asked_at), tuple(checks.missing), _named_facts(said.stopped_facts(stopped)), base, need
         )
         return how
 
@@ -928,13 +974,17 @@ class Supervisor:
         """The newest commit of the repo's default branch, read at most once every BASE_SECONDS for all its tasks, or
         now when fresh. Empty when the code host does not answer: the next pass asks again."""
         cached = self._bases.get(repo)
-        if cached and not fresh and time.monotonic() - cached[0] < BASE_SECONDS:
-            return cached[1]
+        if cached and not fresh and cached.lasts(BASE_SECONDS):
+            return cached.found
+        if ("base", repo) in self._unanswered:
+            return ""
+        asked_at = datetime.now(UTC)
         try:
             head = await self.host.base_head(repo)
         except Exception:  # noqa: BLE001 - unknown, and no one is moved on an unknown
+            self._unanswered.add(("base", repo))
             return ""
-        self._bases[repo] = (time.monotonic(), head)
+        self._bases[repo] = _Read(head, asked_at)
         return head
 
     async def _limit_facts(self, task: dict, pull: Any, check: check_limits.Check) -> dict[str, Any]:
@@ -971,9 +1021,13 @@ class Supervisor:
         held = self._behind.get(task["id"])
         if held is not None and held[:2] == (base_head, head):
             behind, commits = held[2], held[3]
+        elif {("workflows", repo, base), ("behind", repo, base, head)} & self._unanswered:
+            return ref, None
         else:
             answer, err = await checks_again.workflows_behind(repo, base, head, self._workflow_reads, self.host)
             if answer is None:
+                read = (repo, base) in self._workflow_reads
+                self._unanswered.add(("behind", repo, base, head) if read else ("workflows", repo, base))
                 log.info("task %s: whether %s has a workflow change its branch lacks could not be read: %s",
                          task["id"], base, err)  # fmt: skip
                 return ref, None
@@ -1178,18 +1232,34 @@ def _named_facts(recorded: dict[str, Any]) -> tuple[tuple[str, Any], ...]:
 
 
 @dataclass(frozen=True)
+class _Read[T]:
+    """What the code host answered. at: when it was asked. clock: the same on the clock that only goes forward."""
+
+    found: T
+    at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    clock: float = field(default_factory=time.monotonic)
+
+    def lasts(self, seconds: float, since: datetime | None = None) -> bool:
+        """Whether it still stands so long after it was read, for whoever asks what is so since then."""
+        return time.monotonic() - self.clock < seconds and (since is None or self.at > since)
+
+
+@dataclass(frozen=True)
 class _Mergeable:
-    """What the Task Manager read of a task's pull request for a merge (_how_mergeable): when, how it stands
-    (pulls.MERGEABLE), the required checks its head has no run of, the data of the checks that stopped there, for a
+    """What the Task Manager read of a task's pull request for a merge (_how_mergeable): how it stands
+    (pulls.MERGEABLE) and when it was read, the required checks its head has no run of, the data of the checks that stopped there, for a
     sentence (_named_facts), the branch it merges into, and who was asked for a review it needs."""
 
-    at: float
-    how: str
+    read: _Read[str]
     missing: tuple[str, ...]
     stopped: tuple[tuple[str, Any], ...]
     base: str = ""
     # With how review_required or changes_requested: what GitHub said of its reviews (code_hosts.ReviewNeed).
     need: Any = None
+
+    @property
+    def how(self) -> str:
+        return self.read.found
 
 
 def left_to_timer(task: dict, earlier: standing.Standing | None) -> bool:

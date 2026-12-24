@@ -506,8 +506,9 @@ def test_what_github_said_counts_only_for_the_stop_and_the_condition_it_was_aske
         (task_id,),
     )
 
-    def own(at: datetime, condition: str, over: bool) -> tuple[str, bool]:
-        said = {"stop": at.isoformat(), "condition": condition, "over": over}
+    def own(at: datetime, condition: str, over: bool, minutes_ago: int = 1) -> tuple[str, bool]:
+        asked_at = test_stops.NOW - timedelta(minutes=minutes_ago)
+        said = {"stop": at.isoformat(), "condition": condition, "over": over, "at": asked_at.isoformat()}
         conn.execute("UPDATE supervisor.standing SET answer = %s WHERE task_id = %s", (Jsonb(said), task_id))
         found = _of(conn, task_id)
         return found.own, "answer" in found.unread
@@ -517,6 +518,9 @@ def test_what_github_said_counts_only_for_the_stop_and_the_condition_it_was_aske
     assert own(stopped.at, "check_limit_low", False) == ("", False)
     assert own(stopped.at - timedelta(minutes=5), "check_limit_low", True) == ("", True)
     assert own(stopped.at, "conflict", True) == ("", True)
+    assert own(stopped.at, "check_limit_low", True, minutes_ago=14) == (steps.RERUN_CHECK, False)
+    assert own(stopped.at, "check_limit_low", True, minutes_ago=16) == ("", True), "GitHub was not asked for a while"
+    assert own(stopped.at, "check_limit_low", False, minutes_ago=16) == ("", False)
 
 
 def test_a_github_connection_that_works_again_starts_the_task(conn, monkeypatch):

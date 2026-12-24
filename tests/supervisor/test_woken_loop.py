@@ -1,7 +1,6 @@
 """A turn of the Task Manager that an event started (loop.pass_once `woken`): which tasks it looks at, what it leaves
 to the timer's turn, and what it reads again of a pull request."""
 
-import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -163,7 +162,7 @@ async def test_a_check_of_the_base_reads_again_only_the_merges_that_wait_for_it(
     waits, clean_one, elsewhere = tasks.add("ready"), tasks.add("ready"), tasks.add("ready", repo="octo/other")
     hows = {waits["id"]: "base_failing", clean_one["id"]: "clean", elsewhere["id"]: "base_failing"}
     supervisor._mergeable = {
-        task_id: loop._Mergeable(at=time.monotonic(), how=how, missing=(), stopped=()) for task_id, how in hows.items()
+        task_id: loop._Mergeable(loop._Read(how), missing=(), stopped=()) for task_id, how in hows.items()
     }
 
     supervisor._forget_stale(_woken("base_check_ran", payload={"repo": REPO.upper()}), [waits, clean_one, elsewhere])

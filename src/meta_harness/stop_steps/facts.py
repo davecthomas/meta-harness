@@ -9,9 +9,9 @@ read is named in `Facts.unread`, and never guessed.
 import logging
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, NamedTuple
 
 from meta_harness import budget_request, errors
 from meta_harness.events import pages
@@ -34,6 +34,13 @@ class Change:
     merged: bool = False
     way: str = ""
     way_task: str = ""
+
+
+class Said(NamedTuple):
+    """What GitHub said of a stop's condition, and when it was asked."""
+
+    over: bool
+    at: datetime
 
 
 @dataclass(frozen=True)
@@ -122,6 +129,10 @@ class Facts:
 # The conditions whose end only GitHub says. The first two cannot be told until it is asked. The others hold until then,
 # so their steps stay.
 _UNREAD_UNTIL_ASKED = (conditions.CHECK_LIMIT_LOW, conditions.APP_MISSING)
+# How long an answer that a condition is over is relied on once GitHub was asked. It is asked again every five minutes
+# (supervisor/loop.py PULL_SECONDS), so a task whose answer is older missed three in a row: GitHub is down, or the Task
+# Manager is, and a run started on that answer may meet the same stop again.
+OVER_LASTS = timedelta(minutes=15)
 ONLY_GITHUB_SAYS = (*_UNREAD_UNTIL_ASKED, conditions.CONFLICT, conditions.PULL_CLOSED)
 # The events read beside those `stops.read` reads.
 _ALSO = ("security_reviewed", "task_routed", "approval_review_asked", "approval_given")
@@ -1031,12 +1042,16 @@ def _answer(task: Known, together: Together) -> dict[str, Any]:
     condition = table.condition_of(task.stop)
     saved = together.once("answers", reads).get(task.id) or {}
     of_this = saved.get("condition") == condition and datetime.fromisoformat(saved["stop"]) == task.stop.at
-    return _as_answered(condition, saved.get("over") if of_this else None)
+    said = Said(saved["over"], datetime.fromisoformat(saved["at"])) if of_this else None
+    # The change that ended a condition may be taken back, and only GitHub says so. That it still holds needs no such
+    # care: at worst the task waits for the next answer.
+    old = said is not None and said.over and together.now - said.at > OVER_LASTS
+    return _as_answered(condition, None if said is None or old else said.over)
 
 
-def answer_for(stop: Stop, condition: str, over: bool) -> dict[str, Any]:
+def answer_for(stop: Stop, condition: str, said: Said) -> dict[str, Any]:
     """What GitHub said of a stop's condition, as `_answer` reads it."""
-    return {"stop": stop.at.isoformat(), "condition": condition, "over": over}
+    return {"stop": stop.at.isoformat(), "condition": condition, "over": said.over, "at": said.at.isoformat()}
 
 
 def _as_answered(condition: str, over: bool | None) -> dict[str, Any]:
