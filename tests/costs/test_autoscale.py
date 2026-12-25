@@ -191,6 +191,21 @@ def test_an_ask_is_done_once_its_servers_are_ready_and_no_deploy_takes_it_again(
     assert asks(conn) == [([ONE], "auto-scaling", "done")] and len(planner.sent("machine_size_changed")) == 1
 
 
+def test_the_servers_are_recorded_once_all_that_were_asked_for_are_ready(conn, planner):
+    planner.limit = 1500
+    wants(conn, 26, days=7)
+    planner.turn()
+    assert deploy_takes(conn, planner.now) == {ONE: SMALL, TWO: SMALL}
+    there(conn, ONE)
+    there(conn, TWO, "starting", since=planner.now)
+    assert planner.turn(after=5 * MINUTE) == "adding"
+    assert planner.sent("machine_size_changed") == [] and _sizes(conn) == [("e2-highmem-16", 12, [])]
+    there(conn, TWO)
+    planner.turn(after=5 * MINUTE)
+    [event] = planner.sent("machine_size_changed")
+    assert (event["from_slots"], event["slots"], event["asked_by"]) == (12, 26, "auto-scaling")
+
+
 def test_the_deploy_of_a_merge_applies_an_open_ask_before_muxxys_own(conn, planner):
     wants(conn, 14, days=7)
     planner.github = code_hosts.CodeHostError("GitHub POST answered 502", True, 502)
@@ -260,6 +275,21 @@ def test_a_deploy_github_would_not_start_counts_and_is_tried_again_a_day_later(c
     planner.github = None
     planner.turn(after=23 * HOUR)
     assert len(planner.deploys) == 2
+
+
+def test_a_deploy_muxxy_does_not_know_its_repo_for_counts_and_is_tried_again_a_day_later(
+    conn, planner, caplog, monkeypatch
+):
+    wants(conn, 14, days=7)
+    with monkeypatch.context() as unknown, caplog.at_level(logging.WARNING, logger="meta_harness.costs"):
+        unknown.setattr(restart, "own_repo", lambda: ("", "Muxxy's own repo is not known"))
+        assert planner.turn() == "add_waits", "no deploy runs"
+        planner.turn(after=HOUR)
+    assert [r.getMessage() for r in caplog.records] == [
+        "auto-scaling could not start a deploy: Muxxy's own repo is not known"
+    ]
+    assert planner.turn(after=22 * HOUR) == "add_waits" and planner.deploys == []
+    assert planner.turn(after=HOUR) == "adding" and planner.deploys == [{}]
 
 
 # Removing.
@@ -368,6 +398,18 @@ def test_a_limit_lowered_after_a_person_asked_keeps_their_ask_within_it(conn, pl
     planner.turn(after=MINUTE)
     assert asks(conn) == [([ONE, TWO], "ada", "replaced"), ([ONE], "ada", None)]
     assert planner.deploys == [{}], "it stays the person's, so its deploy starts at once"
+
+
+def test_the_raise_offered_is_the_next_hundred_that_holds_the_work_and_none_past_the_most(conn, planner):
+    """Five servers cost $1,394.10 and six $1,672.92, and a sysadmin sets no more than $1,500."""
+    for sandboxes, raises in ((12 + 5 * 7, 1400), (12 + 5 * 7 + 1, None)):
+        wants(conn, sandboxes)
+        planner.on, planner.limit = False, 0
+        assert planner.turn(after=MINUTE) == "limit"
+        found = _stands(conn, planner)
+        asked = autoscale.needs(conn, planner.now)["limit"]
+        assert autoscale.served(conn, planner.now)["raise_to"] == raises
+        assert asked == (raises and {"more": found.more, "limit": 0.0, "raise_to": raises}), "with no amount, no need"
 
 
 def test_a_limit_or_a_price_that_cannot_be_read_adds_no_server_and_removes_none(conn, planner, monkeypatch):
@@ -490,6 +532,15 @@ def test_a_server_no_deploy_could_add_is_not_asked_for_again_until_try_again(con
     # The work needs it no more: there is nothing to try again.
     wants(conn, 9, days=7, today=planner.now.date())
     assert planner.turn(after=MINUTE) == ""
+
+
+def test_a_server_that_never_got_ready_is_not_recorded_once_its_ask_failed(conn, planner):
+    wants(conn, 14, days=7)
+    planner.turn()
+    there(conn, ONE, "starting", since=NOW)
+    _fails(conn, planner)
+    assert planner.turn(after=MINUTE) == "failed"
+    assert _sizes(conn) == [("e2-highmem-16", 12, [])] and planner.sent("machine_size_changed") == []
 
 
 def test_a_failed_add_stops_no_removal_the_limit_calls_for(conn, planner):

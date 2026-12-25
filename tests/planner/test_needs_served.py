@@ -395,6 +395,13 @@ def test_what_the_servers_need_is_asked_of_every_sysadmin_until_it_is_done(edge,
         added_servers.recorded(conn, "mh-server-1", at=now - timedelta(hours=1))
         assert serves() == {}, "the servers hold the work"
 
+        # With it off, a server the work no longer needs is for a sysadmin to remove.
+        planner.on = False
+        added_servers.wants(conn, 3, today=now.date())
+        planner.turn()
+        need = serves()["servers_due"]
+        assert (need["key"], need["server"]) == ("servers_due:remove", "mh-server-1") and "add" not in need
+
 
 def test_an_invite_unsent_after_a_day_is_asked_of_every_sysadmin_and_of_no_one_else(edge):
     email = f"late-{uuid.uuid4().hex[:6]}@example.com"

@@ -311,6 +311,10 @@ def test_raising_the_limit_lets_the_pass_add_what_the_work_needs(conn, planner, 
     assert asks(conn) == [([ONE], "auto-scaling", None)]
     assert _press(client, limit=600) == {"started": False, "why": ""}
     assert _saved(conn) == {"autoscale": True, "task_steps": 40, added.SETTING: 600}
+    saved = config.active(conn, "advanced")
+    assert saved["edited_by"] == "ada"
+    [told] = planner.sent("config_changed")
+    assert (told["kind"], told["version"]) == ("advanced", saved["version"])
     planner.turn(after=MINUTE)
     assert asks(conn)[-1] == ([ONE, TWO], "auto-scaling", None)
     assert _refused(client, 422, limit=1600) == (

@@ -181,9 +181,23 @@ def test_a_deploy_that_never_said_it_was_over_is_once_the_longest_one_would_be(a
     added.execute("UPDATE scheduler.server SET created_at = %s", (T0 - timedelta(days=9),))
     restart.ask_servers(added, ONE, "ada", T0)
     assert restart.servers_for_deploy(added, T0) == ONE
+    last = T0 + restart.DEPLOY_MOST
+    taken = restart.open_ask(added)
+    assert taken and restart.under_way(taken, last - timedelta(minutes=1)) and not restart.under_way(taken, last)
     with pytest.raises(errors.NotNow):
-        restart.ask_servers(added, TWO, "ada", T0 + restart.DEPLOY_MOST - timedelta(minutes=1))
-    assert restart.ask_servers(added, TWO, "ada", T0 + restart.DEPLOY_MOST).wanted == TWO
+        restart.ask_servers(added, TWO, "ada", last - timedelta(minutes=1))
+    assert restart.ask_servers(added, TWO, "ada", last).wanted == TWO
+
+
+def test_an_ask_fails_only_once_its_last_deploy_is_over(added: psycopg.Connection) -> None:
+    restart.ask_servers(added, {**TWO, "mh-server-3": "e2-highmem-8"}, "ada", T0)
+    for _ in range(restart.MAX_TRIES):
+        assert restart.servers_for_deploy(added, T0)
+    soon = T0 + timedelta(minutes=5)
+    assert restart.settle(added, soon) is None and restart.open_ask(added), "the third deploy may still bring them"
+    restart.over(added, T0, soon)
+    assert restart.settle(added, soon) is None
+    assert added.execute("SELECT outcome FROM costs.size_ask").fetchone() == ("failed",)
 
 
 def test_a_deploy_that_ends_says_nothing_of_the_one_a_press_started_while_it_ran(added: psycopg.Connection) -> None:
@@ -273,6 +287,14 @@ def test_the_deploys_command_records_that_it_is_over(added: psycopg.Connection) 
     assert _mh("--over", "900") == "recorded: the deploy is over\n"
     now = restart.open_ask(added)
     assert now and not restart.under_way(now, datetime.now(UTC)) and now.tries == 1, "it takes no try"
+
+    # A press 10 minutes ago started a deploy that waits its turn. One that began before the press says nothing of it.
+    pressed = datetime.now(UTC) - timedelta(minutes=10)
+    started = restart.mark_started(added, restart.ask_servers(added, {}, "ada", pressed), pressed)
+    for seconds, runs in (("900", True), ("300", False)):
+        _mh("--over", seconds)
+        now = restart.open_ask(added)
+        assert now and now.asked_at == started.asked_at and restart.under_way(now, datetime.now(UTC)) is runs
 
 
 def test_the_deploys_command_records_which_servers_there_are(added: psycopg.Connection) -> None:
