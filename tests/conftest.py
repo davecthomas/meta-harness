@@ -8,6 +8,7 @@ another test database; each worker of a `-n` run adds its name to it.
 
 import hashlib
 import importlib
+import json
 import os
 from collections.abc import Iterator
 from pathlib import Path
@@ -123,6 +124,16 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     the first sign, and hundreds more would follow it, each after a connection timeout."""
     if REQUIRED and report.skipped and "no Postgres" in str(report.longrepr):
         pytest.exit(NO_DATABASE, returncode=3)
+
+
+@pytest.fixture
+def model_catalog(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A subset of Gateway 3.3.0's offline export, without unrelated models or detailed pricing."""
+    from meta_harness.config import catalog
+
+    kept = catalog.parse(json.loads((Path(__file__).parent / "config/gateway_catalog.json").read_text()))
+    monkeypatch.setattr(catalog, "current", lambda conn=None: kept)
+    return kept
 
 
 @pytest.fixture(autouse=True)
