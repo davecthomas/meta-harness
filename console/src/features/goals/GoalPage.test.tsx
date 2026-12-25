@@ -792,35 +792,62 @@ test.each([
   expect(await summaryHeading(source as string[] | null | undefined)).toBe(heading);
 });
 
+const picked = (...refs: string[]) => refs.map((ref) => ({ ref, picked: true, task_id: null, state: "open", depends_on: [], refused_reason: null }));
+const PULL = "https://github.com/acme/shop/pull/12";
+
+// The heading names the very document, label, issues or pull request, never only the kind of thing.
 test.each([
-  [{ type: "watch", stop: "build", source: ["muxxy-ui"] }, "Goal summary - Watch a label - Created from muxxy-ui"],
-  [{ type: "spec", stop: "review", stages: ["review", "improve", "plan", "build"], source: ["docs/a.md"], spec: { name: "docs/a.md", chars: 1 } }, "Goal summary - Review a document"],
-  [{ type: "describe", stop: "plan", source: ["prompt"] }, "Goal summary - Plan from a description"],
-  [{ type: "pull_request", stop: "comment", source: ["pull request"] }, "Goal summary - Review a pull request"],
-  [{ type: "issues", stop: "build", source: ["bug"] }, "Goal summary - Plan and build existing issues - Created from bug"],
-])("the summary heading names the type: %j", async (fields, heading) => {
+  [{ type: "spec", stop: "review", stages: ["review", "improve", "plan", "build"], source: ["docs/a.md"], spec: { name: "docs/a.md", chars: 1 } }, "Review docs/a.md"],
+  [{ type: "spec", stop: "build", stages: ["review", "improve", "plan", "build"], source: ["VL-9"], spec: { name: "VL-9: Exports", chars: 1 } }, "Review, improve, plan, and build from VL-9: Exports"],
+  [{ type: "spec", stop: "build", stages: ["plan", "build"], source: ["docs/a.md"], spec: { name: "docs/a.md", chars: 1 } }, "Plan and build from docs/a.md"],
+  [{ type: "watch", stop: "build", label: "muxxy-ui", source: ["muxxy-ui"] }, "Watch the label muxxy-ui"],
+  [{ type: "self_healing", stop: "build", label: "health", source: ["health"] }, "Self-healing system, watching the label health"],
+  [{ type: "pull_request", stop: "comment", source: ["pull request"], pull_request: PULL }, "Review PR #12"],
+  [{ type: "pull_request", stop: "merge", source: ["pull request"], pull_request: PULL }, "Review, fix, and merge PR #12"],
+  [{ type: "issues", stop: "build", label: "bug", source: ["bug"], issues: picked("jira:VL-1") }, "Plan and build issues labeled bug"],
+  [{ type: "issues", stop: "plan", label: null, source: ["picked issues"], issues: picked("jira:VL-1") }, "Plan VL-1"],
+  [{ type: "issues", stop: "build", label: null, source: ["picked issues"], issues: picked("jira:VL-1", "jira:VL-2", "jira:VL-3", "jira:VL-4", "jira:VL-5") }, "Plan and build VL-1, VL-2, VL-3 and 2 more"],
+  [{ type: "issues", stop: "build", label: "bug", source: ["bug", "picked issues"], issues: [...picked("jira:VL-1"), { ...picked("jira:VL-2")[0], picked: false }] }, "Plan and build issues labeled bug and VL-1"],
+  [{ type: "issues", stop: "build", label: null, source: ["picked issues"], start_after_pending: ["jira:VL-7"] }, "Plan and build VL-7"],
+  [{ type: "issues", stop: "build", label: null, source: ["assigned issues"] }, "Plan and build issues assigned to Muxxy"],
+  [{ type: "issues", stop: "build", label: null, source: null }, "Plan and build existing issues"],
+  [{ type: "describe", stop: "plan", source: ["prompt"] }, "Plan from a description"],
+])("the summary heading names what the goal works on: %j", async (fields, words) => {
   vi.stubGlobal("fetch", (url: string) => {
     if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
     if (url.startsWith("/v1/goals/g-1/plan")) return respond({ goal_id: "g-1", status: "planning", plan: null, decision: { state: "drafting", says: "Drafting.", buttons: [], planning: true } });
-    return respond({ ...goal("planning"), ...fields, planned: true, issues: [] });
+    return respond({ ...goal("planning"), planned: true, issues: [], ...fields });
   });
   renderAt("/goals/g-1", <GoalPage />);
-  expect((await screen.findByTestId("goal-summary-heading")).textContent).toBe(heading);
+  const heading = await screen.findByTestId("goal-summary-heading");
+  expect(heading.textContent).toBe(`Goal summary - ${words}`);
+  expect(heading.title).toBe(`Goal summary - ${words}`);
 });
 
-test("a document goal in Review names the document's path once, on Overview", async () => {
+test("the heading's document opens its text, and Overview still names it", async () => {
   const path = "docs/exports.md";
   vi.stubGlobal("fetch", (url: string) => {
     if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
     if (url.startsWith("/v1/needs")) return respond({ needs: [], waiting: [], informs: [], tasks: [], goals: [], total: 0 });
     if (url.startsWith("/v1/goals/g-1/document-review")) return respond({ review: null });
+    if (url.startsWith("/v1/goals/g-1/spec")) return respond({ name: path, text: "Export every order." });
     if (url.startsWith("/v1/goals/g-1/plan")) return respond({ goal_id: "g-1", status: "reviewing", plan: null, decision: { state: "drafting", says: "", buttons: [], planning: false } });
-    return respond({ ...goal("reviewing"), source: [path], spec: { name: path, chars: 100 }, stages: ["review", "plan", "build"], stage: "review", planned: false, issues: [] });
+    return respond({ ...goal("reviewing"), type: "spec", stop: "review", source: [path], spec: { name: path, chars: 100 }, stages: ["review", "plan", "build"], stage: "review", planned: false, issues: [] });
   });
-  const { container } = renderAt("/goals/g-1?tab=overview", <GoalPage />);
-  expect((await screen.findByTestId("goal-summary-heading")).textContent).toBe("Goal summary - Created from the document");
+  renderAt("/goals/g-1?tab=overview", <GoalPage />);
+  const heading = await screen.findByTestId("goal-summary-heading");
   expect((await screen.findByTestId("goal-spec")).textContent).toContain(path);
-  expect(container.textContent!.split(path).length - 1).toBe(1);
+  fireEvent.click(within(heading).getByRole("button", { name: path }));
+  expect((await screen.findByTestId("goal-spec-text")).textContent).toBe("Export every order.");
+});
+
+test("the heading links to its pull request", async () => {
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    return respond({ ...goal("active"), type: "pull_request", stop: "build", pull_request: PULL, issues: [] });
+  });
+  renderAt("/goals/g-1", <GoalPage />);
+  expect(within(await screen.findByTestId("goal-summary-heading")).getByRole("link").getAttribute("href")).toBe(PULL);
 });
 
 // The selected tab is in the address as ?tab=<id>.
