@@ -29,12 +29,37 @@ export type GoalSpec = { name: string; text: string; source?: "file" | "upload";
 
 type From = "repo" | "issue" | "upload";
 
+// What a goal of a type does, up to the stage it stops after: the words for its box and its page's heading. stages:
+// the goal's own stages, which lack Review and Improve for a document goal from before them. Null for a type this
+// console does not know.
+export function goalTypeTitle(type: string, stop: Stage | null | undefined, stages?: Stage[]): string | null {
+  switch (type) {
+    case "spec": {
+      const reviews = !stages || stages.includes("review");
+      if (stop === "review") return "Review a document";
+      if (stop === "improve") return "Review and improve a document";
+      if (stop === "plan") return reviews ? "Review, improve, and plan from a document" : "Plan from a document";
+      return reviews ? "Review, improve, plan, and build from a document" : "Plan and build from a document";
+    }
+    case "pull_request":
+      if (stop === "comment") return "Review a pull request";
+      return stop === "merge" ? "Review, fix, and merge a pull request" : "Review and fix a pull request";
+    case "watch":
+      return "Watch a label";
+    case "self_healing":
+      return "Self-healing system";
+    case "issues":
+      return stop === "plan" ? "Plan existing issues" : "Plan and build existing issues";
+    case "describe":
+      return stop === "plan" ? "Plan from a description" : "Plan and build from a description";
+    default:
+      return null;
+  }
+}
+
 // What the goal does with the document, up to the stage it stops after: its box's title.
 export function documentTitle(stop: Stage | null | undefined): string {
-  if (stop === "review") return "Review a document";
-  if (stop === "improve") return "Review and improve a document";
-  if (stop === "plan") return "Review, improve, and plan from a document";
-  return "Review, improve, plan, and build from a document";
+  return goalTypeTitle("spec", stop) ?? "";
 }
 
 

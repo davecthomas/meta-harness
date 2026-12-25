@@ -85,6 +85,8 @@ export interface Goal {
   // it, as the planner says them.
   ending?: Ending | null;
   ending_said?: string;
+  // The goal's type name (planner/goal_types.py give). Absent from a planner older than it.
+  type?: string;
   // Its type's stages in order, the stage it is in, and the one it stops after (planner/goal_types.py give).
   stages?: Stage[];
   // Each stage's name as the goal's type says it (said.TYPE_STAGE_LABELS): read through stageLabel.
