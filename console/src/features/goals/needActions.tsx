@@ -21,7 +21,7 @@ import { reviewLink } from "../tasks/reviewing";
 import { ChooseIssues } from "./NotReady";
 import { HeldActions, heldButtons } from "./sizing";
 import { changeLink } from "./changeLink";
-import { NEED_KEY_PARAM, NEED_PARAM, needLink } from "./needLink";
+import { NEED_KEY_PARAM, NEED_PARAM, REPLACE_MODEL, needLink } from "./needLink";
 import { ActionButton } from "../../components/ActionButton";
 import { CommandButton } from "../../components/CommandButton";
 import { buttonLabel, described } from "../../commands";
@@ -273,6 +273,7 @@ export type NeedAction =
   // An invite no one recorded sending a day after it was made (planner/actions.py SEND_INVITE): its button opens the
   // invite email on the Users page.
   | "send_invite"
+  | "replace_model"
   // The work needs more or fewer servers for task sandboxes (planner/actions.py SERVERS_DUE): its button adds or removes
   // them. It needs more than the limit on their cost allows (SERVERS_LIMIT): its button raises the limit. No deploy
   // could add or remove one (SERVERS_FAILED): its button asks again.
@@ -546,6 +547,8 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
     // An invite with no recorded send: the Users page opens its email.
     case "send_invite":
       return <Button size="xs" variant="default" component={Link} to={`/sysadmin/users?invite=${encodeURIComponent(need.email ?? "")}`}>Email invite</Button>;
+    case "replace_model":
+      return <Button size="xs" variant="default" component={Link} to={REPLACE_MODEL.to}>{REPLACE_MODEL.label}</Button>;
     // Servers for task sandboxes to add, or one to remove.
     case "servers_due":
       return need.add ? (

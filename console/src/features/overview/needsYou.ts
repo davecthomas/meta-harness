@@ -91,7 +91,7 @@ function item(need: ServerNeed, tasks: Map<string, Task>, goals: Map<string, Goa
     action: need.asks,
     title: need.title || need.goal,
     // A need about a goal opens its page at the need: in the tab it belongs to, at its own card when it has one.
-    to: need.task_id ? `/tasks/${need.task_id}` : need.goal_id && need.action ? needLink(need.goal_id, need.action, need.key) : `/goals/${need.goal_id}`,
+    to: need.task_id ? `/tasks/${need.task_id}` : needLink(need.goal_id, need.action ?? "", need.key),
     detail: need.what,
     said: need.said,
     href: pr,

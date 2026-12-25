@@ -81,6 +81,7 @@ const CASES: Record<NeedAction, { needs: Asked[]; byHand?: true }> = {
   // With no ref: one with a ref reads the goal's issues in the check below, and this need is about no goal.
   move_filed_issue: { needs: [about("move_filed_issue")] },
   send_invite: { needs: [about("send_invite", { email: "pat@example.com" })] },
+  replace_model: { needs: [about("replace_model", { goal_id: "" })] },
   servers_due: { needs: [about("servers_due", { add: 2 }), about("servers_due", { server: "mh-server-2" })] },
   servers_limit: { needs: [about("servers_limit", { limit: 900 })] },
   servers_failed: { needs: [about("servers_failed", { link: "https://github.com/o/r/actions/workflows/deploy.yml" })] },
