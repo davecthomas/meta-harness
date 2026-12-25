@@ -117,7 +117,7 @@ function scrub(raw: string): string {
   let text = raw;
   for (const { find, put } of INTERNALS) text = typeof put === "string" ? text.replace(find, put) : text.replace(find, put);
   text = text.replace(/\(\s*\)/g, "");
-  text = text.replace(/\s+([,.;:])/g, "$1");
+  text = text.replace(/\s+([,;:]|\.(?!\w))/g, "$1");
   text = text.replace(/\b(?:at|on|by|with|from)\s*(?=[;.,]|$)/g, "");
   text = text.replace(/[,:]\s*(?=[;.]|$)/g, "");
   return text.replace(/\s{2,}/g, " ").replace(/^[ ;,:]+|[ ;,:]+$/g, "");

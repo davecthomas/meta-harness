@@ -8,7 +8,8 @@ from typing import Any
 import psycopg
 
 from meta_harness import db
-from meta_harness.stop_steps.stops import Commits
+from meta_harness.stop_steps.checked import Seen, check
+from meta_harness.stop_steps.stops import MUXXY, Commits
 from meta_harness.tasks import store
 
 
@@ -69,7 +70,19 @@ class KeptTasks:
         found = [task for task in map(self.get, self.ids) if not statuses or task["status"] in statuses]
         return {"tasks": found[offset : offset + limit], "total": len(found)}
 
-    def drive(self, task_id: str, action: str, why: str, spent_usd: str, *said: Any) -> dict[str, Any]:
+    def drive(
+        self,
+        task_id: str,
+        action: str,
+        why: str,
+        spent_usd: str,
+        counted: bool = True,
+        complexity: str | None = None,
+        after_restart: bool = False,
+        seen: Seen | None = None,
+    ) -> dict[str, Any]:
+        """Sends the task on from where the caller saw it, or from where it is when they name nothing."""
         self.driven.append((task_id, action))
-        with db.connect(autocommit=True) as conn:
-            return store.drive(conn, task_id, action, why, Decimal(spent_usd), *said)[0]
+        with db.connect() as conn:
+            start = check(conn, task_id, action, MUXXY, seen or Seen.of(store.get(conn, task_id)))
+            return store.drive(conn, start, why, Decimal(spent_usd), counted, complexity, after_restart)[0]

@@ -47,7 +47,7 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from typing import Any, Protocol
 
 from meta_harness import spend
-from meta_harness import acting, db, errors, fallback, outside, owners, retrying, said, shown, user_keys
+from meta_harness import acting, db, errors, fallback, outside, owners, remote, retrying, said, shown, user_keys
 from meta_harness.planner import check_limits, cost_facts, membership, user_keys_api, wakes, store as goal_store
 from meta_harness import code_hosts
 from meta_harness.health import checks
@@ -1092,7 +1092,7 @@ class Supervisor:
         )
         named = {**(task.get("reason_facts") or {}), **decision.facts}
         try:
-            await asyncio.to_thread(
+            settled = await asyncio.to_thread(
                 self.tasks.set_status,
                 task["id"],
                 "ready",
@@ -1101,6 +1101,8 @@ class Supervisor:
                 reason_facts=named,
                 only_from="ready",
             )
+            # The rest of the pass has the reason it wrote itself, or its own step would be for a task that changed.
+            task.update({each: settled.get(each) for each in ("status_reason", "reason_kind", "reason_facts")})
         except TaskApiError as err:
             log.info("%s: could not say what GitHub answered of its reviews: %s", task["id"], err)
 
@@ -1160,6 +1162,14 @@ class Supervisor:
         }
         try:
             outcome = await remedy.apply(remedies.Context(task, goal, pull, decision, self, facts))
+        except remote.Unreachable as err:
+            # The step may have been taken, so the ledger says neither that it was nor that it failed: a later pass
+            # decides from where the task stands then.
+            result.errors.append(f"{task_id}: {decision.action}: {err}")
+            self.forget_reads(task_id)
+            await asyncio.to_thread(_acted, task_id, said.capped(str(err)))
+            log.warning("task %s: no answer to its %s: %s", task_id, remedy.id, err, extra={"problem": "outside"})
+            return
         except (TaskApiError, CodeHostError, WorkflowUnreachable, ValueError) as err:
             result.errors.append(f"{task_id}: {decision.action}: {err}")
             await asyncio.to_thread(_acted, task_id, said.capped(str(err)))

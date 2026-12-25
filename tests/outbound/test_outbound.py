@@ -353,12 +353,13 @@ def test_every_adapter_that_writes_to_the_outside_refuses_text_that_skipped_the_
 
 def test_nothing_under_src_marks_a_text_checked_except_the_pipeline_itself():
     """`Checked(...)` and `trusted(...)` are the only ways to make a text the adapters take: the first belongs
-    to the pipeline, the second to tests."""
+    to the pipeline, the second to tests. The check of a task's start has a type of the same name, which holds no text
+    (stop_steps/checked.py)."""
     made = re.compile(r"\b(?:outbound\.)?(?:Checked|trusted)\(")
     found = [
         f"{path.relative_to(SRC)}:{n}"
         for path in SRC.rglob("*.py")
-        if path.parent.name != "outbound"
+        if path.parent.name != "outbound" and path != SRC / "stop_steps" / "checked.py"
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
         if made.search(line)
     ]

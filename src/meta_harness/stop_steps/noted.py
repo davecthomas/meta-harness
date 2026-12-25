@@ -10,8 +10,9 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from meta_harness import db, passes
+from meta_harness import db, passes, work
 from meta_harness.stop_steps import decide, facts, steps, stops
+from meta_harness.stop_steps.checked import NotOffered
 from meta_harness.stop_steps.stops import Answered, Stop
 from meta_harness.work import Work
 
@@ -27,13 +28,50 @@ _going: set[asyncio.Task[Any]] = set()
 
 async def started[T](events: Any, start: Callable[[], T]) -> T:
     """Runs what starts a stopped task again and returns what it returns, then has what was offered worked out behind
-    the request. start: it blocks, so it runs in a thread. events: the event client."""
+    the request. start: it blocks, so it runs in a thread. events: the event client.
+
+    Raises:
+        NotOffered: The start was refused, since the task changed. It says which steps the task has now.
+    """
     with stops.answers() as given:
-        # The thread has a copy of this context, and so the same list.
-        answer = await asyncio.to_thread(start)
+        try:
+            # The thread has a copy of this context, and so the same list.
+            answer = await asyncio.to_thread(start)
+        except NotOffered as refused:
+            # Once the start's transaction has ended, so these reads hold nothing.
+            refused.next = await asyncio.to_thread(_steps_now, events, refused.task_id)
+            raise
     for each in given:
         _after(events, each)
     return answer
+
+
+def _steps_now(events: Any, task_id: str) -> list[dict[str, str]] | None:
+    """The steps the task offers a person now, best first, as an answer carries them: none for one that is not stopped.
+    None when they cannot be worked out."""
+    from meta_harness import stop_steps
+    from meta_harness.tasks import store
+
+    try:
+        with db.session(work.current(), autocommit=True) as conn:
+            task = store.get(conn, task_id)
+        found = stop_steps.of([task], events).get(task_id)
+    except Exception as err:  # noqa: BLE001 - the refusal says to reload the page, which shows the steps
+        log.info(
+            "the steps of task %s could not be worked out for a refused start: %s: %s", task_id, type(err).__name__, err
+        )
+        return None
+    if found is None:
+        return []
+    return [
+        {
+            "step": each.step,
+            "label": each.label or steps.STEPS[each.step].label.format(usd=each.usd),
+            "by": each.by,
+            "about": each.about,
+        }
+        for each in found.steps
+    ]
 
 
 def _after(events: Any, start: Answered) -> None:
@@ -42,9 +80,9 @@ def _after(events: Any, start: Answered) -> None:
         log.info(f"{_NOT_NOTED}: %d others are being worked out", task_id, len(_going))
         return
     # It writes only to the stops that this start answered, so it runs in a copy that does not lead too.
-    work = passes.once("was the step offered", _worked_out(events, start), everywhere=True)
-    _going.add(work)
-    work.add_done_callback(_going.discard)
+    working = passes.once("was the step offered", _worked_out(events, start), everywhere=True)
+    _going.add(working)
+    working.add_done_callback(_going.discard)
 
 
 async def _worked_out(events: Any, start: Answered) -> None:

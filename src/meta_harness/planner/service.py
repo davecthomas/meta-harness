@@ -163,6 +163,7 @@ from meta_harness.planner import (
     plans,
     progress,
     ready,
+    refresh,
     ready_api,
     recent_repos,
     stuck_follow_ups,
@@ -4279,6 +4280,7 @@ def create_app(
     spec_draft.register(app, operator, spec_issue, spec_drafter)
     users.register(app, operator, events, role_ended)
     trust_api.register(app, operator, events, tracker)
+    refresh.register(app, operator, events, tracker, tasks)
     cancel_tasks_api.register(app, operator, events, tasks, goal_lock)
     notices.register(app, operator)
     invite_email.register(app, operator, events)

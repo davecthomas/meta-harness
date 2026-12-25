@@ -9,8 +9,11 @@ from meta_harness.supervisor.remedies import Context, Outcome, Remedy
 class EndAtPullRequest(Remedy):
     id = "end_at_pull_request"
 
-    async def apply(self, ctx: Context) -> Outcome:
+    async def apply(self, ctx: Context) -> Outcome | None:
         sup, task = ctx.supervisor, ctx.task
-        await sweep.end_by_pull_request(ctx.goal, task, ctx.pull, sup.tasks, sup.events, sweep.SweepResult(""))
+        ended = await sweep.end_by_pull_request(ctx.goal, task, ctx.pull, sup.tasks, sup.events, sweep.SweepResult(""))
         sup.forget_reads(task["id"])
+        if not ended:
+            # The task moved as this pass ran: the next pass decides from where it stands then.
+            return None
         return Outcome("done", "ended it to match its pull request", "nothing: it is over")

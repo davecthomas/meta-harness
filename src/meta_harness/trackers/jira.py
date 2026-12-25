@@ -887,7 +887,8 @@ class JiraTracker:
         body = markdown(fields.get("description") or "")
         labels = list(fields.get("labels") or [])
         status = str((fields.get("status") or {}).get("name") or "")
-        done = ((fields.get("status") or {}).get("statusCategory") or {}).get("key") == "done"
+        category = ((fields.get("status") or {}).get("statusCategory") or {}).get("key")
+        done = category == "done"
         wanted = self.site().pickup_status_of(data["key"].rsplit("-", 1)[0])
         return Issue(
             ref=ref_for(data["key"]),
@@ -907,6 +908,7 @@ class JiraTracker:
             parent=ref_for(key) if (key := (fields.get("parent") or {}).get("key")) else None,
             status=status,
             awaits_status=_awaits(wanted, status) if not done else "",
+            in_progress=category == "indeterminate",
             # A done status with a name for work that will not be done (WONT_DO) was closed undone.
             closed_as=(CLOSED_WONT_DO if status.strip().lower() in WONT_DO else CLOSED_DONE) if done else "",
             closed_at=(fields.get("statuscategorychangedate") or "") if done else "",

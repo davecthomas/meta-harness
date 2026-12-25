@@ -38,7 +38,18 @@ from pydantic import BaseModel, Field
 
 from meta_harness import passes
 from meta_harness import access_levels, db
-from meta_harness.planner import actions, auto_split, fix_issue, link_changes, ready, sizing, splits, store, undo_split
+from meta_harness.planner import (
+    actions,
+    auto_split,
+    copies,
+    fix_issue,
+    link_changes,
+    ready,
+    sizing,
+    splits,
+    store,
+    undo_split,
+)
 from meta_harness.supervisor import failures
 from meta_harness.planner.split_issue import close_replaced, split_issue
 from meta_harness.planner.sweep import goal_tracker
@@ -94,8 +105,9 @@ def register(
         return goal, link
 
     def held_only(ref: str, link: dict, goal: dict | None = None) -> None:
-        """409 unless the issue waits for a person's decision: held, with no task, and not waiting for a plan."""
-        if not link["held_reason"] or link["task_id"]:
+        """409 unless the issue waits for a person's decision: held, and not for a plan. One with a task waits for one
+        only when an outsider changed its words since."""
+        if not link["held_reason"] or (link["task_id"] and link["held_kind"] != "reread"):
             raise errors.NotNow(
                 f"{ref} is not waiting for your decision: it has a task already, or nothing keeps it from starting. Reload the page"
             )
@@ -111,9 +123,9 @@ def register(
         held_only(ref, link, goal)
         return goal, link
 
-    async def still_open(ref: str) -> None:
-        """Refuse (409) an issue closed on the tracker since the last sweep, recording it closed; 502 when the
-        tracker cannot be read. The sweep makes no task of a closed issue, so neither answer would take effect."""
+    async def still_open(ref: str) -> Any:
+        """The issue as the tracker has it now. Refuse (409) one closed on the tracker since the last sweep, recording
+        it closed; 502 when the tracker cannot be read. The sweep makes no task of a closed issue, so neither answer would take effect."""
         with inbound.reading(ref, "Try again"):
             issue = await tracker.read(ref)
         if issue.state != "open":
@@ -128,12 +140,12 @@ def register(
             raise errors.NotNow(
                 f"{ref} is closed, and only an open issue becomes a task. Reopen it in its tracker first"
             )
+        return issue
 
-    async def held_open(goal_id: str, ref: str) -> tuple[dict, dict]:
+    async def held_open(goal_id: str, ref: str) -> tuple[dict, dict, Any]:
         """held(), then still_open(): the goal holds ref, held, and the tracker still has it open."""
         goal, link = await asyncio.to_thread(held, goal_id, ref)
-        await still_open(ref)
-        return goal, link
+        return goal, link, await still_open(ref)
 
     def outgrown(goal_id: str, ref: str) -> tuple[dict, dict, str | None]:
         """For a split: the goal and its link for ref when the issue is held, or when its failed task stopped larger
@@ -165,14 +177,15 @@ def register(
     async def run_anyway(goal_id: str, body: HeldIn, who: str = Depends(operator)) -> dict:
         """Make a held issue a task at the goal's next sweep, which an active goal runs at once. One the goal's plan
         did not take in goes to its pick-up status first (ready.move_in): one that did not move stays held, and the
-        error says why."""
-        goal, link = await held_open(goal_id, body.ref)
+        error says why. The task of one that has a task takes the issue's words as they are now."""
+        goal, link, issue = await held_open(goal_id, body.ref)
+        read = copies.text_hash(issue.title, issue.body)
         if not any(link.get(key) for key in ready.SETTLED):
             await ready.move_in(goal_tracker(tracker, goal), body.ref)
 
         def release() -> dict:
             with db.session(autocommit=True) as conn:
-                return store.run_anyway(conn, goal_id, body.ref)
+                return store.run_anyway(conn, goal_id, body.ref, read)
 
         was = await asyncio.to_thread(release)
         events.emit(

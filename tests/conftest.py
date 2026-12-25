@@ -170,6 +170,19 @@ def no_goal_is_on_muxxys_own_repo(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def issues_let_tasks_start(monkeypatch):
+    """The planner lets every task start with the text it has, unless the test says what a task's issue says now: a
+    start in the Task API asks the planner, and no test calls another service (tasks/refreshing.py)."""
+    from meta_harness.tasks import refreshing
+
+    monkeypatch.setattr(refreshing, "ask", lambda task_id, anew, person: dict(GOES))
+
+
+# What the planner answers of a task whose issue holds nothing (planner/refresh.py Found).
+GOES = {"state": "go", "why": "", "waits": [], "written": False}
+
+
+@pytest.fixture(autouse=True)
 def tracker_sign_ins_read_afresh():
     """No test finds a Jira sign-in's address or account from what an earlier one worked out (trackers/jira.py)."""
     from meta_harness.trackers import accounts, jira

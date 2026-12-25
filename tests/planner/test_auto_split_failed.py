@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 
+from meta_harness.planner.tracker import Issue
 from meta_harness.planner import auto_split
 from meta_harness.supervisor import too_large
 
@@ -52,7 +53,7 @@ def world(monkeypatch):
 
     class Tracker:
         async def read(self, ref):
-            return object()
+            return Issue(ref=ref, repo="o/r", number=1, title="Fix it", body="", labels=[], state="open")
 
     async def draft(issue, titles):
         return [{"title": "Part one", "body": "b"}, {"title": "Part two", "body": "b"}], "claude:m", "0.01"

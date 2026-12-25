@@ -22,7 +22,7 @@ from meta_harness.scheduler import holds, servers, slots
 from meta_harness.scheduler.client import SchedulerClient, Slot
 from meta_harness.scheduler.service import create_app
 
-from .test_admission import Events, Tasks, _admission, migrated, repo  # noqa: F401
+from .test_admission import LATER, Events, Tasks, _admission, migrated, repo  # noqa: F401
 from .test_slots import Told, _in_flight, _run, _slot, goals, nothing_recorded, scheduler  # noqa: F401
 
 pytestmark = pytest.mark.db
@@ -170,6 +170,26 @@ async def test_a_run_waits_while_the_only_free_places_are_on_a_server_that_takes
     assert (
         started == [] and result.held[task_id] == "Both task sandboxes are in use. This task starts when one is free."
     )
+
+
+async def test_a_tasks_issue_is_looked_at_only_once_a_server_has_a_place_for_it(repo, goals):  # noqa: F811
+    """A task that starts again, and that the last pass had no time to look at."""
+    tasks = Tasks()
+    _server(ONE, ready=False)
+    held = _hold(CONTROL, 2)
+    admission, started = _admission(tasks, goals, max_running=9)
+    task_id = tasks.add(repo, goal_id="g-ana")
+    tasks.tasks[task_id]["updated_at"] = LATER
+    admission._unreached = [task_id]
+
+    await admission.pass_once()
+    assert (started, goals.refreshed) == ([], []), "the limit has room, and no server has"
+
+    slots.release(held[0])
+    _server(ONE)
+    await admission.pass_once()
+    assert started == [task_id] and [looked for looked, _, _ in goals.refreshed] == [task_id]
+    assert _on(task_id) == ONE
 
 
 async def test_a_smoke_task_and_an_ask_that_cannot_wait_get_the_main_server(repo, scheduler):  # noqa: F811

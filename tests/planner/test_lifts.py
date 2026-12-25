@@ -156,3 +156,64 @@ def test_an_issue_muxxy_filed_for_itself_offers_neither_edit_nor_open(kind):
     assert "open_issue" not in actions.held_view(link)["held_buttons"]
     asked = actions.actionable([{"what": "", "ref": "mh:i-1", "action": "open_issue"}], ACTIVE, [link], [])
     assert not any(n["action"] in ("edit_issue", "open_issue") for n in asked)
+
+
+LOOKED = "2026-12-24T10:00:00+00:00"
+MUXXYS = {"owner": "supervisor", "situation": "retry_due", "checked_at": LOOKED}
+YOURS = {"owner": "operator", "situation": "failed", "checked_at": LOOKED}
+OVER = {"owner": "planner", "situation": "canceled", "checked_at": LOOKED}
+EDITED = {**_held("reread"), "task_id": "t-1", "title": "Fix the login page"}
+
+
+def _stopped(status: str, standing: dict | None, **fields: str) -> dict:
+    return {"id": "t-1", "status": status, "standing": standing, "reason_kind": "max_turns", **fields}
+
+
+@pytest.mark.parametrize(
+    ("task", "asked"),
+    [
+        (_stopped("blocked", MUXXYS), ["read_then_run"]),
+        (_stopped("failed", MUXXYS), ["read_then_run"]),
+        (_stopped("review_unresolved", MUXXYS), ["read_then_run"]),
+        # Its goal ended and came back, so nobody answered for the issue.
+        (_stopped("canceled", OVER, goal_ended="canceled"), ["read_then_run"]),
+        # Whoever canceled it answered for the issue.
+        (_stopped("canceled", OVER, goal_ended=""), []),
+        # Something else asks about it already.
+        (_stopped("failed", YOURS), ["open_task"]),
+        # The Task Manager has yet to look at it, and may ask about it.
+        (_stopped("failed", None, status_changed_at=LOOKED), ["open_task"]),
+        (_stopped("blocked", None), []),
+        (_stopped("blocked", MUXXYS, status_changed_at="2026-12-24T10:00:01+00:00"), []),
+        (_stopped("queued", MUXXYS), []),
+        (_stopped("running", MUXXYS), []),
+    ],
+)
+def test_an_outsiders_edit_asks_to_be_read_while_its_task_is_stopped_or_blocked_and_nothing_else_asks(task, asked):
+    found = actions.for_goal(ACTIVE, [EDITED], [task])
+    assert [(need["action"], need["ref"]) for need in found] == [(action, "mh:i-1") for action in asked]
+
+
+def test_the_need_of_an_outsiders_edit_says_the_task_kept_its_text_and_opens_the_issue():
+    [need] = actions.for_goal(ACTIVE, [EDITED], [_stopped("blocked", MUXXYS)])
+    assert need["what"] == (
+        "Fix the login page keeps the text it had. Someone without write access changed this issue after it was read. "
+        "Read it again, then press Run as written."
+    )
+    # Its buttons are on the issue's card, so it links there and not to the task's page.
+    assert (need["asks"], need["title"], need["task_id"]) == ("Read the issue, then run it", "Fix the login page", "")
+
+
+@pytest.mark.parametrize(
+    ("goal", "link"),
+    [
+        ({**ACTIVE, "autonomy": "full"}, EDITED),
+        ({**ACTIVE, "autonomy": "yolo"}, EDITED),
+        (ACTIVE, {**EDITED, "state": "closed"}),
+        (ACTIVE, {**EDITED, "split_into": ["mh:i-8", "mh:i-9"]}),
+        (ACTIVE, {**EDITED, "held_reason": REASONS["copy"], "held_kind": "copy"}),
+        (ACTIVE, {**EDITED, "held_reason": None, "held_kind": None}),
+    ],
+)
+def test_no_edit_is_asked_about_that_nobody_can_let_run_or_whose_goal_asks_nobody(goal, link):
+    assert actions.for_goal(goal, [link], [_stopped("blocked", MUXXYS)]) == []

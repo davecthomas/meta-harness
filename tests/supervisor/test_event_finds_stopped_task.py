@@ -351,10 +351,7 @@ async def test_what_each_stopped_task_waits_on_is_saved_and_goes_once_it_stops_n
         change: ("change_not_merged", {"issues": ["o/first#1"], "repos": [world.repos[change]]}),
         big: ("too_big", None),
     }
-    with db.connect(autocommit=True) as conn:
-        from meta_harness.tasks import store
-
-        store.set_status(conn, keyless, "queued")
+    world.tasks.drive(keyless, "retry", "its key is there", "0")
     await world.supervisor.pass_once()
     gone = _saved(keyless)
     assert (gone["condition"], gone["about"], gone["answer"], gone["steps"]) == (None, None, None, None)

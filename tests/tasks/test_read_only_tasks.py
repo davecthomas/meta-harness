@@ -33,6 +33,7 @@ SERVICE_ONLY = {
     "/v1/tasks/{task_id}/splitting",
     "/v1/tasks/{task_id}/status",
     "/v1/tasks/{task_id}/stopped-by-switch",
+    "/v1/tasks/{task_id}/text",
     "/v1/tasks/{task_id}/waits_on",
 }
 

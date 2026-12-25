@@ -5,6 +5,7 @@ or start new work from the base. These tests need Postgres."""
 import uuid
 
 import pytest
+import starts
 
 from meta_harness import db
 from meta_harness.tasks import kinds, store
@@ -56,7 +57,7 @@ def test_a_retry_keeps_its_pull_request_and_goes_back_to_its_review(api):  # noq
     _park(api, task["id"], "failed")
 
     with db.connect() as conn:
-        retried, _ = store.requeue(conn, task["id"], "retry", None, "ops")
+        retried, _ = starts.requeue(conn, task["id"], "retry", None, "ops")
 
     assert (retried["resume"], retried["pr_url"]) == ("review", PR)
 
@@ -66,7 +67,7 @@ def test_it_is_never_started_over_by_a_person_or_the_task_manager(api):  # noqa:
     _park(api, task["id"])
 
     with db.connect() as conn, pytest.raises(store.TaskError, match="never closes it to start over"):
-        store.requeue(conn, task["id"], "restart", None, "ops")
+        starts.requeue(conn, task["id"], "restart", None, "ops")
     body = {"action": "restart", "why": "its fixes did not settle the review", "spent_usd": "1.00"}
     by_supervisor = api.post(f"/v1/tasks/{task['id']}/drive", json=body, headers=_as(SERVICE_KEY))
 
@@ -97,9 +98,9 @@ def test_one_that_only_reviews_names_its_pull_request_too_and_is_never_merged(ap
     assert refused.status_code == 422 and "names its pull request" in refused.text
     _park(api, made.json()["id"])
     with db.connect() as conn, pytest.raises(store.TaskError, match="only reviews the pull request"):
-        store.requeue(conn, made.json()["id"], "merge", None, "ops")
+        starts.requeue(conn, made.json()["id"], "merge", None, "ops")
     body = {"action": "merge", "why": "its review passed", "spent_usd": "1.00"}
     by_supervisor = api.post(f"/v1/tasks/{made.json()['id']}/drive", json=body, headers=_as(SERVICE_KEY))
     assert by_supervisor.status_code == 409 and "only reviews the pull request" in by_supervisor.text
     with db.connect() as conn, pytest.raises(store.TaskError, match="never closes it to start over"):
-        store.requeue(conn, made.json()["id"], "restart", None, "ops")
+        starts.requeue(conn, made.json()["id"], "restart", None, "ops")

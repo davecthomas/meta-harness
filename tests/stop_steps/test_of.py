@@ -9,6 +9,7 @@ from typing import Any
 import goal_rows
 import psycopg
 import pytest
+import starts
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, outside, stop_steps
@@ -62,7 +63,7 @@ def _parks(conn: psycopg.Connection, task_id: str, kind: str = "fix_rounds_used"
 
 
 def _again(conn: psycopg.Connection, task_id: str) -> None:
-    store.requeue(conn, task_id, "retry", None, "pat")
+    starts.requeue(conn, task_id, "retry", None, "pat")
     store.set_status(conn, task_id, "running")
 
 
@@ -87,7 +88,7 @@ def test_vl_16755_is_offered_a_split_and_an_edit_and_no_run(conn):
     events = [_event(task_id, "task_routed", -200, tier="standard")]
     _run(conn, task_id, 1, 2, turns=81, spent_usd="6.10")
     _ends(conn, task_id)
-    store.drive(conn, task_id, "retry", "a stronger model", 0, complexity="high")
+    starts.drive(conn, task_id, "retry", "a stronger model", 0, complexity="high")
     events += [_event(task_id, "task_routed", -140, tier="complex")]
     _run(conn, task_id, 3, 60, turns=152, route_tier="complex", spent_usd="14.20", end_reason="run_canceled")
     store.set_status(conn, task_id, "running")
