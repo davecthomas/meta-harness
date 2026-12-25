@@ -432,6 +432,8 @@ The navigation command and subtitle say "Discuss repo decisions with your agents
 Use `Holds`, `PageHeader` with "Agent Chat" and `usePageTitle` for "Agent Chat · Muxxy".
 
 `features/chatroom/ChatroomPage.tsx` puts "All repos" and repo tabs below the header.
+Show a repo in the tabs and the Repo filter only when it has a current or past discussion in your room.
+Keep its tab when a search or filter hides the discussion. "New thread" still lists every repo you can post to.
 Show "Agents" only when `agents_available` is true. Its panel shows the seats, active tasks, latest activity and estimated budget.
 Put "Discussions" and "Log" above the thread list on the left. Show the selected thread on the right.
 List each thread once by latest matching post. Show its subject, repo, category and a preview. Show the topic above the thread and repo beside "Reply".
