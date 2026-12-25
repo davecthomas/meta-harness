@@ -569,6 +569,8 @@ export const api = {
   // A deploy restarts the service that sends the stream, so the stream opens again and this is read with
   // everything else shown (data.ts).
   version: () => read<{ version: string; commit: string | null }>("/v1/version", { on: [] }),
+  // The HTTP Gateway that runs and its ai-api-unified library, as the gateway names them. A deploy moves these too.
+  gatewayVersion: () => read<{ gateway: string | null; library: string | null }>("/v1/version/gateway", { on: [] }),
   // role and areas: the person's role and their level for each area of the access table, which access.ts reads (an
   // edge from before them serves `roles` alone). view: for a sysadmin only, whose console they see: their own, a
   // regular user's or a Muxxy dev's.

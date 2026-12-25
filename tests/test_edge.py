@@ -859,6 +859,12 @@ def test_version_names_the_version_and_the_deployed_commit(tmp_path, monkeypatch
     assert seen == []
 
 
+def test_the_gateways_version_comes_from_the_planner(tmp_path):
+    client, seen = _edge(tmp_path)
+    assert client.get("/v1/version/gateway").status_code == 200
+    assert [(r.url.port, r.url.path) for r in seen] == [(8303, "/v1/version/gateway")]
+
+
 NEW_ORIGIN = "https://octofusion-ai.web.app"
 
 
