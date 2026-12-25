@@ -321,25 +321,31 @@ export interface HarnessCompare {
   users: number;
   harnesses: HarnessCost[];
   cloud_connected: boolean;
-  // The changes of the VM's size in these days, which the running total draws as lines.
+  // The changes of the servers in these days, which the running total draws as lines.
   marks?: SizeMark[];
 }
 
-// One machine type on the Scale and cost page (GET /v1/costs/scale, costs/scale.py): its run slots, what Muxxy would
-// cost on it, and how many tasks would have waited at the week's busiest moment.
-export interface ScaleSize {
-  machine_type: string;
-  vcpus: number;
-  memory_gib: number;
-  usd_per_hour: number;
+// What Muxxy costs with one number of added servers (GET /v1/costs/scale, costs/scale.py): the task sandboxes they and the
+// main server run, what all the servers cost per month, and what Muxxy costs in all.
+export interface ServersCost {
+  servers: number;
   slots: number;
-  vm_per_day: number;
-  per_day: number;
+  servers_per_month: number;
   per_month: number;
   // Null when no task's pull request merged in the days.
   per_task: number | null;
-  waits: number;
-  current: boolean;
+}
+
+// Each number of added servers, from 0 to the most the limit allows. now: the same for the servers there are, which may be
+// more than the limit allows until a deploy removes some. pick: the number Muxxy would have, null while nothing says what
+// the work needs. other_per_month: everything but the servers. unpriced: a server's machine type that Machine prices has no
+// price for, which leaves no rows and no now, "" when each has one.
+export interface ServersModel {
+  rows: ServersCost[];
+  now: ServersCost | null;
+  pick: number | null;
+  other_per_month: number;
+  unpriced: string;
 }
 
 // What a button of the servers did (costs/by_hand.py): whether it started a deploy, and why GitHub would not start it
@@ -353,8 +359,8 @@ export interface ServersChanged {
 // already, or the most to spend on added servers per month.
 export type ServersAsked = { add: number } | { remove: string } | { keep: string } | { now: true } | { limit: number } | { raise_to: number };
 
-// The model behind the Scale and cost page, from the last 7 full days the bill covers: what they cost, everything but
-// the VM as a daily average (other_per_day), the busiest moment, and each machine type, fewest slots first.
+// What the Scale and cost page reads: the cost model, with what it is made of, from the last 7 full days the bill covers,
+// then the demand and where the servers stand.
 export interface Scale {
   from: string;
   to: string;
@@ -362,14 +368,12 @@ export interface Scale {
   ai_usd: number;
   cloud_usd: number;
   compute_engine_usd: number;
-  other_per_day: number;
   delivered: number | null;
-  busiest: { at: string; tasks: number } | null;
-  current: { machine_type: string; slots: number | null } | null;
   region: string;
   // The deploys of Muxxy's own repo on GitHub; "" when the repo is not known.
   deploys_url: string;
-  sizes: ScaleSize[];
+  // Null while what the main server runs is not known. A planner from before added servers leaves it out.
+  by_servers?: ServersModel | null;
   // What the servers' demand was, day by day.
   demand?: VmDemand;
   // Where adding and removing servers stands.

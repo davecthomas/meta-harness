@@ -16,7 +16,7 @@ const WAITING = "waiting";
 const NAMES: Record<string, string> = { [ALIVE]: "Running", [WAITING]: "Waiting" };
 const COLORS: Record<string, string> = { [ALIVE]: "var(--series-1)", [WAITING]: "var(--series-2)" };
 const MISSING = "Not recorded";
-const SLOTS = "Task sandboxes the server can run";
+const SLOTS = "Task sandboxes the servers can run";
 const NEEDED = "Task sandboxes needed";
 
 // The part of the rule a person cannot guess: one burst that runs past midnight counts once. Nothing where one day is
@@ -115,7 +115,7 @@ function DayTip({ day, minutes }: { day: VmDemandDay; minutes: string }) {
           ))}
         </>
       )}
-      {day.slots !== null && <div><strong>{number(day.slots)}</strong> {day.slots === 1 ? "task sandbox" : "task sandboxes"} the server can run</div>}
+      {day.slots !== null && <div><strong>{number(day.slots)}</strong> {day.slots === 1 ? "task sandbox" : "task sandboxes"} the servers can run</div>}
       {day.recorded && <div>{day.waited_minutes ? `Work waited in ${counted(day.waited_minutes, "minute")}` : "No work waited"}</div>}
     </div>
   );

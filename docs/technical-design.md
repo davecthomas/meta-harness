@@ -233,8 +233,9 @@ first versions.
   Only a sysadmin reads it, and to anyone else it answers 404. A save refuses a number that is missing or outside 1 to
   100. A saved document that breaks this holds every merge of a Muxxy dev's change until it is fixed, since a default
   taken in its place could trust someone the sysadmin does not. See [Muxxy devs](#muxxy-devs).
-- `machine_prices` holds the machine types the Scale and cost page models (`costs/scale.py`), up to twenty, and the
-  region their prices are for: each one's machine type, CPUs, memory in GiB and price per hour. Its first version is
+- `machine_prices` holds the prices every cost of a server comes from (`costs/scale.py` `server_per_month`): up to twenty
+  machine types, each with its CPUs, memory in GiB and price per hour, the price of a GB of disk per month, and the
+  region they are for. Its first version is
   `config/machine_prices.json`, on-demand prices in us-central1. A save refuses a name that is not a Compute Engine
   machine type, a name used twice, and a count or price outside its range.
 
@@ -3223,8 +3224,8 @@ id. It asks nothing and is not counted. `GET /v1/tasks?has_it=outside` lists the
 repo `held_by` and each of its goals `outside`, and its `failing` count leaves out a held base.
 
 `GET /v1/needs` also serves `informs` to a sysadmin: what happened that they should know, such as an issue System
-health filed, a user's first sign-in, a task that stopped in another user's goal or a main server that
-auto-scaling resized.
+health filed, a user's first sign-in, a task that stopped in another user's goal or a server that auto-scaling added
+or removed.
 `planner/informs.py` decides each item from the event that records it. An item has a link and no action, is not
 counted, and leaves that sysadmin's Inbox once they open it or mark all read (`POST /v1/sysadmin/informs/read`, kept
 in `planner.inbox_read` for a week). The planner reads the last week's events by time (`GET /v1/events?since=`) once for every sysadmin and keeps the items
@@ -3245,11 +3246,12 @@ The item reads "<owner>'s task stopped: <task>", gives the reason, links to the 
 sysadmin gets no item for a goal of their own, since their Needs list has the task. A stopped task is never a problem
 on System health.
 
-Another machine type for the main server is one as well, when `machine_size_changed` says that auto-scaling asked for
-it. The item reads "Auto-scaling resized the server from 12 task sandboxes to 28." and says how much more or less the
-servers cost per month, to the dollar. It links to Scale and cost and is marked `notify`. Auto-scaling changes the
-number of servers and never the main one, so only an event from before added servers makes this item. A server added or
-removed makes none. Scale and cost lists each of those.
+A change of the added servers is one as well, when `machine_size_changed` says that auto-scaling asked for it. The item
+reads "Auto-scaling added a server. Muxxy can now run 19 task sandboxes, up from 12." and says how much more or less the
+servers cost per month, to the dollar: "The servers now cost about $279 more per month." It links to Scale and cost and
+is marked `notify`. A server a person added or removed makes none, and neither does one deleted by hand. Scale and cost
+lists each of those. Auto-scaling never changes the main server. An event from when it did, before added servers, keeps
+its words: "Auto-scaling resized the server from 12 task sandboxes to 28."
 
 ### Milestones and notices
 
@@ -5760,9 +5762,11 @@ both raises an error.
   the buckets with one. Under half a cent either way reads Flat.
 - **Cost chart views:** the cost chart opens as stacked areas, and the buttons under it switch to stacked bars or a
   table; the browser keeps the pick. The filters name themselves inside their fields, which leaves out a row of labels.
-- **Changes of the servers:** both cost charts draw a line at each change of the servers, labeled with what they are now
-  ("2 servers, 19 task sandboxes", or "e2-highmem-16, 12 task sandboxes" with the main server alone). Hovering or
-  focusing the line shows the change. `costs.machine_size` holds each: when it took effect, the main server's machine
+- **Changes of the servers:** both cost charts and the demand chart on Scale and cost draw a line at each change of the
+  servers. A change of the added servers counts the servers on both sides: the label reads "2 servers, 19 task
+  sandboxes", or "2 servers" on a narrow chart, and hovering or focusing the line shows "1 server, 12 task sandboxes to 2
+  servers, 19 task sandboxes". A change of the main server alone names its machine types ("e2-highmem-16, 12 task
+  sandboxes"). `costs.machine_size` holds each: when it took effect, the main server's machine
   type, each added server with its machine type and room, and the task sandboxes all of them run (`costs/machine.py`).
   - A change of the main server's machine type stops and starts it. So the planner looks once as it starts: it reads
     the machine type from the metadata server and the run slots from `MH_MAX_SANDBOXES`, and records a size that
@@ -5775,20 +5779,29 @@ both raises an error.
   - An admin records a change from before this record began with `POST /v1/costs/sizes`, with its time from Google
     Cloud's audit log. `GET /v1/costs` and `GET /v1/costs/harnesses` give the changes in their days as `marks`.
 - **Scale and cost:** the sysadmin's Scale and cost page (`console/src/features/admin/ScalePage.tsx`) models what
-  Muxxy would cost on each machine type its VM can run on (`GET /v1/costs/scale`, `costs/scale.py`, admin only).
-  The machine types, their CPUs, memory and hourly prices are a Configuration kind, `machine_prices`
-  (`config/machine_prices.json`). The model takes the last 7 full days the bill covers. Everything but the VM is a
-  daily average: the AI calls and the bill apart from Compute Engine. The bill's Compute Engine cost is the VM at
-  the sizes it ran, after Google's discounts, so the price list prices every size alike. A size's cost per day is that average and its machine's price for 24 hours; per month is
-  that times 30.4, and per task is the 7 days at that size divided by the tasks whose pull request merged in them.
-  A size's run slots come from `capacity.slots` at `KERNEL_SHARE` of its memory, the share the kernel reports of a
-  machine type's memory, and any task runs in them. Picking a size on the slider or in the rows changes nothing on the
-  VM. The page keeps the size picked in its address (`?size=`), so a link opens it at one. `machine_prices` also has the
-  price of a server's disk per GB (`disk_usd_per_gb_month`).
-- **What fills the VM:** above the sizes, the same page shows what `GET /v1/costs/scale/now` gives (`vm_use.now`,
+  Muxxy would cost with each number of added servers, from none to the most the limit on their cost allows
+  (`by_servers` on `GET /v1/costs/scale`, `costs/scale.py`). Each number has the task sandboxes all the servers run, what
+  they cost per month, and what Muxxy costs per month and per task.
+  - The servers, what they run and what they cost come from the one `Fleet` (`costs/fleet.py`) that the rest of the page
+    and the planner's pass read. A higher number adds servers of the type a new one gets, and a lower one takes off the
+    first to go. `Fleet.most` is the one count of what the limit allows: the slider ends there, and "Up to 2 servers"
+    beside the limit says it.
+  - A server costs its machine's price per hour times 24 times 30.4, plus its disk (`scale.server_per_month`). The main
+    server counts the same way, with the disks it has.
+  - Everything else is a daily average over the last 7 full days the bill covers, times 30.4: the AI calls and the bill
+    apart from Compute Engine. The bill's Compute Engine cost is the servers there were, after Google's discounts, so the
+    price list prices every number alike. Per task is what 7 days cost, divided by the tasks whose pull request merged
+    in them.
+  - The page marks the number there is now, and Muxxy's pick: how many the work needs, or the most the limit allows when
+    that is fewer. While a lowered limit allows fewer servers than there are, the slider ends at the limit, and the tiles
+    still compare with the servers there are.
+  - Picking a number on the slider or in the rows changes nothing. The page keeps it in its address (`?servers=1`), so a
+    link opens it at one. Any other value there opens the page at the servers there are.
+  - When Machine prices has no price for a server's machine type, the page names the type in place of the model.
+- **What fills the VM:** above the cost model, the same page shows what `GET /v1/costs/scale/now` gives (`vm_use.now`,
   `costs/vm_use.py`): the sandboxes in use of the most that may be alive, what waits for one (each run that asked for a
   slot and has none, and each queued task held for the limit alone) with when the longest wait began, and the tasks in
-  flight. It is a read of its own: every task's change makes it out of date, and the sizes, the demand and the changes
+  flight. It is a read of its own: every task's change makes it out of date, and the cost model, the demand and the changes
   of `GET /v1/costs/scale` are slow to work out. The page reads it every 15 seconds too, as it does Servers below. The
   page counts the wait up itself. While the scheduler drains, it says who set the drain, why and until when. One line
   says the most memory a run used of what is kept for it and how many

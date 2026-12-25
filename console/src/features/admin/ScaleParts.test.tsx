@@ -136,15 +136,15 @@ test("the demand chart shades a day with no record, names the days that count an
   expect([...chart.querySelectorAll("[data-named]")].map((t) => t.textContent)).toEqual(["Dec 4: 14", "Dec 6: 14"]);
   expect(chart.querySelectorAll('[data-guide="average"]')).toHaveLength(1);
   expect(chart.querySelectorAll('[data-mark="n2-highmem-32"]')).toHaveLength(1);
-  expect(screen.getByTestId("scale-demand-legend").textContent).toBe("RunningWaitingNot recordedTask sandboxes the server can runTask sandboxes needed");
+  expect(screen.getByTestId("scale-demand-legend").textContent).toBe("RunningWaitingNot recordedTask sandboxes the servers can runTask sandboxes needed");
 
   const tip = (name: RegExp) => {
     fireEvent.focus(within(chart).getByRole("img", { name }));
     return screen.getByTestId("scale-demand-tip").textContent;
   };
-  expect(tip(/^Dec 4:/)).toBe("Dec 414 wanted for 10 minutes12Running2Waiting12 task sandboxes the server can runWork waited in 34 minutes");
-  expect(tip(/^Dec 3:/)).toBe("Dec 3Not recorded12 task sandboxes the server can run");
-  expect(tip(/^Dec 5:/)).toBe("Dec 5No task sandbox wanted for 10 minutes in a row12 task sandboxes the server can runNo work waited");
+  expect(tip(/^Dec 4:/)).toBe("Dec 414 wanted for 10 minutes12Running2Waiting12 task sandboxes the servers can runWork waited in 34 minutes");
+  expect(tip(/^Dec 3:/)).toBe("Dec 3Not recorded12 task sandboxes the servers can run");
+  expect(tip(/^Dec 5:/)).toBe("Dec 5No task sandbox wanted for 10 minutes in a row12 task sandboxes the servers can runNo work waited");
 });
 
 test("the chart's info says the rule, and leaves out days next to each other where one day is enough", async () => {
@@ -173,7 +173,7 @@ test("the chart's line is at the slots needed with their spare, and says so only
   expect(needed.y).toBeTruthy();
   expect(spare.y).toBe((await line({ slots_needed: 17 })).y);
   expect(spare.y).not.toBe(needed.y);
-  expect(spare.legend).toBe("RunningWaitingNot recordedTask sandboxes the server can runTask sandboxes needed with spare");
+  expect(spare.legend).toBe("RunningWaitingNot recordedTask sandboxes the servers can runTask sandboxes needed with spare");
   expect(spare.info).toMatch(/Two days next to each other count once\. The line adds 15% spare\.$/);
   const none = await line({ spare_percent: 0, slots_with_spare: 14 });
   expect(none).toEqual(needed);
@@ -184,7 +184,7 @@ test("with every day recorded nothing is shaded, and with no slot needed no line
   const chart = screen.getByTestId("scale-demand-chart");
   expect(chart.querySelector("[data-missing]")).toBeNull();
   expect(chart.querySelector("[data-guide]")).toBeNull();
-  expect(screen.getByTestId("scale-demand-legend").textContent).toBe("Running: NoneWaiting: NoneTask sandboxes the server can run");
+  expect(screen.getByTestId("scale-demand-legend").textContent).toBe("Running: NoneWaiting: NoneTask sandboxes the servers can run");
 });
 
 // Sandbox memory
