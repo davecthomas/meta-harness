@@ -310,7 +310,7 @@ ONE, TWO, THREE = "mh-server-1", "mh-server-2", "mh-server-3"
             [],
             [ONE],
             {},
-            "Auto-scaling removed a server. Muxxy can now run 12 task sandboxes, down from 19.",
+            "Muxxy removed a server. It can now run 12 task sandboxes, down from 19.",
             "The servers now cost about $279 less per month.",
         ),
         (
@@ -321,12 +321,12 @@ ONE, TWO, THREE = "mh-server-1", "mh-server-2", "mh-server-3"
             "The servers now cost about $558 more per month.",
         ),
         # A new server took the place of one that stayed down.
-        ([TWO], [ONE], {}, "Auto-scaling replaced a server. Muxxy can still run 19 task sandboxes.", ""),
+        ([TWO], [ONE], {}, "Muxxy replaced a server. It can still run 19 task sandboxes.", ""),
         (
             [THREE],
             [ONE, TWO],
             {},
-            "Auto-scaling added a server and removed 2 servers. Muxxy can now run 19 task sandboxes, down from 26.",
+            "Muxxy added a server and removed 2 servers. It can now run 19 task sandboxes, down from 26.",
             "The servers now cost about $279 less per month.",
         ),
         # The main server sets no number of its own, and a server has no price.

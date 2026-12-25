@@ -3224,8 +3224,8 @@ id. It asks nothing and is not counted. `GET /v1/tasks?has_it=outside` lists the
 repo `held_by` and each of its goals `outside`, and its `failing` count leaves out a held base.
 
 `GET /v1/needs` also serves `informs` to a sysadmin: what happened that they should know, such as an issue System
-health filed, a user's first sign-in, a task that stopped in another user's goal or a server that auto-scaling added
-or removed.
+health filed, a user's first sign-in, a task that stopped in another user's goal or a server that Muxxy added or
+removed by itself.
 `planner/informs.py` decides each item from the event that records it. An item has a link and no action, is not
 counted, and leaves that sysadmin's Inbox once they open it or mark all read (`POST /v1/sysadmin/informs/read`, kept
 in `planner.inbox_read` for a week). The planner reads the last week's events by time (`GET /v1/events?since=`) once for every sysadmin and keeps the items
@@ -3246,10 +3246,12 @@ The item reads "<owner>'s task stopped: <task>", gives the reason, links to the 
 sysadmin gets no item for a goal of their own, since their Needs list has the task. A stopped task is never a problem
 on System health.
 
-A change of the added servers is one as well, when `machine_size_changed` says that auto-scaling asked for it. The item
-reads "Auto-scaling added a server. Muxxy can now run 19 task sandboxes, up from 12." and says how much more or less the
-servers cost per month, to the dollar: "The servers now cost about $279 more per month." It links to Scale and cost and
-is marked `notify`. A server a person added or removed makes none, and neither does one deleted by hand. Scale and cost
+A change of the added servers is one as well, when `machine_size_changed` says that Muxxy asked for it. The item reads
+"Auto-scaling added a server. Muxxy can now run 19 task sandboxes, up from 12." and says how much more or less the
+servers cost per month, to the dollar: "The servers now cost about $279 more per month." With Auto-scaling off, Muxxy
+still removes a server to fit the limit and replaces one that stays down. So a change that adds no more servers than it
+removes names Muxxy: "Muxxy removed a server. It can now run 12 task sandboxes, down from 19." The item links to Scale
+and cost and is marked `notify`. A server a person added or removed makes none, and neither does one deleted by hand. Scale and cost
 lists each of those. Auto-scaling never changes the main server. An event from when it did, before added servers, keeps
 its words: "Auto-scaling resized the server from 12 task sandboxes to 28."
 
@@ -5361,7 +5363,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin, in Needs you. |
 | System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
 | A server stops or is removed, and a run on it starts again on another | `run_moved` | At its next timer turn, the server look removes what the run left there, once the server answers again. | Nobody. |
-| Servers are added or removed | `machine_size_changed` | At its next timer turn, the server plan checks whether the work needs more or fewer. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when auto-scaling added or removed a server. |
+| Servers are added or removed | `machine_size_changed` | At its next timer turn, the server plan checks whether the work needs more or fewer. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
 | A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. | Nobody. |
 | A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
 | Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: Chatroom recovery, admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, server look, shipped version. | Whoever hears of the change it leads to. |

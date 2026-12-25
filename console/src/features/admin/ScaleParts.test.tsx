@@ -227,19 +227,24 @@ test("the servers added and removed say which, who asked, how it went and what t
         { ...CHANGE, at: "2026-12-01T12:00:00+00:00", asked_by: undefined },
         // From before added servers: the main server's machine type.
         { ...CHANGE, at: "2026-11-20T12:00:00+00:00", added: [], from_machine_type: "e2-standard-32", slots: 12 },
+        // Muxxy's own: only Auto-scaling adds a server, and it resized the main one before that.
+        { ...CHANGE, at: "2026-11-19T12:00:00+00:00", asked_by: "auto-scaling" },
+        { ...CHANGE, at: "2026-11-18T12:00:00+00:00", added: [], from_machine_type: "e2-standard-32", slots: 12, asked_by: "auto-scaling" },
       ]}
     />,
   );
   const rows = within(screen.getByTestId("scale-changes")).getAllByRole("listitem").map((row) => row.textContent ?? "");
-  expect(rows).toHaveLength(10);
+  expect(rows).toHaveLength(12);
   expect(rows[0]).toMatch(/^Add Server 1Dec 10, 2026, .*Asked for by adaWaits for a deploy$/);
   expect(rows[1]).toMatch(/^Added Server 1Dec 8, 2026, .*Asked for by adaDone19 task sandboxes after$/);
-  expect(rows[2]).toMatch(/^Removed Server 2.*Auto-scalingDone12 task sandboxes after$/);
-  expect(rows[3]).toMatch(/^Replaced Server 1 with Server 3/);
+  expect(rows[2]).toMatch(/^Removed Server 2.*MuxxyDone12 task sandboxes after$/);
+  expect(rows[3]).toMatch(/^Replaced Server 1 with Server 3.*MuxxyDone19 task sandboxes after$/);
   expect(rows[4]).toMatch(/^Add Server 4 and Server 5.*Failed in 3 deploys$/);
   expect(rows[5]).toMatch(/^Remove Server 2.*Canceled$/);
   expect(rows[6]).toMatch(/^Replace Server 1 with Server 3.*Replaced by a later change$/);
   expect(rows[7]).toMatch(/^Removed Server 1.*Not asked for on this pageDone12 task sandboxes after$/);
   expect(rows[8]).toMatch(/^Added Server 1.*Asked for by a sysadminDone/);
   expect(rows[9]).toMatch(/^e2-standard-32 to e2-highmem-16.*Done12 task sandboxes after$/);
+  expect(rows[10]).toMatch(/^Added Server 1.*Auto-scalingDone19 task sandboxes after$/);
+  expect(rows[11]).toMatch(/^e2-standard-32 to e2-highmem-16.*Auto-scalingDone12 task sandboxes after$/);
 });

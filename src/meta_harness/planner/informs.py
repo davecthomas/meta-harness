@@ -1,6 +1,6 @@
 """The Inbox's items that inform: what happened that a sysadmin should know, asking nothing, such as an issue
 System health filed on its own, a user's first sign-in, a task that stopped in another user's goal or a server
-auto-scaling added or removed.
+Muxxy added or removed by itself.
 
     POST /v1/sysadmin/informs/read    marks items read for the sysadmin asking, so they leave their Inbox
 
@@ -98,20 +98,27 @@ def _task_stopped(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str,
 
 
 def _servers_changed(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str, Any] | None:
-    """Auto-scaling added servers for task sandboxes, removed some, or put new ones in the place of others: how many task
-    sandboxes all the servers run now and ran before, and how much more or less they cost per month. It links to Scale
-    and cost, and shows as a notification on every open console. A change a person asked for informs nobody, and neither
-    does one nobody asked for, such as a server deleted by hand. An event of the main server alone, from before servers
-    were added, keeps its own words (`_vm_resized`)."""
+    """Muxxy by itself added servers for task sandboxes, removed some, or put new ones in the place of others: how many
+    task sandboxes all the servers run now and ran before, and how much more or less they cost per month. It links to
+    Scale and cost, and shows as a notification on every open console. A change a person asked for informs nobody, and
+    neither does one nobody asked for, such as a server deleted by hand. An event of the main server alone, from before
+    servers were added, keeps its own words (`_vm_resized`).
+
+    More servers come only from auto-scaling, so the title names it. With auto-scaling off, Muxxy still removes a server
+    to fit the limit and replaces one that stays down (costs/autoscale.py), and the event does not say how the switch
+    stood, so any other change names Muxxy."""
     now, before = set(payload.get("servers") or {}), set(payload.get("from_servers") or {})
     if now == before:
         return _vm_resized(payload)
     if payload.get("asked_by") != machine.AUTO:
         return None
-    done = _added_and_removed(len(now - before), len(before - now))
+    added, removed = len(now - before), len(before - now)
+    grew = added > removed
+    done = _added_and_removed(added, removed)
+    runs = _runs("Muxxy" if grew else "It", payload.get("slots"), payload.get("from_slots"))
     return {
         "kind": "servers_changed",
-        "title": f"Auto-scaling {done}.{_runs(payload.get('slots'), payload.get('from_slots'))}",
+        "title": f"{'Auto-scaling' if grew else 'Muxxy'} {done}.{runs}",
         "what": _cost_change("The servers now cost", payload.get("usd_per_month"), payload.get("from_usd_per_month")),
         "to": SCALE_PAGE,
         "notify": True,
@@ -130,14 +137,15 @@ def _added_and_removed(added: int, removed: int) -> str:
     return " and ".join(done)
 
 
-def _runs(now: int | None, before: int | None) -> str:
-    """How many task sandboxes the servers run at once now, against before. "" while either is not known."""
+def _runs(who: str, now: int | None, before: int | None) -> str:
+    """How many task sandboxes the servers run at once now, against before. "" while either is not known. who: "Muxxy", or
+    "It" after a sentence that names Muxxy."""
     if not now or not before:
         return ""
     if now == before:
-        return f" Muxxy can still run {machine.task_sandboxes(now)}."
+        return f" {who} can still run {machine.task_sandboxes(now)}."
     way = "up" if now > before else "down"
-    return f" Muxxy can now run {machine.task_sandboxes(now)}, {way} from {display.number(before)}."
+    return f" {who} can now run {machine.task_sandboxes(now)}, {way} from {display.number(before)}."
 
 
 def _vm_resized(payload: dict[str, Any]) -> dict[str, Any] | None:
