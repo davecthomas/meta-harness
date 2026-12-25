@@ -11,7 +11,7 @@ from jsonschema import Draft202012Validator
 
 from meta_harness import ai, charter, errors, outbound, owners, prompts, spend, user_keys
 from meta_harness.chatroom import voices
-from meta_harness.config import ai_models
+from meta_harness.config import ai_models, catalog
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.planner import user_keys_api
 from meta_harness.run_service import routing
@@ -47,13 +47,21 @@ MONTH = spend.limit(
 )
 
 
-def _valid(models: list[str]) -> bool:
-    """Require distinct, listed models backed by personal keys."""
-    known = ai_models.known_for(ai_models.BY_KEY[JOB])
+def _valid(models: list[str], kept: catalog.Catalog | None = None) -> bool:
+    """Check names and personal keys even before the first catalog arrives."""
     return (
         bool(models)
         and len(set(models)) == len(models)
-        and all(m in known and routing.provider_of(m.partition(":")[0]) for m in models)
+        and all(
+            m.partition(":")[2]
+            and routing.provider_of(m.partition(":")[0])
+            and (
+                kept is None
+                or (entry := kept.models.get(m)) is None
+                or ("completions" in entry.kinds and entry.selectable)
+            )
+            for m in models
+        )
     )
 
 
@@ -87,11 +95,10 @@ def _owner(owner: str) -> str:
 
 def _models() -> list[str]:
     """Only a missing job inherits the file's order. A saved empty list turns agents off."""
-    filed = _filed()
     chosen = ai_models.call_models(JOB)
     if chosen is None:
-        return filed
-    if not _valid(chosen):
+        chosen = _filed()
+    if not _valid(chosen, catalog.current()):
         raise ai.NoModel(NO_MODEL)
     return chosen
 
