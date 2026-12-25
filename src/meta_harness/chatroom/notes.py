@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from psycopg import Connection
 
 from meta_harness import clients, code_hosts, db, errors, owners, shown
-from meta_harness.chatroom import repos, store, tools, turns
+from meta_harness.chatroom import reports, repos, store, tools, turns
 from meta_harness.events import pages
 from meta_harness.events.client import stable_event_id
 from meta_harness.outbound import credentials
@@ -23,7 +23,8 @@ from meta_harness.tasks import store as tasks
 from meta_harness.work import Work, current
 
 START = (*performance.RUN_EVENT_TYPES, run_provenance.EVENT_TYPE)
-SOURCES = ("file_changed", "review_submitted", "pull_request_summary", "plan_summarized")
+SOURCES = (*reports.LIVE, "file_changed", "review_submitted", "pull_request_summary", "plan_summarized")
+WAKES = (*SOURCES, "attempt_finished")
 # The last tool can finish before its private frame arrives. Use the same window as agents._later.
 GRACE = timedelta(minutes=2)
 # A security review and an already-done check both use kind "review" too.
@@ -312,7 +313,7 @@ async def offer(task_id: str, run_id: str, repo: str) -> dict:
         return {"start_event_id": run.start, "generation": generation}
 
 
-def _saved(conn: Connection, owner: str, start: str, *, delivery: bool = False) -> dict | None:
+def _saved(conn: Connection, owner: str, start: str, *, delivery: bool = False, report: bool = False) -> dict | None:
     """A binding is valid only in its original generation, for the same task and the same owner."""
     rows = turns.rows(
         conn,
@@ -324,11 +325,17 @@ def _saved(conn: Connection, owner: str, start: str, *, delivery: bool = False) 
     if not rows:
         return None
     saved = rows[0]
-    if saved["state"] != (None if delivery else "pending"):
+    if not report and saved["state"] != (None if delivery else "pending"):
         return None
     task_id = saved["task_id"]
     task = _owned(conn, owner, [task_id]).get(task_id)
     if not task or task["generation"] != saved["generation"] or task["enabled_at"] > saved["started_at"]:
+        return None
+    if report and (
+        task["cancel_requested"]
+        or task["status"] == "canceled"
+        or start != stable_event_id(saved["run_id"], "run_prompt", task["retries"] + 1)
+    ):
         return None
     # A concurrent refresh may record the end during verification. Recheck its age under the lock,
     # but don't compare that changing timestamp as part of the binding.
@@ -383,6 +390,13 @@ async def receive(task_id: str, run_id: str, start_event_id: str, generation: in
             store.lock(conn, owner)
             if _saved(conn, owner, start_event_id, delivery=True) != saved:
                 return None
+            # The run's own summary or finding can win the race with its private frame.
+            # A queued turn can still take the note, but a claimed one already chose its input.
+            if conn.execute(
+                "SELECT 1 FROM chatroom.chat_turn WHERE owner = %s AND source_key = %s AND state <> 'queued'",
+                (owner, start_event_id),
+            ).fetchone():
+                return None
             if run.ended:
                 if not _recent(run.started, run.ended):
                     return None
@@ -414,33 +428,31 @@ def _plan_items(events: list[dict]) -> Iterator[tuple[dict, str, str]]:
                 yield latest, "", f"Open gap: {gap}"
 
 
-def _items(run: Attempt) -> Iterator[tuple[dict, str, str]]:
+def _items(role: str, sources: list[dict], pr_url: str | None) -> Iterator[reports.Item]:
     """Read only the records the verified sender produces. Never open a path or read a draft."""
-    if run.role == "planner":
-        yield from _plan_items(run.sources)
+    if role == "planner":
+        yield from _plan_items(sources)
         return
     paths = {}
-    for event in run.sources:
+    for event in sources:
         data = event["payload"]
-        if run.role in ("reviewer", "plan reviewer", "document reviewer") and event["event_type"] == "review_submitted":
+        if role in ("reviewer", "plan reviewer", "document reviewer") and event["event_type"] == "review_submitted":
             for finding in data.get("findings") or []:
                 if not isinstance(finding, dict):
                     continue
                 path, body = finding.get("path") or "", finding.get("body")
                 if isinstance(path, str) and isinstance(body, str) and body.strip():
                     yield event, path, body
-        elif run.role == "worker" and event["event_type"] == "file_changed":
-            path = data.get("path")
-            if isinstance(path, str) and path.strip() and path not in paths:
-                paths[path] = event
-                yield event, path, path
+        elif role == "worker" and (path := reports.changed_path(event)) and path not in paths:
+            paths[path] = event
+            yield event, path, path
     # A delayed file event can follow the publish. Check the whole path, not a filename
     # shared by two directories. A fallback summary says nothing beyond the file events.
-    for event in run.sources:
+    for event in sources:
         if not paths or event["event_type"] != "pull_request_summary":
             continue
         data = event["payload"]
-        if data.get("source") != "run" or not data.get("pr_url") or data["pr_url"] != run.task.get("pr_url"):
+        if data.get("source") != "run" or not data.get("pr_url") or data["pr_url"] != pr_url:
             continue
         text = data.get("text")
         if not isinstance(text, str):
@@ -450,12 +462,25 @@ def _items(run: Attempt) -> Iterator[tuple[dict, str, str]]:
                 yield event, path, text
 
 
-async def evidence(owner: str, start_event_id: str) -> list[dict]:
+def _reports(start: str, role: str, sources: list[dict], pr_url: str | None) -> dict[str, list[reports.Item]]:
+    """A run's result shares the private note's slot. A new plan during the work has its own."""
+    found = {}
+    if role == "worker":
+        found = reports.work(start, sources)
+    elif role == "planner":
+        found = reports.planning(start, sources)
+    result = [item for item in _items(role, sources, pr_url) if item[0]["event_type"] != "file_changed"]
+    if result:
+        found[start] = result
+    return found
+
+
+async def evidence(owner: str, start_event_id: str, *, report_key: str = "") -> list[dict]:
     """Numbered by the invitation in this order. A note or a run prompt is never its own evidence."""
     if not owner or owner != owners.asking():
         return []
     with db.session() as conn:
-        saved = _saved(conn, owner, start_event_id)
+        saved = _saved(conn, owner, start_event_id, report=bool(report_key))
     if not saved or not (run := await _verify(saved, collect=True)):
         return []
     facts = {
@@ -467,7 +492,13 @@ async def evidence(owner: str, start_event_id: str) -> list[dict]:
     }
     found: list[dict] = []
     seen: set[tuple[str, str]] = set()
-    for event, path, text in _items(run):
+    pr_url = run.task.get("pr_url")
+    items = (
+        _reports(run.start, run.role, run.sources, pr_url).get(report_key, [])
+        if report_key
+        else _items(run.role, run.sources, pr_url)
+    )
+    for event, path, text in items:
         pair = tools.excerpt(path, 300), tools.excerpt(text, 300)
         if pair not in seen:
             seen.add(pair)
@@ -477,29 +508,36 @@ async def evidence(owner: str, start_event_id: str) -> list[dict]:
     return found
 
 
-def _open(owner: str) -> list[dict]:
+def _runs(owner: str, *, recent: bool = False, changed: frozenset[str] = frozenset()) -> list[dict]:
     if not owner or owner != owners.asking():
         return []
     with db.session() as conn:
         rows = turns.rows(
             conn,
-            "SELECT start_event_id, run_id, task_id AS id, generation, started_at FROM chatroom.chat_run "
-            "WHERE owner = %s AND ended_at IS NULL ORDER BY task_id, started_at",
+            "SELECT start_event_id, run_id, task_id AS id, role, generation, started_at, ended_at "
+            "FROM chatroom.chat_run WHERE owner = %s AND (ended_at IS NULL OR (%s AND ended_at >= now() - %s)) "
+            "AND (%s OR task_id = ANY(%s)) "
+            "ORDER BY task_id, started_at",
             owner,
+            recent,
+            GRACE,
+            not changed,
+            list(changed),
         )
         owned = _owned(conn, owner, [row["id"] for row in rows])
     # A retry can be running already when we first see that the earlier workflow stopped.
     for row in rows:
         task = owned.get(row["id"])
-        row["current"] = (
+        row["eligible"] = (
             task is not None
             and task["generation"] == row["generation"]
             and row["started_at"] >= task["enabled_at"]
-            and _may_send(task)
+            and _may_send(task, row["started_at"])
             and row["start_event_id"] == stable_event_id(row["run_id"], "run_prompt", task["retries"] + 1)
         )
+        row["current"] = row["eligible"] and not row["ended_at"] and task["status"] == "running"
         if task:
-            row.update({k: task[k] for k in ("title", "name", "repo", "status_changed_at")})
+            row.update({k: task[k] for k in ("title", "name", "repo", "status_changed_at", "pr_url")})
     return rows
 
 
@@ -507,34 +545,41 @@ def active(owner: str) -> list[dict]:
     """Show a task once even when several candidates are working on it."""
     tasks = {
         row["id"]: {"id": row["id"], "repo": row["repo"], "title": credentials.redact(shown.task_name(row))[0]}
-        for row in _open(owner)
+        for row in _runs(owner)
         if row["current"]
     }
     return sorted(tasks.values(), key=lambda task: (task["repo"], task["id"]))
 
 
-async def refresh(owner: str) -> None:
-    """Expire presence in a single batch. Only an offer can add a start, never a timer or a late event."""
-    opened = _open(owner)
-    if not opened:
-        return
-    task_ids = [row["id"] for row in opened if row["current"]]
-    histories = await asyncio.to_thread(_history, task_ids, performance.RUN_EVENT_TYPES) if task_ids else {}
-    spans = {start: span for events in histories.values() for start, span in _spans(events).items()}
-    ended = {}
-    for row in opened:
+async def refresh(owner: str, changed: frozenset[str] = frozenset()) -> None:
+    """Follow live work. A summary can follow the end, but no event can register a missed start."""
+    runs = _runs(owner, recent=True, changed=changed)
+    task_ids = list({row["id"] for row in runs if row["eligible"]})
+    histories = await asyncio.to_thread(_history, task_ids, START + SOURCES) if task_ids else {}
+    ended, due = {}, []
+    for row in runs:
         start = row["start_event_id"]
+        events = histories.get((row["id"], row["run_id"]), [])
+        spans = _spans(events)
         span = spans.get(start)
-        if not row["current"] or not span or span.ended:
+        if not row["ended_at"] and (not row["current"] or not span or span.ended):
             ended[start] = span.ended_at if span else performance.time_of(row.get("status_changed_at"))
-    if ended:
-        with db.session() as conn:
-            store.lock(conn, owner)
-            changed = conn.execute(
+        if not row["eligible"] or not span or (span.ended_at and not _recent(row["started_at"], span.ended_at)):
+            continue
+        opening = next(event for event in events if event["event_id"] == start)
+        sources = list(_sources(events, opening, span, len(spans) == 1))
+        due.extend((start, key) for key in _reports(start, row["role"], sources, row["pr_url"]))
+    if not ended and not due:
+        return
+    with db.session() as conn:
+        room = store.lock(conn, owner)
+        count = turns.queue_notes(conn, room, due)
+        if ended:
+            count += conn.execute(
                 "UPDATE chatroom.chat_run r SET ended_at = CASE WHEN e.at >= r.started_at THEN e.at ELSE now() END "
                 "FROM unnest(%s::text[], %s::timestamptz[]) e(id, at) "
                 "WHERE r.owner = %s AND r.start_event_id = e.id AND r.ended_at IS NULL",
                 (list(ended), list(ended.values()), owner),
-            )
-            if changed.rowcount:
-                store.bump(conn, owner)
+            ).rowcount
+        if count:
+            store.bump(conn, owner)

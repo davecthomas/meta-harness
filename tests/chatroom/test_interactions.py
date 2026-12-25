@@ -1,5 +1,6 @@
 """A request wakes the real room. Only the model, code host and other services are fakes."""
 
+import asyncio
 import json
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -8,7 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg import Connection
 
-from meta_harness.chatroom import changes, model, repos, service
+from meta_harness import db, passes
+from meta_harness.chatroom import changes, jobs, model, notes, repos, service, store
 from meta_harness.config import skills
 from test_agents import LABELS, MODEL, OPENING, REPLY, TICKETS, Room
 from test_notes import REPO, SECRET, Records, records as records
@@ -202,6 +204,7 @@ def test_a_service_note_reaches_the_goal_owners_speaker_once_without_returning_r
     assert SECRET not in page.text + caplog.text + str(ask.await_args_list)
 
 
+@pytest.mark.parametrize("private_note", [True, False])
 @pytest.mark.parametrize(
     ("kind", "template", "role", "event", "payload"),
     [
@@ -222,7 +225,7 @@ def test_a_service_note_reaches_the_goal_owners_speaker_once_without_returning_r
         ),
     ],
 )
-def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
+async def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
     records: Records,
     conn: Connection,
     monkeypatch: pytest.MonkeyPatch,
@@ -231,6 +234,7 @@ def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
     role: str,
     event: str,
     payload: dict,
+    private_note: bool,
 ) -> None:
     records.planning(conn, kind)
     start = records.start("task", template)
@@ -245,10 +249,18 @@ def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
         http.headers["Authorization"] = "Bearer test-key"
         offer = http.post(f"{URL}/offer", json={**ids, "repo": REPO}).json()
         assert offer == {"start_event_id": start, "generation": 1}
-        records.add(event, payload)
-        records.end()
-        sent = http.post(f"{URL}/notes", json={**ids, **offer, "text": f"Private note {SECRET}"})
-        assert sent.status_code == 204 and not sent.content
+        report = records.add(event, payload)
+        wake = passes.Woken.by({**report, "goal_id": records.goal["id"]})
+        if private_note:
+            records.end()
+            sent = http.post(f"{URL}/notes", json={**ids, **offer, "text": f"Private note {SECRET}"})
+            assert sent.status_code == 204 and not sent.content
+        await jobs.follow(wake)
+        await jobs.follow(wake)
+        assert ask.await_count == 3
+        if not private_note:
+            assert http.get(f"{URL}/room", headers=owner).json()["tasks"][0]["id"] == records.task_id
+            assert not await records.send(start, "This must not buy another turn.")
         [latest] = http.get(f"{URL}/entries", headers=owner).json()["entries"]
         thread = http.get(f"{URL}/entries", params={"thread_of": latest["root_id"]}, headers=owner)
     first, reply = thread.json()["entries"]
@@ -262,3 +274,56 @@ def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
     assert "Private prompt" not in str(ask.await_args_list)
     assert "Private step" not in str(ask.await_args_list)
     assert SECRET not in thread.text + str(ask.await_args_list)
+
+
+async def test_live_events_start_and_continue_a_discussion_before_the_worker_finishes(
+    records: Records, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exercise the service's actual event subscription, without a private frame, a timer or a user post."""
+    records.start()
+    assert await records.offer()
+    first = {**OPENING, "text": "The worker plans to keep receipts across retries.", "note_type": "design choice"}
+    ask = AsyncMock(side_effect=[first, REPLY, {"tool": "quiet"}, {"tool": "quiet"}])
+    monkeypatch.setattr(model, "ask", ask)
+    monkeypatch.setattr(model, "status", lambda owner: {"model": "speaker", "problem": None})
+    monkeypatch.setattr(changes, "announce", AsyncMock())
+    monkeypatch.setattr(service.following, "start", lambda *args: [])
+    ready = asyncio.Event()
+    follow = jobs.follow
+
+    async def on_event(woken: passes.Woken) -> None:
+        if woken.by_timer:
+            ready.set()
+            return
+        await follow(woken)
+
+    monkeypatch.setattr(jobs, "follow", on_event)
+    app = service.create_app(service_keys={"test-key": "worker"}, follow=True)
+    step = {"step": f"Keep receipts across retries. {SECRET}", "status": "pending"}
+    with records.work.run():
+        async with app.router.lifespan_context(app):
+            await asyncio.wait_for(ready.wait(), timeout=5)
+            plan = records.add("plan_updated", {"steps": [step]})
+            passes.hear({**plan, "goal_id": records.goal["id"]})
+            await passes.settled()
+            assert ask.await_count == 3
+            with db.session() as conn:
+                [latest] = store.entries(conn, records.owner)["entries"]
+                opening, reply = store.entries(conn, records.owner, thread_of=latest["root_id"])["entries"]
+            assert opening["text"] == first["text"] and reply["text"] == REPLY["text"]
+            assert opening["seat"] != reply["seat"]
+            assert opening["source"]["run_id"] == records.run_id
+            assert opening["evidence"] == "Planned work: Keep receipts across retries. [redacted]"
+
+            repeated = records.add("plan_updated", {"steps": [{**step, "status": "in_progress"}]})
+            passes.hear({**repeated, "goal_id": records.goal["id"]})
+            await passes.settled()
+            assert ask.await_count == 3
+
+            records.add("file_changed", {"path": "receipt.py"})
+            changed = records.add("plan_updated", {"steps": [{**step, "status": "done"}]})
+            passes.hear({**changed, "goal_id": records.goal["id"]})
+            await passes.settled()
+            assert ask.await_count == 4 and "receipt.py" in ask.call_args.args[4]
+            assert SECRET not in str(ask.await_args_list)
+            assert notes.active(records.owner)[0]["id"] == records.task_id

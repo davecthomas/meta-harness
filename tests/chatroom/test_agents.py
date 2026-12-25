@@ -61,7 +61,8 @@ class Room:
         self.prepared.append(text)
         return outbound.trusted(text)
 
-    async def sources(self, owner: str, start_event_id: str) -> list[dict]:
+    async def sources(self, owner: str, start_event_id: str, *, report_key: str = "") -> list[dict]:
+        assert not report_key
         return list(self.evidence.get(start_event_id, []))
 
     def note(self, start: str, role: str = "worker") -> None:

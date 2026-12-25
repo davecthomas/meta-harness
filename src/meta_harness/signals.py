@@ -144,8 +144,21 @@ ROWS = (
     Row(
         "A plan is written, reviewed or approved",
         ("plan_updated", "plan_review_finished", "plan_approved"),
+        {"Chatroom recovery": "checks for a new approach in the worker's plan"},
         also="An approval makes the plan's tasks in the same request",
         owes=OWNER,
+    ),
+    Row(
+        "A run reports work or ends",
+        (
+            "issue_planned",
+            "plan_summarized",
+            "file_changed",
+            "review_submitted",
+            "pull_request_summary",
+            "attempt_finished",
+        ),
+        {"Chatroom recovery": "checks for new evidence the goal owner's architects can discuss"},
     ),
     Row(
         "A change to Muxxy waits for approval, is approved or is sent back",

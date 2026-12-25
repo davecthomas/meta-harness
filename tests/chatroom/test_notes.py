@@ -11,8 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg import Connection
 
-from meta_harness import clients, code_hosts, errors, migrations, owners
-from meta_harness.chatroom import agents, model, notes, repos, tools, voices
+from meta_harness import clients, code_hosts, errors, migrations, owners, passes
+from meta_harness.chatroom import agents, changes, jobs, model, notes, repos, tools, voices
 from meta_harness.events import pages
 from meta_harness.events.client import new_event, stable_event_id
 from meta_harness.outbound import credentials
@@ -598,3 +598,110 @@ async def test_a_reassigned_task_cannot_bring_a_run_to_another_room(records: Rec
     with Work.as_user(OPERATOR, "admin").run():
         assert not notes.active(OPERATOR)
         assert not await notes.evidence(OPERATOR, start)
+
+
+@pytest.fixture
+def listening(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    ask = AsyncMock(return_value={"tool": "quiet"})
+    monkeypatch.setattr(model, "ask", ask)
+    monkeypatch.setattr(model, "status", lambda _: {"problem": None, "model": "speaker", "day": {}, "month": {}})
+    monkeypatch.setattr(changes, "announce", AsyncMock())
+    return ask
+
+
+async def test_planning_can_raise_a_tradeoff_then_a_summary_before_the_attempt_ends(
+    records: Records, conn: Connection, listening: AsyncMock
+) -> None:
+    records.planning(conn, "")
+    records.start("task", "plan-v1")
+    assert await records.offer()
+    wake = passes.Woken(tasks=frozenset({records.task_id}))
+    records.add("issue_drafted", {"body": "Private draft."})
+    records.add("issue_planned", {"ref": "a", "decision": "keep", "reason": "Unchanged."})
+    await jobs.follow(wake)
+    listening.assert_not_awaited()
+    records.add("issue_planned", {"ref": "a", "decision": "split", "reason": "Separate storage from printing."})
+    await jobs.follow(wake)
+    listening.assert_awaited_once()
+    records.add("plan_summarized", {"summary": "Persist the receipt before printing."})
+    await jobs.follow(wake)
+    await jobs.follow(wake)
+    decision, summary = listening.await_args_list
+    assert "Separate storage from printing." in decision.args[4]
+    assert "Persist the receipt before printing." in summary.args[4]
+    assert "Private draft" not in str(listening.await_args_list)
+
+
+async def test_summary_after_presence_ends_requires_a_run_authored_report_for_the_same_pull_and_path(
+    records: Records, conn: Connection, listening: AsyncMock
+) -> None:
+    records.start()
+    assert await records.offer()
+    wake = passes.Woken(tasks=frozenset({records.task_id}))
+    records.add("file_changed", {"path": "api/receipt.py"})
+    records.end()
+    await jobs.follow(wake)
+    with records.work.run():
+        assert not notes.active(records.owner)
+    conn.execute("UPDATE tasks.task SET pr_url = 'pr:123' WHERE id = %s", (records.task_id,))
+    records.task = tasks.get(conn, records.task_id)
+    summary = {"source": "run", "pr_url": "pr:123", "text": "Keep the receipt ID in api/receipt.py."}
+    records.add("pull_request_summary", {**summary, "pr_url": "pr:456"})
+    records.add("pull_request_summary", {**summary, "source": "files"})
+    records.add("pull_request_summary", {**summary, "text": "Check receipt.py."})
+    await jobs.follow(wake)
+    listening.assert_not_awaited()
+    records.add("pull_request_summary", summary)
+    await jobs.follow(wake)
+    await jobs.follow(wake)
+    listening.assert_awaited_once()
+    assert json.loads(listening.call_args.args[4])["sources"][0]["text"] == summary["text"]
+
+
+async def test_a_live_plan_and_the_private_note_cannot_consume_each_others_turn(
+    records: Records, listening: AsyncMock
+) -> None:
+    start = records.start()
+    assert await records.offer()
+    wake = passes.Woken(tasks=frozenset({records.task_id}))
+    records.add("plan_updated", {"steps": [{"step": "Store receipts", "status": "in_progress"}]})
+    await jobs.follow(wake)
+    assert await records.send(start, "Two copies reached the printer.")
+    records.add("file_changed", {"path": "receipt.py"})
+    await jobs.follow(wake)
+    records.add("plan_updated", {"steps": [{"step": "Use a single receipt ID", "status": "in_progress"}]})
+    await jobs.follow(wake)
+    plan, note, revision = listening.await_args_list
+    assert "Store receipts" in plan.args[4]
+    assert json.loads(note.args[4])["note"] == "Two copies reached the printer."
+    assert "Use a single receipt ID" in revision.args[4] and "Two copies" not in revision.args[4]
+
+
+@pytest.mark.parametrize("change", ["cancel", "access", "owner", "generation", "provenance", "retry"])
+async def test_queued_work_is_verified_again_before_an_automatic_turn(
+    records: Records, conn: Connection, listening: AsyncMock, change: str
+) -> None:
+    records.start()
+    assert await records.offer()
+    records.add("plan_updated", {"steps": [{"step": "Store receipts", "status": "pending"}]})
+    with records.work.run():
+        await notes.refresh(records.owner)
+    assert conn.execute("SELECT state FROM chatroom.chat_turn WHERE owner = %s", (records.owner,)).fetchall() == [
+        ("queued",)
+    ]
+    if change == "cancel":
+        records.task, _ = tasks.set_status(conn, records.task_id, "canceled")
+    elif change == "access":
+        records.scope["visibility"] = "public"
+    elif change == "owner":
+        conn.execute("UPDATE planner.goal SET owner = %s WHERE id = %s", (OPERATOR, records.goal["id"]))
+    elif change == "generation":
+        conn.execute("UPDATE chatroom.chat_room SET generation = 2 WHERE owner = %s", (records.owner,))
+    elif change == "provenance":
+        records.history[0]["payload"]["repo"] = "other/repo"
+    else:
+        conn.execute("UPDATE tasks.task SET retries = 1 WHERE id = %s", (records.task_id,))
+        records.task = tasks.get(conn, records.task_id)
+    with records.work.run():
+        await agents.run(records.owner, "user")
+    listening.assert_not_awaited()
