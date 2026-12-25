@@ -173,7 +173,6 @@ function CostModel({ model, basis }: { model: ServersModel; basis: Scale }) {
                 data-servers={r.servers}
                 className="mh-scale-servers"
                 style={{
-                  gap: "var(--mantine-spacing-md)",
                   alignItems: "center",
                   padding: "8px 10px",
                   borderRadius: 8,
