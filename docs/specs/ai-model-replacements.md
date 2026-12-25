@@ -97,6 +97,8 @@ Amounts use `display.money` (`console/src/display.ts`). An embedding model shows
 - **Offer active models** that can do the old model's work and come from a provider already on in Allowed models.
   A provider is on if the saved list includes at least one of its models. Mark a new choice that would join the
   list as "Adds to allowed models". If no model qualifies, say why and point to Allowed models.
+- If any coding tier uses the old model, its replacement needs its own output limit under Part 1.
+  Check this before showing a suggestion and again when saving.
 - **Leave every row blank.** Show the gateway's suggestion first and mark it "Suggested" only if it qualifies.
   Offer "Remove from allowed" only for a model nothing uses. Never select a replacement or removal in advance.
 - **Replace models** sends only the rows the sysadmin filled in. Clearing a choice leaves that model alone.
@@ -210,7 +212,9 @@ console/src/features/help/topics.ts, deploy/shipped_models.py, .github/workflows
   A list that has both keeps the first. A tier keeps two pairs that differ only in profile. An unused model leaves
   `allowed`.
 - The route refuses a replacement that is not active, is of the wrong kind or breaks a check, and saves nothing.
-  Removing the last usable embedding model fails even if no job names it. When the only embedding and voice
+- A suggested text model without its own limit can replace a report writer. If a coding tier also uses the old
+  model, the panel leaves that suggestion out and the route refuses it.
+- Removing the last usable embedding model fails even if no job names it. When the only embedding and voice
   models both retire, fixing either one first works. The other still needs attention.
 - With a suggestion and an unused model on screen, the button starts off. Picking one replacement sends only
   that row. Clearing it disables the button again. Removing an unused model takes an explicit choice.
