@@ -3,9 +3,8 @@
 Part 2 of 2. It needs Part 1, [Global AI catalog](ai-model-catalog.md), built first: the gateway's catalog kept in
 `config.model_catalog`, and the one allowed list.
 
-Providers withdraw models. The page lists each allowed model that is deprecated or sunsetted. A model that is not
-allowed is not listed. For each row, the sysadmin picks a replacement that is not deprecated and not sunsetted. One
-save applies the rows they filled in.
+Providers withdraw models. The page lists only allowed models that are deprecated or sunsetted. The sysadmin
+chooses active replacements from providers they have turned on. One save applies only the choices they made.
 
 Sunsetted means the sunset date has passed (`overdue`) or the provider has withdrawn the model (`retired`).
 
@@ -86,20 +85,19 @@ with its row.
 | Model | Its name |
 | Stops working | The date, "No date given", "Was due Dec 1, 2026", or "No longer works" |
 | Used by | Each job, tier and classifier that names it, or "Nothing" |
-| Replace with | A select, with the gateway's replacement already picked |
-| Price per 1M tokens | Now, and after: "$5.00 in, $25.00 out → $4.00 in, $20.00 out" |
+| Replace with | "Pick a model" until the sysadmin chooses one |
+| Price per 1M tokens | The current price, then both prices once the sysadmin picks a replacement |
 
 Amounts use `display.money` (`console/src/display.ts`). An embedding model shows its input price only. Dates in
 "Stops working" use `display.date` from `console/src/display.ts`.
 
-- **What the select offers:** every model in the catalog that is not deprecated and not sunsetted, and that can do all
-  the work the old one does. The gateway's replacement is first and marked "suggested" only when it is one of those.
-  A deprecated or sunsetted suggestion is not offered and is not picked. The list includes models that are not allowed
-  yet, since a replacement often isn't. With no suggestion, nothing is picked and the row says "Pick a model".
-- **"Keep for now"** is also a choice, for a model that is `deprecated` or `overdue`.
-- **A model nothing uses** starts on "Remove from allowed".
-- **One button, "Replace models",** saves every row that has a choice other than Keep for now. It is off while no row
-  has one. A row with no pick stays as it is and stops nothing.
+- **Offer active models** that can do the old model's work and come from a provider already on in Allowed models.
+  A provider is on if the saved list includes at least one of its models. Mark a new choice that would join the
+  list as "Adds to allowed models". If no model qualifies, say why and point to Allowed models.
+- **Leave every row blank.** Show the gateway's suggestion first and mark it "Suggested" only if it qualifies.
+  Offer "Remove from allowed" only for a model nothing uses. Never select a replacement or removal in advance.
+- **Replace models** sends only the rows the sysadmin filled in. Clearing a choice leaves that model alone.
+  Disable the button while no row has a choice.
 - Rows sort as the needs do, then by date.
 
 `GET /v1/config/ai-models` gains `to_replace` on the response `page()` already returns, and keeps each job's name and
@@ -109,16 +107,18 @@ what it does. The page works out no row by itself. A person who can only read th
 needs the change level on `ai_models`. The path stays under `/v1/config/ai-models`, which is already that area. The
 server makes the change, so it always starts from the active version:
 
-1. `store.change`, a new function, takes the kind's lock, reads the active version, applies the change, runs the
-   checks a save runs, and inserts one version. Its note reads "Replaced claude-opus-4-5 with claude-opus-5-5." Two
-   people who press at once make two versions, and neither loses the other's.
+1. `store.change` takes the kind's lock and reads the active version. Check each choice against that version and
+   the latest kept catalog, using the same rules that build `to_replace`. The old model must still have a row.
+   The replacement must still qualify, or the model must still be unused for a removal. If any choice no longer
+   fits, refuse the whole save and say why beside that row.
 2. `ai_models.replaced(document, replacements)`, a pure function, makes the change:
    - The new model takes the old one's place in each list. A coding tier's pair keeps its harness profile. A
      classifier keeps its timeout.
    - A job's list that then names a model twice keeps the first. A tier keeps the first of two pairs with the same
      profile and model. Two pairs with the same model and different profiles both stay.
    - The new model joins `allowed`, and the old one leaves it.
-3. The answer is the saved version. A refusal lists each reason beside the row it is about, and saves nothing. For
+3. Run the usual save checks, insert one version and return it. Its note lists the changes, for example
+   "Replaced claude-opus-4-5 with claude-opus-5-5." A refusal lists each reason beside its row and saves nothing. For
    example, `one_provider` refuses a swap that leaves a pull request with no second model of its author's provider.
    Part 1's check protects the last usable model of each required kind. If the only voice and embedding models
    both retire, replacing either one can go ahead. The other stays on the panel.
@@ -197,7 +197,10 @@ console/src/features/help/topics.ts, deploy/shipped_models.py, .github/workflows
 - The route refuses a replacement that is not active, is of the wrong kind or breaks a check, and saves nothing.
   Removing the last usable embedding model fails even if no job names it. When the only embedding and voice
   models both retire, fixing either one first works. The other still needs attention.
-- The panel shows the server's rows, picks the suggestion, sends nothing for Keep for now, and shows a refusal beside
-  its row.
+- With a suggestion and an unused model on screen, the button starts off. Picking one replacement sends only
+  that row. Clearing it disables the button again. Removing an unused model takes an explicit choice.
+- A disabled provider's models never appear, even as suggestions. If a sysadmin disables the provider after
+  another opens the panel, the server refuses the stale choice and saves nothing. It also refuses to remove
+  a model a job now uses. Two simultaneous replacements of different models both take effect when still valid.
 - `shipped_models.py` fails on a retired model in each of the three files, and warns on a deprecated one and on any in
   `other_harnesses.json`. The daily job opens its issue when a shipped model is retired.
