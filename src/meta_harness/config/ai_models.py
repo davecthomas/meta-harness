@@ -327,8 +327,14 @@ def known_for(job: Job) -> set[str]:
 
 
 def known_for_tiers() -> set[str]:
-    """The models the gateway lists for a harness run."""
-    return _known(catalog.current(), "completions")
+    """The text models with their own coding output limits."""
+    return _tier_choices(catalog.current())
+
+
+def _tier_choices(current: catalog.Catalog | None) -> set[str]:
+    if current is None:
+        return set()
+    return {name for name in _known(current, "completions") if current.models[name].coding_output_limit is not None}
 
 
 def known() -> set[str]:
@@ -652,7 +658,7 @@ def page(current: catalog.Catalog | None) -> dict[str, Any]:
             for j in JOBS
         ],
         "known": sorted({name for names in by_kind.values() for name in names}),
-        "router_known": {"classifiers": by_kind["classification"], "tiers": by_kind["completions"]},
+        "router_known": {"classifiers": by_kind["classification"], "tiers": sorted(_tier_choices(current))},
         # The embedding model in use when the document names none: the deployment's file's.
         "embedding": str(((planner_file().get("planning") or {}).get("similar_goals") or {}).get("model") or ""),
     }

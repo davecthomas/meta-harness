@@ -3,6 +3,7 @@
 import json
 from dataclasses import replace
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -115,4 +116,16 @@ def test_a_bad_output_limit_stops_the_worker_with_its_name(tmp_path, monkeypatch
     monkeypatch.setattr(routing, "OUTPUT_LIMITS_PATH", path)
 
     with pytest.raises(routing.CandidateError, match=name.replace(".", r"\.")):
+        routing.validate()
+
+
+def test_file_only_tiers_cannot_use_the_default_output_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MH_CONFIG_SOURCE", "file")
+    tiers = json.loads((REPO_ROOT / "config" / "models.json").read_text())["router"]
+    monkeypatch.setattr(routing, "_file_router", lambda: routing._versioned_router(1, json.dumps(tiers)))
+    path = tmp_path / "output_limits.json"
+    path.write_text(json.dumps({"default": 8192, "models": {}}))
+    monkeypatch.setattr(routing, "OUTPUT_LIMITS_PATH", path)
+
+    with pytest.raises(routing.CandidateError, match=r"tier easy: set a limit for .* in output_limits\.json"):
         routing.validate()

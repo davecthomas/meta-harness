@@ -18,6 +18,7 @@ def _work(document: dict[str, Any]) -> dict[str, dict[str, str]]:
         kind, names = uses[label]
         if label.startswith("tier "):
             label = f"the {label.removeprefix('tier ')} tier"
+            kind = "coding"
         elif label == "the classifiers":
             label = "the classifier"
         for name in names:
@@ -44,8 +45,13 @@ class _Row:
         if choice.provider not in self.providers:
             return f"Turn on {choice.provider} in Allowed models first, or pick another model."
         # For an unused model, preserve the kinds of work it allowed.
-        required = self.uses.values() if self.uses else self.model.kinds
-        if not set(required).issubset(choice.kinds):
+        required = set(self.uses.values() or self.model.kinds)
+        if "coding" in required:
+            if choice.coding_output_limit is None:
+                return f"{choice.name} has no coding output limit. Pick another model."
+            required.remove("coding")
+            required.add("completions")
+        if not required.issubset(choice.kinds):
             return f"{choice.name} cannot do the same work. Pick another model."
         return None
 

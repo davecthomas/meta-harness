@@ -186,6 +186,22 @@ def test_a_suggested_model_that_loses_active_status_cannot_be_saved(model_catalo
     assert err.value.reasons[0].startswith(f"{OLD}:") and "active" in err.value.reasons[0]
 
 
+def test_a_suggestion_without_a_limit_stops_qualifying_when_a_tier_uses_the_old_model(model_catalog: Catalog) -> None:
+    model_catalog.models[FLASH] = replace(model_catalog.models[FLASH], coding_output_limit=None)
+    document = {"allowed": [GEMINI, NEW], "jobs": {"report": {"models": [GEMINI]}}}
+    (row,) = to_replace(document, model_catalog)
+    assert row["choices"][0]["name"] == FLASH
+    assert replaced(document, {GEMINI: FLASH}, model_catalog)[0]["jobs"]["report"]["models"] == [FLASH]
+
+    active = {**document, "router": {"tiers": [{"name": "easy", "models": [f"harness:p/{GEMINI}"]}]}}
+    (row,) = to_replace(active, model_catalog)
+    choices = {choice["name"] for choice in row["choices"]}
+    assert FLASH not in choices and NEW in choices
+    with pytest.raises(inbound.Refused) as err:
+        replaced(active, {GEMINI: FLASH}, model_catalog)
+    assert err.value.reasons == [f"{GEMINI}: {FLASH} has no coding output limit. Pick another model."]
+
+
 def test_rows_left_blank_stay_as_they_were(model_catalog: Catalog) -> None:
     document = {"allowed": [OLD, VOICE], "jobs": {"talk": {"models": [VOICE]}}}
 

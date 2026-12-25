@@ -180,6 +180,14 @@ first versions.
   in use become that list on read. Only the order saved for each job decides what runs. A save, rollback or
   replacement cannot remove the last usable text model, embedding model, voice model or classifier. It cannot
   give a retired model a new use. A missing name or a passed sunset date alone does not mean a model has retired.
+- A coding tier needs a limit for each model's reply, including fallbacks. `run_service/routing.py` reads
+  `config/output_limits.json` for the worker and the catalog. The default still covers other jobs and older runs.
+  The tier picker, replacements, saves and rollbacks require the model's own entry. The catalog shows
+  `coding_output_limit` as null for a text model without one. Other jobs can still choose it.
+  When adding a limit, check the provider's maximum for that model. Muxxy uses
+  [Anthropic's recommended 64,000 for coding](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence),
+  [Google's synchronous limit](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash) and
+  [OpenAI's per-model maximum](https://developers.openai.com/api/docs/models).
 - The same pass checks the models in use even after a failed read. When a provider deprecates a model, its sunset
   passes or it retires, `config/model_alerts.py` sends `model_standing_changed` to the event service before recording
   what it told sysadmins in `config.model_told`. Sysadmins get an Inbox notice and, from 30 days before sunset

@@ -11,6 +11,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, ValidationError
 
 from meta_harness import db, environment, errors, passes, remote, retrying
+from meta_harness.run_service import routing
 
 # A gateway capability alone does not mean Muxxy can use every engine that offers it.
 ENGINES: dict[str, tuple[str, set[str] | None]] = {
@@ -86,6 +87,7 @@ class Model:
     output_per_1m: str | None = None
     hidden: bool = False
     selectable: bool = True
+    coding_output_limit: int | None = None
 
     @property
     def standing(self) -> str:
@@ -139,6 +141,7 @@ def parse(document: Any, read_at: datetime | None = None) -> Catalog:
     except ValidationError as err:
         raise BadCatalog("The gateway returned an invalid model catalog. Check the gateway version.") from err
     listed = {(e.capability, e.engine): e for e in answer.engines}
+    _, coding_limits = routing.output_limits()
     engines = []
     models: dict[str, Model] = {}
     for e in answer.engines:
@@ -163,6 +166,8 @@ def parse(document: Any, read_at: datetime | None = None) -> Catalog:
                 if not source or source.provider != entry.provider:
                     raise BadCatalog(f"The gateway lists {entry.model} without a matching {engine} engine.")
                 row = _model(entry, use, engine, kind)
+                if kind == "completions":
+                    row = replace(row, coding_output_limit=coding_limits.get(entry.model))
                 # Keep unpriced text visible to alerts, but never offer it through a second use as a classifier.
                 seen.add(kind)
                 if old := models.get(row.name):
