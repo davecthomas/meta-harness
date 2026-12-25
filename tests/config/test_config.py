@@ -1098,6 +1098,18 @@ def test_a_replacement_no_longer_active_since_the_page_opened_is_refused(client,
     assert client.get(MODELS).json()["version"] == 1
 
 
+def test_a_swap_that_removes_the_only_other_reviewer_names_the_row_and_saves_nothing(
+    client: TestClient, model_catalog: catalog.Catalog
+) -> None:
+    old = "claude:claude-opus-5-5"
+    model_catalog.models[old] = dataclasses.replace(model_catalog.models[old], status="deprecated")
+    result = client.post(REPLACE, json={"replacements": {old: "claude:claude-sonnet-5-5"}})
+    assert result.status_code == 422, result.text
+    assert result.json()["detail"]["reasons"][0].startswith(f"{old}: Review a pull request has no other")
+    assert client.get(MODELS).json()["version"] == 1
+    assert not client.events.events
+
+
 def test_the_provider_must_still_be_allowed_when_the_swap_saves(client, expiring):
     other = "voyage:voyage-4"
     before = client.get(MODELS).json()["document"]
@@ -1366,7 +1378,7 @@ def test_no_catalog_blocks_model_changes_including_make_active(
     assert client.put(path, json={"document": edited}).status_code == 200
     monkeypatch.setattr(catalog, "current", lambda conn=None: None)
     assert client.get(path).json()["document"] == edited
-    assert ai_models.page()["known"] == []
+    assert client.get(PAGE).json()["known"] == []
     refused = client.put(path, json={"document": first})
     rollback = client.post(f"{path}/rollback", json={"version": 1})
     assert refused.status_code == rollback.status_code == 422

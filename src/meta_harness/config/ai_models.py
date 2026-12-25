@@ -633,9 +633,8 @@ def with_model(job: str, settings: dict[str, Any]) -> dict[str, Any]:
     return {**settings, "engine": engine, "model": model}
 
 
-def page() -> dict[str, Any]:
+def page(current: catalog.Catalog | None) -> dict[str, Any]:
     """Each job and its kind of work, plus the model lists an older console reads."""
-    current = catalog.current()
     by_kind = {kind: sorted(_known(current, kind)) for kind in REQUIRED}
     return {
         "jobs": [

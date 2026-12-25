@@ -43,7 +43,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
 from meta_harness import owners, spoken
-from meta_harness.config import advanced, ai_models, catalog, images, programs, skills, store
+from meta_harness.config import advanced, ai_models, catalog, images, programs, replacements, skills, store
 from meta_harness.config.classifiers import classifier_engines
 from meta_harness.config.kinds import (
     GOAL_SPEND_CEILING_USD,
@@ -189,7 +189,7 @@ def router(
 
     @api.get("/v1/config/models")
     def models(who: str = Depends(operator)) -> dict:
-        """Every priced completions model a tier candidate can name, as <engine>:<model>."""
+        """Prices the installed library can compare for Other harnesses."""
         return {"models": comparison_models()}
 
     @api.get("/v1/config/embedding-models")
@@ -221,10 +221,9 @@ def router(
     @api.get("/v1/config/ai-models")
     def every_model(who: str = Depends(operator)) -> dict:
         """Every model Muxxy uses, by job, as the services read them now (ai_models.py)."""
-        from meta_harness.config import replacements
-
         _, document = store.active_document("ai_models")
-        return {**ai_models.page(), "to_replace": replacements.to_replace(document, catalog.current())}
+        current = catalog.current()
+        return {**ai_models.page(current), "to_replace": replacements.to_replace(document, current)}
 
     @api.post(
         "/v1/config/ai-models/replace",
@@ -234,7 +233,6 @@ def router(
     )
     def replace_models(body: ReplaceIn, who: str = Depends(operator)) -> dict:
         """Apply only explicit choices, checking them again under the active version's lock."""
-        from meta_harness.config import replacements
 
         def update(document: dict[str, Any], kept: catalog.Catalog | None) -> tuple[dict[str, Any], str]:
             proposed, note = replacements.replaced(document, body.replacements, kept)
@@ -245,6 +243,10 @@ def router(
             with pool().connection() as conn:
                 saved = store.change(conn, "ai_models", who, update)
         except ConfigError as err:
+            # A tier or review rule can reject an otherwise valid pick. Show it beside the chosen row.
+            if len(body.replacements) == 1:
+                old = next(iter(body.replacements))
+                raise inbound.Refused([f"{old}: {reason}" for reason in err.reasons]) from err
             raise inbound.Refused(err.reasons) from err
         changed("ai_models", saved, who)
         return saved

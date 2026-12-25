@@ -51,22 +51,12 @@ def _speech() -> dict[tuple[str, str], str]:
     return {("openai", model): OpenAI.PROVIDER_ENGINE_TOKEN for model in OpenAI.SUPPORTED_SPEECH_TO_SPEECH_MODELS}
 
 
-def _choices(kind: str) -> list[dict[str, Any]]:
+def embedding_catalog() -> list[dict[str, Any]]:
+    """Keep the picker working for consoles opened before the shared catalog shipped."""
     kept = gateway.current()
     if not kept:
         return []
-    return _by_name([m.served() for m in kept.models.values() if kind in m.kinds and m.selectable])
-
-
-def speech_catalog() -> list[dict[str, Any]]:
-    """The models a spoken conversation can use."""
-    return _choices("speech")
-
-
-def embedding_catalog() -> list[dict[str, Any]]:
-    """Every priced embedding model, as `<engine>:<model>` with its lifecycle status, by engine then name: what
-    the similar-goals setting is picked from."""
-    return _choices("embedding")
+    return _by_name([m.served() for m in kept.models.values() if "embedding" in m.kinds and m.selectable])
 
 
 def catalog() -> list[dict[str, Any]]:

@@ -258,8 +258,8 @@ def test_talking_takes_one_speech_model_and_no_other_kind():
     assert any("Plan a goal" in r and spoken[0] in r for r in ai_models.check(document, OTHERS))
 
 
-def test_the_page_tells_which_models_fit_each_job():
-    jobs = {j["key"]: set(j["known"]) for j in ai_models.page()["jobs"]}
+def test_the_page_tells_which_models_fit_each_job(model_catalog: catalog.Catalog) -> None:
+    jobs = {j["key"]: set(j["known"]) for j in ai_models.page(model_catalog)["jobs"]}
 
     assert "openai:text-embedding-3-small" in jobs["similar_goals"]
     assert "openai:text-embedding-3-small" not in jobs["plan"]
