@@ -113,6 +113,7 @@ const JOBS: [string, string][] = [
   ["health_check", "Check a System health problem"],
   ["similar_goals", "Find similar goals"],
   ["talk", "Talk with Muxxy"],
+  ["chatroom", "Agent Chat"],
 ];
 
 // The targets of every job's reasons: its row and its allowed list. AiModelsView shows them together when the
@@ -253,20 +254,19 @@ export function reasonTarget(kind: ConfigKind, document: Record<string, any>, re
   if (kind === "other_harnesses") {
     return reason.match(/^(harnesses\.\d+(\.\w+)?) /)?.[1] ?? null;
   }
-  // Machine prices: as other harnesses, "machines.2.usd_per_hour", or the region.
+  // Machine prices: as other harnesses, "machines.2.usd_per_hour", or the region or the disk's price.
   if (kind === "machine_prices") {
-    return reason.match(/^(machines\.\d+(\.\w+)?|region) /)?.[1] ?? null;
+    return reason.match(/^(machines\.\d+(\.\w+)?|region|disk_usd_per_gb_month) /)?.[1] ?? null;
   }
   // Trust: each reason starts with the setting it is about.
   if (kind === "trust") {
     return TRUST_FIELDS.find((key) => reason.startsWith(`${key} `)) ?? null;
   }
   // Advanced: each reason starts with its setting's key (`check` in config/advanced.py), or "<key>.<size>" for one
-  // size of a size setting, which goes on that size's field. One about how settings fit each other starts with the
-  // words the setting names (`refused`).
+  // size of a size setting, which goes on that size's field.
   if (kind === "advanced") {
     const settings = ADVANCED_SECTIONS.flatMap((section) => section.settings);
-    const key = settings.find((setting) => reason.startsWith(`${setting.key} `) || reason.startsWith(`${setting.key}:`) || reason.startsWith(`${setting.key}.`) || (setting.refused && reason.startsWith(setting.refused)))?.key;
+    const key = settings.find((setting) => reason.startsWith(`${setting.key} `) || reason.startsWith(`${setting.key}:`) || reason.startsWith(`${setting.key}.`))?.key;
     if (!key) return null;
     return reason.match(new RegExp(`^(${key}\\.\\w+) `))?.[1] ?? key;
   }

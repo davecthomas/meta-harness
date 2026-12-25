@@ -29,12 +29,34 @@
  * not cover, reported in a `plan_summarized` event. Neither writes anywhere else.
  */
 
+import type { Tool } from "@earendil-works/pi-ai";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 export const OWNED_TOOLS = ["submit_review", "update_plan", "create_issue", "plan_issue", "plan_summary", "blocked", "needs_work"] as const;
 /** The planning tools a profile gets with create_issue, without naming them. */
 export const PLANNING_TOOLS = ["plan_issue", "plan_summary"] as const;
+
+export const NOTE_LIMIT = 300;
+const NOTE_INSTRUCTIONS =
+	" If you made a design choice, found a surprise or have a question worth keeping, add a chat note. " +
+	"Say what happened and why it matters. Skip routine progress. Never make another call just to send a note.";
+
+export type NoteTool = "update_plan" | "submit_review" | "plan_summary";
+
+/** Only the chosen tool's declaration for this run changes. pi still validates the original arguments. */
+export function offerChatNote(tool: Tool, selected?: NoteTool): Tool {
+	if (tool.name !== selected) return tool;
+	const schema = { submit_review: ReviewSchema, update_plan: PlanSchema, plan_summary: PlanSummarySchema }[selected];
+	return {
+		...tool,
+		description: tool.description + NOTE_INSTRUCTIONS,
+		parameters: Type.Object({
+			...schema.properties,
+			chat_note: Type.Optional(Type.String({ minLength: 1, maxLength: NOTE_LIMIT, description: "Plain text only." })),
+		}),
+	};
+}
 
 export interface PlanStep {
 	step: string;

@@ -353,6 +353,10 @@ def test_a_workflow_records_the_type_of_an_error_it_did_not_decide_as_its_cause(
         {"cause": "NoModelKey"},
     )
     assert workflows._error_kind(RuntimeError("anything else")) == ("run_error", {})
+    # A failure of before this was sent, and one that carries something else.
+    for details in ((), ("text",), ({"permissions": "all"},)):
+        lacks = ApplicationError("no permission", *details, type="GrantMissing")
+        assert workflows._error_kind(lacks) == ("run_error", {"cause": "GrantMissing"})
 
 
 def test_a_cause_names_its_diagnosis_whatever_the_reason_says():

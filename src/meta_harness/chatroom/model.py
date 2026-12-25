@@ -1,0 +1,192 @@
+"""The Chatroom job. Each turn uses the order its owner confirmed, on that owner's keys.
+
+The room serializes turns for an owner. The ledger counts the costs the gateway reports, so a call already
+under way can take a balance past zero. A writing check never buys another call.
+"""
+
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+from jsonschema import Draft202012Validator
+
+from meta_harness import ai, charter, errors, outbound, owners, prompts, spend, user_keys
+from meta_harness.chatroom import voices
+from meta_harness.config import ai_models
+from meta_harness.outbound import rules as writing_rules
+from meta_harness.planner import user_keys_api
+from meta_harness.run_service import routing
+from meta_harness.work import Work
+
+JOB = "chatroom"
+NO_MODEL = "Ask a sysadmin to choose a model for Agent Chat in Configuration."
+MODEL_CHANGED = "The Agent Chat model list changed. Check the new order before turning agents on again."
+PURPOSES = (JOB, "writing.chatroom")
+DAY = spend.limit(
+    spend.Limit(
+        name="chatroom day",
+        says="your Agent Chat",
+        window_says="today (UTC)",
+        raise_it="Try again tomorrow (UTC).",
+        purposes=PURPOSES,
+        since=spend.day,
+        most=lambda: Decimal("1"),
+        per_payer=True,
+    )
+)
+MONTH = spend.limit(
+    spend.Limit(
+        name="chatroom month",
+        says="your Agent Chat",
+        window_says="this month (UTC)",
+        raise_it="Try again next month (UTC).",
+        purposes=PURPOSES,
+        since=spend.month,
+        most=lambda: Decimal("5"),
+        per_payer=True,
+    )
+)
+
+
+def _valid(models: list[str]) -> bool:
+    """Require distinct, listed models backed by personal keys."""
+    known = ai_models.known_for(ai_models.BY_KEY[JOB])
+    return (
+        bool(models)
+        and len(set(models)) == len(models)
+        and all(m in known and routing.provider_of(m.partition(":")[0]) for m in models)
+    )
+
+
+def _filed() -> list[str]:
+    """The shipped order, checked even if the file changes while the service is running."""
+    try:
+        planner = ai_models.planner_file()
+        if not isinstance(planner.get("job_fallbacks", {}).get(JOB, []), list):
+            raise ValueError
+        filed = ai_models.chatroom_defaults(planner)
+        if not _valid(filed):
+            raise ValueError
+        return filed
+    except (AttributeError, KeyError, TypeError, ValueError, FileNotFoundError) as err:
+        raise ai.NoModel("Check the Agent Chat models and fallbacks in config/planner.json.") from err
+
+
+def check_settings() -> None:
+    """Check the shipped choice for older deployments and set up personal profiles at service startup."""
+    _filed()
+    user_keys.backend()
+    user_keys.install(user_keys_api.resolve, user_keys_api.job_profile, user_keys_api.providers_of)
+
+
+def _owner(owner: str) -> str:
+    owner = (owner or "").strip().lower()
+    if not owner or owners.is_system(owner) or owners.is_service_actor(owner) or owners.asking() not in (None, owner):
+        raise errors.NotNow("Sign in to use Agent Chat.")
+    return owner
+
+
+def _models() -> list[str]:
+    """Only a missing job inherits the file's order. A saved empty list turns agents off."""
+    filed = _filed()
+    chosen = ai_models.call_models(JOB)
+    if chosen is None:
+        return filed
+    if not _valid(chosen):
+        raise ai.NoModel(NO_MODEL)
+    return chosen
+
+
+def _confirmation(models: list[str]) -> str:
+    """Keep existing one-model consent. Every fallback and its position must appear in a new confirmation."""
+    return models[0].partition(":")[2] if len(models) == 1 else ", ".join(models)
+
+
+def _usable(owner: str, models: list[str]) -> list[str]:
+    """Skip providers without a personal key. A cached standing alone cannot prove a key is still there."""
+    if not user_keys.enabled():
+        raise user_keys.NoKeys("Agent Chat needs personal model keys. Ask a sysadmin to enable them.")
+    usable = ai_models.for_providers(models, list(user_keys_api.held(owner)))
+    if usable and user_keys_api.standing(owner) == user_keys_api.PROFILE:
+        return usable
+    providers = dict.fromkeys(routing.provider_of(m.partition(":")[0]) for m in models)
+    names = " or ".join(user_keys.NAMES[p] for p in providers if p)
+    raise user_keys.NoKeys(f"Add a key for {names} in Settings to use agents.")
+
+
+def status(owner: str) -> dict:
+    """The owner's model and UTC balances. A settings or key problem leaves the notebook usable."""
+    owner = _owner(owner)
+    now = datetime.now(UTC)
+    result: dict = {"model": "", "problem": None, "invalid": False}
+    with Work.as_user(owner).run() as work:
+        try:
+            models = _models()
+            result["model"] = _confirmation(models)
+            _usable(owner, models)
+            if not ai.gateway_configured():
+                raise ai.NoModel("Ask a sysadmin to set up model calls for Agent Chat.")
+        except (ai.NoModel, user_keys.NoKeys) as err:
+            result["invalid"] = True
+            result["problem"] = str(err)
+        except Exception:  # noqa: BLE001 - never report a key store's details to the room
+            result["problem"] = "Muxxy couldn't check your Agent Chat settings. Try again."
+        for period, rule, reset in (
+            ("day", DAY, spend.day(now) + timedelta(days=1)),
+            ("month", MONTH, spend.month(spend.month(now) + timedelta(days=31))),
+        ):
+            limit = rule.most()
+            assert limit is not None
+            try:
+                left = max(Decimal(0), limit - rule.total(work, now))
+            except Exception:  # noqa: BLE001 - no available balance until the ledger can be read
+                left = Decimal(0)
+                result["problem"] = result["problem"] or "Muxxy couldn't check your Agent Chat budget. Try again."
+            result[period] = {"limit_usd": float(limit), "remaining_usd": float(left), "resets_at": reset.isoformat()}
+    return result
+
+
+async def ask(owner: str, role: str, repo: str, confirmed_model: str, prompt: str, schema: dict) -> dict:
+    """Ask once for a name or a turn. The caller supplies the room's checked records and response schema."""
+    owner = _owner(owner)
+    with Work.as_user(owner, role).paid_by(owner).about(repo).run() as work:
+        models = _models()
+        if _confirmation(models) != confirmed_model:
+            raise errors.NotNow(MODEL_CHANGED)
+        usable = _usable(owner, models)
+        if "names" in schema.get("properties", {}):
+            system = prompts.render("chatroom-name")
+        else:
+            architects = "\n".join(f"{voice}: {voices.instructions(voice)}" for voice in voices.VOICES)
+            system = prompts.render("chatroom-turn", architects=architects)
+        records = prompts.render("chatroom-input", records=prompt)
+        try:
+            with user_keys.confirmed_chat_models(usable):
+                answer = await ai.ask(
+                    work,
+                    JOB,
+                    usable[0],
+                    writing_rules.after(charter.after(system)),
+                    records,
+                    schema,
+                    purpose=JOB,
+                    max_input_tokens=8192,
+                    max_tokens=256,
+                )
+        except ai.AiError as err:
+            # The gateway can repeat part of a private prompt in its refusal.
+            if not err.sent:
+                raise
+            raise ai.AiError("The Agent Chat model couldn't answer.", status=err.status) from None
+        if not Draft202012Validator(schema).is_valid(answer.data):
+            raise ai.AiError("The Agent Chat model gave an invalid answer.")
+        return answer.data
+
+
+async def prepare(text: str) -> outbound.Checked:
+    """Redact a speaker's words and withhold them if the local writing check fails."""
+    return await outbound.prepare(
+        text,
+        outbound.Context(
+            outbound.OWN, outbound.COMMENT, outbound.GENERATED, redact=True, reader=outbound.ENGINEER, scan_only=True
+        ),
+    )

@@ -231,6 +231,30 @@ def sandbox_ceiling() -> int | None:
     return int(raw)
 
 
+def most_sandboxes() -> int | None:
+    """The most task sandboxes the servers can run together, which is the most a task policy may ask for: what the main
+    server holds and what each added one does. One that does not answer now counts until it is removed, so its trouble
+    makes no saved policy too large. None when the deployment sets no ceiling (`sandbox_ceiling`).
+
+    Raises:
+        ConfigError: As `sandbox_ceiling`.
+    """
+    ceiling = sandbox_ceiling()
+    if ceiling is None:
+        return None
+    from meta_harness.scheduler import servers
+
+    return ceiling + servers.added_room().every
+
+
+def servers_there_are() -> int:
+    """How many servers run task sandboxes: the main server, and each added one until it is removed. What a person reads
+    of their room says "the server" while there is one."""
+    from meta_harness.scheduler import servers
+
+    return 1 + servers.added_room().servers
+
+
 # How much a goal does without asking, least to most (the planner's store.AUTONOMY), and the levels a user
 # may pick when the task policy names none. yolo is left out until the sysadmin allows it: a yolo goal
 # approves its own plan, so nobody reads the plan before it spends.
@@ -446,9 +470,9 @@ def check_task_policy(
     the policy no longer has, such as `system_parallel` (the slots once kept for System health's goals, whose
     tasks now run in the same slots as every other), is ignored, so a stored document that names one loads.
 
-    fits_vm False leaves out whether max_parallel fits the VM: a save refuses a policy the VM cannot hold, but one
-    saved before the VM shrank runs at the room the VM has (store.max_parallel). With auto-scaling on, as others says,
-    a save leaves it out too: the limit is then the VM's slots, and max_parallel is not used.
+    fits_vm False leaves out whether max_parallel fits the servers: a save refuses a policy they cannot hold, but one
+    saved before they had less room runs at the room they have (store.max_parallel). With auto-scaling on, as others
+    says, a save leaves it out too: the limit is then the servers' room, and max_parallel is not used.
 
     stored True, for a service that reads the saved policy: an on-or-off remedy (ON_OR_OFF) set above 1, which an
     earlier save took, is no problem. It reads as on (remedy_tries), so it stops no service. A new save refuses it."""
@@ -459,13 +483,14 @@ def check_task_policy(
     else:
         try:
             scales = (others or {}).get("advanced", {}).get("autoscale") is True
-            ceiling = sandbox_ceiling() if fits_vm and not scales else None
+            ceiling = most_sandboxes() if fits_vm and not scales else None
         except ConfigError as err:
             ceiling = None
             reasons += err.reasons
         if ceiling is not None and parallel > ceiling:
+            servers = "server" if servers_there_are() == 1 else "servers"
             reasons.append(
-                f"max_parallel {parallel} is more than the {ceiling} task sandboxes the server can run. Set it to "
+                f"max_parallel {parallel} is more than the {ceiling} task sandboxes the {servers} can run. Set it to "
                 f"{ceiling} or fewer"
             )
     review = document.get("review")

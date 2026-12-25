@@ -2,13 +2,15 @@
 # every merge to main, before the release stack, which builds on its outputs. make platform applies it by
 # hand, for a new project and for a change deploy/platform_guard.py refuses.
 #
-# Network: one VPC with one subnet; the VM has no public address and reaches out through Cloud NAT. SSH
-# comes only through Identity-Aware Proxy, and only the subnet (the edge's Direct VPC egress) reaches
-# the services' ports. Identity: a service account each for the VM, the edge, and CI's deploys. CI
-# signs in through workload identity federation, limited to this repository's main branch, so GitHub
-# holds no key. Secrets: the containers only; an operator adds the values (deploy/README.md), except the
-# session key, which is generated here. The console: the Firebase Hosting site console_site, so its address
-# is https://<console_site>.web.app; the release stack points the site at the edge.
+# Network: one VPC with two subnets, one for the VM and the edge and one for added servers, which hold only
+# task sandboxes. No server has a public address; each reaches out through Cloud NAT. SSH comes only through
+# Identity-Aware Proxy, and only the first subnet (the edge's Direct VPC egress) reaches the services' ports.
+# Google Cloud refuses every connection in that no rule here allows. Identity: a service account each for the
+# VM, the added servers, the edge, and CI's deploys. CI signs in through workload identity federation, limited
+# to this repository's main branch, so GitHub holds no key. Secrets: the containers only; an operator adds the
+# values (deploy/README.md), except the session key and the added servers' key, which are generated here. The
+# console: the Firebase Hosting site console_site, so its address is https://<console_site>.web.app; the release
+# stack points the site at the edge.
 #
 # Which project, region, bucket and site: deploy/environment.json, the deployment's one settings file,
 # passed with -var-file; its state bucket is given to terraform init with -backend-config.
@@ -65,6 +67,7 @@ data "google_project" "this" {
 locals {
   project_number = data.google_project.this.number
   vm_sa          = google_service_account.vm.email
+  server_sa      = google_service_account.server.email
   edge_sa        = google_service_account.edge.email
   deploy_sa      = google_service_account.deploy.email
   services = [
@@ -96,6 +99,18 @@ resource "google_compute_subnetwork" "subnet" {
   private_ip_google_access = true
 }
 
+# Added servers, which hold only task sandboxes, get a subnet of their own: mh-allow-edge lets every address of
+# the one above reach the services' ports. Like the VM, they have no public address. The NAT below covers every
+# subnet of the network, so they install packages and fetch the release through it, and Private Google Access
+# takes their logs and metrics to Google.
+resource "google_compute_subnetwork" "servers" {
+  name                     = "mh-server-subnet"
+  network                  = google_compute_network.vpc.id
+  region                   = var.region
+  ip_cidr_range            = var.server_subnet_range
+  private_ip_google_access = true
+}
+
 resource "google_compute_router" "router" {
   name    = "mh-router"
   network = google_compute_network.vpc.id
@@ -123,7 +138,7 @@ resource "google_compute_firewall" "iap_ssh" {
   network       = google_compute_network.vpc.name
   direction     = "INGRESS"
   source_ranges = ["35.235.240.0/20"]
-  target_tags   = ["mh-vm"]
+  target_tags   = ["mh-vm", "mh-server"]
   allow {
     protocol = "tcp"
     ports    = ["22"]
@@ -138,7 +153,35 @@ resource "google_compute_firewall" "edge" {
   target_tags   = ["mh-vm"]
   allow {
     protocol = "tcp"
-    ports    = ["8301-8304"]
+    ports    = ["8301-8305"]
+  }
+}
+
+# An added server reaches the VM on the HTTP Gateway's port alone, for its sandboxes' model calls. No rule lets it
+# reach another port of the VM or another added server.
+resource "google_compute_firewall" "server_to_gateway" {
+  name        = "mh-allow-server-to-gateway"
+  network     = google_compute_network.vpc.name
+  direction   = "INGRESS"
+  source_tags = ["mh-server"]
+  target_tags = ["mh-vm"]
+  allow {
+    protocol = "tcp"
+    ports    = ["8080"]
+  }
+}
+
+# The VM reaches an added server on its sandbox agent's port, 8306, and on its egress proxy's control listener,
+# 8091 to 8099: a range, since a replaced proxy runs beside the new one until its connections end.
+resource "google_compute_firewall" "vm_to_server" {
+  name        = "mh-allow-vm-to-server"
+  network     = google_compute_network.vpc.name
+  direction   = "INGRESS"
+  source_tags = ["mh-vm"]
+  target_tags = ["mh-server"]
+  allow {
+    protocol = "tcp"
+    ports    = ["8306", "8091-8099"]
   }
 }
 
@@ -203,6 +246,12 @@ resource "google_service_account" "vm" {
   display_name = "meta-harness mh-vm-sa"
 }
 
+# Added servers run model-written code, so their account may only write logs and metrics: it reads no secret.
+resource "google_service_account" "server" {
+  account_id   = "mh-server-sa"
+  display_name = "meta-harness mh-server-sa"
+}
+
 resource "google_service_account" "edge" {
   account_id   = "mh-edge-sa"
   display_name = "meta-harness mh-edge-sa"
@@ -218,6 +267,13 @@ resource "google_project_iam_member" "vm" {
   project  = var.project
   role     = each.value
   member   = "serviceAccount:${local.vm_sa}"
+}
+
+resource "google_project_iam_member" "server" {
+  for_each = toset(["roles/logging.logWriter", "roles/monitoring.metricWriter"])
+  project  = var.project
+  role     = each.value
+  member   = "serviceAccount:${local.server_sa}"
 }
 
 # The VM reads every secret of the deployment but the console's session key, which only the edge signs sessions
@@ -311,8 +367,14 @@ resource "google_project_iam_member" "deploy" {
   member  = "serviceAccount:${local.deploy_sa}"
 }
 
+# A deploy makes each machine and the edge run as an account of its own, and signs in to a machine over SSH. Google
+# Cloud lets it do either only when it may act as that account.
 resource "google_service_account_iam_member" "deploy_acts_as" {
-  for_each           = { vm = google_service_account.vm.name, edge = google_service_account.edge.name }
+  for_each = {
+    vm     = google_service_account.vm.name
+    server = google_service_account.server.name
+    edge   = google_service_account.edge.name
+  }
   service_account_id = each.value
   role               = "roles/iam.serviceAccountUser"
   member             = "serviceAccount:${local.deploy_sa}"
@@ -421,6 +483,27 @@ resource "google_secret_manager_secret_iam_member" "edge_session_key" {
   secret_id = google_secret_manager_secret.session_key.id
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${local.edge_sa}"
+}
+
+# The key each added server's own key is made from: the VM signs in to a server's sandbox agent with the server's
+# key, worked out from this one and the server's name. The VM reads it through vm_secrets, and the deploy account
+# can, as it manages every secret. An added server reads no secret: it is given its own key alone, so one server's
+# key opens no other server. Generated here, as the session key is.
+resource "random_password" "servers_key" {
+  length  = 48
+  special = false
+}
+
+resource "google_secret_manager_secret" "servers_key" {
+  secret_id = "MH_SERVERS_KEY"
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "servers_key" {
+  secret      = google_secret_manager_secret.servers_key.id
+  secret_data = random_password.servers_key.result
 }
 
 # --- The console's address ---------------------------------------------------------------------------

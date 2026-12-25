@@ -80,11 +80,23 @@ BY_TASK = (
     "tasks.approval",
     "tasks.pushed",
     "tasks.security_review",
+    "tasks.stop",
     "tasks.task_message",
     "tasks.workflow_change",
 )
 # The tables whose rows belong to one person, by their owner: no other reads them, an admin included.
-BY_OWNER = ("planner.talk_line", "planner.user_notice")
+# Knowing a task, even as its operator, gives no access to its owner's room.
+BY_OWNER = (
+    "chatroom.chat_entry",
+    "chatroom.chat_note",
+    "chatroom.chat_pair",
+    "chatroom.chat_room",
+    "chatroom.chat_run",
+    "chatroom.chat_seat",
+    "chatroom.chat_turn",
+    "planner.talk_line",
+    "planner.user_notice",
+)
 # The tables a Muxxy dev's trust is decided from (planner/trust.py, planner/muxxy_devs.py): a sysadmin's and the
 # services' alone. A dev who read them would know their score. The secret the spot checks are drawn with is nobody's
 # but the services'.

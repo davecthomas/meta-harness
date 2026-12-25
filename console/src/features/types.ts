@@ -13,6 +13,7 @@ export interface Feature {
   nav: {
     section: "Operate" | "Admin" | "Help";
     label: string;
+    says?: string;
     to: string;
     icon: ComponentType<{ size?: number; stroke?: number }>;
     area?: Area | readonly Area[];

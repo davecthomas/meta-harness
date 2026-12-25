@@ -51,7 +51,7 @@ interface Kept {
   // already heard.
   fresh: boolean;
   timer: ReturnType<typeof setInterval> | undefined;
-  // The read that follows a failed one.
+  // The read that follows a failed one, or an answer the service is already replacing (`renewing`).
   again: ReturnType<typeof setTimeout> | undefined;
   // The error the last failed read ended with, for `fresh` to reject with whole.
   failure?: unknown;
@@ -66,7 +66,8 @@ interface Kept {
   ends: AbortSignal;
 }
 
-// Every read the store holds, by its path.
+// Only the store sees a private search's key. Diagnostics use the path alone.
+const keyOf = (described: Read<any>) => described.key ?? described.path;
 const kept = new Map<string, Kept>();
 // Ended by `forget`, which then makes a new one: every entry made before it ends with it.
 let forgetting = new AbortController();
@@ -97,7 +98,7 @@ export function held(kind: RowKind, id: string): Row | null {
 const MOST_KEPT = 400;
 
 function entry(described: Read<any>): Kept {
-  let found = kept.get(described.path);
+  let found = kept.get(keyOf(described));
   if (!found) {
     if (kept.size >= MOST_KEPT) {
       for (const [path, old] of kept) {
@@ -106,7 +107,7 @@ function entry(described: Read<any>): Kept {
       }
     }
     found = { read: described, shown: NOTHING, watching: new Set(), reading: null, next: null, fresh: false, timer: undefined, again: undefined, every: 0, paces: new Map(), subscribe: undefined, ends: forgetting.signal };
-    kept.set(described.path, found);
+    kept.set(keyOf(described), found);
   }
   found.read = described;
   return found;
@@ -120,6 +121,10 @@ function drop(path: string, found: Kept): void {
 
 // How long after a read fails it is read again, while a part shows it: no change may come to read it sooner.
 export const READ_AGAIN_MS = 30_000;
+// How long after an answer that says `renewing` it is read again. A service that keeps a slow answer serves its last
+// one while it builds the next (kept.py `at_once`), and no event says when the next is built.
+export const RENEWED_MS = 1000;
+const renewing = (data: unknown): boolean => (data as { renewing?: unknown } | null)?.renewing === true;
 // What a part says under a read that failed: the store reads it again by itself, so nobody needs to reload.
 export const READS_AGAIN = `The page tries again in ${READ_AGAIN_MS / 1000} seconds.`;
 
@@ -199,11 +204,21 @@ function land(found: Kept, data: unknown, at: number): void {
   found.failure = undefined;
   clearTimeout(found.again);
   found.again = undefined;
+  if (renewing(data)) readLater(found, RENEWED_MS);
   for (const other of told) for (const tell of other.watching) tell();
   for (const other of lacking) {
     if (other.watching.size) void read(other, true);
-    else drop(other.read.path, other);
+    else drop(keyOf(other.read), other);
   }
+}
+
+// Reads `found` again after `ms`, while a part shows it: no change comes to say when.
+function readLater(found: Kept, ms: number): void {
+  clearTimeout(found.again);
+  found.again = setTimeout(() => {
+    found.again = undefined;
+    if (found.watching.size && (!hidden() || found.read.about.always)) void read(found);
+  }, ms);
 }
 
 // Reads what `found` holds. Two reads at once are one. changed: something changed, so a read that left earlier
@@ -236,14 +251,10 @@ function read(found: Kept, changed = false): Promise<void> {
     })
     .catch((err: unknown) => {
       if (found.ends.aborted) return;
-      if (!(err instanceof ApiError)) console.error(`${found.read.path}: ${String(err)}`);
+      if (!(err instanceof ApiError)) console.error(`${found.read.path}: ${found.read.post ? "search failed" : String(err)}`);
       found.failure = err;
       found.shown = { ...found.shown, error: errorText(err), more: errorMore(err), status: err instanceof ApiError ? err.status : undefined, fixField: err instanceof ApiError ? err.fixField || undefined : undefined, loading: false, refreshing: false };
-      clearTimeout(found.again);
-      found.again = setTimeout(() => {
-        found.again = undefined;
-        if (found.watching.size && (!hidden() || found.read.about.always)) void read(found);
-      }, READ_AGAIN_MS);
+      readLater(found, READ_AGAIN_MS);
       for (const tell of found.watching) tell();
       // A row read alone for the lists that hold it: those lists, which parts show, are read whole instead.
       if (!found.watching.size) for (const list of holding(found)) void read(list, true);
@@ -262,7 +273,7 @@ function holding(found: Kept): Kept[] {
   return [...kept.values()].filter((list) => {
     const about = list.read.about;
     if (about.rows?.kind !== kind || !list.watching.size || list.shown.data === null) return false;
-    return about.rows.of(list.shown.data).some((row) => one(row.id).path === found.read.path);
+    return about.rows.of(list.shown.data).some((row) => keyOf(one(row.id)) === keyOf(found.read));
   });
 }
 
@@ -403,6 +414,7 @@ export function readNow<T>(described: Read<T>): Promise<void> {
 export async function fresh<T>(described: Read<T>): Promise<T> {
   const found = entry(described);
   await read(found, true);
+  found.ends.throwIfAborted();
   if (found.shown.error !== null) throw found.failure ?? new Error(found.shown.error);
   return found.shown.data as T;
 }
@@ -410,7 +422,7 @@ export async function fresh<T>(described: Read<T>): Promise<T> {
 // Shows `data` as the read's answer, for every part showing it: a send's own answer is the newest reading, so
 // no second read follows it.
 export function put<T>(described: Read<T>, data: T): void {
-  const found = kept.get(described.path);
+  const found = kept.get(keyOf(described));
   if (!found) return;
   found.putAt = ++began;
   land(found, data, found.putAt);
@@ -425,7 +437,7 @@ export function putRow(kind: RowKind, row: Row): Promise<void> {
   const reads: Promise<void>[] = [];
   for (const other of lacking) {
     if (other.watching.size) reads.push(read(other, true));
-    else drop(other.read.path, other);
+    else drop(keyOf(other.read), other);
   }
   return Promise.all(reads).then(() => undefined);
 }
@@ -463,7 +475,7 @@ export function sent(about: SendAbout, answer: unknown): Promise<void> {
     const now = about.shows.as(answer, shown(about.shows.read));
     if (now !== null && now !== undefined) {
       put(about.shows.read, now);
-      showing = about.shows.read.path;
+      showing = keyOf(about.shows.read);
     }
   }
   return Promise.all([joined, about.changes?.length ? changed(about.changes, showing) : undefined]).then(() => undefined);
@@ -475,15 +487,15 @@ export function unanswered(about: SendAbout): Promise<void> {
   const own = about.row ?? about.gone;
   const row: Change[] = own ? [own.id ? { kinds: [own.kind], [own.kind]: own.id } : { kinds: [own.kind] }] : [];
   const reads = [changed([...row, ...(about.changes ?? [])])];
-  const showing = about.shows && kept.get(about.shows.read.path);
+  const showing = about.shows && kept.get(keyOf(about.shows.read));
   if (showing?.watching.size) reads.push(read(showing, true));
-  else if (showing) drop(showing.read.path, showing);
+  else if (showing) drop(keyOf(showing.read), showing);
   return Promise.all(reads).then(() => undefined);
 }
 
 // What the store holds for a read now, or null before its first read.
 export function shown<T>(described: Read<T>): T | null {
-  return (kept.get(described.path)?.shown.data as T | undefined) ?? null;
+  return (kept.get(keyOf(described))?.shown.data as T | undefined) ?? null;
 }
 
 // One subscribe function per read, kept for its life: React subscribes again whenever it is given a new one,
@@ -493,7 +505,7 @@ function subscribe(found: Kept): (tell: () => void) => () => void {
     found.watching.add(tell);
     if (found.watching.size === 1 && !found.ends.aborted) {
       // An entry dropped while its part was away is kept again when the part comes back. A forgotten one is not.
-      kept.set(found.read.path, found);
+      kept.set(keyOf(found.read), found);
       void read(found);
       retime(found);
     }
@@ -569,7 +581,7 @@ export function useData<T>(described: Read<T> | null, { keep = false }: Showing 
 // read is out: the part says so from its own ask, with no flag of its own, until it has put the answer where it goes.
 export function useAsked<T>(described: Read<T> | null, asked: number): { data: T | null; error: string | null; more?: string } {
   const shown = useData(described);
-  const path = described?.path ?? null;
+  const path = described && keyOf(described);
   // What the store showed when the ask was first drawn. The read starts after that (below), so what it brings is
   // always another state: a read that lands or fails puts a new one in its place (`land`, `read`).
   const [first, setFirst] = useState<{ path: string | null; asked: number; shown: Data<T> } | null>(null);
@@ -710,7 +722,7 @@ if (typeof document !== "undefined") {
       return tell(rowsNamed);
     }
     if (heard.length) void changed(heard);
-    for (const found of kept.values()) if (found.watching.size && (found.every > 0 || found.shown.error)) void read(found, true);
+    for (const found of kept.values()) if (found.watching.size && (found.every > 0 || found.shown.error || renewing(found.shown.data))) void read(found, true);
   });
 }
 
@@ -720,8 +732,7 @@ export function untilForgotten(): AbortSignal {
   return forgetting.signal;
 }
 
-// Forgets everything read: between tests, which each start with their own data. A read or a send still under way
-// stops with it, so a test that ends while one waits to try again leaves the next test's answers to the next test.
+// Forget everything between sessions and tests, including unfinished reads and sends.
 export function forget(): void {
   forgetting.abort();
   forgetting = new AbortController();

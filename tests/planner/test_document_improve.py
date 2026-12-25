@@ -233,7 +233,7 @@ def test_a_merged_fix_issue_its_tracker_keeps_open_is_told_and_never_planned(wor
 
     async def set_status(self, ref, status):
         told.append((ref, status))
-        return True
+        return status
 
     async def link_pull_request(self, ref, url, title):
         told.append((ref, url))
@@ -268,7 +268,7 @@ def told(world, monkeypatch) -> dict:  # noqa: F811
         if kept["fails"] is not None:
             raise kept["fails"]
         kept["told"].append((ref, status))
-        return True
+        return status
 
     async def link_pull_request(self, ref, url, title):
         kept["told"].append((ref, url))

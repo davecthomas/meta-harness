@@ -65,6 +65,9 @@ export interface PlanDraft {
   body: string;
   labels: string[];
   depends_on: string[];
+  size?: string;
+  // The most the task may spend for its size; left out for a reader who may not see the goal's spend.
+  limit_usd?: string | null;
 }
 
 // A plan's decision on an issue the goal already had: run it as it is, replace it with new tasks, or leave it

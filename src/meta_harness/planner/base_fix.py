@@ -55,6 +55,7 @@ from meta_harness.said import capped
 from meta_harness.planner.sweep import goal_tracker
 from meta_harness.run_service import base_repair, provenance
 from meta_harness import code_hosts
+from meta_harness.stop_steps import stops
 from meta_harness.code_hosts import CodeHostError
 from meta_harness.trackers.base import TrackerError
 from meta_harness import work
@@ -527,7 +528,7 @@ async def _remove_unstarted(
     line. An issue held before its task started never ends by itself."""
     ref = link["ref"]
     try:
-        await asyncio.to_thread(membership.leave, goal["id"], ref, False, "planner", tasks, events)
+        await asyncio.to_thread(membership.leave, goal["id"], ref, False, "planner", tasks, events, stops.MUXXY)
     except (errors_mod.YoursToFix, errors_mod.OutsideError) as err:
         errors.append(f"{ref}: Muxxy could not take its fix issue out of the goal: {err}")
         return

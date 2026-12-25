@@ -7,13 +7,14 @@ then the rest in the order the list already had. It is worked out once, where th
 import psycopg
 
 from meta_harness import db, owners
+from meta_harness.tasks import rows as task_rows
 
-_USED = """
+_USED = f"""
 SELECT lower(repo) AS repo, max(at) AS at FROM (
     SELECT unnest(repos) AS repo, updated_at AS at FROM planner.goal
     WHERE %(who)s::text IS NULL OR lower(COALESCE(owner, created_by)) = %(who)s
     UNION ALL
-    SELECT repo, updated_at AS at FROM tasks.task
+    SELECT repo, updated_at AS at FROM ({task_rows.TASKS_TO_JOIN}) task
     WHERE %(who)s::text IS NULL OR lower(owner) = %(who)s
 ) used GROUP BY lower(repo) ORDER BY at DESC, repo
 """

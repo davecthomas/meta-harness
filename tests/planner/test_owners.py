@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db, owners
+from meta_harness import db, kept, owners
+from meta_harness.planner import activity
 from meta_harness.planner import service as planner_service
 from meta_harness.planner.service import create_app
 from .test_planner import REPO, Events, FakeTasks, FakeTracker, _label, _no_title, migrated, registry  # noqa: F401
@@ -385,6 +386,31 @@ def test_activity_reads_every_users_goals_for_a_sysadmin_and_only_theirs_with_mi
         # A regular user sees only their own, with or without mine.
         assert _repos_in(client, ana, "user") == {"o/theirs"}
         assert _repos_in(client, ana, "user", mine="true") == {"o/theirs"}
+
+
+def test_a_muxxy_dev_who_can_no_longer_read_a_goal_is_not_shown_what_was_kept_of_it(migrated):  # noqa: F811
+    """They read teammates' goals, so the last answer may hold one they lost. Anyone else is served theirs at once."""
+    dev, user = _user("dev"), _user("ana")
+    with db.connect(autocommit=True) as conn:
+        rows = [_with_pr(goal_rows.insert(conn, who), f"o/{role}") for role, who in (("dev", dev), ("user", user))]
+
+    def lost(client: TestClient, who: str, role: str, row: dict, event_type: str) -> dict:
+        """What they are shown once the task is no longer theirs to read, and an event of this type says so."""
+        headers = {"Authorization": "Bearer svc", "X-MH-Actor": who, "X-MH-Role": role}
+        assert _repos_in(client, who, role) == {row["repo"]}
+        goal_id, row["goal_id"] = row["goal_id"], None
+        kept.recorded(event_type)
+        found = client.get("/v1/activity", params={"tz": "UTC"}, headers=headers).json()
+        row["goal_id"] = goal_id
+        kept.recorded("task_created")
+        return found
+
+    with _activity_app(rows) as client:
+        for event_type in activity.READERS_CHANGED_BY:
+            found = lost(client, dev, "muxxy_dev", rows[0], event_type)
+            assert found["repos"] == [] and "renewing" not in found, event_type
+        found = lost(client, user, "user", rows[1], "pull_request_merged")
+        assert [r["repo"] for r in found["repos"]] == ["o/user"] and found["renewing"] is True
 
 
 def test_activity_serves_each_sysadmin_their_own_only_mine(migrated):  # noqa: F811

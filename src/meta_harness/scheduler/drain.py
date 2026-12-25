@@ -14,10 +14,8 @@ import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any, LiteralString
 
-import psycopg
 
 from meta_harness import db
-from meta_harness.scheduler import slots
 
 log = logging.getLogger("meta_harness.scheduler")
 
@@ -74,30 +72,6 @@ async def end_late(events: Any) -> None:
         extra={"problem": "outside"},
     )
     await asyncio.to_thread(tell, events, reason, LATE)
-
-
-def quiet(conn: psycopg.Connection, events: Any, minutes: int) -> bool:
-    """Whether a deploy may stop the VM now, since no sandbox is alive. When it may, the drain is on as this returns, so
-    no task starts one before the VM has moved. When a sandbox is alive, a drain this started is off again."""
-    # Looked at first, so a deploy that finds work under way changes nothing.
-    if slots.held(conn):
-        return False
-    start(events, "a deploy moves Muxxy to a server of another size", minutes)
-    if not slots.held(conn):
-        return True
-    end(events, "a task sandbox started first, so the server keeps its size")
-    return False
-
-
-def ended_since(conn: psycopg.Connection, at: datetime) -> bool:
-    """Whether a deploy's drain has ended since a time, by the deploy, the VM's boot or its end time, with no drain
-    after it."""
-    row = conn.execute(
-        "SELECT 1 FROM scheduler.kill_switch WHERE id = 1 AND NOT draining AND changed_by IN (%s, %s) "
-        "AND changed_at > %s",
-        (DEPLOY, LATE, at),
-    ).fetchone()
-    return row is not None
 
 
 def a_persons() -> bool:

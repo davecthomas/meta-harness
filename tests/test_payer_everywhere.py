@@ -81,6 +81,40 @@ def test_the_job_is_taken_off_a_call_nobody_pays_for(monkeypatch):
     assert user_keys.JOB_HEADER not in request.headers and user_keys.PROFILE_HEADER not in request.headers
 
 
+def test_chatroom_requires_the_payers_personal_profile_and_an_approved_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(user_keys.SETTING, "file:/unused")
+    ana = "ana@example.com"
+    for resolve in (None, lambda _: None, lambda _: user_keys.user_id("bo@example.com")):
+        user_keys.install(resolve)
+        with pytest.raises(user_keys.NoKeys):
+            _job_stamped(monkeypatch, ana, "chatroom")
+    user_keys.install(user_keys.user_id, user_keys.job_id)
+    for nobody in (None, "system"):
+        with pytest.raises(user_keys.NoKeys):
+            _job_stamped(monkeypatch, nobody, "chatroom")
+    request = _job_stamped(monkeypatch, ana, "chatroom")
+    assert request.headers[user_keys.PROFILE_HEADER] == user_keys.user_id(ana)
+    assert user_keys.JOB_HEADER not in request.headers
+    with user_keys.confirmed_chat_models(["first:a", "second:b"]):
+        ordered = _job_stamped(monkeypatch, ana, "chatroom")
+        assert ordered.headers[user_keys.PROFILE_HEADER] == user_keys.job_id(ana, "chatroom")
+        assert user_keys.JOB_HEADER not in ordered.headers
+    assert _job_stamped(monkeypatch, ana, "chatroom").headers[user_keys.PROFILE_HEADER] == user_keys.user_id(ana)
+    monkeypatch.setenv(user_keys.SETTING, "off")
+    with pytest.raises(user_keys.NoKeys):
+        _job_stamped(monkeypatch, ana, "chatroom")
+
+
+def test_chatroom_refuses_a_profile_for_another_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(user_keys.SETTING, "file:/unused")
+    ana = "ana@example.com"
+    with user_keys.confirmed_chat_models(["first:a", "second:b"]):
+        old = user_keys.job_id(ana, "chatroom")
+    user_keys.install(user_keys.user_id, lambda email, job: old)
+    with user_keys.confirmed_chat_models(["second:b", "first:a"]), pytest.raises(user_keys.NoKeys):
+        _job_stamped(monkeypatch, ana, "chatroom")
+
+
 def test_a_service_that_reads_the_database_asks_it_for_the_job_profile(monkeypatch):
     asked = []
     user_keys.install(lambda email: "u-ana", lambda email, job: asked.append((email, job)) or "u-ana.report")

@@ -61,6 +61,7 @@ HEALTH = "health"
 HEALTH_BRIEF = "health_brief"
 LOGS = "logs"
 REVIEWERS = "reviewers"
+CHATROOM = "chatroom"
 KILL_SWITCH = "kill_switch"
 VERSION = "version"
 DEPLOYS = "deploys"
@@ -137,6 +138,8 @@ TABLE: dict[str, dict[str, str]] = {
     # Reviewer findings (/v1/reviewers): the route counts only the tasks the asker reads and whose spend they see
     # (tasks/store.py readable_figures), so each reader sees their own, and a Muxxy dev the system goals' too.
     REVIEWERS: _row(READ, READ, READ),
+    # Each person changes only their own room. A sysadmin sees no other room, even on a wide read.
+    CHATROOM: _row(CHANGE, CHANGE, CHANGE),
     # The kill switch (/v1/kill-switch): the banner says it is on and who can lift it.
     KILL_SWITCH: _row(CHANGE, READ, READ),
     # Deploys: the version and commit a person runs (GET /v1/version), which main's public history explains.
@@ -175,8 +178,10 @@ TABLE: dict[str, dict[str, str]] = {
     # Costs (the Costs page): every user's AI cost and the cloud bill (/v1/costs and /v1/costs/goals beyond a person's
     # own, which Performance shows; /v1/costs/harvest and /v1/costs/sizes). People, and the bill is the deployment's.
     COSTS: _row(CHANGE),
-    # Scale and cost (/v1/costs/scale and its restart): what Muxxy costs in all on each machine size, and how many
-    # tasks it runs at once. Totals only. Who asked for a restart shows to a reader of the users (USERS).
+    # Scale and cost (/v1/costs/scale): what Muxxy costs in all with each number of servers, and how many tasks it runs
+    # at once, in totals, and each server with how many of its task sandboxes are in use, and the route that adds and
+    # removes one (/v1/costs/scale/servers). Who asked for a server, and which tasks are in the task sandboxes or wait
+    # for one, show to a reader of the users (USERS).
     SCALE: _row(CHANGE, READ, READ),
     # The comparison with other harnesses (/v1/costs/harnesses). People: it counts every user's work and the cloud
     # bill.
@@ -193,9 +198,10 @@ TABLE: dict[str, dict[str, str]] = {
 }
 # The areas whose level holds only while the work reads widely: a read about one goal or task, or of the list of
 # every goal (work.Work.reading, inbound.reads_every_goal). A sysadmin reads another user's goal on its own page and
-# in the Goals list. Activity will read every user's goals for a sysadmin the same way, and narrow them with Only
-# mine (owners.owned_tasks). Outside such a read their level is none, so a change, and every other list (the Tasks
-# page, Search, costs, needs, the Overview), finds no such goal.
+# in the Goals list, and its tasks on Scale and cost while they are in a task sandbox or wait for one. Activity will
+# read every user's goals for a sysadmin the same way, and narrow them with Only mine (owners.owned_tasks). Outside such
+# a read their level is none, so a change, and every other list (the Tasks page, Search, costs, needs, the Overview),
+# finds no such goal.
 WHILE_READING = frozenset({OTHERS_GOAL})
 # The areas whose request answers 404 to a role with no level for them, as if they were not there. Every other area a
 # role has no level for answers 403 with who can see it.
@@ -225,6 +231,7 @@ PATHS: dict[str, str] = {
     "/v1/sysadmin/health-brief": HEALTH_BRIEF,
     "/v1/admin/logs": LOGS,
     "/v1/reviewers": REVIEWERS,
+    "/v1/chatroom": CHATROOM,
     "/v1/kill-switch": KILL_SWITCH,
     "/v1/version": VERSION,
     "/v1/admin/deploys": DEPLOYS,
@@ -259,6 +266,8 @@ SYSADMIN_PREFIXES = ("/v1/admin", "/v1/sysadmin")
 # change's push, and the presses on a change that waits for an approval (tasks/service.py loads each with
 # store.get_to_approve, and tasks/approvals.py holds each to who may approve that change).
 CHANGES_ON_READ = frozenset({"/v1/config/skills/source"})
+# Search takes its words in the body to keep them out of URLs and access logs.
+READS_ON_POST = frozenset({"/v1/chatroom/search"})
 APPROVES = frozenset(
     {
         ("POST", "/v1/tasks/{task_id}/merge"),
@@ -324,9 +333,11 @@ def _fits(pattern: str, path: str) -> bool:
 
 def wanted(method: str, path: str) -> str:
     """The level a request needs: read for a method that changes nothing, change for any other, and the level
-    CHANGES_ON_READ or APPROVES says for the requests they list."""
+    CHANGES_ON_READ, READS_ON_POST or APPROVES says for the requests they list."""
     if path in CHANGES_ON_READ:
         return CHANGE
+    if method == "POST" and path in READS_ON_POST:
+        return READ
     if any(method == listed and _fits(pattern, path) for listed, pattern in APPROVES):
         return APPROVE
     return READ if method in READS else CHANGE

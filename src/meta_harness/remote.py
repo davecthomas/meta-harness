@@ -19,6 +19,9 @@ any other, so it is signed, retried and logged as one. No other module imports a
             await socket.send(text)
             async for frame in socket:
                 ...
+
+A body too large for memory goes and comes in pieces, with the same two errors: `upload` sends one as it is read,
+once, and `download` gives one as it arrives.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import math
-from collections.abc import AsyncGenerator, Callable, Iterable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterable, Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -77,7 +80,12 @@ SYSTEMS: dict[str, System] = {
     "planner": System("Muxxy's planner", 30.0, retrying.THROUGH_RESTART),
     "events": System("Muxxy's event service", 10.0, retrying.THROUGH_RESTART),
     "scheduler": System("Muxxy's scheduler", 5.0, retrying.THROUGH_RESTART),
+    # A long retry on an optional offer or note would tie up a handoff slot for later runs.
+    "chatroom": System("Chatroom", 5.0, retrying.QUICK),
     "harness": System("the run's task sandbox", 10.0),
+    "task sandbox agent": System(
+        "the server that holds the task sandbox", 30.0, retrying.THROUGH_RESTART, connect=10.0
+    ),
 }
 
 
@@ -406,16 +414,40 @@ class Remote:
             Refused: The system answered 400 or above.
             Unreachable: No answer came, or the stream was lost.
         """
-        where = f"GET {httpx.URL(path).path}"
         if quiet is not None:
             kwargs["timeout"] = _quiet(self.http.timeout, quiet)
+        async with self._streamed(path, **kwargs) as stream:
+            async for line in stream.aiter_lines():
+                yield line
+
+    async def upload(self, path: str, pieces: AsyncIterable[bytes], **kwargs: Any) -> Any:
+        """A PUT whose body is sent piece by piece as it is read, so a large file is never whole in memory. It is sent
+        once (retrying.UPLOAD): the pieces are gone once read, so the caller sends them again from the start. The
+        answer and the errors are `call`'s."""
+        return await self.call("PUT", path, content=pieces, extensions={retrying.UPLOAD: True}, **kwargs)
+
+    async def download(self, path: str, **kwargs: Any) -> AsyncGenerator[bytes, None]:
+        """The answer to a GET piece by piece as it arrives, for a file too large for memory. An answer that is cut
+        short raises, so a caller that read to the end has all of it.
+
+        Raises:
+            Refused: The system answered 400 or above.
+            Unreachable: No answer came, or it was cut short.
+        """
+        async with self._streamed(path, **kwargs) as stream:
+            async for piece in stream.aiter_bytes():
+                yield piece
+
+    @contextlib.asynccontextmanager
+    async def _streamed(self, path: str, **kwargs: Any) -> AsyncGenerator[httpx.Response, None]:
+        """The open answer to a GET, for `lines` and `download`, with their errors."""
+        where = f"GET {httpx.URL(path).path}"
         try:
             async with self.http.stream("GET", path, **kwargs) as stream:
                 if stream.status_code >= 400:
                     await stream.aread()
-                    raise Refused(self.system, where, stream.status_code, _detail(stream))
-                async for line in stream.aiter_lines():
-                    yield line
+                    raise Refused(self.system, where, stream.status_code, _detail(stream), stream.text, stream.headers)
+                yield stream
         except httpx.HTTPError as err:
             raise Unreachable(self.system, where) from err
 

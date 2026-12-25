@@ -16,11 +16,13 @@ NAMED = re.compile(r"\.acts_as\b")
 OF_THE_WORK = {
     "acting.py": "asks acting.for_repo before each call",
     "work.py": "keeps the name",
+    "chatroom/notes.py": "refuses a worker handoff if the caller acts as a code host user",
     "code_hosts/base.py": "says in words whose access a call uses",
     "code_hosts/github.py": "asks acting.for_repo before each call and each token (GitHub._who)",
     "trackers/github.py": "asks acting.for_repo for each repo it searches",
     "planner/label_watch.py": "asks only whether the goal has an account to search as",
     "planner/branch_checks.py": "keeps each answer apart by whose access read it",
+    "supervisor/loop.py": "asks acting.for_repo, and keeps what GitHub did not answer apart by whose access asked",
     "run_service/acting_interceptor.py": "says in words what it sets",
     "run_service/merge_as.py": "asks acting.for_repo whether an approver's merge is theirs already",
 }

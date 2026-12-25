@@ -7,7 +7,7 @@ import { dateRange, money, moneyTick } from "../../display";
 // table, picked by the buttons under it, and the browser keeps the pick. The legend's chips hide a series, and the
 // trend line follows the series shown. The Day view's areas follow the server's hourly line where it gives one: at
 // each hour, what the 24 hours up to it cost, so the line moves through the day and still meets each day's figure at
-// the day's column. A line marks each change of the VM's size. each: what the cost is broken down by, such as Model.
+// the day's column. A line marks each change of the servers. each: what the cost is broken down by, such as Model.
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;

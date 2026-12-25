@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from meta_harness import said as plain_words
 from meta_harness import outbound
 from meta_harness import db, shown
-from meta_harness.planner import assignees, closing, store
+from meta_harness.planner import assignees, closing, own_edits, store
 from meta_harness.run_service import run_provenance
 from meta_harness.supervisor import failures
 from meta_harness import code_hosts
@@ -209,7 +209,7 @@ async def write(goal: dict, tracker: Tracker, tasks, errors: list[str], events=N
                     continue
                 accepted = True
             elif told.status and _takes(tracker, "tells_status", ref, told.status):
-                await tracker.set_status(ref, told.status)
+                await own_edits.move(tracker, ref, told.status)
                 accepted = True
             if shown.get("pr_url") and _takes(tracker, "tells_progress", ref):
                 if branch_url(shown):
@@ -244,7 +244,7 @@ async def _decide(goal: dict, tracker: Tracker, link: dict, task: dict, told: To
 
     async def change() -> None:
         if told.status:
-            await tracker.set_status(ref, told.status)
+            await own_edits.move(tracker, ref, told.status)
 
     return await closing.close_with_reason(tracker, link, told.comment, body, change)
 

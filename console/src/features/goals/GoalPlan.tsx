@@ -4,9 +4,10 @@ import { useNow } from "../../clock";
 import { speaking } from "../speech/SpeakButton";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { readNow, shown as held, useData } from "../../data";
-import { Alert, Anchor, Badge, Button, Card, Checkbox, Code, Collapse, Group, List, Loader, Modal, Paper, Select, Stack, Switch, TagsInput, Text, TextInput, Textarea, UnstyledButton } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Checkbox, Code, Collapse, Group, List, Loader, Modal, Paper, Select, SegmentedControl, Stack, Switch, TagsInput, Text, TextInput, Textarea, UnstyledButton } from "@mantine/core";
 import { IconCheck, IconChevronDown, IconChevronRight, IconEdit, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { groupingOf, groupsOf, inManyRepos, stageNumbers, type Grouping } from "./planGroups";
 import { api, type Goal, type GoalPlan as Plan, type PlanDecision, type PlanDraft, type PlanItem } from "../../api";
 import { ApiError, refusedAs } from "../../client";
 import { OWN, goalSource, refLabel, trackerTitle } from "../trackers/refs";
@@ -77,35 +78,58 @@ export function stagesOf(drafts: PlanDraft[]): PlanDraft[][] {
 // The most tasks a plan shows unfolded: past this they are counted by stage, and a stage opens to its tasks.
 export const TASKS_SHOWN_UNFOLDED = 5;
 
-// The plan's tasks as stages, each folded to its count: a plan of sixty tasks reads as a handful of lines, and a
-// stage opens to its tasks. A plan of a few tasks shows them all.
-function Stages({ drafts, card, first }: { drafts: PlanDraft[]; card: (draft: PlanDraft, index: number) => React.ReactNode; first?: string }) {
-  const stages = useMemo(() => stagesOf(drafts), [drafts]);
+// The plan's tasks as groups (by stage or by repo), each folded to its count: a plan of sixty tasks reads as a handful
+// of lines, and a group opens to its tasks. A plan of a few tasks shows them all. Each group says the most it may spend.
+function Stages({ drafts, saved, by, card, first }: { drafts: PlanDraft[]; saved: PlanDraft[]; by: Grouping; card: (draft: PlanDraft, index: number) => React.ReactNode; first?: string }) {
+  const groups = useMemo(() => groupsOf(drafts, by, saved), [drafts, by, saved]);
+  const stageOf = useMemo(() => stageNumbers(drafts), [drafts]);
   const few = drafts.length <= TASKS_SHOWN_UNFOLDED;
-  const [open, setOpen] = useState<Set<number>>(new Set());
+  const [open, setOpen] = useState<Set<string>>(new Set());
   const index = new Map(drafts.map((d, i) => [d.draft_id, i]));
   return (
     <Stack gap="sm" data-testid="plan-stages">
-      {stages.map((stage, n) => {
-        const shown = few || open.has(n);
-        const toggle = () => setOpen((now) => { const next = new Set(now); if (next.has(n)) next.delete(n); else next.add(n); return next; });
+      {groups.map((group, n) => {
+        const shown = few || open.has(group.key);
+        const toggle = () => setOpen((now) => { const next = new Set(now); if (next.has(group.key)) next.delete(group.key); else next.add(group.key); return next; });
         return (
-          <Paper key={n} withBorder radius="md" p="sm" data-testid={`plan-stage-${n + 1}`}>
+          <Paper key={group.key} withBorder radius="md" p="sm" data-testid={by === "stage" ? `plan-stage-${n + 1}` : `plan-repo-${group.name}`}>
             <UnstyledButton onClick={toggle} aria-expanded={shown} disabled={few} style={{ width: "100%" }}>
               <Group gap="xs" wrap="nowrap">
                 {!few && (shown ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />)}
-                <Text fw={600} size="sm">Stage {n + 1}</Text>
-                <Badge variant="light" tt="none" radius="sm">{stage.length} task{stage.length === 1 ? "" : "s"}</Badge>
-                <Text size="sm" c="dimmed">{n === 0 ? first ?? "can start as soon as you approve" : `after stage ${n}`}</Text>
+                <Text fw={600} size="sm">{group.name}</Text>
+                <Badge variant="light" tt="none" radius="sm">{group.drafts.length} task{group.drafts.length === 1 ? "" : "s"}</Badge>
+                {by === "stage" && <Text size="sm" c="dimmed">{n === 0 ? first ?? "can start as soon as you approve" : `after stage ${n}`}</Text>}
+                {group.limit && <Text size="sm" c="dimmed" data-testid="group-limit">up to {group.limit}</Text>}
               </Group>
             </UnstyledButton>
             <Collapse expanded={shown}>
-              <Stack gap="sm" mt="sm">{shown && stage.map((draft) => card(draft, index.get(draft.draft_id) ?? 0))}</Stack>
+              <Stack gap="sm" mt="sm">
+                {shown && group.drafts.map((draft) => (
+                  <div key={draft.draft_id}>
+                    {by === "repo" && <Text size="xs" c="dimmed" mb={4}>Stage {stageOf.get(draft.draft_id)}</Text>}
+                    {card(draft, index.get(draft.draft_id) ?? 0)}
+                  </div>
+                ))}
+              </Stack>
             </Collapse>
           </Paper>
         );
       })}
     </Stack>
+  );
+}
+
+// The choice between the two groupings, kept in the address as ?group=repo.
+function GroupSwitch({ by, onChange }: { by: Grouping; onChange: (by: Grouping) => void }) {
+  return (
+    <SegmentedControl
+      size="xs"
+      value={by}
+      onChange={(v) => onChange(v as Grouping)}
+      data={[{ value: "stage", label: "By stage" }, { value: "repo", label: "By repo" }]}
+      aria-label="Group the new tasks"
+      data-testid="group-switch"
+    />
   );
 }
 
@@ -318,6 +342,7 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
   // The new tasks checked for removal.
   const [picked, setPicked] = useState<string[]>([]);
   const [track, setTrack] = useTrackNewTasks();
+  const [search, setSearch] = useSearchParams();
   const [editing, setEditing] = useState<{ draft: PlanDraft; isNew: boolean } | null>(null);
   const [asking, setAsking] = useState<"approve" | "replan" | null>(null);
   const [note, setNote] = useState("");
@@ -638,8 +663,16 @@ export function GoalPlan({ goal, onApproved, embedded = false, onShown }: { goal
           )}
           {embedded ? (
             <ScrollFold count={drafts.length} what={`the ${drafts.length} tasks`}>
+            {inManyRepos(drafts) && (
+              <GroupSwitch
+                by={groupingOf(search.get("group"), drafts)}
+                onChange={(by) => setSearch((now) => { if (by === "repo") now.set("group", "repo"); else now.delete("group"); return now; }, { replace: true })}
+              />
+            )}
             <Stages
               drafts={drafts}
+              saved={plan?.drafts ?? []}
+              by={groupingOf(search.get("group"), drafts)}
               first={shown.decision?.starts}
               card={(draft, index) => (
                 <DraftCard

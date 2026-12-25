@@ -1,5 +1,6 @@
 """The outbound pipeline's stages, in the order they run (outbound/__init__.py)."""
 
+import asyncio
 import hashlib
 import logging
 import re
@@ -95,6 +96,12 @@ class Deslop(Stage):
         return context.source == GENERATED
 
     async def run(self, text: str, context: Context) -> Result:
+        if context.scan_only:
+            # A private post never goes to the rewrite job, even when the usual writing pass is off.
+            report = await asyncio.to_thread(writing.scan, text)
+            if not isinstance(report.get("hits"), list) or writing.decided(report):
+                return Result(text, blocked="The text did not pass the writing check.")
+            return Result(text, detail=writing.Outcome(text))
         # check_all keeps the pass's time limit: a text it does not finish in time goes on as it was.
         [outcome] = await writing.check_all([text], reader=context.audience, short=context.kind == TITLE)
         if outcome is None:

@@ -9,7 +9,9 @@ from datetime import UTC, datetime
 
 import pytest
 
+from meta_harness import owners
 from meta_harness.planner import store
+import goal_rows
 
 from .test_planner import migrated  # noqa: F401 - fixture
 
@@ -96,3 +98,13 @@ def test_a_goal_created_started_in_review_has_its_started_at_set(conn, real_plan
     saved = store.create(conn, "ana", _new(start=False))
     assert (started["status"], started["started_at"] is not None) == ("reviewing", True)
     assert saved["started_at"] is None
+
+
+@pytest.mark.db
+def test_repos_of_own_leaves_out_another_persons_goal_and_a_sysadmin_goal(conn, real_plans) -> None:
+    own = goal_rows.insert(conn, "ana", repos=["o/r", "o/s"])
+    old = goal_rows.insert(conn, "Ana", repos=["o/r"], owner=None)
+    others = [goal_rows.insert(conn, "bo"), goal_rows.insert(conn, "ana", audience=owners.SYSADMIN)]
+    not_asked = goal_rows.insert(conn, "ana")
+    found = store.repos_of_own(conn, [own, old, *others], "ana")
+    assert found == {own: ["o/r", "o/s"], old: ["o/r"]} and not_asked not in found

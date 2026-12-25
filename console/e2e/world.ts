@@ -182,8 +182,8 @@ const KINDS: [string, string, string][] = [
   ["other_harnesses", "Other harnesses", "The coding harnesses the Costs page compares Muxxy with: the model each one runs and what its seats cost."],
   ["machine_prices", "Machine prices", "The servers Muxxy can run on and what each costs per hour, for the Scale and cost page."],
 ];
-// The Advanced settings saved: auto-scaling is on, between two of the sizes in Machine prices.
-const ADVANCED = { autoscale: true, autoscale_ceiling: "e2-standard-32", autoscale_floor: "e2-highmem-8" };
+// The Advanced settings saved: auto-scaling is on, with room for two added servers.
+const ADVANCED = { autoscale: true, added_servers_month_usd: 600 };
 const DOCUMENTS: Record<string, Record<string, unknown>> = { ai_models: AI_MODELS, profiles: PROFILES, skills: SKILLS, advanced: ADVANCED };
 // A kind's versions, newest first: the AI models have an edit over the seed, every other kind only its seed.
 function configVersions(kind: string) {
@@ -361,47 +361,72 @@ function harnesses(q: URLSearchParams) {
     ],
   };
 }
-const scaleSize = (machine_type: string, vcpus: number, memory_gib: number, usd_per_hour: number, slots: number, waits: number, current = false) => ({
-  machine_type, vcpus, memory_gib, usd_per_hour, slots, vm_per_day: Math.round(usd_per_hour * 24 * 100) / 100,
-  per_day: Math.round((usd_per_hour * 24 + 6.2) * 100) / 100, per_month: Math.round((usd_per_hour * 24 + 6.2) * 30.4), per_task: Math.round(((usd_per_hour * 24 + 6.2) * 7 / 23) * 100) / 100, waits, current,
-});
-// 28 days of demand, the first 5 with no record, and two that wanted 14 sandboxes on a VM with slots for 8 to 12.
+// What Muxxy costs with a number of added servers, each with 7 task sandboxes beside the main server's 8, and $188 per
+// month of AI and other cloud.
+const scaleCost = (servers: number) => {
+  const servers_per_month = Math.round((542.57 + 278.82 * servers) * 100) / 100;
+  const per_month = servers_per_month + 188.48;
+  return { servers, slots: 8 + 7 * servers, servers_per_month, per_month, per_task: Math.round((per_month / 30.4 * 7 / 23) * 100) / 100 };
+};
+// 28 days of demand, the first 5 with no record, and two that wanted 14 task sandboxes: one before the added servers, when
+// the main server alone ran 8, and one after.
 const scaleDays = Array.from({ length: 28 }, (_, n) => {
   const recorded = n >= 5;
   const wanted = !recorded ? 0 : n === 16 || n === 22 ? 14 : (n * 5) % 9;
-  const slots = n <= 12 ? 12 : 8;
+  const slots = n <= 12 ? 12 : n < 20 ? 8 : 22;
   const day = new Date(Date.UTC(2026, 10, 4 + n)).toISOString().slice(0, 10);
   return { day, recorded, demand: wanted, alive: Math.min(wanted, slots), waiting: Math.max(wanted - slots, 0), slots, waited_minutes: wanted > slots ? 34 : 0 };
 });
 const cameFrom = scaleDays.filter((d) => d.demand === 14).map((d) => ({ day: d.day, demand: d.demand }));
 const GB = 1024 ** 3;
-const SCALE_NOW = { sandboxes: 3, limit: 8, waiting: 2, longest_wait_since: new Date(Date.now() - 245_000).toISOString(), tasks_in_flight: 9, drain: { by: "deploy", why: "a deploy replaces the server", since: "2026-12-01T15:00:00Z", until: null } };
+const SCALE_NOW = { sandboxes: 4, limit: 22, waiting: 2, longest_wait_since: new Date(Date.now() - 245_000).toISOString(), tasks_in_flight: 9, drain: { by: "deploy", why: "a deploy replaces the main server", since: "2026-12-01T15:00:00Z", until: null } };
+// Three servers: one ready, one that takes no run and one being removed. The first task's second task sandbox checks
+// its repo's default branch, and two runs wait.
+const IN_SANDBOX = ["Export the report as CSV", "Read the time zone from the profile", "Retry a failed upload", "Name the owner on each row", "Sort the list by date"];
+function scaleServers(all: ReturnType<typeof tasks>) {
+  const since = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const run = (n: number, minutes: number, more: { base_check?: boolean; waits?: boolean } = {}) => {
+    const status = more.waits ? "queued" : "running";
+    // A task with two task sandboxes has run since the first of them.
+    const runs = { run_seconds: 0, running_since: more.waits ? null : since(n ? minutes : 64) };
+    const task = { ...all[0], id: `t-1${n}`, external_ref: `github:o/r#1${n}`, title: IN_SANDBOX[n], status, shown: status, status_reason: null, pr_url: null, standing: null, ...runs };
+    return { run_id: more.base_check ? `${task.id}-base` : `${task.id}:run-1`, since: since(minutes), task, owner: ["Ada", "Grace"][n % 2], base_check: !!more.base_check };
+  };
+  const server = (name: string, room: number, state: string, runs: ReturnType<typeof run>[], why = "") => ({ key: name === "Main server" ? "control" : name.replace("Server ", "mh-server-"), name, machine_type: "e2-highmem-8", usd_per_month: 278.82, room, state, why, in_use: runs.length, runs });
+  return {
+    servers: [
+      { ...server("Main server", 8, "ready", [run(0, 64), run(0, 61, { base_check: true }), run(1, 12)]), machine_type: "e2-highmem-16", usd_per_month: 542.57 },
+      server("Server 1", 7, "not_ready", [], "its disk is almost full"),
+      server("Server 2", 7, "finishing", [run(2, 131)]),
+    ],
+    waiting: [run(3, 4, { waits: true }), run(4, 1, { waits: true })],
+    waiting_total: 2,
+  };
+}
 const SCALE = {
   demand: {
     days: scaleDays, slots_needed: 14, spare_percent: 15, slots_with_spare: 17, came_from: cameFrom.map((d) => d.day), minutes: 10, repeat_days: 2, days_read: 28, days_recorded: 23,
-    marks: [{ at: "2026-11-16T17:37:00Z", machine_type: "e2-highmem-16", slots: 8, from: "n2-standard-48", from_slots: 12, label: "e2-highmem-16, 8 task sandboxes", change: "n2-standard-48, 12 task sandboxes to e2-highmem-16, 8 task sandboxes" }],
-  },
-  plan: {
-    machine_type: "e2-standard-32", later_machine_type: null, slots_needed: 14, spare_percent: 15, slots_with_spare: 17, days: cameFrom, days_above: 0, counted_above: 0, days_read: 28, days_recorded: 23, minutes: 10, repeat_days: 2,
-    worked_out_at: "2026-12-01T17:55:00Z", runs: { machine_type: "e2-highmem-16", slots: 8 }, case: "larger",
+    marks: [
+      { at: "2026-11-16T17:37:00Z", machine_type: "e2-highmem-16", slots: 8, label: "e2-highmem-16, 8 task sandboxes", short: "e2-highmem-16", change: "n2-standard-48, 12 task sandboxes to e2-highmem-16, 8 task sandboxes" },
+      { at: "2026-11-24T12:00:00Z", machine_type: "e2-highmem-16", slots: 22, label: "3 servers, 22 task sandboxes", short: "3 servers", change: "1 server, 8 task sandboxes to 3 servers, 22 task sandboxes" },
+    ],
   },
   memory: { runs: 2400, most_bytes: 2.9 * GB, kept_bytes: 8 * GB, at_limit: 3 },
   resizes: [
-    { at: "2026-11-30T12:00:00Z", machine_type: "e2-highmem-8", from_machine_type: "e2-highmem-16", asked_by: "ada@example.com", outcome: "failed", tries: 3, stopped_seconds: null },
-    { at: "2026-11-16T17:37:00Z", machine_type: "e2-highmem-16", from_machine_type: "n2-standard-48", asked_by: "ada@example.com", outcome: "done", tries: 1, stopped_seconds: 240 },
+    { at: "2026-12-01T12:00:00Z", added: [], removed: ["Server 2"], machine_type: "e2-highmem-16", from_machine_type: "e2-highmem-16", slots: null, asked_by: "auto-scaling", outcome: null, tries: 0 },
+    { at: "2026-11-30T12:00:00Z", added: ["Server 3"], removed: [], machine_type: "e2-highmem-16", from_machine_type: "e2-highmem-16", slots: null, asked_by: "ada@example.com", outcome: "failed", tries: 3 },
+    { at: "2026-11-24T12:00:00Z", added: ["Server 1", "Server 2"], removed: [], machine_type: "e2-highmem-16", from_machine_type: "e2-highmem-16", slots: 22, asked_by: "ada@example.com", outcome: "done", tries: 1 },
+    { at: "2026-11-16T17:37:00Z", added: [], removed: [], machine_type: "e2-highmem-16", from_machine_type: "n2-standard-48", slots: 8, asked_by: "ada@example.com", outcome: "done", tries: 1 },
   ],
-  from: "2026-11-25", to: "2026-12-01", cloud_connected: true, ai_usd: 420, cloud_usd: 164, compute_engine_usd: 121, other_per_day: 6.2, delivered: 23,
-  busiest: { at: "2026-11-29T15:00:00Z", tasks: 7 }, current: { machine_type: "e2-highmem-16", slots: 8 }, region: "us-central1",
-  ask: null, max_tries: 3, deploys_url: "https://github.com/o/r/actions/workflows/deploy.yml",
-  // Auto-scaling is on, and its move to the larger size waits for a moment with no sandbox alive.
+  from: "2026-11-25", to: "2026-12-01", cloud_connected: true, ai_usd: 420, cloud_usd: 164, compute_engine_usd: 121, delivered: 23, region: "us-central1",
+  deploys_url: "https://github.com/o/r/actions/workflows/deploy.yml",
+  // Auto-scaling is on, and Server 2 goes once the task on it ends.
   autoscale: {
-    on: true, ceiling: "e2-standard-32", floor: "e2-highmem-8", waits: "quiet", machine_type: "e2-standard-32", tries: 0, not_before: null, by: "2026-12-02T17:55:00Z",
-    between: {
-      smallest: { machine_type: "e2-highmem-8", slots: 4, usd_per_month: 263.82 }, largest: { machine_type: "e2-standard-32", slots: 14, usd_per_month: 782.13 },
-      now: { machine_type: "e2-highmem-16", slots: 8, usd_per_month: 527.57 },
-    },
+    on: true, limit: 600, up_to: 2, waits: "removing", more: 1, goes: [{ key: "mh-server-2", name: "Server 2" }], comes: [], tasks: 1, after: null, tries: 0, raise_to: null,
+    needed: 14, days_read: 28, can_run: 22, usd_per_month: 1100.21, server: { machine_type: "e2-highmem-8", slots: 7, usd_per_month: 278.82 }, room_for_one: false,
   },
-  sizes: [scaleSize("e2-highmem-8", 8, 64, 0.3616, 4, 3), scaleSize("e2-highmem-16", 16, 128, 0.7231, 8, 0, true), scaleSize("e2-standard-32", 32, 128, 1.072, 14, 0)],
+  // The $600 limit holds the two there are, and the work needs one.
+  by_servers: { rows: [0, 1, 2].map(scaleCost), now: scaleCost(2), pick: 1, other_per_month: 188.48, unpriced: "" },
 };
 
 // The Performance page's key numbers, each goal's cost, and the goals New goal showed as similar.
@@ -507,6 +532,7 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/costs/harnesses") return harnesses(q);
   if (path === "/v1/costs/scale") return SCALE;
   if (path === "/v1/costs/scale/now") return SCALE_NOW;
+  if (path === "/v1/costs/scale/servers") return scaleServers(all);
   if (path === "/v1/repos/available") return { repos: [{ name: "o/r", private: true }, { name: "o/docs", private: false }], install_urls: ["https://github.com/apps/muxxy/installations/new"] };
   // A repo is named in the path, so a read about the long repo the phone pass serves is answered too.
   if (/^\/v1\/repos\/[^/]+\/[^/]+\/checks$/.test(path)) return { repo: path.split("/").slice(3, 5).join("/"), checks: ["ci", "lint", "deploy"] };
@@ -515,9 +541,7 @@ export function answer(world: World, url: URL): unknown {
       const [active] = configVersions(kind);
       return { kind, title, description, version: active.version, edited_by: active.edited_by, created_at: active.created_at };
     });
-    const servers = SCALE.sizes.map((s) => ({ machine_type: s.machine_type, slots: s.slots, usd_per_month: Math.round(s.usd_per_hour * 24 * 30.4 * 100) / 100 }));
-    const size = { type: "choice", section: "runs", default: null, choices: servers.map((s) => s.machine_type), servers };
-    const advanced = { autoscale: { type: "switch", section: "runs", default: false }, autoscale_ceiling: { ...size, automatic: servers[servers.length - 1] }, autoscale_floor: { ...size, automatic: servers[0] } };
+    const advanced = { autoscale: { type: "switch", section: "runs", default: false }, added_servers_month_usd: { type: "whole_dollars", section: "runs", default: 300, least: "0", above: false, most: "1500" } };
     return { source: "db", max_sandboxes: 8, autoscale: true, advanced, kinds };
   }
   if (path === "/v1/config/models") return { models: [OPUS, SONNET, HAIKU].map((name) => ({ name, engine: name.split(":")[0], model: name.split(":")[1], status: "priced" })) };
@@ -544,6 +568,16 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/goals/g-1/removed") return { goal_id: "g-1", issues: [] };
   if (path === "/v1/limits") return { max_parallel: 4, max_sandboxes: 8 };
   if (path === "/v1/repos/health") return repos(world);
+  if (path === "/v1/chatroom/room") return { revision: 1, categories: ["Performance"], agents_available: false, enabled: false, agents: [] };
+  if (path === "/v1/chatroom/entries") {
+    const post = {
+      id: "post", root_id: "post", parent_id: null, seq: 1, at: NOW, repo_id: "github:1", repo_name: "o/r",
+      subject: "Exporting large reports", topic: "Streaming", category: "Performance", kind: "proposal",
+      text: "Write each row as soon as it is ready.", alternative: "Collect the rows before writing the file.",
+      why: "A large report can use all the server's memory.", state: "open", verdict_choices: ["accept", "decline"],
+    };
+    return { entries: world === "empty" ? [] : [post], through: 1, before: null, newer_count: 0, thread_seq: 1, revision: 1 };
+  }
   if (path === "/v1/repos") return { repos: world === "empty" ? [] : [{ name: "o/r" }] };
   if (path === "/v1/activity") {
     return world === "empty"

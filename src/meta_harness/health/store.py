@@ -23,6 +23,8 @@ from psycopg.types.json import Jsonb
 from meta_harness import db, problems
 from meta_harness.health import deploys, reading, rules, trend
 from meta_harness.health.reading import SETTLED
+from meta_harness.planner import store as planner_store
+from meta_harness.run_service import rows as run_rows
 from meta_harness import errors
 
 log = logging.getLogger("meta_harness.health")
@@ -281,10 +283,7 @@ def _move(
             sql.SQL("UPDATE {} SET signature = %s WHERE signature = %s").format(sql.Identifier(*table.split("."))),
             (new, signature),
         )
-    cur.execute(
-        "UPDATE planner.goal SET source = ARRAY[%s, %s]::text[] WHERE source = ARRAY[%s, %s]::text[]",
-        (SOURCE, new, SOURCE, signature),
-    )
+    planner_store.rename_source(conn, (SOURCE, signature), (SOURCE, new))
     # Its sightings go with it: they were copied to the new signature above.
     cur.execute("DELETE FROM planner.health_problem WHERE signature = %s", (signature,))
 
@@ -694,11 +693,7 @@ def _spent(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, Decimal]:
         return {}
     try:
         with conn.transaction():
-            rows = conn.execute(
-                "SELECT task_id, COALESCE(sum(spent_usd), 0) FROM run_service.run WHERE task_id = ANY(%s) "
-                "GROUP BY task_id",
-                (task_ids,),
-            ).fetchall()
+            rows = run_rows.spent_by_task(conn, task_ids)
     except psycopg.Error as err:
         log.warning("what the named tasks spent could not be read: %s", err, extra={"problem": "work"})
         return {}
@@ -1266,18 +1261,11 @@ def held(conn: psycopg.Connection, found: list[dict[str, Any]]) -> None:
     offered. The problem's own goal is no other, and nor is the Self-healing system goal (planner/self_healing.py),
     which a press sends the issue to. A goal that ended holds nothing: the label watch takes its issue."""
     from meta_harness.planner import self_healing
-    from meta_harness.planner.store import OPEN_GOAL_STATUSES
 
     refs = [p["issue_ref"] for p in found if p.get("issue_ref")]
     holding: dict[str, str] = {}
     if refs:
-        with conn.cursor(row_factory=dict_row) as cur:
-            rows = cur.execute(
-                "SELECT l.ref, g.id, g.audience, g.watch, g.label FROM planner.issue_link l "
-                "JOIN planner.goal g ON g.id = l.goal_id WHERE l.ref = ANY(%s) AND NOT l.dropped "
-                "AND g.status = ANY(%s)",
-                (refs, list(OPEN_GOAL_STATUSES)),
-            ).fetchall()
+        rows = planner_store.open_goals_with(conn, refs)
         holding = {str(row["ref"]): str(row["id"]) for row in rows if not self_healing.is_goal(row)}
     for problem in found:
         holder = holding.get(str(problem.get("issue_ref") or ""))
@@ -1450,16 +1438,14 @@ def undismiss(
                 f"the problem is {problem['state']}, not dismissed, so there is no dismissal to undo. "
                 "Read the Muxxy Health page again for its state"
             )
-        from meta_harness.planner.store import OPEN_GOAL_STATUSES
-
         # A goal that ended while the problem was dismissed is no longer its goal.
         conn.execute(
             "UPDATE planner.health_problem SET state = 'seen', dismissed_for = NULL, dismissed_until = NULL, "
             "dismissed_reason = NULL, dismissed_by = NULL, dismissed_at = NULL, updated_at = now(), "
-            "goal_id = CASE WHEN goal_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM planner.goal g "
-            "WHERE g.id = health_problem.goal_id AND g.status = ANY(%s)) THEN NULL ELSE goal_id END "
-            "WHERE signature = %s",
-            (list(OPEN_GOAL_STATUSES), signature),
+            "goal_id = CASE WHEN goal_id IS NOT NULL AND NOT EXISTS (SELECT 1 "
+            f"FROM ({planner_store.GOALS_TO_JOIN}) g WHERE g.id = health_problem.goal_id "
+            "AND g.status = ANY(%s)) THEN NULL ELSE goal_id END WHERE signature = %s",
+            (list(planner_store.OPEN_GOAL_STATUSES), signature),
         )
         problem.update(state=rules.SEEN, dismissed_until=None)
         _again(conn, problem, outage, lines, suggestions, now)
@@ -1579,3 +1565,15 @@ def choose_kind(
         problem["kind_chosen"] = of_kind
         _again(conn, problem, outage, lines, suggestions, now)
     return Moved(signature, was, problem["state"], problem.get("goal_id"))
+
+
+def by_signatures(conn: psycopg.Connection, signatures: list[str]) -> list[tuple[Any, ...]]:
+    """The problems that have one of these as their signature, as the signature they were moved from or as their
+    template's, the one last seen longest ago first: each one's signature, template signature, the signature it was
+    moved from, message, and its issue's link and ref."""
+    return conn.execute(
+        "SELECT signature, template_signature, split_from, message, issue_url, issue_ref "
+        "FROM planner.health_problem WHERE signature = ANY(%s) OR split_from = ANY(%s) "
+        "OR template_signature = ANY(%s) ORDER BY last_seen",
+        (signatures, signatures, signatures),
+    ).fetchall()

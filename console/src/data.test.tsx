@@ -5,7 +5,7 @@ import { Refreshing, REFRESHING_AFTER_MS } from "./components/Refreshing";
 import { UNREACHED } from "./errorText";
 import { MantineProvider } from "@mantine/core";
 import { theme } from "./theme";
-import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, rowsAre, sent, streamIs, useAsked, useData, useDataEach, useLate } from "./data";
+import { changed, DOWN_MS, forget, fresh, LATE_AFTER_MS, put, putRow, READ_AGAIN_MS, readNow, RENEWED_MS, rowsAre, sent, streamIs, useAsked, useData, useDataEach, useLate } from "./data";
 
 // What the service answers at each path, and every path asked for, in order.
 const answers = new Map<string, () => unknown>();
@@ -60,6 +60,33 @@ test("two parts showing one read share one read, and change together", async () 
   expect(text("a")).toBe('"two"');
   expect(text("b")).toBe('"two"');
   expect(times("/settings")).toBe(2);
+});
+
+test("private searches share only identical bodies, retry like reads and log neither the key nor the body", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const search = (words: string, before?: number) => read<string>("/search", { on: ["chatroom"] }, undefined, { words, before });
+  let fails = true;
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    asked.push(`${init.method} ${path}`);
+    const { words, before } = JSON.parse(String(init.body));
+    if (words === "private" && !before && fails) {
+      fails = false;
+      throw new Error(String(init.body));
+    }
+    return new Response(JSON.stringify(`${words}:${before ?? "first"}`));
+  });
+  render(<>
+    <Shows name="first" of={search("private")} /><Shows name="same" of={search("private")} />
+    <Shows name="older" of={search("private", 20)} /><Shows name="other" of={search("personal")} />
+  </>);
+  await waitFor(() => expect(text("first")).toBe('"private:first"'));
+  expect([text("same"), text("older"), text("other")]).toEqual(['"private:first"', '"private:20"', '"personal:first"']);
+  expect(asked).toEqual(Array(4).fill("POST /search"));
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(JSON.stringify([warn.mock.calls, error.mock.calls])).not.toMatch(/private|personal/);
+  warn.mockRestore();
+  error.mockRestore();
 });
 
 const FILE = read<string>("/file", { on: [] });
@@ -303,6 +330,38 @@ test("a read that failed is read again after a while, while a part shows it, and
   page.unmount();
   await act(() => vi.advanceTimersByTimeAsync(10 * READ_AGAIN_MS));
   expect(times("/settings")).toBe(4);
+});
+
+test("an answer whose newer one is being built is read again a moment later, until it is the newest", async () => {
+  vi.useFakeTimers();
+  let answer: unknown = { total: 1, renewing: true };
+  answers.set("/settings", () => answer);
+  const page = render(<Shows name="a" of={SETTINGS} />);
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(text("a")).toBe('{"total":1,"renewing":true}');
+  await act(() => vi.advanceTimersByTimeAsync(RENEWED_MS));
+  expect(times("/settings")).toBe(2);
+  answer = { total: 2 };
+  await act(() => vi.advanceTimersByTimeAsync(RENEWED_MS));
+  expect(text("a")).toBe('{"total":2}');
+  await act(() => vi.advanceTimersByTimeAsync(10 * RENEWED_MS));
+  expect(times("/settings")).toBe(3);
+
+  // A tab out of view reads it when it is looked at, and a page no longer shown never does.
+  answer = { total: 3, renewing: true };
+  await act(() => changed({ kinds: ["config"] }));
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  await act(() => vi.advanceTimersByTimeAsync(10 * RENEWED_MS));
+  expect(times("/settings")).toBe(4);
+  hidden.mockRestore();
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(10);
+  });
+  expect(times("/settings")).toBe(5);
+  page.unmount();
+  await act(() => vi.advanceTimersByTimeAsync(10 * RENEWED_MS));
+  expect(times("/settings")).toBe(5);
 });
 
 test("what is shown says it is being read again until the read lands", async () => {
@@ -718,7 +777,9 @@ test("no file sends or hears a window event that says something changed", () => 
 // The store reads again what pages show when the tab comes back into view, and on each read's pace (the timer
 // test below). A page that does either itself keeps a copy the store does not.
 test("only the store reads again when the tab comes back into view", () => {
-  expect(having(/\bvisibilitychange\b/, ["data.ts"]), "give the read a pace, with why (client.ts `every`), and show it with useData (data.ts)").toEqual([]);
+  // The drawing pauses its clock with the tab. It has no access to the service.
+  expect(files["brand/alive.ts"]).not.toMatch(/from ["']\.\.\/|\bfetch\b/);
+  expect(having(/\bvisibilitychange\b/, ["data.ts", "brand/alive.ts"]), "give the read a pace, with why (client.ts `every`), and show it with useData (data.ts)").toEqual([]);
 });
 
 // The text of a call's arguments, from `from`, just past its opening parenthesis, to its closing one.

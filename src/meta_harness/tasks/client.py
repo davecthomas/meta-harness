@@ -5,17 +5,28 @@ from __future__ import annotations
 
 import builtins
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 
 from meta_harness import owners
 from meta_harness import errors
 from meta_harness import environment, remote
+from meta_harness.stop_steps.stops import EndedBy
 from meta_harness.supervisor.goals import GoalEnd
 
 DEFAULT_URL = "http://127.0.0.1:8302"
 # The most tasks one page of the Task API lists.
 PAGE = 1000
+# The most goals or tasks one read names (of_goals, of_ids), which keeps the request under the list's limit of 8,000
+# characters of ids.
+NAMED_AT_ONCE = 200
+
+
+def queue_order(task: dict) -> tuple[int, datetime, str]:
+    """What the queue's tasks are sorted by: highest priority, then oldest, then the id. It is the order the task service
+    lists them in (tasks/store.py list_tasks), for tasks that were read in more than one request."""
+    return -task["priority"], datetime.fromisoformat(task["created_at"]), task["id"]
 
 
 class TaskApiError(errors.OutsideError, RuntimeError):
@@ -88,6 +99,27 @@ class TaskClient:
             return self.page(statuses, goal_id, limit, 0)["tasks"]
         return self._every(lambda offset: self.page(statuses, goal_id, PAGE, offset))
 
+    def of_goals(self, goal_ids: builtins.list[str]) -> builtins.list[dict]:
+        """Every task of these goals, page after page, read for NAMED_AT_ONCE goals at a time. The planner's list of
+        needs reads its open goals' tasks this way: a read for each goal grew with their number, and a read of every
+        task grew with the closed history of ended goals."""
+        return self._named("goal_ids", goal_ids)
+
+    def of_ids(self, task_ids: builtins.list[str]) -> builtins.list[dict]:
+        """These tasks, read for NAMED_AT_ONCE at a time, so in no one order (queue_order). One that is gone, or that
+        whoever the call is for may not read, is left out."""
+        return self._named("ids", task_ids)
+
+    def _named(self, by: str, ids: builtins.list[str]) -> builtins.list[dict]:
+        """Every task the list's filter `by` keeps for these ids."""
+        found: builtins.list[dict] = []
+        for start in range(0, len(ids), NAMED_AT_ONCE):
+            params = {by: ",".join(ids[start : start + NAMED_AT_ONCE]), "limit": PAGE, "smoke": "true"}
+            found += self._every(
+                lambda offset, named=params: self._call("GET", "/v1/tasks", params=named | {"offset": offset})
+            )
+        return found
+
     @staticmethod
     def _every(read: Callable[[int], dict]) -> builtins.list[dict]:
         """Every task that read answers with, page after page. read: one page from an offset."""
@@ -129,15 +161,26 @@ class TaskClient:
         return self._call("GET", "/v1/tasks", params={"q": q, "limit": limit})["tasks"]
 
     def page(
-        self, statuses: list[str] | None = None, goal_id: str | None = None, limit: int = 25, offset: int = 0
+        self,
+        statuses: list[str] | None = None,
+        goal_id: str | None = None,
+        limit: int = 25,
+        offset: int = 0,
+        brief: bool = False,
+        pr: bool | None = None,
     ) -> dict:
         """One page of tasks: {tasks, total, offset, limit}. Deploys' smoke tasks included: this client is the
-        services', which must see every task; the console's own lists leave them out."""
+        services', which must see every task; the console's own lists leave them out. brief: each task's own facts
+        alone (store.BRIEF), for a count of many. pr: only the tasks with a pull request, or only those without."""
         params: dict[str, Any] = {"limit": limit, "offset": offset, "smoke": "true"}
         if statuses:
             params["status"] = ",".join(statuses)
         if goal_id:
             params["goal_id"] = goal_id
+        if brief:
+            params["brief"] = "true"
+        if pr is not None:
+            params["pr"] = "true" if pr else "false"
         return self._call("GET", "/v1/tasks", params=params)
 
     def held_by(self, owner: str) -> builtins.list[dict]:
@@ -152,10 +195,14 @@ class TaskClient:
         reason: str = "canceled through the Task API",
         actor: str | None = None,
         goal_ended: GoalEnd = "",
+        ended_by: EndedBy | None = None,
     ) -> dict:
         """Cancel a task, or ask its run to stop. goal_ended: how its goal ended, when that is why, which the task
-        keeps."""
-        body = {"reason": reason, "goal_ended": goal_ended}
+        keeps. ended_by: what cancels it. None: its goal when goal_ended says so, else Muxxy, and the person when a
+        person's own key asks."""
+        body: dict[str, Any] = {"reason": reason, "goal_ended": goal_ended} | (
+            {"ended_by": ended_by} if ended_by else {}
+        )
         return self._call("POST", f"/v1/tasks/{task_id}/cancel", actor=actor, json=body)
 
     def stopped_by_switch(self, task_id: str, retries: int) -> dict:
@@ -199,3 +246,28 @@ class TaskClient:
 
     def set_status(self, task_id: str, status: str, reason: str | None = None, **fields: Any) -> dict:
         return self._call("POST", f"/v1/tasks/{task_id}/status", json={"status": status, "reason": reason, **fields})
+
+    def pull_stands(self, task_id: str, pr_url: str, head: str, work_sha: str) -> None:
+        """Keep where a parked task's pull request stands now: its head, and its last commit that changed the work
+        (tasks/store.py pull_stands)."""
+        body = {"pr_url": pr_url, "pull_head": head, "work_sha": work_sha}
+        self._call("POST", f"/v1/tasks/{task_id}/pull_stands", json=body)
+
+    def pressed(self, task_id: str, step: str, actor: str | None = None) -> dict:
+        """Note a step a person pressed that starts the task later (stops.NOTED), on the stop it is in. actor: that
+        person."""
+        return self._call("POST", f"/v1/tasks/{task_id}/pressed", actor=actor, json={"step": step})
+
+    def start_split(self, task_id: str, actor: str | None = None) -> str:
+        """Mark a split of the stopped task's issue as under way, and return the attempt's id, which end_split names."""
+        body = {"action": "start"}
+        return self._call("POST", f"/v1/tasks/{task_id}/splitting", actor=actor, json=body)["splitting_id"]
+
+    def end_split(self, task_id: str, splitting_id: str, actor: str | None = None) -> None:
+        """End the split this attempt began. Refused with a 409 when it is not the one under way."""
+        body = {"action": "end", "splitting_id": splitting_id}
+        self._call("POST", f"/v1/tasks/{task_id}/splitting", actor=actor, json=body)
+
+    def fixed(self, error_key: str, actor: str | None = None) -> builtins.list[str]:
+        """Say that the error with this key is fixed, for every task it stopped, and return their ids. A sysadmin's."""
+        return self._call("POST", "/v1/stops/fixed", actor=actor, json={"error_key": error_key})["tasks"]

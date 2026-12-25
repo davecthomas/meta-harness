@@ -24,8 +24,10 @@ export type Column<R> = {
   cellProps?: { maw?: number; "data-testid"?: string; style?: CSSProperties };
 };
 
-// The sort a list shows: the column and direction, and what a press and the phone's menu do.
+// The sort a list shows: the column and direction, and what a press and the phone's menu do. also: a second sort that
+// holds at the same time, for a table whose rows stay in groups (sort.ts useGroupedSort).
 export type ColumnSort = SortState & {
+  also?: SortState;
   set: (to: SortState) => void;
   press: (key: string, first: Direction) => void;
 };
@@ -61,12 +63,11 @@ export function ColumnTable<R>(props: {
     ...columns.map((c) => (c.info ? ([c.label, c.info] as const) : c.label)),
     ...(props.trail ? [""] : []),
   ];
-  const marks = sort
-    ? [
-        ...(props.lead ? [undefined] : []),
-        ...columns.map((c) => (!c.value ? undefined : sort.column === c.key ? (sort.direction === 1 ? ("ascending" as const) : ("descending" as const)) : ("none" as const))),
-      ]
-    : undefined;
+  const mark = (key: string) => {
+    const by = [sort, sort?.also].find((s) => s?.column === key);
+    return !by ? ("none" as const) : by.direction === 1 ? ("ascending" as const) : ("descending" as const);
+  };
+  const marks = sort ? [...(props.lead ? [undefined] : []), ...columns.map((c) => (c.value ? mark(c.key) : undefined))] : undefined;
   const presses = sort
     ? [
         ...(props.lead ? [undefined] : []),

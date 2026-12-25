@@ -7,6 +7,7 @@ import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { GoalPage } from "./GoalPage";
 import { GoalsPage } from "./GoalsPage";
+import { KEPT_TABS } from "./lastTab";
 import { proseOnce } from "./proseOnce";
 import { theme } from "../../theme";
 import { fakeTime, pass } from "../../testClock";
@@ -25,6 +26,8 @@ afterEach(() => {
   setTrackers(null);
   // The list of what needs the operator is one copy for the console: one test's is not the next one's.
   forgetNeeds();
+  // The tab each goal was left on is kept in the browser: one test's is not the next one's.
+  localStorage.clear();
 });
 
 // The moves the planner serves for a goal in each status (planner/goal_moves.py, tests/planner/test_goal_moves.py).
@@ -1452,6 +1455,106 @@ test("going from one goal to another in the same page opens the second on the ta
   expect(screen.getByRole("tab", { name: "Work" }).getAttribute("aria-selected")).toBe("true");
   fireEvent.click(screen.getByRole("button", { name: "Next goal" }));
   await waitFor(() => expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true"));
+});
+
+// Two goals and links between them, as the left list has: g-1 is active (Work), g-2 paused (Overview).
+function renderTwoGoals(path = "/goals/g-1", first = { status: "active" }) {
+  vi.stubGlobal("EventSource", class { static CLOSED = 2; addEventListener() {} close() {} });
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    if (url.includes("/plan")) return respond({});
+    if (url.startsWith("/v1/goals/g-2")) return respond({ ...goal("paused"), id: "g-2" });
+    return respond(goal(first.status));
+  });
+  function Go() {
+    const navigate = useNavigate();
+    return (
+      <>
+        <button onClick={() => navigate("/goals/g-1")}>First goal</button>
+        <button onClick={() => navigate("/goals/g-2")}>Second goal</button>
+        <button onClick={() => navigate(-1)}>Back</button>
+      </>
+    );
+  }
+  return renderAt(path, <><Go /><GoalPage /></>);
+}
+const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+const opensOn = (name: string) => waitFor(() => expect(selected()).toEqual([name]));
+
+test("a goal opens again on the tab it was left on, and draws no other tab first", async () => {
+  renderTwoGoals();
+  await screen.findByRole("tab", { name: "Work" });
+  await opensOn("Work");
+  fireEvent.click(screen.getByRole("tab", { name: "Spend" }));
+  await opensOn("Spend");
+  press("Second goal");
+  // The other goal was never left on a tab: its status says.
+  await opensOn("Overview");
+  const seen = recordTabs();
+  press("First goal");
+  await opensOn("Spend");
+  expect(seen).toEqual(["Overview", "Spend"]);
+});
+
+test("a goal's tab is still known after the page goes, and pressing the open goal in the list keeps it", async () => {
+  const first = renderTwoGoals("/goals/g-1?tab=settings");
+  await screen.findByRole("tab", { name: "Settings" });
+  await opensOn("Settings");
+  press("First goal");
+  await opensOn("Settings");
+  first.unmount();
+  const seen = recordTabs();
+  renderTwoGoals();
+  await screen.findByRole("tab", { name: "Settings" });
+  expect(seen).toEqual(["Settings"]);
+});
+
+test("Back to a goal's address with no tab shows the tab it opened on, not the one picked after", async () => {
+  renderTwoGoals();
+  await screen.findByRole("tab", { name: "Work" });
+  fireEvent.click(screen.getByRole("tab", { name: "Spend" }));
+  await opensOn("Spend");
+  press("Back");
+  await opensOn("Work");
+});
+
+test("a tab the goal's status opened is not kept: a goal left while planning opens on Work once it is active", async () => {
+  const first = { status: "planning" };
+  renderTwoGoals("/goals/g-1", first);
+  await screen.findByRole("tab", { name: "Plan" });
+  await opensOn("Plan");
+  press("Second goal");
+  await opensOn("Overview");
+  first.status = "active";
+  await act(() => readNow(api.goal("g-1")));
+  press("First goal");
+  await opensOn("Work");
+});
+
+test.each([["a tab the page no longer has", JSON.stringify([["g-1", "gone"]])], ["text that is no list", "{"]])("a kept record with %s opens the goal on its status's tab", async (_what, kept) => {
+  localStorage.setItem(KEPT_TABS, kept);
+  renderTwoGoals();
+  await screen.findByRole("tab", { name: "Work" });
+  expect(selected()).toEqual(["Work"]);
+});
+
+// The issues' progress comes after the goal. The Table stood in for the Board until then, for half a second.
+test("an active goal shows no Table while its Board is read, and the Table when that read fails", async () => {
+  vi.stubGlobal("EventSource", class { static CLOSED = 2; addEventListener() {} close() {} });
+  const link = { ref: "github:o/r#1", repo: "o/r", state: "open", depends_on: [], refused_reason: null, picked: false };
+  let answer: (served: Response | Promise<Response>) => void = () => undefined;
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    if (url.includes("/plan")) return respond({});
+    if (url.startsWith("/v1/goals/g-1/issues")) return new Promise<Response>((resolve) => { answer = resolve; });
+    return respond({ ...goal("active"), issues: [link] });
+  });
+  renderAt("/goals/g-1", <GoalPage />);
+  expect(await screen.findByText("Reading the issues.")).toBeTruthy();
+  expect(screen.queryByTestId("issue-row-github:o/r#1")).toBeNull();
+  await act(async () => answer(respond({ detail: "no such goal" }, 404)));
+  expect(await screen.findByTestId("issue-row-github:o/r#1")).toBeTruthy();
+  expect(screen.queryByText("Reading the issues.")).toBeNull();
 });
 
 test("pausing an active goal with its Board showing keeps the Board", async () => {

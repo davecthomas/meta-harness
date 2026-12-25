@@ -12,8 +12,8 @@
 # back to the commit before it the same way (MH_DEPLOY_MODE=rollback): an update to that commit.
 #
 # The VM runs what a developer's machine runs: Postgres, the Temporal dev server (its history in a
-# file on the disk), Redis for run grants, the HTTP Gateway, the event service, task service, planner
-# and scheduler, the run worker, its per-run sandboxes and the egress proxy. Each is a systemd unit
+# file on the disk), Redis for run grants, the HTTP Gateway, the event service, task service, planner,
+# scheduler, Chatroom, the run worker, its per-run sandboxes and the egress proxy. Each is a systemd unit
 # from deploy/vm/units, so it restarts after a crash or a reboot. Each commit runs from a release of its own,
 # /opt/meta-harness-releases/<commit>, with its own virtual environment, and the units start from the link
 # /opt/meta-harness-current (services.sh): a process keeps the tree it started from until it restarts. Secrets come from Secret Manager into
@@ -30,6 +30,8 @@ GW=$HOME_DIR/ai-api-unified-http
 STATE=/var/lib/meta-harness
 ETC=/etc/meta-harness
 log() { echo "[boot] $*"; }
+# shellcheck source=deploy/vm/services.sh
+source "$(dirname "${BASH_SOURCE[0]}")/services.sh"
 # When this run began: a boot's window for System health starts then (deploy_window).
 STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
@@ -40,27 +42,9 @@ if ! command -v docker >/dev/null || ! command -v redis-server >/dev/null; then
   apt-get install -y -q git make curl jq ca-certificates python3 docker.io redis-server
 fi
 systemctl enable --now docker redis-server
-# fetch_archive URL SHA256 FILE: downloads a release archive to FILE and checks its SHA-256 against the hash
-# written in this script. A wrong hash stops the boot, and the log names the file that failed. The archive is
-# unpacked by the caller, never run.
-fetch_archive() {
-  local url=$1 sha=$2 file=$3
-  curl -sSfL --retry 3 -o "$file" "$url"
-  if ! echo "$sha  $file" | sha256sum --check --status; then
-    log "the SHA-256 of $file does not match the hash in boot.sh (downloaded from $url). Nothing was installed."
-    return 1
-  fi
-}
 TOOLS_TMP=$(mktemp -d)
 trap 'rm -rf "$TOOLS_TMP"' EXIT
-UV_VERSION=0.12.5
-UV_SHA256=68a509da24b06b4223a1c0175fb5eb5bc79342b76cbeff0cfe51ac3f5b17b6b2
-if [ ! -x /usr/local/bin/uv ]; then
-  fetch_archive "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" \
-    "$UV_SHA256" "$TOOLS_TMP/uv.tar.gz"
-  tar -xzf "$TOOLS_TMP/uv.tar.gz" -C /usr/local/bin --strip-components=1 \
-    uv-x86_64-unknown-linux-gnu/uv uv-x86_64-unknown-linux-gnu/uvx
-fi
+install_uv
 TEMPORAL_VERSION=1.10.0
 TEMPORAL_SHA256=521f461f3d108902763bb71e85cd0fd382dc9357b59604ae03da6ae734d16890
 if [ ! -x /usr/local/bin/temporal ]; then
@@ -71,35 +55,9 @@ if [ ! -x /usr/local/bin/temporal ]; then
   ln -sf /usr/local/temporal/bin/temporal /usr/local/bin/temporal
 fi
 
-# The Ops Agent ships the journal, every mh-* unit's output, to Cloud Logging for the console's Logs page.
-# Installed from Google's signed apt repository, pinned to major version 2. Logs are a convenience: a failure here is logged and never stops a boot or
-# an update. It runs near the end, once this commit is checked out.
-ops_agent() {
-  if ! systemctl list-unit-files google-cloud-ops-agent.service >/dev/null 2>&1; then
-    local key=/usr/share/keyrings/google-cloud-ops-agent.gpg codename
-    # Google's signing key, in a keyring file that only this repository's entry trusts (signed-by=).
-    curl -fsSL --retry 3 -o "$TOOLS_TMP/ops-agent-key" https://packages.cloud.google.com/apt/doc/apt-key.gpg || return 1
-    if grep -q "BEGIN PGP" "$TOOLS_TMP/ops-agent-key"; then
-      gpg --dearmor -o "$key" <"$TOOLS_TMP/ops-agent-key" || return 1
-    else
-      install -m 0644 "$TOOLS_TMP/ops-agent-key" "$key" || return 1
-    fi
-    codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
-    echo "deb [signed-by=$key] https://packages.cloud.google.com/apt google-cloud-ops-agent-$codename-all main" \
-      >/etc/apt/sources.list.d/google-cloud-ops-agent.list || return 1
-    apt-get update -q || return 1
-    apt-get install -y -q 'google-cloud-ops-agent=2.*' || return 1
-  fi
-  if ! cmp -s "$MH/deploy/vm/ops-agent.yaml" /etc/google-cloud-ops-agent/config.yaml; then
-    install -m 0644 "$MH/deploy/vm/ops-agent.yaml" /etc/google-cloud-ops-agent/config.yaml
-    systemctl restart google-cloud-ops-agent
-  fi
-}
-
 log "the mh user"
-id mh >/dev/null 2>&1 || useradd --create-home --shell /bin/bash mh
-usermod -aG docker mh
-# The services that answer requests (the HTTP Gateway, the planner, and the task, event and scheduler services)
+mh_user
+# The services that answer requests (the HTTP Gateway, the planner, Chatroom, and the task, event and scheduler services)
 # run as mh-svc, which is outside the docker group: access to Docker is control of this machine, and none of
 # them needs it (VL-14400). It is in the mh group, so it reads the environment file, the repo registry, the
 # GitHub App keys and the checkouts, and writes none of them.
@@ -127,8 +85,6 @@ fi
 
 MODE=${MH_DEPLOY_MODE:-boot}
 PREVIOUS=${MH_PREVIOUS_COMMIT:-}
-# shellcheck source=deploy/vm/services.sh
-source "$(dirname "${BASH_SOURCE[0]}")/services.sh"
 # The commit the units run, once they run from releases: the clone's can be one that never ran.
 PREVIOUS=$(running_commit) || PREVIOUS=${MH_PREVIOUS_COMMIT:-}
 # From here on, a failed update goes back to the commit it replaced. A boot has nothing to go back to.
@@ -140,14 +96,6 @@ log "code at $REF ($MODE)"
 for dir in "$MH" "$GW"; do
   git config --system --get-all safe.directory 2>/dev/null | grep -qx "$dir" || git config --system --add safe.directory "$dir"
 done
-# checkout DIR URL REF: the repo at that ref, cloned first when it is not there.
-checkout() {
-  local dir=$1 url=$2 ref=$3
-  [ -d "$dir/.git" ] || git clone -q "$url" "$dir"
-  git -C "$dir" fetch -q origin "$ref"
-  git -C "$dir" checkout -q -f FETCH_HEAD
-  chown -R mh:mh "$dir"
-}
 checkout "$MH" https://github.com/davecthomas/meta-harness.git "$REF"
 REL=$(release_dir "$(git -C "$MH" rev-parse HEAD)")
 # The HTTP Gateway runs with the provider keys, and none of this repo's checks covers its code. So the VM runs
@@ -265,6 +213,10 @@ umask 077
     false
   fi
   echo "MH_MAX_SANDBOXES=$slots"
+  # The secret each added server's key is made from (src/meta_harness/clients.py server_key). Until the platform stack
+  # has made it there are no added servers, and an empty one says so.
+  servers_key=$(optional_secret MH_SERVERS_KEY)
+  echo "MH_SERVERS_KEY=$servers_key"
   # Every run gets a Postgres beside its sandbox, for its task's tests, unless its harness profile says otherwise.
   echo "MH_SANDBOX_SERVICES=postgres"
   # Each into a variable first: echo "NAME=$(secret NAME)" succeeds whatever the read did, and wrote an
@@ -328,6 +280,8 @@ install_dependencies
 # Before any service starts: a run's sandbox must not reach them on this machine (deploy/vm/host-firewall.sh).
 log "host firewall"
 "$MH/deploy/vm/host-firewall.sh"
+# /run starts empty at every boot. An enabled Chatroom slot must wait for this boot's firewall.
+touch /run/mh-host-firewall-ready
 # Two copies of a service share a port while one replaces the other (src/meta_harness/handover.py). A call waiting
 # to be accepted by the one that stops moves to the other, so no call is dropped as its socket closes.
 echo "net.ipv4.tcp_migrate_req = 1" >/etc/sysctl.d/60-mh-gateway.conf

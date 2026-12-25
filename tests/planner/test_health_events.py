@@ -170,13 +170,13 @@ def test_each_pass_says_what_wakes_it_or_why_no_event_can_and_what_it_did(client
     ]
 
 
-def test_the_pass_that_sizes_the_server_reads_so_and_keeps_the_name_its_problems_are_known_by(
+def test_the_pass_that_plans_the_servers_reads_so_and_keeps_the_name_its_problems_are_known_by(
     client: TestClient,  # noqa: F811
 ) -> None:
     """A pass logs its failures under its own name, so another name would give its problem another signature."""
     assert autoscale.NAME == "VM size plan"
     passes.status(autoscale.NAME).why = "It counts the days."
-    assert [one["name"] for one in _read(client)["passes"]] == ["server size plan"]
+    assert [one["name"] for one in _read(client)["passes"]] == ["server plan"]
 
 
 def test_a_user_is_not_served_the_part_and_a_muxxy_dev_who_reads_the_page_is(client: TestClient) -> None:  # noqa: F811

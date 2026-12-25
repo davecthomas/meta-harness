@@ -136,7 +136,7 @@ export function UserActivity({ devs }: { devs?: number }) {
               title={() => `${figure.label} per ${per} from ${date(found.from)} to ${date(found.to)}, ${show(figure)(total(figure))} in all`}
               caption={by === BY_TYPE ? `${figure.label} per ${per}` : `Activity per ${per}`}
               guides={perBucket(per)}
-              hide={by === ALL ? undefined : { hidden, onChange: setHidden }}
+              hide={by === ALL ? undefined : { hidden, onChange: setHidden, every: by === BY_USER ? order : undefined }}
               views={{ label: "Users", value: by, data: views, onChange: setView }}
               trendOnly={{ on: trendOnly, onChange: setTrendOnly }}
               nothing="None"

@@ -14,11 +14,12 @@ stays. The files a change holds are the repo's own work and pass as they are, re
 import asyncio
 import html
 import re
-from collections.abc import Iterable, Mapping
-from typing import Any, LiteralString
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any
 from urllib.parse import quote
 
 from meta_harness import db
+from meta_harness.planner import github_api
 from meta_harness.work import Work
 
 # A person who has no login to name them by.
@@ -41,10 +42,7 @@ Names = dict[str, dict[str, str]]
 def _everyone() -> Names:
     """Every console user's name on Muxxy's own repo: one whose account has ended is named there too."""
     with db.session(WORK, autocommit=True) as conn:
-        rows = conn.execute(
-            "SELECT lower(u.email), max(c.login) FROM planner.console_user u "
-            "LEFT JOIN planner.github_connection c ON lower(c.identity) = lower(u.email) GROUP BY 1"
-        ).fetchall()
+        rows = github_api.logins_by_email(conn)
     return by_domain((str(email), str(login or UNNAMED)) for email, login in rows)
 
 
@@ -131,27 +129,21 @@ def people(login: str, number: int | None, conn: Any = None) -> list[str]:
     An account keeps its number when it is renamed, and its old login may be another's by then, so a login names
     someone only while their connection has no number yet (planner/github_api.py keep_account stores it). A connection
     that stopped working still says whose account it is. conn: the deployment's own connection, else one is opened."""
-    rows = _read(
-        "SELECT DISTINCT lower(u.email) FROM planner.console_user u "
-        "JOIN planner.github_connection c ON lower(c.identity) = lower(u.email) "
-        "WHERE c.user_id = %s OR (c.user_id IS NULL AND lower(c.login) = lower(%s)) ORDER BY 1",
-        (number, login),
-        conn,
-    )
+    rows = _read(conn, github_api.emails_of_account, number, login)
     return [str(email) for (email,) in rows]
 
 
 def taken(login: str, conn: Any = None) -> bool:
     """Whether a console user connected a GitHub account that had this login then. conn: as `people` takes it."""
-    query = "SELECT 1 FROM planner.github_connection WHERE lower(login) = lower(%s) LIMIT 1"
-    return bool(_read(query, (login,), conn))
+    return bool(_read(conn, github_api.connections_with_login, login))
 
 
-def _read(query: LiteralString, params: tuple[Any, ...], conn: Any) -> list[Any]:
+def _read(conn: Any, rows: Callable[..., list[Any]], *asked: Any) -> list[Any]:
+    """The rows a read of the planner's gives, on conn or on the deployment's own connection when it is None."""
     if conn is not None:
-        return conn.execute(query, params).fetchall()
+        return rows(conn, *asked)
     with db.session(WORK, autocommit=True) as mine:
-        return mine.execute(query, params).fetchall()
+        return rows(mine, *asked)
 
 
 def noreply(login: str, user_id: int | None) -> str:

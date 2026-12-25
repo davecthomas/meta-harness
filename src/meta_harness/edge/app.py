@@ -58,7 +58,6 @@ VM's services' and the edge's logs from Cloud Logging (meta_harness.edge.logs).
 
 import asyncio
 import logging
-import subprocess
 import time
 from collections.abc import Callable
 from datetime import datetime
@@ -75,6 +74,7 @@ from starlette.background import BackgroundTask
 
 from meta_harness import access_levels, auth, console_links, fallback, said
 from meta_harness import __version__, remote, retrying
+from meta_harness.edge import added_servers
 from meta_harness.edge.directory import Directory
 from meta_harness.edge.slow import SlowReads
 from meta_harness.edge.logs import (
@@ -88,7 +88,7 @@ from meta_harness.edge.logs import (
     read_logs,
     time_range,
 )
-from meta_harness.run_service.paths import REPO_ROOT
+from meta_harness.run_service.paths import REPO_ROOT, deployed_commit
 from meta_harness import errors
 from meta_harness import environment
 from meta_harness import inbound
@@ -140,6 +140,7 @@ ROUTES: list[tuple[str, str, str]] = [
     ("/v1/reviewers", "MH_TASKS_URL", "http://127.0.0.1:8302"),
     ("/v1/events", "MH_EVENTS_URL", "http://127.0.0.1:8301"),
     ("/v1/kill-switch", environment.MH_SCHEDULER_URL.name, environment.MH_SCHEDULER_URL.default),
+    ("/v1/chatroom", environment.MH_CHATROOM_URL.name, environment.MH_CHATROOM_URL.default),
 ]
 # A deploy restarts each service for a few seconds. A request that cannot connect is tried again for this
 # long: a refused connection means the service never saw it, so even a change is safe to send again.
@@ -168,17 +169,6 @@ REFUSALS: dict[int, tuple[int, str]] = {
 
 def operators_from_env() -> set[str]:
     return {o.strip().lower() for o in environment.MH_CONSOLE_OPERATORS().split(",") if o.strip()}
-
-
-def deployed_commit() -> str | None:
-    """MH_COMMIT, which the release stack sets to the deployed commit, else the local checkout's HEAD."""
-    if commit := environment.MH_COMMIT():
-        return commit
-    try:
-        out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return out.stdout.strip() or None
 
 
 def admins_from_env() -> set[str]:
@@ -220,6 +210,9 @@ def forwarded_path(request: Request) -> str:
 
 def service_only(method: str, path: str) -> bool:
     """Whether a request is one only a control-plane service may make, never a browser."""
+    # Only the worker can ask for an offer or send a note from a run.
+    if path in ("/v1/chatroom/offer", "/v1/chatroom/notes"):
+        return True
     if path == "/v1/events" or path.startswith("/v1/events/"):
         return method in WRITE_METHODS
     # Submitting a task names its repo, which the run service clones and pushes to. Only the planner does it.
@@ -243,6 +236,8 @@ def target_for(path: str) -> str | None:
         return (environment.MH_PLANNER_URL() or "http://127.0.0.1:8303").rstrip("/")
     for prefix, env, default in ROUTES:
         if path == prefix or path.startswith(prefix + "/") or path.startswith(prefix + "?"):
+            if env == environment.MH_CHATROOM_URL.name:
+                return fallback.address(environment.MH_CHATROOM_URL).rstrip("/")
             return environment.by_name(env, default).rstrip("/")
     return None
 
@@ -407,6 +402,10 @@ def create_app(
     directory: Directory | None = None,
     sysadmins: set[str] | None = None,
 ) -> FastAPI:
+    # Check the address at startup without making sign-in depend on a running Chatroom.
+    fallback.address(environment.MH_CHATROOM_URL)
+    # A bad list of the servers that hold only task sandboxes falls back to none and is logged (fallback.py).
+    added_servers.there()
     app_dir = dist or REPO_ROOT / "console" / "dist"
     allowed = operators if operators is not None else operators_from_env()
     admin_list = admins if admins is not None else admins_from_env()
@@ -813,7 +812,8 @@ def create_app(
 
     @app.get("/v1/admin/cloud")
     def cloud(request: Request) -> Response:
-        """Where the deployment runs: its Google Cloud project, region and zone, for the Google Cloud page's links."""
+        """Where the deployment runs: its Google Cloud project, region and zone, and its servers that hold only task
+        sandboxes, for the Google Cloud page's links."""
         who, denied = signed_in(request)
         if denied:
             return denied
@@ -825,6 +825,7 @@ def create_app(
                     "project": environment.MH_PROJECT() or None,
                     "region": environment.MH_REGION() or None,
                     "zone": environment.MH_ZONE() or None,
+                    "servers": added_servers.there(),
                 }
             )
         )

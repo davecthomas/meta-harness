@@ -279,6 +279,7 @@ def register(
             outside = [wait["ref"] for wait in (plan or {}).get("waits") or []]
             has_them = store.holding(conn, outside) if plan_pass.planning(goal) else {}
         goal, step = planning.as_read(goal, plan, taken)
+        by_size, parallel = _limits(goal)
         if plan:
             # Why it cannot be approved, for a person: `invalid` is written for the planning model.
             plan = {
@@ -286,9 +287,11 @@ def register(
                 "invalid_said": plans.said(plan, list(goal.get("repos") or [])),
                 # Every part of the goal is already done: nothing to build, and nothing to plan again.
                 "already_done": plans.all_done(plan),
+                # Each new task with its size and spend limit. Read-only: a save ignores `limit_usd` (DraftIn).
+                "drafts": plan_view.sized_drafts(plan, by_size),
             }
         suggestion = suggestions.current(goal["id"])
-        glance = plan_view.glance(goal, plan, *_limits(goal)) if plan else None
+        glance = plan_view.glance(goal, plan, by_size, parallel) if plan else None
         review = plan_review.current(goal["id"])
         stands = plan_review.standing(goal, plan)
         yolo_stop = None

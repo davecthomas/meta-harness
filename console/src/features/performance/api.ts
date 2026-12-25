@@ -36,20 +36,23 @@ export interface Costs {
   sources: Record<string, { configured: boolean; harvested_at?: string; error?: string | null; note: string }>;
   // all: an admin's view of every cost. own: the model cost of this user's own work.
   scope: "all" | "own";
-  // The changes of the VM's size in these days, which the chart draws as lines. Absent from a server before them.
+  // The changes of the servers in these days, which the chart draws as lines. Absent from a planner before them.
   marks?: SizeMark[];
   // The Day view's line at every hour, for AI costs over a month at most: what the 24 hours up to each hour's end
   // cost, per series in the order of series. Null otherwise, and absent from a server before it.
   hourly?: { hours: string[]; series: { key: string; usd: number[] }[]; totals: number[] } | null;
 }
 
-// A change of the VM's size (costs/machine.py): when it took effect, the new size, the label a chart's line shows
-// ("e2-highmem-16, 12 task sandboxes"), and the change in words for its hover.
+// A change of the servers (costs/machine.py): when it took effect, the main server's machine type and the task sandboxes
+// all of them run, the label a chart's line shows ("2 servers, 19 task sandboxes", or "e2-highmem-16, 12 task sandboxes"
+// from when there was the main server alone), a short one for a narrow chart ("2 servers"), which a planner from before
+// it leaves out, and the change in words for its hover.
 export interface SizeMark {
   at: string;
   machine_type: string;
   slots: number | null;
   label: string;
+  short?: string;
   change: string;
 }
 

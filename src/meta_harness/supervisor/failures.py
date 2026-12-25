@@ -631,6 +631,15 @@ DIAGNOSIS_LIFTS = {
 # What a second model found missing after a run changed nothing, and an issue refused for having no checks.
 _MISSING = re.compile(r"the base branch does not have the work yet: (.+)$", re.DOTALL)
 _NO_CHECKS = re.compile(r"no ## Acceptance checks")
+# A provider's own refusal of the key or the credit of whoever pays. A status or a word that other systems answer with
+# too, such as GitHub, the harness and the HTTP Gateway's own rules, counts only beside the name of a provider.
+_PROVIDER = r"\b(?:provider|anthropic|openai|google(?! cloud)|gemini|typesafe)\b"
+_REFUSED_KEY = re.compile(
+    r"provider_auth_failed|invalid[ _-](?:x-)?api[ _-]key|insufficient[ _](?:quota|credits?|funds|balance)"
+    rf"|credit balance|{_PROVIDER}[^.;\n]{{0,40}}\banswered 40[123]\b"
+    rf"|{_PROVIDER}[^.;\n]{{0,80}}\bbilling\b|\bbilling\b[^.;\n]{{0,80}}{_PROVIDER}",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -659,6 +668,8 @@ class Read:
     cause: str = ""
     # No model could review the pull request (said.py `unreviewed`).
     unreviewed: bool = False
+    # A provider refused the payer's own key or credit. Only `mh stop-steps` reads it: it decides nothing yet.
+    refused_key: bool = False
     # Who the merge Muxxy held waits on (HELD_KINDS): an operator, for files that run with Muxxy's own access
     # (`held_for_operator`), the goal's owner, for its document's fix that changes other files too (`improve_held`), a
     # person who may approve a change to Muxxy's own repo (`held_for_approval`), or that change's owner once it was
@@ -693,6 +704,33 @@ def cause_of(reason_kind: str | None, facts: dict[str, Any] | None) -> str:
         if name in CAUSES:
             return name
     return ""
+
+
+# The end reasons of a run that did its work, so they say nothing of why its task stopped. `blocked` and `needs_work`
+# are not among them: a run that ends so has finished too, but it names what is in the way.
+DID_ITS_WORK = frozenset({"completed", "stopped_by_operator"})
+
+
+def attempts_cause(ends: Iterable[tuple[str, int]]) -> str:
+    """What parallel attempts that all stopped ended on, from what each ended on (its end reason, or its error's type)
+    and the turns it took: the cause they share. Only the record of their stop reads it (stop_steps/stops.py): the Task
+    Manager's rules and every page go on as the stop's kind says.
+
+    An attempt that did its work was paused with its goal, and had too little of its share of the spend limit left to go
+    on. When they differ, it is an outage only if each one was, which is what their stop's kind says already: empty.
+    Otherwise it is the cause of the attempt that took the most turns, of those that met no outage, since an outage
+    says nothing of the work."""
+    causes = [(NO_GRANT if end in DID_ITS_WORK else end, turns) for end, turns in ends if end]
+    if len({cause for cause, _ in causes}) == 1:
+        return causes[0][0]
+    works = [(cause, turns) for cause, turns in causes if not _let_down(cause)]
+    return max(works, key=lambda end: end[1])[0] if works else ""
+
+
+def _let_down(end: str) -> bool:
+    """Whether a run that ended on this was let down by a system it needs, whatever its work was."""
+    cause = CAUSES.get(end)
+    return cause is not None and cause.decision in ("retry_free", "retry", "wait") and not cause.unmerged
 
 
 def wrapped_cause(reason_kind: str, facts: dict[str, Any]) -> str:
@@ -889,6 +927,7 @@ def from_words(reason: str | None) -> Read:
         missing=missing[1].strip() if missing else "",
         no_checks=bool(_NO_CHECKS.search(text)),
         no_app=bool(_NO_APP.search(text)),
+        refused_key=bool(_REFUSED_KEY.search(text)),
         unreviewed=said["unreviewed"],
         held=HELD_OPERATOR if said["held_for_operator"] else "",
         already_done=said["already_done"],

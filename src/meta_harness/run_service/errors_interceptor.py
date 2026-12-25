@@ -33,10 +33,11 @@ NO_TRIES_LEFT = "it used every try"
 
 
 def as_activity(err: errors.MuxxyError) -> ApplicationError:
-    """The failure an activity ends with for an error of the family: its text, its type as histories know it,
-    and no retry for a kind that a retry cannot help."""
+    """The failure an activity ends with for an error of the family: its text, its type as histories know it, the
+    facts the task's stop keeps (workflows._error_facts), and no retry for a kind that a retry cannot help."""
     err = errors.deciding(err)  # type: ignore[assignment]
-    return ApplicationError(str(err), type=err.code(), non_retryable=err.retried is False)
+    details = [err.facts] if err.facts else []
+    return ApplicationError(str(err), *details, type=err.code(), non_retryable=err.retried is False)
 
 
 def _never_retried(leaving: BaseException, info: activity.Info) -> bool:

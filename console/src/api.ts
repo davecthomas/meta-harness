@@ -19,6 +19,7 @@ import { keysApi } from "./features/keys/api";
 import { speechApi } from "./features/speech/api";
 import { narrativesApi } from "./features/narratives/api";
 import { celebrateApi } from "./features/celebrate/api";
+import { chatroomApi } from "./features/chatroom/api";
 
 // No page calls the service itself: it shows a described read with useData and runs a described send with
 // useAction (data.test.tsx), so `call` stays here.
@@ -657,6 +658,7 @@ export const api = {
   ...speechApi,
   ...narrativesApi,
   ...celebrateApi,
+  ...chatroomApi,
 };
 
 // One server-sent-event stream for many tasks: the event service's tail, filtered by task ids.

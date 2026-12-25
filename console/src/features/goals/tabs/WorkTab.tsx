@@ -6,7 +6,7 @@ import { withTasks } from "../issueTasks";
 import { type ReactNode, useMemo } from "react";
 import { useChosenOnce } from "../chosenOnce";
 import { Link } from "react-router-dom";
-import { Alert, Anchor, Badge, Button, Group, SegmentedControl, Table, Text } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Group, Loader, SegmentedControl, Table, Text } from "@mantine/core";
 import { needsOfGoal, useNeedsYou } from "../../overview/needsYou";
 import { UnstickGoal } from "../Unstick";
 import { GoalBoard, GoalGraph, GoalProgress, hasCard, servedNeed } from "../GoalBoard";
@@ -76,6 +76,9 @@ export function WorkTab(props: GoalTabProps) {
   // A goal's issues are all in one response; the table shows them 50 at a time.
   const issues = useMemo(() => withTasks(goal.issues ?? [], tasks) ?? [], [goal, tasks]);
   const drawn = issues.length + own.length;
+  // The Board and the Graph are drawn from the issues' progress, which comes after the goal. Until it does, the page
+  // says so: the Table drawn in their place looked like another tab. If that read fails, the Table shows what is known.
+  const awaited = shownView !== "table" && !progress && !refreshError;
   // The table keeps only the row order; each row is read live from issues or own by key, so it never shows stale text.
   const issueByKey = useMemo(() => new Map(issues.map((i) => [i.ref, i])), [issues]);
   const ownByKey = useMemo(() => new Map(own.map((t) => [t.ref, t])), [own]);
@@ -143,7 +146,9 @@ export function WorkTab(props: GoalTabProps) {
       {progress && <NotReadyIssues goalId={goal.id} issues={progress} readOnly={!changes} onChanged={() => reload()} />}
       {counted.length > 0 && <GoalProgress issues={counted} all={progress ?? undefined} spend={spend} budget={goal.max_usd} goal={goal} moved={moved.length} onSpend={() => showSpend()} />}
       <ListBox count={drawn} split={(progress ?? []).filter((i) => !hasCard(i)).length}>
-      {drawn > 0 && progress && shownView === "board" ? (
+      {drawn > 0 && awaited ? (
+        <Group gap="xs" role="status"><Loader size="xs" /><Text size="sm">Reading the issues.</Text></Group>
+      ) : drawn > 0 && progress && shownView === "board" ? (
         <GoalBoard
           issues={onBoard}
           all={progress}
