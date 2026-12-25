@@ -7,7 +7,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from meta_harness import db
-from meta_harness.planner import similar_goals
+from meta_harness.config import ai_models
+from meta_harness.planner import planning, similar_goals
 from meta_harness.planner.service import create_app
 
 from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
@@ -22,18 +23,21 @@ class Gateway(httpx.AsyncBaseTransport):
     def __init__(self) -> None:
         self.asked: list[list[str]] = []
         self.down = False
+        self.model = "openai:text-embedding-3-small"
+        self.words = WORDS
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert request.url.path == "/v1/embeddings"
+        assert f"{body['engine']}:{body['model']}" == self.model
+        self.asked.append(body["inputs"])
         if self.down:
             return httpx.Response(400, json={"detail": "no such model"})
-        body = json.loads(request.content)
-        assert request.url.path == "/v1/embeddings" and body["engine"] == "openai"
-        self.asked.append(body["inputs"])
         vectors = [
-            {"index": i, "embedding": [float(text.lower().count(word)) + 0.01 for word in WORDS]}
+            {"index": i, "embedding": [float(text.lower().count(word)) + 0.01 for word in self.words]}
             for i, text in enumerate(body["inputs"])
         ]
-        return httpx.Response(200, json={"vectors": vectors, "engine": "openai", "model": body["model"]})
+        return httpx.Response(200, json={"vectors": vectors, "engine": body["engine"], "model": body["model"]})
 
 
 @pytest.fixture
@@ -94,6 +98,59 @@ def test_an_open_goal_like_the_description_is_shown_closest_first_and_recorded(w
         conn.execute("UPDATE planner.goal SET statement = 'Login works with a passkey.' WHERE id = %s", (same["id"],))
     again = client.post("/v1/goals/similar", json={"description": COMPACTION}, headers=OPERATOR).json()
     assert again["goals"] == [] and len(gateway.asked[-1]) == 2
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("model", "words"),
+    [
+        ("voyage:voyage-4", tuple(reversed(WORDS))),
+        ("openai:text-embedding-3-large", (*WORDS, "task")),
+    ],
+)
+def test_a_new_embedding_model_rebuilds_open_goals_before_scoring(
+    world: tuple[TestClient, Events, Gateway], monkeypatch: pytest.MonkeyPatch, model: str, words: tuple[str, ...]
+) -> None:
+    client, _, gateway = world
+    statement = COMPACTION + " Keep going."
+    same = _goal(client, statement)
+    search = {"description": COMPACTION}
+    assert client.post("/v1/goals/similar", json=search, headers=OPERATOR).status_code == 200
+    document = {"jobs": {"similar_goals": {"models": [model]}}}
+    monkeypatch.setattr(planning, "settings", lambda: ai_models.overlay("planning", {}, document))
+    gateway.model, gateway.words = model, words
+
+    found = client.post("/v1/goals/similar", json=search, headers=OPERATOR).json()
+
+    assert gateway.asked == [[COMPACTION, statement], [COMPACTION, statement]]
+    assert found["model"] == model
+    assert [(g["goal_id"], g["score"]) for g in found["goals"]] == [(same["id"], 1.0)]
+
+
+@pytest.mark.db
+def test_a_failed_rebuild_gives_no_scores_and_the_next_search_retries_then_reuses_the_vector(
+    world: tuple[TestClient, Events, Gateway], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, events, gateway = world
+    same = _goal(client, COMPACTION)
+    search = {"description": COMPACTION}
+    assert client.post("/v1/goals/similar", json=search, headers=OPERATOR).status_code == 200
+    events.events.clear()
+    gateway.model = "voyage:voyage-4"
+    gateway.words = tuple(reversed(WORDS))
+    monkeypatch.setattr(planning, "settings", lambda: {"similar_goals": {"model": "voyage:voyage-4"}})
+    gateway.down = True
+
+    failed = client.post("/v1/goals/similar", json=search, headers=OPERATOR)
+
+    assert failed.status_code == 502 and "goals" not in failed.json()
+    assert not [e for e in events.events if e[0] == "goal_similarity_judged"]
+    gateway.down = False
+    retry = client.post("/v1/goals/similar", json=search, headers=OPERATOR).json()
+    assert retry["goals"][0]["goal_id"] == same["id"]
+    again = client.post("/v1/goals/similar", json=search, headers=OPERATOR).json()
+    assert again["goals"] == retry["goals"]
+    assert gateway.asked == [[COMPACTION, COMPACTION]] * 3 + [[COMPACTION]]
 
 
 @pytest.mark.db
