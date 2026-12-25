@@ -23,7 +23,7 @@ import { ProfilesView } from "./ProfilesView";
 import { SkillsView } from "./SkillsView";
 import { JsonDialog, ReviewDialog, StagedBar } from "./StagedChanges";
 import { AiModelsView } from "./AiModelsView";
-import { useClassifierEngines } from "./ClassifierFields";
+import { ModelHelp, modelLabel, SAVE_HELP } from "./ModelHelp";
 import { TrackersView } from "../trackers/TrackersView";
 import { countChanges, reasonTarget, setIn, shapeProblems } from "./staging";
 import type { Run } from "../../action";
@@ -128,12 +128,12 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
   const [viewing, setViewing] = useState<ConfigVersion | null>(null);
   const profilesData = useData(["ai_models", "profiles", "skills"].includes(summary.kind) ? api.config("profiles") : null).data;
   const skillsData = useData(["ai_models", "profiles", "skills"].includes(summary.kind) ? api.config("skills") : null).data;
-  const modelsData = useData(["ai_models", "profiles", "skills"].includes(summary.kind) ? api.configModels() : null).data;
+  const aiModels = summary.kind === "ai_models";
+  const catalog = useData(aiModels ? api.configCatalog() : null);
+  const waiting = aiModels && !catalog.data?.read_at;
   const profileDocs = profilesData?.document.profiles ?? {};
   const profileNames = Object.keys(profileDocs);
   const skillNames = Object.keys(skillsData?.document.skills ?? {}).sort();
-  const models = modelsData?.map((model) => model.name) ?? [];
-  const classifiers = useClassifierEngines(summary.kind === "ai_models");
   // What the person may do with the kind, which is its own area of the access table (access.ts): a reader reads it,
   // and nothing on the panel changes it.
   const level = useAccess().level(summary.kind);
@@ -208,7 +208,7 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
   const unsaved = useUnsavedChanges({
     dirty: count > 0,
     describe: `the ${KIND_NAMES[summary.kind]}, made on version ${current?.version ?? ""}`,
-    save: review,
+    save: waiting ? undefined : review,
     saveOpensDialog: true,
     discard,
   });
@@ -248,12 +248,16 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
               {current.note && current.origin !== "seed" ? ` · ${current.note}` : ""}
             </Text>
           </Stack>
-          {changes && <Button variant="default" leftSection={<IconCode size={16} />} onClick={() => setEditingJson(true)}>Edit JSON</Button>}
+          <Group gap={4}>
+            {changes && <Button variant="default" leftSection={<IconCode size={16} />} onClick={() => setEditingJson(true)}>Edit JSON</Button>}
+            {aiModels && <ModelHelp about="AI models">Allowed models sets the choices for everyone. Jobs and tiers decide what runs. A sysadmin can also edit the whole version as JSON. {SAVE_HELP}</ModelHelp>}
+          </Group>
         </Group>
       </Paper>
 
       {changes && count > 0 && (
-        <StagedBar count={count} version={current.version} onDiscard={discard} onReview={() => setReviewing(true)} />
+        <StagedBar count={count} version={current.version} onDiscard={discard} onReview={() => setReviewing(true)}
+          help={aiModels && <ModelHelp about="Review and save">{SAVE_HELP}</ModelHelp>} />
       )}
       {loose.length > 0 && (
         <Alert color="red" mb="md" title="Not saved. Fix these problems, then save again.">
@@ -265,8 +269,8 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
         <AiModelsView
           staging={staging}
           profileTools={Object.fromEntries(profileNames.map((name) => [name, profileDocs[name]?.tools ?? []]))}
-          models={models}
-          classifiers={classifiers}
+          version={current.version}
+          resolveEdits={count ? () => unsaved.confirm(() => {}) : undefined}
         />
       )}
       {summary.kind === "profiles" && <ProfilesView staging={staging} skills={skillNames} sandboxServices={asDeployment?.sandbox_services ?? null} />}
@@ -281,7 +285,7 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
       {summary.kind === "machine_prices" && <MachinePricesView staging={staging} />}
       {summary.kind === "trust" && <TrustView staging={staging} />}
 
-      <SectionTitle>Version history</SectionTitle>
+      <SectionTitle>{aiModels ? modelLabel("Version history", "Make active copies an earlier version into a new one. Save or discard your edits first. The same checks apply. You can't restore a retired model you removed.") : "Version history"}</SectionTitle>
       <DataTable head={["Version", "Change", "By", "When", "Note", ""]} minWidth={760}>
         {(versions ?? []).map((v) => (
           <Table.Tr key={v.version}>
@@ -305,6 +309,7 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
                 {v.version !== current.version && (
                   <ConfirmButton
                     label="Make active"
+                    disabled={waiting}
                     title={`Make version ${v.version} active again?`}
                     says="Muxxy saves it as a new version, and the next task uses it."
                     cancel="Keep current"
@@ -332,6 +337,8 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
           onClose={() => closeReview(false)}
           reasons={reasons}
           onSave={save}
+          blocked={waiting ? "Wait for the gateway's model list before saving." : undefined}
+          help={aiModels && <ModelHelp about="Save changes">{SAVE_HELP} Add a note to explain your changes in Version history.</ModelHelp>}
         />
       )}
       {changes && editingJson && (

@@ -1,12 +1,18 @@
-import { type ReactNode } from "react";
-import { ActionIcon, Badge, Button, Code, Group, MultiSelect, Stack, Text, Tooltip } from "@mantine/core";
-import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from "@tabler/icons-react";
+import { useState } from "react";
+import { ActionIcon, Alert, Badge, Button, Group, Paper, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
+import { IconArrowDown, IconArrowUp, IconChevronDown, IconChevronRight, IconPlus, IconTrash } from "@tabler/icons-react";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
-import { Facts, LabelTip, SectionTitle } from "../../components/ui";
+import { SectionTitle } from "../../components/ui";
+import { number } from "../../display";
 import type { AiModelJob } from "./api";
-import type { ClassifierList } from "./ClassifierFields";
+import { AllowedModels } from "./AllowedModels";
+import { choices, entries } from "./catalog";
+import { classifierList } from "./ClassifierFields";
 import { changed, Reasons, type Staging } from "./ConfigViews";
+import { ModelField } from "./ModelField";
+import { CHAT_WARNING, ModelHelp, modelLabel } from "./ModelHelp";
+import { Replacements } from "./Replacements";
 import { jobReasonTargets, move } from "./staging";
 import { TiersView } from "./TiersView";
 import { READS_AGAIN, useData } from "../../data";
@@ -16,73 +22,58 @@ function withValue(options: string[], value: string): string[] {
   return !value || options.includes(value) ? options : [value, ...options];
 }
 
-// A job's own allowed models: the models that fit the job, of which the job's ordered models are picked.
-function AllowedList({ job, staging: s, offered, allowed }: { job: AiModelJob; staging: Staging; offered: string[]; allowed: string[] }) {
-  return (
-    <div data-testid={`allowed-${job.key}`}>
-      <Text size="xs" c="dimmed" mb={2}>Allowed models</Text>
-      <MultiSelect
-        aria-label={`Allowed models of ${job.name}`}
-        data={[...new Set([...offered, ...allowed])]}
-        value={allowed}
-        onChange={(next) => s.stage(["jobs", job.key, "allowed"], next)}
-        searchable
-        readOnly={s.readOnly}
-        placeholder={s.readOnly ? undefined : "Add a model"}
-        nothingFoundMessage="No model by that name"
-        w="100%"
-        maw={{ base: "100%", sm: 860 }}
-      />
-      <Reasons reasons={s.reasons(`job:${job.key}:allowed`)} />
-    </div>
-  );
-}
+const NO_FALLBACK = "This job has one embedding model and no fallback. Allowing another model won't change the search. If this model is going away, use Models to replace.";
+const ORDER = "Use the arrows to change which model tries first. Add a model for Muxxy to try if an earlier model can't run. Each model can appear only once.";
 
-// Why the embedding model has no list to order.
-const NO_FALLBACK = "This job has no fallback: it always uses this embedding model.";
-
-// One job's models, numbered from the one tried first, each picked from the allowed models; and the harness
-// profile of a job that runs in a sandbox.
-function JobModels({ job, staging: s, offered, profiles, inUse }: { job: AiModelJob; staging: Staging; offered: string[]; profiles: string[]; inUse: string }) {
-  const mine: { models?: string[]; profile?: string; allowed?: string[] } = s.document.jobs?.[job.key] ?? {};
+function JobModels({ job, staging: s, offered, profiles }: {
+  job: AiModelJob; staging: Staging; offered: string[] | null; profiles: string[];
+}) {
+  const [open, setOpen] = useState(false);
+  const mine: { models?: string[]; profile?: string } = s.document.jobs?.[job.key] ?? {};
   const models = mine.models ?? [];
-  const allowed = Array.isArray(mine.allowed) ? mine.allowed : [];
-  const options = offered.filter((m) => allowed.includes(m));
-  const list = <AllowedList job={job} staging={s} offered={offered} allowed={allowed} />;
-  // The embedding model is shown and not changed here: it has no fallback, and the goals already compared
-  // were compared with it.
-  if (!job.fallback) {
-    return (
-      <Stack gap={6} data-testid={`job-${job.key}`}>
-        <LabelTip label={<Code>{models[0] || inUse || "none"}</Code>} info={NO_FALLBACK} named={NO_FALLBACK} />
-        {list}
-        <Reasons reasons={s.reasons(`job:${job.key}`)} />
-      </Stack>
-    );
-  }
   const was: string[] = s.original.jobs?.[job.key]?.models ?? [];
   const set = (next: string[]) => s.stage(["jobs", job.key, "models"], next);
   const full = !job.many && models.length >= 1;
+  const summary = models.length ? models.map((m) => m || "Pick a model").join(" → ") : job.optional ? "Off" : "None set";
   return (
-    <Stack gap={6} data-testid={`job-${job.key}`}>
+    <Stack gap="xs" p="sm" className="model-block" data-testid={`job-${job.key}`}>
+      <Group justify="space-between" gap="xs">
+        <Group gap={4} wrap="nowrap">
+          <UnstyledButton aria-expanded={open} onClick={() => setOpen(!open)}>
+            <Group gap={6} wrap="nowrap" component="span">
+              {open ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
+              <Text component="span" fw={600} size="sm">{job.name}</Text>
+            </Group>
+          </UnstyledButton>
+          <ModelHelp about={job.name}>
+            {job.does}{" "}
+            {!job.fallback ? NO_FALLBACK : job.many ? ORDER : "Choose one allowed model of the right type."}
+            {job.optional && " Remove every model to turn this job off."}
+            {job.key === "chatroom" && ` If you change these models: ${CHAT_WARNING}`}
+          </ModelHelp>
+        </Group>
+        <Text size="sm" c="dimmed">{summary}</Text>
+      </Group>
+      {!job.fallback && <Text size="sm" c="dimmed">{NO_FALLBACK}</Text>}
+      {open && <Text size="sm">{job.does}</Text>}
+      {open && job.fallback && <>
+      {job.many && <Group gap={4}><Text size="sm" c="dimmed">First choice and fallbacks</Text><ModelHelp about={`Fallback order for ${job.name}`}>{ORDER}</ModelHelp></Group>}
       {models.map((model, i) => {
-        const where = `model ${i + 1} of ${job.name}`;
+        const position = number(i + 1);
+        const where = `model ${position} of ${job.name}`;
         return (
-          <Group key={i} gap="sm" wrap="nowrap" align="center">
-            <Text size="sm" fw={600} w={18} ta="right">{i + 1}.</Text>
-            <InlineField
-              kind="select"
-              searchable
-              label={`Model ${i + 1} of ${job.name}`}
-              value={model || null}
-              // A model another row of this job has is not offered: a job tries each model once.
-              data={withValue(options.filter((o) => o === model || !models.includes(o)), model)}
-              display={model ? <Code>{model}</Code> : undefined}
-              empty="pick a model"
-              changed={was[i] !== model}
-              readOnly={s.readOnly}
-              onCommit={(v) => set(models.map((m, j) => (j === i ? v ?? "" : m)))}
-            />
+          <Group key={i} gap="sm" align="center" maw={640}>
+            <Text size="sm" fw={600} w={18} ta="right">{position}.</Text>
+            <div style={{ flex: "1 1 13rem", minWidth: 0 }}>
+              <ModelField
+                label={`Model ${position} of ${job.name}`}
+                value={model}
+                models={offered?.filter((o) => o === model || !models.includes(o)) ?? null}
+                changed={was[i] !== model}
+                readOnly={s.readOnly}
+                onChange={(v) => set(models.map((m, j) => (j === i ? v : m)))}
+              />
+            </div>
             {!s.readOnly && (
               <Group gap={4} wrap="nowrap">
                 {job.many && (
@@ -97,7 +88,6 @@ function JobModels({ job, staging: s, offered, profiles, inUse }: { job: AiModel
           </Group>
         );
       })}
-      {list}
       {!models.length && <Text size="sm" c={job.optional ? "dimmed" : "red"}>{job.optional ? "None: this job is off" : "None set"}</Text>}
       <Group gap="md" wrap="wrap" align="center">
         {!s.readOnly && !full && (
@@ -119,23 +109,28 @@ function JobModels({ job, staging: s, offered, profiles, inUse }: { job: AiModel
               readOnly={s.readOnly}
               onCommit={(v) => s.stage(["jobs", job.key, "profile"], v ?? "")}
             />
+            <ModelHelp about={`Profile of ${job.name}`}>The profile sets which tools the job can use. Only profiles with the required tool appear here.</ModelHelp>
           </Group>
         )}
       </Group>
+      </>}
+      {job.key === "chatroom" && changed(s, ["jobs", job.key, "models"]) && <Alert color="yellow">{CHAT_WARNING}</Alert>}
       <Reasons reasons={s.reasons(`job:${job.key}`)} />
     </Stack>
   );
 }
 
-// Every model Muxxy uses: each job's allowed models and its ordered models, then one list for each job, numbered from the
-// model tried first. profileTools: each harness profile's tools, for the profiles a sandbox job can run on.
-// models: the models a coding, planning or review run can use; classifiers: the classifier engines.
-export function AiModelsView({ staging: s, profileTools, models, classifiers }: { staging: Staging; profileTools: Record<string, string[]>; models: string[]; classifiers?: ClassifierList }) {
+export function AiModelsView({ staging: s, profileTools, version, resolveEdits }: {
+  staging: Staging; profileTools: Record<string, string[]>; version: number; resolveEdits?: () => void;
+}) {
   const pageRead = useData(api.aiModels());
-  const embeddingRead = useData(api.configEmbeddingModels());
+  const catalogRead = useData(api.configCatalog());
   const page = pageRead.data;
   const failed = pageRead.error;
-  const embedding = embeddingRead.data?.map((model) => model.name) ?? [];
+  const catalog = catalogRead.data?.read_at ? catalogRead.data : null;
+  const allowed: string[] = s.document.allowed ?? [];
+  const rows = entries(catalog ?? { engines: [], models: [] }, allowed);
+  const selected = rows.filter((row) => allowed.includes(row.name));
   const profiles = Object.keys(profileTools);
   // The router's own staging: its fields are the document's `router` section.
   const router: Staging = {
@@ -147,27 +142,24 @@ export function AiModelsView({ staging: s, profileTools, models, classifiers }: 
   };
 
   return (
-    <Stack gap="lg">
+    <div className="model-settings">
       {failed && <Text size="sm" c="dimmed">The jobs could not be listed ({failed}). {READS_AGAIN}</Text>}
       {/* With no job rows, a refused save's reasons about jobs would show nowhere: they show here instead. */}
       {!page && <Reasons reasons={jobReasonTargets().flatMap((target) => s.reasons(target))} />}
-      <div>
-        <SectionTitle>Models for each job</SectionTitle>
-        <TiersView staging={router} profiles={profiles} models={models} classifiers={classifiers} />
-      </div>
-      <Facts
-        items={(page?.jobs ?? []).map((job): [string, ReactNode, string] => [
-          job.name,
-          <JobModels
-            job={job}
-            staging={s}
-            offered={job.known ?? (job.fallback ? models : embedding)}
-            inUse={page?.embedding ?? ""}
-            profiles={profiles.filter((name) => !job.tool || (profileTools[name] ?? []).includes(job.tool))}
-          />,
-          job.does || "The models this job uses, tried in the order listed.",
-        ])}
-      />
-    </Stack>
+      {catalogRead.error && <Text size="sm">The catalog could not be read ({catalogRead.error}). {READS_AGAIN}</Text>}
+      {!!page?.to_replace?.length && <Replacements key={version} rows={page.to_replace} allowed={s.original.allowed ?? []}
+        readOnly={s.readOnly} resolveEdits={resolveEdits} />}
+      {!catalogRead.loading && <AllowedModels staging={s} catalog={catalog} rows={rows} selected={selected} />}
+      <SectionTitle>{modelLabel("Models for each job", "Open a job to change its models. The summary shows the order Muxxy tries them. Closing a job keeps your edits until you save or discard them.")}</SectionTitle>
+      <Paper withBorder>
+        {page?.jobs?.map((job) => (
+          <JobModels key={job.key} job={job} staging={s} offered={catalog ? choices(selected, job.catalog) : null}
+            profiles={profiles.filter((name) => !job.tool || (profileTools[name] ?? []).includes(job.tool))} />
+        ))}
+      </Paper>
+      <SectionTitle>{modelLabel("Coding tiers and classifiers", "Classifiers choose a tier for each task. Each tier lists which models can do that work. Allow models above before adding them here.")}</SectionTitle>
+      <TiersView staging={router} profiles={profiles} models={catalog ? choices(selected, "completions") : null}
+        classifiers={catalog ? classifierList(selected) : { engines: null, error: catalogRead.error }} />
+    </div>
   );
 }

@@ -1,0 +1,89 @@
+import { date, money } from "../../display";
+import type { CatalogModel, ModelCatalog, ModelKind } from "./api";
+import { jobName, splitCandidate } from "./staging";
+
+export const TYPES: Record<ModelKind, string> = {
+  completions: "Text", embedding: "Embeddings", speech: "Voice", classification: "Classifiers",
+};
+export const KINDS = Object.keys(TYPES) as ModelKind[];
+
+export interface Entry {
+  name: string;
+  provider: string;
+  engine: string;
+  kinds: ModelKind[];
+  selectable: boolean;
+  listed?: CatalogModel;
+}
+
+// A saved name can outlive a gateway version. Only an engine that accepts arbitrary
+// names can offer such a name for a new job, and only as a classifier.
+export function entries(catalog: Pick<ModelCatalog, "models" | "engines">, allowed: string[]): Entry[] {
+  const selected = new Set(allowed);
+  const rows = new Map<string, Entry>();
+  for (const listed of catalog.models) {
+    const { name, engine, provider, hidden } = listed;
+    const kinds = KINDS.filter((kind) => listed.kinds.includes(kind));
+    const selectable = listed.selectable && listed.status !== "retired" && kinds.length > 0;
+    if (engine !== "none" && (selected.has(name) || (selectable && !hidden))) {
+      rows.set(name, { name, engine, provider, kinds, selectable, listed });
+    }
+  }
+  for (const name of allowed) {
+    if (rows.has(name)) continue;
+    const engine = name.split(":")[0];
+    const known = catalog.engines.find((e) => e.engine === engine);
+    const typed = known?.lists_models === false && name.length > engine.length + 1;
+    const provider = known?.provider ?? catalog.models.find((m) => m.engine === engine)?.provider ?? "Unlisted";
+    rows.set(name, { name, engine, provider, kinds: typed ? ["classification"] : [], selectable: typed });
+  }
+  return [...rows.values()];
+}
+
+export function choices(selected: Entry[], kind: ModelKind): string[] {
+  return selected.filter((row) => row.selectable && row.kinds.includes(kind)).map((row) => row.name);
+}
+
+// Count each multi-purpose model once for every kind it serves. A kind that already
+// has no usable model (for example, after a retirement) does not block other edits.
+export function lostKinds(selected: Entry[], removed: Set<string>): ModelKind[] {
+  return KINDS.filter((kind) => {
+    const names = choices(selected, kind);
+    return names.length && names.every((name) => removed.has(name));
+  });
+}
+
+export function uses(document: Record<string, any>): Map<string, string[]> {
+  const result = new Map<string, string[]>();
+  function add(name: string, label: string) {
+    if (!name) return;
+    const labels = result.get(name) ?? [];
+    if (!labels.includes(label)) labels.push(label);
+    result.set(name, labels);
+  }
+  for (const [key, job] of Object.entries<{ models?: string[] }>(document.jobs ?? {})) {
+    for (const name of job.models ?? []) add(name, jobName(key));
+  }
+  for (const tier of document.router?.tiers ?? []) {
+    for (const candidate of tier.models ?? []) add(splitCandidate(candidate).model, `tier ${tier.name}`);
+  }
+  const first = document.router?.classifier ?? {};
+  for (const item of [first, ...(Array.isArray(first.fallbacks) ? first.fallbacks : [])]) {
+    if (item?.engine) add(item.model ? `${item.engine}:${item.model}` : item.engine, "the classifiers");
+  }
+  return result;
+}
+
+export function price(model: CatalogModel): string {
+  const rates = [];
+  if (model.input_per_1m != null) rates.push(`${money(model.input_per_1m)} in`);
+  if (model.output_per_1m != null && !model.kinds.includes("embedding")) rates.push(`${money(model.output_per_1m)} out`);
+  return rates.join(", ") || "No price listed";
+}
+
+export function stops(model: CatalogModel): string {
+  if (model.status === "retired") return "No longer works";
+  if (!model.sunset_date) return "No date given";
+  const day = date(model.sunset_date);
+  return model.status === "overdue" ? `Was due ${day}` : day;
+}

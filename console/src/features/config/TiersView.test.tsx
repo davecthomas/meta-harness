@@ -123,12 +123,11 @@ test("with one classifier, it cannot be removed, and someone who only reads sees
   expect(screen.queryByRole("button", { name: "Remove classifier 2" })).toBeNull();
 });
 
-// A refused save's reason about an allowed list shows under that list, where the admin fixes it.
-test("a refusal of a tier's or the classifiers' allowed list shows under that list", () => {
-  const document = { ...ROUTER, classifier: { engine: "openai-decisions" }, allowed: ["openai-decisions"] };
+test("a refusal about a tier or a classifier shows with its assignments", () => {
+  const document = { ...ROUTER, classifier: { engine: "openai-decisions" } };
   const reasons = [
-    "tier simple: the library does not know claude:gone for this job. Remove it, or pick one of the models listed",
-    "the classifiers uses jev, which is not in its allowed models. Add it to the allowed models, or stop using it",
+    "tier simple: claude:gone is not an allowed model.",
+    "the classifiers use jev, which is not an allowed model.",
   ];
   const placed = (target: string) => reasons.filter((r) => reasonTarget("ai_models", { router: document, jobs: {} }, r) === target);
   render(
@@ -136,13 +135,8 @@ test("a refusal of a tier's or the classifiers' allowed list shows under that li
       <TiersView staging={{ document, original: document, stage: () => undefined, reasons: placed }} profiles={["pi-lean"]} models={["claude:claude-sonnet-5"]} />
     </MantineProvider>,
   );
-  const after = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-
   const tier = screen.getByTestId("tier-simple");
-  const tierReason = within(tier).getByText(reasons[0]);
-  expect(after(within(tier).getByTestId("tier-allowed-simple"), tierReason)).toBe(true);
-  expect(after(tierReason, within(tier).getByText("Coding models, in the order tried"))).toBe(true);
-
+  expect(within(tier).getByText(reasons[0])).toBeTruthy();
   const classifiers = screen.getByTestId("classifier-models");
-  expect(after(within(classifiers).getByTestId("classifier-allowed"), within(classifiers).getByText(reasons[1]))).toBe(true);
+  expect(within(classifiers).getByText(reasons[1])).toBeTruthy();
 });

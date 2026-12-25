@@ -3,38 +3,69 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { AiModelsView } from "./AiModelsView";
+import type { CatalogModel, ModelKind } from "./api";
 import type { Staging } from "./ConfigViews";
 import { reasonTarget, setIn } from "./staging";
 import { theme } from "../../theme";
 
 const DOC = {
+  allowed: ["claude:claude-opus-5-5", "claude:claude-sonnet-5-5", "openai-responses:gpt-6-sol", "claude:claude-haiku-5-5", "claude:claude-haiku-4-5", "openai:text-embedding-3-small", "openai-decisions", "jev:jev-latest", "rt:a", "rt:b"],
   router: {
     default_tier: "standard",
     classifier: { engine: "openai-decisions", fallbacks: [{ engine: "jev", model: "jev-latest" }] },
     tiers: [{ name: "standard", description: "One module.", thinking: "medium", models: ["harness:pi-lean/claude:claude-sonnet-5-5"] }],
   },
   jobs: {
-    plan: { profile: "pi-plan", allowed: ["claude:claude-opus-5-5", "claude:claude-sonnet-5-5"], models: ["claude:claude-opus-5-5"] },
-    pr_review: { profile: "pi-review", allowed: ["claude:claude-opus-5-5", "openai-responses:gpt-6-sol"], models: ["claude:claude-opus-5-5", "openai-responses:gpt-6-sol"] },
-    size: { allowed: ["claude:claude-haiku-5-5"], models: [] },
-    report: { allowed: ["claude:claude-haiku-5-5"], models: ["claude:claude-haiku-5-5"] },
-    chatroom: { allowed: ["claude:claude-haiku-4-5", "claude:claude-haiku-5-5"], models: ["claude:claude-haiku-4-5"] },
-    similar_goals: { allowed: ["openai:text-embedding-3-small"], models: ["openai:text-embedding-3-small"] },
+    plan: { profile: "pi-plan", models: ["claude:claude-opus-5-5"] },
+    pr_review: { profile: "pi-review", models: ["claude:claude-opus-5-5", "openai-responses:gpt-6-sol"] },
+    size: { models: [] },
+    report: { models: ["claude:claude-haiku-5-5"] },
+    chatroom: { models: ["claude:claude-haiku-4-5"] },
+    similar_goals: { models: ["openai:text-embedding-3-small"] },
+    talk: { models: [] },
   },
 };
 const PAGE = {
   jobs: [
     { key: "plan", name: "Plan a goal", does: "Writes the plan", tool: "create_issue", fallback: true, optional: false, many: false },
     { key: "pr_review", name: "Review a pull request", does: "Gives a verdict", tool: "submit_review", fallback: true, optional: false, many: true },
-    { key: "size", name: "Size an issue", does: "Sizes", tool: "", fallback: true, optional: true, many: false, known: ["claude:claude-haiku-5-5", "claude:claude-fable-5"] },
+    { key: "size", name: "Size an issue", does: "Sizes", tool: "", fallback: true, optional: true, many: false },
     { key: "report", name: "Report on work", does: "Status updates", tool: "", fallback: true, optional: false, many: false },
-    { key: "chatroom", name: "Agent Chat", does: "Agents discuss repo decisions", tool: "", fallback: true, optional: true, many: true, known: DOC.jobs.chatroom.allowed },
+    { key: "chatroom", name: "Agent Chat", does: "Agents discuss repo decisions", tool: "", fallback: true, optional: true, many: true },
+    { key: "talk", name: "Talk with Muxxy", does: "Talks", tool: "", fallback: true, optional: true, many: false, catalog: "speech" },
     { key: "similar_goals", name: "Find similar goals", does: "Embeds", tool: "", fallback: false, optional: false, many: false },
-  ],
-  embedding: "openai:text-embedding-3-small",
+  ].map((job) => ({ ...job, catalog: job.catalog ?? (job.key === "similar_goals" ? "embedding" : "completions") })),
+  to_replace: [],
 };
 const TOOLS = { "pi-lean": ["bash"], "pi-plan": ["read", "create_issue"], "pi-review": ["read", "submit_review"], "pi-second": ["submit_review"] };
-const MODELS = ["claude:claude-sonnet-5-5", "claude:claude-opus-5-5", "openai-responses:gpt-6-sol", "claude:claude-haiku-5-5", "claude:claude-fable-5"];
+function model(name: string, provider: string, kinds: ModelKind[], extra: Partial<CatalogModel> = {}): CatalogModel {
+  return {
+    name, provider, engine: name.split(":")[0], model: name.split(":")[1] ?? "", kinds, selectable: true, hidden: false,
+    input_per_1m: "4", output_per_1m: "20", status: "active", replacement: null, sunset_date: null, ...extra,
+  };
+}
+const CATALOG = {
+  read_at: "2026-10-01T04:00:00Z", engines: [{ engine: "custom", provider: "Local", lists_models: false }],
+  models: [
+    model("claude:claude-opus-5-5", "Anthropic", ["completions", "classification"]),
+    model("claude:claude-sonnet-5-5", "Anthropic", ["completions"]),
+    model("claude:claude-haiku-5-5", "Anthropic", ["completions"]),
+    model("claude:claude-haiku-4-5", "Anthropic", ["completions"], { status: "deprecated", sunset_date: "2027-01-22" }),
+    model("openai-responses:gpt-6-sol", "openai", ["completions"]),
+    model("openai:text-embedding-3-small", "openai", ["embedding"]),
+    model("openai:text-embedding-3-large", "openai", ["embedding"]),
+    model("openai-decisions", "openai", ["classification"]),
+    model("jev:jev-latest", "Other", ["classification"]),
+    model("rt:a", "Voice", ["speech"]),
+    model("rt:b", "Voice", ["speech"], { status: "overdue", sunset_date: "2026-01-22" }),
+    model("alt:one", "Alt", ["completions"]),
+    model("alt:two", "Alt", ["completions"]),
+    model("alt:retired", "Alt", ["completions"], { selectable: false, status: "retired" }),
+    model("alt:free", "Alt", ["completions"], { selectable: false, input_per_1m: null, output_per_1m: null }),
+    model("alt:hidden", "Alt", ["classification"], { hidden: true }),
+    model("alt:video", "Alt", []),
+  ],
+};
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -45,7 +76,7 @@ function Shown({ readOnly, reasons = [] }: { readOnly?: boolean; reasons?: strin
   const staging: Staging = { document, original: DOC, stage: (path, value) => setDocument(setIn(document, path, value)), reasons: placed, readOnly };
   return (
     <MantineProvider theme={theme}>
-      <AiModelsView staging={staging} profileTools={TOOLS} models={MODELS} classifiers={{ engines: [{ engine: "openai-decisions", models: ["gpt-6-luna"] }, { engine: "jev", models: ["jev-latest", "jev-1.14.0"] }], error: null }} />
+      <AiModelsView staging={staging} profileTools={TOOLS} version={1} />
       <output data-testid="doc">{JSON.stringify(document)}</output>
     </MantineProvider>
   );
@@ -53,7 +84,7 @@ function Shown({ readOnly, reasons = [] }: { readOnly?: boolean; reasons?: strin
 
 function show(readOnly = false) {
   vi.stubGlobal("fetch", (url: string) => {
-    const body = url === "/v1/config/ai-models" ? PAGE : url === "/v1/config/embedding-models" ? { models: [{ name: "openai:text-embedding-3-small" }, { name: "openai:text-embedding-3-large" }] } : {};
+    const body = url === "/v1/config/ai-models" ? PAGE : url === "/v1/config/catalog" ? CATALOG : {};
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(<Shown readOnly={readOnly} />);
@@ -63,6 +94,10 @@ function show(readOnly = false) {
 test("every job is a row, its models numbered from the one tried first", async () => {
   show();
   const review = await screen.findByTestId("job-pr_review");
+  expect(review.textContent).toContain("claude:claude-opus-5-5 → openai-responses:gpt-6-sol");
+  expect(screen.queryByText("Gives a verdict")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Review a pull request" }));
+  fireEvent.click(screen.getByRole("button", { name: "Plan a goal" }));
   expect(review.textContent).toMatch(/1\..*claude:claude-opus-5-5.*2\..*openai-responses:gpt-6-sol/);
   expect(review.textContent).toContain("pi-review");
   expect(screen.getByTestId("job-plan").textContent).toMatch(/1\..*claude:claude-opus-5-5.*pi-plan/);
@@ -73,7 +108,8 @@ test("every job is a row, its models numbered from the one tried first", async (
 
 test("a model is added to a job, moved first and removed; the only model of a job that needs one stays", async () => {
   const doc = show();
-  await screen.findByTestId("job-plan");
+  fireEvent.click(await screen.findByRole("button", { name: "Plan a goal" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review a pull request" }));
   expect((screen.getByRole("button", { name: "Remove model 1 of Plan a goal" }) as HTMLButtonElement).disabled).toBe(true);
 
   fireEvent.click(screen.getByRole("button", { name: "Move model 2 of Review a pull request up" }));
@@ -91,14 +127,20 @@ test("a model is added to a job, moved first and removed; the only model of a jo
 test("Agent Chat can add an allowed fallback after its first model, move it up and remove it", async () => {
   const doc = show();
   const chat = within(await screen.findByTestId("job-chatroom"));
+  const toggle = chat.getByRole("button", { name: "Agent Chat" });
+  fireEvent.click(toggle);
   fireEvent.click(chat.getByRole("button", { name: "Add a model to Agent Chat" }));
   fireEvent.click(chat.getByRole("button", { name: /Edit model 2 of Agent Chat/i }));
-  const backup = await waitFor(() => screen.getByRole("option"));
-  expect(backup.textContent).toBe("claude:claude-haiku-5-5");
+  const backup = await screen.findByRole("option", { name: "claude:claude-haiku-5-5" });
+  expect(screen.queryByRole("option", { name: "claude:claude-haiku-4-5" })).toBeNull();
   fireEvent.click(backup);
-  await waitFor(() => expect(doc().jobs.chatroom.models).toEqual(DOC.jobs.chatroom.allowed));
+  await waitFor(() => expect(doc().jobs.chatroom.models).toEqual(["claude:claude-haiku-4-5", "claude:claude-haiku-5-5"]));
   fireEvent.click(chat.getByRole("button", { name: "Move model 2 of Agent Chat up" }));
   expect(doc().jobs.chatroom.models).toEqual(["claude:claude-haiku-5-5", "claude:claude-haiku-4-5"]);
+  fireEvent.click(toggle);
+  expect(chat.getByText("claude:claude-haiku-5-5 → claude:claude-haiku-4-5")).toBeTruthy();
+  expect(chat.queryByRole("button", { name: /Move model/ })).toBeNull();
+  fireEvent.click(toggle);
   fireEvent.click(chat.getByRole("button", { name: "Remove model 1 of Agent Chat" }));
   expect(doc().jobs.chatroom).toEqual(DOC.jobs.chatroom);
 });
@@ -107,13 +149,16 @@ test("the embedding model is shown, not changed, and its note says it has no fal
   show();
   const similar = await screen.findByTestId("job-similar_goals");
   expect(similar.textContent).toContain("openai:text-embedding-3-small");
-  expect(within(similar).getByLabelText("This job has no fallback: it always uses this embedding model.")).toBeTruthy();
+  fireEvent.click(within(similar).getByRole("button", { name: "Find similar goals" }));
+  expect(within(similar).getByText(/one embedding model and no fallback/)).toBeTruthy();
   expect(within(similar).queryByRole("button", { name: /Add a model|Remove model|Edit/ })).toBeNull();
 });
 
 test("a job that may be off says so with no model, and can be given one", async () => {
   const doc = show();
   const size = await screen.findByTestId("job-size");
+  expect(size.textContent).toContain("Off");
+  fireEvent.click(screen.getByRole("button", { name: "Size an issue" }));
   expect(size.textContent).toContain("None: this job is off");
   fireEvent.click(within(size).getByRole("button", { name: "Add a model to Size an issue" }));
   expect(doc().jobs.size.models).toEqual([""]);
@@ -122,6 +167,7 @@ test("a job that may be off says so with no model, and can be given one", async 
 test("a sandbox job's profile is picked from the profiles that have its tool", async () => {
   show();
   const review = await screen.findByTestId("job-pr_review");
+  fireEvent.click(screen.getByRole("button", { name: "Review a pull request" }));
   fireEvent.click(within(review).getByRole("button", { name: /Edit profile of Review a pull request/i }));
   const options = await waitFor(() => {
     const found = screen.getAllByRole("option").map((o) => o.textContent);
@@ -135,40 +181,92 @@ test("someone who only reads sees every model and no controls", async () => {
   show(true);
   const plan = await screen.findByTestId("job-plan");
   expect(plan.textContent).toContain("claude:claude-opus-5-5");
+  fireEvent.click(screen.getByRole("button", { name: "Plan a goal" }));
   expect(screen.queryByRole("button", { name: /Add a model/ })).toBeNull();
   expect(screen.queryByRole("button", { name: /Remove model/ })).toBeNull();
 });
 
-// The options of the open list with this accessible name, by their values.
-function offered(label: string): string[] {
-  const input = screen.getAllByLabelText(label).find((el) => el.tagName === "INPUT")!;
-  fireEvent.focus(input);
-  const list = screen.getAllByLabelText(label).find((el) => el.getAttribute("role") === "listbox")!;
-  return [...list.querySelectorAll("[role=option]")].map((o) => o.getAttribute("value") ?? "");
-}
-
-test("no single Allowed models box: each job has its own list, offered the models that fit it", async () => {
+test("the provider switch shows the choices and clearing it removes only that provider", async () => {
   const doc = show();
-  await screen.findByTestId("job-plan");
-  expect(screen.queryByLabelText("Allowed models")).toBeNull();
-  for (const key of ["plan", "pr_review", "size", "report", "similar_goals"]) expect(within(screen.getByTestId(`job-${key}`)).getByTestId(`allowed-${key}`)).toBeTruthy();
-
-  // Size an issue is offered the models its service lists.
-  await waitFor(() => expect(offered("Allowed models of Size an issue")).toEqual(["claude:claude-haiku-5-5", "claude:claude-fable-5"]));
-  const list = screen.getAllByLabelText("Allowed models of Size an issue").find((el) => el.getAttribute("role") === "listbox")!;
-  fireEvent.click(list.querySelector("[role=option][value='claude:claude-fable-5']")!);
-  await waitFor(() => expect(doc().jobs.size.allowed).toEqual(["claude:claude-haiku-5-5", "claude:claude-fable-5"]));
-  expect(doc().allowed).toBeUndefined();
+  const alt = within(await screen.findByRole("group", { name: "Alt" }));
+  const toggle = alt.getByRole("switch") as HTMLInputElement;
+  fireEvent.click(toggle);
+  expect(alt.getAllByRole("checkbox").map((box) => box.parentElement?.parentElement?.textContent)).toEqual(["alt:one", "alt:two"]);
+  fireEvent.click(alt.getByLabelText("alt:one"));
+  expect(toggle.checked).toBe(true);
+  expect(doc().allowed).toEqual([...DOC.allowed, "alt:one"]);
+  fireEvent.click(toggle);
+  expect(doc().allowed).toEqual(DOC.allowed);
+  expect(toggle.checked).toBe(false);
+  fireEvent.click(toggle);
+  expect(alt.getByText(/To turn on Alt/)).toBeTruthy();
+  expect(screen.queryByLabelText(/Allowed models of|Allowed classifier models/)).toBeNull();
 });
 
-test("find similar goals is offered the embedding models, and no completion model", async () => {
-  show();
-  await screen.findByTestId("allowed-similar_goals");
-  await waitFor(() => expect(offered("Allowed models of Find similar goals")).toEqual(["openai:text-embedding-3-small", "openai:text-embedding-3-large"]));
-  expect(offered("Allowed models of Plan a goal")).toEqual(MODELS);
-  // The page holds the embedding models, and a coding tier and the classifiers are offered none of them.
-  expect(offered("Allowed models of standard")).toEqual(MODELS);
-  expect(offered("Allowed classifier models")).not.toContain("openai:text-embedding-3-large");
+test("bulk actions span a filtered provider but skip retired, unpriced, hidden and unsupported models", async () => {
+  const doc = show();
+  fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "alt:one" } });
+  expect(screen.queryByLabelText("alt:two")).toBeNull();
+  fireEvent.click(screen.getByRole("switch"));
+  expect(screen.getByText(/To turn on Alt/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+  expect(doc().allowed).toEqual([...DOC.allowed, "alt:one", "alt:two"]);
+  fireEvent.click(screen.getByRole("button", { name: "Deselect all" }));
+  expect(doc().allowed).toEqual(DOC.allowed);
+});
+
+test("Talk can be off but neither bulk control nor the last checkbox can clear voice", async () => {
+  const doc = show();
+  const voice = within(await screen.findByRole("group", { name: "Voice" }));
+  expect(voice.getByText(/all your allowed voice models/)).toBeTruthy();
+  fireEvent.click(voice.getByRole("switch"));
+  expect(doc().allowed).toEqual(DOC.allowed);
+  expect(voice.getByText(/needs at least one voice model/)).toBeTruthy();
+  fireEvent.click(voice.getByRole("button", { name: "Deselect all" }));
+  expect(doc().allowed).toEqual(DOC.allowed);
+  fireEvent.click(voice.getByRole("button", { name: "Expand Voice" }));
+  fireEvent.click(voice.getByLabelText("rt:a"));
+  fireEvent.click(voice.getByLabelText("rt:b"));
+  expect(doc().allowed).toEqual(DOC.allowed.filter((name) => name !== "rt:a"));
+  expect(voice.getByText(/needs at least one voice model/)).toBeTruthy();
+});
+
+test("allowing another embedding leaves search unchanged and the current one cannot be removed", async () => {
+  const doc = show();
+  fireEvent.click(await screen.findByLabelText("Expand OpenAI"));
+  expect(screen.getByLabelText("OpenAI Decisions, its default model")).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: /Embeddings 1/ }));
+  fireEvent.click(screen.getByLabelText("openai:text-embedding-3-large"));
+  fireEvent.click(screen.getByLabelText("openai:text-embedding-3-small"));
+  expect(screen.getByText(/Still in use by Find similar goals/)).toBeTruthy();
+  expect(doc().allowed).toEqual([...DOC.allowed, "openai:text-embedding-3-large"]);
+  expect(doc().jobs.similar_goals).toEqual(DOC.jobs.similar_goals);
+  fireEvent.click(screen.getByRole("button", { name: "Edit Model 1 in standard" }));
+  expect((await screen.findAllByRole("option")).map((o) => o.textContent)).not.toContain("openai:text-embedding-3-large");
+});
+
+test("tiers and classifiers also block removal, and the reason names them", async () => {
+  const doc = show();
+  fireEvent.click(await screen.findByRole("switch", { name: "Allow Anthropic" }));
+  expect(screen.getByText(/Still in use by .*tier standard/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("switch", { name: "Allow Other" }));
+  expect(screen.getByText(/Still in use by the classifiers/)).toBeTruthy();
+  expect(doc().allowed).toEqual(DOC.allowed);
+});
+
+test("typing a name under a custom engine adds it only to classifier choices", async () => {
+  const doc = show();
+  fireEvent.click(await screen.findByRole("button", { name: "Expand Local" }));
+  fireEvent.change(screen.getByLabelText("Model for custom"), { target: { value: "demo" } });
+  fireEvent.click(screen.getByRole("button", { name: "Allow model" }));
+  expect(doc().allowed).toContain("custom:demo");
+  fireEvent.click(within(screen.getByTestId("classifier-0")).getByLabelText("Edit Classifier engine"));
+  const input = screen.getByRole("combobox", { name: "Classifier engine" });
+  fireEvent.change(input, { target: { value: "custom" } });
+  expect(await screen.findByRole("option", { name: "custom" })).toBeTruthy();
+  fireEvent.keyDown(input, { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Edit Model 1 in standard" }));
+  expect((await screen.findAllByRole("option")).map((o) => o.textContent)).not.toContain("custom:demo");
 });
 
 test("when the jobs cannot be listed, a refused save's reasons about jobs show under that line", async () => {
@@ -195,36 +293,41 @@ test("with the jobs listed, a job's reason shows once, on its own row", async ()
     Promise.resolve(new Response(JSON.stringify(url === "/v1/config/ai-models" ? PAGE : {}), { status: 200, headers: { "Content-Type": "application/json" } })),
   );
   render(<Shown reasons={[reason]} />);
-  const allowed = await screen.findByTestId("allowed-size");
-  expect(within(allowed).getByText(reason)).toBeTruthy();
+  const job = await screen.findByTestId("job-size");
+  expect(within(job).getByText(reason)).toBeTruthy();
+  expect(within(job).getByRole("button", { name: "Size an issue" }).getAttribute("aria-expanded")).toBe("false");
   expect(screen.getAllByText(reason)).toHaveLength(1);
 });
 
-test("a job's ordered model is picked from its own allowed list only", async () => {
+test("a job's picker uses the global allowed list and only models of its kind", async () => {
   show();
   const plan = await screen.findByTestId("job-plan");
+  fireEvent.click(screen.getByRole("button", { name: "Plan a goal" }));
   fireEvent.click(within(plan).getByRole("button", { name: /Edit model 1 of Plan a goal/i }));
   const options = await waitFor(() => {
     const found = screen.getAllByRole("option").map((o) => o.textContent);
     expect(found.length).toBeGreaterThan(0);
     return found;
   });
-  // The plan's list holds opus and sonnet; the other models on the page are not offered.
-  expect([...options].sort()).toEqual(["claude:claude-opus-5-5", "claude:claude-sonnet-5-5"]);
+  expect([...options].sort()).toEqual(["claude:claude-haiku-4-5", "claude:claude-haiku-5-5", "claude:claude-opus-5-5", "claude:claude-sonnet-5-5", "openai-responses:gpt-6-sol"]);
 });
 
-test("every setting name on the page has an info tip with text", async () => {
-  show();
-  await screen.findByText("Plan a goal");
-  const names = Array.from(document.querySelectorAll("th"));
-  expect(names.length).toBeGreaterThanOrEqual(8);
-  for (const th of names) {
-    const tip = th.querySelector('button[aria-label^="What "]');
-    expect(tip, th.textContent ?? "").not.toBeNull();
-    fireEvent.mouseEnter(tip!);
-    await waitFor(() => expect(Array.from(document.querySelectorAll('[role="tooltip"]')).some((t) => (t.textContent ?? "").trim().length > 10)).toBe(true));
-    fireEvent.mouseLeave(tip!);
-  }
+test.each(["Allowed models", "Search models or providers", "Model types and counts", "Anthropic provider", "Select or clear all Anthropic models",
+  "claude:claude-opus-5-5", "Models for each job", "Agent Chat", "Fallback order for Agent Chat", "Tier standard",
+  "Classifier models, in the order tried", "Classifier fallback order", "Coding models, in the order tried", "Default tier", "When every model in a tier has failed",
+])("read-only help opens for %s and Escape changes nothing", async (about) => {
+  const doc = show(true);
+  fireEvent.click(await screen.findByLabelText("Expand Anthropic"));
+  fireEvent.click(within(screen.getByTestId("job-chatroom")).getByText("Agent Chat"));
+  const trigger = screen.getByLabelText(`What's this for? ${about}`);
+  trigger.focus();
+  fireEvent.click(trigger);
+  const help = await screen.findByRole("dialog", { name: about });
+  expect(help.textContent!.length).toBeGreaterThan(about.length + 10);
+  fireEvent.keyDown(help, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  expect(doc()).toEqual(DOC);
 });
 
 test("a refused save's reason about the router goes to its field, and one about a job to that job", () => {
@@ -234,7 +337,8 @@ test("a refused save's reason about the router goes to its field, and one about 
 
 test("below sm the allowed-model fields take the screen's width, with no fixed width over 360px", async () => {
   show();
-  const fields = [await screen.findByTestId("allowed-plan"), screen.getByTestId("allowed-pr_review"), screen.getByTestId("tier-allowed-standard")];
+  fireEvent.click(await screen.findByRole("button", { name: "Expand Anthropic" }));
+  const fields = [screen.getByLabelText("Allowed models")];
   const over = (css: string) => [...css.matchAll(/(?:width|--[\w-]*width)\s*:\s*(\d+(?:\.\d+)?)(px|rem)/gi)].filter((m) => Number(m[1]) * (m[2] === "rem" ? 16 : 1) > 360);
   for (const field of fields) {
     for (const el of [field, ...field.querySelectorAll<HTMLElement>("*")]) expect(over(el.getAttribute("style") ?? "")).toEqual([]);
@@ -242,5 +346,5 @@ test("below sm the allowed-model fields take the screen's width, with no fixed w
   // A responsive max width is a rule inside a media query; outside one, the rules must name no wide width.
   const base = [...document.querySelectorAll("style")].map((s) => (s.textContent ?? "").replace(/@media[^{]*\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}/g, "")).join("");
   expect(over(base)).toEqual([]);
-  expect(fields[0].querySelector('[style*="100%"], [class*="MultiSelect"]')).toBeTruthy();
+  expect(fields[0].querySelector('[class*="Checkbox"]')).toBeTruthy();
 });

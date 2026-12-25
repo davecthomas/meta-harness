@@ -1,39 +1,23 @@
 import { Group, Stack, Text } from "@mantine/core";
-import { useData } from "../../data";
-import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
-import type { ClassifierEngine } from "./api";
+import type { Entry } from "./catalog";
 
-// The classifier engines the router library offers, each with its models (GET /v1/config/classifiers): null
-// until they arrive, and error when they cannot be read. Read only when asked for, by the tiers view.
 export interface ClassifierList {
-  engines: ClassifierEngine[] | null;
+  engines: { engine: string; models: string[]; allowDefault: boolean }[] | null;
   error: string | null;
 }
 
-export function useClassifierEngines(wanted: boolean): ClassifierList {
-  const found = useData(wanted ? api.configClassifiers() : null);
-  return { engines: found.data, error: found.error };
-}
-
-// Every entry the classifiers row can allow: an engine alone, or an engine with one of its models ("engine:model").
-export function classifierChoices(engines: ClassifierEngine[] | null): string[] {
-  return (engines ?? []).filter((e) => !routesWithoutClassifier(e.engine)).flatMap((e) => [e.engine, ...e.models.map((m) => `${e.engine}:${m}`)]);
-}
-
-// The engines and models the allowed list names: an engine alone, or an engine with a model. Engine none
-// routes without a classifier and is always offered.
-export function allowedClassifierList(list: ClassifierList, allowed: string[]): ClassifierList {
-  const permitted = new Set(allowed);
-  return {
-    ...list,
-    engines:
-      list.engines?.flatMap((e) => {
-        const offered = e.models.filter((m) => permitted.has(`${e.engine}:${m}`));
-        return routesWithoutClassifier(e.engine) || permitted.has(e.engine) || offered.length ? [{ ...e, models: offered }] : [];
-      }) ?? null,
-  };
+// Even custom names must first be checked under Allowed models. An engine alone
+// allows its default, not every model that engine serves.
+export function classifierList(selected: Entry[]): ClassifierList {
+  const allowed = selected.filter((row) => row.selectable && row.kinds.includes("classification"));
+  const engines = [...new Set([...allowed.map((row) => row.engine), NO_CLASSIFIER])];
+  return { engines: engines.map((engine) => ({
+    engine,
+    allowDefault: allowed.some((row) => row.name === engine),
+    models: allowed.filter((row) => row.engine === engine && row.name !== engine).map((row) => row.name.slice(engine.length + 1)),
+  })), error: null };
 }
 
 // The engine that routes without a classifier, as the router library spells it (STR_ROUTER_CLASSIFIER_NONE),
@@ -75,14 +59,7 @@ function NoModel(props: {
   );
 }
 
-// The router classifier's engine and model, each picked from the library's list: the models are the chosen
-// engine's. An empty engine is the library's default, and an empty model the engine's default. The library's
-// default engine is decided by the worker's settings, so its models cannot be listed: while the list is read,
-// a model needs an engine picked first, and a saved model with no engine is marked. When the list cannot be
-// read, a model is typed. The model of an engine that lists none is typed. A change of engine drops a model the new
-// engine does not offer, and clearing the engine while the list is read drops the model, so the classifier
-// never names a pair that cannot run. Engine none routes without a
-// classifier: choosing it drops the model, its model field refuses any name, and a saved one is marked.
+// A change of engine drops any model the new engine does not offer.
 export function ClassifierFields(props: {
   engine: string;
   model: string;
@@ -96,7 +73,6 @@ export function ClassifierFields(props: {
   const { engines, error } = props.list;
   const chosen = engines?.find((e) => e.engine.toLowerCase() === props.engine.trim().toLowerCase());
   const noEngine = !props.engine.trim();
-  // An engine the list lacks: no list to pick its model from, so it is typed.
   const models = engines === null ? null : chosen?.models ?? [];
   const pickEngine = (engine: string) => {
     if (routesWithoutClassifier(engine)) return props.onEngine(engine, "");
@@ -104,7 +80,7 @@ export function ClassifierFields(props: {
     // model could not be checked against it, and is dropped.
     if (!engine.trim() && engines !== null) return props.onEngine("", "");
     const offered = engines?.find((e) => e.engine === engine)?.models ?? [];
-    const keep = !props.model || !offered.length || offered.some((m) => m.toLowerCase() === props.model.toLowerCase());
+    const keep = !props.model || engines === null || offered.some((m) => m.toLowerCase() === props.model.toLowerCase());
     props.onEngine(engine, keep ? props.model : "");
   };
   return (
@@ -117,6 +93,7 @@ export function ClassifierFields(props: {
             what="classifier engine"
             where="The router"
             value={props.engine}
+            strict
             empty="the default engine"
             known={engines?.map((e) => e.engine) ?? null}
             unreadable={error}
@@ -154,13 +131,14 @@ export function ClassifierFields(props: {
               what="model"
               where={`Engine ${chosen?.engine ?? props.engine}`}
               value={props.model}
-              empty="the engine's default"
+              empty={chosen && !chosen.allowDefault ? "pick a model" : "the engine's default"}
               known={models}
+              strict
               unreadable={error}
               testId="classifier-model-unknown"
               changed={props.modelChanged}
               readOnly={props.readOnly}
-              onCommit={props.onModel}
+              onCommit={(model) => model || !chosen || chosen.allowDefault ? props.onModel(model) : "Pick an allowed model or allow this engine's default first."}
             />
           )}
         </Group>

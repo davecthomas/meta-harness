@@ -1,0 +1,142 @@
+import { useEffect, useRef, useState } from "react";
+import { Alert, Group, NativeSelect, Paper, Stack, Text } from "@mantine/core";
+import { notifications } from "@mantine/notifications";
+import { IconSwitchHorizontal } from "@tabler/icons-react";
+import { api, ApiError, type ModelReplacement } from "../../api";
+import { useAction, type Run } from "../../action";
+import { ActionButton } from "../../components/ActionButton";
+import { SectionTitle } from "../../components/ui";
+import { number } from "../../display";
+import { price, stops } from "./catalog";
+import { Reasons } from "./ConfigViews";
+import { CHAT_WARNING, ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
+
+const REMOVE = "remove-from-allowed";
+const EMBEDDING_WARNING = "The next search rebuilds embeddings for the open goals it checks. This can take longer and cost more. Check the similarity cut-off under Planning after the switch.";
+
+function ReplacementRow({ row, allowed, value, onChange, readOnly, busy, reasons }: {
+  row: ModelReplacement; allowed: string[]; value: string; onChange: (value: string) => void;
+  readOnly?: boolean; busy: boolean; reasons: string[];
+}) {
+  const { model, choices, used_by: jobs } = row;
+  const next = choices.find((choice) => choice.name === value);
+  const label = `Replace ${model.name}`;
+  return (
+    <div className="model-block" role="group" aria-label={model.name}>
+      <div className="replacement-row">
+        <div>
+          <Text size="sm" fw={600}>{model.name}</Text>
+          <Text size="sm" c="dimmed">{model.status === "retired" ? "Retired" : "Deprecated"}</Text>
+        </div>
+        <div><span className="model-column">Stops working</span>{stops(model)}</div>
+        <div><span className="model-column">Used by</span>{jobs.join(", ") || "Nothing"}</div>
+        <div className="replacement-pick">
+          <span className="model-column">Replace with</span>
+          <Group wrap="nowrap" gap={4}>
+            {readOnly ? <Text size="sm" c="dimmed">A sysadmin chooses</Text> : (
+              <NativeSelect aria-label={label} value={value} disabled={busy} flex={1} onChange={(e) => onChange(e.currentTarget.value)}>
+                <option value="">Pick a model</option>
+                {choices.map((choice) => (
+                  <option key={choice.name} value={choice.name}>
+                    {choice.name}{model.replacement === choice.name && " · Suggested"}{!allowed.includes(choice.name) && " · Adds to allowed models"}
+                  </option>
+                ))}
+                {!jobs.length && <option value={REMOVE}>Remove from allowed</option>}
+              </NativeSelect>
+            )}
+            <ModelHelp about={label}>
+              Pick an active model that can do the same work from a provider you already allow.
+              The gateway may suggest one. A model you choose joins Allowed models if needed.
+              {" "}{jobs.length ? `Saving changes these assignments: ${jobs.join(", ")}.` : "Nothing uses this model. You can remove it without a replacement."}
+            </ModelHelp>
+          </Group>
+          {!choices.length && <Text size="sm">No active model fits from your providers. Turn on another provider in Allowed models and save.</Text>}
+          {next && <Text size="sm">{next.name}{!allowed.includes(next.name) && " · Adds to allowed models"}</Text>}
+        </div>
+        <div className="replacement-price">
+          <span className="model-column">Price per 1M tokens</span>
+          <Text size="sm" c="dimmed">{price(model)}</Text>
+          {next && <Text size="sm" fw={600}>→ {price(next)}</Text>}
+        </div>
+      </div>
+      {jobs.includes("Agent Chat") && <Alert color="yellow" mx="sm" mb="sm">{CHAT_WARNING}</Alert>}
+      {jobs.includes("Find similar goals") && <Alert color="yellow" mx="sm" mb="sm">{EMBEDDING_WARNING}</Alert>}
+      <Reasons reasons={reasons} />
+    </div>
+  );
+}
+
+// The service owns the row and choice order. Only send choices that are still on
+// screen after a refresh. A different saved version starts a new set of choices.
+export function Replacements({ rows: offered, allowed, readOnly, resolveEdits }: {
+  rows: ModelReplacement[]; allowed: string[]; readOnly?: boolean; resolveEdits?: () => void;
+}) {
+  const [picks, setPicks] = useState<Record<string, string>>({});
+  const [reasons, setReasons] = useState<string[]>([]);
+  const rows = offered.map((row) => ({ ...row, choices: row.choices.filter((choice) => choice.selectable && choice.status === "active") }));
+  const action = useAction();
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (window.location.hash === "#models-to-replace") panel.current?.scrollIntoView({ block: "start" });
+  }, []);
+  const replacements: Record<string, string | null> = {};
+  for (const row of rows) {
+    const name = row.model.name;
+    const picked = picks[name];
+    if (picked === REMOVE && !row.used_by.length) replacements[name] = null;
+    else if (row.choices.some((choice) => choice.name === picked)) replacements[name] = picked;
+  }
+  const count = Object.keys(replacements).length;
+  const target = (reason: string) => rows.find(({ model }) => reason.startsWith(`${model.name}:`) || reason.startsWith(`${model.name} `));
+
+  async function save(run: Run) {
+    if (resolveEdits) return resolveEdits();
+    setReasons([]);
+    try {
+      const saved = await run(api.replaceModels(replacements));
+      setPicks({});
+      notifications.show({ color: "teal", title: "AI models saved", message: `Version ${number(saved.version)} is active.` });
+    } catch (error) {
+      if (error instanceof ApiError && error.reasons.length) return setReasons(error.reasons);
+      throw error;
+    }
+  }
+
+  return (
+    <section ref={panel} className="model-section" id="models-to-replace" aria-label="Models to replace">
+      <SectionTitle right={modelLabel("Price per 1M tokens", `${PRICE_HELP} Pick a model to compare its price with the current one.`)}>
+        {modelLabel("Models to replace", "These allowed models are going away. A past date doesn't mean the model has stopped working. A retired model no longer works. Used by shows which assignments will change.")}
+      </SectionTitle>
+      <Paper withBorder>
+        <div className="replacement-row replacement-head" aria-hidden="true">
+          <span>Model</span><span>Stops working</span><span>Used by</span><span>Replace with</span><span>Price per 1M tokens</span>
+        </div>
+        {rows.map((row) => (
+          <ReplacementRow key={row.model.name} row={row} allowed={allowed} readOnly={readOnly} busy={action.busy}
+            reasons={reasons.filter((reason) => target(reason) === row)}
+            value={readOnly ? "" : replacements[row.model.name] === null ? REMOVE : replacements[row.model.name] ?? ""}
+            onChange={(value) => {
+              action.clear();
+              setReasons([]);
+              setPicks({ ...picks, [row.model.name]: value });
+            }} />
+        ))}
+        <Stack className="model-block" p="sm" gap="xs">
+          <Reasons reasons={reasons.filter((reason) => !target(reason))} />
+          {reasons.length > 0 && <Text size="sm" role="alert">Nothing changed. Check the rows above and try again.</Text>}
+          {resolveEdits && <Text size="sm">Save or discard your edits first. After saving, choose replacements again from the updated list.</Text>}
+          <Group justify="space-between">
+            <Text size="sm" c="dimmed">{count > 0 && `${number(count)} selected. `}Only the rows you choose will change.</Text>
+            <Group gap={4}>
+              {!readOnly && <ActionButton run={save} action={action} doing="Replacing…" leftSection={<IconSwitchHorizontal size={16} />} disabled={!count}>Replace models</ActionButton>}
+              <ModelHelp about="Replace models">
+                Choose at least one replacement or removal. Return a row to Pick a model to leave it alone.
+                Replace models updates all affected jobs and removes the old models in one version. Work already running keeps its model.
+              </ModelHelp>
+            </Group>
+          </Group>
+        </Stack>
+      </Paper>
+    </section>
+  );
+}
