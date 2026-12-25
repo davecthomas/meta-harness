@@ -78,7 +78,7 @@ describe("the server's words", () => {
 
 describe("an outside system's sentence", () => {
   it("is kept as the planner wrote it", () => {
-    const sentence = "The machine that runs tasks is having an outage, so task runs are waiting. Muxxy picks up when it recovers. Nothing is needed from you.";
+    const sentence = "The part of the main server that runs tasks is having an outage, so task runs are waiting. Muxxy picks up when it recovers. Nothing is needed from you.";
     expect(say(sentence, { tone: "casual", detail: "low" })).toBe(sentence);
   });
 });

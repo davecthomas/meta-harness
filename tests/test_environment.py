@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 from meta_harness import environment
+from meta_harness.outbound import credentials
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
 # The package's own version line, which a pull request leaves as main has it (AGENTS.md).
@@ -25,6 +26,18 @@ def test_a_setting_is_declared_once_under_its_own_name():
     assert declared
     for name, setting in declared.items():
         assert setting.name == name
+
+
+def test_a_setting_named_as_a_secret_is_marked_as_one():
+    """The mark is what keeps it off a server that holds only task sandboxes (sandbox_agent.check_settings). A database's
+    address holds its password."""
+    named = {
+        name
+        for name, value in vars(environment).items()
+        if isinstance(value, environment.Setting)
+        and (credentials.SECRET_NAME.search(name) or name.endswith("DATABASE_URL"))
+    }
+    assert named == {setting.name for setting in environment.secrets()}, "declare a secret with secret=True"
 
 
 def test_a_setting_is_read_when_called_and_falls_back_to_its_default(monkeypatch):

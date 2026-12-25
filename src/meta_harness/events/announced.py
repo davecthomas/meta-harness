@@ -227,9 +227,11 @@ def _read(events: Events, before: Reading | None) -> Reading:
     stops of each stopped task of an open goal: a fix is marked on the one that stands, which may be older than its
     cancel. A row the reading before held as open is read whatever became of it, so the change that ended it is seen. A
     stop goes by its own id: by its task's, a new stop would look like the one before it with its press taken back."""
-    # Both import this package.
+    # Each imports this package.
     from meta_harness.planner import store
     from meta_harness.stop_steps import stops
+    from meta_harness.tasks import rows as task_rows
+    from meta_harness.tasks import store as task_store
 
     newest = int(events.read(limit=1, before_position=_LAST_POSITION).get("latest_position") or 0)
     held: dict[str, list[str]] = {LINK: [], TASK: [], STOP: []}
@@ -238,14 +240,9 @@ def _read(events: Events, before: Reading | None) -> Reading:
             held[table].append(name)
     rows: dict[tuple[str, str], Row] = {}
     with READS.run(), db.session(READS, autocommit=True) as conn:
-        for goal_id, status in conn.execute("SELECT id, status FROM planner.goal"):
+        for goal_id, status in store.every_goal_status(conn):
             rows[GOAL, goal_id] = Row({"status": status}, False, goal_id)
-        links = conn.execute(
-            "SELECT l.ref, l.goal_id, g.status, l.state, l.dropped, l.held_kind, l.held_cause "
-            "FROM planner.issue_link l JOIN planner.goal g ON g.id = l.goal_id "
-            "WHERE g.status = ANY(%s) OR l.ref = ANY(%s)",
-            (list(store.OPEN_GOAL_STATUSES), held[LINK]),
-        )
+        links = store.announced_links(conn, list(store.OPEN_GOAL_STATUSES), held[LINK])
         for ref, goal_id, status, state, dropped, held_kind, held_cause in links:
             fields = {
                 "goal_id": goal_id,
@@ -255,17 +252,16 @@ def _read(events: Events, before: Reading | None) -> Reading:
                 "held_cause": held_cause,
             }
             rows[LINK, ref] = Row(fields, status not in store.OPEN_GOAL_STATUSES, goal_id)
-        tasks = conn.execute(
-            "SELECT id, status, goal_id FROM tasks.task WHERE NOT status = ANY(%s) OR id = ANY(%s)",
-            (list(shown.OVER), held[TASK]),
-        )
+        tasks = task_store.announced_tasks(conn, list(shown.OVER), held[TASK])
         for task_id, status, goal_id in tasks:
             rows[TASK, task_id] = Row({"status": status}, status in shown.OVER, goal_id, task_id)
         noted = conn.execute(
-            "WITH stopped AS (SELECT t.id FROM tasks.task t JOIN planner.goal g ON g.id = t.goal_id "
+            f"WITH stopped AS (SELECT t.id FROM ({task_rows.TASKS_TO_JOIN}) t "
+            f"JOIN ({store.GOALS_TO_JOIN}) g ON g.id = t.goal_id "
             "WHERE t.status = ANY(%s) AND g.status = ANY(%s)) "
             "SELECT s.id::text, s.task_id, t.goal_id, s.task_id IN (SELECT id FROM stopped), s.pressed_step, "
-            "s.splitting_at, s.fixed_at FROM tasks.stop s JOIN tasks.task t ON t.id = s.task_id "
+            f"s.splitting_at, s.fixed_at FROM ({stops.STOPS_TO_JOIN}) s "
+            f"JOIN ({task_rows.TASKS_TO_JOIN}) t ON t.id = s.task_id "
             "WHERE s.task_id IN (SELECT id FROM stopped) OR s.id = ANY(%s)",
             (list(stops.STOPPED), list(store.OPEN_GOAL_STATUSES), [int(stop) for stop in held[STOP]]),
         )

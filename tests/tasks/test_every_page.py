@@ -43,17 +43,31 @@ def test_a_list_with_no_limit_reads_every_page_and_one_with_a_limit_reads_one():
     assert len(tasks.list(None, None, 5)) == 5 and len(asked) == before + 1
 
 
+def test_a_page_asks_for_brief_rows_and_for_pull_requests_only_when_told_to():
+    tasks, asked = _client([])
+    tasks.page()
+    tasks.page(brief=True, pr=True)
+    assert not {"brief", "pr"} & asked[0].keys() and (asked[1]["brief"], asked[1]["pr"]) == ("true", "true")
+
+
 def test_the_tasks_of_many_goals_are_read_every_page_in_batches_of_goals():
-    """The planner's list of needs reads its open goals' tasks this way: a request names at most GOALS_AT_ONCE."""
+    """The planner's list of needs reads its open goals' tasks this way: a request names at most NAMED_AT_ONCE."""
     held = [{"id": f"t-{n}"} for n in range(task_client.PAGE + 1)]
     tasks, asked = _client(held)
-    goals = [f"g-{n}" for n in range(task_client.GOALS_AT_ONCE + 1)]
+    goals = [f"g-{n}" for n in range(task_client.NAMED_AT_ONCE + 1)]
 
     assert len(tasks.of_goals(goals)) == 2 * len(held)
     batches = [(a["goal_ids"].split(",")[0], len(a["goal_ids"].split(",")), a["offset"]) for a in asked]
     last = goals[-1]
     assert batches == [("g-0", 200, "0"), ("g-0", 200, "1000"), (last, 1, "0"), (last, 1, "1000")]
     assert tasks.of_goals([]) == [] and len(asked) == 4, "no goals, no read"
+
+
+def test_tasks_are_read_by_their_ids_in_one_request():
+    held = [{"id": "t-1"}, {"id": "t-2"}]
+    tasks, asked = _client(held)
+    assert tasks.of_ids(["t-1", "t-2"]) == held and [a["ids"] for a in asked] == ["t-1,t-2"]
+    assert tasks.of_ids([]) == [] and len(asked) == 1, "no ids, no read: an empty filter would still be a request"
 
 
 def test_a_list_with_no_tasks_ends():

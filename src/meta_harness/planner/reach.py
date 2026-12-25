@@ -45,6 +45,7 @@ def hold_seconds() -> float:
 def _entry(repo: dict[str, Any]) -> dict[str, Any]:
     may = repo.get("permissions") or {}
     return {
+        "id": repo.get("id"),
         "name": repo["full_name"],
         "description": repo.get("description") or "",
         "private": bool(repo.get("private")),

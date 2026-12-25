@@ -12,6 +12,8 @@ EnvironmentFile=/etc/meta-harness/env
 # The router's tiers, with their harness candidates. Only this unit reads this file: the HTTP Gateway cannot
 # build a `harness` engine, so it reads its own config/models.json.
 Environment=AI_MODELS_CONFIG=config/models.json
+# Notes are optional. Runs can start even if Chatroom is down.
+Environment=MH_CHATROOM_URL=http://127.0.0.1:8305
 # A worker with no egress proxy would fail every run it starts: it waits, and Restart tries again.
 ExecStartPre=/bin/sh -c 'test "$$(/usr/bin/docker inspect -f {{.State.Running}} mh-egress-proxy 2>/dev/null)" = true'
 # The release's own path, not the link's: Python finds its packages through the path it was started by, and the

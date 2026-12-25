@@ -59,7 +59,13 @@ class KeptTasks:
             return store.get(conn, task_id)
 
     def page(
-        self, statuses: list[str] | None = None, goal_id: str | None = None, limit: int = 25, offset: int = 0
+        self,
+        statuses: list[str] | None = None,
+        goal_id: str | None = None,
+        limit: int = 25,
+        offset: int = 0,
+        brief: bool = False,
+        pr: bool | None = None,
     ) -> dict[str, Any]:
         found = [task for task in map(self.get, self.ids) if not statuses or task["status"] in statuses]
         return {"tasks": found[offset : offset + limit], "total": len(found)}

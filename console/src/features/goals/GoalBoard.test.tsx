@@ -380,6 +380,14 @@ test("once a split issue's parts are done, progress says nothing is left to fini
   expect(screen.getByTestId("goal-progress").textContent).not.toContain("to finish");
 });
 
+test("progress projects spend over the tasks that will run, leaving canceled ones out", () => {
+  const done = issue(1, { task_status: "closed", state: "closed", column: "done" });
+  const canceled = issue(2, { task_status: "canceled", column: "canceled", says: "Canceled" });
+  const queued = issue(3, { column: "queued" });
+  renderIn(<GoalProgress issues={[done, canceled, queued]} spend={{ "t-1": 2 }} budget="10" />);
+  expect(screen.getByTestId("goal-progress").textContent).toContain("about $4.00 to finish");
+});
+
 test("a card offers the need whose key the planner serves on it, and nothing when it names none", () => {
   const grant = { ...asked({}, "Give a GitHub permission"), key: "grant_github:github_scope:ana:workflow", action: "grant_github", issues: ["github:o/r#1"] } as ServerNeed;
   const stuck = { ...asked({}, "Decide on stuck issues"), key: "stuck_goal:g-1", action: "stuck_goal", issues: ["github:o/r#2"] } as ServerNeed;

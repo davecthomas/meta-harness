@@ -10,7 +10,6 @@ from click.testing import CliRunner, Result
 from fastapi.testclient import TestClient
 
 from meta_harness import cli, clients, db, smoke
-from meta_harness.costs import restart
 from meta_harness.scheduler import drain, slots
 from meta_harness.scheduler.admission import kill_switch, set_draining, set_kill_switch
 from meta_harness.scheduler.service import create_app
@@ -103,7 +102,7 @@ async def test_a_drain_past_its_end_time_ends_at_the_next_pass_and_tasks_start(r
         "on GitHub, under Actions, to see where it stopped"
     ]
     assert events.changes == [
-        ("drain", "deploy", "a deploy replaces the server"),
+        ("drain", "deploy", "a deploy replaces the main server"),
         ("off", "scheduler", "the drain reached its end time"),
     ]
 
@@ -164,6 +163,7 @@ def test_a_person_who_turns_the_kill_switch_on_or_off_leaves_a_deploys_drain_the
 
     _mh("scheduler", "drain", "off")
     assert (kill_switch()["draining"], kill_switch()["engaged"]) == (False, engaged)
+    assert events.changes[-1][1:] == ("deploy", "the main server started")
 
 
 def test_the_sandboxes_a_deploy_waits_for_are_the_slots_held():
@@ -172,67 +172,10 @@ def test_the_sandboxes_a_deploy_waits_for_are_the_slots_held():
     slots.ask("t-2:run-3", "t-2")
     slots.ask("b-1")
     slots.release("t-2:run-3")
-    assert _mh("scheduler", "sandboxes").output == "run t-1:run-1  task t-1\nrun b-1  no task\n"
-
-
-def _ask(when_quiet: bool) -> None:
-    with db.connect(autocommit=True) as conn:
-        restart.ask(conn, "n2-highmem-32", ADA, datetime.now(UTC), when_quiet=when_quiet)
-
-
-def _tries() -> int:
-    with db.connect(autocommit=True) as conn:
-        found = restart.open_ask(conn)
-    assert found is not None, "the ask stays open"
-    return found.tries
-
-
-def test_an_ask_for_a_quiet_moment_moves_no_vm_while_a_sandbox_is_alive(events):
-    _ask(when_quiet=True)
-    slots.ask("t-1:run-1", "t-1")
-    assert _mh("deploy", "size", "--minutes", "210").output.strip() == ""
-    assert _tries() == 0 and kill_switch()["draining"] is False and events.changes == []
-
-
-def test_a_sandbox_that_starts_as_the_drain_does_ends_the_drain_and_the_ask_waits(events, monkeypatch):
-    _ask(when_quiet=True)
-    start = drain.start
-
-    def start_late(*args: Any) -> bool:
-        started = start(*args)
-        slots.ask("t-1:run-1", "t-1")
-        return started
-
-    monkeypatch.setattr(drain, "start", start_late)
-    assert _mh("deploy", "size", "--minutes", "210").output.strip() == ""
-    assert _tries() == 0 and kill_switch()["draining"] is False
-    assert [mode for mode, *_ in events.changes] == ["drain", "off"]
-
-
-def test_an_ask_for_a_quiet_moment_moves_the_vm_when_no_sandbox_is_alive_and_the_drain_stays_on(events):
-    _ask(when_quiet=True)
-    slots.ask("t-1:run-1", "t-1")
-    slots.release("t-1:run-1")
-    assert _mh("deploy", "size", "--minutes", "210").output == "n2-highmem-32\n"
-    until = _until()
-    assert _tries() == 1 and kill_switch()["draining"] is True
-    assert until and until > datetime.now(UTC) + timedelta(minutes=209)
-    assert [(mode, by) for mode, by, _ in events.changes] == [("drain", "deploy")]
-
-
-def test_an_ask_for_a_quiet_moment_waits_for_a_deploy_that_can_give_its_drain_an_end(events):
-    """A deploy from before this one, run again, gives no minutes: its drain would have no end time."""
-    _ask(when_quiet=True)
-    assert _mh("deploy", "size").output.strip() == ""
-    assert _tries() == 0 and kill_switch()["draining"] is False
-
-
-@pytest.mark.parametrize("minutes", [(), ("--minutes", "210")])
-def test_an_ask_that_does_not_wait_is_read_as_before(events, minutes):
-    _ask(when_quiet=False)
-    slots.ask("t-1:run-1", "t-1")
-    assert _mh("deploy", "size", *minutes).output == "n2-highmem-32\n"
-    assert _tries() == 1 and kill_switch()["draining"] is False and events.changes == []
+    slots.keep("t-4", "mh-server-1")
+    assert _mh("scheduler", "sandboxes").output == (
+        "run t-1:run-1  task t-1  main server\nrun b-1  no task  main server\nrun t-4  task t-4  server mh-server-1\n"
+    )
 
 
 @pytest.mark.parametrize(

@@ -103,12 +103,12 @@ test("someone who is not an admin sees the banner, with who can lift it, and no 
 });
 
 test("a drain shows its own banner, and ending it by hand says to check for a running deploy first", async () => {
-  const posted = fakeSwitch({ draining: true, changed_by: "deploy", reason: "replacing the server" });
+  const posted = fakeSwitch({ draining: true, changed_by: "deploy", reason: "a deploy replaces the main server" });
   show(true);
 
   expect((await screen.findByTestId("kill-switch-banner")).textContent).toContain("A deploy is in progress");
   fireEvent.click(screen.getByRole("button", { name: "Let tasks start again" }));
-  expect(await screen.findByText(/only if no deploy is running/)).toBeTruthy();
+  expect(await screen.findByText(/^While a deploy replaces the main server, no new task starts\..* only if no deploy is running/)).toBeTruthy();
   fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Let tasks start again" }));
   await screen.findByRole("button", { name: "Stop everything" });
   expect(posted).toEqual([{ mode: "off", reason: "let tasks start again from the console" }]);

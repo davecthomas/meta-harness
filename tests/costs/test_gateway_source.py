@@ -45,9 +45,11 @@ def test_a_call_an_event_records_and_a_runs_call_are_left_to_the_events():
     assert not gateway_source.counted({"event": "ai_api_call_cost", "workflow_id": "talk"})
 
 
-def test_a_call_reads_as_a_cost_of_its_user_repo_model_and_kind():
-    cost = gateway_source.cost_of(_record("a", "talk"), PEOPLE)
-    assert (cost.source, cost.item, cost.usd, cost.day) == ("model", "talk", Decimal("0.25"), DAY)
+@pytest.mark.parametrize("job", ["talk", "chatroom"])
+def test_a_call_reads_as_a_cost_of_its_user_repo_model_and_kind(job: str) -> None:
+    cost = gateway_source.cost_of(_record("a", job), PEOPLE)
+    assert (cost.source, cost.item, cost.usd, cost.day) == ("model", job, Decimal("0.25"), DAY)
+    assert cost.activity == job
     assert (cost.operator, cost.repo, cost.engine, cost.model) == (DAVE, "acme/web", "claude", "claude-sonnet-5-5")
     # Muxxy's own work, and an id no user has, are the deployment's.
     assert gateway_source.cost_of(_record("b", "embed", caller_id="meta-harness"), PEOPLE).operator == ""

@@ -24,6 +24,7 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
+from meta_harness.tasks import store as task_store
 from meta_harness.tasks.workflow_changes import MAX_DIFF_CHARS, plainly
 from meta_harness import display, errors, prompts
 
@@ -107,14 +108,10 @@ def take_fix(conn: psycopg.Connection, task_id: str, subject: str) -> bool:
     or merges the task. The first refused change takes it, and keeps it each time it is asked about again, so a
     retried activity, or a merge asked for again at the same commit, still gets its fix run. False for a later
     change, which is then a person's to decide."""
-    row = conn.execute(
-        "UPDATE tasks.task SET security_fixes = security_fixes + 1, security_fix_subject = %s "
-        "WHERE id = %s AND security_fixes < %s RETURNING id",
-        (subject, task_id, FIX_RUNS),
-    ).fetchone()
+    row = task_store.take_security_fix(conn, task_id, subject, FIX_RUNS)
     if row is not None:
         return True
-    taken = conn.execute("SELECT security_fix_subject FROM tasks.task WHERE id = %s", (task_id,)).fetchone()
+    taken = task_store.security_fix_subject(conn, task_id)
     return taken is not None and taken[0] == subject
 
 

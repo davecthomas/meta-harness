@@ -1,6 +1,9 @@
 {
  "already-done-said-nothing": [],
  "already-done-v2": ["answer", "base", "checks", "description", "repo", "title", "writing_rules"],
+ "chatroom-input": ["records"],
+ "chatroom-name": [],
+ "chatroom-turn": ["architects"],
  "checks-none": [],
  "checks-none-own": [],
  "clean-up-candidates": ["candidates"],

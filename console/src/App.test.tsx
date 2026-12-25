@@ -3,6 +3,8 @@ import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { App, HEADER_HEIGHT, LOGO_HEIGHT } from "./App";
+import { api } from "./api";
+import { readNow, shown } from "./data";
 import { forgetRepoHealth } from "./features/repos/health";
 import { theme } from "./theme";
 
@@ -518,6 +520,74 @@ function held(): { promise: Promise<Response>; give: (body: unknown, status?: nu
   return { promise, give: (body, status = 200) => done(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } })) };
 }
 
+test("Agent Chat opens from the menu without reading it on other pages, and an account change drops drafts and late results", async () => {
+  let identity = "one@example.com";
+  const search = held(), post = held(), next = held();
+  const asked: string[] = [];
+  const first = { id: "old", root_id: "old", repo_name: "o/r", repo_id: "github:1", seq: 1, kind: "message", text: "Old post", at: "2026-01-01T00:00:00Z" };
+  const page = { entries: [first], through: 1, thread_seq: 1, before: null, newer_count: 0 };
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+    asked.push(url);
+    if (url === "/v1/me") return respond({ identity, areas: { chatroom: "change" } });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    if (url === "/v1/repos?pushable=1") return respond({ repos: [{ name: "o/r" }] });
+    if (url === "/v1/chatroom/room") return respond({ agents: [], categories: [] });
+    if (url === "/v1/chatroom/search") return search.promise;
+    if (url.startsWith("/v1/chatroom/entries")) {
+      if (init.method === "POST") return post.promise;
+      return identity === "one@example.com" ? respond(page) : next.promise;
+    }
+    return respond({}, 404);
+  });
+  renderAt("/goals");
+  const link = await screen.findByRole("link", { name: "Agent Chat" });
+  expect(link.getAttribute("href")).toBe("/chatroom");
+  expect(asked.some((path) => path.includes("chatroom"))).toBe(false);
+  fireEvent.click(link);
+  await screen.findByText("Old post");
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Secret draft" } });
+  fireEvent.change(screen.getByLabelText("Search words"), { target: { value: "Secret phrase" } });
+  fireEvent.click(screen.getByRole("button", { name: "Post reply" }));
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Post reply" }));
+  // Both operations are still in flight when the identity changes.
+  const privateRead = api.chatEntries({ view: "discussions", words: "Secret phrase" });
+  const outstanding = readNow(privateRead);
+  identity = "two@example.com";
+  await act(() => readNow(api.me()));
+  await screen.findByRole("heading", { name: "Agent Chat" });
+  expect(screen.getByText("Discuss repo decisions with your agents.")).toBeTruthy();
+  expect(document.body.textContent).not.toContain("Old post");
+  expect(screen.queryByDisplayValue(/Secret/)).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const count = asked.length;
+  await act(async () => {
+    search.give(page);
+    post.give(first);
+    await outstanding;
+  });
+  expect(asked.slice(count).filter((path) => path.includes("chatroom"))).toEqual([]);
+  expect(shown(privateRead)).toBeNull();
+  expect(asked.join(" ")).not.toMatch(/secret/i);
+  await act(async () => next.give({ ...page, entries: [] }));
+  expect(await screen.findByText(/No messages yet/)).toBeTruthy();
+});
+
+test("session loss unmounts the signed-in view and forgets the account before asking for sign-in", async () => {
+  let expired = false;
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url === "/v1/me") return expired ? respond({}, 401) : respond({ identity: "operator@example.com" });
+    if (url.startsWith("/v1/goals")) return respond({ goals: [], total: 0 });
+    return respond({}, 404);
+  });
+  renderAt("/goals");
+  await screen.findByRole("heading", { name: "Goals" });
+  expired = true;
+  await act(() => readNow(api.me()));
+  expect(await screen.findByTestId("session-ended")).toBeTruthy();
+  expect(shown(api.me())).toBeNull();
+  expect(screen.queryByRole("main")).toBeNull();
+});
+
 test("the theme toggle is busy in the same frame as the press while it saves, and a failed save says so beside it", async () => {
   const answer = held();
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
@@ -566,6 +636,8 @@ test("signing out from the account menu is busy in the same frame as the pick, a
   fireEvent.click(await screen.findByRole("menuitem", { name: "Sign out", hidden: true }));
   await act(async () => answer.give({ signed_out: true }));
   await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
+  expect(shown(api.me())).toBeNull();
+  expect(screen.queryByRole("main")).toBeNull();
 });
 
 test("an account that is refused signs out by a button that is busy in the same frame as the press, and says why it failed beside it", async () => {

@@ -20,6 +20,7 @@ import psycopg
 
 from meta_harness import db, errors, outbound
 from meta_harness.planner import copies
+from meta_harness.tasks import rows as task_rows
 from meta_harness.trackers.base import Issue, TrackerError, with_section
 
 log = logging.getLogger("meta_harness.planner")
@@ -129,8 +130,8 @@ def _known(ref: str) -> list[str]:
     try:
         with db.session(autocommit=True) as conn:
             row = conn.execute(
-                "SELECT l.muxxy_words, t.words FROM planner.issue_link l LEFT JOIN tasks.task t ON t.id = l.task_id "
-                "WHERE l.ref = %s",
+                "SELECT l.muxxy_words, t.words FROM planner.issue_link l "
+                f"LEFT JOIN ({task_rows.TASKS_TO_JOIN}) t ON t.id = l.task_id WHERE l.ref = %s",
                 (ref,),
             ).fetchone()
     except (psycopg.Error, errors.MuxxyError) as err:

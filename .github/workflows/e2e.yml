@@ -63,7 +63,7 @@ jobs:
       matrix:
         include:
           - part: runs
-            steps: run cancel restart spend-limit repo fallback egress
+            steps: run cancel restart spend-limit repo fallback egress server
           - part: worker-restart
             steps: worker-restart
           - part: services
@@ -106,14 +106,14 @@ jobs:
       # services. The fake gateway listens on every interface here, on 8099, as the real one does on the VM.
       - name: keep run networks off this machine's services
         env:
-          MH_GUARDED_PORTS: "8099,8301:8304"
+          MH_GUARDED_PORTS: "8099,8301:8305"
         run: sudo --preserve-env=MH_GUARDED_PORTS deploy/vm/host-firewall.sh
       - name: make e2e
         working-directory: samples/temporal-run-task
         env:
           # On Linux the egress proxy container reaches the fake through the Docker bridge, not 127.0.0.1.
           FAKE_GATEWAY_HOST: 0.0.0.0
-          MH_GUARDED_PORTS: "8099,8301:8304"
+          MH_GUARDED_PORTS: "8099,8301:8305"
           E2E_STEPS: ${{ matrix.steps }}
         run: make e2e
       - name: Keep the logs of a failed check

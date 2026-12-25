@@ -27,7 +27,7 @@ restart, so a restart records no `task_held` event again. The Task API serves a 
 """
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, LiteralString
 
 import psycopg
 from psycopg.rows import dict_row
@@ -141,3 +141,8 @@ def whose(kind: str, detail: dict[str, Any]) -> dict[str, Any]:
 
 def get(conn: psycopg.Connection, task_id: str) -> dict | None:
     return for_tasks(conn, [task_id]).get(task_id)
+
+
+# The columns of a hold that another package's query joins: the query puts this where the table's name would be, and
+# each name in it stays when the table changes.
+HOLDS_TO_JOIN: LiteralString = "SELECT task_id, kind FROM scheduler.task_hold"

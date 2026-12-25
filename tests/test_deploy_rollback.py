@@ -154,14 +154,15 @@ curl() {
 
 # The services the edge calls, and the units an update finds running: their units from before slots, or slot 1 of
 # each, as a commit with slot units runs them.
-SERVICES_NAMES = ("events", "tasks", "planner", "scheduler")
+BEFORE_SLOTS = ("events", "tasks", "planner", "scheduler")
+SERVICES_NAMES = (*BEFORE_SLOTS, "chatroom")
 SLOT_UNITS = [f"deploy/vm/units/mh-{name}@.service" for name in SERVICES_NAMES]
 
 
 def _running(units: Path, slots: bool) -> None:
     """Marks the services, the worker and the egress proxy running, the services in slot 1 when SLOTS."""
     units.mkdir(exist_ok=True)
-    for name in SERVICES_NAMES:
+    for name in SERVICES_NAMES if slots else BEFORE_SLOTS:
         (units / (f"mh-{name}@1" if slots else f"mh-{name}")).write_text("active\n")
     for unit in ("mh-worker", "mh-egress"):
         (units / unit).write_text("active\n")
@@ -238,12 +239,15 @@ def test_a_healthy_update_starts_each_service_beside_its_old_copy_on_the_new_com
     ], "and never mh-migrate: restarting it stops every service that requires it, all at once"
     for name in SERVICES_NAMES:
         old = f"mh-{name}@1" if slots else f"mh-{name}"
+        assert f"enable mh-{name}@{slot}" in calls and f"disable mh-{name}" in calls
+        if not slots and name not in BEFORE_SLOTS:
+            assert f"stop --no-block {old}" not in calls
+            continue
         started, stopped = calls.index(f"start mh-{name}@{slot} {new}"), calls.index(f"stop --no-block {old}")
         if slots:
             assert started < stopped, f"{name}'s new copy serves before its old one stops"
         else:
             assert stopped < started, f"{name}'s unit from before slots holds its port alone, so it stops first"
-        assert f"enable mh-{name}@{slot}" in calls and f"disable mh-{name}" in calls
     assert calls[0] == "window started" and calls[-1] == "window ended updated", "System health knows the deploy"
 
 
@@ -338,12 +342,12 @@ def test_a_service_that_fails_its_health_check_rolls_the_update_back_to_its_unit
 
     assert code == 3, "3 tells the startup script the previous commit is back and healthy"
     assert head == previous
-    # The update stopped at the planner: the scheduler and worker never ran the new commit.
+    # The update stopped at the planner: the later services never ran the new commit.
     assert _starts(calls) == [f"start mh-{name}@1 {new}" for name in ("events", "tasks", "planner")] + [
         f"start mh-{name} {previous}" for name in ("events", "tasks", "planner")
     ], "the rollback put those three back, in order, on the previous commit"
     assert f"deps {previous}" in calls
-    assert not any("mh-scheduler" in c or "mh-worker" in c for c in calls)
+    assert not any(f"mh-{name}" in call for name in ("scheduler", "chatroom", "worker") for call in calls)
     assert calls[0] == "window started" and calls[-1] == "window ended rolled_back"
 
 
@@ -752,6 +756,36 @@ def test_each_service_slot_shares_its_port_and_listens_on_the_own_port_the_updat
     own = re.search(r"--own (\S+)$", start).group(1)
     assert (own.replace("%i", "1"), own.replace("%i", "2")) == (one, two)
     assert len({shared, one, two}) == 3
+    local = (ROOT / "scripts/services.sh").read_text()
+    assert f'"{name} {shared} uv run mh {name} serve --port {shared}"' in local
+    sample = (ROOT / "samples/temporal-run-task/stack.sh").read_text()
+    assert f"{name}) port={shared} ;;" in sample
+    assert shared in sample.split("for port in ")[1].split(";")[0].split()
+
+
+def test_the_sample_restarts_the_same_services_in_deploy_order() -> None:
+    sample = (ROOT / "samples/temporal-run-task/stack.sh").read_text()
+    assert f"for service in {' '.join(SERVICES_NAMES)}; do" in sample
+
+
+def test_chatroom_swaps_and_rolls_back_without_restarting_the_planner_or_worker(tmp_path: Path) -> None:
+    running = {"mh-planner@1": "active", "mh-worker": "active", "mh-chatroom@1": "active"}
+    run, calls, states = _slots(tmp_path, f"swap_slot chatroom\nrollback_slot chatroom {tmp_path / 'mh'}", running)
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert calls.index("health 8325/health") < calls.index("stop --no-block mh-chatroom@1")
+    assert calls.index("health 8315/health") < calls.index("stop --no-block mh-chatroom@2")
+    assert not any("mh-planner" in call or "mh-worker" in call for call in calls)
+    assert states == {**running, "mh-chatroom@2": "inactive"}
+
+
+def test_a_rollback_to_before_chatroom_stops_its_slots_and_starts_no_old_unit(tmp_path: Path) -> None:
+    run, calls, states = _slots(tmp_path, f"swap_slot chatroom\nrollback_slot chatroom {tmp_path}")
+
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert states == {"mh-chatroom@1": "inactive"}
+    assert "disable mh-chatroom@1" in calls and "disable mh-chatroom@2" in calls
+    assert "start mh-chatroom" not in calls
 
 
 def test_a_swap_stops_a_slot_that_was_restarting_so_only_the_new_one_stays_enabled(tmp_path):

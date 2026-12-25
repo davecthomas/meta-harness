@@ -3,11 +3,12 @@
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, LiteralString, cast
 
 import psycopg
-from psycopg.rows import DictRow, dict_row
+from psycopg.rows import DictRow, TupleRow, dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import access_levels, auth, code_hosts, owners, said, shown, sorting
@@ -16,6 +17,8 @@ from meta_harness.stop_steps.checked import Checked, Seen
 from meta_harness.supervisor import failures, pulls
 from meta_harness.supervisor.goals import GoalEnd
 from meta_harness.tasks import kinds
+from meta_harness.scheduler import holds
+from meta_harness.supervisor import standing
 from meta_harness import display
 from meta_harness import errors
 
@@ -70,6 +73,9 @@ COLUMNS = (
     "work_began_at, waits_on, "
     "kind"
 )
+# What a count of many tasks reads of each: which it is, whose, where and when, how it stands, and its pull request.
+# It is served as it is stored, so it holds no spend, which some who read a task may not see (owners.hide_spend).
+BRIEF = "id, goal_id, repo, title, status, pr_url, created_at"
 # A task's short name: at most this many words and characters, so it fits where an id did.
 NAME_WORDS = 4
 NAME_CHARS = 28
@@ -582,7 +588,8 @@ def get(conn: psycopg.Connection, task_id: str) -> dict:
 def rows_of(conn: psycopg.Connection, task_ids: list[str]) -> dict[str, dict]:
     """These tasks' rows by id, as `get` gives them, with what the row keeps for a stop: the hash of the issue's words
     and where the pull request stands (stop_steps/stops.py). A task that is not there is left out. It asks nothing about
-    who may see them, so it is for the deployment's own work."""
+    who may see them, so it is for the deployment's own work, or for the tasks of a goal its caller has loaded for whoever
+    is asking."""
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(f"SELECT {_STOPPED_AS} FROM tasks.task WHERE id = ANY(%s)", (task_ids,))
         return {row["id"]: _jsonable(row) for row in cur.fetchall()}
@@ -689,7 +696,7 @@ SORTS: dict[str, sorting.Column] = {
     # Blocked tasks, then queued ones by the kind of the scheduler's hold. Any other task has no reason to wait.
     "why_waiting": (
         "(CASE status WHEN 'blocked' THEN 0 WHEN 'queued' THEN 1 END)",
-        "(SELECT kind FROM scheduler.task_hold WHERE task_id = tasks.task.id)",
+        f"(SELECT kind FROM ({holds.HOLDS_TO_JOIN}) task_hold WHERE task_id = tasks.task.id)",
     ),
     "repo": "NULLIF(repo, '')",
     "pull_request": "CAST(substring(pr_url FROM '/pull/([0-9]+)$') AS numeric)",
@@ -753,12 +760,15 @@ def _filtered(
         # A goal that is paused or planning holds its tasks on purpose: that is the goal's to show, not a
         # list of every one of its tasks. A closed task is nobody's, whatever record the supervisor still holds
         # until its next pass forgets it (moves.served).
-        record = "id IN (SELECT task_id FROM supervisor.standing WHERE owner = %s AND situation <> 'goal_not_active')"
+        record = (
+            f"id IN (SELECT task_id FROM ({standing.STANDINGS_TO_JOIN}) standing "
+            "WHERE owner = %s AND situation <> 'goal_not_active')"
+        )
         # A task whose claimed step ran out is the operator's, whatever its record says (moves.has_it).
         holder = f"({record} OR id = ANY(%s))" if has_it == "operator" else f"{record} AND NOT id = ANY(%s)"
         clauses.append(f"status <> 'closed' AND {holder}")
         params += [has_it, claimed or []]
-        order = "(SELECT since FROM supervisor.standing WHERE task_id = tasks.task.id), id"
+        order = f"(SELECT since FROM ({standing.STANDINGS_TO_JOIN}) standing WHERE task_id = tasks.task.id), id"
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     return where, params, order
 
@@ -781,6 +791,7 @@ def list_tasks(
     sort: str | None = None,
     descending: bool = False,
     goal_ids: list[str] | None = None,
+    brief: bool = False,
 ) -> tuple[list[dict], int]:
     """One page of tasks, highest priority then oldest first, and how many match in all.
 
@@ -796,6 +807,7 @@ def list_tasks(
     ids: only these tasks, such as the ones the planner's list of needs asks about (the Tasks page's Waits on you).
     goal_ids: only the tasks of these goals, such as the open goals the planner's list of needs reads at once.
     sort: a name in SORTS: the whole list is ordered by it before the page is taken, in place of the order above.
+    brief: only the columns in BRIEF of each task.
     """
     where, params, order = _filtered(
         caller, statuses, goal_id, pr, q, waiting, smoke, has_it, stages, claimed, ids, goal_ids
@@ -804,7 +816,10 @@ def list_tasks(
         order = sorting.order_by(SORTS, sort, descending, TIE_ORDER)
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            cast(LiteralString, f"SELECT {COLUMNS} FROM tasks.task {where} ORDER BY {order} LIMIT %s OFFSET %s"),
+            cast(
+                LiteralString,
+                f"SELECT {BRIEF if brief else COLUMNS} FROM tasks.task {where} ORDER BY {order} LIMIT %s OFFSET %s",
+            ),
             [*params, limit, offset],
         )
         rows = [_jsonable(row) for row in cur.fetchall()]
@@ -846,7 +861,7 @@ def claimable(conn: psycopg.Connection) -> list[dict]:
     with conn.cursor(row_factory=dict_row) as cur:
         cur.execute(
             f"SELECT {COLUMNS} FROM tasks.task t WHERE EXISTS ("
-            "SELECT 1 FROM supervisor.standing s WHERE s.task_id = t.id AND s.owner NOT IN ('operator', 'outside') "
+            f"SELECT 1 FROM ({standing.STANDINGS_TO_JOIN}) s WHERE s.task_id = t.id AND s.owner NOT IN ('operator', 'outside') "
             "AND ((t.status = 'running' AND t.waiting_on = 'budget') OR (t.status = 'failed' "
             "AND (s.owner = 'supervisor' OR s.checked_at < t.status_changed_at))))"
         )
@@ -1026,7 +1041,7 @@ def mark_stopped_by_switch(conn: psycopg.Connection, task_id: str, retries: int)
         cur.execute(
             "UPDATE tasks.task t SET stopped_by_switch = true, updated_at = now() WHERE id = %s AND retries = %s "
             "AND status IN ('running', 'canceled') AND NOT cancel_requested AND cancel_by IS DISTINCT FROM %s "
-            "AND NOT EXISTS (SELECT 1 FROM tasks.stop s WHERE s.task_id = t.id AND s.at >= t.status_changed_at "
+            f"AND NOT EXISTS (SELECT 1 FROM ({stops.STOPS_TO_JOIN}) s WHERE s.task_id = t.id AND s.at >= t.status_changed_at "
             "AND s.ended_by = %s) RETURNING id",
             (task_id, retries, stops.PERSON, stops.PERSON),
         )
@@ -1039,10 +1054,11 @@ def mark_stopped_by_switch(conn: psycopg.Connection, task_id: str, retries: int)
 
 def _jsonable(row: dict) -> dict:
     for key in ("created_at", "updated_at"):
-        row[key] = row[key].isoformat()
+        if key in row:
+            row[key] = row[key].isoformat()
     if row.get("status_changed_at") is not None:
         row["status_changed_at"] = row["status_changed_at"].isoformat()
-    if row["max_usd"] is not None:
+    if row.get("max_usd") is not None:
         row["max_usd"] = str(row["max_usd"])
     if "spent_carried_usd" in row:
         row["spent_carried_usd"] = str(row["spent_carried_usd"])
@@ -1490,3 +1506,91 @@ def pending_messages(conn: psycopg.Connection, limit: int = 100) -> list[dict]:
 def mark_delivered(conn: psycopg.Connection, message_id: int) -> None:
     with conn.transaction():
         conn.execute("UPDATE tasks.task_message SET delivered_at = now() WHERE id = %s", (message_id,))
+
+
+def in_repos(
+    conn: psycopg.Connection, goal_id: str, repos: list[str], statuses: list[str]
+) -> list[tuple[str, str, str, str, str | None]]:
+    """The goal's tasks in these repos, named in lower case, that have one of these statuses, oldest first: each one's
+    id, title, repo, status and pull request."""
+    return conn.execute(
+        "SELECT id, title, repo, status, pr_url FROM tasks.task "
+        "WHERE goal_id = %s AND lower(repo) = ANY(%s) AND status = ANY(%s) ORDER BY created_at, id",
+        (goal_id, repos, statuses),
+    ).fetchall()
+
+
+def titles(conn: psycopg.Connection, task_ids: list[str], with_names: bool = False) -> list[tuple[str, str]]:
+    """Each of these tasks' id and title. with_names: its short name follows its title."""
+    column: LiteralString = "concat_ws(' · ', title, name)" if with_names else "title"
+    return conn.execute(f"SELECT id, {column} FROM tasks.task WHERE id = ANY(%s)", (task_ids,)).fetchall()
+
+
+def name_and_title(conn: psycopg.Connection, task_id: str) -> dict[str, Any] | None:
+    """What a task is named from (shown.task_name): its id, its short name and its title."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT id, name, title FROM tasks.task WHERE id = %s", (task_id,))
+        return cur.fetchone()
+
+
+def announced_tasks(
+    conn: psycopg.Connection, left_out: list[str], task_ids: list[str]
+) -> list[tuple[str, str, str | None]]:
+    """The id, status and goal of each task whose status is none of left_out, and of each of task_ids whatever its
+    status."""
+    return conn.execute(
+        "SELECT id, status, goal_id FROM tasks.task WHERE NOT status = ANY(%s) OR id = ANY(%s)", (left_out, task_ids)
+    ).fetchall()
+
+
+def person_retries(conn: psycopg.Connection, task_id: str) -> TupleRow | None:
+    """How many times a person has sent the task back, None for no such task."""
+    return conn.execute("SELECT person_retries FROM tasks.task WHERE id = %s", (task_id,)).fetchone()
+
+
+def take_security_fix(conn: psycopg.Connection, task_id: str, subject: str, most: int) -> TupleRow | None:
+    """Counts one more fix run for what a security review refused (subject), and returns the task's id. None, and
+    nothing is counted, once the task has had the most it may."""
+    return conn.execute(
+        "UPDATE tasks.task SET security_fixes = security_fixes + 1, security_fix_subject = %s "
+        "WHERE id = %s AND security_fixes < %s RETURNING id",
+        (subject, task_id, most),
+    ).fetchone()
+
+
+def security_fix_subject(conn: psycopg.Connection, task_id: str) -> TupleRow | None:
+    """What the task's last fix run for a security review was for, None for no such task."""
+    return conn.execute("SELECT security_fix_subject FROM tasks.task WHERE id = %s", (task_id,)).fetchone()
+
+
+def status_held(conn: psycopg.Connection, task_id: str) -> TupleRow | None:
+    """The task's status and since when it has it, under a lock that each send-back waits for, held until the caller's
+    transaction ends. None for no such task.
+
+    Raises:
+        psycopg.errors.LockNotAvailable: Another change holds the row now, and it may be a retry.
+    """
+    return conn.execute(
+        "SELECT status, status_changed_at FROM tasks.task WHERE id = %s FOR SHARE NOWAIT", (task_id,)
+    ).fetchone()
+
+
+def in_statuses(conn: psycopg.Connection, statuses: list[str]) -> list[TupleRow]:
+    """Each task in one of these statuses: its id, its status and since when it has it."""
+    return conn.execute(
+        "SELECT id, status, status_changed_at FROM tasks.task WHERE status = ANY(%s)", (statuses,)
+    ).fetchall()
+
+
+def statuses_in_goal(conn: psycopg.Connection, goal_id: str) -> list[TupleRow]:
+    """The id and status of every task the goal made, those whose issue has left it too. For what the goal spent."""
+    return conn.execute("SELECT id, status FROM tasks.task WHERE goal_id = %s", (goal_id,)).fetchall()
+
+
+def maybe_merged_since(conn: psycopg.Connection, repo: str, since: datetime, found: list[str]) -> list[TupleRow]:
+    """The id of each task in the repo whose pull request may have merged since then: one with a pull request that
+    changed since, and each of those found merged (found), since that moves no task that had ended before."""
+    return conn.execute(
+        "SELECT id FROM tasks.task WHERE repo = %s AND (pr_url IS NOT NULL AND updated_at > %s OR id = ANY(%s))",
+        (repo, since, found),
+    ).fetchall()

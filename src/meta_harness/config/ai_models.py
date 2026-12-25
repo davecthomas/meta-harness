@@ -131,11 +131,18 @@ JOBS: tuple[Job, ...] = (
         optional=True,
         catalog="speech",
     ),
+    Job(
+        "chatroom",
+        "Agent Chat",
+        "Agents choose names, post findings and reply. They try models in order, skipping providers you have no key for.",
+        optional=True,
+        many=True,
+    ),
 )
 BY_KEY = {job.key: job for job in JOBS}
-# The jobs added after documents were saved: a saved document may lack them, and their services keep the file's
-# model until it names one. Every other job must be in a document.
-ADDED_LATER = ("health_issue", "health_check", "talk")
+# The jobs added after documents were saved: a saved document may lack them, and `upgraded` adds each with the
+# default model config/planner.json names. Every other job must be in a document.
+ADDED_LATER = ("health_issue", "health_check", "talk", "chatroom")
 JOB_KEYS = tuple(BY_KEY)
 
 
@@ -167,6 +174,28 @@ def _calls(*models: Any) -> dict[str, Any]:
     return {"models": [first] if first else []}
 
 
+def _with_fallbacks(key: str, models: list[str], planner: dict[str, Any]) -> list[str]:
+    """Append the file's fallbacks without turning on a job that has no first model."""
+    if not models or not BY_KEY[key].many:
+        return models
+    more = (planner.get("job_fallbacks") or {}).get(key, [])
+    return [*models, *(str(m) for m in more if str(m) not in models)]
+
+
+def _defaults(key: str, planner: dict[str, Any]) -> list[str]:
+    """The order a job uses with files or a saved version from before the job existed."""
+    section = planner.get(key)
+    if not isinstance(section, dict):
+        return []
+    first = _calls(_model(section.get("engine"), section.get("model")))
+    return _with_fallbacks(key, first["models"], planner)
+
+
+def chatroom_defaults(planner: dict[str, Any]) -> list[str]:
+    """Use the same Agent Chat order for file-only deployments as for older saved versions."""
+    return _defaults("chatroom", planner)
+
+
 def classifiers(router: dict[str, Any]) -> list[str]:
     """The router's classifiers in the order tried, each as <engine>:<model> or an engine alone."""
     classifier = router.get("classifier") or {}
@@ -192,10 +221,23 @@ def _tier_models(tier: dict[str, Any]) -> list[str]:
 
 
 def upgraded(document: dict[str, Any]) -> dict[str, Any]:
-    """The document with each allowed list in its router, tiers and jobs. A document with the old top-level
-    `allowed` gets each list filled from the models its job names, and the top-level list is dropped. A list
-    already there stays. A document without the old list comes back as it is."""
-    if not isinstance(document, dict) or "allowed" not in document:
+    """Show the default model of each job in ADDED_LATER that an older document does not list, and convert the
+    old top-level `allowed` list. A job the document lists stays as saved, even when it has no model (off). A job
+    with no default model in config/planner.json is left out, and shows as off. A list already there stays."""
+    if not isinstance(document, dict):
+        return document
+    jobs = document.get("jobs")
+    if isinstance(jobs, dict):
+        missing = [key for key in ADDED_LATER if key not in jobs]
+        # Without the inherited choice the form would say the job was off and offer no way to clear it.
+        planner = planner_file() if missing else {}
+        added = {}
+        for key in missing:
+            if models := _defaults(key, planner):
+                added[key] = {"models": models, "allowed": list(models)}
+        if added:
+            document = {**document, "jobs": {**jobs, **added}}
+    if "allowed" not in document:
         return document
     changed = json.loads(json.dumps(document))
     del changed["allowed"]
@@ -253,17 +295,15 @@ def derive(
             "health_issue": _calls(filed("health_issue")),
             "health_check": _calls(filed("health_check")),
             "talk": _calls(filed("talk")),
+            "chatroom": _calls(filed("chatroom")),
             # A planning configuration saved before this setting names none, and uses the deployment's file's.
             "similar_goals": _calls(
                 planned("similar_goals"), ((planner.get("planning") or {}).get("similar_goals") or {}).get("model")
             ),
         },
     }
-    # The file's second models for the jobs of single calls (`job_fallbacks`), after each job's first.
-    for key, more in (planner.get("job_fallbacks") or {}).items():
-        job = document["jobs"].get(key)
-        if job and job["models"] and BY_KEY[key].many:
-            job["models"] += [str(m) for m in more if str(m) not in job["models"]]
+    for key, job in document["jobs"].items():
+        job["models"] = _with_fallbacks(key, job["models"], planner)
     return with_allowed(document)
 
 
@@ -356,8 +396,8 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> list[s
             reasons.append(f"jobs.{key} is not a job. The jobs are {', '.join(JOB_KEYS)}")
     for job in JOBS:
         mine = jobs.get(job.key)
-        # A document saved before the job was added has none, and its service keeps the file's model.
-        if mine is None and job.key in ADDED_LATER:
+        # A document saved before the job was added has none, and `upgraded` adds it before this check.
+        if job.key not in jobs and job.key in ADDED_LATER:
             continue
         if not isinstance(mine, dict) or not isinstance(mine.get("models"), list):
             reasons.append(f"{job.name} has no models list. Add at least one model")
@@ -473,18 +513,24 @@ def call_models(job: str) -> list[str] | None:
     return [str(m) for m in (jobs.get(job) or {}).get("models") or []]
 
 
+def for_providers(models: list[str], providers: list[str]) -> list[str]:
+    """Keep a job's order, skipping providers the payer cannot use."""
+    from meta_harness.run_service import routing
+
+    return [m for m in models if routing.provider_of(m.partition(":")[0]) in (None, *providers)]
+
+
 def usable_models(job: str) -> list[str] | None:
     """A job's models that the payer of a call made now can use, in order: those of a provider they have a
     key for. Every model when the deployment's keys pay, and when they have a key for none of them: the
     gateway then refuses the call and says which key is missing. None where services read files."""
     from meta_harness import user_keys
-    from meta_harness.run_service import routing
 
     models = call_models(job)
     mine = user_keys.payer_providers()
     if models is None or mine is None:
         return models
-    return [m for m in models if routing.provider_of(m.partition(":")[0]) in (None, *mine)] or models
+    return for_providers(models, mine) or models
 
 
 def first_model(job: str, otherwise: str = "") -> str:

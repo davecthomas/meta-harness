@@ -5,10 +5,10 @@ from collections.abc import Collection
 from datetime import date, datetime
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any, LiteralString, Protocol
+from typing import Any, LiteralString, Protocol, cast
 
 import psycopg
-from psycopg.rows import dict_row
+from psycopg.rows import TupleRow, dict_row, tuple_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import access_levels, auth, db, display, goal_repos, owners, sorting, work
@@ -1906,3 +1906,102 @@ def _link(row: dict) -> dict:
     if "planned_at" in row:
         row["planned_at"] = row["planned_at"].isoformat() if row["planned_at"] else None
     return row
+
+
+# The columns of a goal and of an issue link that another package's query joins: the query puts one of these where the
+# table's name would be, and each name in them stays when the table changes.
+GOALS_TO_JOIN: LiteralString = "SELECT id, status, owner, created_by FROM planner.goal"
+LINKS_TO_JOIN: LiteralString = "SELECT ref, goal_id, task_id, state, dropped, split_into FROM planner.issue_link"
+
+
+def titles(conn: psycopg.Connection, goal_ids: list[str]) -> list[tuple[str, str]]:
+    """Each of these goals' id and title. A goal with no title yet is left out."""
+    return conn.execute(
+        "SELECT id, title FROM planner.goal WHERE id = ANY(%s) AND title IS NOT NULL", (goal_ids,)
+    ).fetchall()
+
+
+def rename_source(conn: psycopg.Connection, was: tuple[str, str], now: tuple[str, str]) -> None:
+    """Gives each goal made from the source `was` the source `now`: what made it, and which one of those."""
+    conn.execute(
+        "UPDATE planner.goal SET source = ARRAY[%s, %s]::text[] WHERE source = ARRAY[%s, %s]::text[]", (*now, *was)
+    )
+
+
+def open_goals_with(conn: psycopg.Connection, refs: list[str]) -> list[dict[str, Any]]:
+    """Which of these issues an open goal holds: each one's ref with that goal's id, and the audience, watch and label
+    that say whether it is the Self-healing system (goal_types.is_self_healing)."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(
+            "SELECT l.ref, g.id, g.audience, g.watch, g.label FROM planner.issue_link l "
+            "JOIN planner.goal g ON g.id = l.goal_id WHERE l.ref = ANY(%s) AND NOT l.dropped "
+            "AND g.status = ANY(%s)",
+            (refs, list(OPEN_GOAL_STATUSES)),
+        ).fetchall()
+
+
+def goal_statuses(conn: psycopg.Connection, goal_ids: list[str]) -> list[tuple[str, str]]:
+    """Each of these goals' id and status."""
+    with conn.cursor(row_factory=tuple_row) as cur:
+        return cur.execute("SELECT id, status FROM planner.goal WHERE id = ANY(%s)", (goal_ids,)).fetchall()
+
+
+def goal_autonomies(conn: psycopg.Connection, goal_ids: list[str]) -> list[tuple[str, str | None]]:
+    """Each of these goals' id and level of autonomy, None for one that has none saved."""
+    with conn.cursor(row_factory=tuple_row) as cur:
+        return cur.execute("SELECT id, autonomy FROM planner.goal WHERE id = ANY(%s)", (goal_ids,)).fetchall()
+
+
+def title_and_statement(conn: psycopg.Connection, goal_id: str) -> dict[str, Any] | None:
+    """The words a goal is named from (goal_title)."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT title, statement FROM planner.goal WHERE id = %s", (goal_id,))
+        return cur.fetchone()
+
+
+def every_goal_status(conn: psycopg.Connection) -> list[tuple[str, str]]:
+    """Every goal's id and status."""
+    return conn.execute("SELECT id, status FROM planner.goal").fetchall()
+
+
+def announced_links(conn: psycopg.Connection, statuses: list[str], refs: list[str]) -> list[tuple[Any, ...]]:
+    """The fields other parts of Muxxy act on (events/announced.py) of each issue whose goal has one of these statuses,
+    and of each of these issues whatever its goal's status: ref, goal, the goal's status, state, dropped, and the kind
+    and cause of its hold."""
+    return conn.execute(
+        "SELECT l.ref, l.goal_id, g.status, l.state, l.dropped, l.held_kind, l.held_cause "
+        "FROM planner.issue_link l JOIN planner.goal g ON g.id = l.goal_id "
+        "WHERE g.status = ANY(%s) OR l.ref = ANY(%s)",
+        (statuses, refs),
+    ).fetchall()
+
+
+def base_fix_of_task(conn: psycopg.Connection, task_id: str) -> TupleRow | None:
+    """A row when the task is the one that fixes its repo's failing base (base_fix.py), else None."""
+    return conn.execute(
+        "SELECT 1 FROM planner.base_fix f JOIN planner.issue_link l ON l.ref = f.ref WHERE l.task_id = %s",
+        (task_id,),
+    ).fetchone()
+
+
+def owner_and_creator(conn: psycopg.Connection, goal_id: str) -> TupleRow | None:
+    """The goal's owner and who created it, as owners.owner_of reads them, whoever asks. None for no such goal."""
+    return conn.execute("SELECT owner, created_by FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
+
+
+def waits_of_links(conn: psycopg.Connection, refs: list[str], task_ids: list[str]) -> list[dict[str, Any]]:
+    """What the link of each of these issues, and of the issue of each of these tasks, says that the issue waits on."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(
+            "SELECT ref, task_id, depends_on, plan_depends_on, starts_without FROM planner.issue_link "
+            "WHERE ref = ANY(%s) OR task_id = ANY(%s)",
+            (refs, task_ids),
+        ).fetchall()
+
+
+def repos_of_own(conn: psycopg.Connection, goal_ids: list[str], user: str) -> dict[str, list[str]]:
+    """The repos of those of these goals that the user owns, by goal id. Another person's goal is left out, and so is a
+    sysadmin goal (owners.OWN_SQL). user: their email in lower case."""
+    query = f"SELECT id, repos FROM planner.goal WHERE id = ANY(%s) AND {owners.OWN_SQL.format(user='%s')}"
+    # OWN_SQL is the code's own text; the user and the ids are parameters.
+    return dict(conn.execute(cast(LiteralString, query), (goal_ids, user)).fetchall())

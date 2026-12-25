@@ -6,7 +6,6 @@ test_needs_served.py.
 """
 
 import re
-from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -198,6 +197,8 @@ RAW_FIELD_RULES_ALLOWED = {
     "features/admin/CostUser.tsx": OTHER + "a user's account: the Costs page's picker lists removed users last",
     "features/admin/UserStatsPage.tsx": OTHER + "a user's account",
     "features/admin/UsersPage.tsx": OTHER + "a user's account",
+    "features/chatroom/Composer.tsx": OTHER + "HTTP 409 when the thread changed before the owner saved a decision",
+    "features/chatroom/pages.tsx": OTHER + "HTTP 403 or 404 when the person cannot open a thread",
     "features/goals/GoalFailures.tsx": DISPLAY
     + "an ended goal's count of what it left unfinished, which asks nothing; what needs the operator is read from the list",
     "features/goals/GoalHistory.tsx": DISPLAY
@@ -659,166 +660,119 @@ def test_an_unsent_invite_is_one_need_for_the_person():
     assert needs.key_of(need) == "send_invite:pat@example.com"
 
 
-def _due(**fields) -> dict:
-    """A plan for 14 sandboxes on a VM that holds 12, as costs/sizing.py's due gives it. With no spare unless given."""
+def _room(**fields) -> dict:
+    """What adding or removing a server is about, as costs/autoscale.py's needs gives it: work for 17 task sandboxes on
+    servers that run 12. With no spare unless given."""
     return {
+        "add": 1,
+        "remove": "",
+        "can_run": 12,
+        "usd_per_month": 278.82,
+        "slots_needed": 17,
         "spare_percent": 0,
-        "slots_with_spare": fields.get("slots_needed", 14),
-        "machine_type": "n2-highmem-32",
-        "slots": 28,
-        "vm_slots": 12,
-        "case": "larger",
-        "slots_needed": 14,
-        "days": [{"day": "2026-12-04", "demand": 14}, {"day": "2026-12-10", "demand": 16}],
-        "days_above": 1,
-        "counted_above": 1,
+        "slots_with_spare": fields.get("slots_needed", 17),
+        "days_above": 3,
+        "counted_above": 3,
         "minutes": 10,
-        "repeat_days": 2,
-        "more_per_month": Decimal("1001.23"),
+        "repeat_days": 3,
         **fields,
     }
 
 
-def test_another_size_of_vm_is_one_need_that_names_the_size_and_its_cost():
-    [need] = actions.for_resize(_due())
+def test_a_server_to_add_is_one_need_that_says_why_and_what_it_costs():
+    [need] = actions.for_servers(_room())
 
-    assert need["action"] == actions.VM_RESIZE_DUE == "vm_resize_due"
-    assert need["asks"] == "Decide on the server's size" and need["machine_type"] == "n2-highmem-32"
+    assert need["action"] == actions.SERVERS_DUE == "servers_due"
+    assert (need["asks"], need["add"], "server" in need) == ("Decide on the number of servers", 1, False)
     assert need["what"] == (
-        "Work wanted 14 task sandboxes on 2 days and the server can run 12. "
-        "A server for 28 task sandboxes (n2-highmem-32) costs $1,001 more per month."
+        "Work wanted 17 task sandboxes on 3 days, and the servers can run 12. One more server costs $279 more per month."
     )
     assert (need["ref"], need["task_id"], need["pr_url"], need["goal_id"]) == ("", "", "", "")
-    assert needs.key_of(need) == "vm_resize_due:n2-highmem-32"
-    assert actions.for_resize(None) == []
+    assert needs.key_of(need) == "servers_due:add 1"
+    [two] = actions.for_servers(_room(add=2, slots_needed=24, usd_per_month=557.64))
+    assert two["add"] == 2 and two["what"].endswith("2 more servers cost $558 more per month.")
+    assert actions.for_servers(None) == []
 
 
-def test_a_size_limit_to_pick_again_is_one_need_that_opens_its_field():
-    low = {
-        "field": "autoscale_ceiling",
-        "machine_type": "n2-highmem-32",
-        "slots": 28,
-        "slots_needed": 30,
-        "spare_percent": 0,
-        "slots_with_spare": 30,
-        "repeat_days": 2,
-    }
-    gone = {"field": "autoscale_floor", "machine_type": "e2-highmem-4", "slots": None}
-    ceiling, floor = actions.for_size_limits([low, gone])
+def test_a_server_to_remove_is_the_same_need_whichever_server_it_is():
+    fewer = _room(add=0, remove="mh-server-2", can_run=19, slots_needed=9, days_above=0, counted_above=0)
+    [need] = actions.for_servers(fewer)
 
-    assert ceiling["action"] == floor["action"] == actions.VM_CEILING_LOW == "vm_ceiling_low"
-    assert ceiling["asks"] == "Pick the auto-scaling limits"
-    assert ceiling["what"] == "Work wanted 30 task sandboxes on 2 days, and Most task sandboxes at once is 28."
-    assert floor["what"] == (
-        "e2-highmem-4, saved for Fewest task sandboxes at once, is no longer in Machine prices. Pick another."
+    assert (need["action"], need["server"], "add" in need) == ("servers_due", "mh-server-2", False)
+    assert need["what"] == (
+        "Work wanted at most 9 task sandboxes, and the servers can run 19. One server fewer costs $279 less per month."
     )
-    assert (ceiling["fix_field"], floor["fix_field"]) == ("autoscale_ceiling", "autoscale_floor")
-    assert [needs.key_of(n) for n in (ceiling, floor)] == [
-        "vm_ceiling_low:autoscale_ceiling",
-        "vm_ceiling_low:autoscale_floor",
-    ]
-    assert actions.for_size_limits([]) == []
-
-    spare = {**low, "slots": 12, "slots_needed": 11, "spare_percent": 15, "slots_with_spare": 13}
-    assert actions.size_limit_said(spare) == (
-        "Work wanted 11 task sandboxes on 2 days. With 15% spare, the server needs room for 13, and Most task "
-        "sandboxes at once is 12."
-    )
+    # Which server has the fewest runs changes with the work, so it makes no new need.
+    [other] = actions.for_servers({**fewer, "remove": "mh-server-1"})
+    assert needs.key_of(need) == needs.key_of(other) == "servers_due:remove"
 
 
-def test_a_move_no_deploy_could_make_is_one_need_with_the_deploys_to_read():
+def test_a_limit_the_work_needs_more_than_is_one_need_that_carries_the_limit_to_save():
+    limit = {"more": 2, "limit": 300.0, "raise_to": 900, "usd_per_month": 557.64, "autoscale": True}
+    [need] = actions.for_servers_limit(limit)
+
+    assert need["action"] == actions.SERVERS_LIMIT == "servers_limit"
+    assert (need["asks"], need["limit"]) == ("Raise the limit on added servers", 900)
+    assert (need["more"], need["usd_per_month"], need["autoscale"]) == (2, 557.64, True)
+    assert need["what"] == "Work needs 2 more servers than the $300 limit allows."
+    assert needs.key_of(need) == "servers_limit:900"
+    [one] = actions.for_servers_limit({**limit, "more": 1, "raise_to": 600})
+    assert one["what"] == "Work needs 1 more server than the $300 limit allows."
+    assert actions.for_servers_limit(None) == []
+
+
+def test_a_change_of_the_servers_no_deploy_could_make_is_one_need_with_the_deploys_to_read():
     link = "https://github.com/octo/muxxy/actions/workflows/deploy.yml"
-    failed = {"machine_type": "n2-highmem-32", "slots": 28, "tries": 3, "link": link}
-    [need] = actions.for_failed_resize(failed)
+    failed = {"adds": 1, "goes": [], "tries": 3, "link": link}
+    [need] = actions.for_failed_servers(failed)
 
-    assert need["action"] == actions.VM_RESIZE_FAILED == "vm_resize_failed"
-    assert need["asks"] == "Try the server resize again" and need["link"] == link
-    assert need["what"] == "Muxxy could not move to a server for 28 task sandboxes (n2-highmem-32) in 3 deploys."
-    # A size Machine prices no longer lists is named by its machine type alone.
-    assert (
-        actions.failed_resize_said({**failed, "slots": None}) == "Muxxy could not move to n2-highmem-32 in 3 deploys."
-    )
-    assert needs.key_of(need) == "vm_resize_failed:n2-highmem-32"
-    assert actions.for_failed_resize(None) == []
+    assert need["action"] == actions.SERVERS_FAILED == "servers_failed"
+    assert need["asks"] == "Try the change of servers again" and need["link"] == link
+    assert need["what"] == "Muxxy could not add a server in 3 deploys."
+    assert needs.key_of(need) == "servers_failed:add"
+    two = {**failed, "adds": 2, "tries": 1}
+    assert actions.failed_servers_said(two) == "Muxxy could not add 2 servers in 1 deploy."
+    removal = {**failed, "adds": 0, "goes": ["Server 2"]}
+    assert actions.failed_servers_said(removal) == "Muxxy could not remove Server 2 in 3 deploys."
+    replaced = {**failed, "goes": ["Server 1"]}
+    assert actions.failed_servers_said(replaced) == "Muxxy could not replace Server 1 in 3 deploys."
+    assert actions.for_failed_servers(None) == []
 
 
-def test_the_resize_need_says_only_what_the_days_show():
-    smaller = _due(
-        machine_type="e2-highmem-8",
-        slots=4,
-        slots_needed=3,
-        days=[{"day": "2026-12-04", "demand": 3}, {"day": "2026-12-10", "demand": 3}],
-        days_above=0,
-        counted_above=0,
-        more_per_month=Decimal("-263.8"),
-    )
-    assert actions.resize_said(smaller) == (
-        "Work wanted at most 3 task sandboxes and the server can run 12. "
-        "A server for 4 task sandboxes (e2-highmem-8) costs $264 less per month."
-    )
+def test_the_need_for_a_server_says_only_what_the_days_show():
+    fewer = _room(add=0, remove="mh-server-1", can_run=19, slots_needed=9, days_above=0, counted_above=0)
     # A day above the level the rule counts makes "at most" untrue.
-    assert actions.resize_said({**smaller, "days_above": 1, "counted_above": 1}).startswith(
-        "Work wanted more than 3 task sandboxes on only 1 day and the server can run 12. A server for 4"
+    assert actions.servers_said({**fewer, "days_above": 1, "counted_above": 1}).startswith(
+        "Work wanted more than 9 task sandboxes on only 1 day, and the servers can run 19. One server fewer"
     )
     # Two days next to each other count once, and three in a row count as two.
-    assert actions.resize_said({**smaller, "days_above": 2, "counted_above": 1}).startswith(
-        "Work wanted more than 3 task sandboxes on only 2 days and the server can run 12. "
-        "Those days count as 1 day, since they are next to each other. A server for 4"
+    assert actions.servers_said({**fewer, "days_above": 2, "counted_above": 1}).startswith(
+        "Work wanted more than 9 task sandboxes on only 2 days, and the servers can run 19. "
+        "Those days count as 1 day, since they are next to each other. One server fewer"
     )
-    assert "Those days count as 2 days, since some are next to each other." in actions.resize_said(
-        {**smaller, "days_above": 3, "counted_above": 2}
+    assert "Those days count as 2 days, since some are next to each other." in actions.servers_said(
+        {**fewer, "days_above": 3, "counted_above": 2}
     )
-    none = {**smaller, "slots_needed": 0, "slots_with_spare": 0, "days": []}
-    assert actions.resize_said(none).startswith(
-        "Work wanted no task sandbox for 10 minutes in a row and the server can run 12. A server for 4"
+    none = {**fewer, "slots_needed": 0, "slots_with_spare": 0}
+    assert actions.servers_said(none).startswith(
+        "Work wanted no task sandbox for 10 minutes in a row, and the servers can run 19. One server fewer"
     )
-    assert actions.resize_said({**none, "days_above": 2, "counted_above": 1}).startswith(
-        "Work wanted a task sandbox for 10 minutes in a row on only 2 days and the server can run 12. "
+    assert actions.servers_said({**none, "days_above": 2, "counted_above": 1}).startswith(
+        "Work wanted a task sandbox for 10 minutes in a row on only 2 days, and the servers can run 19. "
         "Those days count as 1 day, since they are next to each other."
     )
-    # Machine prices has no price for the size the VM runs, or the same one.
-    assert actions.resize_said({**smaller, "more_per_month": None}).endswith(
-        "That calls for a server for 4 task sandboxes (e2-highmem-8)."
-    )
-    assert actions.resize_said({**smaller, "more_per_month": Decimal("0.2")}).endswith(
-        "A server for 4 task sandboxes (e2-highmem-8) costs the same per month."
-    )
-    one = _due(slots_needed=1, slots=1, vm_slots=0, repeat_days=1, more_per_month=None)
-    assert actions.resize_said(one) == (
-        "Work wanted 1 task sandbox on 1 day. That calls for a server for 1 task sandbox (n2-highmem-32)."
+    # Machine prices has no price for the server.
+    assert actions.servers_said({**fewer, "usd_per_month": None}) == (
+        "Work wanted at most 9 task sandboxes, and the servers can run 19."
     )
 
 
-def test_the_resize_need_says_the_spare_when_it_adds_a_sandbox():
-    larger = _due(slots_needed=11, spare_percent=15, slots_with_spare=13, more_per_month=Decimal("1001.76"))
-    assert actions.resize_said(larger) == (
-        "Work wanted 11 task sandboxes on 2 days. With 15% spare, the server needs room for 13, and it can run 12. "
-        "A server for 28 task sandboxes (n2-highmem-32) costs $1,002 more per month."
+def test_the_need_for_a_server_says_the_spare_when_it_adds_a_task_sandbox():
+    more = _room(slots_needed=11, spare_percent=15, slots_with_spare=13)
+    assert actions.servers_said(more) == (
+        "Work wanted 11 task sandboxes on 3 days. With 15% spare, the servers need room for 13, and they can run 12. "
+        "One more server costs $279 more per month."
     )
-    # What the VM holds is not known.
-    assert actions.resize_said({**larger, "vm_slots": None, "more_per_month": None}) == (
-        "Work wanted 11 task sandboxes on 2 days. With 15% spare, the server needs room for 13. "
-        "That calls for a server for 28 task sandboxes (n2-highmem-32)."
-    )
-    # A smaller size: the days that count once are said before the spare.
-    smaller = _due(
-        machine_type="e2-highmem-8",
-        slots=4,
-        slots_needed=3,
-        spare_percent=15,
-        slots_with_spare=4,
-        days_above=2,
-        counted_above=1,
-        more_per_month=Decimal("-263.8"),
-    )
-    assert actions.resize_said(smaller) == (
-        "Work wanted more than 3 task sandboxes on only 2 days. Those days count as 1 day, since they are next to "
-        "each other. With 15% spare, the server needs room for 4, and it can run 12. "
-        "A server for 4 task sandboxes (e2-highmem-8) costs $264 less per month."
-    )
-    # A spare that adds no sandbox is left out.
-    none = _due(slots_needed=0, spare_percent=15, slots_with_spare=0, days_above=0, counted_above=0)
-    assert actions.spare_said(none) == "" and "spare" not in actions.resize_said(none)
 
 
 def _all_done_plan(**fields) -> dict:

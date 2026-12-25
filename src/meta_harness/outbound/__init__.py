@@ -70,6 +70,8 @@ class Context:
     redact: bool = False
     # Who reads the text. A tracker's and a code host's readers are engineers.
     reader: str = ENGINEER
+    # For private text that must pass locally: no paid rewrite, no original on failure, no text in errors.
+    scan_only: bool = False
 
     def __post_init__(self) -> None:
         for value, known, what in (
@@ -161,6 +163,11 @@ async def prepare(text: str, context: Context) -> Checked:
         try:
             result = await stage.run(str(text), context)
         except Exception as err:  # noqa: BLE001 - a stage that fails passes the text on, unless it must block
+            if context.scan_only:
+                log.warning("outbound stage %s failed: %s", stage.name, type(err).__name__, extra={"problem": "defect"})
+                blocked = Blocked("Muxxy couldn't check the text, so it wasn't posted.", "Try again.")
+                blocked.stage = stage.name
+                raise blocked from None
             # The writing pass never raises, so a stage that does is Muxxy's own code failing.
             log.warning(
                 "outbound stage %s failed: %s: %s", stage.name, type(err).__name__, err, extra={"problem": "defect"}
@@ -177,7 +184,7 @@ async def prepare(text: str, context: Context) -> Checked:
             continue
         if result.blocked:
             blocked = Blocked(f"the {stage.name} stage stopped the text: {result.blocked}")
-            blocked.stage, blocked.text = stage.name, str(text)
+            blocked.stage, blocked.text = stage.name, "" if context.scan_only else str(text)
             raise blocked
         outcome.changed, outcome.note, outcome.detail = result.text != text, result.note, result.detail
         report.append(outcome)

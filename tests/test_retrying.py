@@ -156,6 +156,36 @@ async def test_the_async_transport_retries_too():
     assert len(seen) == 3
 
 
+@pytest.mark.parametrize("step", [503, 502, httpx.ConnectTimeout, httpx.ReadTimeout])
+async def test_an_upload_is_passed_on_unread_and_has_one_try(step, caplog):
+    """A PUT is repeated after each of these. An upload is a PUT too, and its body can be read only once."""
+    tries, unread = [], []
+
+    class Network(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            tries.append(request)
+            try:
+                unread.append(request.content == b"")
+            except httpx.RequestNotRead:
+                unread.append(True)
+            if isinstance(step, int):
+                return httpx.Response(step)
+            raise step("no", request=request)
+
+    async def pieces():
+        yield b"a large file"
+
+    async with httpx.AsyncClient(transport=retrying.async_transport(Network())) as client:
+        sending = client.put("https://x.test/files", content=pieces(), extensions={retrying.UPLOAD: True})
+        if isinstance(step, int):
+            assert (await sending).status_code == step
+        else:
+            with pytest.raises(step):
+                await sending
+    assert len(tries) == 1 and unread == [True]
+    assert "PUT x.test/files failed after 1 tries" in caplog.text, "and the give-up is logged as any other's is"
+
+
 def test_a_call_no_person_waits_on_outlasts_a_rate_limits_whole_window(monkeypatch):
     """The HTTP Gateway's 429 asks for up to its 60-second window. The default deadline gives up on that."""
     waits = []

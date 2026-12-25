@@ -136,7 +136,7 @@ DEPLOYMENT_PAYS = ("similar_goals",)
 
 
 def needed() -> list[str]:
-    """The providers of the models the configured jobs and coding tiers use, for which a user's own keys pay.
+    """The providers whose keys Settings asks for, from the configured jobs and coding tiers.
     A user needs a key for each: a change is reviewed by another model than the one that wrote it, so with one
     of two keys it can be left with no model to review it. Empty when the models cannot be read."""
     from meta_harness.config import ai_models
@@ -145,7 +145,12 @@ def needed() -> list[str]:
 
     try:
         document = config_store.current_document("ai_models")
-        jobs = {name: job for name, job in (document.get("jobs") or {}).items() if name not in DEPLOYMENT_PAYS}
+        # Chatroom asks for its owner's key in the room. Nobody needs it to work on a goal.
+        jobs = {
+            name: job
+            for name, job in (document.get("jobs") or {}).items()
+            if name not in DEPLOYMENT_PAYS and name != "chatroom"
+        }
         # The router's classifiers count too: they run on the user's keys (run_service/owner_route.py).
         models = ai_models.named({"router": document.get("router") or {}, "jobs": jobs})
     except Exception as err:  # noqa: BLE001 - the page then asks for no key by name; a goal still needs one
@@ -179,11 +184,12 @@ def job_profile(email: str, job: str) -> str | None:
     limit, used-up quota, a rejected key). None when the job has no second model they have a key for, or the
     profile could not be registered: the call then runs on its first model, as it did before."""
     from meta_harness.config import ai_models
-    from meta_harness.run_service import routing
 
-    models = ai_models.call_models(job) or []
+    models = list(user_keys.chat_models()) if job == "chatroom" else ai_models.call_models(job) or []
     mine = sorted(held(email))
-    usable = [m for m in models if routing.provider_of(m.partition(":")[0]) in (None, *mine)]
+    usable = ai_models.for_providers(models, mine)
+    if job == "chatroom" and usable != models:
+        raise user_keys.NoKeys("Your model keys changed. Check them in Settings before using Agent Chat.")
     if len(usable) < 2:
         return None
     found, document = user_keys.job_id(email, job), user_keys.profile(email, mine, usable)

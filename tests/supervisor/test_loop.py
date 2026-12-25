@@ -62,7 +62,7 @@ class Tasks:
         self.tasks[task_id] = {"id": task_id, "status": status, "repo": REPO, "goal_id": None, **fields}
         return self.tasks[task_id]
 
-    def page(self, statuses=None, goal_id=None, limit=25, offset=0):
+    def page(self, statuses=None, goal_id=None, limit=25, offset=0, brief=False, pr=None):
         found = [t for t in self.tasks.values() if not statuses or t["status"] in statuses]
         return {"tasks": found[offset : offset + limit], "total": len(found)}
 
@@ -1243,7 +1243,10 @@ async def test_a_task_that_starts_again_while_the_pass_runs_keeps_its_new_run(wo
     """The pass lists every task first, and a start keeps the pull request that ended."""
     supervisor, tasks, events, workflows, host = world
     url = f"https://github.com/{REPO}/pull/61"
-    tasks.page = lambda *asked: {"tasks": [dict(task) for task in tasks.tasks.values()], "total": len(tasks.tasks)}
+    tasks.page = lambda *asked, **filters: {
+        "tasks": [dict(task) for task in tasks.tasks.values()],
+        "total": len(tasks.tasks),
+    }
     at = "2026-12-10T12:00:00+00:00"
     task = tasks.add("running", pr_url=url, retries=0, status_changed_at=at)
     workflows.states[task["id"]] = "running"

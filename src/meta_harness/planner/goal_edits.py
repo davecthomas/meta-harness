@@ -31,6 +31,8 @@ from meta_harness.planner import (
     repo_pick,
     store,
 )
+from meta_harness.tasks import rows as task_rows
+from meta_harness.tasks import store as task_store
 
 # The statuses of a task that has started: it runs, a person took it over, or it waits on an open pull request.
 STARTED = (*shown.LIVE, "ready", "review_unresolved")
@@ -62,11 +64,7 @@ def _spelled(names: list[str], wanted: set[str]) -> list[str]:
 
 
 def _running(conn: psycopg.Connection, goal_id: str, removed: set[str]) -> list[dict]:
-    rows = conn.execute(
-        "SELECT id, title, repo, status, pr_url FROM tasks.task "
-        "WHERE goal_id = %s AND lower(repo) = ANY(%s) AND status = ANY(%s) ORDER BY created_at, id",
-        (goal_id, list(removed), list(STARTED)),
-    ).fetchall()
+    rows = task_store.in_repos(conn, goal_id, list(removed), list(STARTED))
     return [{"task_id": i, "title": t, "repo": r, "status": s, "pr_url": p} for i, t, r, s, p in rows]
 
 
@@ -80,8 +78,8 @@ def _not_started(conn: psycopg.Connection, goal_id: str, removed: set[str]) -> l
         created.update(link.get("split_into") or [])
     states = dict(
         conn.execute(
-            "SELECT l.ref, t.status FROM planner.issue_link l JOIN tasks.task t ON t.id = l.task_id "
-            "WHERE l.goal_id = %s",
+            "SELECT l.ref, t.status FROM planner.issue_link l "
+            f"JOIN ({task_rows.TASKS_TO_JOIN}) t ON t.id = l.task_id WHERE l.goal_id = %s",
             (goal_id,),
         ).fetchall()
     )
@@ -108,12 +106,7 @@ def _dropping(conn: psycopg.Connection, goal_id: str, refs: list[str]) -> list[d
     wanted = set(refs)
     links = [link for link in store.links(conn, goal_id) if link["ref"] in wanted]
     ids = [link["task_id"] for link in links if link.get("task_id")]
-    tasks = {
-        task_id: {"status": status, "pr_url": pr_url}
-        for task_id, status, pr_url in conn.execute(
-            "SELECT id, status, pr_url FROM tasks.task WHERE id = ANY(%s)", (ids,)
-        ).fetchall()
-    }
+    tasks = task_store.rows_of(conn, ids)
     found = []
     for link in links:
         effect = board.remove_effect(link, tasks.get(link.get("task_id") or ""))

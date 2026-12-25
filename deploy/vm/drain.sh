@@ -3,7 +3,7 @@
 #
 #   drain.sh on [MINUTES]   no new task starts; the sandboxes alive finish. The drain ends by itself after MINUTES
 #   drain.sh off [WHY]      tasks start again (the new VM's boot runs this). A drain a person set stays on
-#   drain.sh running        the sandboxes alive, one per line with its run and task; nothing when none is
+#   drain.sh running        the sandboxes alive, one per line with its run, task and server; nothing when none is
 set -euo pipefail
 set -a
 # shellcheck source=/dev/null

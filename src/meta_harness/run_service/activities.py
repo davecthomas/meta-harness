@@ -47,7 +47,7 @@ from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from collections.abc import Awaitable, Callable, Collection, Mapping
-from typing import Any
+from typing import Any, NoReturn
 
 import httpx
 from psycopg.types.json import Jsonb
@@ -61,6 +61,7 @@ from meta_harness.said import capped
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
     change_gate,
+    chatroom,
     disk_watch,
     earlier_rounds,
     owner_route,
@@ -78,8 +79,10 @@ from meta_harness.run_service import (
     merge_as,
     merge_credit,
     routing,
+    run_files,
     run_grants,
     run_provenance,
+    run_server,
     sandbox,
     security_review,
     summaries,
@@ -87,7 +90,7 @@ from meta_harness.run_service import (
 )
 from meta_harness import code_hosts
 from meta_harness.config import skills as shipped_skills
-from meta_harness.scheduler.client import SchedulerClient
+from meta_harness.scheduler.client import SchedulerClient, Slot
 from meta_harness.supervisor import failures
 from meta_harness.run_service.base_activities import same_work
 from meta_harness.run_service.prompt_activities import REVIEW_SKILL, loop_template
@@ -465,7 +468,10 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
     await _end_stopped(tag, request, ref, progress)
     if progress.get("finished"):
         return await _go_on_from_end(tag, request, ref, image, progress)
+    checking = None
     if request.repo:
+        fresh = info.attempt == 1 and not progress.get("started") and not progress["last_event_id"]
+        checking = chatroom.check(request) if fresh else None
         # A conflict fix's clean merge is a commit the meta-harness makes, so it says where it came from.
         signed = provenance.Provenance(
             provenance.COMMIT, task=request.task_id, run=run_id, model=request.candidate.label
@@ -555,8 +561,14 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             keep = _keep_start if box.created else partial(_keep_start, same_server=True)
             await _beating(progress, keep(tag, request, ref, int(progress["disk_limit_gb"])))
         async with harness_client.client(box) as client:
-            reattached = await _start_or_reattach(client, tag, request, grant_key, progress, box.url, told)
-            if reattached is False and (progress.get("started") or not box.created):
+            # The tool list freezes at POST /run, not when the checkout finishes.
+            offer = chatroom.ready(checking) if box.created else None
+            reattached = await _start_or_reattach(
+                client, tag, request, grant_key, progress, box.url, told, allow_chat_note=offer is not None
+            )
+            if reattached:
+                offer = None
+            elif reattached is False and (progress.get("started") or not box.created):
                 await _go_again(tag, request, ref, progress)
             progress["started"] = True
             activity.heartbeat(progress)
@@ -565,9 +577,10 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             # told its database is gone, and went on paying for turns against nothing (2026-11-29).
             # A run's own watches, in the worker, which runs one copy and never bids to lead.
             # Each keeps what it saw before it asks for the stop: the run's last event can be read before the answer.
+            on = await run_server.sandboxes(run_id)
             watching = passes.awaited(
                 "service watch",
-                _watch_services(client, tag, run_id, services, partial(_keep_cause, progress, SERVICE_LOST)),
+                _watch_services(client, tag, run_id, services, partial(_keep_cause, progress, SERVICE_LOST), on),
                 everywhere=True,
             )
             disk = passes.awaited(
@@ -579,13 +592,21 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                     ref,
                     int(progress["disk_limit_gb"]),
                     partial(_keep_cause, progress, disk_watch.DISK_LIMIT),
+                    on,
                 ),
                 everywhere=True,
             )
             try:
                 async for event in harness_client.events_after(client, progress["last_event_id"]):
+                    if event["type"] == "chat_note" and (
+                        type(event.get("id")) is not int or event["id"] <= progress["last_event_id"]
+                    ):
+                        continue
                     progress["last_event_id"] = event["id"]
-                    if event["run_id"] == run_id:
+                    if event["type"] == "chat_note":
+                        if offer and chatroom.send(offer, event):
+                            offer = None
+                    elif event["run_id"] == run_id:
                         _record(progress, event)
                         if request.task_id:
                             _forward(request.task_id, event)
@@ -603,8 +624,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 if await _on_cancel(client, tag):
                     await _end_stopped(tag, request, ref, progress)
                     await _keep_end(tag, run_id, progress)
-                    await _beating(progress, _revoke_grant(tag, request.grant_id))
-                    await _beating(progress, _release(tag, run_id, ref))
+                    await _close(tag, request, ref, progress)
                 raise
             except (remote.Unreachable, remote.Refused) as err:
                 # A run that Muxxy stopped ends for what the watch saw, whether or not its last event was read.
@@ -621,6 +641,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             await _end_stopped(tag, request, ref, progress)
             if not progress.get("finished"):
                 raise ApplicationError("the event stream ended before run_finished", type="HarnessUnavailable")
+            await _bring_files_back(tag, request, ref, progress)
             await _keep_end(tag, run_id, progress, progress["finished"])
             usage = await _beating(progress, _usage(client, info, progress["finished"]))
             record = await _beating(progress, summaries.fetch(client, run_id))
@@ -630,8 +651,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             await _keep_end(tag, run_id, progress, going=not err.non_retryable)
         # No later attempt will re-attach, so nothing needs the per-run sandbox or the grant.
         if err.non_retryable:
-            await _beating(progress, _revoke_grant(tag, request.grant_id))
-            await _beating(progress, _release(tag, run_id, ref))
+            await _close(tag, request, ref, progress)
         raise
 
     activity.logger.info("run_harness attempt %d: run %s ended, %d heartbeats sent", info.attempt, run_id, heartbeats)
@@ -646,6 +666,7 @@ async def _go_on_from_end(
     the event says of the run, without the server's record of it."""
     run_id, finished = request.run_id, progress["finished"]
     print(f"{tag} run {run_id} had ended at event {finished['id']}. Going on from there", flush=True)
+    await _bring_files_back(tag, request, ref, progress)
     await _keep_end(tag, run_id, progress, finished)
     profile = request.candidate.profile
     services = sandbox.services_for(profile, bool(progress.get("sandbox_services")))
@@ -749,22 +770,32 @@ async def _end_stopped(tag: str, request: HarnessRequest, ref: str, progress: di
     stopped, finished = progress.get("stopped_for"), progress.get("finished")
     if not stopped or (finished and finished["data"]["status"] == "FINISHED"):
         return
+    await _end_for_cause(tag, request, ref, progress)
+
+
+async def _end_for_cause(tag: str, request: HarnessRequest, ref: str, progress: dict[str, Any]) -> NoReturn:
+    """Ends a run with the cause it was stopped for, whatever its last event says.
+
+    Raises:
+        ApplicationError: As _end_stopped. Or its files did not come back from its server, so the next try ends it.
+    """
     run_id = request.run_id
-    await _keep_end(tag, run_id, progress, finished)
+    if progress["stopped_for"]["cause"] == disk_watch.DISK_LIMIT:
+        # They are what filled the disk, so they go where they are.
+        progress["files_back"] = True
+    try:
+        await _bring_files_back(tag, request, ref, progress)
+    except ApplicationError as err:
+        # Files that never can come do not hide why the run was stopped.
+        if err.type != "CodeHostError":
+            raise
+    await _keep_end(tag, run_id, progress, progress.get("finished"))
     await _beating(progress, _revoke_grant(tag, request.grant_id))
     await _beating(progress, _release(tag, run_id, ref))
     # Read now: the disk watch can see a full disk while a canceled run is closed.
     cause, why = progress["stopped_for"]["cause"], progress["stopped_for"]["why"]
     if cause == disk_watch.DISK_LIMIT:
-        # The run is over its disk limit: its container and folders go now, so the disk is free again.
-        freed = disk_watch.free(ref, run_id)
-        print(f"{tag} {why}. Removed its container and {freed} bytes of its folders", flush=True)
-        raise ApplicationError(
-            f"Muxxy stopped the run because {why}. It removed the run's task sandbox and folders and starts "
-            "no other model. Make the task write less. A sysadmin can raise Disk per run",
-            type=disk_watch.DISK_LIMIT,
-            non_retryable=True,
-        )
+        raise _over_disk(tag, ref, run_id, why)
     _service_lost(request.task_id, run_id, why)
     # Not tried again as it is: the next candidate gets a sandbox and services of its own.
     raise ApplicationError(
@@ -773,6 +804,143 @@ async def _end_stopped(tag: str, request: HarnessRequest, ref: str, progress: di
         type=SERVICE_LOST,
         non_retryable=True,
     )
+
+
+def _over_disk(tag: str, ref: str, run_id: str, why: str) -> ApplicationError:
+    """Deletes the folders of a run over its disk limit, so the disk is free again, and gives the error it ends with. Its
+    folder on another server went with its sandbox (_release)."""
+    freed = disk_watch.free(ref, run_id)
+    print(f"{tag} {why}. Removed its container and {freed} bytes of its folders", flush=True)
+    return ApplicationError(
+        f"Muxxy stopped the run because {why}. It removed the run's task sandbox and folders and starts "
+        "no other model. Make the task write less. A sysadmin can raise Disk per run",
+        type=disk_watch.DISK_LIMIT,
+        non_retryable=True,
+    )
+
+
+async def _bring_files_back(tag: str, request: HarnessRequest, ref: str, progress: dict[str, Any]) -> None:
+    """Puts what a run on another server changed into its workspace here, before anything of the run goes: publish reads
+    it here, and nothing brings it back once the sandbox is removed. Done once. A run on this server has its files here.
+
+    Raises:
+        ApplicationError: They did not come, so the run is not finished: HarnessUnavailable, tried again on the same
+            sandbox. CodeHostError when they never can come, and DiskLimit, with the run ended, when they are too many.
+    """
+    if progress.get("files_back"):
+        return
+    try:
+        here = (await run_server.sandboxes(request.run_id, must_know=True)).here
+    except run_server.ServerUnknown as err:
+        raise ApplicationError(str(err), type="HarnessUnavailable") from err
+    if here:
+        return
+    try:
+        came = await _beating(progress, _files_back(tag, request.run_id, ref, int(progress["disk_limit_gb"])))
+    except run_files.OverLimit as err:
+        _keep_cause(progress, disk_watch.DISK_LIMIT, str(err))
+        await _end_for_cause(tag, request, ref, progress)
+    except ApplicationError as err:
+        progress["files_back"] = err.non_retryable
+        raise
+    if not came:
+        raise ApplicationError("the server the run was on holds none of its files", type="HarnessUnavailable")
+    progress["files_back"] = True
+    activity.heartbeat(progress)
+
+
+async def _files_back(tag: str, run_id: str, ref: str, gb: int) -> bool:
+    """_bring_files_back's own call, and cleanup_run's. gb: the run's disk limit. False when the run's server holds no
+    files of it.
+
+    Raises:
+        ApplicationError: They did not come.
+        OverLimit: They hold more than the limit.
+    """
+    try:
+        came = await (await run_server.sandboxes(run_id)).bring_back(run_id, ref, gb * disk_watch.GB)
+    except code_hosts.CodeHostError as err:
+        raise ApplicationError(str(err), type="CodeHostError", non_retryable=not err.retryable) from err
+    except sandbox.SandboxError as err:
+        raise ApplicationError(
+            f"the run's files did not come back from its server: {err}", type="HarnessUnavailable"
+        ) from err
+    if came:
+        print(f"{tag} the run's files came back into {sandbox.workspace_for(ref, run_id)}", flush=True)
+    return came
+
+
+# How fast a run's files come back from an added server, in bytes per second: what its 150 GB disk reads
+# (costs/scale.py ADDED_DISK_GB), which is slower than the network and the main server's disk.
+FILES_BACK_SPEED = 40_000_000
+# The longest cleanup_run waits for them, whatever the limit. The rest of its time (workflows.CLEANUP_RUN_TIMEOUT) is for
+# the grant and the sandbox.
+FILES_BACK_MOST = 480.0
+
+
+def files_back_seconds(gb: int) -> float:
+    """How long cleanup_run waits for a run's files: a minute for the server to answer, and as long as files up to the
+    run's disk limit, gb, take at FILES_BACK_SPEED. A shorter wait lost the work of a run whose workspace was large."""
+    return min(60 + gb * disk_watch.GB / FILES_BACK_SPEED, FILES_BACK_MOST)
+
+
+async def _files_back_for_cleanup(tag: str, run_id: str, ref: str) -> None:
+    """_files_back for a run on another server that ended with no result. Files that never can come, and those that did
+    not come on the last try, are logged as lost: the run's grant and sandbox still have to go.
+
+    Which server the run is on has to be known, until the last try: then a run this process never met is taken to be
+    here (run_server.of), so that its grant and sandbox go.
+
+    Raises:
+        ApplicationError: They did not come, or the run's server is not known, and cleanup_run is tried again.
+    """
+    seconds = 0.0
+    try:
+        if (await run_server.sandboxes(run_id, must_know=not _last_try(activity.info()))).here:
+            return
+        gb = await asyncio.to_thread(disk_watch.limit_gb)
+        seconds = files_back_seconds(gb)
+        await asyncio.wait_for(_files_back(tag, run_id, ref, gb), timeout=seconds)
+    except (ApplicationError, run_files.OverLimit, run_server.ServerUnknown, TimeoutError) as err:
+        why = str(err) or f"they did not come within {display.number(round(seconds))} seconds"
+        if isinstance(err, run_files.OverLimit) or (isinstance(err, ApplicationError) and err.non_retryable):
+            activity.logger.error(
+                "%s what run %s changed cannot come back from its server, so it is lost: %s",
+                tag,
+                run_id,
+                why,
+                extra={"problem": "work"},
+            )
+        elif _last_try(activity.info()):
+            activity.logger.error(
+                "%s the server of run %s did not send what the run changed, so it is lost: %s",
+                tag,
+                run_id,
+                why,
+                extra={"problem": "outside"},
+            )
+        else:
+            raise ApplicationError(why, type="HarnessUnavailable") from err
+
+
+async def _close(tag: str, request: HarnessRequest, ref: str, progress: dict[str, Any]) -> None:
+    """Closes a run that ends with no result: its grant and its sandbox go. On another server its files come back first.
+    When they do not come now, the sandbox stays, and cleanup_run asks for them again before it removes it."""
+    try:
+        await _bring_files_back(tag, request, ref, progress)
+    except ApplicationError as err:
+        if not err.non_retryable:
+            activity.logger.warning(
+                "%s keeps the task sandbox of run %s for its cleanup, which asks for its files again: %s",
+                tag,
+                request.run_id,
+                err,
+                extra={"problem": "outside"},
+            )
+            await _beating(progress, _revoke_grant(tag, request.grant_id))
+            return
+    await _beating(progress, _revoke_grant(tag, request.grant_id))
+    await _beating(progress, _release(tag, request.run_id, ref))
 
 
 @activity.defn
@@ -1192,9 +1360,13 @@ async def cleanup_run(run_id: str, grant: str = "") -> CleanupResult:
     the grant already, so this reads the cost that revoke kept (_revoke_grant).
     None: no one learned it. A sandbox that cannot be removed keeps that cost:
     the result says why it was left (_release).
+
+    What the run changed on another server comes back first, so work paused with
+    its goal is kept. The last try goes on without it.
     """
     ref = ref_for(activity.info().workflow_id)
     tag = f"[{run_id} cleanup]"
+    await _files_back_for_cleanup(tag, run_id, ref)
     await _keep_end(tag, run_id)
     spent = await _revoke_grant(tag, grant or run_id)
     return CleanupResult(grant_spent_usd=spent, sandbox_left=await _release(tag, run_id, ref))
@@ -1353,19 +1525,36 @@ async def _lease(
     """The Lease step: the run's per-run sandbox, started now or found from an earlier attempt, with the
     services its harness profile asks for beside it. The scheduler is told first that the sandbox takes a slot, which
     it gives at once: a run that has to wait for one waited before this (workflows.py RunTask._take_slot).
-    task_id: the run's task, "" for a sandbox of none."""
-    await _ask_slot(run_id, task_id, resources)
+    task_id: the run's task, "" for a sandbox of none.
+
+    The scheduler says which server the sandbox goes on, and that is written down before anything goes there. Another
+    one than before means that the run left its server, so it starts again from the files it has here. When the
+    scheduler does not answer, the sandbox goes where the run was, or on the main server."""
+    slot = await _ask_slot(run_id, task_id, resources)
+    on: sandbox.Sandboxes | None = None
     try:
-        box = await sandbox.ensure(run_id, ref, image, resources, services)
+        if slot is not None and slot.placed:
+            await run_server.keep(run_id, slot.server)
+        on = await run_server.sandboxes(run_id)
+        box = await on.ensure(run_id, ref, image, resources, services)
+        if not on.here:
+            await run_server.mark_started(run_id)
     except sandbox.ImageMissing as err:
         raise ApplicationError(str(err), type="ImageMissing", non_retryable=True) from err
+    except run_files.OverLimit as err:
+        raise _over_disk(tag, ref, run_id, str(err)) from err
     except sandbox.SandboxError as err:
-        outside.gave_up("sandbox_host", str(err))
+        # Another server's trouble is its own: it holds no start on this one.
+        if on is not None and on.here:
+            outside.gave_up("sandbox_host", str(err))
+        elif isinstance(err, sandbox.StartFailed) and (err.nothing_there or not await run_server.started(run_id)):
+            await _start_failed(run_id, err)
         raise ApplicationError(str(err), type="SandboxUnavailable", non_retryable=True) from err
     # The sandbox runs and its harness server answered through the egress proxy, so an outage of the task machine
     # is over. Recorded here, the one place the control plane sees it: every task that waited on the machine is
     # taken up at the Task Manager's next pass, where an outage nothing ended let one back per window.
-    await outside.answered("sandbox_host")
+    if on.here:
+        await outside.answered("sandbox_host")
     if box.created:
         print(
             f"{tag} per-run sandbox {box.name} started from {image} on its own network "
@@ -1380,7 +1569,7 @@ async def _lease(
 
 
 # How long removing a run's sandbox may take before it is left for an operator: well inside cleanup_run's own limit
-# (workflows.CLEANUP_TIMEOUT), so a Docker that hangs does not lose the cost cleanup_run read before it.
+# (workflows.CLEANUP_RUN_TIMEOUT), so a Docker that hangs does not lose the cost cleanup_run read before it.
 RELEASE_SECONDS = 30.0
 # Why a run's sandbox was left, when removing it failed with an error that gave no message. The log line names the
 # error's class; the task's reason does not (tests/test_said_rules.py).
@@ -1391,49 +1580,56 @@ RELEASE_FAILED = "removing it failed, and the error gave no reason"
 SLOT_SECONDS = 10.0
 
 
-async def _tell_scheduler(call: Callable[[SchedulerClient], Any]) -> str:
-    """Makes one call to the scheduler about a run's slot. Returns "" when it was made, else why not. It never
-    raises: a sandbox that starts or ends does so whatever the scheduler answers. A run service with no service key
-    has no scheduler to tell."""
+async def _tell_scheduler[T](call: Callable[[SchedulerClient], T]) -> tuple[T | None, str]:
+    """Makes one call to the scheduler about a run's slot. Returns its answer, then "" when it was made, else why not.
+    It never raises: a sandbox that starts or ends does so whatever the scheduler answers. A run service with no
+    service key has no scheduler to tell."""
     if not clients.has_key():
-        return ""
+        return None, ""
     try:
-        await asyncio.wait_for(asyncio.to_thread(lambda: call(clients.scheduler())), timeout=SLOT_SECONDS)
+        return await asyncio.wait_for(asyncio.to_thread(lambda: call(clients.scheduler())), timeout=SLOT_SECONDS), ""
     except TimeoutError:
-        return f"the scheduler did not answer within {display.number(SLOT_SECONDS)} seconds"
+        return None, f"the scheduler did not answer within {display.number(SLOT_SECONDS)} seconds"
     except Exception as err:  # noqa: BLE001 - the caller logs it, and the run goes on
-        return str(err) or "the call failed, and the error gave no reason"
-    return ""
+        return None, str(err) or "the call failed, and the error gave no reason"
 
 
-async def _ask_slot(run_id: str, task_id: str, resources: sandbox.Resources) -> None:
-    """Tells the scheduler that the run's sandbox takes a slot, with its memory limit. A run that holds its slot
-    already keeps it, from now on for as long as a run may take. Whatever comes of it, the sandbox starts."""
+async def _ask_slot(run_id: str, task_id: str, resources: sandbox.Resources) -> Slot | None:
+    """Tells the scheduler that the run's sandbox takes a slot, with its memory limit, and returns the slot, which says
+    where the sandbox goes. A run that holds its slot already keeps it, from now on for as long as a run may take. None
+    when the scheduler did not answer, and the sandbox starts all the same."""
     workflow_id = activity.info().workflow_id if activity.in_activity() else None
-    why = await _tell_scheduler(
+    slot, why = await _tell_scheduler(
         lambda scheduler: scheduler.ask_slot(run_id, task_id or None, workflow_id, resources.memory_bytes)
     )
     if why:
         activity.logger.warning(
             "could not record the sandbox slot of run %s: %s", run_id, why, extra={"problem": "outside"}
         )
+    return slot
 
 
-async def _peaks(run_id: str) -> tuple[int | None, int | None]:
-    """The most memory the run's sandbox and its database have used, each None when it cannot be read, as for a run
-    with no database. Read only when there is a scheduler to tell."""
-    if not clients.has_key():
-        return None, None
-    return await passes.together(
-        sandbox.peak_memory(sandbox.container_name(run_id)), sandbox.peak_memory(sandbox.database_name(run_id))
-    )
+async def _start_failed(run_id: str, err: sandbox.StartFailed) -> None:
+    """Tells the scheduler that the run's sandbox did not start on the server it was placed on, so this run gives its
+    place there up and is placed on another as it is taken up again. When the scheduler cannot be told, the run tries
+    the same server again."""
+    _, untold = await _tell_scheduler(lambda scheduler: scheduler.start_failed(run_id, str(err), err.servers_fault))
+    if untold:
+        activity.logger.warning(
+            "could not tell the scheduler that the sandbox of run %s did not start: %s",
+            run_id,
+            untold,
+            extra={"problem": "outside"},
+        )
 
 
-async def _give_slot_back(run_id: str, peaks: tuple[int | None, int | None]) -> None:
+async def _give_slot_back(run_id: str, gone: sandbox.Removed) -> None:
     """Records with the scheduler that the run's sandbox is gone, with its peak memory. When it cannot be told, the
     run's workflow gives the slot back once the run is over (slot_activities.give_up_run_slot), and the scheduler
     frees any slot held too long to be in use (scheduler/slots.py)."""
-    why = await _tell_scheduler(lambda scheduler: scheduler.release_slot(run_id, *peaks))
+    _, why = await _tell_scheduler(
+        lambda scheduler: scheduler.release_slot(run_id, gone.sandbox_peak, gone.database_peak)
+    )
     if why:
         activity.logger.warning(
             "could not record that run %s gave its sandbox slot back: %s", run_id, why, extra={"problem": "outside"}
@@ -1448,11 +1644,11 @@ async def _release(tag: str, run_id: str, ref: str) -> str:
     grant first, or gave it none, so the sandbox spends nothing more on models. Raising would throw away what the
     caller already holds: a finished run's result, the error a run ended on, or what the run spent.
 
-    Its slot goes back to the scheduler once it is gone, with its peak memory, which is read while it is there. One
-    left running keeps its slot. Neither step changes what this returns."""
-    peaks = await _peaks(run_id)
+    Its slot goes back to the scheduler once it is gone, with its peak memory, which is read while it is there and only
+    when there is a scheduler to tell. One left running keeps its slot. Neither step changes what this returns."""
+    on = await run_server.sandboxes(run_id)
     try:
-        existed = await asyncio.wait_for(sandbox.destroy(run_id, ref), timeout=RELEASE_SECONDS)
+        gone = await on.remove(run_id, ref, peaks=clients.has_key(), within=RELEASE_SECONDS)
     except Exception as err:  # noqa: BLE001 - logged, and the caller goes on with what it holds
         why = (
             f"removing it did not finish within {display.number(RELEASE_SECONDS)} seconds"
@@ -1468,13 +1664,13 @@ async def _release(tag: str, run_id: str, ref: str) -> str:
             extra={"problem": "outside"},
         )
         return why
-    if existed:
+    if gone.existed:
         print(
             f"{tag} per-run sandbox {sandbox.container_name(run_id)} and its network removed, "
             f"harness server log: {sandbox.log_path_for(ref, run_id)}",
             flush=True,
         )
-    await _give_slot_back(run_id, peaks)
+    await _give_slot_back(run_id, gone)
     return ""
 
 
@@ -1695,6 +1891,7 @@ async def _go_again(tag: str, request: HarnessRequest, ref: str, progress: dict[
         await _keep_end(tag, request.run_id, progress, going=True)
     progress.update(last_event_id=0, turns=0, answer=None)
     progress.pop("end_kept", None)
+    progress.pop("files_back", None)
     await _beating(progress, _keep_start(tag, request, ref, int(progress["disk_limit_gb"])))
 
 
@@ -1830,7 +2027,9 @@ async def _kept_cost(tag: str, run_id: str) -> tuple[bool, Decimal | None] | Non
         return None
 
 
-def run_body(request: HarnessRequest, grant_key: str, guidance: str = "") -> dict[str, Any]:
+def run_body(
+    request: HarnessRequest, grant_key: str, guidance: str = "", *, allow_chat_note: bool = False
+) -> dict[str, Any]:
     """The POST /run body: the prompt, the harness profile's run limits and bash allowlist, the thinking level,
     the skills the profile names, the repository's guidance for the system prompt, and whether the run is offered
     the needs_work tool: only a coding task's run and a fix run of its review loop are, since the workflow reads that
@@ -1868,6 +2067,8 @@ def run_body(request: HarnessRequest, grant_key: str, guidance: str = "") -> dic
         body["guidance"] = guidance
     if request.needs_work:
         body["needs_work"] = True
+    if allow_chat_note:
+        body["allow_chat_note"] = True
     return body
 
 
@@ -1895,9 +2096,11 @@ async def _start_or_reattach(
     progress: dict[str, Any],
     harness_url: str,
     guidance: str = "",
+    *,
+    allow_chat_note: bool = False,
 ) -> bool:
     """POST /run. Returns True when the run already existed, so this attempt re-attached to it."""
-    body = run_body(request, grant_key, guidance)
+    body = run_body(request, grant_key, guidance, allow_chat_note=allow_chat_note)
     try:
         status, answer = await client.answered("POST", "/run", json=body)
     except remote.Unreachable as err:
@@ -1948,7 +2151,8 @@ async def _on_cancel(client: remote.Remote, tag: str) -> bool:
 def _progress_from(heartbeat_details: object) -> dict[str, Any]:
     """What an earlier attempt saw, from its last heartbeat: the last event id, the turns finished up to it, the files
     and the answer. turns: None when that attempt was of code from before they were counted, so nobody knows them.
-    finished: the run's last event, once it was read. stopped_for: why Muxxy stopped the run, once a watch saw it."""
+    finished: the run's last event, once it was read. stopped_for: why Muxxy stopped the run, once a watch saw it.
+    files_back: whether a run on another server has no more files to bring back: they came, or never can."""
     progress: dict[str, Any] = {"last_event_id": 0, "turns": 0, "files_changed": [], "answer": None}
     if isinstance(heartbeat_details, (list, tuple)) and heartbeat_details and isinstance(heartbeat_details[-1], dict):
         seen = heartbeat_details[-1]
@@ -1972,16 +2176,18 @@ async def _watch_services(
     run_id: str,
     services: tuple[str, ...],
     saw: Callable[[str], None] | None = None,
+    on: sandbox.Sandboxes | None = None,
 ) -> str:
     """Looks at the run's services until one has stopped, then stops the run and returns why. The harness
     server ends the run when asked, which ends the event stream the activity follows. saw: told why before the server is
-    asked, as disk_watch.watch does."""
+    asked, as disk_watch.watch does. on: the sandboxes on the run's server; this one's when left out."""
+    on = on or sandbox.at()
     while True:
         await asyncio.sleep(sandbox.SERVICE_WATCH_SECONDS)
         try:
-            lost = await sandbox.lost_service(run_id, services)
+            lost = await on.lost_service(run_id, services)
         except Exception as err:  # noqa: BLE001 - a look that fails is tried again; it never ends a run
-            # lost_service only asks docker, so what fails it here is docker.
+            # lost_service only asks docker, so what fails it here is docker, or the agent of the run's server.
             activity.logger.warning(
                 "could not look at the services of run %s: %s", run_id, err, extra={"problem": "outside"}
             )
@@ -4225,7 +4431,7 @@ async def deliver_message(request: DeliverRequest) -> str:
     server that did not take it is said with NOT_TAKEN, which the workflow reads."""
     from meta_harness.run_service import harness_client
 
-    box = await sandbox.find(request.run_id)
+    box = await (await run_server.sandboxes(request.run_id)).find(request.run_id)
     if box is None:
         return f"{NOT_TAKEN}: no task sandbox for {request.run_id} is running"
     message = request.message

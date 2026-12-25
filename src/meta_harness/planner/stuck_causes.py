@@ -12,7 +12,9 @@ from datetime import timedelta
 from meta_harness import db
 from meta_harness import prompts
 from meta_harness.planner.tracker import task_text
+from meta_harness.supervisor import standing
 from meta_harness.supervisor.rules import SET_ASIDE, SETS_ASIDE
+from meta_harness.tasks import rows as task_rows
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -30,7 +32,8 @@ def recent(repos: list[str]) -> list[tuple[str, str, str]]:
     try:
         with db.session(autocommit=True) as conn:
             rows = conn.execute(
-                "SELECT t.repo, s.situation, s.reason FROM supervisor.standing s JOIN tasks.task t ON t.id = s.task_id "
+                f"SELECT t.repo, s.situation, s.reason FROM ({standing.STANDINGS_TO_JOIN}) s "
+                f"JOIN ({task_rows.TASKS_TO_JOIN}) t ON t.id = s.task_id "
                 "WHERE t.repo = ANY(%s) AND s.since >= now() - %s "
                 "AND (s.situation = %s OR (s.owner = 'operator' AND s.situation = ANY(%s))) "
                 "ORDER BY s.since DESC LIMIT %s",

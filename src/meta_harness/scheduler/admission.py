@@ -9,8 +9,9 @@ Every MH_ADMISSION_SECONDS the meta-harness scheduler runs one admission pass:
    request keeps its paths (step 3). It frees the sandbox slots whose sandbox
    must be gone (slots.py).
 2. It gives the free sandbox slots, which only a pass gives: as many as the
-   task policy's max_parallel leaves over the slots held now. A slot is a
-   sandbox, so a task between its runs holds none. Each goes to the person
+   task policy's max_parallel leaves over the slots held now, each on the
+   server with the most free places (servers.py). A slot is a sandbox, so a
+   task between its runs holds none. Each goes to the person
    with the fewest slots, first to their run that has waited longest, else to
    their next queued task by priority, then age (fair_order), a sysadmin
    goal's as any other. A run is told its slot is given. A task starts with
@@ -71,13 +72,15 @@ from decimal import Decimal
 from typing import Any, Awaitable, Callable
 
 import psycopg
+from psycopg.rows import TupleRow
 
 from meta_harness import db, errors, local_repos, outside, passes, said, shown
 from meta_harness.tasks import kinds
 from meta_harness.tasks import spend as spend_sum
 from meta_harness.events.client import stable_event_id
 from meta_harness import display
-from meta_harness.scheduler import drain, holds, slots
+from meta_harness.run_service.sandbox import CONTROL
+from meta_harness.scheduler import drain, holds, servers, slots
 from meta_harness.supervisor import pulls
 from meta_harness.scheduler.holds import Hold
 from meta_harness.tasks.client import TaskApiError
@@ -288,7 +291,7 @@ class Admission:
             if goal_id := self._running_goal.get(task_id):
                 per_goal[goal_id] = per_goal.get(goal_id, 0) + 1
         standing = await asyncio.to_thread(slots.standing)
-        free = limit - sum(standing.held.values())
+        places = await asyncio.to_thread(servers.places, standing.on, limit)
         owner_of, held_by = await self._owners(standing, queued, in_flight, goals)
 
         looks = _Looks(self.clock() + LOOKS_SECONDS)
@@ -300,7 +303,7 @@ class Admission:
                 opened[task["id"]] = taken
             return taken
 
-        if free > 0:
+        if places.best() is not None:
             again = {task["id"]: task for task in queued if takes_issue(task)}
             missed, self._unreached = self._unreached, []
             for task in (again[task_id] for task_id in missed if task_id in again):
@@ -308,23 +311,23 @@ class Admission:
                 if taken is not None:
                     looks.found[task["id"]] = taken
 
-        def took(task_id: str) -> None:
+        def took(task_id: str, server: str) -> None:
             """Counts a slot this pass gave, before it looks at who gets the next."""
-            nonlocal free
-            free -= 1
+            places.take(server)
             if who := owner_of.get(task_id):
                 held_by[who] = held_by.get(who, 0) + 1
 
-        async def admit(task: dict, full: bool) -> bool:
-            """Starts the task, with its first run's slot, if its goal, its budget, its repo's areas and the limit let
-            it; else records why it waits. True when it started. full: every slot is in use. The task's areas are then
-            only looked at, and the limit holds it when nothing else does."""
+        async def admit(task: dict, server: str | None) -> bool:
+            """Starts the task, with its first run's slot on this server, if its goal, its budget, its repo's areas and
+            the limit let it; else records why it waits. True when it started. server: None when every slot is in use.
+            The task's areas are then only looked at, and the limit holds it when nothing else does."""
             hold = await self._goal_hold(task, goals, spend)
             if hold is None:
                 hold = self._goal_parallel_hold(task, goals, per_goal)
             if hold is None:
-                hold = await self._take_areas(task, opened, goals, take=not full and not takes_issue(task))
-            if hold is None and not full and takes_issue(task):
+                take = server is not None and not takes_issue(task)
+                hold = await self._take_areas(task, opened, goals, take=take)
+            if hold is None and server is not None and takes_issue(task):
                 taken = looks.found.get(task["id"]) or await look(task)
                 if taken is None:
                     return False
@@ -333,13 +336,14 @@ class Admission:
                 else:
                     task = taken
                     hold = await self._take_areas(task, opened, goals)
-            if hold is None and full:
-                hold = _limit_hold(limit)
+            if hold is None and server is None:
+                hold = _limit_hold(places.in_use())
             if hold is not None:
                 found[task["id"]] = hold
                 return False
+            assert server is not None, "the limit holds a task that has none"
             try:
-                await asyncio.to_thread(slots.keep, task["id"])
+                await asyncio.to_thread(slots.keep, task["id"], server)
                 await self.start(task["id"])
             except Exception as err:  # noqa: BLE001 - any failure to start: free the area and the slot, and say why
                 await asyncio.to_thread(_unlock, task["id"])
@@ -379,8 +383,9 @@ class Admission:
             # A deploy's smoke task runs whatever is running, and takes none of the slots: it is tiny, and the deploy
             # waits on it.
             if isinstance(turn, slots.WaitingRun):
-                if (free > 0 or turn.smoke) and await self._give_slot(turn) and not turn.smoke:
-                    took(turn.task_id)
+                server = CONTROL if turn.smoke else places.best(turn.was_on, *turn.not_on)
+                if server is not None and await self._give_slot(turn, server) and not turn.smoke:
+                    took(turn.task_id, server)
                 continue
             task = turn
             if task["id"] in in_flight:
@@ -396,24 +401,26 @@ class Admission:
                 continue
             # A task that cannot be looked at must not keep the runs after it from their slots: a task in flight
             # needs this pass for its next run. The failure is recorded under the part's name, and the pass goes on.
-            full = free <= 0 and not smoke
-            started = await passes.part("a queued task's turn", lambda task=task, full=full: admit(task, full))
+            server = CONTROL if smoke else places.best()
+            started = await passes.part("a queued task's turn", lambda task=task, server=server: admit(task, server))
             if started is None:
                 found.setdefault(
                     task["id"],
                     Hold("start_failed", "the scheduler could not look at this task. It tries again by itself"),
                 )
-            elif started and not smoke:
-                took(task["id"])
+            elif started and server is not None and not smoke:
+                took(task["id"], server)
         self._issue_holds = {task_id: kept for task_id, kept in self._issue_holds.items() if task_id in found}
         await self._save_holds(found, result, limit)
         return result
 
-    async def _give_slot(self, run: slots.WaitingRun) -> bool:
-        """Gives a waiting run its slot and tells its workflow. True when it still waited. A workflow that cannot be
-        told finds the slot given when it asks again, so the pass does not try twice."""
-        if not await asyncio.to_thread(slots.give, run.run_id):
+    async def _give_slot(self, run: slots.WaitingRun, server: str) -> bool:
+        """Gives a waiting run its slot on this server and tells its workflow. True when it still waited. A workflow
+        that cannot be told finds the slot given when it asks again, so the pass does not try twice."""
+        if not await asyncio.to_thread(slots.give, run.run_id, server):
             return False
+        if run.was_on:
+            servers.tell_moved(self.events, run.run_id, run.task_id, run.was_on, server)
         if self.tell_given is not None and run.workflow_id:
             try:
                 await self.tell_given(run.workflow_id, run.run_id)
@@ -804,9 +811,9 @@ def _waits_elsewhere(task: dict) -> bool:
     return task.get("status") == "running" and kind in shown.WAITING_KINDS and kind not in BEFORE_A_RUN
 
 
-def _limit_hold(limit: int) -> Hold:
+def _limit_hold(in_use: int) -> Hold:
     """Why a task waits when every sandbox is in use and nothing else holds it, in the words a person reads."""
-    detail = {"sandboxes": limit}
+    detail = {"sandboxes": in_use}
     # The kind's name is from before System health's slots: see holds.KINDS.
     return Hold("system_parallel", said.waits_served(None, "system_parallel", detail)["text"], detail)
 
@@ -970,3 +977,8 @@ def _renew(task_id: str) -> None:
 def _unlock(task_id: str) -> None:
     with db.session(autocommit=True) as conn:
         conn.execute("DELETE FROM scheduler.repo_area_lock WHERE task_id = %s", (task_id,))
+
+
+def admitted(conn: psycopg.Connection) -> list[TupleRow]:
+    """The id of each task a place is held for: its workflow was started."""
+    return conn.execute("SELECT DISTINCT task_id FROM scheduler.repo_area_lock").fetchall()

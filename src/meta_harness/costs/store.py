@@ -297,3 +297,8 @@ def values(conn: psycopg.Connection, dimension: str, filters: dict[str, list[str
         params,
     ).fetchall()
     return [row[0] for row in rows]
+
+
+# The columns of a day's cost that another package's query joins: the query puts this where the table's name would be,
+# and each name in it stays when the table changes.
+DAILY_COSTS_TO_JOIN: LiteralString = "SELECT day, operator, usd FROM costs.daily_cost"

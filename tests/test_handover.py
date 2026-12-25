@@ -141,14 +141,48 @@ def test_the_launcher_imports_nothing_the_gateways_image_lacks():
 
 
 def test_every_service_on_the_vm_serves_through_the_launcher_and_the_ones_with_work_of_their_own_bid_to_lead():
-    """The planner's own work and the scheduler's admission run in one copy only (passes.lead); the event and
-    task services have none."""
+    """Planning, admission and Chatroom turns run in one copy only (passes.lead)."""
     cli = (ROOT / "src" / "meta_harness" / "cli.py").read_text()
-    for name in ("events", "tasks", "planner", "scheduler"):
+    for name in ("events", "tasks", "planner", "scheduler", "chatroom"):
         body = cli.split(f"def {name}_serve(")[1].split("\n\n\n")[0]
         assert "own: int | None" in body and "_run(" in body and ", own)" in body, name
     assert "create_app(events_client, tracker, tasks_client, lead=True)" in cli
     assert "create_app(_admission(), lead=True)" in cli
+
+
+def test_chatroom_serve_follows_events_and_bids_to_lead_on_the_shared_and_own_ports(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import Mock
+
+    from click.testing import CliRunner
+
+    from meta_harness import cli
+    from meta_harness.chatroom import service
+
+    create, run, logs = Mock(), Mock(), Mock()
+    monkeypatch.setattr(service, "create_app", create)
+    monkeypatch.setattr(cli, "_run", run)
+    monkeypatch.setattr(cli, "_serve_logs", logs)
+    monkeypatch.setenv("MH_SERVICE_KEYS", "svc:local-service-key")
+    monkeypatch.setenv("MH_SERVICE_KEY", "local-service-key")
+    result = CliRunner().invoke(cli.main, ["chatroom", "serve", "--own", "8315"])
+
+    assert result.exit_code == 0, result.output
+    logs.assert_called_once_with("chatroom")
+    create.assert_called_once_with(lead=True, follow=True)
+    run.assert_called_once_with(create.return_value, "127.0.0.1", 8305, 8315)
+
+
+def test_chatroom_serve_refuses_a_missing_event_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    from click.testing import CliRunner
+
+    from meta_harness import cli
+
+    monkeypatch.setenv("MH_SERVICE_KEYS", "svc:local-service-key")
+    monkeypatch.delenv("MH_SERVICE_KEY", raising=False)
+    result = CliRunner().invoke(cli.main, ["chatroom", "serve"])
+    assert result.exit_code == 1 and "MH_SERVICE_KEY is not set" in result.output
 
 
 def test_a_copy_whose_app_never_starts_exits_with_a_failure(tmp_path):

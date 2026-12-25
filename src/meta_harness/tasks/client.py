@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import builtins
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 
@@ -18,9 +19,15 @@ from meta_harness.supervisor.goals import GoalEnd
 DEFAULT_URL = "http://127.0.0.1:8302"
 # The most tasks one page of the Task API lists.
 PAGE = 1000
-# The most goals one read of their tasks names (of_goals), which keeps the request under the list's limit of 8,000
-# characters of goal ids.
-GOALS_AT_ONCE = 200
+# The most goals or tasks one read names (of_goals, of_ids), which keeps the request under the list's limit of 8,000
+# characters of ids.
+NAMED_AT_ONCE = 200
+
+
+def queue_order(task: dict) -> tuple[int, datetime, str]:
+    """What the queue's tasks are sorted by: highest priority, then oldest, then the id. It is the order the task service
+    lists them in (tasks/store.py list_tasks), for tasks that were read in more than one request."""
+    return -task["priority"], datetime.fromisoformat(task["created_at"]), task["id"]
 
 
 class TaskApiError(errors.OutsideError, RuntimeError):
@@ -123,12 +130,21 @@ class TaskClient:
         return self._every(lambda offset: self.page(statuses, goal_id, PAGE, offset))
 
     def of_goals(self, goal_ids: builtins.list[str]) -> builtins.list[dict]:
-        """Every task of these goals, page after page, read for GOALS_AT_ONCE goals at a time. The planner's list of
+        """Every task of these goals, page after page, read for NAMED_AT_ONCE goals at a time. The planner's list of
         needs reads its open goals' tasks this way: a read for each goal grew with their number, and a read of every
         task grew with the closed history of ended goals."""
+        return self._named("goal_ids", goal_ids)
+
+    def of_ids(self, task_ids: builtins.list[str]) -> builtins.list[dict]:
+        """These tasks, read for NAMED_AT_ONCE at a time, so in no one order (queue_order). One that is gone, or that
+        whoever the call is for may not read, is left out."""
+        return self._named("ids", task_ids)
+
+    def _named(self, by: str, ids: builtins.list[str]) -> builtins.list[dict]:
+        """Every task the list's filter `by` keeps for these ids."""
         found: builtins.list[dict] = []
-        for start in range(0, len(goal_ids), GOALS_AT_ONCE):
-            params = {"goal_ids": ",".join(goal_ids[start : start + GOALS_AT_ONCE]), "limit": PAGE, "smoke": "true"}
+        for start in range(0, len(ids), NAMED_AT_ONCE):
+            params = {by: ",".join(ids[start : start + NAMED_AT_ONCE]), "limit": PAGE, "smoke": "true"}
             found += self._every(
                 lambda offset, named=params: self._call("GET", "/v1/tasks", params=named | {"offset": offset})
             )
@@ -175,15 +191,26 @@ class TaskClient:
         return self._call("GET", "/v1/tasks", params={"q": q, "limit": limit})["tasks"]
 
     def page(
-        self, statuses: list[str] | None = None, goal_id: str | None = None, limit: int = 25, offset: int = 0
+        self,
+        statuses: list[str] | None = None,
+        goal_id: str | None = None,
+        limit: int = 25,
+        offset: int = 0,
+        brief: bool = False,
+        pr: bool | None = None,
     ) -> dict:
         """One page of tasks: {tasks, total, offset, limit}. Deploys' smoke tasks included: this client is the
-        services', which must see every task; the console's own lists leave them out."""
+        services', which must see every task; the console's own lists leave them out. brief: each task's own facts
+        alone (store.BRIEF), for a count of many. pr: only the tasks with a pull request, or only those without."""
         params: dict[str, Any] = {"limit": limit, "offset": offset, "smoke": "true"}
         if statuses:
             params["status"] = ",".join(statuses)
         if goal_id:
             params["goal_id"] = goal_id
+        if brief:
+            params["brief"] = "true"
+        if pr is not None:
+            params["pr"] = "true" if pr else "false"
         return self._call("GET", "/v1/tasks", params=params)
 
     def held_by(self, owner: str) -> builtins.list[dict]:

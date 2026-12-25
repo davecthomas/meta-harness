@@ -12,7 +12,8 @@ import logging
 from typing import Any
 
 import psycopg
-from psycopg.rows import tuple_row
+
+from meta_harness.planner import store as goal_store
 
 log = logging.getLogger(__name__)
 
@@ -252,8 +253,8 @@ def goal_statuses(conn: psycopg.Connection, goal_ids: list[str]) -> dict[str, st
     if not ids:
         return {}
     try:
-        with conn.transaction(), conn.cursor(row_factory=tuple_row) as cur:
-            rows = cur.execute("SELECT id, status FROM planner.goal WHERE id = ANY(%s)", (ids,)).fetchall()
+        with conn.transaction():
+            rows = goal_store.goal_statuses(conn, ids)
     except psycopg.Error as err:
         log.warning("could not read the goals' statuses for their tasks' status: %s", err, extra={"problem": "work"})
         return {}
@@ -267,8 +268,8 @@ def goal_autonomies(conn: psycopg.Connection, goal_ids: list[str]) -> dict[str, 
     if not ids:
         return {}
     try:
-        with conn.transaction(), conn.cursor(row_factory=tuple_row) as cur:
-            rows = cur.execute("SELECT id, autonomy FROM planner.goal WHERE id = ANY(%s)", (ids,)).fetchall()
+        with conn.transaction():
+            rows = goal_store.goal_autonomies(conn, ids)
     except psycopg.Error as err:
         log.warning("could not read the goals' levels for their tasks' sentences: %s", err, extra={"problem": "work"})
         return {}

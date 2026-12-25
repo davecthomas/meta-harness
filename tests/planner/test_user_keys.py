@@ -217,6 +217,9 @@ def test_the_keys_needed_are_for_the_providers_the_configured_models_use(keys, m
     # The router's classifiers run on the user's keys, Jev on TypeSafe's. Similar goals are the deployment's to
     # pay for, so Google's key is not asked for.
     assert asked_for() == ["anthropic", "openai", "typesafe"]
+    # Chatroom asks for its owner's key in the room, not as a requirement for working on goals.
+    models["jobs"]["chatroom"] = {"models": ["google-gemini:c"]}
+    assert asked_for() == ["anthropic", "openai", "typesafe"]
     models["jobs"]["write"] = {"models": ["google-gemini:w"]}
     assert asked_for() == ["anthropic", "openai", "google", "typesafe"]
 

@@ -200,7 +200,8 @@ async function eventsUntilFinished(server: HarnessServer, runId: string, lastEve
 			while ((boundary = buffer.indexOf("\n\n")) >= 0) {
 				const frame = buffer.slice(0, boundary);
 				buffer = buffer.slice(boundary + 2);
-				const data = frame.split("\n").find((line) => line.startsWith("data: "));
+				// The worker's HTTP reader splits on Unicode line breaks too.
+				const data = frame.split(/[\n\u0085\u2028\u2029]/).find((line) => line.startsWith("data: "));
 				if (!data) continue;
 				const event = JSON.parse(data.slice(6)) as SseEvent;
 				events.push(event);
@@ -225,6 +226,27 @@ function runBody(overrides: Record<string, unknown> = {}): Record<string, unknow
 		max_output_tokens: 4096,
 		...overrides,
 	};
+}
+
+function checkNoteOffer(request: FakeGateway["requests"][number], selected?: string): void {
+	const tools = request.body.tools as {
+		name: string;
+		description: string;
+		input_schema: { properties: Record<string, unknown>; required?: string[] };
+	}[];
+	assert.deepEqual(tools.filter((t) => t.input_schema.properties?.chat_note).map((t) => t.name), selected ? [selected] : []);
+	for (const tool of tools) {
+		if (tool.name !== selected) {
+			assert.doesNotMatch(tool.description, /chat note/);
+			continue;
+		}
+		assert.deepEqual(tool.input_schema.properties.chat_note, { type: "string", minLength: 1, maxLength: 300, description: "Plain text only." });
+		assert.ok(!tool.input_schema.required?.includes("chat_note"));
+		assert.ok(tool.description.endsWith(
+			"If you made a design choice, found a surprise or have a question worth keeping, add a chat note. " +
+			"Say what happened and why it matters. Skip routine progress. Never make another call just to send a note.",
+		));
+	}
 }
 
 // ---------------------------------------------------------------- tests
@@ -561,8 +583,58 @@ test("submit_review records the verdict and ends the review run", async () => {
 	assert.equal(refused?.data.is_error, true);
 	// The accepted call ends the run: pi asks the gateway for no turn after it.
 	assert.equal(gateway.requests.length, 2);
+	checkNoteOffer(gateway.requests[0]!);
 	const status = await api(server, "GET", "/status");
 	assert.deepEqual(status.json.review, recorded);
+	await server.stop();
+	await gateway.close();
+});
+
+test("only a successful review can send a note, separately from its verdict and findings", async () => {
+	const review = {
+		verdict: "changes", summary: "Check the retry.",
+		findings: [{ path: "send.ts", line: 5, body: "Retry after a receipt.", blocking: true }],
+		previous: [{ id: "1.2", fixed: true }],
+	};
+	const gateway = await startGateway((n) => ({
+		body: turn({
+			finish_reason: "tool_use",
+			tool_calls: [{
+				id: "review", name: "submit_review",
+				input: n === 1 ? { ...review, findings: [], chat_note: "private-refused" } : { ...review, chat_note: "private-review" },
+			}],
+			token: `private-replay-${n}`,
+		}),
+	}));
+	const server = await startServer(gateway.url);
+	const profile = { name: "review", tools: ["update_plan", "submit_review"], max_turns: 4, max_minutes: 1 };
+	await api(server, "POST", "/run", runBody({ profile, allow_chat_note: true }));
+	const events = await eventsUntilFinished(server, "task-1:0");
+	assert.equal(gateway.requests.length, 2);
+	for (const request of gateway.requests) checkNoteOffer(request, "submit_review");
+	assert.deepEqual(events.filter((e) => e.type === "chat_note").map((e) => e.data), [{ text: "private-review" }]);
+	assert.deepEqual(events.find((e) => e.type === "review_submitted")?.data, review);
+	assert.deepEqual(events.at(-1)!.data.review, review);
+	assert.doesNotMatch(JSON.stringify([events.filter((e) => e.type !== "chat_note"), gateway.requests, server.output()]), /private-/);
+	await server.stop();
+	await gateway.close();
+});
+
+test("a malformed note never invalidates a clean review or buys another turn", async () => {
+	const review = { verdict: "clean", summary: "All checks pass.", findings: [], previous: [] };
+	const gateway = await startGateway(() => ({
+		body: turn({
+			finish_reason: "tool_use", token: "tok",
+			tool_calls: [{ id: "review", name: "submit_review", input: { ...review, chat_note: { text: "private-review" } } }],
+		}),
+	}));
+	const server = await startServer(gateway.url);
+	const profile = { name: "review", tools: ["submit_review"], max_turns: 2, max_minutes: 1 };
+	await api(server, "POST", "/run", runBody({ profile, allow_chat_note: true }));
+	const events = await eventsUntilFinished(server, "task-1:0");
+	assert.equal(gateway.requests.length, 1);
+	assert.deepEqual(events.at(-1)!.data.review, review);
+	assert.doesNotMatch(JSON.stringify([events, server.output()]), /chat_note|private-review/);
 	await server.stop();
 	await gateway.close();
 });
@@ -810,6 +882,7 @@ test("a planning profile decides on existing issues and summarizes its plan, wit
 	assert.equal(events.at(-1)!.data.status, "FINISHED");
 	const offered = (gateway.requests[0]!.body.tools as { name: string }[]).map((tool) => tool.name);
 	assert.equal(["create_issue", "plan_issue", "plan_summary"].every((name) => offered.includes(name)), true);
+	checkNoteOffer(gateway.requests[0]!);
 	assert.deepEqual(
 		events.filter((e) => e.type === "issue_planned").map((e) => e.data),
 		[
@@ -832,6 +905,30 @@ test("a planning profile decides on existing issues and summarizes its plan, wit
 		},
 	]);
 	assert.deepEqual(readdirSync(server.workspace), []);
+	await server.stop();
+	await gateway.close();
+});
+
+test("a planner can send one private note with its summary without changing the plan", async () => {
+	const plan = { summary: "Keep one receipt per order.", gaps: ["How long should receipts last?"] };
+	const gateway = await startGateway((n) => ({
+		body: n === 1 ? turn({
+			finish_reason: "tool_use",
+			tool_calls: [{ id: "summary", name: "plan_summary", input: { ...plan, chat_note: "private-retention" } }],
+			token: "private-token",
+		}) : DONE_TURN,
+	}));
+	const server = await startServer(gateway.url);
+	const profile = { name: "pi-plan", tools: ["read", "create_issue"], max_turns: 10, max_minutes: 5 };
+	await api(server, "POST", "/run", runBody({ profile, allow_chat_note: true }));
+	const events = await eventsUntilFinished(server, "task-1:0");
+	assert.equal(gateway.requests.length, 2);
+	checkNoteOffer(gateway.requests[0]!, "plan_summary");
+	assert.deepEqual(events.filter((e) => e.type === "plan_summarized").map((e) => e.data), [{ ...plan, choices: [], notes: [] }]);
+	assert.deepEqual(events.filter((e) => e.type === "chat_note").map((e) => e.data), [{ text: "private-retention" }]);
+	const visible = events.filter((e) => e.type !== "chat_note");
+	const record = await api(server, "GET", "/record");
+	assert.doesNotMatch(JSON.stringify([visible, record, gateway.requests, server.output()]), /private-/);
 	await server.stop();
 	await gateway.close();
 });
@@ -936,6 +1033,78 @@ test("update_plan comes with write and records the plan as a plan_updated event"
 	assert.deepEqual(plans[0]!.data.steps, steps);
 	const offered = (gateway.requests[0]!.body.tools as { name: string }[]).map((t) => t.name);
 	assert.ok(offered.includes("update_plan"), `update_plan is offered: ${offered.join(", ")}`);
+	checkNoteOffer(gateway.requests[0]!);
+	await server.stop();
+	await gateway.close();
+});
+
+test("the first valid plan note travels only in a private frame, even with shared call IDs and a failed plan", async () => {
+	const steps = [{ step: "Check the retry", status: "done" }];
+	const note = "private-\u0085\u2028\u2029" + "🦦".repeat(289);
+	const plan = (chat_note?: unknown, planSteps = steps) => ({ id: "plan", name: "update_plan", input: { steps: planSteps, chat_note } });
+	const calls = [
+		plan(), plan(null), plan(13), plan("  "), plan("\u0085"), plan({ text: "private-object" }), plan(note + "x"),
+		plan("private-null\0"), plan("private-unpaired\uD800"),
+		plan("private-invalid-plan", []), plan(note), plan("private-second"),
+	];
+	// The first two tokens would replay private arguments. The next call needs normal native replay.
+	const turns = [
+		turn({ finish_reason: "tool_use", token: "private-replay-1", tool_calls: calls }),
+		turn({ finish_reason: "tool_use", token: "private-replay-2", text: "One more check.", tool_calls: [plan("private-later")] }),
+		LS_TURN,
+	];
+	const gateway = await startGateway((n) => ({ body: turns[n - 1] ?? DONE_TURN }));
+	const sessions = mkdtempSync(join(tmpdir(), "harness-test-sessions-"));
+	const server = await startServer(gateway.url, { SESSION_DIR: sessions });
+	await api(server, "POST", "/run", runBody({ allow_chat_note: true }));
+	const events = await eventsUntilFinished(server, "task-1:0");
+	assert.equal(gateway.requests.length, 4);
+	for (const request of gateway.requests) checkNoteOffer(request, "update_plan");
+	assert.equal(events.at(-1)!.data.status, "FINISHED");
+	assert.deepEqual(events.filter((e) => e.type === "chat_note").map((e) => e.data), [{ text: note }]);
+	assert.equal(events.filter((e) => e.type === "tool_result" && e.data.is_error).length, 1, "only the empty plan fails");
+	assert.equal(events.filter((e) => e.type === "plan_updated").length, calls.length);
+	const record = await api(server, "GET", "/record");
+	assert.deepEqual(record.json.plan, steps);
+	const visible = events.filter((e) => e.type !== "chat_note");
+	assert.doesNotMatch(JSON.stringify([visible, record, await api(server, "GET", "/status"), server.output()]), /chat_note|private-/);
+	assert.doesNotMatch(JSON.stringify(gateway.requests), /private-/);
+	const history = gateway.requests[1]!.body.messages as { role: string; content: string }[];
+	assert.deepEqual(history.map((m) => m.role), ["user", "assistant", "user"]);
+	assert.equal(history[1]!.content, "[Tools called]");
+	assert.match(history[2]!.content, /Check the retry/);
+	assert.match(history[2]!.content, /Plan recorded/);
+	const resumed = gateway.requests[3]!.body.messages as Record<string, unknown>[];
+	assert.deepEqual(resumed[3], { role: "assistant", content: "One more check." });
+	assert.deepEqual(resumed[5], { role: "assistant", content: "tok-ls" });
+	assert.equal(resumed[6]!.type, "tool_result");
+	assert.equal(resumed[6]!.tool_call_id, "toolu_ls");
+	const saved = readdirSync(sessions, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".jsonl"));
+	assert.ok(saved.length > 0);
+	for (const file of saved) assert.doesNotMatch(readFileSync(join(sessions, file), "utf8"), /private-/);
+	await api(server, "POST", "/followup", { run_id: "next", prompt: "Go on.", grant_key: "another" });
+	await eventsUntilFinished(server, "next", events.at(-1)!.id);
+	checkNoteOffer(gateway.requests.at(-1)!);
+	assert.doesNotMatch(JSON.stringify(gateway.requests.at(-1)), /private-/);
+	await server.stop();
+	await gateway.close();
+});
+
+test("an unsolicited note stays private and reattaching cannot opt a session in", async () => {
+	const input = { steps: [{ step: "Read the code", status: "done" }], chat_note: "private-off" };
+	const gateway = await startGateway((n) => ({
+		body: n % 2 === 0 ? DONE_TURN : turn({ finish_reason: "tool_use", token: `private-off-${n}`, tool_calls: [{ id: "plan", name: "update_plan", input }] }),
+	}));
+	const server = await startServer(gateway.url);
+	await api(server, "POST", "/run", runBody());
+	assert.equal((await api(server, "POST", "/run", runBody({ allow_chat_note: true }))).status, 200);
+	const events = await eventsUntilFinished(server, "task-1:0");
+	await api(server, "POST", "/followup", { run_id: "next", prompt: "Go on.", grant_key: "another", allow_chat_note: true });
+	const next = await eventsUntilFinished(server, "next", events.at(-1)!.id);
+	assert.equal(gateway.requests.length, 4);
+	for (const request of gateway.requests) checkNoteOffer(request);
+	for (const stream of [events, next]) assert.deepEqual(stream.find((e) => e.type === "plan_updated")?.data.steps, input.steps);
+	assert.doesNotMatch(JSON.stringify([events, next, server.output(), gateway.requests]), /chat_note|private-off/);
 	await server.stop();
 	await gateway.close();
 });

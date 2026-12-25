@@ -112,8 +112,10 @@ def test_a_goal_reviewing_its_document_or_stalled_counts_as_open():
 
 def test_the_sysadmin_sees_sandboxes_in_use_and_the_work_waiting_only_for_one(monkeypatch):
     from meta_harness import local_repos
+    from meta_harness.config import store as config_store
     from meta_harness.planner import sysadmin
 
+    # The most at once, as the Scale and cost page says it: the task policy's, and never more than the servers hold.
     monkeypatch.setenv("MH_MAX_SANDBOXES", "8")
     running, between, waiting, other, smoke = (f"t-{uuid.uuid4().hex[:12]}" for _ in range(5))
     with db.connect(autocommit=True) as conn:
@@ -154,6 +156,9 @@ def test_the_sysadmin_sees_sandboxes_in_use_and_the_work_waiting_only_for_one(mo
     assert after["waiting_for_sandbox"] - before["waiting_for_sandbox"] == 2, (
         "the run that waits for a slot and the queued task held only for one; a paused goal's task is not"
     )
+    monkeypatch.setenv("MH_MAX_SANDBOXES", "200")
+    with db.connect(autocommit=True) as conn:
+        assert sysadmin.capacity(conn)["sandboxes"] == config_store.max_parallel() < 200
     monkeypatch.setenv("MH_MAX_SANDBOXES", "many")
     with db.connect(autocommit=True) as conn:
         assert sysadmin.capacity(conn)["sandboxes"] is None

@@ -1,13 +1,13 @@
 import type { SizeMark } from "./api";
 import { dateTimeWithZone } from "../../display";
 
-// A line on a cost chart at each change of the VM's size (GET /v1/costs `marks`, costs/machine.py), labeled at
-// the top with the new size and, on hover or focus, the change. The labels sit in rows above the lines, so no line
+// A line on a cost chart at each change of the servers (GET /v1/costs `marks`, costs/machine.py), labeled at
+// the top with what they are now and, on hover or focus, the change. The labels sit in rows above the lines, so no line
 // runs through another mark's label. Both the Cost per day chart and the running total
-// beside other harnesses draw them, so a jump in cost can be read against the size that caused it.
+// beside other harnesses draw them, so a jump in cost can be read against the change that caused it.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-// Below this width a label names the machine type alone.
+// Below this width a label leaves out the task sandboxes.
 const NARROW = 560;
 // About how wide one character of an 11px label is, to keep two labels from overlapping.
 const CHAR_PX = 6.2;
@@ -59,7 +59,7 @@ export function SizeMarks({
 }) {
   const narrow = width < NARROW;
   const placed = marks
-    .map((mark) => ({ mark, at: x(mark), text: narrow ? mark.machine_type : mark.label }))
+    .map((mark) => ({ mark, at: x(mark), text: narrow ? (mark.short ?? mark.machine_type) : mark.label }))
     .filter((m): m is { mark: SizeMark; at: number; text: string } => m.at !== null);
   // Each label in the first row where it clears the labels before it.
   const rowEnds: number[] = [];

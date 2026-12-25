@@ -19,6 +19,7 @@ export type RunEventType =
 	| "reply_cut_off"
 	| "review_submitted"
 	| "plan_updated"
+	| "chat_note" // Private worker frame. Never log or forward it as a task event.
 	| "run_blocked"
 	| "run_needs_work"
 	| "issue_drafted"

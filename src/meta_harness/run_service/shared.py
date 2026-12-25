@@ -4,6 +4,7 @@ Payloads are dataclasses. The SDK's default data converter turns them into JSON
 and back, using the type hints on the workflow and activity signatures.
 """
 
+import re
 from dataclasses import dataclass, field
 from typing import Any
 from meta_harness import environment
@@ -52,6 +53,41 @@ def run_id_for(workflow_id: str, attempt: int) -> str:
     attempt uses the same run id and re-attaches to the same run.
     """
     return f"{workflow_id}:run-{attempt}"
+
+
+# What run_id_for makes: the task's workflow id, which is the task's id or the sample's run-task-<ref>, and the run's
+# number. The ref and run-<number> are the run's two folders, so neither may lead out of one.
+RUN_ID = re.compile(rf"(?:{WORKFLOW_ID_PREFIX})?(?P<ref>[A-Za-z0-9][A-Za-z0-9._-]*):run-[0-9]+")
+
+
+def is_run(run_id: str) -> bool:
+    """Whether this is a run's id, as run_id_for makes one. A sandbox agent takes a call about no other, so nothing of
+    another is ever on a server that holds only task sandboxes."""
+    # The ref is read as every part of the run service reads it (ref_for), then held to the pattern.
+    found = RUN_ID.fullmatch(run_id)
+    return found is not None and found["ref"] == ref_for(run_id.rpartition(":")[0])
+
+
+def base_checks_id_for(workflow_id: str) -> str:
+    """The id the sandbox of a task's base checks goes by (base_checks.py), which is no run of a harness."""
+    return f"{workflow_id}-base"
+
+
+def is_base_checks(run_id: str) -> bool:
+    """Whether the id is of a base checks' sandbox (base_checks_id_for)."""
+    return run_id.endswith("-base")
+
+
+# The main server, by its name among the servers. It holds task sandboxes too, on its own Docker.
+CONTROL = "control"
+
+
+def server_said(name: str) -> str:
+    """A server's name for people, on every page that names one: "Main server", or "Server 2" for mh-server-2."""
+    if name == CONTROL:
+        return "Main server"
+    number = name.rpartition("-")[2]
+    return f"Server {number}" if number.isdecimal() else name
 
 
 # How a document review task's title starts (planner/document_review.py Document.title). Prepare reads it only for a

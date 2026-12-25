@@ -42,6 +42,7 @@ RECORD_EVENT_TYPES = (
     "budget_hold",
     "review_hold",
     "sandbox_wait",
+    "run_moved",
     "operator_message",
     "task_question_answered",
 )

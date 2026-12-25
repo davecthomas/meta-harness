@@ -586,12 +586,51 @@ REGISTRY: list[EventType] = [
             ["changed_at", "machine_type", "asked_by"],
         ),
     ),
-    # The size of VM the work's demand calls for changed (costs/autoscale.py): the slots needed, and the days they came
-    # from, each with its demand. The rule it was worked out by: the days read, how many had a record, and the minutes
-    # and days a level must hold. The size picked with its run slots, and the size the VM runs (from_*, null when not
-    # known). waits: a short word for why Muxxy does not move to the size picked yet, "" when nothing holds the move
-    # or the VM runs that size, and "days" for a smaller size that waits until every day read has a record. It is any
-    # word, not a list, so a new reason needs no new version.
+    # v3: servers and from_servers, the servers that hold only task sandboxes after and before the change, each by name
+    # with its machine type and its slots: {"mh-server-1": {"machine_type": "e2-highmem-8", "slots": 7}}. slots counts
+    # them beside the main server's, machine_type stays the main server's, and the costs are of every server with its
+    # disks, at list price. The pass that adds and removes servers records each change of them (costs/autoscale.py).
+    EventType(
+        "machine_size_changed",
+        3,
+        _object(
+            {
+                "changed_at": {"type": "string"},
+                "machine_type": {"type": "string"},
+                "slots": {"type": ["integer", "null"]},
+                "servers": {"type": "object"},
+                "from_machine_type": {"type": ["string", "null"]},
+                "from_slots": {"type": ["integer", "null"]},
+                "from_servers": {"type": "object"},
+                "asked_by": {"type": "string"},
+                "usd_per_month": {"type": ["number", "null"]},
+                "from_usd_per_month": {"type": ["number", "null"]},
+            },
+            ["changed_at", "machine_type", "servers", "from_servers", "asked_by"],
+        ),
+    ),
+    # A server for task sandboxes stands otherwise than before (scheduler/servers.py shown): ready, starting, updating,
+    # finishing, not_answering or not_ready, or removed once it is gone. Any word, so a new state needs no new version.
+    # from_state: null for a server that is new.
+    EventType(
+        "server_state_changed",
+        1,
+        _object(
+            {
+                "server": {"type": "string"},
+                "state": {"type": "string"},
+                "from_state": {"type": ["string", "null"]},
+            },
+            ["server", "state", "from_state"],
+        ),
+    ),
+    # What the work's demand calls for changed, or where adding and removing servers stands (costs/autoscale.py): the
+    # slots needed, and the days they came from, each with its demand. The rule it was worked out by: the days read, how
+    # many had a record, and the minutes and days a level must hold. slots: what the servers run once what is asked for
+    # is done, and from_slots: what they run now. machine_type and from_machine_type: the main server's, which stays the
+    # same. Before servers could be added, they named the size picked for the main server and the one it ran. waits: a
+    # short word for where it stands, "" when the servers hold the work. It is any word, not a list, so a new reason
+    # needs no new version.
     EventType(
         "vm_size_planned",
         1,
@@ -1095,6 +1134,16 @@ REGISTRY: list[EventType] = [
     EventType("budget_hold", 1, _object({"reason": {"type": "string"}}, ["reason"])),
     # A task in flight whose next run waits for a free sandbox, or waits no longer (RunTask._say_slot_wait).
     EventType("sandbox_wait", 1, _object({"waiting": {"type": "boolean"}}, ["waiting"])),
+    # A run starts again on another server, since the one its task sandbox was on stopped answering
+    # (scheduler/servers.py tell_moved). said: the sentence for it (said.served).
+    EventType(
+        "run_moved",
+        1,
+        _object(
+            {"from_server": {"type": "string"}, "to_server": {"type": "string"}, "said": {"type": "object"}},
+            ["from_server", "to_server"],
+        ),
+    ),
     EventType(
         "budget_decision",
         1,
@@ -1467,6 +1516,20 @@ REGISTRY: list[EventType] = [
             {"owner": {"type": "string"}, "kind": {"type": "string"}, "key": {"type": "string"}},
             ["owner", "kind", "key"],
         ),
+    ),
+    # Only the owner hears that the room changed. No entry or source belongs in the event.
+    EventType(
+        "chatroom_changed",
+        1,
+        {
+            "type": "object",
+            "properties": {
+                "owner": {"type": "string", "minLength": 1},
+                "revision": {"type": "integer", "minimum": 1},
+            },
+            "required": ["owner", "revision"],
+            "additionalProperties": False,
+        },
     ),
     # A user set or removed their own model provider key. The key itself is never in an event
     EventType("user_key_set", 1, _object({"provider": {"type": "string"}}, ["provider"])),
@@ -2440,6 +2503,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "budget_hold": ("task", "needs"),
     # Whichever of the three the row found is: a goal, one of its issues, or a task.
     "change_found": ("goal", "task", "issue", "needs"),
+    "chatroom_changed": ("chatroom",),
     "check_limit_raise_started": ("repo", "needs"),
     "compacted": (),
     "config_changed": ("config",),
@@ -2557,16 +2621,18 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "run_guidance": (),
     # A run's start: the task's row carries its run times (tasks/run_times.py).
     "run_prompt": ("task",),
+    "run_moved": ("task",),
     "run_provenance": (),
     "run_service_lost": ("task", "needs"),
     "sandbox_wait": ("task",),
     "security_alert_filed": (),
     "security_reviewed": ("task",),
     "deploy_window": ("health",),
-    # A need for another size goes once the VM runs that size (actions.for_resize), and every sysadmin's Inbox tells of
-    # a resize auto-scaling asked for (planner/informs.py).
+    # A need for a server goes once it is there (actions.for_servers), and every sysadmin's Inbox tells of a server
+    # Muxxy added or removed by itself (planner/informs.py).
     "machine_size_changed": ("config", "needs"),
     "vm_size_planned": ("config", "needs"),
+    "server_state_changed": ("config",),
     "service_problem": ("health", "needs"),
     # The planner sends its report again when the tracker's lists turn System health off or on, which the Health
     # page and System health's needs read (health/settings.py current).
@@ -2650,6 +2716,8 @@ CHANGED = (
     "health",
     # What the console tells the signed-in person once: a celebration of a milestone, or a notice.
     "notices",
+    # The signed-in person's private room.
+    "chatroom",
 )
 # The kinds every console shows, whoever owns the work. An event that names one reaches every stream that asks
 # for what changed, which is sent no payload (owners.event_clause).

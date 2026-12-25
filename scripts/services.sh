@@ -17,6 +17,7 @@ SERVICES=(
   "tasks 8302 uv run mh tasks serve --port 8302"
   "planner 8303 uv run mh planner serve --port 8303"
   "scheduler 8304 uv run mh scheduler serve --port 8304"
+  "chatroom 8305 uv run mh chatroom serve --port 8305"
   "edge 8300 uv run mh edge serve --port 8300"
 )
 

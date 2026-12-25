@@ -214,3 +214,41 @@ def test_picked_issues_run_as_they_are_count_as_tasks():
     assert mixed["tasks"] == 3, "two new tasks and one picked issue"
     says = actions.plan_decision(GOAL, kept, found)["says"]
     assert says.startswith("3 tasks in 1 repo.") and "Approve the plan to start its 3 tasks." in says
+
+
+def _sized_plan() -> dict:
+    sizes = ("small", "medium", None, "huge")
+    return _plan(drafts=[{**draft(f"t{n}"), **({"size": size} if size else {})} for n, size in enumerate(sizes)])
+
+
+def test_each_new_task_is_read_with_the_spend_limit_of_its_size_and_the_owners_own(monkeypatch):
+    from meta_harness import overrides
+    from meta_harness.planner import plan_api
+
+    monkeypatch.setattr(plan_api.config_store, "current_document", lambda name: {"max_task_usd": "50"})
+    monkeypatch.setattr(plan_api.config_store, "max_parallel", lambda: 4)
+    monkeypatch.setattr(plan_api.advanced, "value", lambda name: dict(BY_SIZE))
+    monkeypatch.setattr(plan_api.owners, "owner_of", lambda goal: "ana")
+    mine = {}
+    monkeypatch.setattr(overrides, "of", lambda user: mine)
+
+    def read() -> list[tuple[str, str | None]]:
+        by_size, _ = plan_api._limits(GOAL)
+        return [(d["size"], d["limit_usd"]) for d in plan_view.sized_drafts(_sized_plan(), by_size)]
+
+    # No size, or a size with no limit, has none.
+    assert read() == [("small", "3.00"), ("medium", "8.00"), ("", None), ("huge", None)]
+    mine["budgets"] = {"medium": "5"}
+    assert read()[1] == ("medium", "5.00"), "the owner's own limit for the size applies"
+
+
+def test_a_reader_who_may_not_see_the_spend_gets_each_tasks_size_and_no_limit():
+    from meta_harness import owners
+
+    plan = {"drafts": plan_view.sized_drafts(_sized_plan(), BY_SIZE)}
+
+    hidden = owners.drop_spend(plan)
+
+    assert [d["size"] for d in hidden["drafts"]] == ["small", "medium", "", "huge"]
+    assert all("limit_usd" not in d for d in hidden["drafts"])
+    assert all("limit_usd" in d for d in plan["drafts"]), "a reader who may see it is served it"
