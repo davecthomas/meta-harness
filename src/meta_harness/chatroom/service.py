@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from meta_harness import auth, clients, db, inbound, passes, prompts, said
-from meta_harness.chatroom import api, intake, jobs, model, notes, voices
+from meta_harness.chatroom import api, intake, jobs, model, voices
 from meta_harness.config import skills
 from meta_harness.events import following
 from meta_harness.work import Work
@@ -34,7 +34,15 @@ def create_app(service_keys: dict[str, str] | None = None, lead: bool = False, f
                     "Chatroom recovery",
                     jobs.INTERVAL,
                     jobs.follow,
-                    on=notes.WAKES,
+                    on=(
+                        "plan_updated",
+                        "issue_planned",
+                        "file_changed",
+                        "review_submitted",
+                        "pull_request_summary",
+                        "plan_summarized",
+                        "attempt_finished",
+                    ),
                 )
             )
         try:

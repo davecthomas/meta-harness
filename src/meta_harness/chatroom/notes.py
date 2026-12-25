@@ -24,7 +24,6 @@ from meta_harness.work import Work, current
 
 START = (*performance.RUN_EVENT_TYPES, run_provenance.EVENT_TYPE)
 SOURCES = (*reports.LIVE, "file_changed", "review_submitted", "pull_request_summary", "plan_summarized")
-WAKES = (*SOURCES, "attempt_finished")
 # The last tool can finish before its private frame arrives. Use the same window as agents._later.
 GRACE = timedelta(minutes=2)
 # A security review and an already-done check both use kind "review" too.
@@ -528,16 +527,17 @@ def _runs(owner: str, *, recent: bool = False, changed: frozenset[str] = frozens
     # A retry can be running already when we first see that the earlier workflow stopped.
     for row in rows:
         task = owned.get(row["id"])
+        if task is None:
+            row["eligible"] = row["current"] = False
+            continue
         row["eligible"] = (
-            task is not None
-            and task["generation"] == row["generation"]
+            task["generation"] == row["generation"]
             and row["started_at"] >= task["enabled_at"]
             and _may_send(task, row["started_at"])
             and row["start_event_id"] == stable_event_id(row["run_id"], "run_prompt", task["retries"] + 1)
         )
         row["current"] = row["eligible"] and not row["ended_at"] and task["status"] == "running"
-        if task:
-            row.update({k: task[k] for k in ("title", "name", "repo", "status_changed_at", "pr_url")})
+        row.update({k: task[k] for k in ("title", "name", "repo", "status_changed_at", "pr_url")})
     return rows
 
 

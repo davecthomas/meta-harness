@@ -307,6 +307,7 @@ async def test_live_events_start_and_continue_a_discussion_before_the_worker_fin
     with records.work.run():
         async with app.router.lifespan_context(app):
             await asyncio.wait_for(ready.wait(), timeout=5)
+            assert set(passes.status("Chatroom recovery").on) == {*notes.SOURCES, "attempt_finished"}
             plan = records.add("plan_updated", {"steps": [step]})
             passes.hear({**plan, "goal_id": records.goal["id"]})
             await passes.settled()
