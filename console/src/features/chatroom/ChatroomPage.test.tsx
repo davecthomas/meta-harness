@@ -89,6 +89,20 @@ function show(rows: Entry[] = [entry], options: Partial<Room> = {}) {
 
 afterEach(() => vi.unstubAllGlobals());
 
+test("a repo gets a tab with its first discussion and keeps it outside the current results", async () => {
+  const service = show([entry], { repos: [ticket] });
+  await screen.findByLabelText("Message");
+  expect(screen.getByRole("tab", { name: ticket.repo_name })).toBeTruthy();
+  expect(screen.queryByRole("tab", { name: parcel.repo_name })).toBeNull();
+
+  click("Log");
+  await screen.findByText("No insights, proposals or decisions yet.");
+  expect(screen.getByRole("tab", { name: ticket.repo_name })).toBeTruthy();
+  service.state.repos = [ticket, parcel];
+  await act(() => changed({ kinds: ["chatroom"] }));
+  expect(await screen.findByRole("tab", { name: parcel.repo_name })).toBeTruthy();
+});
+
 test("repo tabs keep the category and private Log search applies all filters in the body", async () => {
   const service = show([entry, proposal]);
   await screen.findByText("Receipt loss", { exact: false });
@@ -109,8 +123,9 @@ test("repo tabs keep the category and private Log search applies all filters in 
 });
 
 test("a new thread needs one repo but no labels, and the shortcut still asks first", async () => {
-  const service = show([]);
+  const service = show([], { repos: [] });
   await screen.findByText(/No messages yet/);
+  expect(screen.getAllByRole("tab")).toEqual([screen.getByRole("tab", { name: "All repos" })]);
   click("New thread");
   click("Post");
   expect(screen.getByText("Choose a listed repo.")).toBeTruthy();
@@ -313,10 +328,14 @@ test("on a phone, Filters opens a panel and Back to log restores the opening con
     matches: query.includes("max-width"), media: query,
     addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
   }));
-  show([entry, proposal]);
+  show([entry, proposal], { repos: [ticket] });
   fireEvent.click(await screen.findByRole("button", { name: "Filters" }));
   const panel = await screen.findByRole("dialog");
   expect(within(panel).getByLabelText("Search words")).toBeTruthy();
+  fireEvent.click(within(panel).getByLabelText("Repo", { selector: "input" }));
+  const option = await screen.findByRole("option", { name: ticket.repo_name, hidden: true });
+  expect(screen.queryByRole("option", { name: parcel.repo_name, hidden: true })).toBeNull();
+  fireEvent.click(option);
   fireEvent.click(within(panel).getByText("Close"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   click("Log");
