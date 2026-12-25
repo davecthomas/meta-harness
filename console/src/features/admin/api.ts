@@ -488,7 +488,7 @@ export interface VmDemandDay {
   waited_minutes: number;
 }
 
-// The slots work needs, and the ones the VM is sized for: with that many percent more, rounded up to a whole sandbox.
+// The slots work needs, and the ones Muxxy keeps room for: with that many percent more, rounded up to a whole sandbox.
 // The spare is absent from a planner that has yet to restart on the version that serves it (withSpare).
 export interface SlotsNeeded {
   slots_needed: number;

@@ -158,8 +158,8 @@ function ceilingRow(s: Staging, key: keyof SpendCeilings, label: string, per: st
 
 // The reviewers are under AI models. overage: Default overage for a new goal, on Advanced, in percent; null when it is
 // not known, and the budget policy's line then names the setting.
-// autoscale: whether Muxxy resizes the VM by itself. The VM's slots are then the limit, and Task sandboxes at once
-// shows them. servers: how many servers run task sandboxes.
+// autoscale: whether Muxxy adds and removes servers by itself. What they hold together is then the limit, and Task
+// sandboxes at once shows it. servers: how many servers run task sandboxes.
 export function TaskPolicyView({ policy, maxSandboxes, servers = 1, autoscale = false, staging, ceilings, overage = null }: { policy: Record<string, any>; maxSandboxes: number | null; servers?: number; autoscale?: boolean; staging?: Staging; ceilings?: SpendCeilings | null; overage?: number | null }) {
   const s = droppingRemoved(staging ?? viewOnly(policy), TASK_POLICY_REMOVED);
   const doc = s.document;

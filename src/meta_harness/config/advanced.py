@@ -1017,7 +1017,7 @@ def value(key: str, *, settled: bool = False) -> Any:
 def values(*keys: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Several settings from one read of the documents, each as `value` gives it, and the Advanced document they were
     read from. A reader that takes settings together uses it: with a read for each, one that failed would leave it
-    some settings as saved and the rest at their defaults, such as auto-scaling on with its largest size gone. When
+    some settings as saved and the rest at their defaults, such as auto-scaling on with a limit nobody set. When
     a document cannot be read, every setting is its default and the document is None."""
     from meta_harness.config import store
 
