@@ -347,6 +347,7 @@ def test_every_configuration_kind_is_an_area_of_its_own():
         ("GET", "/v1/admin/deploys", (access_levels.DEPLOYS, READ)),
         ("GET", "/v1/admin/cloud", (access_levels.CLOUD, READ)),
         ("GET", "/v1/version", (access_levels.VERSION, READ)),
+        ("GET", "/v1/version/gateway", (access_levels.VERSION, READ)),
         ("GET", "/v1/kill-switch", (access_levels.KILL_SWITCH, READ)),
         ("POST", "/v1/kill-switch", (access_levels.KILL_SWITCH, CHANGE)),
         ("GET", "/v1/reviewers", (access_levels.REVIEWERS, READ)),

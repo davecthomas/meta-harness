@@ -85,6 +85,8 @@ export interface Goal {
   // it, as the planner says them.
   ending?: Ending | null;
   ending_said?: string;
+  // The goal's type name (planner/goal_types.py give). Absent from a planner older than it.
+  type?: string;
   // Its type's stages in order, the stage it is in, and the one it stops after (planner/goal_types.py give).
   stages?: Stage[];
   // Each stage's name as the goal's type says it (said.TYPE_STAGE_LABELS): read through stageLabel.
@@ -287,6 +289,8 @@ export interface TookIn {
 
 export interface IssueLink {
   ref: string;
+  // A person picked it for the goal by hand; false for one the goal's label took in.
+  picked?: boolean;
   // Why the planner chose the issue's repo, for an issue that named none.
   repo_reason?: string | null;
   task_id: string | null;
@@ -569,6 +573,8 @@ export const api = {
   // A deploy restarts the service that sends the stream, so the stream opens again and this is read with
   // everything else shown (data.ts).
   version: () => read<{ version: string; commit: string | null }>("/v1/version", { on: [] }),
+  // The HTTP Gateway that runs and its ai-api-unified library, as the gateway names them. A deploy moves these too.
+  gatewayVersion: () => read<{ gateway: string | null; library: string | null }>("/v1/version/gateway", { on: [] }),
   // role and areas: the person's role and their level for each area of the access table, which access.ts reads (an
   // edge from before them serves `roles` alone). view: for a sysadmin only, whose console they see: their own, a
   // regular user's or a Muxxy dev's.

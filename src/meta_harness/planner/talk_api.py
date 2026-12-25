@@ -18,11 +18,15 @@ from typing import Any
 import httpx
 from fastapi import Depends, FastAPI, WebSocket
 
-from meta_harness import ai, inbound, user_keys
+from meta_harness import ai, inbound, spoken, user_keys
+from meta_harness.spoken import Unspoken
 from meta_harness import work as works
 from meta_harness.config import ai_models
 from meta_harness.planner import talk, talk_lines, talk_tools
 from meta_harness.run_service import routing
+
+
+_IN_TALK = "A conversation cannot be held by voice from inside one."
 
 
 @cache
@@ -62,12 +66,12 @@ def register(
     events: the clients the conversation's tools read through. reads: the planner's own reads of goals and
     plans, for the tools that answer about them. transport: a test's stand-in for the gateway."""
 
-    @app.get("/v1/me/talk")
+    @app.get("/v1/me/talk", openapi_extra=spoken.route(Unspoken(_IN_TALK)))
     async def my_talk(who: str = Depends(operator)) -> dict:
         """Whether the caller can talk with Muxxy, and the provider whose key turns that on."""
         return standing()
 
-    @app.get("/v1/me/talk/log")
+    @app.get("/v1/me/talk/log", openapi_extra=spoken.route(Unspoken(_IN_TALK)))
     async def my_talk_log(who: str = Depends(operator)) -> dict:
         """What Muxxy understood in the caller's own conversations: their newest 50, newest first, each with its
         lines in order."""
