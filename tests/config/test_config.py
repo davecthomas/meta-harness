@@ -3,6 +3,8 @@
 import copy
 import dataclasses
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -1026,6 +1028,106 @@ def as_planner(client):
 
 def _as(role: str) -> dict[str, str]:
     return {"Authorization": "Bearer svc-key", "X-MH-Actor": "pat@example.com", "X-MH-Role": role}
+
+
+PAGE = "/v1/config/ai-models"
+REPLACE = PAGE + "/replace"
+MODELS = "/v1/config/ai_models"
+SEARCH = "openai:text-embedding-3-small"
+NEXT_SEARCH = "openai:text-embedding-3-large"
+VOICE = "openai-realtime:gpt-realtime-2.1"
+NEXT_VOICE = "openai-realtime:gpt-realtime-2"
+
+
+@pytest.fixture
+def expiring(client, model_catalog):
+    """Two jobs need attention. The new choices are not allowed yet."""
+    client.get(MODELS).raise_for_status()
+    rows = model_catalog.models
+    rows[SEARCH] = dataclasses.replace(rows[SEARCH], status="deprecated", replacement=NEXT_SEARCH)
+    rows[VOICE] = dataclasses.replace(rows[VOICE], status="retired", selectable=False)
+    rows[NEXT_VOICE] = dataclasses.replace(rows[NEXT_VOICE], status="active", sunset_date=None)
+    return rows
+
+
+def test_only_a_sysadmin_can_apply_a_choice_from_the_panel(expiring, as_planner):
+    assert as_planner.get("/v1/config/catalog", headers=_as("user")).json()["service_version"] == "3.3.0"
+    rows = as_planner.get(PAGE, headers=_as("user")).json()["to_replace"]
+    assert [row["model"]["name"] for row in rows] == [VOICE, SEARCH]
+    assert rows[1]["used_by"] == ["Find similar goals"]
+    assert rows[1]["choices"][0]["name"] == NEXT_SEARCH
+    body = {"replacements": {SEARCH: NEXT_SEARCH}}
+    assert as_planner.post(REPLACE, json=body, headers=_as("user")).status_code == 403
+    assert as_planner.post(REPLACE, json=body, headers=_as("muxxy_dev")).status_code == 403
+    result = as_planner.post(REPLACE, json=body, headers=_as("admin"))
+    assert result.status_code == 200, result.text
+    assert result.json()["version"] == 2
+    assert result.json()["edited_by"] == "pat@example.com"
+
+
+def test_one_save_for_the_chosen_rows_and_no_second_save_from_an_old_page(client, expiring):
+    body = {"replacements": {SEARCH: NEXT_SEARCH, VOICE: NEXT_VOICE}}
+    result = client.post(REPLACE, json=body)
+    assert result.status_code == 200, result.text
+    saved = result.json()
+    assert saved["version"] == 2
+    assert saved["document"]["jobs"]["similar_goals"]["models"] == [NEXT_SEARCH]
+    assert saved["document"]["jobs"]["talk"]["models"] == [NEXT_VOICE]
+    assert SEARCH in saved["note"] and NEXT_SEARCH in saved["note"]
+    assert VOICE in saved["note"] and NEXT_VOICE in saved["note"]
+    assert client.get(PAGE).json()["to_replace"] == []
+    assert client.post(REPLACE, json=body).status_code == 422
+    assert client.get(MODELS).json()["version"] == 2
+    assert [(name, payload["version"]) for name, payload, _ in client.events.events] == [("config_changed", 2)]
+
+
+@pytest.mark.parametrize("invalid", [None, NEXT_VOICE, "voyage:voyage-4", "not:a-model"])
+def test_a_bad_choice_refuses_the_whole_replacement(client, expiring, invalid):
+    result = client.post(REPLACE, json={"replacements": {VOICE: NEXT_VOICE, SEARCH: invalid}})
+    assert result.status_code == 422, result.text
+    assert result.json()["detail"]["reasons"][0].startswith(SEARCH)
+    assert client.get(MODELS).json()["version"] == 1
+    assert not client.events.events
+
+
+def test_a_replacement_no_longer_active_since_the_page_opened_is_refused(client, expiring):
+    assert client.get(PAGE).json()["to_replace"][1]["choices"][0]["name"] == NEXT_SEARCH
+    expiring[NEXT_SEARCH] = dataclasses.replace(expiring[NEXT_SEARCH], status="deprecated")
+    result = client.post(REPLACE, json={"replacements": {SEARCH: NEXT_SEARCH}})
+    assert result.status_code == 422
+    assert client.get(MODELS).json()["version"] == 1
+
+
+def test_the_provider_must_still_be_allowed_when_the_swap_saves(client, expiring):
+    other = "voyage:voyage-4"
+    before = client.get(MODELS).json()["document"]
+    enabled = {**before, "allowed": [*before["allowed"], other]}
+    client.put(MODELS, json={"document": enabled}).raise_for_status()
+    choices = client.get(PAGE).json()["to_replace"][1]["choices"]
+    assert other in {choice["name"] for choice in choices}
+    client.put(MODELS, json={"document": before}).raise_for_status()
+    result = client.post(REPLACE, json={"replacements": {SEARCH: other}})
+    assert result.status_code == 422 and "voyage" in result.text
+    assert client.get(MODELS).json()["version"] == 3
+
+
+@pytest.mark.overlapping
+def test_two_admins_replacing_different_models_keep_both_changes(client, expiring, monkeypatch):
+    together = Barrier(2, timeout=10)
+    change = store.change
+
+    def simultaneous(*args, **kwargs):
+        together.wait()
+        return change(*args, **kwargs)
+
+    monkeypatch.setattr(store, "change", simultaneous)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(client.post, REPLACE, json={"replacements": {SEARCH: NEXT_SEARCH}})
+        second = pool.submit(client.post, REPLACE, json={"replacements": {VOICE: NEXT_VOICE}})
+        assert {first.result().json()["version"], second.result().json()["version"]} == {2, 3}
+    active = client.get(MODELS).json()["document"]
+    assert active["jobs"]["similar_goals"]["models"] == [NEXT_SEARCH]
+    assert active["jobs"]["talk"]["models"] == [NEXT_VOICE]
 
 
 def test_each_role_reads_the_kinds_the_access_table_gives_it_and_only_a_sysadmin_changes_one(as_planner, client):
