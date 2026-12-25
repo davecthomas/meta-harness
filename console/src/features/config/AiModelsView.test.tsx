@@ -47,10 +47,10 @@ function model(name: string, provider: string, kinds: ModelKind[], extra: Partia
 const CATALOG = {
   read_at: "2026-10-01T04:00:00Z", engines: [{ engine: "custom", provider: "Local", lists_models: false }],
   models: [
-    model("claude:claude-opus-5-5", "Anthropic", ["completions", "classification"]),
-    model("claude:claude-sonnet-5-5", "Anthropic", ["completions"]),
-    model("claude:claude-haiku-5-5", "Anthropic", ["completions"]),
-    model("claude:claude-haiku-4-5", "Anthropic", ["completions"], { status: "deprecated", sunset_date: "2027-01-22" }),
+    model("claude:claude-opus-5-5", "anthropic", ["completions", "classification"]),
+    model("claude:claude-sonnet-5-5", "anthropic", ["completions"]),
+    model("claude:claude-haiku-5-5", "anthropic", ["completions"]),
+    model("claude:claude-haiku-4-5", "anthropic", ["completions"], { status: "deprecated", sunset_date: "2027-01-22" }),
     model("openai-responses:gpt-6-sol", "openai", ["completions"]),
     model("openai:text-embedding-3-small", "openai", ["embedding"]),
     model("openai:text-embedding-3-large", "openai", ["embedding"]),
@@ -70,10 +70,10 @@ const CATALOG = {
 afterEach(() => vi.unstubAllGlobals());
 
 // reasons: a refused save's reasons, each placed as the page places it.
-function Shown({ readOnly, reasons = [] }: { readOnly?: boolean; reasons?: string[] }) {
-  const [document, setDocument] = useState<Record<string, any>>(DOC);
+function Shown({ readOnly, reasons = [], original = DOC }: { readOnly?: boolean; reasons?: string[]; original?: typeof DOC }) {
+  const [document, setDocument] = useState<Record<string, any>>(original);
   const placed = (target: string) => reasons.filter((r) => reasonTarget("ai_models", document, r) === target);
-  const staging: Staging = { document, original: DOC, stage: (path, value) => setDocument(setIn(document, path, value)), reasons: placed, readOnly };
+  const staging: Staging = { document, original, stage: (path, value) => setDocument(setIn(document, path, value)), reasons: placed, readOnly };
   return (
     <MantineProvider theme={theme}>
       <AiModelsView staging={staging} profileTools={TOOLS} version={1} />
@@ -82,12 +82,12 @@ function Shown({ readOnly, reasons = [] }: { readOnly?: boolean; reasons?: strin
   );
 }
 
-function show(readOnly = false) {
+function show(readOnly = false, original = DOC) {
   vi.stubGlobal("fetch", (url: string) => {
     const body = url === "/v1/config/ai-models" ? PAGE : url === "/v1/config/catalog" ? CATALOG : {};
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
-  render(<Shown readOnly={readOnly} />);
+  render(<Shown readOnly={readOnly} original={original} />);
   return () => JSON.parse(screen.getByTestId("doc").textContent!);
 }
 
@@ -213,6 +213,20 @@ test("bulk actions span a filtered provider but skip retired, unpriced, hidden a
   expect(doc().allowed).toEqual([...DOC.allowed, "alt:one", "alt:two"]);
   fireEvent.click(screen.getByRole("button", { name: "Deselect all" }));
   expect(doc().allowed).toEqual(DOC.allowed);
+});
+
+test("saved aliases remain visible but retired, unpriced and unlisted selections cannot be given to another job", async () => {
+  show(false, { ...DOC, allowed: [...DOC.allowed, "alt:hidden", "alt:retired", "alt:free", "alt:missing"] });
+  const alt = within(await screen.findByRole("group", { name: "Alt" }));
+  fireEvent.click(alt.getByRole("button", { name: "Expand Alt" }));
+  expect((alt.getByLabelText("alt:hidden") as HTMLInputElement).checked).toBe(true);
+  expect(alt.getByText("Retired")).toBeTruthy();
+  expect(alt.getByText("Unavailable")).toBeTruthy();
+  expect(alt.getByText("Not in the gateway's list")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Plan a goal" }));
+  fireEvent.click(screen.getByRole("button", { name: /Edit model 1 of Plan a goal/i }));
+  expect(await screen.findByRole("option", { name: "claude:claude-opus-5-5" })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /^alt:/ })).toBeNull();
 });
 
 test("Talk can be off but neither bulk control nor the last checkbox can clear voice", async () => {

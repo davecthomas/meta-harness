@@ -159,8 +159,12 @@ export const configApi = {
     read<{ image: string; programs: string[] }>(`/v1/config/images/programs${query({ image })}`, { on: ["config"] }),
   // The tools a harness profile may name: the ones a save of the profiles takes. Only a deploy changes them.
   configTools: () => read<{ tools: string[] }>("/v1/config/tools", { on: [] }),
-  configCatalog: () => read<ModelCatalog>("/v1/config/catalog", { on: ["config"] }),
-  aiModels: () => read<AiModelsPage>("/v1/config/ai-models", { on: ["config"] }),
+  configCatalog: () => read<ModelCatalog>("/v1/config/catalog", {
+    on: ["config"], every: { ms: 60 * 60_000, why: "the hourly catalog read updates its date without an event when the list stays the same" },
+  }),
+  aiModels: () => read<AiModelsPage>("/v1/config/ai-models", {
+    on: ["config"], every: { ms: 60 * 60_000, why: "a sunset date can pass without a change to the catalog" },
+  }),
   replaceModels: (replacements: Record<string, string | null>) =>
     send<ConfigVersion>("/v1/config/ai-models/replace", { method: "POST", body: JSON.stringify({ replacements }) }, { changes: [{ kinds: ["config", "needs"] }], shows: shows(configApi.config("ai_models"), (active: ConfigVersion) => active) }),
   // Read a skill from a git repository or from its files, to look at before it is staged. Saves nothing.

@@ -18,7 +18,10 @@ export interface Entry {
 
 // A saved name can outlive a gateway version. Only an engine that accepts arbitrary
 // names can offer such a name for a new job, and only as a classifier.
-export function entries(catalog: Pick<ModelCatalog, "models" | "engines">, allowed: string[]): Entry[] {
+export function entries(catalog: ModelCatalog | null, allowed: string[]): Entry[] {
+  if (!catalog) return allowed.map((name) => ({
+    name, engine: name.split(":")[0], provider: "Saved and draft models", kinds: [], selectable: false,
+  }));
   const selected = new Set(allowed);
   const rows = new Map<string, Entry>();
   for (const listed of catalog.models) {

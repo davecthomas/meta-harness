@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
@@ -6,7 +6,7 @@ import { CHECK_FIRST } from "../../action";
 import { AccessProvider, accessOf } from "../../access";
 import { ConfigPage, KindPanel } from "./ConfigPage";
 import { theme } from "../../theme";
-import { forget } from "../../data";
+import { changed, forget } from "../../data";
 import { KEPT_TAB } from "./keptTab";
 
 const TIERS = {
@@ -26,7 +26,7 @@ const VERSION = { kind: "ai_models", version: 1, document: MODELS, edited_by: "s
 const CATALOG = {
   read_at: VERSION.created_at,
   models: MODELS.allowed.map((name) => ({
-    name, engine: name.split(":")[0], model: name.split(":")[1] ?? "", provider: name.startsWith("claude") ? "Anthropic" : "OpenAI",
+    name, engine: name.split(":")[0], model: name.split(":")[1] ?? "", provider: name.startsWith("claude") ? "anthropic" : "openai",
     kinds: name.includes(":") ? ["completions"] : ["classification"], status: "active", selectable: true, hidden: false,
   })),
   engines: [],
@@ -243,6 +243,61 @@ async function stageOneChange() {
   fireEvent.click(await screen.findByRole("option", { name: "Fail the task", hidden: true }));
   expect(await screen.findByText("1 change not saved yet")).toBeTruthy();
 }
+
+test("the first catalog read enables a typed draft and Make active without losing the edits", async () => {
+  const { saved, rolledBack } = stubTwoVersions();
+  const serve = globalThis.fetch;
+  let ready = false;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === "/v1/config/catalog" && !ready ? respond({ read_at: null, models: [], engines: [] }) : serve(url, init),
+  );
+  renderPage();
+  expect(await screen.findByText(/draft names now/)).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Make active" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Expand Saved and draft models" }));
+  expect(screen.getAllByText("Waiting for the gateway's list")).toHaveLength(MODELS.allowed.length);
+  expect(screen.queryByText("Not in the gateway's list")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Model name"), { target: { value: "custom:new" } });
+  fireEvent.click(screen.getByRole("button", { name: "Allow model" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Review and save" }));
+  const save = await screen.findByRole("button", { name: "Save as version 3" }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  expect(screen.getByTestId("review-changes").textContent).toContain("custom:new");
+  ready = true;
+  await act(() => changed([{ kinds: ["config"] }]));
+  await waitFor(() => expect(save.disabled).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Back to editing" }));
+  await waitFor(() => expect((screen.getByRole("button", { name: "Make active" }) as HTMLButtonElement).disabled).toBe(false));
+  expect(screen.getByTestId("staged-bar")).toBeTruthy();
+  expect(saved).toEqual([]);
+  expect(rolledBack).toEqual([]);
+});
+
+test("Replace models asks about staged edits and keeps the picks after Discard", async () => {
+  stubTwoVersions();
+  const serve = globalThis.fetch;
+  const replace = vi.fn(() => respond({ ...VERSION, version: 3 }));
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/config/ai-models") return respond({ jobs: [], to_replace: [
+      { model: { ...CATALOG.models[1], status: "deprecated" }, used_by: ["tier standard"], choices: [CATALOG.models[2]] },
+    ] });
+    if (url === "/v1/config/ai-models/replace") return replace();
+    return serve(url, init);
+  });
+  renderPage();
+  await stageOneChange();
+  const pick = screen.getByLabelText("Replace claude:claude-sonnet-5") as HTMLSelectElement;
+  fireEvent.change(pick, { target: { value: "openai-responses:gpt-6-sol" } });
+  fireEvent.click(screen.getByRole("button", { name: "Replace models" }));
+  const dialog = await screen.findByRole("dialog", { name: "Save your changes?" });
+  expect(replace).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Discard" }));
+  await waitFor(() => expect(screen.queryByTestId("staged-bar")).toBeNull());
+  expect(pick.value).toBe("openai-responses:gpt-6-sol");
+  fireEvent.click(await screen.findByRole("button", { name: "Replace models" }));
+  await waitFor(() => expect(screen.getByTestId("config-version-line").textContent).toContain("Version 3"));
+  expect(replace).toHaveBeenCalledTimes(1);
+});
 
 test("making another version active with changes staged asks first, and Discard drops them before the rollback", async () => {
   const { rolledBack } = stubTwoVersions();

@@ -57,62 +57,62 @@ function JobModels({ job, staging: s, offered, profiles }: {
       {!job.fallback && <Text size="sm" c="dimmed">{NO_FALLBACK}</Text>}
       {open && <Text size="sm">{job.does}</Text>}
       {open && job.fallback && <>
-      {job.many && <Group gap={4}><Text size="sm" c="dimmed">First choice and fallbacks</Text><ModelHelp about={`Fallback order for ${job.name}`}>{ORDER}</ModelHelp></Group>}
-      {models.map((model, i) => {
-        const position = number(i + 1);
-        const where = `model ${position} of ${job.name}`;
-        return (
-          <Group key={i} gap="sm" align="center" maw={640}>
-            <Text size="sm" fw={600} w={18} ta="right">{position}.</Text>
-            <div style={{ flex: "1 1 13rem", minWidth: 0 }}>
-              <ModelField
-                label={`Model ${position} of ${job.name}`}
-                value={model}
-                models={offered?.filter((o) => o === model || !models.includes(o)) ?? null}
-                changed={was[i] !== model}
+        {job.many && <Group gap={4}><Text size="sm" c="dimmed">First choice and fallbacks</Text><ModelHelp about={`Fallback order for ${job.name}`}>{ORDER}</ModelHelp></Group>}
+        {models.map((model, i) => {
+          const position = number(i + 1);
+          const where = `model ${position} of ${job.name}`;
+          return (
+            <Group key={i} gap="sm" align="center" maw={640}>
+              <Text size="sm" fw={600} w={18} ta="right">{position}.</Text>
+              <div style={{ flex: "1 1 13rem", minWidth: 0 }}>
+                <ModelField
+                  label={`Model ${position} of ${job.name}`}
+                  value={model}
+                  models={offered?.filter((o) => o === model || !models.includes(o)) ?? null}
+                  changed={was[i] !== model}
+                  readOnly={s.readOnly}
+                  onChange={(v) => set(models.map((m, j) => (j === i ? v : m)))}
+                />
+              </div>
+              {!s.readOnly && (
+                <Group gap={4} wrap="nowrap">
+                  {job.many && (
+                    <>
+                      <Tooltip label="Try it sooner"><ActionIcon variant="default" disabled={i === 0} aria-label={`Move ${where} up`} onClick={() => set(move(models, i, i - 1))}><IconArrowUp size={14} /></ActionIcon></Tooltip>
+                      <Tooltip label="Try it later"><ActionIcon variant="default" disabled={i === models.length - 1} aria-label={`Move ${where} down`} onClick={() => set(move(models, i, i + 1))}><IconArrowDown size={14} /></ActionIcon></Tooltip>
+                    </>
+                  )}
+                  <Tooltip label="Remove it"><ActionIcon variant="default" color="red" disabled={models.length === 1 && !job.optional} aria-label={`Remove ${where}`} onClick={() => set(models.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon></Tooltip>
+                </Group>
+              )}
+            </Group>
+          );
+        })}
+        {!models.length && <Text size="sm" c={job.optional ? "dimmed" : "red"}>{job.optional ? "None: this job is off" : "None set"}</Text>}
+        <Group gap="md" wrap="wrap" align="center">
+          {!s.readOnly && !full && (
+            <Button variant="default" size="xs" leftSection={<IconPlus size={14} />} aria-label={`Add a model to ${job.name}`} onClick={() => set([...models, ""])}>
+              Add a model
+            </Button>
+          )}
+          {job.tool && (
+            <Group gap={6} wrap="nowrap">
+              <Text size="xs" c="dimmed">Runs on</Text>
+              <InlineField
+                kind="select"
+                label={`Profile of ${job.name}`}
+                value={mine.profile || null}
+                data={withValue(profiles, mine.profile ?? "")}
+                display={mine.profile ? <Badge variant="dot" tt="none">{mine.profile}</Badge> : undefined}
+                empty="pick a profile"
+                changed={changed(s, ["jobs", job.key, "profile"])}
                 readOnly={s.readOnly}
-                onChange={(v) => set(models.map((m, j) => (j === i ? v : m)))}
+                onCommit={(v) => s.stage(["jobs", job.key, "profile"], v ?? "")}
               />
-            </div>
-            {!s.readOnly && (
-              <Group gap={4} wrap="nowrap">
-                {job.many && (
-                  <>
-                    <Tooltip label="Try it sooner"><ActionIcon variant="default" disabled={i === 0} aria-label={`Move ${where} up`} onClick={() => set(move(models, i, i - 1))}><IconArrowUp size={14} /></ActionIcon></Tooltip>
-                    <Tooltip label="Try it later"><ActionIcon variant="default" disabled={i === models.length - 1} aria-label={`Move ${where} down`} onClick={() => set(move(models, i, i + 1))}><IconArrowDown size={14} /></ActionIcon></Tooltip>
-                  </>
-                )}
-                <Tooltip label="Remove it"><ActionIcon variant="default" color="red" disabled={models.length === 1 && !job.optional} aria-label={`Remove ${where}`} onClick={() => set(models.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon></Tooltip>
-              </Group>
-            )}
-          </Group>
-        );
-      })}
-      {!models.length && <Text size="sm" c={job.optional ? "dimmed" : "red"}>{job.optional ? "None: this job is off" : "None set"}</Text>}
-      <Group gap="md" wrap="wrap" align="center">
-        {!s.readOnly && !full && (
-          <Button variant="default" size="xs" leftSection={<IconPlus size={14} />} aria-label={`Add a model to ${job.name}`} onClick={() => set([...models, ""])}>
-            Add a model
-          </Button>
-        )}
-        {job.tool && (
-          <Group gap={6} wrap="nowrap">
-            <Text size="xs" c="dimmed">Runs on</Text>
-            <InlineField
-              kind="select"
-              label={`Profile of ${job.name}`}
-              value={mine.profile || null}
-              data={withValue(profiles, mine.profile ?? "")}
-              display={mine.profile ? <Badge variant="dot" tt="none">{mine.profile}</Badge> : undefined}
-              empty="pick a profile"
-              changed={changed(s, ["jobs", job.key, "profile"])}
-              readOnly={s.readOnly}
-              onCommit={(v) => s.stage(["jobs", job.key, "profile"], v ?? "")}
-            />
-            <ModelHelp about={`Profile of ${job.name}`}>The profile sets which tools the job can use. Only profiles with the required tool appear here.</ModelHelp>
-          </Group>
-        )}
-      </Group>
+              <ModelHelp about={`Profile of ${job.name}`}>The profile sets which tools the job can use. Only profiles with the required tool appear here.</ModelHelp>
+            </Group>
+          )}
+        </Group>
       </>}
       {job.key === "chatroom" && changed(s, ["jobs", job.key, "models"]) && <Alert color="yellow">{CHAT_WARNING}</Alert>}
       <Reasons reasons={s.reasons(`job:${job.key}`)} />
@@ -129,7 +129,7 @@ export function AiModelsView({ staging: s, profileTools, version, resolveEdits }
   const failed = pageRead.error;
   const catalog = catalogRead.data?.read_at ? catalogRead.data : null;
   const allowed: string[] = s.document.allowed ?? [];
-  const rows = entries(catalog ?? { engines: [], models: [] }, allowed);
+  const rows = entries(catalog, allowed);
   const selected = rows.filter((row) => allowed.includes(row.name));
   const profiles = Object.keys(profileTools);
   // The router's own staging: its fields are the document's `router` section.

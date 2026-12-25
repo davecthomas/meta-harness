@@ -292,7 +292,7 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
             <Table.Td>
               <Group gap="xs">
                 <Text fw={600} size="sm">v{v.version}</Text>
-                {v.version === current.version && <Badge size="xs" color="teal" variant="light">active</Badge>}
+                {v.version === current.version && <Badge size="xs" color="teal" variant="dot">active</Badge>}
               </Group>
             </Table.Td>
             <Table.Td>
@@ -314,7 +314,7 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
                     says="Muxxy saves it as a new version, and the next task uses it."
                     cancel="Keep current"
                     size="compact-sm"
-                    variant="light"
+                    variant="default"
                     color="orange"
                     leftSection={<IconArrowBackUp size={14} />}
                     onConfirm={(run) => makeActive(run, v.version)}

@@ -24,7 +24,8 @@ function providerName(id: string): string {
   return PROVIDERS.get(id) ?? id.charAt(0).toUpperCase() + id.slice(1);
 }
 
-function status({ listed, selectable }: Entry): string {
+function status({ listed, selectable }: Entry, catalog: ModelCatalog | null): string {
+  if (!catalog) return "Waiting for the gateway's list";
   if (!listed) return selectable ? "Custom classifier" : "Not in the gateway's list";
   if (listed.status === "retired") return "Retired";
   if (!selectable) return "Unavailable";
@@ -62,19 +63,20 @@ function LastRead({ at }: { at: string }) {
   return <Alert color="yellow">Muxxy last read the gateway's list on {dateTimeWithZone(at)}. Prices and availability may have changed.</Alert>;
 }
 
-function ModelRow({ row, jobs, checked, readOnly, toggle }: {
-  row: Entry; jobs: string[]; checked: boolean; readOnly?: boolean; toggle: () => void;
+function ModelRow({ row, catalog, jobs, checked, readOnly, toggle }: {
+  row: Entry; catalog: ModelCatalog | null; jobs: string[]; checked: boolean; readOnly?: boolean; toggle: () => void;
 }) {
   const { name, listed, kinds } = row;
   const label = listed && !listed.model ? `${name.split("-").map(providerName).join(" ")}, its default model` : name;
-  const state = status(row);
+  const state = status(row, catalog);
   const work = kinds.map((kind) => TYPES[kind]).join(" · ");
   return (
     <div className="model-row">
       <Group gap={4} wrap="nowrap">
         <Checkbox label={label} checked={checked} onChange={toggle} disabled={readOnly || (!row.selectable && !checked)} />
         <ModelHelp about={name}>
-          {listed?.status === "retired" ? "The provider no longer runs this model. You can't add it back after removal." :
+          {!catalog ? "Muxxy can check this name once the gateway's model list arrives." :
+            listed?.status === "retired" ? "The provider no longer runs this model. You can't add it back after removal." :
             !row.selectable ? "Keep this model where you already use it, or choose another. You can't give it to a new job." :
             "Checking this model makes it a choice for the work listed here. It won't change the model a job runs."}
           {jobs.length > 0 && ` Before removing it, change these assignments: ${jobs.join(", ")}.`}
@@ -135,7 +137,7 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
     const all = rows.filter((row) => row.provider === provider);
     const engines = custom.filter((e) => e.provider === provider && (!kind || kind === "classification") && `${provider} ${e.engine} classifier`.toLowerCase().includes(search));
     const listed = all.filter((row) => (!kind || row.kinds.includes(kind)) &&
-      [label, provider, row.name, status(row), row.listed?.status, ...row.kinds.map((k) => TYPES[k])].join(" ").toLowerCase().includes(search));
+      [label, provider, row.name, status(row, catalog), row.listed?.status, ...row.kinds.map((k) => TYPES[k])].join(" ").toLowerCase().includes(search));
     if (!listed.length && !engines.length) return null;
     const names = new Set(all.map((row) => row.name));
     const count = selected.filter((row) => names.has(row.name)).length;
@@ -187,7 +189,7 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
             </Alert>
           )}
           {listed.map((row) => (
-            <ModelRow key={row.name} row={row} jobs={usage.get(row.name) ?? []} checked={allowed.includes(row.name)}
+            <ModelRow key={row.name} row={row} catalog={catalog} jobs={usage.get(row.name) ?? []} checked={allowed.includes(row.name)}
               readOnly={s.readOnly} toggle={() => allowed.includes(row.name) ? remove(provider, new Set([row.name])) : stage([...allowed, row.name])} />
           ))}
           {engines.map(({ engine }) => s.readOnly ? <Text p="sm" size="sm" key={engine}>{engine} takes a custom classifier name.</Text> :
