@@ -79,6 +79,7 @@ export function ClassifierFields(props: {
   const describe = (model: string) => labels.get(`${engineName}:${model}`) ?? model;
   const noEngine = !props.engine.trim();
   const models = engines === null ? null : chosen?.models ?? [];
+  const defaultLabel = chosen?.allowDefault ? labels.get(engineName) : undefined;
   const pickEngine = (engine: string) => {
     if (routesWithoutClassifier(engine)) return props.onEngine(engine, "");
     // Clearing the engine while the list is read: the library's default engine cannot be listed, so the
@@ -133,6 +134,8 @@ export function ClassifierFields(props: {
               readOnly={props.readOnly}
               onModel={props.onModel}
             />
+          ) : defaultLabel && !props.model && !models?.length ? (
+            <Text size="sm">{defaultLabel}</Text>
           ) : (
             <PickedName
               label="Classifier model"

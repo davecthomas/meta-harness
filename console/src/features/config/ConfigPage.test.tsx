@@ -292,12 +292,13 @@ test("unchecking a model in use offers one replacement for the draft and keeps o
   const serve = globalThis.fetch;
   const old = "claude:claude-sonnet-5";
   const next = "openai-responses:gpt-6-sol";
-  const draft = { ...MODELS, router: { ...TIERS, on_exhausted: "fail" }, jobs: { plan: { models: [old] } } };
+  const allowed = ["openai-decisions", old];
+  const draft = { ...MODELS, allowed, router: { ...TIERS, on_exhausted: "fail" }, jobs: { plan: { models: [old] } } };
   const replaced = { ...draft, allowed: ["openai-decisions", next], jobs: { plan: { models: [next] } },
     router: { ...draft.router, tiers: [{ ...TIERS.tiers[0], models: [`harness:pi-lean/${next}`] }] } };
   const preview = vi.fn((body: { replacement?: string }) => respond(body.replacement ? { document: replaced } : { choices: [next] }));
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-    if (url === "/v1/config/ai_models") return respond({ ...VERSION, document: { ...MODELS, jobs: draft.jobs } });
+    if (url === "/v1/config/ai_models") return respond({ ...VERSION, document: { ...MODELS, allowed, jobs: draft.jobs } });
     if (url === "/v1/config/ai-models/preview") return preview(JSON.parse(String(init?.body)));
     return serve(url, init);
   });
@@ -315,7 +316,9 @@ test("unchecking a model in use offers one replacement for the draft and keeps o
   expect(apply.disabled).toBe(true);
   fireEvent.focus(pick);
   fireEvent.change(pick, { target: { value: "gpt" } });
-  fireEvent.click(await dialog.findByRole("option", { name: "OpenAI · gpt-6-sol · No price listed", hidden: true }));
+  fireEvent.click(await dialog.findByRole("option", { name: "OpenAI · gpt-6-sol · No price listed · Adds to allowed models", hidden: true }));
+  expect((pick as HTMLInputElement).value).toBe("OpenAI · gpt-6-sol");
+  expect(dialog.getByText(/Adds to allowed models/, { selector: "strong" })).toBeTruthy();
   fireEvent.click(apply);
   await waitFor(() => expect(box.checked).toBe(false));
   expect(preview).toHaveBeenLastCalledWith({ model: old, replacement: next, document: draft });

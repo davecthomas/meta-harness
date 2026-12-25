@@ -114,6 +114,7 @@ test("every job is a row, its models numbered from the one tried first", async (
   // The classifiers and the coding tiers are on the same page, numbered the same way.
   expect(screen.getByTestId("classifier-0").textContent).toMatch(/^1\..*openai-decisions/);
   expect(screen.getByTestId("classifier-0").textContent).toContain("OpenAI · gpt-6-luna (default) · $0.10 in, $0.00 out / 1M tokens");
+  expect(within(screen.getByTestId("classifier-0")).queryByLabelText("Edit Classifier model")).toBeNull();
   expect(screen.getByTestId("classifier-1").textContent).toContain("Other · jev-latest · $0.042 in, $0.00 out / 1M tokens");
   expect(screen.getByTestId("tier-standard").textContent).toContain("Anthropic · claude-sonnet-5-5 · $4.00 in, $20.00 out / 1M tokens");
   expect(screen.getByText("Coding models, in the order tried")).toBeTruthy();

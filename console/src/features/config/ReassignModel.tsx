@@ -5,7 +5,7 @@ import { useAction } from "../../action";
 import { api, type ModelCatalog } from "../../api";
 import { ActionButton } from "../../components/ActionButton";
 import { Failed } from "../../components/Failed";
-import { modelLabelWithPrice, price } from "./catalog";
+import { modelLabelWithPrice, providerName } from "./catalog";
 import type { Staging } from "./ConfigViews";
 import { CHAT_WARNING, ModelHelp } from "./ModelHelp";
 
@@ -43,17 +43,21 @@ export function ReassignModel({ model, staging, catalog, jobs, onClose }: {
             <Group gap={4} wrap="nowrap" align="end">
               <Select label="Replace with" placeholder="Pick a model" searchable flex={1} miw={0} comboboxProps={{ withinPortal: false }}
                 value={next?.name ?? null} disabled={change.busy} onChange={(value) => { change.clear(); setPicked(value); }}
-                data={available.map((choice) => ({
-                  value: choice.name,
-                  label: modelLabelWithPrice(choice) + (document.allowed.includes(choice.name) ? "" : " · Adds to allowed models"),
-                }))}
+                data={available.map((choice) => ({ value: choice.name, label: `${providerName(choice.provider)} · ${choice.model}` }))}
+                renderOption={({ option }) => {
+                  const choice = available.find((item) => item.name === option.value);
+                  return <span>{choice ? modelLabelWithPrice(choice) : option.label}
+                    {!document.allowed.includes(option.value) && " · Adds to allowed models"}</span>;
+                }}
                 nothingFoundMessage="No matching models" />
               <ModelHelp about="Replace everywhere">
                 Pick an active model that can do all the work listed here. Muxxy adds it to Allowed models if needed.
                 If the same choice appears twice, Muxxy keeps the first one. Coding models keep their harness profiles.
               </ModelHelp>
             </Group>
-            {next && <Text size="sm">Price per 1M tokens: {current && `${price(current)} → `}{price(next)}</Text>}
+            {next && <Text size="sm">{modelLabelWithPrice(next)}
+              {!document.allowed.includes(next.name) && <strong> · Adds to allowed models</strong>}
+            </Text>}
             <Text size="sm">Replace everywhere updates these assignments and removes the old model from Allowed models. Nothing changes until you review and save.</Text>
           </>}
         <Group justify="flex-end">
