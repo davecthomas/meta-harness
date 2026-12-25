@@ -8,7 +8,7 @@
 
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -228,15 +228,15 @@ function runBody(overrides: Record<string, unknown> = {}): Record<string, unknow
 	};
 }
 
-function checkNoteOffer(request: FakeGateway["requests"][number], selected?: string): void {
+function checkNoteOffer(request: FakeGateway["requests"][number], ...noteTools: string[]): void {
 	const tools = request.body.tools as {
 		name: string;
 		description: string;
 		input_schema: { properties: Record<string, unknown>; required?: string[] };
 	}[];
-	assert.deepEqual(tools.filter((t) => t.input_schema.properties?.chat_note).map((t) => t.name), selected ? [selected] : []);
+	assert.deepEqual(tools.filter((t) => t.input_schema.properties?.chat_note).map((t) => t.name).sort(), noteTools.sort());
 	for (const tool of tools) {
-		if (tool.name !== selected) {
+		if (!noteTools.includes(tool.name)) {
 			assert.doesNotMatch(tool.description, /chat note/);
 			continue;
 		}
@@ -607,7 +607,8 @@ test("only a successful review can send a note, separately from its verdict and 
 		}),
 	}));
 	const server = await startServer(gateway.url);
-	const profile = { name: "review", tools: ["update_plan", "submit_review"], max_turns: 4, max_minutes: 1 };
+	// The tools a worker's note goes on take none in a review.
+	const profile = { name: "review", tools: ["update_plan", "edit", "write", "submit_review"], max_turns: 4, max_minutes: 1 };
 	await api(server, "POST", "/run", runBody({ profile, allow_chat_note: true }));
 	const events = await eventsUntilFinished(server, "task-1:0");
 	assert.equal(gateway.requests.length, 2);
@@ -919,7 +920,8 @@ test("a planner can send one private note with its summary without changing the 
 		}) : DONE_TURN,
 	}));
 	const server = await startServer(gateway.url);
-	const profile = { name: "pi-plan", tools: ["read", "create_issue"], max_turns: 10, max_minutes: 5 };
+	// The tools a worker's note goes on take none in planning.
+	const profile = { name: "pi-plan", tools: ["read", "update_plan", "edit", "write", "create_issue"], max_turns: 10, max_minutes: 5 };
 	await api(server, "POST", "/run", runBody({ profile, allow_chat_note: true }));
 	const events = await eventsUntilFinished(server, "task-1:0");
 	assert.equal(gateway.requests.length, 2);
@@ -1059,7 +1061,7 @@ test("the first valid plan note travels only in a private frame, even with share
 	await api(server, "POST", "/run", runBody({ allow_chat_note: true }));
 	const events = await eventsUntilFinished(server, "task-1:0");
 	assert.equal(gateway.requests.length, 4);
-	for (const request of gateway.requests) checkNoteOffer(request, "update_plan");
+	for (const request of gateway.requests) checkNoteOffer(request, "update_plan", "edit", "write");
 	assert.equal(events.at(-1)!.data.status, "FINISHED");
 	assert.deepEqual(events.filter((e) => e.type === "chat_note").map((e) => e.data), [{ text: note }]);
 	assert.equal(events.filter((e) => e.type === "tool_result" && e.data.is_error).length, 1, "only the empty plan fails");
@@ -1089,6 +1091,55 @@ test("the first valid plan note travels only in a private frame, even with share
 	await server.stop();
 	await gateway.close();
 });
+
+for (const { tool, refused, accepted } of [
+	{
+		tool: "edit",
+		refused: { path: "hello.txt", edits: [{ oldText: "absent", newText: "hi" }] },
+		accepted: { path: "hello.txt", edits: [{ oldText: "hello", newText: "hi" }] },
+	},
+	{ tool: "write", refused: { path: "hello.txt/inside", content: "hi there\n" }, accepted: { path: "hello.txt", content: "hi there\n" } },
+]) {
+	test(`a worker's note goes with its first ${tool} that succeeds, and pi never sees it`, async () => {
+		const steps = [{ step: "Greet", status: "done" }];
+		const call = (name: string, input: Record<string, unknown>, chat_note: string) =>
+			turn({ finish_reason: "tool_use", token: "private-replay", tool_calls: [{ id: name, name, input: { ...input, chat_note } }] });
+		const turns = [
+			call(tool, refused, "private-refused"),
+			call(tool, accepted, "private-accepted"),
+			call("update_plan", { steps }, "private-second"),
+		];
+		const gateway = await startGateway((n) => ({ body: turns[n - 1] ?? DONE_TURN }));
+		const sessions = mkdtempSync(join(tmpdir(), "harness-test-sessions-"));
+		const server = await startServer(gateway.url, { SESSION_DIR: sessions });
+		writeFileSync(join(server.workspace, "hello.txt"), "hello there\n");
+		await api(server, "POST", "/run", runBody({ allow_chat_note: true }));
+		const events = await eventsUntilFinished(server, "task-1:0");
+
+		assert.equal(gateway.requests.length, 4);
+		for (const request of gateway.requests) checkNoteOffer(request, "update_plan", "edit", "write");
+		const declared = (gateway.requests[0]!.body.tools as { name: string; input_schema: Record<string, unknown> }[]).find((t) => t.name === tool)!;
+		assert.deepEqual(Object.keys(declared.input_schema.properties as object), [...Object.keys(accepted), "chat_note"], "pi's own fields stay");
+		assert.deepEqual(declared.input_schema.required, Object.keys(accepted));
+
+		assert.deepEqual(events.filter((e) => e.type === "chat_note").map((e) => e.data), [{ text: "private-accepted" }]);
+		assert.deepEqual(events.filter((e) => e.type === "tool_call").map((e) => e.data.args), [refused, accepted, { steps }]);
+		assert.deepEqual(events.filter((e) => e.type === "tool_result").map((e) => e.data.is_error), [true, false, false]);
+		assert.deepEqual(events.filter((e) => e.type === "file_changed").map((e) => e.data), [{ path: "hello.txt", tool }]);
+		assert.equal(readFileSync(join(server.workspace, "hello.txt"), "utf8"), "hi there\n");
+
+		const visible = events.filter((e) => e.type !== "chat_note");
+		const saved = readdirSync(sessions, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".jsonl"));
+		assert.ok(saved.length > 0);
+		const kept = [
+			visible, await api(server, "GET", "/record"), await api(server, "GET", "/status"), gateway.requests, server.output(),
+			...saved.map((f) => readFileSync(join(sessions, f), "utf8")),
+		];
+		assert.doesNotMatch(JSON.stringify(kept), /private-/);
+		await server.stop();
+		await gateway.close();
+	});
+}
 
 test("an unsolicited note stays private and reattaching cannot opt a session in", async () => {
 	const input = { steps: [{ step: "Read the code", status: "done" }], chat_note: "private-off" };

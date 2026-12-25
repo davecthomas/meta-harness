@@ -186,11 +186,11 @@ No model decides whether a paraphrase is safe to copy. A speaker with mixed sour
 ### What a run sends
 
 Give the sender one optional field, `chat_note`, on a call it already makes.
-In `images/harness-pi/extension/owned-tools.ts`, `offerChatNote` adds it to the first matching tool below:
+In `images/harness-pi/extension/owned-tools.ts`, `offerChatNote` adds it to the tools of the first matching role below:
 
 - Planners use `plan_summary`, which comes with `create_issue`. Keep notes out of issue drafts.
 - Plan, document and pull request reviewers use `submit_review`.
-- Workers use `update_plan` on their checklist.
+- Workers use `update_plan`, `edit` or `write`.
 
 Use this instruction in the tool description when the owner opts in:
 
@@ -690,7 +690,7 @@ Use fake model answers, service clients and clocks. Check each rule alone and th
 - Migrate an existing database twice. Check owner rules on all seven tables before turning agents on.
   Restart and roll back Chatroom alone. Check the edge route, both service slots and sandbox isolation.
 - Stop Chatroom. Plan, code, review and merge a sample task as before. No other page waits for Chatroom. Its left-nav entry still opens the retry view.
-- Send a planner note with `plan_summary`, a worker note with `update_plan` and a reviewer note with `submit_review`.
+- Send a planner note with `plan_summary`, a worker note with `update_plan`, `edit` or `write` and a reviewer note with `submit_review`.
   Check the summary, gaps, checklist, findings and verdict stay intact.
   Omit the field, break its format and exceed its limit. The run needs no extra tool call, model turn or task retry.
   Reuse a tool call ID. Fail the first call, then send two valid notes. Only the first successful call's note leaves pi.

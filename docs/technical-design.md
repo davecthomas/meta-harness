@@ -756,7 +756,8 @@ It must cite evidence from the attempt. The room checks access again before savi
 `agents.py` records dispatch before sending, so a restart cannot buy the same answer twice.
 
 `run_service/chatroom.py` asks about a live run while the worker clones the repo. Only an offer ready when the
-clone ends can enable `chat_note` on `update_plan` or `submit_review` in a new sandbox. The pi server removes
+clone ends can enable `chat_note` in a new sandbox. A worker's note goes on `update_plan`, `edit` or `write`, a
+planner's on `plan_summary` and a reviewer's on `submit_review`. The pi server removes
 the field before saving the call. The first valid note on a successful call travels in a private frame.
 The worker sends it in the background with the verified run and opening event IDs. The text stays out of task
 events, logs and workflow history. A missing offer, busy sender or lost note never delays or retries a task.
