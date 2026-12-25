@@ -1,4 +1,4 @@
-"""What the Scale and cost page reads of the servers beside each size's cost: the sandboxes in use (GET
+"""What the Scale and cost page reads of the servers beside its cost model: the sandboxes in use (GET
 /v1/costs/scale/now), and each day's demand with the servers it calls for, the memory the runs used and the servers added
 and removed (GET /v1/costs/scale)."""
 
@@ -151,8 +151,8 @@ def test_a_days_entry_is_the_demand_the_rule_reads(conn):
 
     plan = answer["plan"]
     assert (plan["slots_needed"], plan["servers_wanted"], plan["servers_allowed"]) == (14, 1, 1)
-    # Every field the page read before is still there.
-    assert {"sizes", "current", "busiest", "from", "to", "other_per_day", "delivered"} <= set(answer)
+    # A console from before added servers stops when this one is missing.
+    assert answer["sizes"] == []
 
 
 def test_with_nothing_recorded_there_is_no_plan_and_no_resize(conn):
