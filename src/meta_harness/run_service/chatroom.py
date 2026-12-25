@@ -48,7 +48,7 @@ def check(request: HarnessRequest) -> asyncio.Task[Offer | None] | None:
 
 
 def ready(checking: asyncio.Task[Offer | None] | None) -> Offer | None:
-    """Take the answer already in memory when the clone ends. Never consult a late answer."""
+    """Use consent known at sandbox start. Chatroom can still check the finished work if consent arrives later."""
     if checking is None or not checking.done() or checking.cancelled():
         return None
     return checking.result()

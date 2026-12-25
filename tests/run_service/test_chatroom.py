@@ -80,14 +80,10 @@ class Run:
 def run(monkeypatch: pytest.MonkeyPatch) -> Run:
     run = Run()
 
-    async def clone(*args: object) -> None:
-        # In these tests the clone finishes after a fast offer. A slow offer test holds it explicitly.
-        await asyncio.gather(*passes.running(chatroom.HANDOFF))
-
     monkeypatch.setenv("MH_SERVICE_KEY", "service")
     monkeypatch.setattr(clients, "chatroom", lambda: run)
     monkeypatch.setattr(activities.run_grants, "gateway_key", lambda: "gateway")
-    monkeypatch.setattr(activities, "_clone", clone)
+    monkeypatch.setattr(activities, "_clone", AsyncMock())
     monkeypatch.setattr(activities, "_lease", AsyncMock(return_value=run.box))
     monkeypatch.setattr(activities, "_guidance", AsyncMock(return_value=""))
     monkeypatch.setattr(activities, "_issue_grant", AsyncMock(return_value="grant"))
@@ -157,7 +153,29 @@ async def test_recovering_a_finished_run_never_offers_or_delivers_its_note_again
     run.note.assert_awaited_once_with(OFFER, NOTE)
 
 
-async def test_a_late_offer_is_lost_even_if_the_next_start_reuses_the_run_id(
+async def test_an_offer_after_checkout_can_still_reach_the_new_sandbox(
+    run: Run, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    leasing = asyncio.Event()
+
+    async def during_setup(*args: str) -> Offer:
+        await leasing.wait()
+        return OFFER
+
+    async def lease(*args: object, **kwargs: object) -> sandbox.Sandbox:
+        leasing.set()
+        await asyncio.gather(*passes.running(chatroom.HANDOFF))
+        return run.box
+
+    monkeypatch.setattr(activities, "_lease", lease)
+    run.offer.side_effect = during_setup
+    await run.run()
+    await passes.settled()
+    assert run.body["allow_chat_note"] is True
+    run.note.assert_awaited_once_with(OFFER, NOTE)
+
+
+async def test_an_offer_after_sandbox_start_never_carries_over_to_a_reused_run_id(
     run: Run, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     started, held = asyncio.Event(), asyncio.Event()

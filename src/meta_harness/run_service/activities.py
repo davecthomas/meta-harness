@@ -468,7 +468,7 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
     await _end_stopped(tag, request, ref, progress)
     if progress.get("finished"):
         return await _go_on_from_end(tag, request, ref, image, progress)
-    offer = None
+    checking = None
     if request.repo:
         fresh = info.attempt == 1 and not progress.get("started") and not progress["last_event_id"]
         checking = chatroom.check(request) if fresh else None
@@ -491,7 +491,6 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
                 else None,
             ),
         )
-        offer = chatroom.ready(checking)
         if request.task_id and not request.branch and not request.from_run:
             # The fix of a document Muxxy read from an epic, an issue or an upload adds it as a file: its first commit
             # holds the document as Muxxy read it, the task's seed, made here by the control plane
@@ -562,8 +561,8 @@ async def run_harness(request: HarnessRequest) -> HarnessResult:
             keep = _keep_start if box.created else partial(_keep_start, same_server=True)
             await _beating(progress, keep(tag, request, ref, int(progress["disk_limit_gb"])))
         async with harness_client.client(box) as client:
-            if not box.created:
-                offer = None
+            # The tool list freezes at POST /run, not when the checkout finishes.
+            offer = chatroom.ready(checking) if box.created else None
             reattached = await _start_or_reattach(
                 client, tag, request, grant_key, progress, box.url, told, allow_chat_note=offer is not None
             )
