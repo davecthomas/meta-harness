@@ -200,7 +200,7 @@ def entries(app: FastAPI, service: str) -> list[dict[str, Any]]:
         entry = _entry_of(one)
         if not isinstance(entry, Spoken):
             continue
-        for method in sorted(one.methods - {"HEAD", "OPTIONS"}):
+        for method in sorted((one.methods or set()) - {"HEAD", "OPTIONS"}):
             found.append(
                 {
                     "id": f"{service}.{one.endpoint.__name__}",
