@@ -120,6 +120,8 @@ server makes the change, so it always starts from the active version:
    - The new model joins `allowed`, and the old one leaves it.
 3. The answer is the saved version. A refusal lists each reason beside the row it is about, and saves nothing. For
    example, `one_provider` refuses a swap that leaves a pull request with no second model of its author's provider.
+   The same checks refuse a change that leaves a required kind with no model, as Part 1 does. Removing the last
+   embedding model is one such change.
 
 The change is one version with a `config_changed` event, so Make active on the version before undoes it. That is
 refused only when it would use a retired model the active version does not already use, as Part 1's check does.

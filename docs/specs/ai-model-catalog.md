@@ -9,6 +9,9 @@ classifiers. It leaves the other kinds out.
 The sysadmin turns a provider off, and none of its models stay allowed. For a provider left on, they check models one
 by one. Each provider has Select all and Deselect all.
 
+A save cannot leave a required kind with no model. Muxxy needs at least one text model, one embedding model, one
+voice model and one classifier.
+
 Every job, coding tier and classifier then picks from that one list. What exists, what it costs and whether its
 provider still serves it come from the HTTP Gateway, the service that makes the calls.
 
@@ -167,6 +170,10 @@ away.
   - the save adds a name to `allowed` that is retired or not in the catalog. An engine whose models the catalog can't
     know, such as `openai-compatible`, takes any name. That name is a classifier model, and the wrong kind for every
     other job.
+  - a required kind would have no allowed model left. "Muxxy needs at least one embedding model. Leave one on." The
+    same sentence names text, voice or classifiers. Voice is the `speech` catalog. A model counts for each kind it
+    does. A deprecated model counts. A retired model does not. With no catalog kept, this check waits, because the
+    kinds are not known yet.
 - **A retired model already in use never blocks another change.** A sysadmin who must turn off a job or drop a failing
   provider can save that at once. `ai_models.check` compares the document with the active version. `store.check` and
   `store.rollback` pass that version in. `others` stays the other kinds' documents, as it does now. Make active is
@@ -204,6 +211,8 @@ Muxxy uses. A video model, or any other kind, is not on it.
 - The page stores no separate provider flag. A provider is on when at least one of its models is allowed.
 - Turning a provider off, or clearing a model a job still uses, is refused until that job names another allowed model.
   The reason names the job.
+- The last allowed model of a required kind cannot be cleared. Turning that provider off, Deselect all, or clearing
+  that checkbox leaves it on and shows the reason under the list. The save refuses the same change.
 - The model list can be searched. A classifier engine that can run its own default model is a checkbox in its
   provider's block: "OpenAI Decisions, its default model". The shipped classifier is one of these.
 - An engine whose models the catalog can't know has a block where the name is typed. A typed name is offered only to
@@ -224,7 +233,8 @@ Muxxy uses. A video model, or any other kind, is not on it.
 `GET /v1/config/catalog` serves the kept catalog, its versions and `read_at`. It joins `OPEN_CONFIG`, as the lists it
 replaces are open to every user.
 
-Help's "For the sysadmin: AI models" (`console/src/features/help/topics.ts`) describes the provider switches and the one list.
+Help's "For the sysadmin: AI models" (`console/src/features/help/topics.ts`) describes the provider switches, the one
+list, and that each required kind keeps one model.
 
 ## Order
 
@@ -259,6 +269,9 @@ zero-cost check serves the same one.
   kept row as it was. A first answer that lacks one of those kinds is not stored.
 - A save that adds a retired model, uses a model that is not allowed, or uses one of the wrong kind is refused, and
   the reason names the job. A deprecated model saves.
+- A save that leaves no text model, no embedding model, no voice model or no classifier is refused, and the reason
+  names the kind. A retired model does not count as that one. A deprecated model does. With nothing kept, the check
+  waits.
 - With a retired model already in use, a save that changes another job passes. A save that adds the retired model to
   another job doesn't. Make active of a version that uses a retired model the active version does not use is refused.
   Make active of a version that uses only that same retired model passes.
@@ -277,4 +290,5 @@ zero-cost check serves the same one.
   `config/models.py` and `costs/compare.py` for Other harnesses. `classifiers.py` is not an exception.
 - Console: the blocks group by provider. The switch, Select all and Deselect all change that provider's checkboxes. A
   job's picker offers only allowed models of its kind. A retired model, an unpriced model, and a kind Muxxy does not
-  use are never offered. No per-job allowed list is drawn.
+  use are never offered. No per-job allowed list is drawn. Clearing the last model of a required kind leaves it on
+  and shows the reason.
