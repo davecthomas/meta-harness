@@ -160,6 +160,26 @@ def test_with_nothing_recorded_there_is_no_plan_and_no_resize(conn):
     assert answer["plan"] is None and answer["resizes"] == []
     assert answer["demand"]["days_recorded"] == 0 and answer["demand"]["came_from"] == []
     assert answer["memory"] == {"runs": 0, "most_bytes": None, "kept_bytes": 8 * GB, "at_limit": 0}
+    assert answer["headroom"] is None
+
+
+def test_headroom_is_served_from_the_days_the_page_draws_and_the_limit_it_counts_against(conn, monkeypatch):
+    # Before the 7 days the figure reads, so the demand chart draws it and headroom leaves it out.
+    record(conn, date(2026, 12, 3), 11)
+    record(conn, date(2026, 12, 9), 2, 1)
+    record(conn, date(2026, 12, 10), 6)
+    # Nine minutes of 12, a burst too short for the rule's ten.
+    record(conn, date(2026, 12, 8), 12, minutes=9)
+    answer = _answer(conn)
+    assert max(day["demand"] for day in answer["demand"]["days"]) == 11
+    # Six of the 12 that Task sandboxes in use counts against. All were free on the 8th, 75% on the 9th, 50% on the 10th.
+    assert vm_use.now(conn)["limit"] == 12
+    assert answer["headroom"] == {"percent": 50.0, "busiest": 6, "room": 12, "days": 7, "low": False, "per_day": -25.0}
+
+    monkeypatch.setattr(sizing, "rule", lambda: sizing.Rule(minutes=10, repeat_days=2, days=28, spare_percent=150))
+    assert _answer(conn)["headroom"]["low"] is True
+    monkeypatch.setattr(vm_use.store, "max_parallel", lambda: 19)
+    assert (_answer(conn)["headroom"]["room"], vm_use.now(conn)["limit"]) == (19, 19)
 
 
 def test_memory_counts_the_runs_with_a_peak_and_those_at_their_limit(conn):
