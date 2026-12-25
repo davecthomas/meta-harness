@@ -5763,6 +5763,10 @@ both raises an error.
   on by one; the daily average moves by that over the days; the month at the trend moves by the slope times 30 over
   the bucket's days. The cost per delivered task moves at the slope through each bucket's cost per merged task, over
   the buckets with one. Under half a cent either way reads Flat.
+  - The arrow is one part, `Rate` in `console/src/components/StatTile.tsx`, which a tile draws from its `rate`. A
+    figure counted over days carries it, and a count of right now carries none. Headroom on Scale and cost draws the
+    same arrow with green and red turned around, since more headroom is the good way. A rate that would be written as
+    zero reads Flat, whatever the figure is counted in.
 - **Cost chart views:** the cost chart opens as stacked areas, and the buttons under it switch to stacked bars or a
   table; the browser keeps the pick. The filters name themselves inside their fields, which leaves out a row of labels.
 - **Changes of the servers:** both cost charts and the demand chart on Scale and cost draw a line at each change of the
@@ -5811,6 +5815,18 @@ both raises an error.
   page counts the wait up itself. While the scheduler drains, it says who set the drain, why and until when. One line
   says the most memory a run used of what is kept for it and how many
   sandboxes reached their own limit (`memory`, from `scheduler.sandbox_slot`).
+- **Headroom:** the first figure of that row (`costs/headroom.py`, served as `headroom` on `GET /v1/costs/scale`) is the
+  share of task sandboxes still free when work wanted the most in the last 7 days. It is the highest demand of those
+  days against the most that may be alive now, the limit the count beside it reads. The tile says both: "92%" and
+  "Busiest in 7 days: 1 of 12".
+  - It reads the days the demand chart draws, so a burst shorter than the rule's minutes leaves it as it was. Work that
+    wanted more than fits leaves 0%, and the tile says "15 wanted, 12 fit".
+  - The number is red once the room no longer holds the busiest and the spare Muxxy keeps (`sizing.with_spare`, the
+    count the servers are sized by), or once none is free.
+  - Its arrow is the slope of the line that best fits each day's free share of that day's own room, in percent per day
+    (`series.slope`). A day's own room counts there, so an added server shows as headroom that rises. More headroom is
+    the good way: a rising arrow is green and a falling one red, the reverse of a cost.
+  - With no recorded day among the 7, or no limit to read, the server sends none and the row has no such tile.
 - **Servers added and removed** (`ScaleChanges.tsx`, served as `resizes`, `costs/resizes.py`) lists what was asked for
   and each change of the servers in the last 90 days: "Added Server 1", "Removed Server 2" or "Replaced Server 1 with
   Server 3", with who asked and how it went. An ask and the change it led to are one line. A change of the main server's

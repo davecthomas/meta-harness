@@ -204,7 +204,7 @@ from meta_harness.planner import (
     shipped,
     filings,
 )
-from meta_harness.planner import muxxy_devs
+from meta_harness.planner import gateway_version_api, muxxy_devs
 from meta_harness.planner import milestones, notices
 from meta_harness.planner import refs as ref_rule
 from meta_harness.planner import pickup_api, plan_waits
@@ -243,7 +243,7 @@ from meta_harness.health import store as health_store
 from meta_harness.health import settings as health_settings
 from meta_harness.tasks import kinds as task_kinds
 from meta_harness.tasks.client import TaskApiError, TaskClient
-from meta_harness import spend
+from meta_harness import spend, spoken
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -4300,6 +4300,7 @@ def create_app(
     narratives.register(app, operator, load, narratives.Narratives(tasks, events, narrative_writer))
     needs.register(app, operator, tasks, events)
     outside_api.register(app, operator, tasks)
+    gateway_version_api.register(app, operator, gateway_transport)
 
     async def start_goal(fields: dict, who: str, record: start_items.Record) -> dict:
         """Creates a goal as POST /v1/goals does, for one started from another goal's items."""
@@ -4328,5 +4329,6 @@ def create_app(
             return cost_facts.task_facts(conn, found, ends)
 
     app.state.harvest_costs = costs_api.register(app, operator, events, tasks, goal_or_none, task_facts)
+    spoken.register(app, "planner")
 
     return app

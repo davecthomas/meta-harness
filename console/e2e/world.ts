@@ -411,6 +411,8 @@ const SCALE = {
       { at: "2026-11-24T12:00:00Z", machine_type: "e2-highmem-16", slots: 22, label: "3 servers, 22 task sandboxes", short: "3 servers", change: "1 server, 8 task sandboxes to 3 servers, 22 task sandboxes" },
     ],
   },
+  // The last 7 of those days: 14 wanted at the busiest, of the 22 there are now, and more free each day since.
+  headroom: { percent: 36.36, busiest: 14, room: 22, days: 7, low: false, per_day: 6.01 },
   memory: { runs: 2400, most_bytes: 2.9 * GB, kept_bytes: 8 * GB, at_limit: 3 },
   resizes: [
     { at: "2026-12-01T12:00:00Z", added: [], removed: ["Server 2"], machine_type: "e2-highmem-16", from_machine_type: "e2-highmem-16", slots: null, asked_by: "auto-scaling", outcome: null, tries: 0 },
@@ -465,6 +467,7 @@ export function answer(world: World, url: URL): unknown {
   if (path === "/v1/outside") return { down: world === "outage" ? [DOWN] : [], checked_at: NOW };
   if (path === "/v1/kill-switch") return { engaged: false, draining: false, changed_by: "x", reason: null, changed_at: NOW, running: 0 };
   if (path === "/v1/version") return { version: "1.0.0", commit: "abc1234" };
+  if (path === "/v1/version/gateway") return { gateway: "3.2.0", library: "4.22.0" };
   // The planner serves held work apart from what needs a person (needs.py): in an outage, every need here is
   // about held work, so it is served as waiting, with the system that holds it.
   if (path === "/v1/needs") return world === "outage" ? { needs: [], waiting: needs(world).map((n) => ({ ...n, key: `waiting:${n.key}`, asks: "", held_by: SYSTEM })) } : { needs: needs(world) };

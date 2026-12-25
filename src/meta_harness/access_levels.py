@@ -142,7 +142,8 @@ TABLE: dict[str, dict[str, str]] = {
     CHATROOM: _row(CHANGE, CHANGE, CHANGE),
     # The kill switch (/v1/kill-switch): the banner says it is on and who can lift it.
     KILL_SWITCH: _row(CHANGE, READ, READ),
-    # Deploys: the version and commit a person runs (GET /v1/version), which main's public history explains.
+    # Deploys: the version and commit a person runs (GET /v1/version), which main's public history explains, and the
+    # HTTP Gateway's version (GET /v1/version/gateway), whose repo is public too.
     VERSION: _row(READ, READ, READ),
     # Deploys: the version, the commit and the edge's revision (/v1/admin/deploys). The repo and its deploy runs are
     # public, and every page's footer shows the version and commit.
