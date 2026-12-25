@@ -162,6 +162,10 @@ With changes staged on the page, the button first asks to save or discard them, 
 - **Each day,** the same workflow compares the pinned image's catalog with the newest one's. The issue it opens gains
   a list, "Models that change": each text, embedding, classifier or speech model that became deprecated or retired,
   with its date and replacement. It marks the ones the shipped files name.
+- **Before the merge,** the issue tells the person taking the update: "Compare Models that change with
+  Configuration → AI models. Check every job, coding tier and classifier, even for models the shipped files
+  don't name. A model the new image retires can stop work as soon as you merge."
+  The workflow checks files, not the deployment's saved choices. Inbox alerts use the running image.
 - The daily job never fails on a retired model. A failure there would stop the step that opens the issue, so nobody
   would hear of the new gateway. `smoke` stays as it is for the same reason.
 
@@ -215,3 +219,5 @@ console/src/features/help/topics.ts, deploy/shipped_models.py, .github/workflows
   returns no scores. A later successful search rebuilds the missing vectors, then the next search reuses them.
 - `shipped_models.py` fails on a retired model in each of the three files, and warns on a deprecated one and on any in
   `other_harnesses.json`. The daily job opens its issue when a shipped model is retired.
+- Compare two sample catalogs where the new one retires a model absent from the shipped files. The issue
+  lists it and tells the operator to check AI models before the merge step.
