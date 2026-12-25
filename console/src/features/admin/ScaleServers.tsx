@@ -105,9 +105,10 @@ function ServerButton({ server, autoscale: { goes, waits, on }, onStarted }: { s
 
 // Add a server, with what one more holds and costs. Where the limit or Machine prices has no room for one, why, with the
 // button that changes it.
-function AddServer({ autoscale: { server, room_for_one: fits, limit, on }, onStarted, onChangeLimit }: Changes & { autoscale: AutoscaleStanding }) {
+function AddServer({ autoscale: { server, room_for_one: fits, limit, on, waits }, onStarted, onChangeLimit }: Changes & { autoscale: AutoscaleStanding }) {
   if (!useMayChange()) return null;
-  if (!server) return <Group gap="sm" data-testid="scale-add"><OpenMachinePrices /><Text size="sm">{NO_TYPE_SAID}</Text></Group>;
+  // While work needs one, the Auto-scaling box says this.
+  if (!server) return waits === "no_type" ? null : <Group gap="sm" data-testid="scale-add"><OpenMachinePrices /><Text size="sm">{NO_TYPE_SAID}</Text></Group>;
   if (!fits)
     return (
       <Group gap="sm" data-testid="scale-add">

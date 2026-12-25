@@ -320,11 +320,17 @@ test.each<[string, boolean, string]>([
   expect(sent).toEqual([]);
 });
 
-test("with no machine type that fits, the box and Add a server both open Machine prices", async () => {
-  showScaling({ on: true, waits: "no_type", more: 1, server: null, up_to: 0, room_for_one: false });
-  await screen.findByTestId("scale-add");
-  const links = screen.getAllByRole("link", { name: "Open Machine prices" });
-  expect(links.map((link) => link.getAttribute("href"))).toEqual(["/config?kind=machine_prices", "/config?kind=machine_prices"]);
+test.each<[string, AutoscaleStanding["waits"], string]>([
+  ["the Auto-scaling box, while work needs a server", "no_type", "scale-autoscale"],
+  ["the place of Add a server, while it needs none", "", "scale-add"],
+])("with no machine type that fits, the page says so once, with the way to add one: in %s", async (_, waits, at) => {
+  showScaling({ on: true, waits, more: waits ? 1 : 0, server: null, up_to: 0, room_for_one: false });
+  const place = within(await screen.findByTestId(at));
+  await screen.findByRole("region", { name: "Main server" });
+  expect(screen.getAllByText("No machine type in Machine prices holds 1 to 8 task sandboxes.")).toHaveLength(1);
+  expect(screen.getAllByRole("link", { name: "Open Machine prices" })).toHaveLength(1);
+  expect(place.getByText("No machine type in Machine prices holds 1 to 8 task sandboxes.")).toBeTruthy();
+  expect(place.getByRole("link", { name: "Open Machine prices" }).getAttribute("href")).toBe("/config?kind=machine_prices");
   expect(screen.queryByRole("button", { name: "Add a server" })).toBeNull();
   await screen.findByRole("switch", { name: "Auto-scaling" });
   expect(screen.queryByTestId("scale-up-to"), "the limit holds no server nothing is known of").toBeNull();
