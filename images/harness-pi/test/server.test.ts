@@ -244,7 +244,7 @@ function checkNoteOffer(request: FakeGateway["requests"][number], ...noteTools: 
 		assert.ok(!tool.input_schema.required?.includes("chat_note"));
 		assert.ok(tool.description.endsWith(
 			"If you made a design choice, found a surprise or have a question worth keeping, add a chat note. " +
-			"Say what happened and why it matters. Skip routine progress. Never make another call just to send a note.",
+			"Say what happened and why it matters. Skip routine progress. Send at most one note in a run. Never make another call just to send a note.",
 		));
 	}
 }

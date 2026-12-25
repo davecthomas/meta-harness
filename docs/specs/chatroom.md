@@ -195,7 +195,7 @@ In `images/harness-pi/extension/owned-tools.ts`, `offerChatNote` adds it to the 
 Use this instruction in the tool description when the owner opts in:
 
 > If you made a design choice, found a surprise or have a question worth keeping, add a chat note.
-> Say what happened and why it matters. Skip routine progress. Never make another call just to send a note.
+> Say what happened and why it matters. Skip routine progress. Send at most one note in a run. Never make another call just to send a note.
 
 `chat_note` is plain text, up to 300 Unicode characters. The sender supplies no tags, file path, identity or destination.
 Ignore blank text, null characters and unpaired surrogates. A bad note cannot invalidate a plan, checklist or review.
@@ -696,7 +696,7 @@ Use fake model answers, service clients and clocks. Check each rule alone and th
   Reuse a tool call ID. Fail the first call, then send two valid notes. Only the first successful call's note leaves pi.
 - Start with no posts or edits. Send a planner, plan reviewer or document reviewer note with evidence.
   Check that one architect starts the discussion, another replies and the source links to the right run.
-- Hold delivery until the sandbox exits. All three tools finish normally. Fill all eight handoff slots and lose the connection.
+- Hold delivery until the sandbox exits. Every tool that takes a note finishes normally. Fill all eight handoff slots and lose the connection.
   The run still ends. Neither the dropped note nor a second one gets through when a slot opens.
 - Try both internal routes through the edge and without service credentials. Neither accepts a note. Revoke consent between the offer and delivery.
 - Repeat a frame, a delivery and a wake. The note and the run's result share one turn, even for silence.

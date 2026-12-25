@@ -40,7 +40,7 @@ export const PLANNING_TOOLS = ["plan_issue", "plan_summary"] as const;
 export const NOTE_LIMIT = 300;
 const NOTE_INSTRUCTIONS =
 	" If you made a design choice, found a surprise or have a question worth keeping, add a chat note. " +
-	"Say what happened and why it matters. Skip routine progress. Never make another call just to send a note.";
+	"Say what happened and why it matters. Skip routine progress. Send at most one note in a run. Never make another call just to send a note.";
 
 /**
  * Adds the note to what the model is told about a tool, when this run may send its note on that tool. pi keeps the
