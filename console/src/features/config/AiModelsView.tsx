@@ -7,12 +7,13 @@ import { ErrorAlert, SectionTitle } from "../../components/ui";
 import { number } from "../../display";
 import type { AiModelJob } from "./api";
 import { AllowedModels } from "./AllowedModels";
-import { choices, entries, hasCodingLimit } from "./catalog";
+import { choices, entries, hasCodingLimit, modelLabelWithPrice } from "./catalog";
 import { classifierList } from "./ClassifierFields";
 import { changed, Reasons, type Staging } from "./ConfigViews";
+import { ModelDescription } from "./ModelDescription";
 import { ModelField } from "./ModelField";
 import { CHAT_WARNING, CODING_HELP, ModelHelp, modelLabel } from "./ModelHelp";
-import { ModelSelection, useModelLabels } from "./ModelSelection";
+import { ModelSelection, useCatalogModels } from "./ModelSelection";
 import { Replacements } from "./Replacements";
 import { jobReasonTargets, move } from "./staging";
 import { TiersView } from "./TiersView";
@@ -30,9 +31,10 @@ function JobModels({ job, staging: s, offered, profiles }: {
   job: AiModelJob; staging: Staging; offered: string[] | null; profiles: string[];
 }) {
   const [open, setOpen] = useState(false);
-  const labels = useModelLabels();
+  const catalog = useCatalogModels();
   const mine: { models?: string[]; profile?: string } = s.document.jobs?.[job.key] ?? {};
   const models = mine.models ?? [];
+  const fixed = !job.fallback && catalog.get(models[0]);
   const was: string[] = s.original.jobs?.[job.key]?.models ?? [];
   const set = (next: string[]) => s.stage(["jobs", job.key, "models"], next);
   const full = !job.many && models.length >= 1;
@@ -58,7 +60,10 @@ function JobModels({ job, staging: s, offered, profiles }: {
       </Group>
       {!job.fallback && <Text size="sm" c="dimmed">{NO_FALLBACK}</Text>}
       {open && <Text size="sm">{job.does}</Text>}
-      {open && !job.fallback && labels.has(models[0]) && <Text size="sm">{labels.get(models[0])}</Text>}
+      {open && fixed && <div>
+        <Text size="sm">{modelLabelWithPrice(fixed)}</Text>
+        <ModelDescription model={fixed} compact />
+      </div>}
       {open && job.fallback && <>
         {job.many && <Group gap={4}><Text size="sm" c="dimmed">First choice and fallbacks</Text><ModelHelp about={`Fallback order for ${job.name}`}>{ORDER}</ModelHelp></Group>}
         {models.map((model, i) => {
@@ -153,7 +158,7 @@ export function AiModelsView({ staging: s, profileTools, version, resolveEdits }
       {!!page?.to_replace?.length && <Replacements key={version} rows={page.to_replace} allowed={s.original.allowed ?? []}
         readOnly={s.readOnly} resolveEdits={resolveEdits} />}
       {!catalogRead.loading && <AllowedModels staging={s} catalog={catalog} rows={rows} selected={selected} />}
-      <SectionTitle>{modelLabel("Models for each job", "Open a job to change its models. The summary shows the order Muxxy tries them. Closing a job keeps your edits until you save or discard them.")}</SectionTitle>
+      <SectionTitle>{modelLabel("Models for each job", "Open a job to change its models. The summary shows the order Muxxy tries them. Choose More to read about a model without selecting it. Provider page opens in a new tab when a link is available. Closing a job keeps your edits until you save or discard them.")}</SectionTitle>
       <Paper withBorder>
         {page?.jobs?.map((job) => (
           <JobModels key={job.key} job={job} staging={s} offered={catalog ? choices(selected, job.catalog) : null}

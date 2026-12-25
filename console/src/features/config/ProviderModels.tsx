@@ -3,10 +3,12 @@ import { Button, Group } from "@mantine/core";
 import { sortRows, type SortState } from "../../components/sort";
 import { DataTable } from "../../components/ui";
 import { rate, type Entry } from "./catalog";
-import { ModelHelp } from "./ModelHelp";
+import { hasDescription } from "./ModelDescription";
+import { ModelHelp, modelLabel } from "./ModelHelp";
 
 const costs = ["input_per_1m", "output_per_1m"] as const;
 type Cost = typeof costs[number];
+const DESCRIPTION_HELP = "Choose More to read the full description and see any link to the model. Provider page opens that link in a new tab. Choose Less to collapse the details.";
 
 // The gateway has no release dates. Compare version numbers only within the same family.
 function byFamily(a: Entry, b: Entry): number {
@@ -18,7 +20,7 @@ function byFamily(a: Entry, b: Entry): number {
 }
 
 export function ProviderModels({ provider, rows, children }: {
-  provider: string; rows: Entry[]; children: (row: Entry) => ReactNode;
+  provider: string; rows: Entry[]; children: (row: Entry, showDescription: boolean) => ReactNode;
 }) {
   const [sort, setSort] = useState<SortState | null>(null);
   const by = costs.find((key) => key === sort?.column);
@@ -40,12 +42,15 @@ export function ProviderModels({ provider, rows, children }: {
       {sort && <Button size="compact-xs" variant="default" onClick={() => setSort(null)}>Default order</Button>}
     </Group>
   );
+  const showDescription = rows.some(({ listed }) => hasDescription(listed));
+  const beforeCosts = showDescription ? [model, modelLabel("Description", DESCRIPTION_HELP), "Type"] : [model, "Type"];
+  const unsorted = beforeCosts.map(() => undefined);
   return (
-    <div className="provider-models">
-      <DataTable minWidth={0} head={[model, "Type", "Input cost", "Output cost", "Status and usage"]}
-        presses={[undefined, undefined, ...costs.map((key) => () => press(key))]}
-        sorted={[undefined, undefined, ...costs.map(mark)]}>
-        {ordered.map(children)}
+    <div className="provider-models" data-descriptions={showDescription || undefined}>
+      <DataTable minWidth={0} head={[...beforeCosts, "Input cost", "Output cost", "Status and usage"]}
+        presses={[...unsorted, ...costs.map((key) => () => press(key))]}
+        sorted={[...unsorted, ...costs.map(mark)]}>
+        {ordered.map((row) => children(row, showDescription))}
       </DataTable>
     </div>
   );

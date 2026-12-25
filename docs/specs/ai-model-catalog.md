@@ -195,6 +195,11 @@ Muxxy uses. A video model, or any other kind, is not on it.
   Muxxy needs at least one, even when Talk with Muxxy is off."
 - Search includes the current model behind each classifier default. Label its checkbox with both names, for example
   "OpenAI Decisions default: gpt-6-luna". Explain that an update can change this default.
+- Show the gateway's `description` in a **Description** column beside the model name. On narrow screens put it
+  below the name. Search includes the full text, even when the row shows only the first lines.
+- **More** shows the full text and a **Provider page** link when the gateway gives a valid HTTPS `description_url`.
+  The link opens in a new tab. Show text or a link on its own if only one is available. Omit the column
+  when the provider has neither. A missing description or link never changes which models Muxxy offers.
 - An engine whose models the catalog can't know has a block where the name is typed. A typed name is offered only to
   the classifiers.
 - A checkbox shows the model's name, what it does when that is not text (`embeddings`, `speech`, `classifier`), and its
@@ -214,6 +219,9 @@ Muxxy uses. A video model, or any other kind, is not on it.
 - Show provider, model, input cost and output cost on each assignment and in the picker, including replacements.
   Quote rates per million tokens. For voice, use audio tokens. For embeddings, show only input cost.
   Keep fractions of a cent and distinguish a missing price from zero.
+- Show a short description and the same **More** control for each assignment and alternative in an open job,
+  coding tier, classifier or replacement list. Reading details or opening the provider page leaves the choice
+  and draft alone. A classifier default shows the description of the model it uses today.
 - For text models, the catalog includes `coding_output_limit`. Explain why a model without a limit cannot join
   a coding tier. Mark any such model already in a tier. Do not change a saved choice on read.
 - **Models for each job** starts with each job collapsed. Show its name and models in the order Muxxy tries them,

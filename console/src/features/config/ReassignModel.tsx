@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Group, Modal, Select, Stack, Text } from "@mantine/core";
+import { Alert, Button, Group, Modal, Stack, Text } from "@mantine/core";
 import { IconAlertTriangle } from "@tabler/icons-react";
 import { useAction } from "../../action";
 import { api, type ModelCatalog } from "../../api";
 import { ActionButton } from "../../components/ActionButton";
 import { Failed } from "../../components/Failed";
-import { modelLabelWithPrice, providerName } from "./catalog";
+import { modelLabelWithPrice } from "./catalog";
 import type { Staging } from "./ConfigViews";
+import { ModelDescription } from "./ModelDescription";
 import { CHAT_WARNING, ModelHelp } from "./ModelHelp";
+import { ReplacementPicker } from "./ModelPicker";
 
 export function ReassignModel({ model, staging, catalog, jobs, onClose }: {
   model: string; staging: Staging; catalog: ModelCatalog; jobs: string[]; onClose: () => void;
@@ -30,26 +32,27 @@ export function ReassignModel({ model, staging, catalog, jobs, onClose }: {
   const available = catalog.models.filter((m) => choices?.includes(m.name) && m.selectable && m.standing === "active");
   const next = available.find((m) => m.name === picked);
   const current = catalog.models.find((m) => m.name === model);
+  const options = available.map((choice) => ({
+    value: choice.name, model: choice,
+    label: modelLabelWithPrice(choice) + (document.allowed.includes(choice.name) ? "" : " · Adds to allowed models"),
+  }));
   return (
     <Modal opened centered size="lg" title="This model is in use" onClose={() => !change.busy && onClose()}>
       <Stack gap="md" style={{ overflowWrap: "anywhere" }}>
         <Alert color="yellow" icon={<IconAlertTriangle aria-hidden />}>
           <strong>{current ? modelLabelWithPrice(current) : model}</strong><br />Used by: {jobs.join(", ")}
+          <ModelDescription model={current} compact />
         </Alert>
         {jobs.includes("Agent Chat") && <Alert color="yellow">{CHAT_WARNING}</Alert>}
         {failed ? <Failed failure={failed} /> : !choices ? <Text role="status">Checking replacements…</Text> :
           !available.length ? <Text role="alert">No active model fits every use. Allow another provider or change the assignments separately.</Text> :
           <>
-            <Group gap={4} wrap="nowrap" align="end">
-              <Select label="Replace with" placeholder="Pick a model" searchable flex={1} miw={0} comboboxProps={{ withinPortal: false }}
-                value={next?.name ?? null} disabled={change.busy} onChange={(value) => { change.clear(); setPicked(value); }}
-                data={available.map((choice) => ({ value: choice.name, label: `${providerName(choice.provider)} · ${choice.model}` }))}
-                renderOption={({ option }) => {
-                  const choice = available.find((item) => item.name === option.value);
-                  return <span>{choice ? modelLabelWithPrice(choice) : option.label}
-                    {!document.allowed.includes(option.value) && " · Adds to allowed models"}</span>;
-                }}
-                nothingFoundMessage="No matching models" />
+            <Group gap={4} wrap="nowrap" align="start">
+              <Stack gap={2} flex={1} miw={0}>
+                <Text size="sm" fw={500}>Replace with</Text>
+                <ReplacementPicker label="Replace with" value={next?.name ?? ""} choices={options} disabled={change.busy}
+                  onChange={(value) => { change.clear(); setPicked(value); }} />
+              </Stack>
               <ModelHelp about="Replace everywhere">
                 Pick an active model that can do all the work listed here. Muxxy adds it to Allowed models if needed.
                 If the same choice appears twice, Muxxy keeps the first one. Coding models keep their harness profiles.
@@ -58,6 +61,7 @@ export function ReassignModel({ model, staging, catalog, jobs, onClose }: {
             {next && <Text size="sm">{modelLabelWithPrice(next)}
               {!document.allowed.includes(next.name) && <strong> · Adds to allowed models</strong>}
             </Text>}
+            <ModelDescription model={next} compact />
             <Text size="sm">Replace everywhere updates these assignments and removes the old model from Allowed models. Nothing changes until you review and save.</Text>
           </>}
         <Group justify="flex-end">
