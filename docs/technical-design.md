@@ -234,10 +234,10 @@ first versions.
   100. A saved document that breaks this holds every merge of a Muxxy dev's change until it is fixed, since a default
   taken in its place could trust someone the sysadmin does not. See [Muxxy devs](#muxxy-devs).
 - `machine_prices` holds the prices every cost of a server comes from (`costs/scale.py` `server_per_month`): up to twenty
-  machine types, each with its CPUs, memory in GiB and price per hour, the price of a GB of disk per month, and the
-  region they are for. Its first version is
-  `config/machine_prices.json`, on-demand prices in us-central1. A save refuses a name that is not a Compute Engine
-  machine type, a name used twice, and a count or price outside its range.
+  machine types, each with its CPUs, memory in GiB and price per hour, the price of a GB of disk per month
+  (`disk_usd_per_gb_month`), and the region they are for. Its first version is `config/machine_prices.json`, on-demand
+  prices in us-central1. A save refuses a name that is not a Compute Engine machine type, a name used twice, and a count
+  or price outside its range.
 
 ## ai-api-unified
 
@@ -5788,6 +5788,8 @@ both raises an error.
     beside the limit says it.
   - A server costs its machine's price per hour times 24 times 30.4, plus its disk (`scale.server_per_month`). The main
     server counts the same way, with the disks it has.
+  - A new server's task sandboxes are counted (`capacity.server_room`) from `KERNEL_SHARE` of its machine type's memory,
+    the share the kernel reports.
   - Everything else is a daily average over the last 7 full days the bill covers, times 30.4: the AI calls and the bill
     apart from Compute Engine. The bill's Compute Engine cost is the servers there were, after Google's discounts, so the
     price list prices every number alike. Per task is what 7 days cost, divided by the tasks whose pull request merged
