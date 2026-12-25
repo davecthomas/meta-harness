@@ -148,6 +148,47 @@ def test_a_first_sign_in_informs_each_sysadmin_at_once_with_the_users_page_and_n
     assert key in {i["key"] for i in _served(http, _as("ops@example.com", "admin"))["informs"]}
 
 
+def test_a_model_notice_notifies_each_sysadmin_and_opens_ai_models(world: World) -> None:
+    http, events, _ = world
+    assert _served(http, ROOT)["informs"] == []
+    payload = {
+        "model": "claude:claude-opus-4-5",
+        "standing": "deprecated",
+        "was": None,
+        "sunset_date": "2027-01-22",
+        "replacement": "claude:claude-opus-5-5",
+        "used_by": ["Plan a goal", "the complex tier"],
+    }
+    _event(events, "model_standing_changed", payload, datetime.now(UTC) - timedelta(days=8))
+    _event(events, "model_standing_changed", payload)
+    [item] = _served(http, ROOT)["informs"]
+    assert item["notify"] and item["to"] == "/config?kind=ai_models"
+    assert item["title"] == "claude-opus-4-5 stops working on Jan 22, 2027."
+    assert item["what"] == "Plan a goal and the complex tier use it."
+    assert _served(http, _as("ops@example.com", "admin"))["informs"] == [item]
+    assert _served(http, _as("dev@example.com", "muxxy_dev"))["informs"] == []
+    assert _served(http, ANA)["informs"] == []
+
+
+def test_a_model_notice_with_no_sunset_date_still_names_the_work(world: World) -> None:
+    http, events, _ = world
+    _event(
+        events,
+        "model_standing_changed",
+        {
+            "model": "engine:older",
+            "standing": "deprecated",
+            "was": None,
+            "sunset_date": None,
+            "replacement": None,
+            "used_by": ["the complex tier"],
+        },
+    )
+    [item] = _served(http, ROOT)["informs"]
+    assert item["title"] == "The provider plans to stop offering older but has given no date."
+    assert item["what"] == "The complex tier uses it."
+
+
 def _stopped(events: Events, owner: str, title: str, reason: str = "The task failed.") -> None:
     """A stop as the Task Manager records it (supervisor/stops.py)."""
     task = {"task": f"t-{title.lower().replace(' ', '-')}", "title": title, "goal": "g-1", "goal_owner": owner}

@@ -19,6 +19,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from meta_harness import acting, display, fallback, github_user, outside, owners, shown
 from meta_harness import said as plain_words
+from meta_harness.config import model_alerts
 from meta_harness.costs import machine
 from meta_harness.health import destination
 from meta_harness.health import store as health_store
@@ -93,6 +94,8 @@ SEND_TO_SELF_HEALING = "send_to_self_healing"
 # An invited person whose invite email has no recorded send after a day (for_unsent_invites): its button opens the
 # invite email on the Users page.
 SEND_INVITE = "send_invite"
+# A model in use that has stopped working or is in its last 30 days.
+REPLACE_MODEL = "replace_model"
 # The work needs more servers for task sandboxes, or fewer, with auto-scaling off (for_servers): its button adds or
 # removes them.
 SERVERS_DUE = "servers_due"
@@ -1701,6 +1704,45 @@ def for_unmoved(items: list[dict]) -> list[dict]:
     return found
 
 
+def model_said(model: str, standing: str, sunset_date: str | None, used_by: list[str]) -> tuple[str, str]:
+    """What changed and which work it affects, in the same words for the notice and the need."""
+    name = model.split(":", 1)[-1]
+    if standing == "retired":
+        title = f"{name} no longer works."
+    elif not sunset_date:
+        title = f"The provider plans to stop offering {name} but has given no date."
+    elif standing == "overdue":
+        title = f"{name} was due to stop working on {display.date(sunset_date)}."
+    else:
+        title = f"{name} stops working on {display.date(sunset_date)}."
+    uses = plans.listed(used_by)
+    verb = "uses" if len(used_by) == 1 else "use"
+    return title, f"{uses[:1].upper()}{uses[1:]} {verb} it."
+
+
+def for_models(alerts: list[model_alerts.Alert]) -> list[dict]:
+    """Ask once per model, starting 30 UTC days before its sunset or as soon as it retires."""
+    through = (datetime.now(UTC).date() + timedelta(days=30)).isoformat()
+    found = []
+    for alert in alerts:
+        if alert.standing == "deprecated" and (not alert.sunset_date or alert.sunset_date > through):
+            continue
+        found.append(
+            {
+                "what": " ".join(model_said(alert.model, alert.standing, alert.sunset_date, alert.used_by)),
+                "ref": "",
+                "action": REPLACE_MODEL,
+                "task_id": "",
+                "pr_url": "",
+                "asks": ASKS[REPLACE_MODEL],
+                "title": alert.model,
+                "signature": alert.model,
+                "goal_id": "",
+            }
+        )
+    return found
+
+
 def for_unsent_invites(rows: list[dict]) -> list[dict]:
     """One need for each person invited more than a day ago with no recorded send (users.unsent). It is gone once
     the invite is sent, the person signs in or they are removed."""
@@ -2204,6 +2246,7 @@ ASKS = {
     MOVE_ISSUE: "Move the issue",
     # An invite no one recorded sending a day after it was made, for every sysadmin (for_unsent_invites).
     SEND_INVITE: "Email the invite",
+    REPLACE_MODEL: "Replace the model",
     # The servers for task sandboxes, for every sysadmin: how many (for_servers), their limit (for_servers_limit), and a
     # change no deploy could make (for_failed_servers).
     SERVERS_DUE: "Decide on the number of servers",
@@ -2366,6 +2409,8 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return need.get("what") or scope_said(need.get("scope") or github_user.WORKFLOW_SCOPE)
     if action == SEND_INVITE:
         return need.get("what") or "An invite email has not gone out yet."
+    if action == REPLACE_MODEL:
+        return need.get("what") or "A model in use needs a replacement."
     if action == SERVERS_DUE:
         return need.get("what") or "The work needs another number of servers."
     if action == SERVERS_LIMIT:

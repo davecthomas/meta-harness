@@ -19,9 +19,11 @@ from decimal import Decimal
 from typing import Any
 
 from meta_harness import db, display, kept, owners
+from meta_harness.config import model_alerts
 from meta_harness.costs import machine
 from meta_harness.events.types import CHANGES
 from meta_harness.health import store as health_store
+from meta_harness.planner import actions
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -75,6 +77,18 @@ def _first_sign_in(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str
         "title": f"{who} signed in to Muxxy for the first time.",
         "what": "",
         "to": USERS_PAGE,
+        "notify": True,
+    }
+
+
+def _model_changed(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str, Any]:
+    """Keep the work and date from the notice, even after a sysadmin replaces the model."""
+    title, what = actions.model_said(payload["model"], payload["standing"], payload["sunset_date"], payload["used_by"])
+    return {
+        "kind": model_alerts.CHANGED,
+        "title": title,
+        "what": what,
+        "to": "/config?kind=ai_models",
         "notify": True,
     }
 
@@ -187,6 +201,7 @@ BUILDERS: dict[str, Callable[[dict[str, Any], dict[str, Any]], dict[str, Any] | 
     "user_first_sign_in": _first_sign_in,
     "task_stopped": _task_stopped,
     "machine_size_changed": _servers_changed,
+    model_alerts.CHANGED: _model_changed,
 }
 # The kinds of change that drop the items worked out: those of the events they are made from (events/types.py).
 KINDS = tuple(sorted({kind for event_type in BUILDERS for kind in CHANGES[event_type]}))
