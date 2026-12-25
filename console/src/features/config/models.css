@@ -36,6 +36,10 @@
 .model-row { grid-template-columns: 1.7fr 1fr 1fr 1fr; }
 .replacement-row > *, .model-row > * { min-width: 0; }
 .model-row:hover, .replacement-head { background: var(--mantine-color-default-hover); }
+.model-row[data-deprecated] {
+  background: color-mix(in srgb, var(--mantine-color-red-6) 6%, transparent);
+  box-shadow: inset 4px 0 var(--mantine-color-red-6);
+}
 .replacement-head, .model-column { font-weight: 600; }
 .model-column { display: none; }
 

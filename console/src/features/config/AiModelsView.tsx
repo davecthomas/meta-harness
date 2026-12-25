@@ -12,6 +12,7 @@ import { classifierList } from "./ClassifierFields";
 import { changed, Reasons, type Staging } from "./ConfigViews";
 import { ModelField } from "./ModelField";
 import { CHAT_WARNING, CODING_HELP, ModelHelp, modelLabel } from "./ModelHelp";
+import { ModelSelection } from "./ModelSelection";
 import { Replacements } from "./Replacements";
 import { jobReasonTargets, move } from "./staging";
 import { TiersView } from "./TiersView";
@@ -142,7 +143,7 @@ export function AiModelsView({ staging: s, profileTools, version, resolveEdits }
   };
 
   return (
-    <div className="model-settings">
+    <ModelSelection catalog={catalog}>
       {failed && <Text size="sm" c="dimmed">The jobs could not be listed ({failed}). {READS_AGAIN}</Text>}
       {/* With no job rows, a refused save's reasons about jobs would show nowhere: they show here instead. */}
       {!page && <Reasons reasons={jobReasonTargets().flatMap((target) => s.reasons(target))} />}
@@ -160,6 +161,6 @@ export function AiModelsView({ staging: s, profileTools, version, resolveEdits }
       <SectionTitle>{modelLabel("Coding tiers and classifiers", `Classifiers choose a tier for each task. Allow models above before adding them here. ${CODING_HELP}`)}</SectionTitle>
       <TiersView staging={router} profiles={profiles} models={catalog ? choices(selected.filter(hasCodingLimit), "completions") : null}
         classifiers={catalog ? classifierList(selected) : { engines: null, error: catalogRead.error }} />
-    </div>
+    </ModelSelection>
   );
 }

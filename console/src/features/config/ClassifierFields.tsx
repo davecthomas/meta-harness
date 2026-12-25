@@ -2,6 +2,7 @@ import { Group, Stack, Text } from "@mantine/core";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import type { Entry } from "./catalog";
+import { useModelSelection } from "./ModelSelection";
 
 export interface ClassifierList {
   engines: { engine: string; models: string[]; allowDefault: boolean }[] | null;
@@ -71,6 +72,7 @@ export function ClassifierFields(props: {
   onModel: (model: string) => void;
 }) {
   const { engines, error } = props.list;
+  const select = useModelSelection();
   const chosen = engines?.find((e) => e.engine.toLowerCase() === props.engine.trim().toLowerCase());
   const noEngine = !props.engine.trim();
   const models = engines === null ? null : chosen?.models ?? [];
@@ -81,7 +83,8 @@ export function ClassifierFields(props: {
     if (!engine.trim() && engines !== null) return props.onEngine("", "");
     const offered = engines?.find((e) => e.engine === engine)?.models ?? [];
     const keep = !props.model || engines === null || offered.some((m) => m.toLowerCase() === props.model.toLowerCase());
-    props.onEngine(engine, keep ? props.model : "");
+    const model = keep ? props.model : "";
+    select([model ? `${engine}:${model}` : engine], () => props.onEngine(engine, model));
   };
   return (
     <Stack gap={4}>
@@ -138,7 +141,11 @@ export function ClassifierFields(props: {
               testId="classifier-model-unknown"
               changed={props.modelChanged}
               readOnly={props.readOnly}
-              onCommit={(model) => model || !chosen || chosen.allowDefault ? props.onModel(model) : "Pick an allowed model or allow this engine's default first."}
+              onCommit={(model) => {
+                if (!model && chosen && !chosen.allowDefault) return "Pick an allowed model or allow this engine's default first.";
+                const engine = chosen?.engine ?? props.engine;
+                select([model ? `${engine}:${model}` : engine], () => props.onModel(model));
+              }}
             />
           )}
         </Group>

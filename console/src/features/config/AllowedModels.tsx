@@ -1,13 +1,14 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Alert, Button, Checkbox, Group, Paper, Stack, Switch, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight, IconSearch } from "@tabler/icons-react";
 import { useNow } from "../../clock";
 import { SectionTitle } from "../../components/ui";
 import { dateTimeWithZone, number } from "../../display";
 import type { ModelCatalog, ModelKind } from "./api";
-import { choices, hasCodingLimit, KINDS, lostKinds, price, stops, TYPES, uses, type Entry } from "./catalog";
+import { choices, deprecation, hasCodingLimit, KINDS, lostKinds, price, TYPES, uses, type Entry } from "./catalog";
 import { Reasons, type Staging } from "./ConfigViews";
 import { CODING_HELP, ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
+import { useModelSelection } from "./ModelSelection";
 import "./models.css";
 
 const VOICE = "This provider has all your allowed voice models. Muxxy needs at least one, even when Talk with Muxxy is off.";
@@ -29,9 +30,7 @@ function status({ listed, selectable }: Entry, catalog: ModelCatalog | null): st
   if (!listed) return selectable ? "Custom classifier" : "Not in the gateway's list";
   if (listed.standing === "retired") return "Retired";
   if (!selectable) return "Unavailable";
-  if (listed.standing === "overdue") return `Deprecated. ${stops(listed)}`;
-  if (listed.standing === "deprecated") return listed.sunset_date ? `Deprecated, stops working ${stops(listed)}` : "Deprecated";
-  return "";
+  return deprecation(listed);
 }
 
 function AddName({ engine, allowed, add }: { engine?: string; allowed: string[]; add: (name: string) => void }) {
@@ -69,12 +68,15 @@ function ModelRow({ row, catalog, jobs, checked, readOnly, toggle }: {
   const { name, listed, kinds } = row;
   const label = listed && !listed.model ? `${name.split("-").map(providerName).join(" ")}, its default model` : name;
   const state = status(row, catalog);
+  const statusId = useId();
+  const warning = checked && !!deprecation(listed);
   const work = kinds.map((kind) => TYPES[kind]).join(" · ");
   const missingLimit = row.selectable && kinds.includes("completions") && !hasCodingLimit(row);
   return (
-    <div className="model-row">
+    <div className="model-row" data-deprecated={warning || undefined}>
       <Group gap={4} wrap="nowrap">
-        <Checkbox label={label} checked={checked} onChange={toggle} disabled={readOnly || (!row.selectable && !checked)} />
+        <Checkbox label={label} checked={checked} onChange={toggle} disabled={readOnly || (!row.selectable && !checked)}
+          color={warning ? "red.8" : undefined} aria-describedby={state ? statusId : undefined} />
         <ModelHelp about={name}>
           {!catalog ? "Muxxy can check this name once the gateway's model list arrives." :
             listed?.standing === "retired" ? "The provider no longer runs this model. You can't add it back after removal." :
@@ -88,7 +90,7 @@ function ModelRow({ row, catalog, jobs, checked, readOnly, toggle }: {
       <Text size="sm" c="dimmed">{work}</Text>
       <Text size="sm" c="dimmed">{listed?.model && price(listed)}</Text>
       <div>
-        {state && <Text size="sm" fw={600}>{state}</Text>}
+        {state && <Text id={statusId} size="sm" fw={600}>{state}</Text>}
         {missingLimit && <Text size="sm">Not for coding: no verified output limit.</Text>}
         {jobs.length > 0 && <Text size="sm" c="dimmed">{jobs.join(", ")}</Text>}
       </div>
@@ -112,6 +114,7 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
   const [kind, setKind] = useState<ModelKind | null>(null);
   const [open, setOpen] = useState<string[]>([]);
   const [notice, setNotice] = useState<{ provider: string; names?: Set<string> } | null>(null);
+  const select = useModelSelection();
   const allowed: string[] = s.document.allowed ?? [];
   const usage = uses(s.document);
   const search = query.trim().toLowerCase();
@@ -125,6 +128,10 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
     // Checking and then clearing a model must not leave a change of order.
     const original: string[] = s.original.allowed ?? [];
     s.stage(["allowed"], [...original.filter((name) => next.includes(name)), ...next.filter((name) => !original.includes(name))]);
+  }
+
+  function allow(names: string[]) {
+    select(names, () => stage([...allowed, ...names]));
   }
 
   function remove(provider: string, names: Set<string>) {
@@ -167,7 +174,7 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
           </Group>
           <Group gap="sm">
             <Group gap={2}>
-              <Button variant="subtle" size="compact-sm" disabled={s.readOnly || !add.length} onClick={() => stage([...allowed, ...add])}>Select all</Button>
+              <Button variant="subtle" size="compact-sm" disabled={s.readOnly || !add.length} onClick={() => allow(add)}>Select all</Button>
               <Button variant="subtle" size="compact-sm" disabled={s.readOnly || !count} onClick={() => remove(provider, names)}>Deselect all</Button>
               <ModelHelp about={`Select or clear all ${label} models`}>
                 Select all allows every available model from this provider, even those a filter hides. Deselect all clears them together.
@@ -193,10 +200,10 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
           )}
           {listed.map((row) => (
             <ModelRow key={row.name} row={row} catalog={catalog} jobs={usage.get(row.name) ?? []} checked={allowed.includes(row.name)}
-              readOnly={s.readOnly} toggle={() => allowed.includes(row.name) ? remove(provider, new Set([row.name])) : stage([...allowed, row.name])} />
+              readOnly={s.readOnly} toggle={() => allowed.includes(row.name) ? remove(provider, new Set([row.name])) : allow([row.name])} />
           ))}
           {engines.map(({ engine }) => s.readOnly ? <Text p="sm" size="sm" key={engine}>{engine} takes a custom classifier name.</Text> :
-            <AddName key={engine} engine={engine} allowed={allowed} add={(name) => stage([...allowed, name])} />)}
+            <AddName key={engine} engine={engine} allowed={allowed} add={(name) => allow([name])} />)}
         </>}
       </div>
     );
@@ -209,7 +216,7 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
           value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
         <ModelHelp about="Search models or providers">Search by name, type or status. Search opens matching providers. It does not limit what Select all or Deselect all changes.</ModelHelp>
       </Group>}>
-        {modelLabel("Allowed models", `Check a model to let jobs of its type use it. ${CODING_HELP} Choose which models run under Models for each job. Move a job before clearing its model.`)}
+        {modelLabel("Allowed models", `Check a model to let jobs of its type use it. Muxxy asks before you select a deprecated model, even with Select all. ${CODING_HELP} Choose which models run under Models for each job. Move a job before clearing its model.`)}
       </SectionTitle>
       <Stack gap="sm">
         {catalog?.read_at && <LastRead at={catalog.read_at} />}

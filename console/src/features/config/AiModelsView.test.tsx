@@ -65,6 +65,10 @@ const CATALOG = {
     model("alt:free", "Alt", ["completions"], { selectable: false, input_per_1m: null, output_per_1m: null }),
     model("alt:hidden", "Alt", ["classification"], { hidden: true }),
     model("alt:video", "Alt", []),
+    model("extra:new", "Extra", ["completions"]),
+    model("extra:old", "Extra", ["completions", "classification"], { standing: "deprecated", sunset_date: "2027-01-22" }),
+    model("extra:late", "Extra", ["completions"], { standing: "overdue", sunset_date: "2026-01-22" }),
+    model("extra:undated", "Extra", ["completions"], { standing: "deprecated" }),
   ],
 };
 
@@ -214,6 +218,85 @@ test("bulk actions span a filtered provider but skip retired, unpriced, hidden a
   expect(doc().allowed).toEqual([...DOC.allowed, "alt:one", "alt:two"]);
   fireEvent.click(screen.getByRole("button", { name: "Deselect all" }));
   expect(doc().allowed).toEqual(DOC.allowed);
+});
+
+test("canceling a deprecated checkbox keeps it off; confirming marks the row until it is cleared", async () => {
+  const doc = show();
+  fireEvent.click(await screen.findByLabelText("Expand Extra"));
+  const box = screen.getByLabelText("extra:old") as HTMLInputElement;
+  fireEvent.click(box);
+  const prompt = within(await screen.findByRole("dialog", { name: "Select a deprecated model?" }));
+  expect(prompt.getByText("extra:old")).toBeTruthy();
+  expect(prompt.getByText(/stops working Jan 22, 2027/)).toBeTruthy();
+  expect(box.checked).toBe(false);
+  fireEvent.click(prompt.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(doc().allowed).toEqual(DOC.allowed);
+  fireEvent.click(box);
+  fireEvent.click(await screen.findByRole("button", { name: "Select anyway" }));
+  await waitFor(() => expect(doc().allowed).toEqual([...DOC.allowed, "extra:old"]));
+  expect(box.closest("[data-deprecated]")).toBeTruthy();
+  expect(document.getElementById(box.getAttribute("aria-describedby")!)?.textContent).toContain("Deprecated");
+  fireEvent.click(box);
+  expect(box.closest("[data-deprecated]")).toBeNull();
+  expect(doc().allowed).toEqual(DOC.allowed);
+});
+
+test("Select all asks once for new deprecated models even when filtered out and stages the whole selection together", async () => {
+  const original = { ...DOC, allowed: [...DOC.allowed, "extra:old"] };
+  const doc = show(false, original);
+  fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "extra:new" } });
+  fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+  const prompt = await screen.findByRole("dialog", { name: "Select deprecated models?" });
+  expect(prompt.textContent).toContain("extra:late");
+  expect(prompt.textContent).toContain("Was due Jan 22, 2026");
+  expect(prompt.textContent).toContain("extra:undated");
+  expect(prompt.textContent).toContain("No end date given");
+  expect(prompt.textContent).not.toContain("extra:old");
+  expect(doc()).toEqual(original);
+  fireEvent.click(within(prompt).getByRole("button", { name: "Select anyway" }));
+  await waitFor(() => expect(doc().allowed).toEqual([...original.allowed, "extra:new", "extra:late", "extra:undated"]));
+});
+
+test("a job asks before using an already allowed deprecated model", async () => {
+  const doc = show();
+  fireEvent.click(await screen.findByRole("button", { name: "Plan a goal" }));
+  fireEvent.click(screen.getByLabelText("Edit Model 1 of Plan a goal"));
+  fireEvent.click(await screen.findByRole("option", { name: "claude:claude-haiku-4-5" }));
+  const prompt = await screen.findByRole("dialog", { name: "Select a deprecated model?" });
+  expect(doc().jobs.plan).toEqual(DOC.jobs.plan);
+  fireEvent.click(within(prompt).getByRole("button", { name: "Select anyway" }));
+  await waitFor(() => expect(doc().jobs.plan.models).toEqual(["claude:claude-haiku-4-5"]));
+});
+
+test("canceling a deprecated coding model keeps the tier's existing choice", async () => {
+  const doc = show();
+  await screen.findByLabelText("Expand Anthropic");
+  fireEvent.click(screen.getByLabelText("Edit Model 1 in standard"));
+  fireEvent.click(await screen.findByRole("option", { name: "claude:claude-haiku-4-5" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(doc().router.tiers).toEqual(DOC.router.tiers);
+});
+
+test("a classifier checks the selected model under its engine", async () => {
+  const doc = show(false, { ...DOC, allowed: [...DOC.allowed, "extra:old"] });
+  await screen.findByLabelText("Expand Extra");
+  const first = within(screen.getByTestId("classifier-0"));
+  fireEvent.click(first.getByLabelText("Edit Classifier engine"));
+  const engine = screen.getByRole("combobox", { name: "Classifier engine" });
+  fireEvent.change(engine, { target: { value: "extra" } });
+  fireEvent.keyDown(engine, { key: "Enter" });
+  await waitFor(() => expect(doc().router.classifier.engine).toBe("extra"));
+  fireEvent.click(first.getByLabelText("Edit Classifier model"));
+  const model = screen.getByRole("combobox", { name: "Classifier model" });
+  fireEvent.change(model, { target: { value: "old" } });
+  fireEvent.keyDown(model, { key: "Enter" });
+  const prompt = await screen.findByRole("dialog", { name: "Select a deprecated model?" });
+  expect(prompt.textContent).toContain("extra:old");
+  expect(doc().router.classifier.model).toBeUndefined();
+  fireEvent.click(within(prompt).getByRole("button", { name: "Select anyway" }));
+  await waitFor(() => expect(doc().router.classifier.model).toBe("old"));
 });
 
 test("saved aliases remain visible but retired, unpriced and unlisted selections cannot be given to another job", async () => {

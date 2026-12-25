@@ -94,3 +94,9 @@ export function stops(model: CatalogModel): string {
   const day = date(model.sunset_date);
   return model.standing === "overdue" ? `Was due ${day}` : day;
 }
+
+export function deprecation(model?: CatalogModel): string {
+  if (model?.standing === "overdue") return `Deprecated. ${stops(model)}`;
+  if (model?.standing !== "deprecated") return "";
+  return model.sunset_date ? `Deprecated, stops working ${stops(model)}` : "Deprecated. No end date given.";
+}

@@ -196,6 +196,10 @@ Muxxy uses. A video model, or any other kind, is not on it.
   "deprecated, stops working Jan 22, 2027". A retired one is not offered, so Select all cannot turn it on. Prices use
   `display.money` and dates use `display.date` (`console/src/display.ts`). The examples are the en-US reading.
 - A chosen model that is deprecated, retired or not in the gateway's list says so beside its checkbox.
+- Before adding a deprecated model to Allowed models, a job, a coding tier or a classifier, ask for confirmation.
+  Show its name and when it stops working, even if that date has passed. Say when no date is known.
+  Select all asks once for all newly selected deprecated models, including any a filter hides. Cancel changes nothing.
+  Keep a red mark beside each checked deprecated model.
 - Under the blocks: "Every job, tier and classifier below picks from these models."
 - The refusal reasons about the list show under it (`staging.ts` gains the target `allowed`).
 - The allowed lists on each job, each tier and the classifiers are gone. Every picker offers the allowed models that
