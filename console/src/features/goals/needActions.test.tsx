@@ -67,6 +67,11 @@ test.each<[string, Partial<Need>, string, string]>([
   expect(screen.queryByRole("link", { name: "Deploys on GitHub" })?.getAttribute("href") ?? null).toBe(need.link ?? null);
 });
 
+test("the need for a higher limit has no button when it names no amount", () => {
+  show({ what: "Work needs servers.", ref: "", action: "servers_limit" }, "", true);
+  expect(screen.queryAllByRole("button")).toEqual([]);
+});
+
 test("a link to a need opens its goal's page at the need", () => {
   expect(needLink("g-1", "raise_budget")).toBe("/goals/g-1?need=raise_budget");
 });

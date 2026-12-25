@@ -188,6 +188,7 @@ test("a need's button that runs a task's or a problem's command is that command,
 
 test("a need with no action has no command, and an action this console does not know opens the issue or the goal's issues", () => {
   expect(firstButton({ what: "It waits.", ref: "" })).toBeNull();
+  expect(firstButton(about("servers_limit")), "a limit with no amount to raise it to").toBeNull();
   const unknown = "later_action" as NeedAction;
   expect(firstButton(about(unknown, { ref: ISSUE }))?.label).toBe("Open the issue");
   expect(firstButton(about(unknown))?.label).toBe("Show the goal's issues");

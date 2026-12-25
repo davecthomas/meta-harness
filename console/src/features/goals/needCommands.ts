@@ -102,7 +102,7 @@ export const NEED = {
   email_invite: forNeed("email_invite", "Email invite", "Opens the invite email for this person on the Users page.", opens((given) => `/sysadmin/users?invite=${encodeURIComponent(need(given).email ?? "")}`)),
   add_servers: asNeed("add_servers", SCALE.add_server, (given) => ({ count: need(given).add ?? 1 }), {}),
   remove_server: asNeed("remove_server", SCALE.remove_server, (given) => ({ server: need(given).server ?? "" }), { label: REMOVE_ONE }),
-  raise_servers_limit: asNeed("raise_servers_limit", SCALE.set_limit, (given) => ({ amount: need(given).limit ?? 0 }), {}),
+  raise_servers_limit: asNeed("raise_servers_limit", SCALE.set_limit, (given) => ({ amount: need(given).limit }), {}),
   try_servers_again: asNeed("try_servers_again", SCALE.try_again, () => ({}), {}),
   open_issue: forNeed("open_issue", "Open the issue", "Opens the issue in its tracker.", opens((given) => issueUrl(need(given).ref) ?? `/goals/${goal(given)}?do=issues`)),
 } satisfies Record<string, Command>;
@@ -202,7 +202,7 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
     case "servers_due":
       return asked.add ? named(NEED.add_servers, addWords(asked.add)) : named(NEED.remove_server);
     case "servers_limit":
-      return named(NEED.raise_servers_limit, raiseWords(asked.limit ?? 0));
+      return asked.limit == null ? null : named(NEED.raise_servers_limit, raiseWords(asked.limit));
     case "servers_failed":
       return named(NEED.try_servers_again);
     case "move_filed_issue":
