@@ -81,7 +81,7 @@ from meta_harness.config import api as config_api
 from meta_harness.config import programs as config_programs
 from meta_harness.config import kinds
 from meta_harness.config import store as config_store
-from meta_harness.config.kinds import ConfigError, sandbox_ceiling
+from meta_harness.config.kinds import ConfigError, most_sandboxes
 from meta_harness.github_app import GitHubApps
 from meta_harness import code_hosts
 from meta_harness.run_service import base_failures
@@ -147,6 +147,7 @@ from meta_harness.planner import (
     plan_review,
     review_run,
     reach,
+    repo_access,
     repo_pick,
     lessons,
     lessons_api,
@@ -400,8 +401,8 @@ class GoalPatch(BaseModel):
 
 
 def system_max_parallel() -> int | None:
-    """The most sandboxes at once, as the scheduler reads it (config/store.py max_parallel): the task policy's, or the
-    VM's slots with auto-scaling on. None when the policy cannot be read."""
+    """The most sandboxes at once, as the scheduler reads it (config/store.py max_parallel): the task policy's, or
+    what the servers hold with auto-scaling on. None when the policy cannot be read."""
     try:
         return config_store.max_parallel()
     except Exception:  # noqa: BLE001 - the scheduler refuses a bad policy at its own startup
@@ -1607,7 +1608,7 @@ def create_app(
             return
         started = datetime.now(UTC)
         try:
-            found = await supervisor.pass_once()
+            found = await supervisor.pass_once(woken=woken)
         except Exception as err:
             last = getattr(app.state, "supervised", None) or {}
             app.state.supervised = {**last, "failed_at": started.isoformat(), "error": f"the pass failed: {err}"}
@@ -1758,14 +1759,15 @@ def create_app(
             )
             sized = passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events))
             started.append(sized)
-            # The size of VM the work's demand calls for, and the move to it with auto-scaling on. A saved setting
-            # wakes it. The timer reads what no event says: how many sandboxes work wanted, and a quiet moment.
+            # The servers for task sandboxes: how many the work needs, and the ask for them. A saved setting wakes it, and
+            # a server that is ready, stops or is gone. The timer reads what no event says: how many sandboxes work
+            # wanted, and that a server to be removed holds no run.
             started.append(
                 passes.every(
                     vm_size_plan.NAME,
                     vm_size_plan.EVERY_SECONDS,
                     lambda woken: vm_size_plan.turn(events, sized),
-                    on=("config_changed",),
+                    on=("config_changed", "server_state_changed"),
                 )
             )
             if supervise_seconds > 0:
@@ -1776,13 +1778,23 @@ def create_app(
                         supervise_turn,
                         on=(
                             "task_status_changed",
+                            "task_stop_changed",
                             "pull_request_merged",
+                            "pull_request_closed",
                             "issue_closed",
+                            "issue_added",
+                            "issue_dropped",
+                            "issue_split",
+                            "issue_split_undone",
                             "base_check_ran",
                             "config_changed",
+                            "user_key_set",
+                            "github_connected",
+                            "user_role_changed",
                             "change_found",
+                            passes.On("kill_switch_changed", wakes.switch_changed),
                             passes.On("outside_observed", outside.changed),
-                            passes.On("goal_changed", wakes.status_changed),
+                            passes.On("goal_changed", wakes.moves_tasks),
                         ),
                     )
                 )
@@ -2040,69 +2052,8 @@ def create_app(
     jira_tracker.check_allowed_hosts()
     draft = drafter or drafting.draft_goal
 
-    # What a console user is told when they start a goal before connecting GitHub. The console draws the
-    # Connect GitHub button beside it.
-    CONNECT_FIRST = (
-        "connect your GitHub account first: a goal works on GitHub as you, in the repos your account can push to. "
-        "Press Connect GitHub, then create the goal again"
-    )
-
-    async def goal_repos(names: list[str], who: str, goal: dict | None = None, together: bool = True) -> list[str]:
-        """The repos a goal may name, each spelled as the registry or GitHub spells it: one in the registry, or
-        one the operator can push to with their own GitHub connection. 422 names each other one and what to do.
-        Muxxy's own repo is named only by a Muxxy dev or an admin (muxxy_devs.may_name): 403 for anyone else.
-        An operator's key is the deployment's own, and may name it. A Muxxy dev's goal adds no repo beside it
-        (muxxy_devs.why_not_together): 422, whoever asks. goal: the goal the repos are for, with its owner and the
-        repos it has; a new goal of the asker's when None. together: False for a list that is no one goal's, such as a
-        person's default repos."""
-        if owners.asking() is not None and not await asyncio.to_thread(muxxy_devs.may_name, names, who):
-            raise inbound.NotAllowed(muxxy_devs.NOT_YOURS.format(repo=muxxy_devs.own_repo()))
-        if together:
-            owner, held = (owners.owner_of(goal), list(goal["repos"])) if goal is not None else (who, [])
-            if why := await asyncio.to_thread(muxxy_devs.why_not_together, owner, names, held):
-                raise errors.YoursToFix(why)
-        found: list[str] = []
-        unknown: list[str] = []
-        reachable: dict[str, str] | None = None
-        # A console user's goal acts on GitHub as them (docs/technical-design.md, "Users"): they connect their own
-        # account first, and name only repos that account can push to. The registry alone does not open a repo
-        # to them. An operator's key and a deployment with no GitHub sign-in set up use the registry, as before.
-        own_access = owners.asking() is not None and github_user.settings() is not None
-        if own_access:
-            if not await asyncio.to_thread(acting.connected, who):
-                raise errors.NotNow(CONNECT_FIRST)
-            reachable = await pushable(who)
-        for name in names:
-            listed = repos.get(name)
-            if own_access:
-                if name.lower() in (reachable or {}) or (listed and listed.name.lower() in (reachable or {})):
-                    found.append(listed.name if listed else (reachable or {})[name.lower()])
-                else:
-                    unknown.append(name)
-                continue
-            if listed:
-                found.append(listed.name)
-                continue
-            if reachable is None:
-                reachable = await pushable(who)
-            if name.lower() in reachable:
-                found.append(reachable[name.lower()])
-            else:
-                unknown.append(name)
-        if unknown:
-            raise errors.YoursToFix(unreached(unknown, who))
-        return list(dict.fromkeys(found))
-
-    async def pushable(who: str, write: bool = True) -> dict[str, str]:
-        """The repos the operator can push to with their own connection, or with write False read, lowercased
-        name to name; none when they have no working connection or GitHub cannot be read."""
-        if not await asyncio.to_thread(acting.connected, who):
-            return {}
-        try:
-            found = await reach.offered(who, transport=github_transport)
-        except github_user.GitHubUserError:
-            return {}
-        return {r["name"].lower(): r["name"] for r in found["repos"] if r["access"] == "write" or not write}
+    goal_repos = functools.partial(repo_access.goal_repos, transport=github_transport)
+    pushable = functools.partial(reach.repos_of, transport=github_transport)
 
     async def readable(names: list[str], who: str) -> list[str]:
         """The repos asked for, spelled as the registry or GitHub spells them, or every registered repo when
@@ -2114,8 +2065,7 @@ def create_app(
         # alone opens none to them: it once did, and a user with no connection read every registered repo's
         # issues and files through the GitHub App. An operator's key, and a deployment with no GitHub sign-in
         # set up, read the registry as before.
-        own_access = owners.asking() is not None and github_user.settings() is not None
-        if own_access:
+        if reach.own_access():
             theirs = await pushable(who, write=False)
             if not names:
                 return [r.name for r in repos.registry().values() if r.name.lower() in theirs]
@@ -2126,26 +2076,15 @@ def create_app(
 
             unknown = [n for n in names if spelled(n) not in theirs]
             if unknown:
-                raise errors.NotThere(unreached(unknown, who).replace("push to", "read", 1))
+                raise errors.NotThere(repo_access.unreached(unknown, who).replace("push to", "read", 1))
             return [theirs[spelled(n)] for n in names]
         if not names:
             return [r.name for r in repos.registry().values()]
         theirs = await pushable(who, write=False) if any(repos.get(n) is None for n in names) else {}
         unknown = [n for n in names if repos.get(n) is None and n.lower() not in theirs]
         if unknown:
-            raise errors.NotThere(unreached(unknown, who).replace("push to", "read", 1))
+            raise errors.NotThere(repo_access.unreached(unknown, who).replace("push to", "read", 1))
         return [repos.get(n).name if repos.get(n) else theirs[n.lower()] for n in names]
-
-    def unreached(names: list[str], who: str) -> str:
-        if not acting.connected(who):
-            return (
-                f"not in the repo registry: {', '.join(names)}. Connect GitHub in Settings to work in any repo you "
-                "can push to"
-            )
-        return (
-            f"your GitHub connection cannot push to {', '.join(names)}. Pick a repo you can push to, or add the "
-            "account that owns it under GitHub in Settings"
-        )
 
     def checked_refs(
         refs: list[str], goal_repos: list[str], scheme: str | None = None, settings: dict | None = None
@@ -3324,15 +3263,11 @@ def create_app(
 
     def owner_names(goals: list[dict]) -> None:
         """Give each goal its owner's name, `owner_name`, which a sysadmin's Goals page shows in its User column with
-        the owner's email (`owner`): the first name they signed in with, else their email. A goal no person owns
-        is named as its costs name it, such as Sysadmin (costs_api.payer_of)."""
-        people = [owners.owner_of(goal) for goal in goals if "@" in owners.owner_of(goal)]
+        the owner's email (`owner`), as every page names a goal's owner (costs_api.owner_names)."""
         with app.state.pool.connection() as conn:
-            names = users.first_names(conn, people) if people else {}
+            names = costs_api.owner_names(conn, goals)
         for goal in goals:
-            owner = owners.owner_of(goal)
-            payer = costs_api.payer_of(owner)
-            goal["owner_name"] = (names.get(owner) or owner) if "@" in payer else costs_api.PAYER_NAMES[payer]
+            goal["owner_name"] = names[goal["id"]]
 
     def standings(goals: list[dict]) -> None:
         """Give each goal its `standing` (goal_standing.of): whether it moves, is held, or waits on a person, from
@@ -3782,20 +3717,41 @@ def create_app(
 
     activity_answers = kept.Answers()
 
-    def activity_tasks(mine: bool, who: str) -> list[dict]:
-        """Every task the activity answers count: all the asker may read, which for a sysadmin is every user's and
-        Muxxy's own work (inbound.lists_every_goal), or with mine only those of the goals they own."""
-        found = cost_facts.every_task(tasks)
-        return owners.owned_tasks(found, who) if mine else found
+    async def activity_answer(
+        mine: bool, who: str, count: Callable[[activity.Facts], dict[str, Any]]
+    ) -> dict[str, Any]:
+        """What `count` makes of the activity facts: every task the asker may read, which for a sysadmin is every user's
+        and Muxxy's own work (inbound.lists_every_goal), or with mine only those of the goals they own.
 
-    def activity_key(mine: bool, who: str) -> tuple[bool, str]:
-        """The part of a kept activity answer's key that mine adds: with it on, the asker too, so one sysadmin is
-        never served another's Only mine."""
-        return mine, who.strip().lower() if mine else ""
+        Both of the tab's answers count the same facts, kept by who may see them until an event that changes a count
+        (activity.CHANGED_BY). Then the last facts are counted while new ones are read, and the answer says so with
+        `renewing`, for the console to read it again. A Muxxy dev waits for the new ones: they read teammates' goals,
+        and one they may no longer read must not show from what was kept."""
+
+        def read() -> activity.Facts:
+            with inbound.reading("the tasks", "Reload the page to try again"):
+                found = cost_facts.every_task(tasks, brief=True, pr=True)
+                return activity.facts(owners.owned_tasks(found, who) if mine else found, events)
+
+        async def build() -> tuple[activity.Facts, bool]:
+            return await asyncio.to_thread(read), True
+
+        # With mine on, the asker too, so one sysadmin is never served another's Only mine.
+        key, seen_by = (mine, who.strip().lower() if mine else ""), kept.audience(owners.asking_role(), who)
+        keeps = activity.KEPT_SECONDS
+        if owners.asking_role() == access_levels.MUXXY_DEV:
+            on = (*activity.CHANGED_BY, *activity.READERS_CHANGED_BY)
+            found, renewing = await activity_answers.answer_async(key, seen_by, build, on=on, seconds=keeps), False
+        else:
+            found, renewing = await activity_answers.at_once(
+                "repos activity", key, seen_by, build, on=activity.CHANGED_BY, seconds=keeps
+            )
+        answer = await asyncio.to_thread(count, found)
+        return {**answer, "renewing": True} if renewing else answer
 
     @app.get("/v1/activity")
     @inbound.lists_every_goal
-    def pull_request_activity(
+    async def pull_request_activity(
         year: int | None = None,
         tz: str | None = None,
         mine: bool = False,
@@ -3803,53 +3759,25 @@ def create_app(
     ) -> dict:
         """The repos with activity on the meta-harness's pull requests in one calendar year (2000 to this year, this
         year when none is sent), dated in the time zone tz names, by latest contribution, for the Repos page's
-        Activity tab. Every repo a task opened a pull request in can show. Each repo has its days of activity and
-        its pull request count. A console from before the year sends days, which is not read: it gets this year,
-        whose days field it draws as its window. The answer is kept by year, zone and who may see it: this year's
-        until a task or goal changes, an earlier year's for an hour, since only a late event changes its counts. A sysadmin's read holds every
-        user's goals and Muxxy's own work; mine keeps only the goals they own (Only mine)."""
+        Activity tab. Every repo a task opened a pull request in can show, whether or not it is in the registry: a
+        user may have reached it with their own GitHub connection. Each repo has its days of activity and its pull
+        request count. A console from before the year sends days, which is not read: it gets this year, whose days
+        field it draws as its window. A sysadmin's read holds every user's goals and Muxxy's own work; mine keeps
+        only the goals they own (Only mine)."""
         zone = activity.zone_of(tz)
         year = datetime.now(zone).year if year is None else year
         activity.check_year(year, zone)
-
-        def build() -> tuple[dict, bool]:
-            with inbound.reading("the tasks", "Reload the page to try again"):
-                # Every repo a task opened a pull request in, whether or not it is in the registry (Repos,
-                # Settings): a user may have reached it with their own GitHub connection.
-                return activity.activity(activity_tasks(mine, who), events, tz=tz, year=year), True
-
-        current = year == datetime.now(zone).year
-        return activity_answers.answer(
-            (year, tz or "", *activity_key(mine, who)),
-            kept.audience(owners.asking_role(), who),
-            build,
-            kinds=("task", "goal") if current else (),
-            seconds=None if current else 3600,
-        )
-
-    merged_answers = kept.Answers()
+        return await activity_answer(mine, who, lambda found: activity.activity(found, tz=tz, year=year))
 
     @app.get("/v1/activity/merged")
     @inbound.lists_every_goal
-    def merged_pull_requests(tz: str | None = None, mine: bool = False, who: str = Depends(operator)) -> dict:
+    async def merged_pull_requests(tz: str | None = None, mine: bool = False, who: str = Depends(operator)) -> dict:
         """The pull requests Muxxy has merged, in every repo and all time, for the chart on the Repos page's Activity
         tab: the total, and each repo's count per bucket from the first merge to today, dated in the time zone tz
-        names (activity.merged). Every repo a task opened a pull request in can show, as on GET /v1/activity. The
-        answer is kept by zone, day and who may see it until a task changes, since a merge is a task's event. A
+        names (activity.merged). Every repo a task opened a pull request in can show, as on GET /v1/activity. A
         sysadmin's read holds every user's goals and Muxxy's own work; mine keeps only the goals they own."""
-        zone = activity.zone_of(tz)
-
-        def build() -> tuple[dict, bool]:
-            with inbound.reading("the tasks", "Reload the page to try again"):
-                return activity.merged(activity_tasks(mine, who), events, tz=tz), True
-
-        today = datetime.now(zone).date().isoformat()
-        return merged_answers.answer(
-            (tz or "", today, *activity_key(mine, who)),
-            kept.audience(owners.asking_role(), who),
-            build,
-            kinds=("task",),
-        )
+        activity.zone_of(tz)
+        return await activity_answer(mine, who, lambda found: activity.merged(found, tz=tz))
 
     @app.patch("/v1/goals/{goal_id}")
     async def patch(goal_id: str, body: GoalPatch, who: str = Depends(operator)) -> dict:
@@ -3930,10 +3858,10 @@ def create_app(
 
     @app.get("/v1/limits")
     def limits(who: str = Depends(operator)) -> dict:
-        """The most sandboxes at once, across all goals, and the VM's ceiling on it. A goal's own limit counts its
-        tasks, so neither bounds it."""
+        """The most sandboxes at once, across all goals, and what the servers hold, the ceiling on it. A goal's own
+        limit counts its tasks, so neither bounds it."""
         try:
-            ceiling = sandbox_ceiling()
+            ceiling = most_sandboxes()
         except ConfigError:
             ceiling = None
         return {
@@ -4394,7 +4322,7 @@ def create_app(
 
     def task_facts() -> dict[str, dict]:
         """Each task's issue labels and pull request outcome, for costs by label and by outcome."""
-        found = cost_facts.every_task(tasks)
+        found = cost_facts.every_task(tasks, brief=True)
         ends = cost_facts.pull_request_ends(events)
         with app.state.pool.connection() as conn:
             return cost_facts.task_facts(conn, found, ends)

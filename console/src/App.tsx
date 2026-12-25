@@ -1,5 +1,5 @@
 import { setVoice } from "./said";
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useChanges } from "./changes";
 import { NavLink as RouterLink, Route, Routes, useLocation } from "react-router-dom";
 import {
@@ -54,7 +54,7 @@ import lockup from "./brand/muxxy-lockup.svg";
 import symbol from "./brand/muxxy-symbol.svg";
 import { LOGO_HEIGHT } from "./brand/sizes";
 import { NotSent, type Run } from "./action";
-import { readNow, shown, useData } from "./data";
+import { forget, readNow, shown, useData } from "./data";
 import { ActionIconButton } from "./components/ActionIconButton";
 import { ActionButton } from "./components/ActionButton";
 import { ActionMenu } from "./components/ActionMenu";
@@ -124,7 +124,38 @@ function MenuToggle({ hidden, onToggle }: { hidden: boolean; onToggle: () => voi
 }
 
 export function App() {
+  const [session, setSession] = useState(0);
+  const [login, setLogin] = useState<"expired" | "out" | null>(null);
+  const reset = useCallback((next: typeof login) => {
+    forget();
+    setLogin(next);
+    setSession((current) => current + 1);
+  }, []);
+  if (login) return <SignIn onSignedIn={() => reset(null)} expired={login === "expired"} />;
+  return <Session key={session} reset={reset} />;
+}
+
+// A session owns every page, draft and pending action. Never render a new identity over the old store.
+function Session({ reset }: { reset: (login: "expired" | "out" | null) => void }) {
   // Who is signed in. A read that fails keeps the identity it had, so a session that ends says it ended.
+  const me = useData(api.me());
+  const identity = me.data?.identity ?? null;
+  const owner = useRef<string | null>(null);
+  const switched = owner.current !== null && owner.current !== identity;
+  useLayoutEffect(() => {
+    if (switched) reset(null);
+    else owner.current = identity;
+  }, [identity, switched, reset]);
+  useLayoutEffect(() => {
+    const ended = (event: Event) => reset(owner.current && !(event instanceof CustomEvent && event.detail === "logout") ? "expired" : "out");
+    window.addEventListener(SIGNED_OUT, ended);
+    return () => window.removeEventListener(SIGNED_OUT, ended);
+  }, [reset]);
+  if (switched) return null;
+  return <Console />;
+}
+
+function Console() {
   const me = useData(api.me());
   const identity = me.data?.identity ?? null;
   // What the person may do: each area's level, as GET /v1/me serves it. Every page reads it (access.ts).
@@ -136,9 +167,6 @@ export function App() {
   // signed in leaves the page as it is. Nobody signed in (401) is the sign-in screen's.
   const refused = me.data === null && me.error !== null && me.status !== 401 ? me.error : null;
   const notAllowed = me.status === 403;
-  const [signIn, setSignIn] = useState(false);
-  // Why the sign-in screen shows, when it is not the first visit: the session ended while the console was open.
-  const [expired, setExpired] = useState(false);
   const [opened, { toggle, close }] = useDisclosure();
   // On a wide screen the menu can be hidden, for more room on the page; the choice is kept for next time.
   const [hidden, setHidden] = useState(() => readHidden());
@@ -182,31 +210,10 @@ export function App() {
     setVoice({ tone: own?.tone ?? given?.tone, detail: own?.detail ?? given?.detail });
   }, [settings.data, defaultsSettled, own?.tone, own?.detail, given?.tone, given?.detail]);
 
-  // A request any page makes may find the session gone: sign in again, and come back to the same page. Who was
-  // signed in is read when it happens: on a first visit nobody was, and no session ended.
-  const signedInAs = useRef(identity);
-  signedInAs.current = identity;
-  useEffect(() => {
-    const ended = () => {
-      setExpired(signedInAs.current !== null);
-      setSignIn(true);
-    };
-    window.addEventListener(SIGNED_OUT, ended);
-    return () => window.removeEventListener(SIGNED_OUT, ended);
-  }, []);
-  // The sign-in's send has the store read who signed in before it calls this.
-  const signedIn = useCallback(() => {
-    setSignIn(false);
-    setExpired(false);
-  }, []);
-
   // On a phone, following a link closes the menu: a tab's link changes only the address's query.
   useEffect(close, [location.pathname, location.search, close]);
   // One stream of everything that changes what a page shows, while someone is signed in.
   useChanges(who !== null);
-
-  // After every hook: React needs the same hooks on every render.
-  if (signIn) return <SignIn onSignedIn={signedIn} expired={expired} />;
 
   return (
     <DisplayLocale signedIn={identity !== null}>

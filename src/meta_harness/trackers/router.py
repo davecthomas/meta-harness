@@ -118,9 +118,9 @@ class WithOwn:
         # The issue's own content, not its progress: written whatever the tracker shows by itself.
         await self._of(ref).rewrite(ref, title, body)
 
-    async def set_status(self, ref: str, status: str) -> bool:
+    async def set_status(self, ref: str, status: str) -> str:
         tracker = self._of(ref) if self.tells_status(ref, status) else None
-        return await tracker.set_status(ref, status) if tracker else False
+        return await tracker.set_status(ref, status) if tracker else ""
 
     async def ready_status(self) -> Pickup:
         return await self.primary.ready_status()
@@ -265,7 +265,7 @@ class Trackers:
     async def rewrite(self, ref: str, title: str, body: str) -> None:
         await self.for_ref(ref).rewrite(ref, title, body)
 
-    async def set_status(self, ref: str, status: str) -> bool:
+    async def set_status(self, ref: str, status: str) -> str:
         return await self.for_ref(ref).set_status(ref, status)
 
     async def ready_status(self) -> Pickup:

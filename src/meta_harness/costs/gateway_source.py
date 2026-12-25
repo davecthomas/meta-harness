@@ -33,11 +33,11 @@ SOURCE = "gateway"
 HOURS = "gateway_hours"
 # The most of the file one harvest reads. A file that has grown more is read over the next harvests.
 READ_BYTES = 4 * 1024 * 1024
-# Each job's kind on the Costs page (model_source's kinds), for a call no event records: spoken calls are talk,
-# the writing pass is writing, and the rest plan the work or tell people about it.
+# Each job's kind on the Costs page for a call no event records.
 KINDS = {
     "talk": "talk",
     "speech": "talk",
+    "chatroom": "chatroom",
     "clean_up": "writing",
     "plan": "planning",
     "plan_review": "planning",

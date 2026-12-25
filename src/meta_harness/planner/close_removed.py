@@ -22,7 +22,7 @@ from fastapi import Depends, FastAPI
 
 from meta_harness import access_levels, db, outbound
 from meta_harness.events.client import Events
-from meta_harness.planner import closing, link_changes, person_steps, store
+from meta_harness.planner import closing, link_changes, own_edits, person_steps, store
 from meta_harness.trackers.base import DONE, TrackerError, post_decision
 from meta_harness.run_service.provenance import COMMENT, Provenance
 
@@ -55,7 +55,7 @@ async def _step_done(found: Any, ref: str, goal_id: str, who: str, events: Event
     """Close an issue left for a person as done, then say who took the step. Closed first, so a tracker that
     cannot close it leaves no comment saying it did."""
     try:
-        closed = await found.set_status(ref, DONE)
+        closed = await own_edits.move(found, ref, DONE)
     except (TrackerError, ValueError) as err:
         raise errors.OutsideError(f"{ref} is still open: {err}. Close it in its tracker") from err
     if not closed:

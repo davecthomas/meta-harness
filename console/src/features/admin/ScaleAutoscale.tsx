@@ -1,88 +1,110 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { Anchor, Button, Group, Loader, Paper, Stack, Text } from "@mantine/core";
-import { api, type AutoscaleStanding, type SizeRestart, type VmDemand, type VmPlan, type VmSizeCost } from "../../api";
+import { api, type AutoscaleStanding, type NamedServer } from "../../api";
 import type { Run } from "../../action";
-import { ActionButton } from "../../components/ActionButton";
+import { useMayChange } from "../../access";
+import { described } from "../../commands";
 import { CommandButton } from "../../components/CommandButton";
 import { InlineField } from "../../components/InlineField";
-import { PickedName } from "../../components/PickedName";
 import { StateLabel } from "../../components/StateLabel";
 import { ErrorAlert, Facts } from "../../components/ui";
 import { useData } from "../../data";
 import { counted, monthDay, moneyWhole, number, time } from "../../display";
-import { advancedSetting, emptiedHint } from "../config/advanced";
-import { limitWords } from "../config/limitWords";
-import { SCALE } from "./scaleCommands";
-import { spareSaid, withSpare } from "./ScaleDemand";
+import { ADVANCED_REMOVED, advancedSetting } from "../config/advanced";
+import { withoutRemoved } from "../config/ConfigViews";
+import { SCALE, askedToRaise } from "./scaleCommands";
+import { LIMIT_FIELD } from "./scaleLink";
+import { REMOVE_ONE, addWords, listed, raiseWords } from "./serverWords";
 
-// Auto-scaling: whether Muxxy moves the VM to the size its work needs, the most and the fewest task sandboxes it may
-// have and what each costs, what the VM can run now, and where the next move stands, with the button that state has.
-// The sentences work nothing out: the plan says what the work wanted (costs/sizing.py), and `autoscale` the sizes and
-// why Muxxy has not moved (costs/autoscale.py). field: the setting a link opened.
+// Auto-scaling: whether Muxxy adds and removes servers for task sandboxes as its work needs, the most they may cost, and
+// one sentence on where that stands, with the button that case has. The services work it out (costs/autoscale.py). This
+// only says it.
 
 // A number of task sandboxes in words: "28 task sandboxes".
 export const taskSandboxes = (count: number): string => counted(count, "task sandbox", "task sandboxes");
 
-// A size in a sentence, as the services say it (costs/machine.py server_said): "a server for 28 task sandboxes
-// (n2-highmem-32)", or its machine type alone when its slots are not known.
-export const serverSaid = (machineType: string, slots: number | null | undefined): string =>
-  slots == null ? machineType : `a server for ${taskSandboxes(slots)} (${machineType})`;
+export const NO_TYPE_SAID = "No machine type in Machine prices holds 1 to 8 task sandboxes.";
 
-export function ScaleAutoscale({ autoscale, plan, demand, listed, deploysUrl, field, onPick }: {
+export function OpenMachinePrices() {
+  return useMayChange() ? <Button variant="default" component={Link} to="/config?kind=machine_prices">Open Machine prices</Button> : null;
+}
+
+// unstarted: why GitHub started no deploy for the last press on this page, "" when it did. onStarted: told of each
+// press's. opens: how many times the page asked for the limit's field, which opens at each.
+export function ScaleAutoscale({ autoscale, deploysUrl, unstarted, onStarted, opens }: {
   autoscale: AutoscaleStanding;
-  plan: VmPlan | null;
-  demand: VmDemand;
-  // The sizes in Machine prices.
-  listed: VmSizeCost[];
   deploysUrl: string;
-  field: string | null;
-  onPick?: (machineType: string) => void;
+  unstarted: string;
+  onStarted: (why: string) => void;
+  opens: number;
 }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (field) box.current?.scrollIntoView?.({ block: "center" });
-  }, [field]);
-  const { waits, machine_type: target } = autoscale;
-  // Why GitHub started no deploy for the last press here, "" when it did.
-  const [unstarted, setUnstarted] = useState("");
-  const pressed = (answer: SizeRestart) => setUnstarted(answer.why);
-  const runs = plan?.runs?.machine_type;
-  const waiting = waits === "quiet" || waits === "next_deploy";
-  const range = nowSaid(autoscale);
+    if (opens) box.current?.scrollIntoView?.({ block: "center" });
+  }, [opens]);
+  const { waits } = autoscale;
+  const said = standingSaid(autoscale);
+  const buttons = standingButtons(autoscale, onStarted);
+  // Where a server's Keep it shows, here or beside the server, to one who may press it.
+  const keepsOff = useMayChange() && autoscale.on && (waits === "removing" || waits === "remove_waits");
+  const deploys = waits === "adding" || waits === "removing_now" || waits === "failed" || !!unstarted;
   return (
     <Paper withBorder p="md" ref={box} data-testid="scale-autoscale">
       <Stack gap="sm">
         <Text fw={650}>Auto-scaling</Text>
-        <AutoscaleFields field={field} autoscale={autoscale} listed={listed} />
-        {range && <Text data-testid="scale-autoscale-range">{range}</Text>}
+        <AutoscaleFields autoscale={autoscale} opens={opens} />
         <Group justify="space-between" align="center" wrap="wrap" gap="md">
           <Stack gap={4} style={{ flex: "1 1 20rem" }}>
-            <Text data-testid="scale-autoscale-said">{autoscaleSaid(autoscale, plan, demand, listed)}</Text>
-            {unstarted && waits === "next_deploy" && <StateLabel state="attention" testId="scale-unstarted">GitHub did not start a deploy: {unstarted}</StateLabel>}
-            {(waits === "deploy" || waits === "failed" || unstarted) && deploysUrl && (
-              <Anchor href={deploysUrl} target="_blank" rel="noreferrer" size="sm">Deploys on GitHub</Anchor>
-            )}
+            {waits === "failed" ? <StateLabel state="attention" testId="scale-autoscale-said">{said}</StateLabel> : <Text data-testid="scale-autoscale-said">{said}</Text>}
+            {keepsOff && <Text size="sm">Keep it turns Auto-scaling off.</Text>}
+            {unstarted && <StateLabel state="attention" testId="scale-unstarted">GitHub did not start a deploy: {unstarted}</StateLabel>}
+            {deploys && deploysUrl && <Anchor href={deploysUrl} target="_blank" rel="noreferrer" size="sm">Deploys on GitHub</Anchor>}
           </Stack>
-          <Group gap="sm">
-            {waiting && target && <CommandButton command={SCALE.move_now} given={{ machine_type: target }} doing="Asking…" onDone={pressed} />}
-            {/* Asking for the size the VM runs cancels Muxxy's ask and turns auto-scaling off (costs/restart.py). */}
-            {waiting && runs && <ActionButton variant="default" doing="Asking…" run={(run) => run(api.costsRestart(runs))}>Stay on {runs}</ActionButton>}
-            {waits === "failed" && target && <CommandButton command={SCALE.try_again} given={{ machine_type: target }} doing="Asking…" onDone={pressed} />}
-            {waits === "off" && target && onPick && <Button variant="default" onClick={() => onPick(target)}>Pick {target}</Button>}
-          </Group>
+          {buttons && <Group gap="sm">{buttons}</Group>}
         </Group>
       </Stack>
     </Paper>
   );
 }
 
+// The button a case has, none where Muxxy goes on by itself and there is nothing to press.
+function standingButtons(autoscale: AutoscaleStanding, onStarted: (why: string) => void): ReactNode {
+  const { waits, more, goes, comes, raise_to: raise } = autoscale;
+  const done = (answer: { why: string }) => onStarted(answer.why);
+  const about = { server: (goes[0] ?? comes[0])?.key ?? "" };
+  const keep = goes.length === 1 && <CommandButton variant="default" command={SCALE.keep_server} given={about} doing="Keeping…" onDone={done} />;
+  switch (waits) {
+    case "off_more":
+      return <CommandButton command={SCALE.add_server} given={{ count: more }} label={addWords(more)} doing="Adding…" onDone={done} />;
+    case "off_less":
+      return <CommandButton variant="default" command={SCALE.remove_server} given={about} label={REMOVE_ONE} doing="Removing…" onDone={done} />;
+    case "add_waits":
+      return <CommandButton command={SCALE.start_now} given={about} label="Add it now" doing="Adding…" onDone={done} />;
+    case "remove_waits":
+      return <><CommandButton variant="default" command={SCALE.start_now} given={about} label="Remove it now" doing="Removing…" onDone={done} />{keep}</>;
+    case "removing":
+      return keep || null;
+    case "limit": {
+      if (raise === null) return null;
+      const cost = autoscale.server && more * autoscale.server.usd_per_month;
+      return <CommandButton command={askedToRaise(SCALE.raise_limit, { limit: raise, more, usd_per_month: cost, autoscale: autoscale.on })} given={{ amount: raise }} label={raiseWords(raise)} onDone={done} />;
+    }
+    case "no_type":
+      return <OpenMachinePrices />;
+    case "failed":
+      return <CommandButton command={SCALE.try_again} given={about} doing="Asking…" onDone={done} />;
+    default:
+      return null;
+  }
+}
+
 // What the version history says of a value saved here.
 export const SAVED_HERE = "Changed on Scale and cost";
 
-// The switch and the two limits, which are Advanced settings: each saves as it is committed, as a version of them. A
-// limit saves a machine type, and reads as how many task sandboxes that size runs and what it costs. An empty one reads
-// as the size that stands for it, once the page has read the sizes with none set there.
-function AutoscaleFields({ field, autoscale, listed }: { field: string | null; autoscale: AutoscaleStanding; listed: VmSizeCost[] }) {
+// The switch, which saves the Advanced settings as a version, and the limit, which the servers' own route saves, so
+// Muxxy acts on it at once.
+function AutoscaleFields({ autoscale, opens }: { autoscale: AutoscaleStanding; opens: number }) {
   const kinds = useData(api.configKinds());
   const saved = useData(api.config("advanced"));
   const document = saved.data?.document;
@@ -90,132 +112,88 @@ function AutoscaleFields({ field, autoscale, listed }: { field: string | null; a
     const error = saved.error ?? kinds.error;
     return error ? <ErrorAlert error={error} /> : <Loader size="sm" />;
   }
-  const served = kinds.data.advanced;
-  // An emptied value goes, so none is set.
-  const save = (key: string, value: unknown, run: Run) => run(api.saveConfig("advanced", { ...document, [key]: value }, SAVED_HERE)).then(() => undefined);
+  const range = kinds.data.advanced?.[LIMIT_FIELD];
   const on = document.autoscale === true;
+  const save = (next: boolean, run: Run) => run(api.saveConfig("advanced", { ...withoutRemoved(document, ADVANCED_REMOVED), autoscale: next }, SAVED_HERE)).then(() => undefined);
   const switched = advancedSetting("autoscale");
-  const { between, ceiling, floor } = autoscale;
-  const ends: [string, VmSizeCost | undefined][] = [
-    ["autoscale_ceiling", ceiling ? undefined : between?.largest],
-    ["autoscale_floor", floor ? undefined : between?.smallest],
-  ];
-  const limits = ends.map(([key, standsIn]): [string, ReactNode, string] => {
-    const setting = advancedSetting(key);
-    const value = document[key];
-    return [
-      setting.label,
-      <PickedName
-        key={key}
-        label={setting.label}
-        what={setting.what ?? ""}
-        where={setting.where ?? ""}
-        value={typeof value === "string" ? value : ""}
-        {...limitWords(value, listed, setting.empty ?? "", standsIn)}
-        emptied={emptiedHint(setting)}
-        known={served?.[key]?.choices ?? null}
-        unreadable={served?.[key]?.choices ? null : "the list was not sent"}
-        strict
-        testId={`${key}-unlisted`}
-        opened={field === key}
-        onCommit={(name, run) => save(key, name || undefined, run)}
-      />,
-      setting.tip,
-    ];
-  });
+  const limit = advancedSetting(LIMIT_FIELD);
   return (
     <Facts
       items={[
-        [switched.label, <InlineField kind="switch" label={switched.label} nameByLabel value={on} switchLabel={on ? "On" : "Off"} onCommit={(next, run) => save("autoscale", next, run)} />, switched.tip],
-        ...limits,
+        [switched.label, <InlineField kind="switch" label={switched.label} nameByLabel value={on} switchLabel={on ? "On" : "Off"} onCommit={save} />, switched.tip],
+        [
+          limit.label,
+          <Group gap="xs" align="baseline">
+            <InlineField
+              key={opens}
+              kind="number"
+              label={limit.label}
+              value={autoscale.limit}
+              decimalScale={0}
+              unit="dollars"
+              min={Number(range?.least ?? 0)}
+              max={range?.most === undefined ? undefined : Number(range.most)}
+              empty="Muxxy cannot read it"
+              opened={opens > 0}
+              onCommit={(value, run) => run(described(SCALE.set_limit, { amount: value ?? 0 })).then(() => undefined)}
+            />
+            {autoscale.limit !== null && autoscale.server && <Text size="sm" data-testid="scale-up-to">Up to {counted(autoscale.up_to, "server")}</Text>}
+          </Group>,
+          limit.tip,
+        ],
       ]}
     />
   );
 }
 
-// "Dec 23 at 4:10 PM".
-const moment = (at: string) => `${monthDay(at)} at ${time(at)}`;
+const names = (servers: NamedServer[]): string => listed(servers.map((server) => server.name));
 
-export function autoscaleSaid(autoscale: AutoscaleStanding, plan: VmPlan | null, demand: VmDemand, listed: VmSizeCost[]): string {
-  if (!plan) return demand.days_recorded ? "Muxxy has not worked out a size yet." : "Muxxy has no record of demand yet.";
-  const { waits, machine_type: target } = autoscale;
-  const runs = plan.runs?.slots ?? null;
-  // A size's slots: what the VM is known to run at its own, else what Machine prices gives.
-  const slotsOf = (name: string) => (name === plan.runs?.machine_type ? runs : null) ?? listed.find((size) => size.machine_type === name)?.slots ?? null;
-  const said = (name: string) => serverSaid(name, slotsOf(name));
-  const to = target ? said(target) : "";
-  const records = `once it has ${counted(plan.days_read, "day")} of records. It has ${number(plan.days_recorded)}.`;
-  if (!autoscale.on) {
-    const would = !target ? `${plan.runs ? "stay on" : "pick"} ${said(plan.machine_type)}.` : `move to ${to}${waits === "days" ? ` ${records}` : "."}`;
-    return `Auto-scaling is off. Muxxy would ${would}`;
-  }
-  const spare = spareSaid(plan);
-  const wanted = `${demandSaid(plan, runs)}.${nextDaysSaid(plan, runs)}${spare && ` With ${spare}, the server needs room for ${number(withSpare(plan))}.`}`;
-  const room = runs === null ? "" : spare ? ` It can run ${number(runs)}.` : ` The server can run ${number(runs)}.`;
+// Where adding and removing servers stands, in one sentence for each case.
+export function standingSaid(autoscale: AutoscaleStanding): string {
+  const { waits, more, goes, comes, tasks, after, needed, can_run: room, usd_per_month: cost } = autoscale;
+  const next = `at the next deploy${after ? `, or by itself after ${monthDay(after)} at ${time(after)}` : ""}`;
+  const servers = more === 1 ? "a server" : counted(more, "server");
   switch (waits) {
+    case "off_more":
+    case "more":
+    case "off_less":
+    case "less":
+      return `Work needs ${taskSandboxes(needed ?? 0)}, and the servers can run ${number(room ?? 0)}.`;
     case "days":
-      return `Muxxy moves to ${to} ${records}`;
-    case "deploy":
-      return `A deploy is moving Muxxy to ${to}.`;
+      return `Muxxy removes a server once it has ${counted(autoscale.days_read, "day")} of demand on record.`;
+    case "adding":
+      return `${goes.length ? `${names(comes)} ${comes.length === 1 ? "is" : "are"} taking ${placeOf(goes)}` : `Muxxy is adding ${servers}`}. Running tasks keep going.`;
+    case "add_waits":
+      return `Muxxy adds ${servers} ${next}.`;
+    case "removing":
+      return `${names(goes)} ${goes.length === 1 ? "goes" : "go"} once ${goes.length === 1 ? "its" : "their"} ${tasksFinish(tasks)}.`;
+    case "remove_waits":
+      return `Muxxy removes ${names(goes)} ${next}.`;
+    case "removing_now":
+      return `Muxxy is removing ${names(goes)}. Running tasks keep going.`;
+    case "replacing":
+      return `${names(comes)} ${comes.length === 1 ? "takes" : "take"} ${placeOf(goes)} at the next deploy or within 24 hours.`;
+    case "limit":
+      return `Work needs ${counted(more, "more server")} than the ${moneyWhole(autoscale.limit ?? 0)} limit allows.`;
+    case "no_type":
+      return NO_TYPE_SAID;
     case "failed":
-      return `Muxxy could not move to ${to} in ${counted(autoscale.tries, "deploy")}.`;
-    case "quiet":
-    case "next_deploy":
-      return `${wanted}${room} Muxxy moves to ${to} ${whenSaid(autoscale, target !== null && slotsOf(target) !== null)}.`;
-    case "largest":
-      if (!autoscale.ceiling) return `${wanted}${room} Machine prices lists no larger server.`;
-      if (!listed.some((size) => size.machine_type === autoscale.ceiling))
-        return `${wanted}${room} Muxxy moves to a larger server once you pick a size in Machine prices for ${advancedSetting("autoscale_ceiling").label}.`;
-      return `${wanted}${room} ${runs === null ? "The server can run" : "That is"} the most task sandboxes auto-scaling may use.`;
+      return `Muxxy could not ${changeSaid(autoscale)} in ${counted(autoscale.tries, "deploy")}.`;
     default:
-      return `${wanted}${room}`;
+      if (room === null) return "Muxxy has not read yet what the main server can run.";
+      return `The servers can run ${taskSandboxes(room)} at once${cost === null ? "" : `, for about ${moneyWhole(cost)} per month`}.`;
   }
 }
 
-// How many task sandboxes the VM can run at once now, which the task policy may hold to fewer, and what it costs per
-// month. Empty when that is not known.
-function nowSaid({ between }: AutoscaleStanding): string {
-  const now = between?.now;
-  if (!now || now.slots === null) return "";
-  return `The server can run ${taskSandboxes(now.slots)} at once now${now.usd_per_month === null ? "" : `, for ${moneyWhole(now.usd_per_month)} per month`}.`;
-}
+// "3 tasks finish", "task finishes".
+export const tasksFinish = (tasks: number): string => (tasks === 1 ? "task finishes" : `${number(tasks)} tasks finish`);
 
-// When a move happens: at the first quiet moment Muxxy may start a deploy in, or at a set time whatever runs. counts:
-// whether the words before it count task sandboxes, which "none" then stands for.
-function whenSaid({ waits, not_before: after, by }: AutoscaleStanding, counts: boolean): string {
-  if (waits === "next_deploy") return `at the next deploy${by ? `, or on ${moment(by)}` : ""}`;
-  if (by && by === after) return `on ${moment(by)}`;
-  return `when ${counts ? "none" : "no task sandbox"} is in use${after ? ` after ${moment(after)}` : ""}${by ? `, or on ${moment(by)}` : ""}`;
-}
+// "Server 1's place", "the place of Server 1 and Server 2".
+const placeOf = (goes: NamedServer[]): string => (goes.length === 1 ? `${goes[0].name}'s place` : `the place of ${names(goes)}`);
 
-// The task sandboxes the work wanted, as the needs list says it (planner/actions.py demand_said): a level the VM cannot
-// hold with the spare, with its days, else the most it wanted. "At most" would be untrue of a level some days passed,
-// too few of them for the rule. The days read are those with a record while some have none.
-function demandSaid(plan: VmPlan, slots: number | null): string {
-  const needed = plan.slots_needed;
-  const sandboxes = taskSandboxes(needed);
-  const minutes = counted(plan.minutes, "minute");
-  const all = plan.days_recorded >= plan.days_read;
-  const read = all ? ` of the last ${number(plan.days_read)}` : ` of the ${number(plan.days_recorded)} recorded`;
-  const above = plan.days_above;
-  if (!needed) {
-    if (above) return `Work wanted a task sandbox for ${minutes} in a row on only ${counted(above, "day")}${read}`;
-    const days = all ? ` in the last ${counted(plan.days_read, "day")}` : ` on the ${counted(plan.days_recorded, "day")} recorded`;
-    return `Work wanted no task sandbox for ${minutes} in a row${days}`;
-  }
-  if (slots === null || withSpare(plan) > slots) return `Work wanted ${sandboxes} for ${minutes} on ${named(plan.days.map((d) => monthDay(d.day)))}`;
-  if (above) return `Work wanted more than ${sandboxes} on only ${counted(above, "day")}${read}`;
-  return `Work wanted at most ${sandboxes} on ${counted(plan.repeat_days, "day")}${read}`;
-}
-
-// The sentence after demandSaid's when the days it counts are more than the rule counts, since some are next to each
-// other: two days in a row may be one burst (planner/actions.py next_days_said).
-function nextDaysSaid(plan: VmPlan, slots: number | null): string {
-  if (slots === null || withSpare(plan) > slots || plan.days_above === plan.counted_above) return "";
-  return ` Those days count as ${counted(plan.counted_above, "day")}, since ${plan.days_above === 2 ? "they" : "some"} are next to each other.`;
-}
-
-// "Dec 4", "Dec 4 and Dec 10", "Dec 4, Dec 6 and Dec 10".
-function named(names: string[]): string {
-  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+// What no deploy could do, as the needs list says it (planner/actions.py failed_servers_said).
+function changeSaid({ goes, comes }: AutoscaleStanding): string {
+  if (comes.length && goes.length) return `replace ${names(goes)}`;
+  if (comes.length) return comes.length === 1 ? "add a server" : `add ${counted(comes.length, "server")}`;
+  return `remove ${names(goes)}`;
 }

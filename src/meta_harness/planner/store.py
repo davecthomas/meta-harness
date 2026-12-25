@@ -1,13 +1,14 @@
 """The planner's Postgres store: goals and issue links."""
 
 import uuid
+from collections.abc import Collection
 from datetime import date, datetime
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any, LiteralString, Protocol
+from typing import Any, LiteralString, Protocol, cast
 
 import psycopg
-from psycopg.rows import dict_row
+from psycopg.rows import TupleRow, dict_row, tuple_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import access_levels, auth, db, display, goal_repos, owners, sorting, work
@@ -349,18 +350,27 @@ def get(conn: psycopg.Connection, goal_id: str) -> dict:
     Raises:
         NotFound: They may not read it. A goal a console user may not read is, to them, no goal at all.
     """
+    found = get_all(conn, [goal_id])
+    if goal_id not in found:
+        raise NotFound(goal_id)
+    return found[goal_id]
+
+
+def get_all(conn: psycopg.Connection, goal_ids: list[str]) -> dict[str, dict]:
+    """Those of these goals that whoever is asking may read (owners.may_read), by id, as `get` gives each."""
     with conn.cursor(row_factory=dict_row) as cur:
         # Whether the Muxxy devs share it comes in the same read, by the function the read rules use (owners.py).
         cur.execute(
-            f"SELECT {ROW_COLUMNS}, {owners.TEAM_SQL} AS on_muxxy_team FROM planner.goal WHERE id = %s", (goal_id,)
+            f"SELECT {ROW_COLUMNS}, {owners.TEAM_SQL} AS on_muxxy_team FROM planner.goal WHERE id = ANY(%s)",
+            (goal_ids,),
         )
-        row = cur.fetchone()
-    if row is None:
-        raise NotFound(goal_id)
-    on_team = bool(row.pop("on_muxxy_team"))
-    if not access_levels.at_least(owners.level(row, on_team), access_levels.READ):
-        raise NotFound(goal_id)
-    return _goal(row)
+        rows = cur.fetchall()
+    shared = {row["id"]: bool(row.pop("on_muxxy_team")) for row in rows}
+    return {
+        row["id"]: _goal(row)
+        for row in rows
+        if access_levels.at_least(owners.level(row, shared[row["id"]]), access_levels.READ)
+    }
 
 
 def get_to_change(conn: psycopg.Connection, goal_id: str) -> dict:
@@ -766,10 +776,14 @@ def watching_goals(conn: psycopg.Connection) -> list[dict]:
 
 
 def link(conn: psycopg.Connection, ref: str) -> dict | None:
+    return links_of(conn, [ref]).get(ref)
+
+
+def links_of(conn: psycopg.Connection, refs: list[str]) -> dict[str, dict]:
+    """The link of each of these issues that a goal has or had, by its ref."""
     with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(f"SELECT {LINK_COLUMNS} FROM planner.issue_link WHERE ref = %s", (ref,))
-        row = cur.fetchone()
-    return _link(row) if row else None
+        cur.execute(f"SELECT {LINK_COLUMNS} FROM planner.issue_link WHERE ref = ANY(%s)", (refs,))
+        return {row["ref"]: _link(row) for row in cur.fetchall()}
 
 
 # The most characters of a goal's statement that name it while it has no title, "…" included.
@@ -961,22 +975,36 @@ def merged_pull_requests(conn: psycopg.Connection, held: dict[str, str]) -> set[
     return {row[0] for row in rows}
 
 
+def merges_found_since(conn: psycopg.Connection, at: datetime) -> list[str]:
+    """The tasks with a pull request whose merge was recorded after this moment (save_pull_request_end)."""
+    rows = conn.execute(
+        "SELECT DISTINCT task_id FROM planner.ended_pull_request WHERE outcome = 'merged' AND recorded_at > %s", (at,)
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
 def ended_pull_requests(conn: psycopg.Connection, held: dict[str, str]) -> set[str]:
-    """Which of these tasks, each given with the pull request it holds now, have that pull request's end recorded.
+    """Which of these tasks, each given with the pull request it holds now, have that pull request's end recorded."""
+    return set(pull_request_ends(conn, held))
+
+
+def pull_request_ends(conn: psycopg.Connection, held: dict[str, str]) -> dict[str, str]:
+    """How the pull request of each of these tasks ended, `merged` or `closed`, for those whose end is recorded. Each
+    task is given with the pull request it holds now. One read, so an end recorded meanwhile is never half seen.
 
     An end recorded before ends were kept by pull request (pull_request_end) names no pull request. It still counts
     for a task with no end kept by pull request, as it did: planner migration 0104 kept by pull request every such
     end whose events name it."""
     task_ids, urls = list(held), list(held.values())
     rows = conn.execute(
-        "SELECT e.task_id FROM planner.ended_pull_request e "
+        "SELECT e.task_id, e.outcome FROM planner.ended_pull_request e "
         "JOIN unnest(%s::text[], %s::text[]) AS held(task_id, pr_url) "
         "ON held.task_id = e.task_id AND held.pr_url = e.pr_url "
-        "UNION SELECT o.task_id FROM planner.pull_request_end o WHERE o.task_id = ANY(%s) "
+        "UNION SELECT o.task_id, o.outcome FROM planner.pull_request_end o WHERE o.task_id = ANY(%s) "
         "AND NOT EXISTS (SELECT 1 FROM planner.ended_pull_request e WHERE e.task_id = o.task_id)",
         (task_ids, urls, task_ids),
     ).fetchall()
-    return {row[0] for row in rows}
+    return dict(rows)
 
 
 def task_labels(conn: psycopg.Connection) -> dict[str, list[str]]:
@@ -1611,20 +1639,46 @@ def waits_for(conn: psycopg.Connection, ref: str, other: str) -> bool:
     """Whether the open issue waits for the other one, by every goal's record: the goals may be different people's. It
     does by itself or through others, or when its goal starts only once the other one's goal ends. A task that waited
     for it would then wait for itself."""
-    left, seen = [ref], set()
+    return (ref, other) in waiting_for(conn, [(ref, other)])
+
+
+def waiting_for(conn: psycopg.Connection, pairs: Collection[tuple[str, str]]) -> set[tuple[str, str]]:
+    """Those of these pairs whose first issue waits for the other one (`waits_for`). Every issue that waits, itself or
+    through others, is read with those as far from the start as it is, so many pairs take no more reads than the longest
+    of their chains."""
+    if not pairs:
+        return set()
     with db.step_as(conn, HOLDS):
-        last = link(conn, other)
+        links: dict[str, dict] = {}
+        waits: dict[str, list[str]] = {}
+        left = {ref for ref, _ in pairs}
         while left:
-            each = left.pop()
-            found = None if each in seen else link(conn, each)
-            seen.add(each)
-            if found is None or found["state"] == "closed":
-                continue
-            waits = waits_of(found.get("depends_on") or [], found)
-            if other in waits or (last and _starts_after(conn, found["goal_id"], last["goal_id"])):
-                return True
-            left += waits
-    return False
+            links |= links_of(conn, sorted(left))
+            waits |= {ref: _open_waits(links.get(ref)) for ref in left}
+            left = {each for ref in left for each in waits[ref]} - waits.keys()
+        ends = links_of(conn, sorted({other for _, other in pairs}))
+        after: dict[tuple[str, str], bool] = {}
+
+        def goal_waits(goal_id: str, for_goal: str) -> bool:
+            if (goal_id, for_goal) not in after:
+                after[goal_id, for_goal] = _starts_after(conn, goal_id, for_goal)
+            return after[goal_id, for_goal]
+
+        def meets(ref: str, other: str) -> bool:
+            chain, last = [ref], ends.get(other)
+            for each in chain:
+                chain += [one for one in waits[each] if one not in chain]
+                is_open = each in links and links[each]["state"] != "closed"
+                if other in waits[each] or (is_open and last and goal_waits(links[each]["goal_id"], last["goal_id"])):
+                    return True
+            return False
+
+        return {(ref, other) for ref, other in pairs if meets(ref, other)}
+
+
+def _open_waits(link: dict[str, Any] | None) -> list[str]:
+    """What an open issue waits on (waits_of), nothing for a closed one or one no goal has."""
+    return [] if link is None or link["state"] == "closed" else waits_of(link.get("depends_on") or [], link)
 
 
 def _starts_after(conn: psycopg.Connection, goal_id: str, other: str) -> bool:
@@ -1838,3 +1892,102 @@ def _link(row: dict) -> dict:
     if "planned_at" in row:
         row["planned_at"] = row["planned_at"].isoformat() if row["planned_at"] else None
     return row
+
+
+# The columns of a goal and of an issue link that another package's query joins: the query puts one of these where the
+# table's name would be, and each name in them stays when the table changes.
+GOALS_TO_JOIN: LiteralString = "SELECT id, status, owner, created_by FROM planner.goal"
+LINKS_TO_JOIN: LiteralString = "SELECT ref, goal_id, task_id, state, dropped, split_into FROM planner.issue_link"
+
+
+def titles(conn: psycopg.Connection, goal_ids: list[str]) -> list[tuple[str, str]]:
+    """Each of these goals' id and title. A goal with no title yet is left out."""
+    return conn.execute(
+        "SELECT id, title FROM planner.goal WHERE id = ANY(%s) AND title IS NOT NULL", (goal_ids,)
+    ).fetchall()
+
+
+def rename_source(conn: psycopg.Connection, was: tuple[str, str], now: tuple[str, str]) -> None:
+    """Gives each goal made from the source `was` the source `now`: what made it, and which one of those."""
+    conn.execute(
+        "UPDATE planner.goal SET source = ARRAY[%s, %s]::text[] WHERE source = ARRAY[%s, %s]::text[]", (*now, *was)
+    )
+
+
+def open_goals_with(conn: psycopg.Connection, refs: list[str]) -> list[dict[str, Any]]:
+    """Which of these issues an open goal holds: each one's ref with that goal's id, and the audience, watch and label
+    that say whether it is the Self-healing system (goal_types.is_self_healing)."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(
+            "SELECT l.ref, g.id, g.audience, g.watch, g.label FROM planner.issue_link l "
+            "JOIN planner.goal g ON g.id = l.goal_id WHERE l.ref = ANY(%s) AND NOT l.dropped "
+            "AND g.status = ANY(%s)",
+            (refs, list(OPEN_GOAL_STATUSES)),
+        ).fetchall()
+
+
+def goal_statuses(conn: psycopg.Connection, goal_ids: list[str]) -> list[tuple[str, str]]:
+    """Each of these goals' id and status."""
+    with conn.cursor(row_factory=tuple_row) as cur:
+        return cur.execute("SELECT id, status FROM planner.goal WHERE id = ANY(%s)", (goal_ids,)).fetchall()
+
+
+def goal_autonomies(conn: psycopg.Connection, goal_ids: list[str]) -> list[tuple[str, str | None]]:
+    """Each of these goals' id and level of autonomy, None for one that has none saved."""
+    with conn.cursor(row_factory=tuple_row) as cur:
+        return cur.execute("SELECT id, autonomy FROM planner.goal WHERE id = ANY(%s)", (goal_ids,)).fetchall()
+
+
+def title_and_statement(conn: psycopg.Connection, goal_id: str) -> dict[str, Any] | None:
+    """The words a goal is named from (goal_title)."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT title, statement FROM planner.goal WHERE id = %s", (goal_id,))
+        return cur.fetchone()
+
+
+def every_goal_status(conn: psycopg.Connection) -> list[tuple[str, str]]:
+    """Every goal's id and status."""
+    return conn.execute("SELECT id, status FROM planner.goal").fetchall()
+
+
+def announced_links(conn: psycopg.Connection, statuses: list[str], refs: list[str]) -> list[tuple[Any, ...]]:
+    """The fields other parts of Muxxy act on (events/announced.py) of each issue whose goal has one of these statuses,
+    and of each of these issues whatever its goal's status: ref, goal, the goal's status, state, dropped, and the kind
+    and cause of its hold."""
+    return conn.execute(
+        "SELECT l.ref, l.goal_id, g.status, l.state, l.dropped, l.held_kind, l.held_cause "
+        "FROM planner.issue_link l JOIN planner.goal g ON g.id = l.goal_id "
+        "WHERE g.status = ANY(%s) OR l.ref = ANY(%s)",
+        (statuses, refs),
+    ).fetchall()
+
+
+def base_fix_of_task(conn: psycopg.Connection, task_id: str) -> TupleRow | None:
+    """A row when the task is the one that fixes its repo's failing base (base_fix.py), else None."""
+    return conn.execute(
+        "SELECT 1 FROM planner.base_fix f JOIN planner.issue_link l ON l.ref = f.ref WHERE l.task_id = %s",
+        (task_id,),
+    ).fetchone()
+
+
+def owner_and_creator(conn: psycopg.Connection, goal_id: str) -> TupleRow | None:
+    """The goal's owner and who created it, as owners.owner_of reads them, whoever asks. None for no such goal."""
+    return conn.execute("SELECT owner, created_by FROM planner.goal WHERE id = %s", (goal_id,)).fetchone()
+
+
+def waits_of_links(conn: psycopg.Connection, refs: list[str], task_ids: list[str]) -> list[dict[str, Any]]:
+    """What the link of each of these issues, and of the issue of each of these tasks, says that the issue waits on."""
+    with conn.cursor(row_factory=dict_row) as cur:
+        return cur.execute(
+            "SELECT ref, task_id, depends_on, plan_depends_on, starts_without FROM planner.issue_link "
+            "WHERE ref = ANY(%s) OR task_id = ANY(%s)",
+            (refs, task_ids),
+        ).fetchall()
+
+
+def repos_of_own(conn: psycopg.Connection, goal_ids: list[str], user: str) -> dict[str, list[str]]:
+    """The repos of those of these goals that the user owns, by goal id. Another person's goal is left out, and so is a
+    sysadmin goal (owners.OWN_SQL). user: their email in lower case."""
+    query = f"SELECT id, repos FROM planner.goal WHERE id = ANY(%s) AND {owners.OWN_SQL.format(user='%s')}"
+    # OWN_SQL is the code's own text; the user and the ids are parameters.
+    return dict(conn.execute(cast(LiteralString, query), (goal_ids, user)).fetchall())

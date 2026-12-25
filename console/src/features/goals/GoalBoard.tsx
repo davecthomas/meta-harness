@@ -291,7 +291,7 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
   const movedSaid = moved === 1 ? "1 issue now in another goal" : `${moved} issues now in other goals`;
   const spent = props.goal && perMonth(props.goal) ? spentOf(props.goal) : Object.values(props.spend).reduce((a, b) => a + b, 0);
   const budget = props.budget ? Number(props.budget) : null;
-  const projected = projection(spent, done, counted.length);
+  const projected = projection(spent, done, counted.length - canceled);
   const standing = props.goal ? budgetOf(props.goal).state : "ok";
   const words = props.goal ? budgetOf(props.goal).words : null;
   return (
@@ -305,7 +305,7 @@ export function GoalProgress(props: { issues: IssueProgress[]; all?: IssueProgre
       <Stack gap={2} w={220}>
         <Text size="sm" c="dimmed">
           {money(spent)} spent{props.goal && perMonth(props.goal) ? " this month" : ""}{budget ? ` of ${money(budget)}${props.goal ? budgetUnit(props.goal) : ""}` : ""}{words && `: ${words}`}
-          {projected !== null && done < counted.length && !props.goal?.ended && ` · about ${money(projected)} to finish`}
+          {projected !== null && done < counted.length - canceled && !props.goal?.ended && ` · about ${money(projected)} to finish`}
           {props.onSpend && spent > 0 && (
             <>
               {" · "}

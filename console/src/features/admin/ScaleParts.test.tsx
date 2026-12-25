@@ -3,16 +3,16 @@ import type { ReactNode } from "react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import type { AutoscaleStanding, VmDemand, VmDemandDay, VmNow, VmPlan, VmResize } from "../../api";
+import type { AutoscaleStanding, ServersChange, VmDemand, VmDemandDay, VmNow } from "../../api";
 import { forget } from "../../data";
 import { monthDay, time } from "../../display";
 import { fakeTime, pass } from "../../testClock";
 import { theme } from "../../theme";
-import { autoscaleSaid } from "./ScaleAutoscale";
+import { standingSaid } from "./ScaleAutoscale";
+import { ScaleChanges } from "./ScaleChanges";
 import { ScaleDemand } from "./ScaleDemand";
 import { ScaleMemory } from "./ScaleMemory";
 import { ScaleNow } from "./ScaleNow";
-import { ScaleResizes } from "./ScaleResizes";
 
 afterEach(() => {
   cleanup();
@@ -70,140 +70,48 @@ test("a drain says who set it and why, with its end when that is known, and leav
 });
 
 test("a read of Now that fails says so in its place", async () => {
-  expect(await drawNow({ detail: "the scheduler did not answer" }, 409)).toMatch(/^Could not read the task sandboxes in use: the scheduler did not answer\./);
+  expect(await drawNow({ detail: "the scheduler did not answer" }, 409)).toBe("Could not read the task sandboxes in use: the scheduler did not answer. The page tries again in 15 seconds.");
   expect(screen.queryByTestId("scale-now")).toBeNull();
 });
 
 // Auto-scaling
 
-const PLAN: VmPlan = {
-  machine_type: "e2-highmem-16", later_machine_type: null, slots_needed: 9, days: [{ day: "2026-12-04", demand: 9 }, { day: "2026-12-10", demand: 9 }],
-  days_above: 0, counted_above: 0, days_read: 28, days_recorded: 28, minutes: 10, repeat_days: 2, worked_out_at: "2026-12-10T18:00:00+00:00",
-  runs: { machine_type: "e2-highmem-16", slots: 12 }, case: "keep",
+const ONE = { key: "mh-server-1", name: "Server 1" };
+const TWO = { key: "mh-server-2", name: "Server 2" };
+const THREE = { key: "mh-server-3", name: "Server 3" };
+const ON: AutoscaleStanding = {
+  on: true, limit: 300, up_to: 1, waits: "", more: 0, goes: [], comes: [], tasks: 0, after: null, tries: 0, raise_to: null, needed: 9, days_read: 28,
+  can_run: 19, usd_per_month: 821.39, server: { machine_type: "e2-highmem-8", slots: 7, usd_per_month: 278.82 }, room_for_one: false,
 };
-const day = (demand: number, date = "2026-12-04") => ({ day: date, demand });
-
-const RECORDED: VmDemand = { days: [], slots_needed: 9, came_from: [], minutes: 10, repeat_days: 2, days_read: 28, days_recorded: 28, marks: [] };
-const ON: AutoscaleStanding = { on: true, ceiling: "n2-highmem-32", floor: null, waits: "", machine_type: null, tries: 0, not_before: null, by: null };
-const LISTED = [
-  { machine_type: "e2-highmem-8", slots: 4, usd_per_month: 263.82 },
-  { machine_type: "e2-highmem-16", slots: 12, usd_per_month: 527.57 },
-  { machine_type: "n2-highmem-32", slots: 28, usd_per_month: 1529.39 },
-];
-const said = (standing: Partial<AutoscaleStanding>, plan: Partial<VmPlan> = {}) => autoscaleSaid({ ...ON, ...standing }, { ...PLAN, ...plan }, RECORDED, LISTED);
-
-test.each<[string, Partial<VmPlan>, string]>([
-  ["the VM's size fits", {}, "Work wanted at most 9 task sandboxes on 2 days of the last 28. The server can run 12."],
-  [
-    "one day above the level that counts",
-    { days: [day(33), day(9, "2026-12-10")], days_above: 1, counted_above: 1 },
-    "Work wanted more than 9 task sandboxes on only 1 day of the last 28. The server can run 12.",
-  ],
-  [
-    "two days next to each other above it, which count once",
-    { days: [day(33), day(9, "2026-12-10")], days_above: 2, counted_above: 1 },
-    "Work wanted more than 9 task sandboxes on only 2 days of the last 28. Those days count as 1 day, since they are next to each other. The server can run 12.",
-  ],
-  [
-    "three days in a row above it, which count as two",
-    { days: [day(33), day(33, "2026-12-06"), day(9, "2026-12-10")], repeat_days: 3, days_above: 3, counted_above: 2 },
-    "Work wanted more than 9 task sandboxes on only 3 days of the last 28. Those days count as 2 days, since some are next to each other. The server can run 12.",
-  ],
-  [
-    "one day above it, with some days not recorded",
-    { days: [day(33), day(9, "2026-12-10")], days_above: 1, counted_above: 1, days_recorded: 19 },
-    "Work wanted more than 9 task sandboxes on only 1 day of the 19 recorded. The server can run 12.",
-  ],
-  [
-    "a level reached on too few days, two of them next to each other",
-    { slots_needed: 0, days: [], days_above: 2, counted_above: 1 },
-    "Work wanted a task sandbox for 10 minutes in a row on only 2 days of the last 28. Those days count as 1 day, since they are next to each other. The server can run 12.",
-  ],
-  ["no level held", { slots_needed: 0, days: [] }, "Work wanted no task sandbox for 10 minutes in a row in the last 28 days. The server can run 12."],
-  [
-    "a VM whose size is not known",
-    { case: null, runs: null, days: [day(9), day(9, "2026-12-08"), day(9, "2026-12-10")], repeat_days: 3 },
-    "Work wanted 9 task sandboxes for 10 minutes on Dec 4, Dec 8 and Dec 10.",
-  ],
-])("with nothing to do, the box says what the work wanted: %s", (_, change, sentence) => {
-  expect(said({}, change)).toBe(sentence);
-});
-
-const LARGER: Partial<VmPlan> = { case: "larger", machine_type: "n2-highmem-32", slots_needed: 14, days: [day(14), day(14, "2026-12-10")] };
-const SMALLER: Partial<VmPlan> = { case: "smaller", machine_type: "e2-highmem-8", slots_needed: 3, days: [day(3), day(3, "2026-12-10")] };
-const LATER: Partial<VmPlan> = { ...SMALLER, case: "later", machine_type: "e2-highmem-16", later_machine_type: "e2-highmem-8", days_recorded: 19 };
-const AT = "2026-12-23T22:10:00+00:00";
+const AT = "2026-12-25T22:10:00+00:00";
 const at = `${monthDay(AT)} at ${time(AT)}`;
-const FIRST = "2026-12-22T22:10:00+00:00";
-const WANTED = "Work wanted 14 task sandboxes for 10 minutes on Dec 4 and Dec 10. The server can run 12.";
-const FEW = "Work wanted at most 3 task sandboxes on 2 days of the last 28. The server can run 12.";
 
-test.each<[string, Partial<AutoscaleStanding>, Partial<VmPlan>, string]>([
-  ["a larger size that waits for a quiet moment", { waits: "quiet", machine_type: "n2-highmem-32", by: AT }, LARGER, `${WANTED} Muxxy moves to a server for 28 task sandboxes (n2-highmem-32) when none is in use, or on ${at}.`],
-  [
-    "one within a day of Muxxy's last deploy",
-    { waits: "quiet", machine_type: "n2-highmem-32", not_before: FIRST, by: AT },
-    LARGER,
-    `${WANTED} Muxxy moves to a server for 28 task sandboxes (n2-highmem-32) when none is in use after ${monthDay(FIRST)} at ${time(FIRST)}, or on ${at}.`,
-  ],
-  ["one that moves as soon as Muxxy may deploy again", { waits: "quiet", machine_type: "n2-highmem-32", not_before: AT, by: AT }, LARGER, `${WANTED} Muxxy moves to a server for 28 task sandboxes (n2-highmem-32) on ${at}.`],
-  ["one that waits for no quiet moment", { waits: "next_deploy", machine_type: "n2-highmem-32", not_before: AT, by: AT }, LARGER, `${WANTED} Muxxy moves to a server for 28 task sandboxes (n2-highmem-32) at the next deploy, or on ${at}.`],
-  ["a smaller size, which has no time by which it moves", { waits: "quiet", machine_type: "e2-highmem-8" }, SMALLER, `${FEW} Muxxy moves to a server for 4 task sandboxes (e2-highmem-8) when none is in use.`],
-  ["a smaller size that waits for its days", { waits: "days", machine_type: "e2-highmem-8" }, LATER, "Muxxy moves to a server for 4 task sandboxes (e2-highmem-8) once it has 28 days of records. It has 19."],
-  ["a deploy under way", { waits: "deploy", machine_type: "n2-highmem-32" }, LARGER, "A deploy is moving Muxxy to a server for 28 task sandboxes (n2-highmem-32)."],
-  ["a move no deploy could make", { waits: "failed", machine_type: "n2-highmem-32", tries: 3 }, LARGER, "Muxxy could not move to a server for 28 task sandboxes (n2-highmem-32) in 3 deploys."],
-  [
-    "more than the largest size holds",
-    { waits: "largest", ceiling: "e2-highmem-16" },
-    { slots_needed: 14, days: LARGER.days },
-    `${WANTED} That is the most task sandboxes auto-scaling may use.`,
-  ],
-  [
-    "a largest size that has left the list",
-    { waits: "largest", ceiling: "n2-highmem-64" },
-    { slots_needed: 14, days: LARGER.days },
-    `${WANTED} Muxxy moves to a larger server once you pick a size in Machine prices for Most task sandboxes at once.`,
-  ],
-  [
-    "more than any size in Machine prices holds, with no largest size set",
-    { waits: "largest", ceiling: null },
-    { slots_needed: 14, days: LARGER.days },
-    `${WANTED} Machine prices lists no larger server.`,
-  ],
-  [
-    "a level the VM holds without its spare",
-    { waits: "quiet", machine_type: "n2-highmem-32" },
-    { ...LARGER, slots_needed: 11, spare_percent: 15, slots_with_spare: 13, days: [day(11), day(11, "2026-12-10")] },
-    "Work wanted 11 task sandboxes for 10 minutes on Dec 4 and Dec 10. With 15% spare, the server needs room for 13. It can run 12. Muxxy moves to a server for 28 task sandboxes (n2-highmem-32) when none is in use.",
-  ],
-  [
-    "a level the VM holds with its spare, after two days next to each other above it",
-    {},
-    { spare_percent: 15, slots_with_spare: 11, days_above: 2, counted_above: 1 },
-    "Work wanted more than 9 task sandboxes on only 2 days of the last 28. Those days count as 1 day, since they are next to each other. With 15% spare, the server needs room for 11. It can run 12.",
-  ],
-  [
-    "a level the VM holds without its spare, with days above it that the rule does not count",
-    { waits: "quiet", machine_type: "n2-highmem-32" },
-    { ...LARGER, slots_needed: 11, spare_percent: 15, slots_with_spare: 13, days: [day(11), day(11, "2026-12-10")], days_above: 2, counted_above: 1 },
-    "Work wanted 11 task sandboxes for 10 minutes on Dec 4 and Dec 10. With 15% spare, the server needs room for 13. It can run 12. Muxxy moves to a server for 28 task sandboxes (n2-highmem-32) when none is in use.",
-  ],
-  ["a spare that adds no sandbox", {}, { slots_needed: 0, days: [], spare_percent: 15, slots_with_spare: 0 }, "Work wanted no task sandbox for 10 minutes in a row in the last 28 days. The server can run 12."],
-  ["off, with another size to move to", { on: false, waits: "off", machine_type: "n2-highmem-32" }, LARGER, "Auto-scaling is off. Muxxy would move to a server for 28 task sandboxes (n2-highmem-32)."],
-  ["off, with nothing to do", { on: false }, {}, "Auto-scaling is off. Muxxy would stay on a server for 12 task sandboxes (e2-highmem-16)."],
-  ["off, with a smaller size that waits for its days", { on: false, waits: "days", machine_type: "e2-highmem-8" }, LATER, "Auto-scaling is off. Muxxy would move to a server for 4 task sandboxes (e2-highmem-8) once it has 28 days of records. It has 19."],
-  ["off, on a VM whose size is not known", { on: false }, { case: null, runs: null }, "Auto-scaling is off. Muxxy would pick a server for 12 task sandboxes (e2-highmem-16)."],
-  // A size that is not in Machine prices is named by its machine type alone.
-  ["a larger size whose slots are not known", { waits: "quiet", machine_type: "z9-huge-1", by: AT }, LARGER, `${WANTED} Muxxy moves to z9-huge-1 when no task sandbox is in use, or on ${at}.`],
-  ["a failed move to a size whose slots are not known", { waits: "failed", machine_type: "z9-huge-1", tries: 1 }, LARGER, "Muxxy could not move to z9-huge-1 in 1 deploy."],
-  [
-    "more than the largest size holds, on a VM whose slots are not known",
-    { waits: "largest", ceiling: "e2-highmem-16" },
-    { slots_needed: 14, days: LARGER.days, runs: { machine_type: "e2-highmem-16", slots: null } },
-    "Work wanted 14 task sandboxes for 10 minutes on Dec 4 and Dec 10. The server can run the most task sandboxes auto-scaling may use.",
-  ],
-])("the box says where the next move stands: %s", (_, standing, plan, sentence) => {
-  expect(said(standing, plan)).toBe(sentence);
+test.each<[string, Partial<AutoscaleStanding>, string]>([
+  ["the servers hold the work", {}, "The servers can run 19 task sandboxes at once, for about $821 per month."],
+  ["a server has no price", { usd_per_month: null }, "The servers can run 19 task sandboxes at once."],
+  ["what the main server runs is not known", { can_run: null, usd_per_month: null }, "Muxxy has not read yet what the main server can run."],
+  ["off, and the work needs more", { on: false, waits: "off_more", more: 1, needed: 17, can_run: 12 }, "Work needs 17 task sandboxes, and the servers can run 12."],
+  ["off, and the work needs less", { on: false, waits: "off_less", more: 1, goes: [TWO] }, "Work needs 9 task sandboxes, and the servers can run 19."],
+  ["Muxxy is about to ask", { waits: "more", more: 1, needed: 17, can_run: 12 }, "Work needs 17 task sandboxes, and the servers can run 12."],
+  ["the record is too short", { waits: "days" }, "Muxxy removes a server once it has 28 days of demand on record."],
+  ["a deploy adds one", { waits: "adding", more: 1, comes: [ONE] }, "Muxxy is adding a server. Running tasks keep going."],
+  ["a deploy adds two", { waits: "adding", more: 2, comes: [ONE, TWO] }, "Muxxy is adding 2 servers. Running tasks keep going."],
+  ["one waits for the next start", { waits: "add_waits", more: 1, comes: [ONE], after: AT }, `Muxxy adds a server at the next deploy, or by itself after ${at}.`],
+  ["one goes, with tasks on it", { waits: "removing", more: 1, goes: [TWO], tasks: 3 }, "Server 2 goes once its 3 tasks finish."],
+  ["one goes, with one task on it", { waits: "removing", more: 1, goes: [TWO], tasks: 1 }, "Server 2 goes once its task finishes."],
+  ["two go", { waits: "removing", more: 2, goes: [ONE, TWO], tasks: 5 }, "Server 1 and Server 2 go once their 5 tasks finish."],
+  ["an empty one waits for the next start", { waits: "remove_waits", more: 1, goes: [TWO], after: AT }, `Muxxy removes Server 2 at the next deploy, or by itself after ${at}.`],
+  ["a deploy removes one", { waits: "removing_now", more: 1, goes: [TWO] }, "Muxxy is removing Server 2. Running tasks keep going."],
+  ["one is to take another's place", { waits: "replacing", more: 1, goes: [ONE], comes: [TWO] }, "Server 2 takes Server 1's place at the next deploy or within 24 hours."],
+  ["a deploy replaces one", { waits: "adding", more: 1, goes: [ONE], comes: [TWO] }, "Server 2 is taking Server 1's place. Running tasks keep going."],
+  ["the limit allows fewer", { waits: "limit", more: 2, raise_to: 900 }, "Work needs 2 more servers than the $300 limit allows."],
+  ["the limit allows one fewer", { waits: "limit", more: 1, raise_to: 600 }, "Work needs 1 more server than the $300 limit allows."],
+  ["no machine type fits", { waits: "no_type", server: null }, "No machine type in Machine prices holds 1 to 8 task sandboxes."],
+  ["no deploy could add one", { waits: "failed", comes: [ONE], tries: 3 }, "Muxxy could not add a server in 3 deploys."],
+  ["no deploy could remove one", { waits: "failed", goes: [TWO], tries: 1 }, "Muxxy could not remove Server 2 in 1 deploy."],
+  ["no deploy could replace one", { waits: "failed", goes: [ONE], comes: [THREE], tries: 3 }, "Muxxy could not replace Server 1 in 3 deploys."],
+])("the box says where adding and removing servers stands: %s", (_, standing, sentence) => {
+  expect(standingSaid({ ...ON, ...standing })).toBe(sentence);
 });
 
 // Demand
@@ -228,15 +136,15 @@ test("the demand chart shades a day with no record, names the days that count an
   expect([...chart.querySelectorAll("[data-named]")].map((t) => t.textContent)).toEqual(["Dec 4: 14", "Dec 6: 14"]);
   expect(chart.querySelectorAll('[data-guide="average"]')).toHaveLength(1);
   expect(chart.querySelectorAll('[data-mark="n2-highmem-32"]')).toHaveLength(1);
-  expect(screen.getByTestId("scale-demand-legend").textContent).toBe("RunningWaitingNot recordedTask sandboxes the server can runTask sandboxes needed");
+  expect(screen.getByTestId("scale-demand-legend").textContent).toBe("RunningWaitingNot recordedTask sandboxes the servers can runTask sandboxes needed");
 
   const tip = (name: RegExp) => {
     fireEvent.focus(within(chart).getByRole("img", { name }));
     return screen.getByTestId("scale-demand-tip").textContent;
   };
-  expect(tip(/^Dec 4:/)).toBe("Dec 414 wanted for 10 minutes12Running2Waiting12 task sandboxes the server can runWork waited in 34 minutes");
-  expect(tip(/^Dec 3:/)).toBe("Dec 3Not recorded12 task sandboxes the server can run");
-  expect(tip(/^Dec 5:/)).toBe("Dec 5No task sandbox wanted for 10 minutes in a row12 task sandboxes the server can runNo work waited");
+  expect(tip(/^Dec 4:/)).toBe("Dec 414 wanted for 10 minutes12Running2Waiting12 task sandboxes the servers can runWork waited in 34 minutes");
+  expect(tip(/^Dec 3:/)).toBe("Dec 3Not recorded12 task sandboxes the servers can run");
+  expect(tip(/^Dec 5:/)).toBe("Dec 5No task sandbox wanted for 10 minutes in a row12 task sandboxes the servers can runNo work waited");
 });
 
 test("the chart's info says the rule, and leaves out days next to each other where one day is enough", async () => {
@@ -265,7 +173,7 @@ test("the chart's line is at the slots needed with their spare, and says so only
   expect(needed.y).toBeTruthy();
   expect(spare.y).toBe((await line({ slots_needed: 17 })).y);
   expect(spare.y).not.toBe(needed.y);
-  expect(spare.legend).toBe("RunningWaitingNot recordedTask sandboxes the server can runTask sandboxes needed with spare");
+  expect(spare.legend).toBe("RunningWaitingNot recordedTask sandboxes the servers can runTask sandboxes needed with spare");
   expect(spare.info).toMatch(/Two days next to each other count once\. The line adds 15% spare\.$/);
   const none = await line({ spare_percent: 0, slots_with_spare: 14 });
   expect(none).toEqual(needed);
@@ -276,7 +184,7 @@ test("with every day recorded nothing is shaded, and with no slot needed no line
   const chart = screen.getByTestId("scale-demand-chart");
   expect(chart.querySelector("[data-missing]")).toBeNull();
   expect(chart.querySelector("[data-guide]")).toBeNull();
-  expect(screen.getByTestId("scale-demand-legend").textContent).toBe("Running: NoneWaiting: NoneTask sandboxes the server can run");
+  expect(screen.getByTestId("scale-demand-legend").textContent).toBe("Running: NoneWaiting: NoneTask sandboxes the servers can run");
 });
 
 // Sandbox memory
@@ -298,34 +206,45 @@ test("the memory line says the most a run used of what is kept, and how many rea
   expect(screen.getByTestId("scale-memory").textContent).toBe("No run's memory is recorded yet.");
 });
 
-// Resizes
+// Servers added and removed
 
-const RESIZE: VmResize = { at: "2026-12-08T12:09:00+00:00", machine_type: "e2-highmem-16", from_machine_type: "e2-standard-32", asked_by: "ada", outcome: "done", tries: 1, stopped_seconds: 240 };
+const CHANGE: ServersChange = { at: "2026-12-08T12:09:00+00:00", added: ["Server 1"], removed: [], machine_type: "e2-highmem-16", from_machine_type: "e2-highmem-16", slots: 19, asked_by: "ada", outcome: "done", tries: 1 };
 
-test("the resizes say from which size to which, who asked, how it went and how long no sandbox could start", () => {
+test("the servers added and removed say which, who asked, how it went and what the servers run after", () => {
   draw(
-    <ScaleResizes
-      resizes={[
-        { ...RESIZE, at: "2026-12-09T12:00:00+00:00", outcome: null, stopped_seconds: null },
-        RESIZE,
-        { ...RESIZE, at: "2026-12-07T12:00:00+00:00", outcome: "failed", tries: 3, stopped_seconds: null },
-        { ...RESIZE, at: "2026-12-06T12:00:00+00:00", outcome: "replaced", stopped_seconds: null },
-        { ...RESIZE, at: "2026-12-05T12:00:00+00:00", outcome: "canceled", stopped_seconds: null },
-        { ...RESIZE, at: "2026-12-04T12:00:00+00:00", asked_by: null, tries: null, stopped_seconds: null },
-        { ...RESIZE, at: "2026-12-03T12:00:00+00:00", asked_by: "auto-scaling", outcome: null, when_quiet: true, stopped_seconds: null },
+    <ScaleChanges
+      changes={[
+        { ...CHANGE, at: "2026-12-10T12:00:00+00:00", outcome: null, slots: null },
+        CHANGE,
+        { ...CHANGE, at: "2026-12-07T12:00:00+00:00", added: [], removed: ["Server 2"], slots: 12, asked_by: "auto-scaling" },
+        { ...CHANGE, at: "2026-12-06T12:00:00+00:00", added: ["Server 3"], removed: ["Server 1"], asked_by: "auto-scaling" },
+        { ...CHANGE, at: "2026-12-05T12:00:00+00:00", added: ["Server 4", "Server 5"], outcome: "failed", tries: 3, slots: null },
+        { ...CHANGE, at: "2026-12-04T12:00:00+00:00", added: [], removed: ["Server 2"], outcome: "canceled", slots: null },
+        { ...CHANGE, at: "2026-12-03T12:00:00+00:00", added: ["Server 3"], removed: ["Server 1"], outcome: "replaced", slots: null },
+        // A server deleted on Google Cloud: nobody asked here.
+        { ...CHANGE, at: "2026-12-02T12:00:00+00:00", added: [], removed: ["Server 1"], asked_by: null, tries: null, slots: 12 },
         // What a viewer who reads no other user is served: a person asked, and their name is left out.
-        { ...RESIZE, at: "2026-12-02T12:00:00+00:00", asked_by: undefined, stopped_seconds: null },
+        { ...CHANGE, at: "2026-12-01T12:00:00+00:00", asked_by: undefined },
+        // From before added servers: the main server's machine type.
+        { ...CHANGE, at: "2026-11-20T12:00:00+00:00", added: [], from_machine_type: "e2-standard-32", slots: 12 },
+        // Muxxy's own: only Auto-scaling adds a server, and it resized the main one before that.
+        { ...CHANGE, at: "2026-11-19T12:00:00+00:00", asked_by: "auto-scaling" },
+        { ...CHANGE, at: "2026-11-18T12:00:00+00:00", added: [], from_machine_type: "e2-standard-32", slots: 12, asked_by: "auto-scaling" },
       ]}
     />,
   );
-  const rows = within(screen.getByTestId("scale-resizes")).getAllByRole("listitem").map((row) => row.textContent ?? "");
-  expect(rows).toHaveLength(8);
-  expect(rows[0]).toContain("Waits for a deploy");
-  expect(rows[1]).toMatch(/^e2-standard-32 to e2-highmem-16Dec 8, 2026, .*Asked for by adaDoneNo task sandbox could start for 4 min$/);
-  expect(rows[2]).toContain("Failed in 3 deploys");
-  expect(rows[3]).toContain("Replaced by a later size");
-  expect(rows[4]).toContain("Canceled");
-  expect(rows[5]).toMatch(/Not asked for on this pageDone$/);
-  expect(rows[6]).toMatch(/Auto-scalingWaits for a quiet moment$/);
-  expect(rows[7]).toMatch(/Asked for by a sysadminDone$/);
+  const rows = within(screen.getByTestId("scale-changes")).getAllByRole("listitem").map((row) => row.textContent ?? "");
+  expect(rows).toHaveLength(12);
+  expect(rows[0]).toMatch(/^Add Server 1Dec 10, 2026, .*Asked for by adaWaits for a deploy$/);
+  expect(rows[1]).toMatch(/^Added Server 1Dec 8, 2026, .*Asked for by adaDone19 task sandboxes after$/);
+  expect(rows[2]).toMatch(/^Removed Server 2.*MuxxyDone12 task sandboxes after$/);
+  expect(rows[3]).toMatch(/^Replaced Server 1 with Server 3.*MuxxyDone19 task sandboxes after$/);
+  expect(rows[4]).toMatch(/^Add Server 4 and Server 5.*Failed in 3 deploys$/);
+  expect(rows[5]).toMatch(/^Remove Server 2.*Canceled$/);
+  expect(rows[6]).toMatch(/^Replace Server 1 with Server 3.*Replaced by a later change$/);
+  expect(rows[7]).toMatch(/^Removed Server 1.*Not asked for on this pageDone12 task sandboxes after$/);
+  expect(rows[8]).toMatch(/^Added Server 1.*Asked for by a sysadminDone/);
+  expect(rows[9]).toMatch(/^e2-standard-32 to e2-highmem-16.*Done12 task sandboxes after$/);
+  expect(rows[10]).toMatch(/^Added Server 1.*Auto-scalingDone19 task sandboxes after$/);
+  expect(rows[11]).toMatch(/^e2-standard-32 to e2-highmem-16.*Auto-scalingDone12 task sandboxes after$/);
 });

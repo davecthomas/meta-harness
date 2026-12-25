@@ -51,6 +51,23 @@ test("the headings stay in view as the rows scroll, each date is on one line, an
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 });
 
+test("a date's rows stay together under any sort, and Hide all then one name leaves that user's rows", async ({ page }) => {
+  const table = await open(page);
+  const read = () => table.getByRole("row").evaluateAll((rows) => rows.slice(1).map((r) => [...r.children].slice(0, 2).map((c) => c.textContent ?? "")));
+  await table.getByRole("button", { name: "Spend" }).click();
+  const days = (await read()).map(([day]) => day);
+  // A date that came back after another would be in this list twice.
+  expect(days.filter((day, i) => day !== days[i - 1])).toEqual([...new Set(days)]);
+  expect(new Set(days).size).toBeLessThan(days.length);
+
+  const legend = page.getByTestId("activity-legend");
+  await legend.getByRole("button", { name: "Hide all" }).click();
+  await expect(table).toBeHidden();
+  await legend.getByRole("button", { name: "System" }).click();
+  await expect(table).toBeVisible();
+  expect(new Set((await read()).map(([, user]) => user))).toEqual(new Set(["System"]));
+});
+
 test("on a phone each row is a card that shows every figure", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   const card = (await open(page)).getByTestId("rows-cards").locator("[data-testid^=card-]").first();

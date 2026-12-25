@@ -177,24 +177,32 @@ function bind(shapes: Shape[], arms: Arm[]): void {
   }
 }
 
-// How far each arm's direction turns at each step along it, at time t (seconds). energy: 1 while it flails,
+export function armSpeed(energy: number): number {
+  return 0.9 + 5.2 * energy;
+}
+
+// How far each arm's direction turns at each step along it. Energy: 1 while it flails,
 // falling to 0 for the slow sway.
-function turns(index: number, t: number, energy: number, out: Float32Array): void {
+function turns(index: number, phase: number, energy: number, swimming: boolean, out: Float32Array): void {
   const seed = index * 2.399963; // each arm out of step with the others
   const side = index < 4 ? 1 : -1;
   // The two upper arms curl back toward the head, so they move less than the rest.
   const upper = index % 4 === 0 ? 0.6 : 1;
   const wide = (0.07 + 0.47 * energy) * upper;
-  const quick = 0.9 + 5.2 * energy;
   for (let i = 0; i < SAMPLES; i++) {
     const u = i / SAMPLES;
     // Nothing at the body, more toward the tip: the tip trails the base.
     const grow = Math.pow(u, 1.25);
     const wave =
-      Math.sin(quick * t - 4.4 * u + seed) +
-      0.42 * Math.sin(quick * 1.73 * t - 7.1 * u + seed * 1.7) +
-      0.25 * Math.sin(quick * 0.41 * t + seed * 0.6);
-    out[i] = side * wide * grow * wave;
+      Math.sin(phase - 4.4 * u + seed) +
+      0.42 * Math.sin(phase * 1.73 - 7.1 * u + seed * 1.7) +
+      0.25 * Math.sin(phase * 0.41 + seed * 0.6);
+    // As the swimmer pushes off, the arms fan out and gather beneath it together.
+    // Stagger each pair and let the curling tips trail the stroke.
+    const paddle = swimming
+      ? energy * upper * smooth(0, 0.38, u) * (0.38 * Math.sin(phase - 1.8 * u - (index % 4) * 0.34) - 0.1)
+      : 0;
+    out[i] = side * (wide * grow * wave + paddle);
   }
 }
 
@@ -234,7 +242,7 @@ export function armToward(x: number, y: number): number {
 
 export interface Octopus {
   // Draw the octopus at time t (seconds) with the given energy; an energy below 0 draws the symbol as it is.
-  draw: (t: number, energy: number) => void;
+  draw: (t: number, energy: number, phase?: number) => void;
   // Swipe the nearest arm at a point in the symbol's units, starting at time t (the clock draw is given).
   swipe: (x: number, y: number, t: number) => void;
   points: number;
@@ -255,12 +263,12 @@ export function createOctopus(svg: SVGSVGElement): Octopus {
   }
 
   // Draw the octopus at time t with the given energy. energy < 0 draws the symbol as it is.
-  function draw(t: number, energy: number): void {
+  function draw(t: number, energy: number, phase?: number): void {
     const still = energy < 0;
     for (let a = 0; a < arms.length; a++) {
       const arm = arms[a];
       if (still) turn.fill(0);
-      else turns(a, t, energy, turn);
+      else turns(a, phase ?? armSpeed(energy) * t, energy, phase !== undefined, turn);
       qx[a][0] = arm.pts[0][0];
       qy[a][0] = arm.pts[0][1];
       // A swiping arm straightens toward its target, its tip a moment behind its base.

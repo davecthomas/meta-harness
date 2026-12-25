@@ -138,7 +138,9 @@ def _file(folder: Path, image: str) -> Path:
 def _from_file(folder: Path, image: str) -> list[str]:
     """The programs the image builder wrote for the image."""
     path = _file(folder, image)
-    fix = "It is written when the image is built: run `sudo systemctl restart mh-images` on the server, then reload"
+    fix = (
+        "It is written when the image is built: run `sudo systemctl restart mh-images` on the main server, then reload"
+    )
     try:
         held = json.loads(path.read_text(encoding="utf-8"))
         programs = held["programs"] if held.get("image") == image else None

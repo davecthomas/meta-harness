@@ -632,12 +632,14 @@ def _checked_policy() -> dict[str, Any]:
 
 
 def max_parallel(*, report: bool = False) -> int:
-    """The most sandboxes at once: the task policy's max_parallel, or the sandboxes the VM holds when that is less,
-    as after the VM shrank. So a smaller VM never stops the scheduler. With auto-scaling on it is what the VM holds,
-    whatever the policy says, so a VM Muxxy grew is used.
+    """The most sandboxes at once: the task policy's max_parallel, or what the servers hold now when that is less, as
+    after the main server shrank or while an added one does not answer. So less room never stops the scheduler. With
+    auto-scaling on it is what the servers hold, whatever the policy says, so the room Muxxy added is used.
 
-    report True, for the scheduler: a policy over the room is logged and listed in what needs the operator until it
-    fits (fallback.note). Other readers, such as the planner's `/v1/limits`, leave report False.
+    report True, for the scheduler: a policy over what every server holds is logged and listed in what needs the
+    operator until it fits (fallback.note). A server that does not answer counts for that until it is removed: its
+    trouble is told by its own name (scheduler/servers.py). Other readers, such as the planner's `/v1/limits`, leave
+    report False.
 
     Raises:
         ConfigError: The task policy is one the save check would refuse for another reason, or MH_MAX_SANDBOXES
@@ -645,22 +647,50 @@ def max_parallel(*, report: bool = False) -> int:
     """
     asked = int(_checked_policy()["max_parallel"])
     ceiling = sandbox_ceiling()
-    room = ceiling
-    if room is not None and _follows_the_vm():
-        if report:
-            _fits_the_vm()
-        return room
-    if room is None or asked <= room:
+    if ceiling is None:
         if report:
             _fits_the_vm()
         return asked
-    if report:
-        _more_than_the_vm(asked, room)
-    return room
+    from meta_harness.scheduler import servers
+
+    added = servers.added_room()
+    room, most = ceiling + added.now, ceiling + added.every
+    follows = _follows_the_vm()
+    if report and (follows or asked <= most):
+        _fits_the_vm()
+    elif report and asked != _recorded_room():
+        _more_than_the_vm(asked, most, alone=not added.servers)
+    return room if follows else min(asked, room)
+
+
+def _recorded_room() -> int | None:
+    """How many task sandboxes the servers held as last recorded. For the moments between a server's removal and its
+    record, a policy that allowed them all still says this number, and follow_the_servers is about to change it."""
+    from meta_harness.costs import machine
+
+    with db.session(autocommit=True) as conn:
+        last = machine.last(conn)
+    return last.slots if last else None
+
+
+def follow_the_servers(conn: psycopg.Connection, before: int | None, now: int | None) -> dict[str, Any] | None:
+    """After servers were added or removed: a task policy that allowed as many task sandboxes at once as they held goes
+    on allowing them all. before, now: how many they held and hold. Returns the version saved, None when the policy
+    says another number, which a person chose."""
+    if not from_database() or before is None or now is None or before == now:
+        return None
+    kind = "task_policy"
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"config:{kind}",))
+        document = active(conn, kind)["document"]
+        if document.get("max_parallel") != before:
+            return None
+        note = f"the servers can now run {display.number(now)} task sandboxes at once, and the policy allowed them all"
+        return _insert(conn, kind, {**document, "max_parallel": now}, SHIPPED_BY, note, "edit", None)
 
 
 def _follows_the_vm() -> bool:
-    """Whether auto-scaling is on (the Auto-scaling switch), so the limit follows the VM."""
+    """Whether auto-scaling is on (the Auto-scaling switch), so the limit follows the servers' room."""
     from meta_harness.config import advanced
 
     return bool(advanced.value("autoscale"))
@@ -669,17 +699,27 @@ def _follows_the_vm() -> bool:
 MORE_THAN_THE_VM = "task_policy.max_parallel"
 
 
-def _more_than_the_vm(asked: int, room: int) -> None:
-    """Records that the task policy asks for more sandboxes at once than the VM has room for, as after the VM shrank:
-    the scheduler runs on the room, and logs the error and lists it in what needs the operator once for each pair
-    of numbers (fallback.note)."""
+def _more_than_the_vm(asked: int, room: int, alone: bool) -> None:
+    """Records that the task policy asks for more sandboxes at once than the servers have room for, as after the main
+    server shrank: the scheduler runs on the room, and logs the error and lists it in what needs the operator once for
+    each pair of numbers (fallback.note). alone: whether the main server is the only one. Its line keeps the words System
+    health knows it by."""
     from meta_harness import fallback
 
     fix = f"Set Task sandboxes at once in the task policy (Configuration) to {room} or fewer"
     entry = {"setting": MORE_THAN_THE_VM, "value": str(asked), "default": str(room), "fix": fix}
     if not fallback.note(MORE_THAN_THE_VM, entry):
         return
-    # A setting the VM outgrew is the sysadmin's to fix, not a defect (docs/technical-design.md).
+    # A setting the servers outgrew is the sysadmin's to fix, not a defect (docs/technical-design.md).
+    if not alone:
+        log.error(
+            "the task policy asks for %d task sandboxes at once, more than the %d the servers can run. %s",
+            asked,
+            room,
+            fix,
+            extra={"problem": "setup", "fix_at": "config:task_policy"},
+        )
+        return
     log.error(
         "the task policy asks for %d tasks at once, more than the %d this VM has room for beside System health's: "
         "running %d. %s",
@@ -692,7 +732,7 @@ def _more_than_the_vm(asked: int, room: int) -> None:
 
 
 def _fits_the_vm() -> None:
-    """Drops the record _more_than_the_vm made once the task policy fits the VM again, so what needs the operator
+    """Drops the record _more_than_the_vm made once the task policy fits the servers again, so what needs the operator
     stops listing it without a restart."""
     from meta_harness import fallback
 

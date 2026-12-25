@@ -344,6 +344,32 @@ async def test_an_event_that_names_nothing_or_a_task_whose_goal_is_not_known_mea
     assert passes.Woken.by(of_no_goal) == passes.Woken(tasks=frozenset({"t-1"}), types=frozenset({"issue_closed"}))
 
 
+def test_an_event_names_the_person_who_changed_something_of_their_own_and_the_one_it_is_about():
+    def people(event_type: str, actor: str | None, **payload: Any) -> frozenset[str]:
+        return passes.Woken.by(_event(event_type, None, actor=actor, payload=payload)).people
+
+    assert people("user_key_set", " Pat@Example.com ", provider="openai") == {"pat@example.com"}
+    assert people("github_connected", "pat@example.com", login="pat") == {"pat@example.com"}
+    # The sysadmin who changed the role waits for nothing.
+    assert people("user_role_changed", "ada@example.com", email="Pat@example.com", to="muxxy_dev") == {
+        "pat@example.com"
+    }
+    assert people("issue_closed", "pat@example.com", ref="o/r#1") == frozenset()
+    key = _event("user_key_set", None, actor="pat@example.com", payload={"provider": "openai"})
+    assert not passes.Woken.by(key).everything, "one new key is no reason to look at every task"
+
+
+def test_what_several_events_name_together_is_told_apart_by_event():
+    """A merge in one repo beside a base check in another must not reach every task in the first."""
+    merge = passes.Woken.by(_event("pull_request_merged", None, task_id="t-1", payload={"repo": "o/a"}))
+    check = passes.Woken.by(_event("base_check_ran", None, payload={"repo": "o/b"}))
+    goal = passes.Woken.by(_event("goal_changed", "g-1", payload={"changes": {"max_usd": {"to": 5}}}))
+
+    assert merge.apart == {merge}
+    assert (merge | check | goal).apart == {merge, check, goal}
+    assert (merge | check | goal).repos == {"o/a", "o/b"} and (merge | goal).fields == {"max_usd"}
+
+
 async def test_ten_events_during_a_turn_make_one_more_turn():
     release, started = asyncio.Event(), asyncio.Event()
 
@@ -380,10 +406,18 @@ async def test_woken_turns_start_apart_and_the_timers_turn_answers_a_wake(monkey
     async with Turns("issue_closed") as pass_:
         passes.hear(_event())
         await passes.settled()
-        passes.hear(_event())
+        passes.hear(_event(payload={"repo": "o/r"}))
+        passes.hear(_event("issue_closed", None, actor="pat@example.com", payload={"email": "pat@example.com"}))
         clock.ahead = 3601
         await passes.settled()
-    assert [woken.everything for woken in pass_.woken] == [True, False, True]
+    assert [(woken.everything, woken.by_timer) for woken in pass_.woken] == [(True, True), (False, False), (True, True)]
+    # What the wake named is still said: it changed just now, and no other turn is told.
+    last = pass_.woken[-1]
+    assert (last.goals, last.repos, last.people) == ({"g-1"}, {"o/r"}, {"pat@example.com"})
+    assert {(each.repos, each.people) for each in last.apart} == {
+        (frozenset({"o/r"}), frozenset()),
+        (frozenset(), frozenset({"pat@example.com"})),
+    }
 
 
 async def test_steady_events_do_not_delay_the_timers_turn():
@@ -492,7 +526,7 @@ async def test_a_pass_that_keeps_waking_itself_is_stopped_however_many_timer_tur
             clock.ahead += 3601
             passes.hear(_event(goal="g-2"))
             await passes.settled()
-            assert pass_.woken[-1] == EVERYTHING
+            assert pass_.woken[-1].by_timer
             turns = len(pass_.woken)
             await events.comes_back()
             assert len(pass_.woken) == turns and len(_stops(caplog)) == 2, "it still does it, so it stops at once"
@@ -1222,7 +1256,9 @@ async def test_a_copy_that_does_not_lead_is_not_woken_and_its_first_turn_once_it
             lead.taken, _ = 2, lead.now.set()
             passes.hear(_event())
             await passes.settled()
-            assert pass_.woken == [EVERYTHING, EVERYTHING], "the first turn of each lead looks at everything"
+            assert [woken.by_timer for woken in pass_.woken] == [True, True], (
+                "the first turn of each lead looks at everything"
+            )
 
 
 async def test_a_pass_that_says_neither_what_wakes_it_nor_why_no_event_can_or_both_is_refused_by_name():

@@ -6,7 +6,7 @@ writer in the planner: the row as a record (`Fix`), the states it moves through,
 between them (FIX_MOVES), and one guarded move (`move`), shaped as goal_types.advance is. A turn reads the row once
 and passes the record on. Every other service knows the fix's task by its kind (kinds.DOCUMENT_FIX), and its file by
 its one path; only for a run workflow that started before every task stored its kind does the run service read the
-row by its task (run_service/document_fix.py).
+row by its task (`path_and_seed`, for run_service/document_fix.py).
 
 A fix is FILING while its issue is filed, RUNNING while its task is under way, LANDED once its pull request merged,
 ENDED when its pull request closed, its task failed or was canceled, or it could not be filed (`why` says which), and
@@ -16,8 +16,9 @@ LEFT once its goal moved past it without it, as its owner asked.
 import dataclasses
 from typing import Any
 
+import psycopg
 from psycopg import sql
-from psycopg.rows import dict_row
+from psycopg.rows import TupleRow, dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, errors
@@ -205,3 +206,8 @@ def move_or_read(fix: Fix, to: str, **fields: Any) -> Fix:
         # Another pass moved it first. A fix's row is never deleted, so it is read as that pass left it.
         now = of_round(fix.goal_id, fix.round)
     return now or fix
+
+
+def path_and_seed(conn: psycopg.Connection, task_id: str) -> TupleRow | None:
+    """The path and the seed of the fix whose task this is, None when it is no fix's."""
+    return conn.execute("SELECT path, seed FROM planner.document_fix WHERE task_id = %s LIMIT 1", (task_id,)).fetchone()

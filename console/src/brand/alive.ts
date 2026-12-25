@@ -2,10 +2,9 @@ import symbol from "./octopus.svg?raw";
 import { createEyes } from "./eyes";
 import { ink, onBox, siphon } from "./ink";
 import { reducedMotion } from "./motion";
-import { createOctopus, energyAt } from "./octopus";
+import { armSpeed, createOctopus, energyAt } from "./octopus";
 
-// The living octopus, one for every screen that shows it: the splash's (Splash.tsx) and a celebration's
-// (features/celebrate). Its arms flail, then settle into a slow sway; its eyes follow the pointer.
+// The splash, celebrations and Chatroom share one drawing and frame clock per octopus.
 
 // How far around the octopus a click still makes it swipe, as a share of its width on every side.
 export const SWIPE_NEAR = 0.5;
@@ -22,13 +21,15 @@ export interface LifeOptions {
   still?: boolean;
   // Whether a click near it swipes an arm at the click, and a click right on it makes it ink (ink.ts).
   pokes?: boolean;
-  // Called on each frame it draws, with the seconds since it began.
-  tick?: (seconds: number) => void;
+  // A swimmer returns the strength of this stroke, from 0 (resting) to 1 (flailing).
+  // Other screens leave it to the splash timeline.
+  tick?: (seconds: number) => void | number;
 }
 
 export interface Life {
   // Whether it moves: false when it holds still, or the browser cannot draw frames.
   moving: boolean;
+  pause: (paused: boolean) => void;
   // Stops it: no more frames, and no more listening to the pointer.
   stop: () => void;
 }
@@ -36,7 +37,7 @@ export interface Life {
 // Puts the octopus's drawing into `node` and brings it to life. It draws only while `node` is on screen and its
 // tab is showing, and goes on from where its clock is when it comes back.
 export function bringToLife(node: HTMLElement, options: LifeOptions = {}): Life {
-  const resting: Life = { moving: false, stop: () => undefined };
+  const resting: Life = { moving: false, pause: () => undefined, stop: () => undefined };
   // The artwork's own markup, from this repository, put in by hand and once. Given to React to render, it was
   // written again on every render, and the animation went on moving a drawing no longer on the page.
   node.innerHTML = symbol.replace('role="img"', 'aria-hidden="true"');
@@ -47,8 +48,9 @@ export function bringToLife(node: HTMLElement, options: LifeOptions = {}): Life 
     octopus.draw(0, -1);
     return resting;
   }
-  let frame = 0, visible = true, last = 0;
-  const began = performance.now();
+  let frame: number | null = null;
+  let visible = true, paused = false, stopped = false;
+  let last: number | null = performance.now(), seconds = 0, phase = 0;
   const eyes = createEyes(svg as SVGSVGElement);
   const look = (event: PointerEvent) => eyes.look(event.clientX, event.clientY);
   const poke = (event: PointerEvent) => {
@@ -63,34 +65,56 @@ export function bringToLife(node: HTMLElement, options: LifeOptions = {}): Life 
     }
     const unit = 1418 / box.width;
     eyes.look(event.clientX, event.clientY);
-    octopus.swipe((event.clientX - box.left) * unit, (event.clientY - box.top) * unit, (performance.now() - began) / 1000);
+    octopus.swipe((event.clientX - box.left) * unit, (event.clientY - box.top) * unit, seconds);
   };
   window.addEventListener("pointermove", look);
   if (options.pokes) window.addEventListener("pointerdown", poke);
+  const running = () => visible && !document.hidden && !paused && !stopped;
   const draw = (now: number) => {
-    const seconds = (now - began) / 1000;
-    octopus.draw(seconds, energyAt(seconds));
-    eyes.step(last ? (now - last) / 1000 : 0);
+    frame = null;
+    if (!running()) return;
+    const step = last === null ? 0 : Math.max(0, now - last) / 1000;
+    seconds += step;
+    const stroke = options.tick?.(seconds);
+    if (typeof stroke === "number") {
+      // Change the speed of the next stroke without retiming all previous strokes at each turn.
+      phase += step * armSpeed(stroke);
+      octopus.draw(seconds, stroke, phase);
+    } else {
+      octopus.draw(seconds, energyAt(seconds));
+    }
+    eyes.step(step);
     last = now;
-    options.tick?.(seconds);
-    if (!visible) last = 0;
-    frame = visible ? window.requestAnimationFrame(draw) : 0;
+    schedule();
   };
-  frame = window.requestAnimationFrame(draw);
-  // Scrolled out of view, it stops drawing; back in view, it goes on from where the clock is.
+  // Resume on the same frame. Neither a hidden tab nor time off screen advances the animation.
+  const schedule = () => {
+    if (running()) frame ??= window.requestAnimationFrame(draw);
+    else {
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      frame = last = null;
+    }
+  };
+  schedule();
+  document.addEventListener("visibilitychange", schedule);
   const watcher =
     typeof IntersectionObserver === "function"
       ? new IntersectionObserver(([entry]) => {
           visible = entry.isIntersecting;
-          if (visible && !frame) frame = window.requestAnimationFrame(draw);
+          schedule();
         })
       : null;
   watcher?.observe(node);
   return {
     moving: true,
+    pause: (value) => {
+      paused = value;
+      schedule();
+    },
     stop: () => {
-      visible = false;
-      window.cancelAnimationFrame(frame);
+      stopped = true;
+      schedule();
+      document.removeEventListener("visibilitychange", schedule);
       watcher?.disconnect();
       window.removeEventListener("pointermove", look);
       window.removeEventListener("pointerdown", poke);

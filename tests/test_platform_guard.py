@@ -21,6 +21,11 @@ def test_new_resources_and_changes_in_place_apply():
             change('google_project_iam_member.edge["roles/logging.viewer"]', ["create"]),
             change("google_compute_firewall.edge", ["update"], {"name": "mh-allow-edge"}),
             change("google_compute_disk.data", ["no-op"], {"name": "mh-data"}),
+            # New ones of the types a deploy never deletes.
+            change("google_compute_subnetwork.servers", ["create"]),
+            change("google_service_account.server", ["create"]),
+            change("google_secret_manager_secret.servers_key", ["create"]),
+            change("random_password.servers_key", ["create"]),
         ]
     }
     assert guard.refusals(plan) == []
@@ -36,12 +41,16 @@ def test_deleting_or_replacing_what_the_deployment_stands_on_is_refused():
             change("google_compute_disk.data", ["delete", "create"], {"name": "mh-data"}),
             change("google_service_account.vm", ["delete"], {"account_id": "mh-vm-sa"}),
             change('google_secret_manager_secret.this["MH_SERVICE_KEY"]', ["create", "delete"], {}),
+            change("google_compute_subnetwork.servers", ["delete", "create"], {"name": "mh-server-subnet"}),
+            change("random_password.servers_key", ["delete", "create"], {}),
         ]
     }
     assert guard.refusals(plan) == [
         "the plan replaces google_compute_disk.data",
         "the plan deletes google_service_account.vm",
         'the plan replaces google_secret_manager_secret.this["MH_SERVICE_KEY"]',
+        "the plan replaces google_compute_subnetwork.servers",
+        "the plan replaces random_password.servers_key",
     ]
 
 

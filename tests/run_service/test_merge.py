@@ -4,6 +4,7 @@ import asyncio
 import subprocess
 from pathlib import Path
 
+import jsonschema
 import pytest
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
@@ -11,6 +12,7 @@ from temporalio.testing import ActivityEnvironment
 import meta_harness
 from meta_harness import versioning
 from meta_harness import prompts
+from meta_harness.events.types import by_key
 from meta_harness.run_service import activities, provenance, security_review
 from meta_harness import code_hosts
 from meta_harness.code_hosts import CANCELED, FAILED, PASSED, STOPPED, CodeHostError
@@ -175,7 +177,7 @@ async def test_a_merge_records_the_merged_event(store, monkeypatch):  # noqa: F8
     monkeypatch.setattr(
         activities.events,
         "emit",
-        lambda kind, payload, **f: (emitted.append((kind, payload)), ids.append(f["event_id"])),
+        lambda kind, payload, **f: (emitted.append((kind, payload)), ids.append((f["event_id"], f["schema_version"]))),
     )
     request = MergeRequest(
         task_id="t-1",
@@ -190,16 +192,18 @@ async def test_a_merge_records_the_merged_event(store, monkeypatch):  # noqa: F8
 
     assert result.state == "merged" and result.merge_sha == "m1"
     [(kind, payload)] = emitted
+    jsonschema.validate(payload, by_key()[(kind, 2)].json_schema)
     assert kind == "pull_request_merged"
-    assert {k: payload[k] for k in ("pr_url", "head_sha", "merge_sha")} == {
+    assert {k: payload[k] for k in ("pr_url", "repo", "head_sha", "merge_sha")} == {
         "pr_url": "https://github.com/o/r/pull/7",
+        "repo": "o/r",
         "head_sha": "abc",
         "merge_sha": "m1",
     }
     assert payload["provenance"] == {"kind": "commit", "version": meta_harness.__version__, "task": "t-1"}
     # One event per pull request, with the id the goal sweep makes for the same merge: a task reopened after its
     # pull request merged merges a second one, whose event the first one's must not take the place of.
-    assert ids == [activities.events.stable_id("t-1", "pull_request_merged", "https://github.com/o/r/pull/7")]
+    assert ids == [(activities.events.stable_id("t-1", "pull_request_merged", "https://github.com/o/r/pull/7"), 2)]
 
 
 @pytest.mark.db

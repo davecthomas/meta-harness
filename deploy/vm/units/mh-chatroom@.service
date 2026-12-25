@@ -1,0 +1,19 @@
+[Unit]
+Description=meta-harness Chatroom, slot %i, on the VM's private address for the edge
+# On a reboot systemd can try the enabled slot before boot.sh has installed the firewall.
+ConditionPathExists=/run/mh-host-firewall-ready
+After=mh-migrate.service
+Requires=mh-migrate.service
+
+[Service]
+User=mh-svc
+WorkingDirectory=/opt/meta-harness-current
+EnvironmentFile=/etc/meta-harness/env
+# Both slots serve on 8305 during an update. Each answers its own health check on loopback.
+ExecStart=/opt/meta-harness-current/.venv/bin/mh chatroom serve --host 0.0.0.0 --port 8305 --own 83%i5
+Restart=always
+TimeoutStopSec=15
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

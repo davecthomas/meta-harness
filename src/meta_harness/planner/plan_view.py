@@ -176,6 +176,24 @@ def glance(goal: dict, plan: dict, by_size: dict[str, str], parallel: int | None
     }
 
 
+def sized_drafts(plan: dict, by_size: dict[str, str]) -> list[dict[str, Any]]:
+    """The plan's new tasks with their `size` (empty when none) and `limit_usd`: the most the task may spend, with
+    two decimals, or None when it has no size or its size has no limit. Read from the same limits as `glance`, so
+    the figures add up to its `may_spend_usd`. Kept issues are not here: the groups hold only new tasks."""
+    out = []
+    for d in plan.get("drafts") or []:
+        size = str(d.get("size") or "")
+        limit = (by_size or {}).get(size)
+        out.append(
+            {
+                **d,
+                "size": size,
+                "limit_usd": None if limit is None else str(Decimal(str(limit)).quantize(Decimal("0.01"))),
+            }
+        )
+    return out
+
+
 def added(plan: dict) -> list[dict[str, Any]]:
     """What the planning run added for each kept issue: its ref with the `checks` and `paths` it worked out,
     for each issue that has either. The Plan page shows them as "Muxxy added", and approving the plan writes

@@ -18,7 +18,7 @@ class Fake:
 
     async def set_status(self, ref, status):
         self.calls.append(("status", ref, status))
-        return True
+        return status
 
     async def link_pull_request(self, ref, url, title):
         self.calls.append(("link", ref, url))
@@ -55,9 +55,9 @@ def _write(monkeypatch, router, task, link):
 
 def test_github_gets_no_progress_status_but_gets_done():
     router, github = _router()
-    assert asyncio.run(router.set_status(GH, IN_REVIEW)) is False
+    assert asyncio.run(router.set_status(GH, IN_REVIEW)) == ""
     assert github.calls == []
-    assert asyncio.run(router.set_status(GH, DONE)) is True
+    assert asyncio.run(router.set_status(GH, DONE)) == DONE
     assert github.calls == [("status", GH, DONE)]
 
 

@@ -478,3 +478,12 @@ def register(
                 user["email"], type(err).__name__, err, extra={"problem": "outside"},
             )  # fmt: skip
         return user
+
+
+def active_among(conn: psycopg.Connection, emails: list[str]) -> list[str]:
+    """Those of these emails that belong to an active user: one who has signed in and still may. A person invited who
+    has not signed in is left out, and so is an email in another case than the user's own."""
+    rows = conn.execute(
+        "SELECT email FROM planner.console_user WHERE status = 'active' AND email = ANY(%s)", (emails,)
+    ).fetchall()
+    return [email for (email,) in rows]

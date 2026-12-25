@@ -29,6 +29,7 @@ flowchart TB
 
     subgraph CP["Control plane: decides what to do"]
         PLAN["Planning and supervision<br/><b>Planner and Task Manager</b>"]
+        CHAT["Private discussions and decisions<br/><b>Chatroom</b>"]
         TASKS["Task records<br/><b>Task service</b>"]
         SCHED["Scheduling<br/><b>Scheduler</b>"]
     end
@@ -57,11 +58,13 @@ flowchart TB
     PROV["Model providers<br/><b>Anthropic, OpenAI and others</b>"]
 
     UI -->|goals and decisions| PLAN
+    UI -->|threads and decisions| CHAT
     TRK <-->|issues and progress| PLAN
     PLAN -->|tasks| TASKS
     TASKS -->|ready tasks| SCHED
     SCHED -->|start, signal, cancel| WF
     WF <-->|steps and results| RUN
+    RUN -->|optional private note| CHAT
     CP -->|state and events| REC
     RUN -->|state and events| REC
     RUN -->|choose a model| ROUTE
@@ -70,6 +73,7 @@ flowchart TB
     NET <-->|all sandbox traffic| HAR
     NET -->|model turns| GW
     PLAN -->|planning and writing calls| GW
+    CHAT -->|optional speaker turns| GW
     ROUTE -->|classify| PROV
     GW -->|model calls| PROV
 ```
@@ -117,6 +121,7 @@ This is the usual path for a goal with a plan and automatic merging:
 | Component | Purpose | Code |
 |---|---|---|
 | Planner | Plans goals, turns issues into tasks, and serves configuration and costs | `planner/`, `config/`, `costs/` |
+| Chatroom | Stores each person's discussions and architecture decisions | `chatroom/` |
 | Task Manager | Acts on stuck tasks. Code and events call it `supervisor`. It runs in the planner's process. | `supervisor/` |
 | Task service | Stores each task and its status | `tasks/` |
 | Scheduler | Decides when a task starts, passes on cancels and messages, and owns the kill switch | `scheduler/` |
@@ -132,7 +137,7 @@ The Python packages are in `src/meta_harness/`. [Classes](#classes) lists the ma
 
 ## Muxxy's services
 
-Muxxy's own control plane is four API services and a worker. The **planner** turns goals into tasks. The **task
+Muxxy's own control plane is five API services and a worker. The **planner** turns goals into tasks. The **task
 service** stores them. The **scheduler** decides when they start. The **run service worker** does the work, and the
 **event service** records it. The **Task Manager** runs inside the planner and acts on stuck tasks.
 
@@ -202,10 +207,8 @@ first versions.
   lists it until a sysadmin saves one the check takes, with no restart. It never stops a service, since a stop would
   lock the sysadmin out of the page that fixes it. A setting's field opens from `/config?kind=advanced&field=<key>`.
   A choice setting takes one value from the list its declaration gives (`choices`), which `GET /v1/config` serves
-  for its field to offer, and a save refuses any other. For the two sizes of auto-scaling it also serves the run slots
-  and the cost per month of each machine type (`servers`), and the size that stands for an empty field (`automatic`), so
-  the tab shows them as Scale and cost does (`config/limitWords.ts`). A saved size of VM that has left Machine prices still reads
-  as saved, so Muxxy stops at the VM's size and says which to pick again. Number and date format (`locale`) is
+  for its field to offer, and a save refuses any other. A saved document may still name a setting that is gone
+  (`advanced.REMOVED`): it loads, and the next save drops that setting. Number and date format (`locale`) is
   a BCP 47 tag from the locales Babel knows, en-US by default, and Time zone (`time_zone`) an IANA name from
   `zoneinfo`, America/Chicago by default ([Console rules](#console-rules), Numbers, money and dates).
   A message about a setting says "A sysadmin can raise <field>" or "A sysadmin can turn on <field>" with its label,
@@ -230,10 +233,11 @@ first versions.
   Only a sysadmin reads it, and to anyone else it answers 404. A save refuses a number that is missing or outside 1 to
   100. A saved document that breaks this holds every merge of a Muxxy dev's change until it is fixed, since a default
   taken in its place could trust someone the sysadmin does not. See [Muxxy devs](#muxxy-devs).
-- `machine_prices` holds the machine types the Scale and cost page models (`costs/scale.py`), up to twenty, and the
-  region their prices are for: each one's machine type, CPUs, memory in GiB and price per hour. Its first version is
-  `config/machine_prices.json`, on-demand prices in us-central1. A save refuses a name that is not a Compute Engine
-  machine type, a name used twice, and a count or price outside its range.
+- `machine_prices` holds the prices every cost of a server comes from (`costs/scale.py` `server_per_month`): up to twenty
+  machine types, each with its CPUs, memory in GiB and price per hour, the price of a GB of disk per month
+  (`disk_usd_per_gb_month`), and the region they are for. Its first version is `config/machine_prices.json`, on-demand
+  prices in us-central1. A save refuses a name that is not a Compute Engine machine type, a name used twice, and a count
+  or price outside its range.
 
 ## ai-api-unified
 
@@ -477,7 +481,7 @@ succeed or fail together, and locks.
   one merge run at a time in each repository. Path locks expire after six hours unless the scheduler renews them.
 - **Notifications** tell the event service that new events were saved.
 
-**Connections.** The planner, task service, scheduler, event service and worker connect directly. The edge uses their
+**Connections.** The planner, Chatroom, task service, scheduler, event service and worker connect directly. The edge uses their
 APIs. Temporal and sandboxes do not use this database. [Data model](#data-model) says which package owns what.
 
 **When it fails.** systemd restarts it with the same data. Failed scheduler passes run again, and activities follow
@@ -505,7 +509,7 @@ stores events in Postgres. Current state is in separate tables and is not rebuil
   ([Users](#users)). Admins also see some that belong to nobody, and a sysadmin's read of one goal or task sees its
   events, whoever's it is.
 
-**Connections.** The planner, task service, scheduler and worker send and read events. The worker also forwards
+**Connections.** The planner, Chatroom, task service, scheduler and worker send and read events. The worker also forwards
 selected harness events. The console reads history and the live stream through the edge. In the planner and the task
 service one follower reads the live stream for the whole service (`Follower`, `events/following.py`).
 
@@ -701,7 +705,7 @@ sign-in web client must list it as an authorized JavaScript origin (`deploy/READ
   read with its token and the filter and start of the first read. When Google returns a token and no entries, one
   request reads up to five pages. When the limit is reached, the edge answers 409, which the console does not repeat.
 
-**Connections.** The edge calls the planner, task service, event service and scheduler over a private network.
+**Connections.** The edge calls the planner, Chatroom, task service, event service and scheduler over a private network.
 
 **When they fail.** The edge waits about 20 seconds for a restarting service. It tries again if the request never
 reached the service or is safe to repeat. A service that stops gives open requests 5 seconds, then answers each still
@@ -710,6 +714,45 @@ nothing, such as a draft, with `X-MH-Repeatable: 1`. The edge sends a read or a 
 short again once the service is back. One that timed out it sends once, since each try can pay for a model call.
 Otherwise, it asks the user to check before trying again. If the planner is
 down, the edge uses its last user list. With no list, it lets nobody in. Work on the VM continues without the edge.
+
+## Chatroom
+
+Chatroom runs separately on port 8305 (`mh chatroom serve`). The edge forwards `/v1/chatroom` to `MH_CHATROOM_URL`.
+It has its own item in the console's left navigation. Each person, including a sysadmin, sees only their own room.
+Postgres holds every conversation and decision to its owner's row rule. The service checks repo access and identity before a new post.
+
+The repo tabs filter discussions and the searchable log. A reply stays in its thread. Search uses a read-only POST
+so the words stay out of URLs. An account change clears the console's cached reads and drafts.
+`chatroom_changed` announces only the owner and revision. The service retries announcements the event service didn't confirm.
+
+A proposal can stay open indefinitely. Only the owner can settle it in the thread. The service checks the last
+sequence the person read so a new objection gets a hearing. A later decision can replace an acceptance without
+changing the original record. No proposal creates a need or blocks a task.
+
+Speakers start off. Turning them on gives the room four lasting names and voices. A direct question requests one
+answer. A thread has room for three automatic replies and two more after a proposal. A speaker sees one repo.
+A comparison lets speakers read just the two selected insights together and reply in a separate thread.
+Stopping the comparison cancels pending replies there. Turning speakers off cancels pending work across the room.
+
+`chatroom/intake.py` takes offers and notes only from services. `notes.py` checks the owner, repo, run and attempt
+against the task and event history. One turn picks the subject, category, thread and speaker and writes the post.
+It must cite evidence from the attempt. The room checks access again before saving. `jobs.py` recovers missed wakes.
+`agents.py` records dispatch before sending, so a restart cannot buy the same answer twice.
+
+`run_service/chatroom.py` asks about a live run while the worker clones the repo. Only an offer ready when the
+clone ends can enable `chat_note` on `update_plan` or `submit_review` in a new sandbox. The pi server removes
+the field before saving the call. The first valid note on a successful call travels in a private frame.
+The worker sends it in the background with the verified run and opening event IDs. The text stays out of task
+events, logs and workflow history. A missing offer, busy sender or lost note never delays or retries a task.
+
+`chatroom/model.py` uses `ai.ask` with the model the owner confirmed and their own provider key. The shared
+spend ledger counts naming and replies across repos. Calls stop at $1 per day or $5 per month, by UTC calendar.
+The limits use reported costs. A pending call can take spending over the limit. The writing check runs locally.
+Reading, searching and posting by hand need no model.
+
+The octopus in the header uses the same eight moving arms and bubbles as Help and sign-in.
+Bubbles trail behind it, rise and fade as it swims. Press the octopus or the fixed pause button to freeze both.
+Press either again to resume. Reduced motion keeps the octopus still and hides the bubbles.
 
 ## Console
 
@@ -3166,12 +3209,23 @@ work it holds.
 
 For an admin, `GET /v1/needs` keeps System health's part in `kept.py`, dropped by `health` events, so System health is read once between two of them.
 
+`GET /v1/needs` also keeps the whole list for each person in `kept.py` (`needs.served`). A change of a kind the
+console's read is on (`needs`, `config`) drops it, and so does a `health` change. It stands for `needs.WATCH_SECONDS`
+(60 seconds) at most, and only while the planner hears the event stream. So the tabs that read the list after one
+change build it once. The planner's watch builds the list fresh each turn, since it finds the changes no event says.
+A build in which a read failed, such as the Task API's, is served but not kept, so the next read tries again.
+One build reads the open goals' tasks in one Task API read and gives each goal its own, through `membership.current`
+(`needs._tasks_of`). That read names the open goals (`GET /v1/tasks?goal_ids=`, `TaskClient.of_goals`, 200 goals a
+request), so the closed tasks of ended goals are never paged through. It reads each goal's links, latest plan, waits
+and plan suggestion in one session (`needs.goal_rows`).
+
 `GET /v1/needs` serves the held work apart, as `waiting`: each item has a need's shape and `held_by`, the system's
 id. It asks nothing and is not counted. `GET /v1/tasks?has_it=outside` lists the held tasks. Repo health gives each
 repo `held_by` and each of its goals `outside`, and its `failing` count leaves out a held base.
 
 `GET /v1/needs` also serves `informs` to a sysadmin: what happened that they should know, such as an issue System
-health filed, a user's first sign-in, a task that stopped in another user's goal or a VM auto-scaling resized.
+health filed, a user's first sign-in, a task that stopped in another user's goal or a server that Muxxy added or
+removed by itself.
 `planner/informs.py` decides each item from the event that records it. An item has a link and no action, is not
 counted, and leaves that sysadmin's Inbox once they open it or mark all read (`POST /v1/sysadmin/informs/read`, kept
 in `planner.inbox_read` for a week). The planner reads the last week's events by time (`GET /v1/events?since=`) once for every sysadmin and keeps the items
@@ -3192,14 +3246,14 @@ The item reads "<owner>'s task stopped: <task>", gives the reason, links to the 
 sysadmin gets no item for a goal of their own, since their Needs list has the task. A stopped task is never a problem
 on System health.
 
-A resize auto-scaling asked for is one as well. `machine_size_changed` says who asked for the machine type and what the
-VM costs per month at the old and the new one (VM size changes, under Errors and costs). The item reads "Auto-scaling
-resized the server from 12 task sandboxes to 28." and says how much more or less the server costs per month, to the
-dollar. When the event lacks either number, or both are the same, it names the two machine types in their place. When
-Machine prices lacks either size, or the cost is the same to the dollar, it says nothing of the cost. It links to
-Scale and cost and is marked `notify`. The ask is auto-scaling's too when a sysadmin pressed Move now or Try again for
-the size it picked, so every other sysadmin hears of that resize as well. A resize a person asked for on Scale and
-cost makes no item, and neither does a change of run slots alone.
+A change of the added servers is one as well, when `machine_size_changed` says that Muxxy asked for it. The item reads
+"Auto-scaling added a server. Muxxy can now run 19 task sandboxes, up from 12." and says how much more or less the
+servers cost per month, to the dollar: "The servers now cost about $279 more per month." With Auto-scaling off, Muxxy
+still removes a server to fit the limit and replaces one that stays down. So a change that adds no more servers than it
+removes names Muxxy: "Muxxy removed a server. It can now run 12 task sandboxes, down from 19." The item links to Scale
+and cost and is marked `notify`. A server a person added or removed makes none, and neither does one deleted by hand. Scale and cost
+lists each of those. Auto-scaling never changes the main server. An event from when it did, before added servers, keeps
+its words: "Auto-scaling resized the server from 12 task sandboxes to 28."
 
 ### Milestones and notices
 
@@ -3649,7 +3703,7 @@ after the old one ends (`run_service/start.py`).
   runs, and a deploy replaces the proxy whenever it runs another image or allowlist than expected.
 - **Gateway restart:** the gateway waits for running calls, and the harness retries a call the restart refused. The run
   continues on the same grant, with no failed turn and no new run.
-- **Control-plane service restart:** the event service, task service, planner and scheduler keep their state in Postgres
+- **Control-plane service restart:** the event service, task service, planner, Chatroom and scheduler keep their state in Postgres
   and Temporal, so a restart does not stop a running task. Work that runs by the clock keeps when it last started in
   `planner.pass_due` (`passes.due`), so a restart runs none of it before its time. Of two planners side by side in a
   deploy, only one takes it. The hourly follow-up and the daily read of security alerts work this way. They were
@@ -4565,13 +4619,15 @@ paths and, last, whether a sandbox is free. The first that holds the task is its
 - **The VM's ceiling:** `MH_MAX_SANDBOXES`, which the VM works out at each boot from its own memory
   (`capacity.py`). It keeps 16 GB for the services. Each run takes its sandbox, at the largest profile's memory cap,
   and its own Postgres, and one run more is left for a deploy's smoke task. So the machine type is the one setting
-  a resize changes (VM replacement, below). A save refuses a `max_parallel` above the ceiling. A policy the VM outgrew
+  that changes it (VM replacement, below). A server that holds only task sandboxes adds its own room to it. A save
+  refuses a `max_parallel` above the ceiling. A policy the servers outgrew
   runs at the ceiling, and the worker starts on it as the scheduler does (`routing.review_policy_lines`). The scheduler
   lists it in what needs the operator, and sends its settings report again when it fits, so the need goes without a
   restart. With auto-scaling on (Auto-scaling, under [Errors and costs](#errors-and-costs)), the ceiling is the limit
-  and `max_parallel` is not used (`store.max_parallel`). So Muxxy uses all of a VM that grew, and `GET /v1/limits`
-  says the same number. A save then takes any `max_parallel`, and the task policy's field shows the VM's slots, read
-  only.
+  and `max_parallel` is not used (`store.max_parallel`). So Muxxy uses each server it added, and `GET /v1/limits`
+  says the same number. A save then takes any `max_parallel`, and the task policy's field shows what the servers hold,
+  read only. A `max_parallel` that allowed all the task sandboxes there were goes on allowing them all once a server is
+  added or removed (`store.follow_the_servers`).
 - **Goal:** it must be active, except for a planning goal's planning task, and a reviewing goal's document review
   runs and its document's fix task, known by their kind (`tasks/kinds.py`). Its own `max_parallel`, Parallel tasks on
   the goal, limits its tasks in flight. It is empty for no limit, and may be above the sandboxes at once. A task is in
@@ -4602,9 +4658,9 @@ Unrenewed path locks expire after 6 hours. A lock per repo stops two schedulers 
 ### Sandbox slots and demand
 
 Each sandbox holds a slot from before it starts until it is removed (`scheduler/slots.py`). There are as many slots as
-the task policy's `max_parallel`, or as the VM holds with auto-scaling on. A task between its runs, as while its pull
-request's checks run, holds none. A deploy reads the slots to know which sandboxes to wait for before it stops the VM
-(`mh scheduler sandboxes`).
+the task policy's `max_parallel`, or as the servers hold with auto-scaling on. A task between its runs, as while its
+pull request's checks run, holds none. A deploy reads the slots to know which sandboxes to wait for before it stops the
+VM (`mh scheduler sandboxes`).
 
 - **A slot:** one row of `scheduler.sandbox_slot` for each run's sandbox, with the run, its task, its workflow and the
   sandbox's memory limit.
@@ -5078,7 +5134,7 @@ forwards the request with its service key. The receiving service checks the key 
 
 - **Keys:** every service path except `/health` needs a bearer key. Settings hold `label:key` pairs, and a bad entry
   stops the service.
-  - `MH_SERVICE_KEYS`: all four services. Full access, unless the request is for a user.
+  - `MH_SERVICE_KEYS`: all five services. Chatroom requires the room owner's identity to read the log.
   - `MH_OPERATOR_KEYS`: planner and scheduler. Every user's data.
   - `MH_TASK_API_KEYS`: task service. Only the caller's own tasks.
 - **Users:** the edge sets `X-MH-Actor` and `X-MH-Role`, and ignores the browser's values. A service calling the task
@@ -5099,12 +5155,14 @@ forwards the request with its service key. The receiving service checks the key 
 - **What a sysadmin reads:** every user's goal, with its tasks, events and spend, while their request reads widely
   (`inbound.reads_every_goal`, `Work.reading`, `access_levels.WHILE_READING`). It does when it only reads (`GET`,
   `HEAD` or `OPTIONS`) and is about one goal, task or run (its path or query names `goal_id`, `task_id` or
-  `run_id`), or lists every goal (`@inbound.lists_every_goal`: `GET /v1/goals`, `GET /v1/activity` and `GET /v1/activity/merged`). A service's request reads
-  widely when the user's request it serves did (`X-MH-For-Reading`). Every other list holds the goals their role
+  `run_id`), or lists every goal's work (`@inbound.lists_every_goal`: `GET /v1/goals`, `GET /v1/activity`,
+  `GET /v1/activity/merged` and `GET /v1/costs/scale/servers`). A service's request reads widely when the user's
+  request it serves did (`X-MH-For-Reading`). Every other list holds the goals their role
   reads without it: the Tasks page, Search, costs, needs, the Overview and the console's stream of
-  changes. So a goal's page, its Work tab and a task's page read any user's, and only the Goals page and the Repos page's
-  Activity tab list another user's work. Any other request, and Talk with Muxxy, is a change: another user's goal is none of the sysadmin's there,
-  and answers 404. What is one person's own stays theirs: their keys, settings, GitHub connection, Talk lines and
+  changes. So a goal's page, its Work tab and a task's page read any user's, and only the Goals page, the Repos page's
+  Activity tab and Servers on the Scale and cost page list another user's work. Any other request, and Talk with
+  Muxxy, is a change: another user's goal is none of the sysadmin's there, and answers 404. What is one person's own
+  stays theirs: their keys, settings, GitHub connection, Talk lines and
   Overview report. A goal's needs are those of whoever may change it (`needs.for_reader`), and a read writes nothing
   on the reader's keys for a goal they may not change: no update, narrative, next step or plan collecting. Another
   user's goal page gets no live updates, since the stream is the sysadmin's own; it shows what it read when opened.
@@ -5122,6 +5180,7 @@ Each source file lists its routes. A new path prefix also needs an entry in `ROU
 | Service | Source | Who may call it |
 |---|---|---|
 | Task service | `tasks/service.py` | Services, Task API callers and users. Users can't submit tasks |
+| Chatroom | `chatroom/service.py`, `chatroom/api.py`, `chatroom/intake.py` | Users for their own rooms. Services for run offers and notes only |
 | Planner | `planner/service.py` and the modules it registers | Services, operator keys and users, each user held to the access table |
 | Configuration, in the planner | `config/api.py` | Every user reads most kinds, the lists a form picks from, and `GET /v1/display`. Admins and operator keys change them |
 | Costs, in the planner | `costs/api.py` | Users see their own model costs. Admins see everything |
@@ -5138,6 +5197,7 @@ services use one database user, so the database doesn't enforce ownership.
 |---|---|
 | `planner` | Goals, issues, plans, reports, users, settings, key IDs and GitHub connections |
 | `tasks` | Tasks, messages and approvals |
+| `chatroom` | Private threads, proposals, decisions, speaker seats, turns, comparison grants and source notes |
 | `scheduler`, `supervisor` | Locks, the kill switch, holds, sandbox slots and each minute's demand; task responsibility and remedies |
 | `run_service` | Runs, routing, reserved budget and base checks |
 | `config`, `costs`, `events` | Configuration versions; daily costs; events and their schemas |
@@ -5282,25 +5342,32 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A task changes status | `task_status_changed` | The goal turn closes a closed task's issue, queues the tasks that waited on it and meets a goal with nothing left. The Task Manager gives a failed task its next step. The scheduler starts a queued task at its next turn. | The goal's owner, in Needs you. |
 | The Task Manager decides who has a task | `task_standing` | Nothing. | The goal's owner, in Needs you. |
 | A task stops, with no step left that Muxxy takes by itself | `task_stopped` | Nothing. | Every sysadmin but the goal's owner, in the Inbox. |
-| A pull request merges or closes | `pull_request_merged`, `pull_request_closed` | On `pull_request_merged`, the Task Manager looks at the tasks that waited on the merge. At its next timer turn, the goal turn files the follow-ups of a merge. | The goal's owner, in Needs you. The goal's owner, once, for their first merged pull request. |
+| A person presses a step on a stopped task, its issue is being split, or its error is fixed | `task_stop_changed` | The Task Manager looks at the task again. | The goal's owner, in Needs you. |
+| A pull request merges or closes | `pull_request_merged`, `pull_request_closed` | The Task Manager looks at the task, and at those that waited on the merge. At its next timer turn, the goal turn files the follow-ups of a merge. | The goal's owner, in Needs you. The goal's owner, once, for their first merged pull request. |
 | The checks of a base branch ran | `base_check_ran` | The goal turn files the fix for a branch that fails, or removes one no longer needed. The Task Manager moves the tasks that waited on the branch. | Nobody. |
-| An issue joins or leaves a goal, closes or reopens | `issue_closed`, `issue_dropped`, `issue_added`, `issue_joined`, `issue_reopened` | On `issue_closed`, `issue_dropped`, `issue_added`, `issue_reopened`, the goal turn takes in a new issue, frees the issues and tasks that waited on it and meets a goal with nothing left. On `issue_closed`, the Task Manager looks at the tasks that waited on the issue. | The goal's owner, in Needs you. |
+| An issue joins or leaves a goal, closes or reopens | `issue_closed`, `issue_dropped`, `issue_added`, `issue_joined`, `issue_reopened` | On `issue_closed`, `issue_dropped`, `issue_added`, `issue_reopened`, the goal turn takes in a new issue, frees the issues and tasks that waited on it and meets a goal with nothing left. On `issue_closed`, `issue_dropped`, `issue_added`, the Task Manager looks at the issue's task, and at those that waited on the issue. | The goal's owner, in Needs you. |
 | An issue is held, or its hold ends | `issue_released`, `issue_held` | On `issue_released`, the goal turn goes on with the issue and frees the issues that waited on it. | The goal's owner, in Needs you. |
+| An issue is split into parts, or its split is undone | `issue_split`, `issue_split_undone` | The Task Manager looks at the issue's stopped task. | The goal's owner, in Needs you. |
 | A goal changes or is met | `goal_changed`, `goal_met` | The goal turn starts a goal that waited on it. On `goal_changed`, the Task Manager holds or moves its tasks. | The goal's owner, in Needs you. The goal's owner, once, for their first goal met. The goal's owner, when a sysadmin stopped it. |
 | A goal starts or stops watching a label | `goal_watch_set` | The label watch looks for the label's new issues. | The goal's owner, in Needs you. |
-| A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
+| A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | On `plan_updated`, the Chatroom recovery checks for a new approach in the worker's plan. An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
+| A run reports work or ends | `issue_planned`, `plan_summarized`, `file_changed`, `review_submitted`, `pull_request_summary`, `attempt_finished` | The Chatroom recovery checks for new evidence the goal owner's architects can discuss. | Nobody. |
 | A change to Muxxy waits for approval, is approved or is sent back | `approval_waits`, `approval_given`, `approval_sent_back` | An answer moves the change in the same request. | Whoever may approve it, or its author once it is sent back, in Needs you. |
-| A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The server size plan looks again. | Nobody. |
-| A user's role changes, or their access ends | `user_role_changed`, `user_deprovisioned` | Muxxy ends what a former Muxxy dev has open on Muxxy's own repo. | Nobody. |
-| A user adds or removes a key or a GitHub connection | `user_key_set`, `user_key_removed`, `github_connected`, `github_disconnected` | Nothing. | The user, in Needs you. |
+| A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The server plan looks again. | Nobody. |
+| The kill switch goes on or off, or a deploy ends | `kill_switch_changed` | The Task Manager looks at each open task again. | Nobody. |
+| A user's role changes, or their access ends | `user_role_changed`, `user_deprovisioned` | Muxxy ends what a former Muxxy dev has open on Muxxy's own repo. On `user_role_changed`, the Task Manager looks at the stopped tasks that wait for the user's new role. | Nobody. |
+| A user adds or removes a key or a GitHub connection | `user_key_set`, `user_key_removed`, `github_connected`, `github_disconnected` | On `user_key_set`, `github_connected`, the Task Manager looks at the stopped tasks that wait for the user's key or connection. | The user, in Needs you. |
 | A user signs in for the first time | `user_first_sign_in` | Nothing. | Every sysadmin, in the Inbox. |
+| A user's Chatroom changes | `chatroom_changed` | Only the owner's console reads the room again. | Nobody. |
 | A Muxxy dev's trust level changes | `trust_level_changed` | Nothing. | The dev, in Needs you. The dev, once, when they are first trusted. |
 | A system outside Muxxy goes down or comes back | `outside_observed` | The Task Manager goes on with the tasks that waited on the system. The scheduler holds queued tasks while it is down. | Nobody. |
 | Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin, in Needs you. |
 | System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
-| The server's size changes | `machine_size_changed` | At its next timer turn, the server size plan checks whether the work needs another size. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when auto-scaling resized the server. |
+| A server stops or is removed, and a run on it starts again on another | `run_moved` | At its next timer turn, the server look removes what the run left there, once the server answers again. | Nobody. |
+| Servers are added or removed | `machine_size_changed` | At its next timer turn, the server plan checks whether the work needs more or fewer. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
+| A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. | Nobody. |
 | A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
-| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, shipped version. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, server look, shipped version. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 
@@ -5698,45 +5765,77 @@ both raises an error.
   the buckets with one. Under half a cent either way reads Flat.
 - **Cost chart views:** the cost chart opens as stacked areas, and the buttons under it switch to stacked bars or a
   table; the browser keeps the pick. The filters name themselves inside their fields, which leaves out a row of labels.
-- **VM size changes:** both cost charts draw a line at each change of the VM's size, labeled with the new size
-  ("e2-highmem-16, 12 task sandboxes"); hovering or focusing the line shows the change. `costs.machine_size` holds each size
-  and when it took effect (`costs/machine.py`). A resize stops and starts the VM, so as the planner starts it reads
-  the machine type from the metadata server and the run slots from `MH_MAX_SANDBOXES`, and records a size that
-  differs from the last, with a `machine_size_changed` event. The event says who asked for the machine type: a person,
-  `auto-scaling`, or nobody. That is the ask whose deploy brought the VM there (`restart.brought`): the newest ask for
-  the machine type the VM now runs on that no earlier start marked done, among those a deploy was started for, or
-  took, in the last 320 minutes, the longest a deploy runs. An ask canceled, replaced or failed after a deploy took it
-  counts, since that deploy moves the VM all the same. An ask no deploy took does not, so a size a person gives a
-  deploy by hand is nobody's ask. It is read before the newest ask is settled. A change of run slots alone is nobody's
-  ask. The event also has what the VM alone costs per month at the old and the new machine type
-  (`scale.vm_per_month`), from Machine prices at that moment. When Machine prices cannot be read, the change is
-  recorded all the same with no costs, and a warning is logged. Off the VM the metadata server does not answer, and
-  nothing is recorded. An admin records a change from before this record began with `POST /v1/costs/sizes`, with its
-  time from Google Cloud's audit log. `GET /v1/costs` and `GET /v1/costs/harnesses` give the changes in their days as
-  `marks`.
+- **Changes of the servers:** both cost charts and the demand chart on Scale and cost draw a line at each change of the
+  servers. A change of the added servers counts the servers on both sides: the label reads "2 servers, 19 task
+  sandboxes", or "2 servers" on a narrow chart, and hovering or focusing the line shows "1 server, 12 task sandboxes to 2
+  servers, 19 task sandboxes". A change of the main server alone names its machine types ("e2-highmem-16, 12 task
+  sandboxes"). `costs.machine_size` holds each: when it took effect, the main server's machine
+  type, each added server with its machine type and room, and the task sandboxes all of them run (`costs/machine.py`).
+  - A change of the main server's machine type stops and starts it. So the planner looks once as it starts: it reads
+    the machine type from the metadata server and the run slots from `MH_MAX_SANDBOXES`, and records a size that
+    differs from the last. Nobody on the console asked for it, so it names no one. Off the VM the metadata server does
+    not answer, and nothing is recorded.
+  - The `VM size plan` pass records a change of the added servers, below. An added server counts once it was ready.
+  - Each sends `machine_size_changed`, version 3: the servers before and after, who asked (a person, `auto-scaling` or
+    nobody), and what they all cost per month before and after, from Machine prices at that moment. When Machine prices
+    cannot be read, the change is recorded all the same with no costs.
+  - An admin records a change from before this record began with `POST /v1/costs/sizes`, with its time from Google
+    Cloud's audit log. `GET /v1/costs` and `GET /v1/costs/harnesses` give the changes in their days as `marks`.
 - **Scale and cost:** the sysadmin's Scale and cost page (`console/src/features/admin/ScalePage.tsx`) models what
-  Muxxy would cost on each machine type its VM can run on (`GET /v1/costs/scale`, `costs/scale.py`, admin only).
-  The machine types, their CPUs, memory and hourly prices are a Configuration kind, `machine_prices`
-  (`config/machine_prices.json`). The model takes the last 7 full days the bill covers. Everything but the VM is a
-  daily average: the AI calls and the bill apart from Compute Engine. The bill's Compute Engine cost is the VM at
-  the sizes it ran, after Google's discounts, so the price list prices every size alike. A size's cost per day is that average and its machine's price for 24 hours; per month is
-  that times 30.4, and per task is the 7 days at that size divided by the tasks whose pull request merged in them.
-  A size's run slots come from `capacity.slots` at `KERNEL_SHARE` of its memory, the share the kernel reports of a
-  machine type's memory, and any task runs in them. Picking a size on the slider or in the rows changes nothing on the
-  VM. The page keeps the size picked in its address (`?size=`), so a link opens it at one.
-- **What fills the VM:** above the sizes, the same page shows what `GET /v1/costs/scale/now` gives (`vm_use.now`,
+  Muxxy would cost with each number of added servers, from none to the most the limit on their cost allows
+  (`by_servers` on `GET /v1/costs/scale`, `costs/scale.py`). Each number has the task sandboxes all the servers run, what
+  they cost per month, and what Muxxy costs per month and per task.
+  - The servers, what they run and what they cost come from the one `Fleet` (`costs/fleet.py`) that the rest of the page
+    and the planner's pass read. A higher number adds servers of the type a new one gets, and a lower one takes off the
+    first to go. `Fleet.most` is the one count of what the limit allows: the slider ends there, and "Up to 2 servers"
+    beside the limit says it.
+  - A server costs its machine's price per hour times 24 times 30.4, plus its disk (`scale.server_per_month`). The main
+    server counts the same way, with the disks it has.
+  - A new server's task sandboxes are counted (`capacity.server_room`) from `KERNEL_SHARE` of its machine type's memory,
+    the share the kernel reports.
+  - Everything else is a daily average over the last 7 full days the bill covers, times 30.4: the AI calls and the bill
+    apart from Compute Engine. The bill's Compute Engine cost is the servers there were, after Google's discounts, so the
+    price list prices every number alike. Per task is what 7 days cost, divided by the tasks whose pull request merged
+    in them.
+  - The page marks the number there is now, and Muxxy's pick: how many the work needs, or the most the limit allows when
+    that is fewer. While a lowered limit allows fewer servers than there are, the slider ends at the limit, and the tiles
+    still compare with the servers there are.
+  - Picking a number on the slider or in the rows changes nothing. The page keeps it in its address (`?servers=1`), so a
+    link opens it at one. Any other value there opens the page at the servers there are.
+  - When Machine prices has no price for a server's machine type, the page names the type in place of the model.
+- **What fills the VM:** above the cost model, the same page shows what `GET /v1/costs/scale/now` gives (`vm_use.now`,
   `costs/vm_use.py`): the sandboxes in use of the most that may be alive, what waits for one (each run that asked for a
   slot and has none, and each queued task held for the limit alone) with when the longest wait began, and the tasks in
-  flight. It is a read of its own: every task's change makes it out of date, and the sizes, the demand and the resizes
-  of `GET /v1/costs/scale` are slow to work out. The page counts the wait up itself. While the scheduler drains, it says
-  who set the drain, why and until when. One line says the most memory a run used of what is kept for it and how many
-  sandboxes reached their own limit (`memory`, from `scheduler.sandbox_slot`). Resizes lists each size a person
-  or Muxxy asked for and each change of size in the last 90 days, with who asked, how it went and how long no sandbox
-  could start (`resizes`, `costs/resizes.py`). That time is the drain around the change, from the scheduler's
-  `kill_switch_changed` events. Who asked is a person, so only a reader of the users is told the name
-  (`resizes.unnamed`), and the page then says a sysadmin asked. A resize Muxxy asked for by itself names no person,
-  so every viewer is told.
-- **The size the demand calls for:** `costs/sizing.py` works it out from each minute's demand
+  flight. It is a read of its own: every task's change makes it out of date, and the cost model, the demand and the changes
+  of `GET /v1/costs/scale` are slow to work out. The page reads it every 15 seconds too, as it does Servers below. The
+  page counts the wait up itself. While the scheduler drains, it says who set the drain, why and until when. One line
+  says the most memory a run used of what is kept for it and how many
+  sandboxes reached their own limit (`memory`, from `scheduler.sandbox_slot`).
+- **Servers added and removed** (`ScaleChanges.tsx`, served as `resizes`, `costs/resizes.py`) lists what was asked for
+  and each change of the servers in the last 90 days: "Added Server 1", "Removed Server 2" or "Replaced Server 1 with
+  Server 3", with who asked and how it went. An ask and the change it led to are one line. A change of the main server's
+  machine type keeps its own words. Who asked is a person, so only a reader of the users is told the name
+  (`resizes.unnamed`), and the page then says a sysadmin asked. What Muxxy asked for by itself names no person, so every
+  viewer is told.
+- **Servers:** under those figures, the page shows each server that runs task sandboxes (`ScaleServers.tsx`,
+  `GET /v1/costs/scale/servers`, `costs/server_use.py`). A block has the server's name, machine type and state, how many
+  of its task sandboxes are in use, one box for each it can run, and what the server costs per month at list price, its
+  disks among it. An added server's block has Remove, and Keep it once it is to go.
+  - The states are Ready, Starting, Updating, Finishing its tasks, Not answering and Not ready (`servers.shown`). Ready
+    follows the rule that gives runs a server (`servers._takes`). A look that failed and a task sandbox that did not
+    start keep new runs off a server for a while. Muxxy handles both by itself, so the page shows neither. A server
+    whose looks have all failed for a minute reads Not answering. One that is to go reads To be removed once it holds no
+    task.
+  - Only a reader of the users gets the tasks: one row for each task sandbox in use, what waits for one, and why a
+    server is not ready. Others get the blocks and their counts. What waits is in the order the scheduler starts it
+    (`admission.fair_order`): the first 50, with how many wait in all.
+  - The boxes add up to the sandboxes in use above. A server that is gone keeps its block while a run holds a place on
+    it. One transaction reads the places and what waits, so no run is in a box and waiting at once.
+  - The page reads it on each change of a task or of the configuration, and every 15 seconds, as often as the scheduler
+    looks at the servers. No event says that another user's task got a task sandbox.
+  - After each look the scheduler sends `server_state_changed` for each server whose state is another one than it last
+    told (`servers.tell_changes`), and for one that is gone. It wakes the pass below, and every open page reads again.
+- **How many servers the work needs:** `costs/sizing.py` works it out from each minute's demand
   (`scheduler.demand_minute`), where demand is the sandboxes alive and the work waiting for one:
   - A day's demand is the most sandboxes wanted for 10 minutes in a row: the lowest minute of each such run of minutes,
     and the highest of those. A minute with no row wanted none. A day is a UTC day, as on every page of costs. Only a
@@ -5744,68 +5843,66 @@ both raises an error.
   - The slots needed are the highest level reached on 2 of the last 28 days, no two of them next to each other. One
     burst can run past midnight, so it counts once wherever the day ends: of days in a row that reached a level, the
     first, the third and so on count. A day with no record joins no days.
-  - The VM is sized for the slots needed and 15% spare room, rounded up to a whole sandbox (`sizing.with_spare`): 11
-    slots needed make 13. So the VM grows before work has to wait for a sandbox. These numbers are Advanced settings
-    under Tasks and runs: `autoscale_minutes`, `autoscale_repeat_days`, `autoscale_days` and `autoscale_spare_percent`.
-  - The size picked is the cheapest machine type in Machine prices that holds the slots needed with their spare, and at
-    least one, or the one with the most slots when none does. It has fewer slots than the VM only once every day read
-    has a record.
-  - It holds at least as many as the smallest size a sysadmin set (`autoscale_floor`) and at most as many as the largest
-    (`autoscale_ceiling`), whether auto-scaling is on or off. With no smallest size set, the VM may shrink to the
-    smallest size in Machine prices. With no largest size set, it may grow to the largest there. When a largest size is
-    set and holds too few, the pick is the cheapest that holds as many as that size. A saved size that has left Machine
-    prices stands for the VM's own size. While the largest has left, Muxxy does not grow the VM, and while the smallest
-    has, it does not shrink it (`sizing.bounds`). A stored size that a save would refuse stands for the VM's own too.
+  - The servers hold the slots needed and 15% spare room, rounded up to a whole sandbox (`sizing.with_spare`): 11
+    slots needed make 13. So Muxxy adds a server before work has to wait for a sandbox. These numbers are Advanced
+    settings under Tasks and runs: `autoscale_minutes`, `autoscale_repeat_days`, `autoscale_days` and
+    `autoscale_spare_percent`.
+  - The work needs as many added servers as hold that beside the main one (`fleet.Fleet.demand`). It needs fewer than
+    there are only once every day read has a record.
   - The rule's settings are read together, in one read (`sizing.rule`, `advanced.values`). When they cannot be read,
-    each is its default, so auto-scaling is off for that read. A read for each setting could fail for the largest size
-    alone and leave auto-scaling on with no limit.
+    each is its default, so auto-scaling is off for that read.
 
-  The planner's `VM size plan` pass (`costs/autoscale.py`) works this out every 5 minutes and keeps it in the one row
-  of `costs.size_plan`, with the spare it was worked out with (`spare_percent`). A saved setting wakes it too. It sends
-  `vm_size_planned` when the size picked, the slots needed, the spare or what the move waits for (`waits`) changes. The
-  event's `slots_needed` has no spare in it. The page names the size in its row, and draws each day's demand against the
-  slots the VM had (`ScaleDemand.tsx`), with a line at the slots needed with their spare and a day that has no record
-  shaded. A tile says how that demand would go at the size picked.
-- **Auto-scaling:** with the Advanced setting Auto-scaling (`autoscale`, off as shipped), the same pass moves
-  the VM to the size picked. It asks as the Restart button does, and a deploy applies the ask. The switch is all it
-  needs: with no size set, Machine prices alone limits the size. A save refuses a smallest size that holds more than
-  the largest and, with the switch on, a size Machine prices does not list.
-  - **When:** the pass asks at a turn that finds no sandbox alive. Its ask waits for a quiet moment, and it starts a
-    deploy with no size, so the deploy reads the ask and looks again. A larger size that has waited 24 hours
-    (`size_plan.grow_since`) no longer waits for one: its deploy waits for the sandboxes alive. A smaller size always
-    waits for one.
-  - **How often:** by itself Muxxy starts at most one deploy in 24 hours. The time is in the database
-    (`size_ask.self_started_at`), since every deploy restarts the planner. A deploy a person starts does not count,
-    except for the ask it was for. A merge's deploy may apply the open ask.
-  - **Ends:** Muxxy cancels its own ask once the pick is another size or auto-scaling goes off. Three deploys that
-    could not apply it fail it, and Muxxy does not ask for that size again until a sysadmin presses Try again.
-  - **The page:** the Auto-scaling box (`ScaleAutoscale.tsx`) has the switch and the two sizes, Most task
-    sandboxes at once (`autoscale_ceiling`) and Fewest task sandboxes at once (`autoscale_floor`), saved as Advanced
-    settings. Each saves a machine type, and reads as the number of sandboxes it runs and its cost per month. The list
-    to pick from names the machine type too. A size not set reads Automatic, with the same two figures of the size that
-    stands for it. One line under them says how many sandboxes the VM can run at once now and what it costs per month.
-    Both come from `autoscale.between`: the smallest and the largest size the rule may pick (`sizing.span`) and the
-    VM's own. It is empty while a saved size that has left Machine prices stands for a VM whose own size the list
-    lacks, and the line is then left out. Then one sentence says where the next move stands (`autoscale.standing`,
-    served as `autoscale`). It also says when no size Muxxy may pick holds what the work needs. A move that waits has Move now
-    (`POST /v1/costs/scale/move-now`), which starts a deploy whatever runs, and Stay, which cancels the ask and turns
-    auto-scaling off. A failed one has Try again (`POST /v1/costs/scale/try-again`).
-  - **Needs**, for every sysadmin: `vm_resize_due` with auto-scaling off, while the VM runs another size than the one
-    picked, with the sandboxes work wanted, the room the VM needs with the spare and what the size costs more or less
-    per month. `vm_ceiling_low` when a largest size is set and holds fewer than the work needs with the spare, or a
-    saved size has left Machine prices. `vm_resize_failed` when no deploy could make Muxxy's move. Once a deploy has
-    made it, every sysadmin's Inbox tells of it (Needs and reports).
+  The planner's `VM size plan` pass (`costs/autoscale.py`) works this out every 5 minutes, and when a setting, a server
+  or an ask changes, and keeps it in the one row of `costs.size_plan`. It sends `vm_size_planned` when what the work
+  needs, or where adding and removing servers stands (`waits`), changes. The event's `slots_needed` has no spare in it.
+  The page draws each day's demand against the task sandboxes the servers had (`ScaleDemand.tsx`), with a line at the
+  slots needed with their spare and a day that has no record shaded.
+- **Added servers:** Muxxy grows by servers that hold only task sandboxes, beside the main one (Servers that hold only
+  task sandboxes, under [Production](#production)). Adding one stops nothing. The main server never changes size by
+  itself.
+  - **The limit:** the Advanced setting Most to spend on added servers per month (`added_servers_month_usd`, $300 as
+    shipped, $0 to $1,500) is a hard cap on all added servers together, at list price: each machine and its disk. One
+    place enforces it (`costs/added.py`). Whoever asks for a server, the ask is held to it as it is recorded
+    (`restart.ask_servers`), and a deploy checks again before it makes one (`restart.servers_for_deploy`). An ask names
+    every added server there may be, and one ask is open at a time, so two asks cannot pass it together. While the limit
+    or a price cannot be read, Muxxy adds no server and removes none for its cost. When the servers cost more than the
+    limit, whoever added them, Muxxy removes servers until they fit.
+  - **A new server** is the machine type in Machine prices with the lowest price for each task sandbox, among those
+    that hold 1 to 8, so a server that stops interrupts few runs. Its name has a number no server ever had
+    (`restart.next_number`), so a name in a log or a task's Timeline always means one server.
+  - **An ask** is a row of `costs.size_ask` with every added server there should be. A new one replaces the open one
+    whole. A deploy takes it once the main server runs the commit, which counts a try, so a merge's deploy applies an
+    open ask too. It is done when each server in it is ready and every other added one is gone (`restart.met`), and no
+    deploy takes it again. The pass then records the change. It fails once three deploys took it, and is an error in
+    System health. Muxxy then asks for that change again only when a sysadmin does.
+  - **Removing** a server marks it at once: it gets no new run. No deploy takes the ask while a server it removes holds
+    a run, so no deploy waits for a run and none stops one. A deploy already under way may take a server down whose ask
+    was replaced since. That server is not asked for again until the deploy is over (`restart.being_removed`).
+  - **A server not ready for 30 minutes** gets another in its place, at the same cost, with auto-scaling on or off. One
+    that a deploy has never got ready is left to its ask's three tries.
+  - **How often:** by itself Muxxy starts at most one deploy in 24 hours, for whatever it asks, a replacement among
+    them. The time is in the database (`size_ask.self_started_at`), since every deploy restarts the planner. A deploy a
+    person starts does not count, except for the ask it was for.
+  - **A deploy says when it is over** (`mh deploy servers --over`, `restart.over`), whatever came of it. Until then, or
+    for six hours when it could not say so, the page says that a deploy adds or removes the server.
+- **Auto-scaling:** with the Advanced setting Auto-scaling (`autoscale`, off as shipped), the pass asks for as many
+  servers as the work needs, up to the limit. When the others would hold the work it asks for one fewer, one at a time:
+  the server with the fewest runs goes first. The switch is all it needs.
+  - **The page:** the Auto-scaling box (`ScaleAutoscale.tsx`) has the switch and the limit. Then one sentence says
+    where adding and removing servers stands (`autoscale.standing`, served as `autoscale`), each with its button.
+  - **The buttons** are one route, `POST /v1/costs/scale/servers` (`costs/by_hand.py`, admin only): Add a server,
+    Remove, Keep it, Start it now, Try again and the limit. Each records its ask, and starts a deploy of main as the
+    GitHub App (`restart.started`): at once, or when the server to be removed holds no run. A deploy GitHub would not start leaves
+    the ask for the next one, and the page says why. Add, Remove and Keep it turn auto-scaling off, or Muxxy would undo
+    what the person chose. Try again gives a server that never got ready a new number.
+  - **Needs**, for every sysadmin: `servers_due` with auto-scaling off, while the work needs one more server or one
+    fewer, with what that costs or saves per month. `servers_limit` when the work needs more servers than the limit
+    holds, with a button that raises it to the lowest whole $100 that does. That button asks
+    first, and says how many servers the higher limit makes room for and what they cost per month. It never lowers the
+    limit (`raise_to`), since its page may be older than another sysadmin's raise. `servers_failed` when no deploy could
+    make the change asked for.
 
-  One lock (`restart.deciding`) covers the pass and each button, so two never decide on the VM's size at once.
-- **Restart with new settings:** the Scale and cost page's button asks the VM to run at the size picked
-  (`POST /v1/costs/scale/restart`, `costs/restart.py`, admin only). The ask is kept in `costs.size_ask`, replacing
-  any open one, and the planner starts a deploy of main with the size as its `machine_type` input, as the GitHub App
-  (`restart.start_deploy`). GitHub cancels a deploy that waits when a newer one queues, so every deploy also
-  applies the open ask (The VM's size, under Deployment). The planner settles the ask as it starts: done on the asked
-  size, failed when three deploys tried it and the VM runs another. Asking for the size the VM runs cancels the open
-  ask. A deploy GitHub would not start leaves the ask for the next deploy, and the page says why. An ask can also wait
-  for a quiet moment (`size_ask.when_quiet`): only a deploy that finds no sandbox alive applies it. The button's asks
-  do not wait. The button also turns auto-scaling off, or Muxxy would move the VM from the size chosen.
+  One lock (`restart.deciding`) covers the pass and each button, so two never decide on the servers at once.
 - **User activity:** the sysadmin's Users page has a User activity tab beside Users
   (`console/src/features/admin/UserActivity.tsx`). It reads `GET /v1/sysadmin/users/activity?tz=` (`planner/sysadmin.py`
   and `planner/user_activity.py`, admin only) as `Work.for_deployment`. The answer gives the buckets from the first
@@ -6342,8 +6439,8 @@ has the steps for setup, pausing the deployment and restoring a snapshot.
 
 ### Production
 
-The **platform** Terraform stack has the network, data disk, identities and secrets. The **release** stack has the VM
-and edge.
+The **platform** Terraform stack has the network, data disk, identities and secrets. The **release** stack has the VM,
+the edge and any servers that hold only task sandboxes.
 
 - **Linux users:** the API services and HTTP Gateway run as `mh-svc`. The worker, image builds, egress proxy, Temporal
   and migrations run as `mh`. Docker access is control of the VM, so `mh-svc` must never be in the `docker` group.
@@ -6397,6 +6494,26 @@ one may have failed. If any of this is in doubt, the merge deploys. A deploy sta
 5. **Publish `v<version>`.** Pull requests can change `versioning.py`, so it runs without cloud access or secrets in
    CI, and as `mh` on the VM. Both accept only a version from it.
 
+- **Servers that hold only task sandboxes** are in the release stack, as `mh-server-1`, `mh-server-2` and so on. The
+  VM is the main server. Only an ask adds or removes one (`restart.ask_servers`), and the next deploy does it:
+  - Before anything moves, the deploy reads from Google Cloud which servers there are. If it can't, it stops. With no
+    ask it passes the same ones on, each at its machine type (`deploy/added_servers.py`). So a merge never makes,
+    changes or removes one.
+  - Once the VM runs the commit, the deploy makes the servers the ask adds and removes the ones it leaves out. It
+    removes a server only when no run is on it. It updates the running ones in place, all at once, and their task
+    sandboxes keep running. The deploy then tells the scheduler which servers there are. The scheduler refuses a list
+    that leaves out a server that still answers, unless an ask removes it (`servers.there_are`).
+  - The smoke task and the edge come next. Only after them does the deploy wait for a new server's first boot, for up
+    to 30 minutes. If the smoke task fails, each server goes back with the VM.
+  - Trouble with one server stops nothing else. The deploy leaves alone a server it could update only by making it
+    again, and one that Terraform's state lacks. The edge's plan leaves every server out. The deploy then fails at its
+    end, and its issue names the server and what to do. Remove, on Scale and cost, mends the first: its removal is a
+    plain delete, which the deploy makes. A server on another commit than the VM's gets no new run.
+  - The last step tells the scheduler that the deploy is over, whatever came of it once it had signed in to Google
+    Cloud.
+  - Every step that can run long has a limit of its own. On each path of a deploy that updates the VM in place, they fit
+    in the job's 360 minutes, GitHub's most (`tests/test_deploy_servers.py`). So a deploy that adds a server and runs
+    long still opens its issue.
 - **Platform guard:** it refuses to delete or replace anything except IAM members and firewall rules. It keeps the
   grants the deploy account needs. It also refuses to create or update any `*_iam_policy` or `*_iam_binding`, or
   change an `attribute_condition`. Apply a refused plan by hand with `make platform`.
@@ -6417,9 +6534,10 @@ one may have failed. If any of this is in doubt, the merge deploys. A deploy sta
 ### Updates and rollback
 
 `boot.sh` installs the tools it needs without running a downloaded script. It downloads the linux amd64 release
-archives of uv 0.12.5 and the Temporal CLI v1.10.0 from GitHub, checks each against a SHA-256 hash written in the
-script, and unpacks them into `/usr/local/bin` (Temporal's real path is `/usr/local/temporal/bin`, with a symlink). A
-wrong hash stops the boot, and the log names the file. The Ops Agent comes from Google's apt repository, with Google's
+archives of uv 0.12.5 and the Temporal CLI v1.10.0 from GitHub, checks each against a SHA-256 hash, and unpacks them
+into `/usr/local/bin` (Temporal's real path is `/usr/local/temporal/bin`, with a symlink). Temporal's hash is in
+`boot.sh`. The one for uv is in `services.sh`, since a server that holds only task sandboxes installs uv too
+(`boot-server.sh`). A wrong hash stops the boot, and the log names the file. The Ops Agent comes from Google's apt repository, with Google's
 signing key in a keyring file (`signed-by=`), pinned to major version 2. If that install fails, the boot or update
 logs it and goes on.
 
@@ -6438,7 +6556,7 @@ A normal deploy updates the VM by running `boot.sh` over SSH. Postgres, Temporal
    writes still pass.
 3. Rebuild changed images. Replace the gateway only if its commit, its unit or `gateway_serve.py` changed. A new
    gateway starts beside the old one, which finishes its calls.
-4. Restart the event service, task service, planner, scheduler and worker, one at a time. Each must be healthy within
+4. Restart the event service, task service, planner, scheduler, Chatroom and worker, one at a time. Each must be healthy within
    60 seconds. The worker then has 60 more to show in Temporal's list of the `run-task` queue's pollers
    (`worker_polls`): one that crash-loops is active between its crashes, and never polls.
 
@@ -6507,20 +6625,13 @@ even if that interrupts a sandbox, and its summary names each one. If it can't r
 If neither can, the drain ends by itself at its end time. `deploy.yml` works that time out: the wait, and the limits of
 the steps from the drain to the VM's boot.
 
-**The VM's size:** each deploy plans the VM at a size it works out first. It takes the `machine_type` input of a
-manual Run workflow, else the size of the open ask, which an admin made with the Scale and cost page's Restart button
-or Muxxy made with auto-scaling on, else the size the VM runs. A size given by hand is not an ask: with auto-scaling
-on, Muxxy's next pick moves the VM again. The release stack's `machine_type` default sizes only the first VM. The
-deploy asks the VM for the open ask over IAP SSH (`deploy/vm/size.sh`, `mh deploy size`), which counts one of the
-ask's three tries; a VM it cannot ask keeps its size. When Google Cloud cannot say what size the VM runs, the deploy
-stops before it changes anything.
+**The VM's size:** each deploy plans the VM at a size it works out first: the `machine_type` input of a manual Run
+workflow, else the size the VM runs. So only a person who gives one changes it, and no page does. The deploy then drains
+as above, stops the VM, changes it and starts it again. The release stack's `machine_type` default sizes only the first
+VM. When Google Cloud cannot say what size the VM runs, the deploy stops before it changes anything.
 
-**An ask that waits for a quiet moment:** the same command turns the drain on and looks for a sandbox alive. With none,
-it answers the size, and the drain stays on until the VM has moved. With one, it leaves no drain of its own on and
-answers nothing, and the ask stays open with no try counted. A deploy given its size does not read the ask.
-
-**What goes wrong with a resize** is an error in System health: a drain that passed its end time, since its deploy did
-not end it, and an ask no deploy could apply in its three tries, a person's or Muxxy's.
+**What goes wrong with the drain of a deploy** is an error in System health when it passed its end time, since its
+deploy did not end it.
 
 ### Migrations and running workflows
 

@@ -169,7 +169,7 @@ def test_no_goal_works_on_an_epic_muxxy_made_and_it_is_done_once_its_goal_is_met
         if refusing and ref == tracker.epics[0].ref:
             raise TrackerError("its workflow has no move to Done. Move it in Jira", retryable=False)
         moved.append((ref, status))
-        return True
+        return status
 
     tracker.set_status = set_status
     goal = _goal(client, modality="feature", create_epic=True)

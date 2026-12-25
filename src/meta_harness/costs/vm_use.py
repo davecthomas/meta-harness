@@ -60,12 +60,8 @@ def _drain(switch: dict[str, Any]) -> dict[str, Any] | None:
 def memory(conn: psycopg.Connection, first: date) -> dict[str, Any]:
     """The memory the runs used from a day on: how many have a record, the most one used (its sandbox's peak and its
     database's), what is kept for a run (capacity.slots), and how many sandboxes' peak reached their own limit."""
-    runs, most, at_limit = conn.execute(
-        "SELECT count(*), max(sandbox_peak_bytes + coalesce(database_peak_bytes, 0)), "
-        "count(*) FILTER (WHERE sandbox_peak_bytes >= sandbox_limit_bytes) "
-        "FROM scheduler.sandbox_slot WHERE sandbox_peak_bytes IS NOT NULL AND asked_at >= %s",
-        (datetime.combine(first, time(), UTC),),
-    ).fetchone() or (0, None, 0)
+    since = datetime.combine(first, time(), UTC)
+    runs, most, at_limit = slots.memory_used(conn, since) or (0, None, 0)
     return {
         "runs": runs,
         "most_bytes": most,

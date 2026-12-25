@@ -31,6 +31,11 @@ suite("terminal lines", () => {
     expect(words("approval_ended", { why: "The change got a new commit." })).toBe("the approval ended: The change got a new commit.");
   });
 
+  it("says that a run starts again on another server", () => {
+    const text = "This run's server stopped or was removed. Muxxy starts the run again by itself on another server, from the files it had at the start.";
+    expect(describe(event("run_moved", { from_server: "mh-server-1", to_server: "control", said: { kind: "run_moved", text, wordings: { "casual.low": text, "balanced.medium": text } } }))).toMatchObject({ kind: "warn", text: `${AT} ${text}` });
+  });
+
   it("shows a tool call as a person reads it: a command as typed, a file tool with its file", () => {
     expect(describe(event("tool_call", { tool: "write", args: { path: "hello.txt" } }))?.text).toBe(`${AT} write hello.txt`);
     expect(describe(event("tool_call", { tool: "bash", args: { command: "cd console && npm test" } }))?.text).toBe(`${AT} $ cd console && npm test`);

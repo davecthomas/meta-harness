@@ -10,7 +10,7 @@ and tests/test_signals.py fails when it differs from what this builds. To write 
 
     uv run python -m meta_harness.signals
 
-An event that only changes what a page shows is in `CHANGES` alone, and has no row.
+An event that only changes what a page shows needs no row unless the row explains who sees the change.
 """
 
 import ast
@@ -86,11 +86,17 @@ ROWS = (
     Row("The Task Manager decides who has a task", ("task_standing",), owes=OWNER),
     Row("A task stops, with no step left that Muxxy takes by itself", ("task_stopped",)),
     Row(
+        "A person presses a step on a stopped task, its issue is being split, or its error is fixed",
+        announced.NOTED,
+        {TASK_MANAGER: "looks at the task again"},
+        owes=OWNER,
+    ),
+    Row(
         "A pull request merges or closes",
         ("pull_request_merged", "pull_request_closed"),
         {
             GOAL_TURN: "files the follow-ups of a merge",
-            TASK_MANAGER: "looks at the tasks that waited on the merge",
+            TASK_MANAGER: "looks at the task, and at those that waited on the merge",
         },
         owes=OWNER,
     ),
@@ -107,7 +113,7 @@ ROWS = (
         _announcing("state", "dropped", "goal_id"),
         {
             GOAL_TURN: "takes in a new issue, frees the issues and tasks that waited on it and meets a goal with nothing left",
-            TASK_MANAGER: "looks at the tasks that waited on the issue",
+            TASK_MANAGER: "looks at the issue's task, and at those that waited on the issue",
         },
         owes=OWNER,
     ),
@@ -115,6 +121,12 @@ ROWS = (
         "An issue is held, or its hold ends",
         _announcing("held_kind", "held_cause"),
         {GOAL_TURN: "goes on with the issue and frees the issues that waited on it"},
+        owes=OWNER,
+    ),
+    Row(
+        "An issue is split into parts, or its split is undone",
+        ("issue_split", "issue_split_undone"),
+        {TASK_MANAGER: "looks at the issue's stopped task"},
         owes=OWNER,
     ),
     Row(
@@ -132,8 +144,21 @@ ROWS = (
     Row(
         "A plan is written, reviewed or approved",
         ("plan_updated", "plan_review_finished", "plan_approved"),
+        {"Chatroom recovery": "checks for a new approach in the worker's plan"},
         also="An approval makes the plan's tasks in the same request",
         owes=OWNER,
+    ),
+    Row(
+        "A run reports work or ends",
+        (
+            "issue_planned",
+            "plan_summarized",
+            "file_changed",
+            "review_submitted",
+            "pull_request_summary",
+            "attempt_finished",
+        ),
+        {"Chatroom recovery": "checks for new evidence the goal owner's architects can discuss"},
     ),
     Row(
         "A change to Muxxy waits for approval, is approved or is sent back",
@@ -151,16 +176,26 @@ ROWS = (
         },
     ),
     Row(
+        "The kill switch goes on or off, or a deploy ends",
+        ("kill_switch_changed",),
+        {TASK_MANAGER: "looks at each open task again"},
+    ),
+    Row(
         "A user's role changes, or their access ends",
         ("user_role_changed", "user_deprovisioned"),
-        {former_devs.NAME: "ends what a former Muxxy dev has open on Muxxy's own repo"},
+        {
+            former_devs.NAME: "ends what a former Muxxy dev has open on Muxxy's own repo",
+            TASK_MANAGER: "looks at the stopped tasks that wait for the user's new role",
+        },
     ),
     Row(
         "A user adds or removes a key or a GitHub connection",
         ("user_key_set", "user_key_removed", "github_connected", "github_disconnected"),
+        {TASK_MANAGER: "looks at the stopped tasks that wait for the user's key or connection"},
         owes="The user",
     ),
     Row("A user signs in for the first time", ("user_first_sign_in",)),
+    Row("A user's Chatroom changes", ("chatroom_changed",), also="Only the owner's console reads the room again"),
     Row("A Muxxy dev's trust level changes", ("trust_level_changed",), owes="The dev"),
     Row(
         "A system outside Muxxy goes down or comes back",
@@ -176,10 +211,20 @@ ROWS = (
     ),
     Row("System health files an issue", ("health_issue_filed",)),
     Row(
-        "The server's size changes",
+        "A server stops or is removed, and a run on it starts again on another",
+        ("run_moved",),
+        {"server look": "removes what the run left there, once the server answers again"},
+    ),
+    Row(
+        "Servers are added or removed",
         ("machine_size_changed",),
-        {VM_SIZE: "checks whether the work needs another size"},
+        {VM_SIZE: "checks whether the work needs more or fewer"},
         owes="Every sysadmin",
+    ),
+    Row(
+        "A server starts, stops answering, is ready again or is gone",
+        ("server_state_changed",),
+        {VM_SIZE: "records a server that is ready or gone, and asks for another in the place of one that stays down"},
     ),
     Row(
         "A change was saved with no event",
@@ -193,7 +238,7 @@ ROWS = (
 INBOX = {
     "health_issue_filed": "Every sysadmin, in the Inbox, when nobody asked for the issue",
     "task_stopped": "Every sysadmin but the goal's owner, in the Inbox",
-    "machine_size_changed": "Every sysadmin, in the Inbox, when auto-scaling resized the server",
+    "machine_size_changed": "Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself",
 }
 # Who a notice tells and when, by its kind (notices.KINDS).
 NOTICES = {

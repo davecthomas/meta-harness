@@ -38,9 +38,12 @@ export function changed(s: Staging, path: Path): boolean {
 // them out. The service ignores them in a stored document.
 export function droppingRemoved(s: Staging, removed: readonly string[]): Staging {
   if (!removed.some((key) => key in s.document)) return s;
-  const without = (doc: Record<string, any>) => Object.fromEntries(Object.entries(doc).filter(([key]) => !removed.includes(key)));
-  return { ...s, stage: (path, value) => s.stage([], without(setIn(s.document, path, value))) };
+  return { ...s, stage: (path, value) => s.stage([], withoutRemoved(setIn(s.document, path, value), removed)) };
 }
+
+// A document without the settings its kind no longer has.
+export const withoutRemoved = (document: Record<string, any>, removed: readonly string[]): Record<string, any> =>
+  Object.fromEntries(Object.entries(document).filter(([key]) => !removed.includes(key)));
 
 // Staged as one value: an empty list or text removes the key, so the document says nothing rather than "".
 export function stageOptional(s: Staging, path: Path, value: unknown) {
@@ -69,10 +72,11 @@ export function Reasons({ reasons }: { reasons: string[] }) {
   );
 }
 
-// The line under Task sandboxes at once: the VM's ceiling, which a save above it is refused by.
-function ceilingLine(maxSandboxes: number | null): string {
+// The line under Task sandboxes at once: what the server, or each server together, can run, which a save above it is
+// refused by.
+function ceilingLine(maxSandboxes: number | null, servers: string): string {
   return maxSandboxes
-    ? `At most ${maxSandboxes}, the number of task sandboxes the server can run.`
+    ? `At most ${maxSandboxes}, the number of task sandboxes ${servers} can run.`
     : "This deployment sets no maximum (MH_MAX_SANDBOXES).";
 }
 
@@ -154,12 +158,13 @@ function ceilingRow(s: Staging, key: keyof SpendCeilings, label: string, per: st
 
 // The reviewers are under AI models. overage: Default overage for a new goal, on Advanced, in percent; null when it is
 // not known, and the budget policy's line then names the setting.
-// autoscale: whether Muxxy resizes the VM by itself. The VM's slots are then the limit, and Task sandboxes at once
-// shows them.
-export function TaskPolicyView({ policy, maxSandboxes, autoscale = false, staging, ceilings, overage = null }: { policy: Record<string, any>; maxSandboxes: number | null; autoscale?: boolean; staging?: Staging; ceilings?: SpendCeilings | null; overage?: number | null }) {
+// autoscale: whether Muxxy adds and removes servers by itself. What they hold together is then the limit, and Task
+// sandboxes at once shows it. servers: how many servers run task sandboxes.
+export function TaskPolicyView({ policy, maxSandboxes, servers = 1, autoscale = false, staging, ceilings, overage = null }: { policy: Record<string, any>; maxSandboxes: number | null; servers?: number; autoscale?: boolean; staging?: Staging; ceilings?: SpendCeilings | null; overage?: number | null }) {
   const s = droppingRemoved(staging ?? viewOnly(policy), TASK_POLICY_REMOVED);
   const doc = s.document;
   const atOnce = autoscale ? (maxSandboxes ?? doc.max_parallel) : doc.max_parallel;
+  const theServers = servers === 1 ? "the server" : "the servers";
   return (
     <Facts
       items={[
@@ -180,7 +185,7 @@ export function TaskPolicyView({ policy, maxSandboxes, autoscale = false, stagin
               onCommit={(v) => s.stage(["max_parallel"], v)}
             />
             <Text size="sm" c="dimmed">
-              {autoscale ? <>Auto-scaling sets this to what the server can run. Turn it off on <Anchor component={Link} to="/sysadmin/scale" size="sm">Scale and cost</Anchor> to set it here.</> : ceilingLine(maxSandboxes)}
+              {autoscale ? <>Auto-scaling sets this to what {theServers} can run. Turn it off on <Anchor component={Link} to="/sysadmin/scale" size="sm">Scale and cost</Anchor> to set it here.</> : ceilingLine(maxSandboxes, theServers)}
             </Text>
           </Stack>,
           `${TASK_SANDBOX_INFO} This is the most in use at the same time. Each run uses one. A task between its runs uses none.`,

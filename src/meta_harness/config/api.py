@@ -1,12 +1,13 @@
 """The configuration part of the REST API.
 
     GET  /v1/config                       every kind: its title, description and active version; max_sandboxes;
+                                          servers, how many servers run them;
                                           spend_ceilings, each task policy ceiling's default and highest amount;
                                           advanced, each Advanced setting's default and range, by key;
                                           as_deployment, what a harness profile or a repo that leaves its own
                                           setting out gets: Database beside every run, and each repo's File
-                                          headers and theme labels; autoscale, whether Muxxy resizes its VM by
-                                          itself, so the VM's slots are the most sandboxes at once
+                                          headers and theme labels; autoscale, whether Muxxy adds and removes
+                                          servers by itself, so max_sandboxes is the most at once
     GET  /v1/display                      how numbers, money, dates and times read: the locale and the time zone
                                           the services write in, defaults included, for every signed-in person
     GET  /v1/config/models                the models a tier candidate can name, for the tier form
@@ -49,7 +50,8 @@ from meta_harness.config.kinds import (
     MAX_TASK_USD,
     ConfigError,
     default_task_ceiling,
-    sandbox_ceiling,
+    most_sandboxes,
+    servers_there_are,
 )
 from meta_harness.config.models import catalog, embedding_catalog
 from meta_harness.planner import repos
@@ -139,9 +141,7 @@ def router(
             # What the Advanced tab shows beside each field: the default a save of the active documents leaves
             # in force, and the range their check holds a value to.
             tuned = store.active(conn, advanced.KIND)["document"]
-            settings = advanced.served(
-                tuned, {kind: store.active(conn, kind)["document"] for kind in advanced.SERVED_FROM}
-            )
+            settings = advanced.served(tuned, {kind: store.active(conn, kind)["document"] for kind in advanced.READS})
             scales = bool(advanced.resolved(advanced.SETTINGS["autoscale"], tuned, {})[0])
             # What a profile or a repo whose entry leaves its own setting out gets: "as the deployment".
             listed = (store.active(conn, "repos")["document"].get("repos") or {}).keys()
@@ -150,13 +150,14 @@ def router(
                 "repos": repos.as_deployment(tuned, listed),
             }
         try:
-            ceiling = sandbox_ceiling()
+            ceiling = most_sandboxes()
         except ConfigError:
             ceiling = None
         return {
             "kinds": items,
             "source": "db" if store.from_database() else "file",
             "max_sandboxes": ceiling,
+            "servers": servers_there_are(),
             "spend_ceilings": spend_ceilings(),
             "advanced": settings,
             "as_deployment": deployment,

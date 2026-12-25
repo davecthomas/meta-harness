@@ -18,6 +18,7 @@ const DOC = {
     pr_review: { profile: "pi-review", allowed: ["claude:claude-opus-5-5", "openai-responses:gpt-6-sol"], models: ["claude:claude-opus-5-5", "openai-responses:gpt-6-sol"] },
     size: { allowed: ["claude:claude-haiku-5-5"], models: [] },
     report: { allowed: ["claude:claude-haiku-5-5"], models: ["claude:claude-haiku-5-5"] },
+    chatroom: { allowed: ["claude:claude-haiku-4-5", "claude:claude-haiku-5-5"], models: ["claude:claude-haiku-4-5"] },
     similar_goals: { allowed: ["openai:text-embedding-3-small"], models: ["openai:text-embedding-3-small"] },
   },
 };
@@ -27,6 +28,7 @@ const PAGE = {
     { key: "pr_review", name: "Review a pull request", does: "Gives a verdict", tool: "submit_review", fallback: true, optional: false, many: true },
     { key: "size", name: "Size an issue", does: "Sizes", tool: "", fallback: true, optional: true, many: false, known: ["claude:claude-haiku-5-5", "claude:claude-fable-5"] },
     { key: "report", name: "Report on work", does: "Status updates", tool: "", fallback: true, optional: false, many: false },
+    { key: "chatroom", name: "Agent Chat", does: "Agents discuss repo decisions", tool: "", fallback: true, optional: true, many: true, known: DOC.jobs.chatroom.allowed },
     { key: "similar_goals", name: "Find similar goals", does: "Embeds", tool: "", fallback: false, optional: false, many: false },
   ],
   embedding: "openai:text-embedding-3-small",
@@ -84,6 +86,21 @@ test("a model is added to a job, moved first and removed; the only model of a jo
   expect(doc().jobs.pr_review.models).toEqual(["claude:claude-opus-5-5", ""]);
   // A job whose service calls one model takes one: no second is offered.
   expect(screen.queryByRole("button", { name: "Add a model to Plan a goal" })).toBeNull();
+});
+
+test("Agent Chat can add an allowed fallback after its first model, move it up and remove it", async () => {
+  const doc = show();
+  const chat = within(await screen.findByTestId("job-chatroom"));
+  fireEvent.click(chat.getByRole("button", { name: "Add a model to Agent Chat" }));
+  fireEvent.click(chat.getByRole("button", { name: /Edit model 2 of Agent Chat/i }));
+  const backup = await waitFor(() => screen.getByRole("option"));
+  expect(backup.textContent).toBe("claude:claude-haiku-5-5");
+  fireEvent.click(backup);
+  await waitFor(() => expect(doc().jobs.chatroom.models).toEqual(DOC.jobs.chatroom.allowed));
+  fireEvent.click(chat.getByRole("button", { name: "Move model 2 of Agent Chat up" }));
+  expect(doc().jobs.chatroom.models).toEqual(["claude:claude-haiku-5-5", "claude:claude-haiku-4-5"]);
+  fireEvent.click(chat.getByRole("button", { name: "Remove model 1 of Agent Chat" }));
+  expect(doc().jobs.chatroom).toEqual(DOC.jobs.chatroom);
 });
 
 test("the embedding model is shown, not changed, and its note says it has no fallback", async () => {

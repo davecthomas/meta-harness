@@ -13,10 +13,11 @@ Two stacks, both under `deploy/terraform`, with state in the settings file's
 
 | Stack | Holds | Applied by |
 |---|---|---|
-| `platform` | network, NAT, firewall, the VM's address and data disk, service accounts and their roles, the GitHub sign-in, the secrets' containers and the generated session key, Artifact Registry, the Firebase Hosting site | CI on every merge, when its plan shows a change and `deploy/platform_guard.py` allows it; by hand, `make platform`, for a new project or a plan the guard refuses |
-| `release` | the VM at a commit, the edge on Cloud Run from that commit's image, and the Hosting site's rewrite to it | CI on every merge; by hand, `make deploy` |
+| `platform` | network, its two subnets (the VM's and the added servers'), NAT, firewall, the VM's address and data disk, service accounts and their roles, the GitHub sign-in, the secrets' containers and the two generated keys (the console's session key and the added servers' key), Artifact Registry, the Firebase Hosting site | CI on every merge, when its plan shows a change and `deploy/platform_guard.py` allows it; by hand, `make platform`, for a new project or a plan the guard refuses |
+| `release` | the VM at a commit, the servers that hold only task sandboxes, the edge on Cloud Run from that commit's image, and the Hosting site's rewrite to it | CI on every merge; by hand, `make deploy` |
 
-A deploy replaces the VM. Its boot disk is new every time; the data disk
+A deploy updates the running VM in place. It replaces the VM only when the
+stack's definition of it changed: the boot disk is then new, and the data disk
 (`mh-data`: Postgres, Temporal's history, run workspaces) moves to the new VM.
 `make deploy-status` shows the commit the VM last booted and the console's URL.
 
@@ -76,7 +77,49 @@ the project's.
 
 The VM has no public address. `gcloud compute ssh mh-vm --zone <zone>
 --project <project> --tunnel-through-iap` reaches it; the boot log is
-`/var/log/mh-boot.log`.
+`/var/log/mh-boot.log`. An added server is reached the same way, by its name.
+
+## Servers that hold only task sandboxes
+
+`mh-vm` is the main server. It runs every service, the database and some task
+sandboxes. A deployment can have more servers, `mh-server-1`, `mh-server-2` and
+so on, which hold only task sandboxes. With none, a deploy does what it did
+before there were any.
+
+- **Added and removed:** only when an admin asks. The ask names every added
+  server there should be, with its machine type (`ask_servers` in
+  `src/meta_harness/costs/restart.py`). The next deploy makes the ones that are
+  missing and removes the ones the ask leaves out. A server that is leaving
+  gets no new task sandboxes, and a deploy removes it only once it holds none.
+  A deploy with no ask keeps the servers Google Cloud lists, each at its
+  machine type. If Google Cloud does not list them in three tries, the deploy
+  stops before it changes anything.
+- **First boot:** a new server boots by itself (`deploy/vm/startup.sh`, then
+  `deploy/vm/boot-server.sh`). It builds the images, starts its egress proxy,
+  checks its network limits and then starts the agent that starts its task
+  sandboxes. It has no data disk, no database and no provider key. Its one
+  secret is the key the main server calls that agent with. The main server
+  works the key out from `MH_SERVERS_KEY`, and the deploy that makes the server
+  puts it in the server's metadata. No log or plan shows it. The deploy waits up
+  to 30 minutes for the boot, once the edge and the console have moved.
+- **Updated:** after the main server, in every deploy, all at once. Task
+  sandboxes keep running through an update.
+- **A failed update:** the server goes back to the commit it ran. It gets no new
+  task sandboxes until a deploy brings it to the main server's commit. The rest
+  of the deploy goes on, then fails at its end, and its issue names the server.
+- **Left as it was:** a deploy does not touch a server it could update only by
+  making it again. The issue names it. Press Remove beside it on the console's
+  Scale and cost page, and it goes once its tasks finish. Nor does a deploy touch
+  one that Google Cloud has and Terraform's state does not. Delete that one in
+  Google Cloud, then run the deploy again. A task on it starts again on another
+  server.
+- **A failed smoke task:** each added server goes back with the main server.
+- **Paused:** `make gcp-pause` stops the added servers after the main one, and
+  `make gcp-resume` starts them again.
+
+The `machine_type` of a deploy run by hand is the main server's. Another one than
+it runs lets the running tasks finish, then stops Muxxy while the server changes
+size.
 
 ## The Jira sign-in
 
@@ -146,10 +189,10 @@ project owner) and gh (a repo admin):
 |---|---|---|
 | `make gcp-teardown` | backs up the database, stops the meta-harness, deletes the project | `gcloud projects undelete <project>` within 30 days |
 | `make gcp-disable` | backs up the database, stops the meta-harness once the sandboxes alive finish, turns billing off | relink billing (it prints how), then `make gcp-resume` |
-| `make gcp-pause` | turns the deploy workflow off, drains, waits up to an hour for the sandboxes alive, stops the VM | `make gcp-resume` |
-| `make gcp-resume` | starts the VM, ends the drain, turns the deploy workflow on | |
+| `make gcp-pause` | turns the deploy workflow off, drains, waits up to an hour for the sandboxes alive, stops every server | `make gcp-resume` |
+| `make gcp-resume` | starts every server, ends the drain, turns the deploy workflow on | |
 | `make gcp-backup` | dumps the database to `~/meta-harness-backups` | |
-| `make gcp-status` | the VM, the deploy workflow, billing, the sandboxes alive | |
+| `make gcp-status` | every server, the deploy workflow, billing, the sandboxes alive | |
 
 `gcp-teardown` and `gcp-disable` ask once, before changing anything, for the
 project id typed out. Every step is safe to run again.

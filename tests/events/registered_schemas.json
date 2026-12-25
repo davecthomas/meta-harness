@@ -136,6 +136,24 @@
     ],
     "type": "object"
   },
+  "chatroom_changed v1": {
+    "additionalProperties": false,
+    "properties": {
+      "owner": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "revision": {
+        "minimum": 1,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "owner",
+      "revision"
+    ],
+    "type": "object"
+  },
   "compacted v1": {
     "additionalProperties": true,
     "properties": {},
@@ -1507,6 +1525,32 @@
       "head_sha"
     ],
     "type": "object"
+  },
+  "pull_request_merged v2": {
+    "type": "object",
+    "properties": {
+      "pr_url": {
+        "type": "string"
+      },
+      "repo": {
+        "type": "string"
+      },
+      "head_sha": {
+        "type": "string"
+      },
+      "merge_sha": {
+        "type": "string"
+      },
+      "merged_at": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "pr_url",
+      "repo",
+      "head_sha"
+    ],
+    "additionalProperties": true
   },
   "pull_request_opened v1": {
     "additionalProperties": true,
@@ -3963,6 +4007,22 @@
     ],
     "type": "object"
   },
+  "task_stop_changed v1": {
+    "type": "object",
+    "properties": {
+      "stop": {
+        "type": "string"
+      },
+      "what": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "stop",
+      "what"
+    ],
+    "additionalProperties": true
+  },
   "task_standing v5": {
     "type": "object",
     "properties": {
@@ -4566,6 +4626,64 @@
     "required": [
       "changed_at",
       "machine_type",
+      "asked_by"
+    ],
+    "additionalProperties": true
+  },
+  "machine_size_changed v3": {
+    "type": "object",
+    "properties": {
+      "changed_at": {
+        "type": "string"
+      },
+      "machine_type": {
+        "type": "string"
+      },
+      "slots": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "servers": {
+        "type": "object"
+      },
+      "from_machine_type": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "from_slots": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "from_servers": {
+        "type": "object"
+      },
+      "asked_by": {
+        "type": "string"
+      },
+      "usd_per_month": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "from_usd_per_month": {
+        "type": [
+          "number",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "changed_at",
+      "machine_type",
+      "servers",
+      "from_servers",
       "asked_by"
     ],
     "additionalProperties": true
@@ -5268,5 +5386,47 @@
       "spent_usd"
     ],
     "type": "object"
+  },
+  "run_moved v1": {
+    "type": "object",
+    "properties": {
+      "from_server": {
+        "type": "string"
+      },
+      "to_server": {
+        "type": "string"
+      },
+      "said": {
+        "type": "object"
+      }
+    },
+    "required": [
+      "from_server",
+      "to_server"
+    ],
+    "additionalProperties": true
+  },
+  "server_state_changed v1": {
+    "type": "object",
+    "properties": {
+      "server": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "from_state": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "server",
+      "state",
+      "from_state"
+    ],
+    "additionalProperties": true
   }
 }

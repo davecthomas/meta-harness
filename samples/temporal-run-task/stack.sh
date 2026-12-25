@@ -6,6 +6,7 @@
 #   stack.sh task   run one task on the services `up` started, and wait for it
 #   stack.sh down   stop what `up` started
 #   stack.sh egress-check   check the per-run sandbox network rules, with no model call
+#   stack.sh server-check   run a task sandbox the way another server does, through a sandbox agent
 #
 # GATEWAY=fake starts src/meta_harness/run_service/fake_gateway.py, which makes no model calls,
 # in place of ai-api-unified-http, and skips Redis. e2e.sh uses it.
@@ -28,7 +29,7 @@ export MH_LOCAL_REPO_ROOTS=${MH_LOCAL_REPO_ROOTS:-$RUNS_DIR}
 ROOT=$(cd ../.. && pwd)
 PY="$ROOT/.venv/bin/python"
 
-temporal_pid=; redis_pid=; gateway_pid=; worker_pid=; tail_pid=; egress_started=
+temporal_pid=; redis_pid=; gateway_pid=; worker_pid=; tail_pid=; agent_pid=; egress_started=
 # The refs of the tasks a demo runs besides REF, whose per-run sandboxes a stop removes too.
 extra_refs=
 EGRESS_PROXY=mh-egress-proxy
@@ -41,6 +42,10 @@ RETIRE_MAX_SECONDS=${RETIRE_MAX_SECONDS:-21600}
 RETIRE_RECHECK_SECONDS=${RETIRE_RECHECK_SECONDS:-5}
 # The control listener lets the worker reach only the per-run sandboxes' harness server port.
 CONTROL_ALLOW='mh-sandbox-*:8090'
+# Where the control listener is published: an address of this server and the ports Docker may pick from. The worker is
+# on this machine unless this server holds only task sandboxes, which gives its private address and a range, such as
+# 10.10.1.2:8091-8099: a replaced proxy keeps its port while the new one runs beside it.
+EGRESS_CONTROL_PUBLISH=${EGRESS_CONTROL_PUBLISH:-127.0.0.1:}
 
 log() { echo "[make] $*"; }
 
@@ -117,6 +122,15 @@ remove_sandboxes() {
 
 egress_up() { [ -n "$(docker ps --quiet --filter "name=^${EGRESS_PROXY}\$" 2>/dev/null)" ]; }
 
+# check_control_publish: stops unless the control listener is published on one address. On every address, anyone who
+# reaches this server could reach its task sandboxes.
+check_control_publish() {
+  [[ "$EGRESS_CONTROL_PUBLISH" =~ ^[0-9]+(\.[0-9]+){3}:([0-9]+(-[0-9]+)?)?$ && "$EGRESS_CONTROL_PUBLISH" != 0.0.0.0:* ]] || {
+    log "EGRESS_CONTROL_PUBLISH is $EGRESS_CONTROL_PUBLISH. Set it to one address of this server and its ports, such as 10.10.1.2:8091-8099"
+    exit 1
+  }
+}
+
 # egress_settings: what the egress proxy runs with, one NAME=VALUE per line: the ID of the image behind
 # $EGRESS_IMAGE and the allowlists it is given. deploy/vm/services.sh compares these with the running proxy's.
 egress_settings() {
@@ -158,6 +172,7 @@ join_run_networks() {
 # open until egress-retire removes it. The run activity attaches the proxy to each new run's network.
 start_egress() {
   local digest
+  check_control_publish
   digest=$(egress_digest)
   # One left by a start that failed may already serve sandboxes on the networks it joined: it takes the name when
   # no proxy has it (the start failed between the renames), and is retired when one does.
@@ -188,7 +203,7 @@ start_egress() {
     --label "meta-harness.egress-settings=$digest" --label meta-harness.egress-retire=usr1 \
     --restart unless-stopped \
     --add-host=host.docker.internal:host-gateway \
-    --publish "127.0.0.1::8091" \
+    --publish "$EGRESS_CONTROL_PUBLISH:8091" \
     --env EGRESS_ALLOW="$EGRESS_ALLOW" --env CONTROL_ALLOW="$CONTROL_ALLOW" \
     "$EGRESS_IMAGE" >/dev/null
   egress_started=1
@@ -422,32 +437,33 @@ restart_gateway() {
   GATEWAY_RESTARTING=1 start_fake_gateway "gateway-restarted.log"
 }
 
-# restart_service NAME: restarts one control-plane service that scripts/services.sh started, and waits for
-# its /health. The service stops the way `services.sh stop` stops it.
-restart_service() {
+# stop_service NAME: stop one service as scripts/services.sh does, and wait until its port is free.
+stop_service() {
   local name=$1 port pid second
   case "$name" in
     events) port=8301 ;;
     tasks) port=8302 ;;
     planner) port=8303 ;;
     scheduler) port=8304 ;;
+    chatroom) port=8305 ;;
     *) log "no control-plane service named $name"; return 1 ;;
   esac
   pid=$(cat "$ROOT/stack/$name.pid" 2>/dev/null) || { log "$name has no pid file in $ROOT/stack"; return 1; }
-  log "restarting $name"
+  log "stopping $name"
   pkill -P "$pid" 2>/dev/null || true
   kill "$pid" 2>/dev/null || true
   for second in $(seq 1 30); do
-    kill -0 "$pid" 2>/dev/null || curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1 || break
+    kill -0 "$pid" 2>/dev/null || curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1 || return 0
     sleep 1
   done
-  "$ROOT/scripts/services.sh" start
+  log "$name did not stop"
+  return 1
 }
 
 # control_plane_down: true once no control-plane service answers, so a new one can take its port.
 control_plane_down() {
   local port
-  for port in 8300 8301 8302 8303 8304; do
+  for port in 8300 8301 8302 8303 8304 8305; do
     ! curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1 || return 1
   done
 }
@@ -614,6 +630,7 @@ cmd_run() {
   stop_all() {
     [ -z "$worker_pid" ] || stop_group "$worker_pid" worker
     [ -z "$tail_pid" ] || { sleep 1; kill "$tail_pid" 2>/dev/null || true; wait "$tail_pid" 2>/dev/null || true; }
+    [ -z "$agent_pid" ] || { "$PY" placed_task.py remove || true; stop_group "$agent_pid" "sandbox agent"; }
     remove_sandboxes "$REF"
     local other
     for other in $extra_refs; do remove_sandboxes "$other"; done
@@ -795,6 +812,25 @@ cmd_run() {
       check_task_events "$task_id"
       log "task $task_id is ready, branch mh/$task_id holds hello.txt, it read $reads, and the event service has its events"
       ;;
+    server)
+      # A whole task on another server, where the scheduler (make serve at the repo root) places it: that server has
+      # room for more task sandboxes than the main one. This machine plays both, as in server-check.
+      local origin="$RUNS_DIR/$REF/origin.git" other_runs="$RUNS_DIR/$REF/other-server" task_id
+      make_origin "$origin"
+      start_agent "$other_runs" "$("$PY" -c 'from meta_harness import clients; print(clients.server_key("mh-server-1"))')" 20
+      "$PY" placed_task.py add 127.0.0.1:8306
+      task_id=$("$PY" -m meta_harness.cli task create --ref "$REF" --repo "$origin" --path hello.txt \
+        --title "Create hello.txt" --description "Create hello.txt containing one short friendly greeting." \
+        --check "test -s hello.txt" | awk '{print $1}')
+      [ -n "$task_id" ] || { log "the Task API did not create the task"; exit 1; }
+      extra_refs=$task_id
+      log "the Task API created $task_id; waiting for the scheduler to run it"
+      wait_for_status "$task_id" ready
+      git --git-dir "$origin" cat-file -e "mh/$task_id:hello.txt" \
+        || { log "expected branch mh/$task_id with hello.txt in $origin"; exit 1; }
+      "$PY" placed_task.py ran "$task_id" "$other_runs"
+      log "the scheduler placed $task_id on another server, and its change came back and is on branch mh/$task_id"
+      ;;
     admission)
       # Two tasks on one repo area, submitted through the Task API and started by nobody here: the
       # meta-harness scheduler (make serve at the repo root) admits them one at a time, since both
@@ -832,8 +868,9 @@ cmd_run() {
       run_pid=$!
       wait_for_log "$CANCEL_AT"
       restart_gateway
-      for service in events tasks planner scheduler; do
-        restart_service "$service"
+      for service in events tasks planner scheduler chatroom; do
+        stop_service "$service"
+        "$ROOT/scripts/services.sh" start
       done
       wait "$run_pid" || status=$?
       cat "$RUNS_DIR/$REF/run-start.log"
@@ -846,7 +883,7 @@ cmd_run() {
       ! grep -q 'model call failed' worker.log || { log "a turn failed. See worker.log"; exit 1; }
       "$PY" -m meta_harness.cli task get "$task_id" | grep -q '"status": "ready"' \
         || { log "expected task $task_id to be ready, not stuck"; exit 1; }
-      log "task $task_id finished with one run and no failed turn, across a restart of the gateway, events, tasks, planner and scheduler"
+      log "task $task_id finished with one run and no failed turn, across a restart of the gateway, events, tasks, planner, scheduler and Chatroom"
       ;;
     stack-restart)
       # The VM stops and starts, as a resize does it, while a task is between its runs: its first run opened the pull
@@ -884,7 +921,12 @@ cmd_run() {
       # is the bare repo e2e.sh named in the planner's registry before it started the planner.
       [ -n "${ORIGIN:-}" ] || { log "planned-goal needs ORIGIN, the bare repo in the planner's registry"; exit 1; }
       make_origin "$ORIGIN"
-      "$PY" planned_goal.py "$ORIGIN"
+      # Planning and runs must finish with Chatroom down. Stop only a copy this check started.
+      local status=0
+      if [ -n "${E2E_STARTED_CHATROOM:-}" ]; then stop_service chatroom; fi
+      "$PY" planned_goal.py "$ORIGIN" || status=$?
+      if [ -n "${E2E_STARTED_CHATROOM:-}" ]; then "$ROOT/scripts/services.sh" start; fi
+      return "$status"
       ;;
     *) starter ;;
   esac
@@ -1134,6 +1176,58 @@ cmd_egress_check() {
   "$PY" -m meta_harness.run_service.egress_check
 }
 
+agent_up() { curl -fsS "http://127.0.0.1:8306/health" >/dev/null 2>&1; }
+
+# start_agent RUNS KEY [ROOM]: the sandbox agent of another server, whose part this machine plays: with its own folder of
+# runs, its own key and room for ROOM task sandboxes, and none of the main server's secrets.
+start_agent() {
+  ! agent_up || { log "a sandbox agent already answers on port 8306. Stop it and run this again"; exit 1; }
+  log "starting the sandbox agent on port 8306, log: $PWD/sandbox-agent.log"
+  local secrets
+  secrets=$("$PY" -c 'from meta_harness import environment; print(*(one.name for one in environment.secrets()))')
+  set -m
+  (
+    # One name each.
+    # shellcheck disable=SC2086
+    unset $secrets
+    export RUNS_DIR=$1 MH_SERVICE_KEYS="control:$2" MH_MAX_SANDBOXES=${3:-1}
+    exec nohup "$PY" -m meta_harness.cli sandbox-agent serve
+  ) >sandbox-agent.log 2>&1 </dev/null &
+  agent_pid=$!
+  set +m
+  wait_for "the sandbox agent" agent_up "$agent_pid" sandbox-agent.log
+}
+
+# A run whose task sandbox is on another server (server_run.py). Both servers are this machine: they share its Docker,
+# and each has its own folder of runs.
+cmd_server_check() {
+  check_ref
+  install
+  stop_checked() {
+    [ -z "$agent_pid" ] || stop_group "$agent_pid" "sandbox agent"
+    remove_sandboxes
+    [ -z "$egress_started" ] || stop_egress egress-proxy.log
+    [ -z "$gateway_pid" ] || stop_group "$gateway_pid" gateway
+    [ -z "$redis_pid" ] || stop_group "$redis_pid" Redis
+  }
+  trap stop_checked EXIT
+  trap 'exit 130' INT TERM
+  local database
+  database=$("$PY" -c 'from meta_harness.run_service.sandbox import DATABASE_IMAGE; print(DATABASE_IMAGE)')
+  # The agent pulls no image, so a run's database image is here before it starts.
+  docker image inspect "$database" >/dev/null 2>&1 || with_retries docker pull --quiet "$database" >/dev/null
+  start_redis_if_needed redis.log
+  start_gateway gateway.log
+  start_egress
+  MH_SERVERS_KEY=$("$PY" -c 'import secrets; print(secrets.token_hex(32))')
+  export MH_SERVERS_KEY
+  start_agent "$RUNS_DIR/$REF/other-server" \
+    "$("$PY" -c 'from meta_harness import clients; print(clients.server_key("mh-server-1"))')"
+  make_origin "$RUNS_DIR/$REF/origin.git"
+  # With no service key it asks no scheduler, which this check does not start.
+  env -u MH_SERVICE_KEY "$PY" server_run.py "$REF" 127.0.0.1:8306 "$RUNS_DIR/$REF/other-server" "$RUNS_DIR/$REF/origin.git"
+}
+
 # The pieces a long-lived host (the cloud VM) runs under systemd instead of `up`:
 #   stack.sh images   build the per-run sandbox image and the egress proxy image
 #   stack.sh egress   start the egress proxy container and its network, and leave them running
@@ -1156,8 +1250,9 @@ case "${1:-}" in
   down) cmd_down ;;
   task) cmd_task ;;
   egress-check) cmd_egress_check ;;
+  server-check) cmd_server_check ;;
   images) cmd_images ;;
   egress) cmd_egress ;;
   egress-retire) egress_retire "${2:-0}" "${3:-}" ;;
-  *) echo "usage: stack.sh run|up|down|task|egress-check|images|egress|egress-retire|egress-settings" >&2; exit 2 ;;
+  *) echo "usage: stack.sh run|up|down|task|egress-check|server-check|images|egress|egress-retire|egress-settings" >&2; exit 2 ;;
 esac

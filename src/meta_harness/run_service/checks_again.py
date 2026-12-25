@@ -38,7 +38,8 @@ from typing import Any
 
 from meta_harness import code_hosts, db
 from meta_harness.run_service import events
-from meta_harness.supervisor import failures
+from meta_harness.supervisor import failures, ledger
+from meta_harness.tasks import store as task_store
 
 # The remedies the ledger records them under. They are apart, so a start never uses up a failed check's one re-run
 # (nor the other way round), and Repo health's count of checks that failed by chance leaves the starts out
@@ -92,13 +93,9 @@ def earlier(task_id: str, sha: str) -> Earlier:
         return Earlier()
     try:
         with db.session(autocommit=True) as conn:
-            row = conn.execute("SELECT person_retries FROM tasks.task WHERE id = %s", (task_id,)).fetchone()
+            row = task_store.person_retries(conn, task_id)
             retries = int(row[0]) if row else 0
-            rows = conn.execute(
-                "SELECT remedy, finding, outcome FROM supervisor.remedy WHERE task_id = %s "
-                "AND remedy IN (%s, %s, %s) AND finding IS NOT NULL",
-                (task_id, RERUN, START, RESTART),
-            ).fetchall()
+            rows = ledger.findings(conn, task_id, (RERUN, START, RESTART))
     except Exception as err:  # noqa: BLE001 - the caller logs it, and goes on as with nothing run again
         return Earlier(error=err)
     found = Earlier(retries=retries, read=True)

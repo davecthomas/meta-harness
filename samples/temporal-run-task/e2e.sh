@@ -22,15 +22,18 @@
 #                 its events from the task service and the run service
 #   admission     two tasks on one repo area, submitted through the Task API: the meta-harness scheduler
 #                 starts them, the second only after the first's pull request is open
-#   planned-goal  a goal with no issue tracker, through the planner: its planning task drafts a plan,
+#   planned-goal  a goal with no issue tracker and Chatroom stopped: its planning task drafts a plan,
 #                 the plan is approved, each of its tasks runs to a pushed branch, and the planner
 #                 writes its update on the goal
 #   service-restart  a task through the Task API while its agent runs: the gateway restarts, then the events,
-#                 tasks, planner and scheduler services, each in deploy order. The task still ends ready with
+#                 tasks, planner, scheduler and Chatroom services, each in deploy order. The task still ends ready with
 #                 one run and no failed turn
 #   stack-restart  the whole stack stops and starts, as when a resize stops the VM, while a task waits between its
 #                 runs with no sandbox alive. The task goes on where it stood and ends ready with one run
 #   egress      the per-run sandbox network rules (stack.sh egress-check)
+#   server      a run whose sandbox is on another server, through a sandbox agent with its own folder of runs: each
+#                 call in a run's order, then a whole run whose change comes back (stack.sh server-check). Then a whole
+#                 task, submitted through the Task API, which the scheduler places on that server
 #   cleanup       no per-run sandbox container or network is left
 #
 # The Makefile sets GATEWAY=fake and the fake's port. Each step's output goes
@@ -45,11 +48,13 @@ cd "$(dirname "$0")"
 # The zero-cost check never reaches a real code host: every repo it uses is a local bare repo,
 # and with no GitHub App configured, nothing it starts can clone, push or open a pull request.
 unset MH_GITHUB_APPS ANTHROPIC_API_KEY OPENAI_API_KEY GOOGLE_GEMINI_API_KEY GOOGLE_APPLICATION_CREDENTIALS
+# Even the steps without a local Chatroom must never send an offer to one from .env.
+unset MH_CHATROOM_URL
 
 [ "${GATEWAY:-}" = fake ] || { echo "[e2e] run this through make e2e, which uses the fake gateway"; exit 2; }
 
 # Every step's name, in the order they run.
-STEPS="run cancel restart worker-restart spend-limit repo fallback task-api admission planned-goal service-restart stack-restart egress"
+STEPS="run cancel restart worker-restart spend-limit repo fallback task-api admission planned-goal service-restart stack-restart egress server"
 for name in ${E2E_STEPS:-}; do
   [[ " $STEPS " == *" $name "* ]] || { echo "[e2e] e2e.sh has no step $name. Its steps: $STEPS"; exit 2; }
 done
@@ -166,7 +171,7 @@ if wanted fallback; then
   fi
 fi
 
-# The control plane for the task-api step: the event service and task service, on the store above.
+# The control plane for the service checks, on the store above.
 # It stops only what it started, so services from your own `make serve` keep running.
 export MH_TASK_API_KEYS=${MH_TASK_API_KEYS:-local:local-task-key}
 export MH_SERVICE_KEYS=${MH_SERVICE_KEYS:-local-service:local-service-key}
@@ -183,14 +188,18 @@ printf '{"repos": {"%s": {"tracker": "mh", "default_checks": []}}}\n' "$PLANNED_
 export MH_REPOS_CONFIG="$(dirname "$PLANNED_ORIGIN")/repos.json"
 export MH_PLANNER_SWEEP_SECONDS=${MH_PLANNER_SWEEP_SECONDS:-5}
 started_services=
+export E2E_STARTED_CHATROOM=
 control_plane_up() {
-  if ! ../../scripts/services.sh status | grep -q 'tasks: running'; then started_services=1; fi
+  local before
+  before=$(../../scripts/services.sh status) || return 1
+  if [[ "$before" != *"tasks: running"* ]]; then started_services=1; fi
+  if [[ "$before" != *"chatroom: running"* ]]; then E2E_STARTED_CHATROOM=1; fi
   ../../scripts/services.sh start
 }
 
 if { wanted task-api || wanted admission || wanted planned-goal || wanted service-restart || wanted stack-restart; } \
   && ! step control-plane control_plane_up; then
-  fail "control-plane: expected the event, task and planner services and the scheduler to start" control-plane
+  fail "control-plane: expected the events, tasks, planner, scheduler and Chatroom services to start" control-plane
 fi
 if wanted task-api; then
   if step task-api env REF="e2e-$STAMP-task-api" DEMO=task-api ./stack.sh run; then
@@ -228,7 +237,6 @@ if wanted stack-restart; then
     fail "stack-restart: expected a task between its runs to wait through the restart and end ready with one run" stack-restart
   fi
 fi
-[ -z "$started_services" ] || ../../scripts/services.sh stop >/dev/null
 
 if wanted egress; then
   if step egress ./stack.sh egress-check; then
@@ -237,6 +245,28 @@ if wanted egress; then
     fail "egress" egress
   fi
 fi
+
+# The last step: no other has a second server, as production has none, so each of them runs without its settings.
+if wanted server; then
+  if step server env REF="e2e-$STAMP-server" ./stack.sh server-check; then
+    pass "server: a run's files went to another server, its sandbox ran there, and what it changed came back"
+  else
+    fail "server" server
+  fi
+  # Its services start anew, with the key a second server's agent is called with, and a main server that holds fewer
+  # task sandboxes than that one does, so the scheduler places the task there.
+  [ -z "$started_services" ] || ../../scripts/services.sh stop >/dev/null
+  MH_SERVERS_KEY=$("$PY" -c 'import secrets; print(secrets.token_hex(32))')
+  export MH_SERVERS_KEY MH_MAX_SANDBOXES=${MH_MAX_SANDBOXES:-12}
+  if ! step server-services control_plane_up; then
+    fail "server: expected the control plane to start with a second server's key" server-services
+  elif step server-task env REF="e2e-$STAMP-server-task" DEMO=server ./stack.sh run; then
+    pass "server: the scheduler placed a task on another server, whose runs were there, and it became ready with its branch"
+  else
+    fail "server: expected the scheduler to place a task's runs on another server and the task to end ready" server-task
+  fi
+fi
+[ -z "$started_services" ] || ../../scripts/services.sh stop >/dev/null
 
 containers=$(docker ps --all --quiet --filter label=meta-harness.sample=1 | wc -l | tr -d ' ')
 networks=$(docker network ls --quiet --filter label=meta-harness.sample=1 | wc -l | tr -d ' ')

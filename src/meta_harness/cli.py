@@ -34,8 +34,8 @@ def _served(app: Any) -> Any:
     return inbound.answered_at_stop(app)
 
 
-def _serve_logs(tag: str) -> None:
-    """A service's logging: every logger's INFO and above on stdout, tagged, with its level where the journal
+def _journal_logs(tag: str) -> None:
+    """A service's log lines: every logger's INFO and above on stdout, tagged, with its level where the journal
     reads it, and uvicorn's own warnings and errors through the same handler."""
     import logging
 
@@ -43,6 +43,11 @@ def _serve_logs(tag: str) -> None:
 
     logs.configure(f"[{tag}] %(message)s")
     logging.getLogger("uvicorn").setLevel(logging.WARNING)
+
+
+def _serve_logs(tag: str) -> None:
+    """A service's logging: its lines in the journal (_journal_logs), and what goes wrong told to the sysadmin."""
+    _journal_logs(tag)
     # Its errors, and its warnings that are not retries, reach the sysadmin as something that needs them
     # (problems.py). Not the event service's own: it would report through itself.
     if tag != "events":
@@ -186,33 +191,70 @@ def deploy_window(state: str, deploy_id: str, commit: str, outcome: str, since: 
     deploys.send(clients.events("deploy"), state, deploy_id, commit, outcome, since)
 
 
-@deploy.command("size")
-@click.option(
-    "--minutes",
-    type=click.IntRange(min=1),
-    default=None,
-    help="How long this deploy's drain may last. Without it, an ask that waits for a quiet moment goes on waiting.",
-)
-def deploy_size(minutes: int | None) -> None:
-    """Print the machine type an admin asked the server to run at, and count the deploy's try (costs/restart.py).
-    Prints nothing when no ask is open. For an ask that waits for a quiet moment, it prints the type only when no
-    task sandbox is alive, and leaves the drain on so none starts before the server moves. The deploy runs it over IAP
-    SSH before it plans the server (deploy/vm/size.sh)."""
-    from datetime import UTC, datetime
+def _servers_there(_: click.Context, __: click.Parameter, value: str | None) -> dict[str, tuple[str, str]] | None:
+    """The added servers a deploy found on Google Cloud, by name: each one's address and machine type."""
+    if value is None:
+        return None
+    try:
+        return {str(name): (one["address"], one["machine_type"]) for name, one in json.loads(value).items()}
+    except (ValueError, AttributeError, TypeError, KeyError) as err:
+        raise click.BadParameter(
+            'give JSON such as {"mh-server-1": {"address": "10.10.1.2", "machine_type": "e2-highmem-8"}}'
+        ) from err
 
-    from meta_harness import db
+
+@deploy.command("servers")
+@click.option("--keys", default=None, help="Print these servers' keys instead: their names, with commas between them.")
+@click.option(
+    "--there",
+    default=None,
+    callback=_servers_there,
+    help="Record these servers as the ones there are instead: JSON, each name with its address and machine_type.",
+)
+@click.option(
+    "--over",
+    type=click.IntRange(min=0),
+    default=None,
+    help="Record instead that the deploy that began this many seconds ago is over.",
+)
+def deploy_servers(keys: str | None, there: dict[str, tuple[str, str]] | None, over: int | None) -> None:
+    """Print the servers that hold only task sandboxes an admin asked for, as JSON, each name with its machine type, and
+    count the deploy's try (costs/restart.py). Prints nothing when no ask is open, and while a server the ask removes
+    still holds a task sandbox: the deploy then keeps the servers there are.
+
+    The deploy runs it over IAP SSH once the main server runs the commit (deploy/vm/servers.sh). It also reads each
+    server's key here, since only the main server holds the secret they are made from (clients.server_key), and says
+    here which servers there are (scheduler/servers.py). A list that leaves out a server that still answers, and that no
+    ask removes, records nothing: this prints why and exits 1. Its last word here is that it is over, so Scale and cost
+    says no longer that a deploy adds or removes a server."""
+    from datetime import UTC, datetime, timedelta
+
     from meta_harness.costs import restart
-    from meta_harness.scheduler import drain
+    from meta_harness.scheduler import servers
     from meta_harness.work import Work
 
-    events = clients.events("scheduler")
-    with (
-        Work.for_deployment("a deploy's read of the size an admin asked for").run(),
-        db.session(autocommit=True) as conn,
-    ):
-        quiet = (lambda: drain.quiet(conn, events, minutes)) if minutes else None
-        click.echo(restart.for_deploy(conn, datetime.now(UTC), quiet))
-    _send_what_changed(events)
+    if keys is not None:
+        click.echo(json.dumps({name: clients.server_key(name) for name in keys.split(",") if name}))
+        return
+    with Work.for_deployment("the servers a deploy brings there").run():
+        if there is not None:
+            try:
+                servers.there_are(there)
+            except servers.StillAnswers as err:
+                # On stdout, for the deploy to quote in its issue: SSH writes lines of its own to stderr.
+                click.echo(str(err))
+                raise SystemExit(1) from err
+            click.echo(f"recorded: {', '.join(sorted(there)) or 'no added server'}")
+            return
+        with db.session(autocommit=True) as conn, restart.deciding(conn):
+            now = datetime.now(UTC)
+            if over is not None:
+                restart.over(conn, now - timedelta(seconds=over), now)
+                click.echo("recorded: the deploy is over")
+                return
+            wanted = restart.servers_for_deploy(conn, now)
+    if wanted is not None:
+        click.echo(json.dumps(wanted, sort_keys=True))
 
 
 @deploy.command("smoke")
@@ -562,6 +604,45 @@ def edge_serve(host: str, port: int) -> None:
 
 
 @main.group()
+def chatroom() -> None:
+    """Chatroom: each person's conversations and decisions."""
+
+
+@chatroom.command("serve")
+@click.option("--host", default="127.0.0.1", show_default=True)
+@click.option("--port", default=8305, show_default=True)
+@OWN
+def chatroom_serve(host: str, port: int, own: int | None) -> None:
+    """Run Chatroom. Both copies follow events, but only the lead runs agent turns."""
+    _check_event_key()
+    from meta_harness.chatroom.service import create_app
+
+    _serve_logs("chatroom")
+    _run(create_app(lead=True, follow=True), host, port, own)
+
+
+@main.group("sandbox-agent")
+def sandbox_agent() -> None:
+    """The sandbox agent, on a server that holds only task sandboxes: starts and removes them for the main server."""
+
+
+@sandbox_agent.command("serve")
+@click.option("--host", default="127.0.0.1", show_default=True)
+@click.option("--port", default=8306, show_default=True)
+def sandbox_agent_serve(host: str, port: int) -> None:
+    """Run the sandbox agent. Its one key comes from MH_SERVICE_KEYS. It calls no other Muxxy service, so its errors
+    stay in this server's journal."""
+    from meta_harness.run_service.sandbox_agent import AgentSettings, create_app
+
+    _journal_logs("sandbox-agent")
+    try:
+        app = create_app()
+    except (AgentSettings, ValueError) as err:
+        raise click.ClickException(str(err)) from err
+    _run(app, host, port, None)
+
+
+@main.group()
 def scheduler() -> None:
     """Muxxy's scheduler: admits queued tasks and starts their RunTask workflows."""
 
@@ -571,13 +652,16 @@ def _admission():
     from meta_harness.scheduler.admission import Admission
     from meta_harness.scheduler.service import cancel_run_task, signal_run_task, signal_slot_given, start_run_task
 
+    from meta_harness import errors
     from meta_harness.config import store
     from meta_harness.config.kinds import ConfigError
 
-    # A task policy the scheduler would refuse stops it here, with the setting's name.
+    # A task policy the scheduler would refuse, or a key it cannot ask the added servers with, stops it here, with the
+    # setting's name.
     try:
+        clients.check_servers_key()
         store.max_parallel(report=True)
-    except ConfigError as err:
+    except (ConfigError, errors.SettingError) as err:
         raise click.ClickException(str(err)) from err
     return Admission(
         clients.tasks(),
@@ -626,16 +710,16 @@ def _send_what_changed(events: Any) -> None:
 )
 def scheduler_drain(state: str, reason: str | None, minutes: int | None) -> None:
     """Start or end a deploy's drain: no new task starts, and the task sandboxes alive finish. A deploy that replaces
-    the server drains first (deploy/vm/drain.sh), and the new server's boot ends it. A drain a person set is left as it
+    the main server drains first (deploy/vm/drain.sh), and the new one's boot ends it. A drain a person set is left as it
     is."""
     from meta_harness.scheduler import drain
     from meta_harness.scheduler.admission import kill_switch
 
     events = clients.events("scheduler")
     if state == "on":
-        drain.start(events, reason or "a deploy replaces the server", minutes)
+        drain.start(events, reason or "a deploy replaces the main server", minutes)
     else:
-        drain.end(events, reason or "the server started")
+        drain.end(events, reason or "the main server started")
     click.echo(f"draining: {kill_switch()['draining']}")
     if drain.a_persons():
         # Never who: a deploy prints this in the public log of its run.
@@ -645,8 +729,9 @@ def scheduler_drain(state: str, reason: str | None, minutes: int | None) -> None
 
 @scheduler.command("sandboxes")
 def scheduler_sandboxes() -> None:
-    """Print the task sandboxes alive, one line each with its run and its task. Prints nothing when none is alive. A
-    deploy waits for them before it stops the server (deploy/vm/drain.sh)."""
+    """Print the task sandboxes alive, one line each with its run, its task and its server. Prints nothing when none is
+    alive. A deploy waits for them before it stops the main server (deploy/vm/drain.sh)."""
+    from meta_harness.run_service.sandbox import CONTROL
     from meta_harness.scheduler import slots
     from meta_harness.work import Work
 
@@ -654,8 +739,9 @@ def scheduler_sandboxes() -> None:
         Work.for_deployment("the sandboxes a deploy waits for").run(),
         db.session(autocommit=True) as conn,
     ):
-        for run_id, task_id in slots.alive(conn):
-            click.echo(f"run {run_id}  {f'task {task_id}' if task_id else 'no task'}")
+        for run_id, task_id, server in slots.alive(conn):
+            on = "main server" if server == CONTROL else f"server {server}"
+            click.echo(f"run {run_id}  {f'task {task_id}' if task_id else 'no task'}  {on}")
 
 
 @scheduler.command("admit")
@@ -736,6 +822,28 @@ def events_read(run_id, task_id, event_type, source, from_position, limit) -> No
     page = clients.events().read(from_position, limit, **_filters(run_id, task_id, event_type, source))
     for event in page["events"]:
         click.echo(_line(event))
+
+
+@main.command("stop-steps")
+def stop_steps_compared() -> None:
+    """Print, for each stopped task, the steps that today's rules offer and those that the new table offers. Then
+    print, for each cause, how the past starts ended and whether the table offers such a start. It reads every task,
+    and writes nothing."""
+    from meta_harness import outside
+    from meta_harness.stop_steps import compare
+    from meta_harness.work import Work
+
+    events = clients.events("mh-cli")
+    # It reads what the services saw of the systems outside Muxxy, and tells them of nothing.
+    outside.install(lambda *_, **__: None, events.read)
+    with (
+        Work.for_deployment("comparing the steps of the stopped tasks").run(),
+        # Some reads would write what they do not find, such as the first version of a setting. Here they fail.
+        db.reads_only(statement_seconds=60),
+        db.session(autocommit=True) as conn,
+    ):
+        for line in compare.lines(compare.read(conn, events)):
+            click.echo(line)
 
 
 if __name__ == "__main__":

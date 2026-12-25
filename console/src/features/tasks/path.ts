@@ -102,7 +102,7 @@ export const STEP_EVENTS = [
   "task_created", "task_status_changed", "task_cancel_requested", "attempt_finished", "run_prompt", "run_finished",
   "pull_request_opened", "pull_request_checks", "pull_request_reviewed", "pull_request_merged", "merged_on_approval", "pull_request_closed", "base_brought_in",
   "merge_checks", "shipped_version", "task_retried", "task_driven", "task_recovered", "task_standing", "task_held", "task_admitted",
-  "task_unblocked", "sandbox_wait", "budget_hold", "budget_decision", "review_hold", "review_proceeded", "finding_dismissed",
+  "task_unblocked", "sandbox_wait", "run_moved", "budget_hold", "budget_decision", "review_hold", "review_proceeded", "finding_dismissed",
   "workflow_change_held", "workflow_change_approved", "security_reviewed",
   "approval_waits", "approval_given", "approval_review_asked", "approval_sent_back", "approval_ended",
   "operator_review_claimed", "operator_review_released", "operator_review_submitted", "operator_message", "attempt_chosen", "writing_checked",
@@ -648,6 +648,9 @@ export function steps(events: MhEvent[]): Step[] {
       case "sandbox_wait":
         if (p.waiting) waitFor({ key: `p${e.position}`, column: 0, title: "Waiting for a free task sandbox", detail: "", tone: "plain", start: time });
         else endWait(time);
+        break;
+      case "run_moved":
+        note(sayServed(p.said as Partial<Served> | undefined));
         break;
       case "budget_decision":
         note(p.action === "raise" ? `${who} raised the spend limit to ${money(p.max_usd)}` : `${who} ended the task`);

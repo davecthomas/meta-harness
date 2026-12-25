@@ -2,6 +2,7 @@
 
 import logging
 import re
+from datetime import timedelta
 from pathlib import Path
 
 import httpx
@@ -128,6 +129,12 @@ def test_the_wait_a_service_asks_for_is_honored_and_backoff_grows_within_its_cap
     assert 0.5 <= backoffs[0] <= 1.0 and 1.0 <= backoffs[1] <= 2.0 and all(2.0 <= b <= 4.0 for b in backoffs[2:])
 
 
+def test_the_wait_between_turns_doubles_up_to_the_longest_however_many_tries_failed():
+    minute, hour = timedelta(minutes=1), timedelta(hours=1)
+    waits = [retrying.wait_after(tries, minute, hour) for tries in (0, 1, 2, 3, 6, 7, 42, 10_000)]
+    assert waits == [minute, minute, 2 * minute, 4 * minute, 32 * minute, hour, hour, hour]
+
+
 def test_a_wait_longer_than_the_deadline_gives_up_instead_of_hanging(caplog):
     def handler(request):
         return httpx.Response(429, headers={"Retry-After": "3600"})
@@ -147,6 +154,36 @@ async def test_the_async_transport_retries_too():
     async with httpx.AsyncClient(transport=transport) as client:
         assert (await client.get("https://x.test/read")).status_code == 200
     assert len(seen) == 3
+
+
+@pytest.mark.parametrize("step", [503, 502, httpx.ConnectTimeout, httpx.ReadTimeout])
+async def test_an_upload_is_passed_on_unread_and_has_one_try(step, caplog):
+    """A PUT is repeated after each of these. An upload is a PUT too, and its body can be read only once."""
+    tries, unread = [], []
+
+    class Network(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            tries.append(request)
+            try:
+                unread.append(request.content == b"")
+            except httpx.RequestNotRead:
+                unread.append(True)
+            if isinstance(step, int):
+                return httpx.Response(step)
+            raise step("no", request=request)
+
+    async def pieces():
+        yield b"a large file"
+
+    async with httpx.AsyncClient(transport=retrying.async_transport(Network())) as client:
+        sending = client.put("https://x.test/files", content=pieces(), extensions={retrying.UPLOAD: True})
+        if isinstance(step, int):
+            assert (await sending).status_code == step
+        else:
+            with pytest.raises(step):
+                await sending
+    assert len(tries) == 1 and unread == [True]
+    assert "PUT x.test/files failed after 1 tries" in caplog.text, "and the give-up is logged as any other's is"
 
 
 def test_a_call_no_person_waits_on_outlasts_a_rate_limits_whole_window(monkeypatch):

@@ -364,9 +364,11 @@ class Tracker(Protocol):
         """Takes the label off the issue. Taking off a label the issue lacks changes nothing."""
         ...
 
-    async def set_status(self, ref: str, status: str) -> bool:
-        """Moves the issue to one of STATUSES, as far as the tracker has such a state. Returns whether the
-        issue changed: False when it was there already or the tracker has no state for it."""
+    async def set_status(self, ref: str, status: str) -> str:
+        """Moves the issue to one of STATUSES, as far as the tracker has such a state. Returns the status it is in
+        now, by the tracker's own name for it, and "" when the issue did not change: it was there already or the
+        tracker has no state for it. Code outside the trackers moves one through `own_edits.move`, which keeps that
+        name."""
         ...
 
     async def close_unplanned(self, ref: str) -> bool:

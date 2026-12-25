@@ -69,6 +69,7 @@ if TYPE_CHECKING:
         local_changed as local_changed,
         merge_local as merge_local,
         run_git as run_git,
+        read_git as read_git,
         workspace_diff as workspace_diff,
     )
 

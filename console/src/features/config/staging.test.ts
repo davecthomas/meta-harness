@@ -2,8 +2,10 @@ import { expect, test } from "vitest";
 import { aboutAllowed, countChanges, describeChanges, getIn, isChanged, jobReasonTargets, joinCandidate, lineDiff, reasonTarget, setIn, shapeProblems, splitCandidate } from "./staging";
 
 test("a refused save's reason that names a job lands on that job's row", () => {
-  const doc = { router: { tiers: [] }, jobs: { plan: {}, similar_goals: {} } };
+  const doc = { router: { tiers: [] }, jobs: { plan: {}, similar_goals: {}, chatroom: {} } };
   expect(reasonTarget("ai_models", doc, "Plan a goal has no model. Add at least one")).toBe("job:plan");
+  expect(reasonTarget("ai_models", doc, "Agent Chat names a model twice. Remove the repeat")).toBe("job:chatroom");
+  expect(reasonTarget("ai_models", doc, "Agent Chat uses claude:x, which is not in its allowed models. Add it to the allowed models, or stop using it")).toBe("job:chatroom:allowed");
   expect(reasonTarget("ai_models", doc, "Find similar goals uses openai:x, which is not in its allowed models. Add it to the allowed models, or stop using it")).toBe("job:similar_goals:allowed");
   expect(reasonTarget("ai_models", doc, "jobs.report is not a job. The jobs are plan")).toBe("job:report");
   expect(reasonTarget("ai_models", doc, "default_tier is required")).toBe("default_tier");
@@ -109,8 +111,7 @@ test("a refused save's reasons go to the tier, profile, repo or field they name"
   expect(reasonTarget("advanced", {}, "max_usd_by_size must be an object from issue size (small, medium, large) to an amount")).toBe("max_usd_by_size");
   expect(reasonTarget("advanced", {}, 'default_task_usd must be an amount above $0.00 and at most $1,000.00, such as "10.00"')).toBe("default_task_usd");
   expect(reasonTarget("advanced", {}, "max_parallel is not an Advanced setting. Remove it")).toBeNull();
-  // The reason about how the two sizes of auto-scaling fit each other names one in words.
-  expect(reasonTarget("advanced", {}, "Fewest task sandboxes at once must be no more than the most.")).toBe("autoscale_floor");
+  expect(reasonTarget("advanced", {}, "added_servers_month_usd must be a whole number of dollars from $0 to $1,500")).toBe("added_servers_month_usd");
 });
 
 // The service's words for a remedy it refuses (`check_task_policy` in config/kinds.py). remedies.retry is the start

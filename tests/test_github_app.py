@@ -6,6 +6,8 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from meta_harness import code_hosts
+from meta_harness.code_hosts import github
 from meta_harness.github_app import AppConfig, GitHubAppError, GitHubApps, git_auth_env, parse_apps
 
 
@@ -144,3 +146,48 @@ async def test_granted_gives_what_each_apps_installation_grants_for_its_owner(ke
 
     # The installation for the App's own owner, whatever the case of its login; one that cannot be read is left out.
     assert await apps.granted() == {"octo": {"actions": "read", "contents": "write"}}
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "grants"),
+    [
+        (200, {"id": 42, "permissions": {"actions": "write"}}, {"actions": "write"}),
+        (404, {"message": "Not Found"}, None),
+    ],
+)
+async def test_what_the_app_may_do_in_a_repo_is_asked_and_none_where_it_is_not_installed(
+    key_file, monkeypatch, status, body, grants
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/repos/octo/repo/installation"
+        return httpx.Response(status, json=body)
+
+    apps = GitHubApps({"octo": AppConfig("octo", "1", key_file)}, transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(github, "apps", lambda: apps)
+
+    assert await code_hosts.of().app_grants("octo/repo") == grants
+
+
+async def test_a_repo_whose_owner_has_no_app_is_not_reached_and_a_github_that_does_not_answer_is_no_answer(
+    key_file, monkeypatch
+):
+    apps = GitHubApps(
+        {"octo": AppConfig("octo", "1", key_file)},
+        transport=httpx.MockTransport(lambda request: httpx.Response(401, json={"message": "Bad credentials"})),
+    )
+    monkeypatch.setattr(github, "apps", lambda: apps)
+
+    assert await code_hosts.of().app_grants("nobody/repo") is None
+    with pytest.raises(code_hosts.CodeHostError):
+        await code_hosts.of().app_grants("octo/repo")
+
+
+@pytest.mark.parametrize(("granted", "may"), [("write", True), ("read", False), (None, False)])
+async def test_the_app_may_change_a_workflow_only_where_it_may_write_one(key_file, granted, may):
+    permissions = {"workflows": granted} if granted else {}
+    apps = GitHubApps(
+        {"octo": AppConfig("octo", "1", key_file)},
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"id": 42, "permissions": permissions})),
+    )
+
+    assert await apps.may("octo/repo", "workflows") is may

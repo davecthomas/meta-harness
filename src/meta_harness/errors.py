@@ -66,6 +66,11 @@ class MuxxyError(Exception):
         error itself knows which it is: a tracker's refusal against a tracker that did not answer."""
         return self.answers_with
 
+    @property
+    def facts(self) -> dict[str, Any]:
+        """What code reads of this error beside its name, as plain data. A task that the error stops keeps it."""
+        return {}
+
     @classmethod
     def code(cls) -> str:
         """The error's name for code to read: a caller's branch, an activity failure's type. Never text for a

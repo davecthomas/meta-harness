@@ -6,9 +6,9 @@ import { LabelTip } from "../../components/ui";
 import { counted, number, percent } from "../../display";
 import { SizeMarks, markPlace } from "../performance/SizeMarks";
 
-// Each day's demand for sandboxes against the slots the VM had, drawn by the console's one chart (SeriesChart): a bar
-// for a day's demand in its two parts, the slots the VM had as steps, the slots Muxxy sizes the VM for as a flat line,
-// and a line at each change of the VM's size. The days the size is worked out from have their figure over them. A day
+// Each day's demand for sandboxes against the slots the servers had, drawn by the console's one chart (SeriesChart): a
+// bar for a day's demand in its two parts, the slots the servers had as steps, the slots Muxxy keeps room for as a flat
+// line, and a line at each change of the servers. The days those slots come from have their figure over them. A day
 // with no record is shaded, so it never reads as a day that wanted nothing.
 
 const ALIVE = "alive";
@@ -16,14 +16,14 @@ const WAITING = "waiting";
 const NAMES: Record<string, string> = { [ALIVE]: "Running", [WAITING]: "Waiting" };
 const COLORS: Record<string, string> = { [ALIVE]: "var(--series-1)", [WAITING]: "var(--series-2)" };
 const MISSING = "Not recorded";
-const SLOTS = "Task sandboxes the server can run";
+const SLOTS = "Task sandboxes the servers can run";
 const NEEDED = "Task sandboxes needed";
 
 // The part of the rule a person cannot guess: one burst that runs past midnight counts once. Nothing where one day is
 // enough.
 export const nextDays = (demand: VmDemand): string => (demand.repeat_days > 1 ? " Two days next to each other count once." : "");
 
-// The slots Muxxy sizes the VM for: the ones needed and the spare. A planner from before the spare serves none.
+// The slots Muxxy keeps room for: the ones needed and the spare. A planner from before the spare serves none.
 export const withSpare = (sized: SlotsNeeded): number => sized.slots_with_spare ?? sized.slots_needed;
 
 // "15% spare", or nothing when the spare adds no sandbox.
@@ -115,7 +115,7 @@ function DayTip({ day, minutes }: { day: VmDemandDay; minutes: string }) {
           ))}
         </>
       )}
-      {day.slots !== null && <div><strong>{number(day.slots)}</strong> {day.slots === 1 ? "task sandbox" : "task sandboxes"} the server can run</div>}
+      {day.slots !== null && <div><strong>{number(day.slots)}</strong> {day.slots === 1 ? "task sandbox" : "task sandboxes"} the servers can run</div>}
       {day.recorded && <div>{day.waited_minutes ? `Work waited in ${counted(day.waited_minutes, "minute")}` : "No work waited"}</div>}
     </div>
   );

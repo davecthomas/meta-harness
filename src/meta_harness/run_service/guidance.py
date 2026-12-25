@@ -106,16 +106,20 @@ def folders(paths: list[str]) -> list[str]:
     return sorted(found, key=lambda folder: (-folder.count("/"), folder))
 
 
-async def read(git: Git, prompt: str) -> Guidance:
-    """The guidance for a run whose prompt is `prompt`, from the clone `git` runs in.
-
-    `git(*args)` runs one git command in the run's clone and returns its output. The base commit is where the
-    clone's branch meets the repo's default branch: the clone's own commit for a coding run, and the commit a
-    pull request's branch started from for a review or fix run."""
+async def base_of(git: Git) -> str:
+    """The base commit of a run, from the clone `git` runs in: where the clone's branch meets the repo's default
+    branch. That is the clone's own commit for a coding run, and the commit a pull request's branch started from for a
+    review or fix run."""
     try:
-        base = await git("merge-base", "HEAD", "origin/HEAD")
+        return await git("merge-base", "HEAD", "origin/HEAD")
     except Exception:  # noqa: BLE001 - a clone with no default branch to meet reads at its own commit
-        base = await git("rev-parse", "HEAD")
+        return await git("rev-parse", "HEAD")
+
+
+async def read(git: Git, prompt: str) -> Guidance:
+    """The guidance for a run whose prompt is `prompt`, at the base commit (base_of) of the clone `git` runs in.
+    `git(*args)` runs one git command in the run's clone and returns its output."""
+    base = await base_of(git)
     nested = folders(issue_paths(prompt))
     wanted = [name for name in NAMES] + [f"{folder}/{name}" for folder in nested for name in NAMES]
     listed = await git("ls-tree", "-r", base, "--", *wanted)
