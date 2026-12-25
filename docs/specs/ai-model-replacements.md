@@ -4,16 +4,12 @@ Part 2 of 2. It needs Part 1, [Global AI catalog](ai-model-catalog.md), built fi
 `config.model_catalog`, and the one allowed list.
 
 Providers withdraw models. Muxxy tells a sysadmin before one it uses stops working, suggests the replacement, and
-swaps it everywhere in one save. A new gateway that would stop a model in use waits until a sysadmin replaces that
-model. The rest of the deploy goes ahead.
+swaps it everywhere in one save.
 
 ## Why
 
 - **Nothing in Muxxy says a model is going away.** The gateway knows each model's status, sunset date and replacement.
   The console draws none of them.
-- **A gateway update can stop a job.** The gateway refuses a model its library lists as retired, before it calls the
-  provider (`model_retired`). So a job can work until the update and fail after it. Nobody who merges the update can
-  see that coming.
 - **Replacing a model by hand is slow and easy to get half right.** One model can be in several jobs, several tiers
   and the classifiers.
 - **Shipped settings go stale too.** The files in `config/` name the models a new deployment starts with. No check
@@ -38,8 +34,7 @@ October 2, 2026, and library 4.22.0 lists March 15, 2027. So a passed date makes
 
 With no catalog kept, no model has a standing, so there are no alerts.
 
-A model is **in use** when a job, a tier or a classifier names it. A classifier that names an engine alone runs that
-engine's default model. The library picks that one, so it never needs replacing here.
+A model is **in use** when a job, a tier or a classifier names it.
 
 ## What we want
 
@@ -63,15 +58,13 @@ date is written with `display.date` in `src/meta_harness/display.py`.
 **A need when it's time to act.** Each in-use model gets one need (`actions.for_models`) while it is:
 
 - `retired`: "claude-opus-4-1 no longer works. Report on work uses it."
-- held by the next gateway (step 3): "The new HTTP Gateway no longer runs claude-sonnet-4-5, so Muxxy stays on the one
-  it has. Review a pull request uses it. Replace it, and the next deploy brings the new gateway."
 - `overdue`: "gemini-2.5-pro was due to stop working on Dec 1, 2026. Plan a goal uses it."
 - `deprecated`, with 30 days or fewer to its date: "claude-opus-4-5 stops working on Jan 22, 2027. Plan a goal uses
   it."
 
 They come in that order. The action is `replace_model`, its `ASKS` label is "Replace the model", and its button opens
-AI models at the panel below. `needs.gather_both` calls `actions.for_models`, and the held-gateway need reads the
-`next` row. Only a person who can change the `ai_models` area gets it. The 30 days are UTC days. Dates in the need
+AI models at the panel below. `needs.gather_both` calls `actions.for_models`. Only a person who can change the
+`ai_models` area gets it. The 30 days are UTC days. Dates in the need
 are written with that same helper. The planner's `watch` pass already reads the needs on a pace, so a model that reaches
 its last 30 days shows with no event. The need goes when no job uses the model.
 
@@ -81,16 +74,13 @@ date calls for one.
 
 ### 2. The replacement panel
 
-AI models shows **Models to replace** at the top, above Allowed models. It has one row for each:
-
-- allowed model that is `deprecated`, `overdue` or `retired`.
-- in-use model that the next gateway retires (step 3), whatever its standing now. So each need opens a page with its
-  row.
+AI models shows **Models to replace** at the top, above Allowed models. It has one row for each allowed model that is
+`deprecated`, `overdue` or `retired`. So each need opens a page with its row.
 
 | Column | What it shows |
 |---|---|
 | Model | Its name |
-| Stops working | The date, "No date given", "Was due Dec 1, 2026", "With the next gateway", or "No longer works" |
+| Stops working | The date, "No date given", "Was due Dec 1, 2026", or "No longer works" |
 | Used by | Each job, tier and classifier that names it, or "Nothing" |
 | Replace with | A select, with the gateway's replacement already picked |
 | Price per 1M tokens | Now, and after: "$5.00 in, $25.00 out → $4.00 in, $20.00 out" |
@@ -101,8 +91,6 @@ Amounts use `display.money` (`console/src/display.ts`). An embedding model shows
 - **What the select offers:** every active model in the catalog that can do all the work the old one does, the
   gateway's replacement first and marked "suggested". It includes models that are not allowed yet, since a replacement
   often isn't. With no suggestion, nothing is picked and the row says "Pick a model".
-- **While a gateway waits,** the select offers only models that are active in both catalogs. It suggests the new
-  catalog's replacement when that is one of them. So no pick is refused now, or holds the gateway again.
 - **"Keep for now"** is also a choice, for a model that is `deprecated` or `overdue`.
 - **A model nothing uses** starts on "Remove from allowed".
 - **One button, "Replace models",** saves every row that has a choice other than Keep for now. It is off while no row
@@ -146,40 +134,7 @@ With changes staged on the page, the button first asks to save or discard them, 
   the sysadmin's list again when none is left. That is what happens today when a sysadmin removes a model.
 - **Other harnesses.** It names models to compare prices, and runs none, so it is left alone.
 
-### 3. A new gateway waits for a model in use
-
-Before Muxxy moves to a new gateway, it checks that gateway's catalog against the models in use.
-
-- `update_services` in `deploy/vm/services.sh` runs the check after the migrations, just before `swap_gateway`.
-- It runs the new image's `python -m ai_api_unified_http.catalog` with no network and no keys, and gives the output to
-  `mh deploy models`.
-- `mh deploy models` keeps that catalog as the `next` row and sends `model_catalog_changed`. It then looks for each
-  in-use model that is `retired` in the new catalog and not already `retired` in the current one.
-- **When it finds one, only the gateway waits.** The command logs each model, where it is used and its replacement,
-  and exits with a code of its own. The update skips `swap_gateway`, keeps the gateway it has, and deploys the rest. A
-  security fix must not wait for someone to pick a model.
-- **The next deploy checks again,** since the running gateway still differs from `gateway.ref`. So once a sysadmin
-  replaces the model, the next merge brings the new gateway. Running the deploy workflow by hand does it at once.
-- **A boot runs the same check,** after the migrations. A server can restart on its own while a gateway waits, and a
-  deploy that changes the machine's size is a boot too. When a model holds the new gateway, the boot starts the
-  release that the enabled slot names. A new server has none, so it starts the new gateway, and the need then says the
-  model no longer works.
-- **A rollback skips the check** and never waits.
-- **When the check can't run,** because the image has no such command, its output can't be read, no catalog is kept or
-  the database doesn't answer, the update logs a warning and moves to the new gateway. A broken check must not hold a
-  gateway back.
-- **The `next` row never goes stale.** An update that finds the gateway unchanged deletes it, such as after someone
-  reverts `gateway.ref`. The catalog pass deletes it once the running catalog's `service_version` equals the next
-  row's.
-
-A pull request that needs something only a new gateway has must merge once that gateway runs, as Part 1's order does.
-A run that has already started on a model the new gateway retires fails that call once the new gateway is in. The
-hold does not cover it.
-
-A model the current gateway refuses too is no reason to wait: it already fails, and its need already says so. A model
-the new catalog lacks is no reason either, since the gateway still runs it.
-
-### 4. Shipped settings stay current
+### 3. Shipped settings stay current
 
 `deploy/shipped_models.py` reads a catalog and each model the shipped files name:
 
@@ -201,26 +156,20 @@ the new catalog lacks is no reason either, since the gateway still runs it.
 
 1. `catalog.standing`, the table, the event, the notice and the need.
 2. `store.change`, `ai_models.replaced`, the route and the panel.
-3. The gateway check on a deploy and a boot.
-4. The check of the shipped files and the workflow's list. This one can be built at any time after Part 1.
+3. The check of the shipped files and the workflow's list. This one can be built at any time after Part 1.
 
 Steps 1 and 2 ship together: a need whose button opens a page with nothing to press helps nobody.
 
 Paths: src/meta_harness/config, src/meta_harness/planner/actions.py, src/meta_harness/planner/needs.py,
-src/meta_harness/planner/informs.py, src/meta_harness/events/types.py, src/meta_harness/cli.py,
-console/src/features/config, console/src/features/goals/needActions.tsx, console/src/features/goals/needCommands.ts,
-console/src/features/help/topics.ts, deploy/shipped_models.py, deploy/vm/boot.sh, deploy/vm/services.sh,
-.github/workflows/gateway-image.yml, tests
+src/meta_harness/planner/informs.py, src/meta_harness/events/types.py, console/src/features/config,
+console/src/features/goals/needActions.tsx, console/src/features/goals/needCommands.ts,
+console/src/features/help/topics.ts, deploy/shipped_models.py, .github/workflows/gateway-image.yml, tests
 
 ## What this does not do
 
 - **Muxxy never replaces a model by itself.** Another model costs a different amount and works differently, so a
   person chooses.
 - It doesn't suggest a newer model while the one in use is still active.
-- It doesn't check the gateway's own default models. The gateway refuses to start on a retired one, and the update
-  rolls back.
-- It doesn't hold a gateway for a task that is waiting to start on an old model. One stuck task would hold every
-  gateway update.
 
 ## Tests
 
@@ -233,8 +182,7 @@ console/src/features/help/topics.ts, deploy/shipped_models.py, deploy/vm/boot.sh
   and none for `unlisted`. When the event service refuses the event, the next turn sends it again.
 - The needs list has one need for each model in the order above, none at 31 days and one at 30. A person who can't
   change AI models gets none. It clears once the model is replaced.
-- Each need has a row in the panel, a model that only the next gateway retires included. While a gateway waits, the
-  select leaves out a model the new catalog retires, and one the current catalog lacks.
+- Each need has a row in the panel.
 - `replaced`: a model in two jobs, a tier and a classifier is swapped in each place, and the profile and timeout stay.
   A list that has both keeps the first. A tier keeps two pairs that differ only in profile. An unused model leaves
   `allowed`.
@@ -242,10 +190,5 @@ console/src/features/help/topics.ts, deploy/shipped_models.py, deploy/vm/boot.sh
   two retired models in use, replacing one saves. Two replacements at once both hold.
 - The panel shows the server's rows, picks the suggestion, sends nothing for Keep for now, and shows a refusal beside
   its row.
-- `mh deploy models` holds the gateway for a model that only the new catalog retires. It passes for one both retire
-  and one the new catalog lacks, and passes with a warning when a catalog can't be read.
-- `services.sh`: a hold skips the gateway and still swaps the other services. The next update checks again. An update
-  with the gateway unchanged deletes `next`. A boot on a hold starts the slot's own release. A rollback skips the
-  check.
 - `shipped_models.py` fails on a retired model in each of the three files, and warns on a deprecated one and on any in
   `other_harnesses.json`. The daily job opens its issue when a shipped model is retired.

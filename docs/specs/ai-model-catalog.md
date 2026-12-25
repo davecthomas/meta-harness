@@ -15,8 +15,7 @@ makes the calls.
   `ai-api-unified` library installed with Muxxy (`config/models.py`, `config/classifiers.py`). `pyproject.toml` pins
   4.13.0. `deploy/vm/gateway.ref` names gateway image 3.2.0, and that image runs library 4.22.0. So Muxxy can't offer
   Opus 5.6, which the gateway serves, and shows `claude-sonnet-4-5` as deprecated when the gateway refuses it as
-  retired. A change that only moves Muxxy's pin to 4.22.0 closes this gap for one release. The next gateway release
-  opens it again, and a retired model the library still lists can still be saved.
+  retired.
 - **A retired model can be saved.** The save checks only that the library knows the name. Today a save that gives
   Report on work `claude:claude-opus-4-1`, a retired model, passes.
 - **Muxxy guesses what a model does from its name.** `embedding_catalog` looks for "embed" in the name, and `catalog`
@@ -38,10 +37,8 @@ makes the calls.
 
 In the `ai-api-unified` repo:
 
-- `AIModelInfo` gains two fields:
-  - `kinds`: what the model does, in the library's own words for a capability, such as `completions`, `embeddings`,
-    `classification` and `speech_to_speech`.
-  - `max_output_tokens`: the provider's published limit, or none when the provider publishes none.
+- `AIModelInfo` gains `kinds`: what the model does, in the library's own words for a capability, such as
+  `completions`, `embeddings`, `classification` and `speech_to_speech`.
 - A public function, `model_catalog()`, returns one entry for each kind, engine and model the registry knows, retired
   ones included. It reads the registry only. It builds no client, needs no key and makes no call.
 - A text model that a classifier engine can use has an entry for each kind, under the engine that runs it. So
@@ -74,7 +71,6 @@ In the `ai-api-unified-http` repo:
       "status": "deprecated",
       "sunset_date": "2027-01-22",
       "replacement": "claude-opus-5-5",
-      "max_output_tokens": null,
       "input_per_1m": "5.00",
       "output_per_1m": "25.00"
     }
@@ -84,7 +80,7 @@ In the `ai-api-unified-http` repo:
 
 - Prices are strings, as on `/v1/models`. A model with no price has null prices.
 - `python -m ai_api_unified_http.catalog` prints the same document with no key, no network and no running gateway.
-  Part 2's deploy check needs it.
+  Part 2's check of the shipped files needs it.
 - `GET /v1/models` stays as it is.
 
 ### 3. Muxxy keeps the gateway's catalog
@@ -92,8 +88,7 @@ In the `ai-api-unified-http` repo:
 A new module, `src/meta_harness/config/catalog.py`, is where Muxxy learns which models it can run.
 
 - **Kept in one row.** A new table, `config.model_catalog`, has the columns `slot` (the primary key),
-  `service_version`, `library_version`, `document` and `read_at`. This part writes one row, `current`. Part 2 adds
-  `next`.
+  `service_version`, `library_version`, `document` and `read_at`. One row, `current`.
 - **Read by one pass.** The planner runs `passes.every("model catalog", ...)`: as it starts, then every hour. Its
   `why`: the gateway sends no event when a deploy replaces it. A deploy swaps the gateway before it starts the new
   planner, so each gateway update is read as soon as the planner leads. The read goes through
@@ -115,7 +110,6 @@ A new module, `src/meta_harness/config/catalog.py`, is where Muxxy learns which 
 |---|---|---|
 | `config/ai_models.py` `known_for`, `known_for_tiers`, `known_classifiers` | What a job, tier or classifier may name | A save checks only that a name reads `<engine>:<model>`. The pickers say the list couldn't be read, and take a typed name |
 | `chatroom/model.py` `_valid` | Whether a model does the kind of work Agent Chat needs. One the catalog lacks passes | It checks the shape of the name and that people can hold a key for its provider |
-| `run_service/routing.py` `output_limit` | The most output a run may ask for (step 6) | The file's `default` |
 
 - **Agent Chat never stops for the catalog.** Its startup check reads the shipped order for shape alone, since a
   service that doesn't start rolls back the whole deploy. A call reads the saved list first, and the shipped order
@@ -221,22 +215,6 @@ replaces are open to every user.
 
 Help's "For the sysadmin: AI models" (`console/src/features/help/topics.ts`) describes the one list.
 
-### 6. A model with no output limit of its own
-
-`config/output_limits.json` names a limit model by model. A model it leaves out gets 8,192 output tokens, which cuts a
-coding run short. Allowing a new model should not need a pull request for a limit of 64000 or less, so
-`output_limit(engine, model)` answers, in order:
-
-1. The file's entry for the model, by its name without the engine. `most` does not cut it. The file already allows
-   128000 for some models.
-2. The catalog's `max_output_tokens` for that engine and model, and no more than a new `most` key in the file, 64000.
-   A model the file does not name gets at most 64000, even when the catalog publishes more.
-3. The file's `default`, 8192, when the catalog gives none, or nothing is kept.
-
-`_limit_errors` checks `most` at startup with the other limits, and a bad one stops the service as they do.
-
-A run's spend limit is unchanged.
-
 ## Order
 
 1. The library release.
@@ -245,14 +223,12 @@ A run's spend limit is unchanged.
    `deploy/gateway_image.sh` so the smoke check proves the image serves it.
 4. `catalog.py`, its table and its pass. The readers move to it.
 5. The one allowed list, the page and Help, in one pull request, since each needs the others.
-6. The output limit from the catalog.
 
-Steps 4 and 5 merge after step 3 has deployed. Step 6 can be its own pull request after step 4.
+Steps 4 and 5 merge after step 3 has deployed.
 
-Paths: src/meta_harness/config, src/meta_harness/chatroom/model.py, src/meta_harness/run_service/routing.py,
-src/meta_harness/run_service/fake_gateway.py, src/meta_harness/planner/service.py, src/meta_harness/events/types.py,
-src/meta_harness/access_levels.py, config/output_limits.json, console/src/features/config,
-console/src/features/help/topics.ts, deploy/gateway_image.sh, deploy/vm/gateway.ref, tests
+Paths: src/meta_harness/config, src/meta_harness/chatroom/model.py, src/meta_harness/run_service/fake_gateway.py,
+src/meta_harness/planner/service.py, src/meta_harness/events/types.py, src/meta_harness/access_levels.py,
+console/src/features/config, console/src/features/help/topics.ts, deploy/gateway_image.sh, deploy/vm/gateway.ref, tests
 
 ## What this does not change
 
@@ -286,8 +262,6 @@ zero-cost check serves the same one.
   answers.
 - With a shipped Agent Chat model retired, chat starts, and answers on a saved list that is good. With nothing saved,
   chat starts, and a call fails with the existing no-model message.
-- `output_limit` answers the file's entry, then the catalog's limit cut to `most`, then the default. A bad `most`
-  stops the service at startup and names the setting.
 - A guard test fails any module that imports `ai_api_unified.pricing` or reads `/v1/catalog`, except `catalog.py`, and
   `config/models.py` and `costs/compare.py` for Other harnesses. `classifiers.py` is not an exception.
 - Console: the rows group by provider, a job's picker offers only allowed models of its kind, a retired or unpriced
