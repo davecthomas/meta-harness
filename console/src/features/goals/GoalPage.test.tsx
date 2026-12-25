@@ -792,6 +792,22 @@ test.each([
   expect(await summaryHeading(source as string[] | null | undefined)).toBe(heading);
 });
 
+test.each([
+  [{ type: "watch", stop: "build", source: ["muxxy-ui"] }, "Goal summary - Watch a label - Created from muxxy-ui"],
+  [{ type: "spec", stop: "review", stages: ["review", "improve", "plan", "build"], source: ["docs/a.md"], spec: { name: "docs/a.md", chars: 1 } }, "Goal summary - Review a document"],
+  [{ type: "describe", stop: "plan", source: ["prompt"] }, "Goal summary - Plan from a description"],
+  [{ type: "pull_request", stop: "comment", source: ["pull request"] }, "Goal summary - Review a pull request"],
+  [{ type: "issues", stop: "build", source: ["bug"] }, "Goal summary - Plan and build existing issues - Created from bug"],
+])("the summary heading names the type: %j", async (fields, heading) => {
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.startsWith("/v1/tasks")) return respond({ tasks: [], total: 0 });
+    if (url.startsWith("/v1/goals/g-1/plan")) return respond({ goal_id: "g-1", status: "planning", plan: null, decision: { state: "drafting", says: "Drafting.", buttons: [], planning: true } });
+    return respond({ ...goal("planning"), ...fields, planned: true, issues: [] });
+  });
+  renderAt("/goals/g-1", <GoalPage />);
+  expect((await screen.findByTestId("goal-summary-heading")).textContent).toBe(heading);
+});
+
 test("a document goal in Review names the document's path once, on Overview", async () => {
   const path = "docs/exports.md";
   vi.stubGlobal("fetch", (url: string) => {

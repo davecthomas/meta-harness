@@ -8,6 +8,7 @@ import { GoalChanges } from "./GoalChanges";
 import { GOAL_TABS, openingTab, type GoalTabProps } from "./tabs";
 import { NeedMark, needTab, useTabNeeds } from "./tabs/needMarks";
 import { STEP_EVENTS } from "../tasks/path";
+import { goalTypeTitle } from "./SpecField";
 import { api, trackerTitle, goalLabel, goalStatus, goalTitle, type Goal, type GoalMove, type IssueLink as Issue, type IssueProgress, type LabelIssue, type MhEvent, type Task } from "../../api";
 import { goalSource } from "../trackers/refs";
 import { RunningTimer } from "./RunningTimer";
@@ -269,8 +270,12 @@ export function GoalPage() {
 
   // What the goal was created from, joined as "a and b" or "a, b and c". Empty when none is recorded.
   // A document goal's source is the document's name: Overview names that path once, as the link that opens it.
-  const sources = (goal.source ?? []).map((x) => x.trim()).filter(Boolean).map((x) => (goal.spec && x === goal.spec.name.trim() ? "the document" : x));
+  // With the goal's type shown, a source that only repeats it (the document, the prompt, the pull request) is left out.
+  const typeTitle = goal.type ? goalTypeTitle(goal.type, goal.stop, goal.stages) : null;
+  const repeats = typeTitle ? ["the document", "prompt", "pull request"] : [];
+  const sources = (goal.source ?? []).map((x) => x.trim()).filter(Boolean).map((x) => (goal.spec && x === goal.spec.name.trim() ? "the document" : x)).filter((x) => !repeats.includes(x));
   const sourceText = sources.length > 1 ? sources.slice(0, -1).join(", ") + " and " + sources[sources.length - 1] : (sources[0] ?? "");
+  const summary = "Goal summary" + (typeTitle ? " - " + typeTitle : "");
 
   // The header's action buttons, best first. On a phone the first few stay in a row and the rest go in a menu. A move
   // a listed need offers is drawn with that need, at the top of the page, and not here too (needOwners.ts).
@@ -380,10 +385,10 @@ export function GoalPage() {
               c="dimmed"
               tt="uppercase"
               data-testid="goal-summary-heading"
-              title={sourceText ? "Goal summary - Created from " + sourceText : undefined}
+              title={sourceText ? summary + " - Created from " + sourceText : typeTitle ? summary : undefined}
               style={{ letterSpacing: 0.4, overflowWrap: "anywhere" }}
             >
-              Goal summary
+              {summary}
               {sourceText && (
                 <>
                   {" - Created from "}
