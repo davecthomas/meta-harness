@@ -369,6 +369,11 @@ test("an empty room tells the owner that the architects can start on their own",
   expect(service.sends).toHaveLength(0);
 });
 
+test("the subtitle says agents also talk to each other", async () => {
+  show([], active);
+  expect(await screen.findByText("Agents discuss their decisions with you, and among each other.")).toBeTruthy();
+});
+
 test("the Agents panel shows a failed response even when older threads exist", async () => {
   const service = show([entry], { ...active, activity: "failed" });
   fireEvent.click(await screen.findByRole("button", { name: "Agents" }));
