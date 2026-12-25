@@ -34,7 +34,7 @@ from fastapi import Depends, FastAPI, Query, Response
 from pydantic import BaseModel, Field
 
 from meta_harness import inbound
-from meta_harness import clients, passes, said, shown, sorting
+from meta_harness import clients, passes, said, shown, sorting, spoken
 from meta_harness import access_levels, auth, budget_request, db, display, local_repos, owners, prompts
 from meta_harness import code_hosts
 from meta_harness.planner import trust
@@ -555,6 +555,7 @@ def create_app(
     # Every route is held to the access table (auth.held_to_table).
     app = FastAPI(title="meta-harness task service", lifespan=lifespan, dependencies=[Depends(auth.held_to_table)])
     said.install_scrubber(app)
+    spoken.register(app, "tasks")
     # Every task's run times, kept until a run ends, for the sort by running time (run_times.Kept).
     ran = run_times.Kept(events)
 
