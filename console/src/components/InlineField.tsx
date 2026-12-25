@@ -116,6 +116,13 @@ export function InlineField(given: InlineFieldProps) {
   const props: InlineFieldProps = useMayChange() || given.readOnly ? given : { ...given, readOnly: true };
   const [editing, setEditing] = useState(false);
   const editingRef = useRef(false);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const wasPicking = useRef(false);
+  useEffect(() => {
+    // The pencil remounts when the picker closes. Leave focus alone if the user tabbed to another field.
+    if (wasPicking.current && !editing && document.activeElement === document.body) editButton.current?.focus();
+    wasPicking.current = editing && props.kind === "picker";
+  }, [editing, props.kind]);
   const action = useAction();
   const busy = action.busy;
   const [draft, setDraft] = useState<any>(null);
@@ -512,6 +519,7 @@ export function InlineField(given: InlineFieldProps) {
         </div>
         {!props.readOnly && (
           <ActionIcon
+            ref={editButton}
             size="sm"
             variant="subtle"
             color="gray"

@@ -52,6 +52,7 @@ test("inspecting a job alternative keeps the picker open and the draft unchanged
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   const link = picker.getByRole("link", { name: /Provider page for claude:claude-sonnet/ });
+  await expect(link).toContainText("example.org");
   await expect(link).toHaveAttribute("href", "https://example.org/models/claude:claude-sonnet-5-5");
   await expect(link).toHaveAttribute("target", "_blank");
   await expect(link).toHaveAttribute("rel", "noopener noreferrer");
@@ -61,8 +62,18 @@ test("inspecting a job alternative keeps the picker open and the draft unchanged
   await expect(page.getByTestId("staged-bar")).toHaveCount(0);
   await link.press("Escape");
   await expect(picker).toHaveCount(0);
+  const pencil = job.getByLabel("Edit Model 1 of Plan a goal");
+  await expect(pencil).toBeFocused();
   await expect(job).toContainText("claude:claude-opus-5-5");
   await expect(page.getByTestId("staged-bar")).toHaveCount(0);
+  await pencil.press("Enter");
+  await picker.getByLabel("Close Model 1 of Plan a goal choices").click();
+  await expect(pencil).toBeFocused();
+  await pencil.press("Enter");
+  await alternative.click();
+  await expect(pencil).toBeFocused();
+  await expect(job).toContainText("claude:claude-sonnet-5-5");
+  await expect(page.getByTestId("staged-bar")).toBeVisible();
 });
 
 test("the model list and an expanded job fit on a narrow phone", async ({ page }) => {
@@ -80,6 +91,8 @@ test("the model list and an expanded job fit on a narrow phone", async ({ page }
   const provider = page.getByRole("group", { name: "Anthropic", exact: true });
   await provider.getByLabel("More about claude:claude-sonnet-5-5").click();
   await expect(provider.getByRole("link")).toBeVisible();
+  await expect(provider.getByRole("link")).toHaveCSS("min-height", "44px");
+  await expect(provider.getByLabel("Less about claude:claude-sonnet-5-5")).toHaveCSS("min-width", "44px");
   await page.getByRole("button", { name: "Review a pull request", exact: true }).click();
   await page.getByRole("button", { name: "Move model 2 of Review a pull request up" }).click();
   await expect(page.getByTestId("staged-bar")).toBeVisible();

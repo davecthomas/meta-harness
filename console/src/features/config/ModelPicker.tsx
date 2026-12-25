@@ -60,7 +60,7 @@ export function ModelPicker({ label, choices, value, pick, cancel, trigger }: {
       <div role="presentation" onKeyDown={keys}
         onBlur={(e) => { if (e.relatedTarget && e.relatedTarget !== trigger && !e.currentTarget.contains(e.relatedTarget)) cancel(); }}>
         <Group gap={4} wrap="nowrap">
-          <TextInput autoFocus size="xs" flex={1} miw={0} aria-label={label} placeholder="Search models or descriptions"
+          <TextInput autoFocus size="xs" flex={1} miw={0} aria-label={label} placeholder="Search models"
             leftSection={<IconSearch size={14} />} value={query} onChange={(e) => setQuery(e.currentTarget.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && matches.length === 1 && !e.nativeEvent.isComposing) {
@@ -70,7 +70,8 @@ export function ModelPicker({ label, choices, value, pick, cancel, trigger }: {
             }} />
           <ActionIcon variant="subtle" color="gray" aria-label={`Close ${label} choices`} onClick={close}><IconX size={16} /></ActionIcon>
         </Group>
-        <div style={{ maxHeight: "min(20rem, 45vh)", overflowY: "auto", overflowWrap: "anywhere" }}>
+        <div style={{ marginTop: 6, borderTop: "1px solid var(--mantine-color-default-border)",
+          maxHeight: "min(20rem, 45vh)", overflowY: "auto", overflowWrap: "anywhere" }}>
           {matches.map((item) => (
             <div key={item.value} style={{ padding: 6, borderBottom: "1px solid var(--mantine-color-default-border)" }}>
               <UnstyledButton data-choice w="100%" mih={24} fz="sm" fw={500} aria-pressed={item.value === value}

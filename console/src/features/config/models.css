@@ -15,6 +15,11 @@
 }
 
 .model-settings .mantine-Code-root { white-space: normal; }
+.model-description :is(a, button) { min-height: 24px; }
+@media (pointer: coarse), (max-width: 40rem) {
+  .model-description.mantine-Text-root { font-size: var(--mantine-font-size-sm); }
+  .model-description :is(a, button) { min-height: 44px; min-width: 44px; }
+}
 .model-picker [data-choice]:is(:hover, :focus-visible, [aria-pressed="true"]) {
   background: var(--mantine-color-default-hover);
 }
