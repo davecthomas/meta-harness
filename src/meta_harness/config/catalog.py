@@ -95,7 +95,8 @@ class Model:
         return self.status
 
     def served(self) -> dict[str, Any]:
-        return {**asdict(self), "status": self.standing}
+        """Keep the provider's status distinct from Muxxy's judgment that a sunset has passed."""
+        return {**asdict(self), "standing": self.standing}
 
 
 @dataclass(frozen=True)

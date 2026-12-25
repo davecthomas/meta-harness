@@ -29,7 +29,8 @@ def test_rows_show_only_allowed_models_in_need_order_then_by_date(model_catalog:
     rows = to_replace(document, model_catalog)
 
     assert [row["model"]["name"] for row in rows] == [RETIRED, GEMINI, OLD, VOICE]
-    assert [row["model"]["status"] for row in rows] == ["retired", "overdue", "deprecated", "deprecated"]
+    assert [row["model"]["standing"] for row in rows] == ["retired", "overdue", "deprecated", "deprecated"]
+    assert rows[1]["model"]["status"] == "deprecated", "a passed date does not change the provider's status"
     assert rows[0]["used_by"] == []
     assert rows[2]["choices"][0] == models[NEW].served()
     assert rows[3]["choices"] == [models["openai-realtime:gpt-realtime-2.1"].served()]

@@ -27,7 +27,7 @@ const CATALOG = {
   read_at: VERSION.created_at,
   models: MODELS.allowed.map((name) => ({
     name, engine: name.split(":")[0], model: name.split(":")[1] ?? "", provider: name.startsWith("claude") ? "anthropic" : "openai",
-    kinds: name.includes(":") ? ["completions"] : ["classification"], status: "active", selectable: true, hidden: false,
+    kinds: name.includes(":") ? ["completions"] : ["classification"], standing: "active", selectable: true, hidden: false,
   })),
   engines: [],
 };
@@ -291,7 +291,7 @@ test("Replace models asks about staged edits and keeps the picks after Discard",
   const replace = vi.fn(() => respond({ ...VERSION, version: 3 }));
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (url === "/v1/config/ai-models") return respond({ jobs: [], to_replace: [
-      { model: { ...CATALOG.models[1], status: "deprecated" }, used_by: ["tier standard"], choices: [CATALOG.models[2]] },
+      { model: { ...CATALOG.models[1], standing: "deprecated" }, used_by: ["tier standard"], choices: [CATALOG.models[2]] },
     ] });
     if (url === "/v1/config/ai-models/replace") return replace();
     return serve(url, init);

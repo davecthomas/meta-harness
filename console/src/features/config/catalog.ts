@@ -27,7 +27,7 @@ export function entries(catalog: ModelCatalog | null, allowed: string[]): Entry[
   for (const listed of catalog.models) {
     const { name, engine, provider, hidden } = listed;
     const kinds = KINDS.filter((kind) => listed.kinds.includes(kind));
-    const selectable = listed.selectable && listed.status !== "retired" && kinds.length > 0;
+    const selectable = listed.selectable && kinds.length > 0;
     if (engine !== "none" && (selected.has(name) || (selectable && !hidden))) {
       rows.set(name, { name, engine, provider, kinds, selectable, listed });
     }
@@ -85,8 +85,8 @@ export function price(model: CatalogModel): string {
 }
 
 export function stops(model: CatalogModel): string {
-  if (model.status === "retired") return "No longer works";
+  if (model.standing === "retired") return "No longer works";
   if (!model.sunset_date) return "No date given";
   const day = date(model.sunset_date);
-  return model.status === "overdue" ? `Was due ${day}` : day;
+  return model.standing === "overdue" ? `Was due ${day}` : day;
 }

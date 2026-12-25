@@ -130,7 +130,7 @@ const CATALOG = {
   models: [OPUS, SONNET, HAIKU, EMBEDDING, VOICE, "openai-decisions"].map((name) => ({
     name, provider: name.startsWith("claude:") ? "anthropic" : "openai", engine: name.split(":")[0], model: name.split(":")[1] ?? "",
     kinds: name === EMBEDDING ? ["embedding"] : name === VOICE ? ["speech"] : name === "openai-decisions" ? ["classification"] : ["completions", "classification"],
-    status: name === HAIKU ? "deprecated" : "active", hidden: false, selectable: true, sunset_date: null, replacement: name === HAIKU ? SONNET : null,
+    standing: name === HAIKU ? "deprecated" : "active", hidden: false, selectable: true, sunset_date: null, replacement: name === HAIKU ? SONNET : null,
     input_per_1m: "2", output_per_1m: name === EMBEDDING ? null : "10",
   })),
   engines: [{ engine: "openai-decisions", provider: "openai", lists_models: true }, { engine: "claude", provider: "anthropic", lists_models: true }],

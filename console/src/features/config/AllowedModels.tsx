@@ -27,10 +27,10 @@ function providerName(id: string): string {
 function status({ listed, selectable }: Entry, catalog: ModelCatalog | null): string {
   if (!catalog) return "Waiting for the gateway's list";
   if (!listed) return selectable ? "Custom classifier" : "Not in the gateway's list";
-  if (listed.status === "retired") return "Retired";
+  if (listed.standing === "retired") return "Retired";
   if (!selectable) return "Unavailable";
-  if (listed.status === "overdue") return `Deprecated. ${stops(listed)}`;
-  if (listed.status === "deprecated") return listed.sunset_date ? `Deprecated, stops working ${stops(listed)}` : "Deprecated";
+  if (listed.standing === "overdue") return `Deprecated. ${stops(listed)}`;
+  if (listed.standing === "deprecated") return listed.sunset_date ? `Deprecated, stops working ${stops(listed)}` : "Deprecated";
   return "";
 }
 
@@ -76,7 +76,7 @@ function ModelRow({ row, catalog, jobs, checked, readOnly, toggle }: {
         <Checkbox label={label} checked={checked} onChange={toggle} disabled={readOnly || (!row.selectable && !checked)} />
         <ModelHelp about={name}>
           {!catalog ? "Muxxy can check this name once the gateway's model list arrives." :
-            listed?.status === "retired" ? "The provider no longer runs this model. You can't add it back after removal." :
+            listed?.standing === "retired" ? "The provider no longer runs this model. You can't add it back after removal." :
             !row.selectable ? "Keep this model where you already use it, or choose another. You can't give it to a new job." :
             "Checking this model makes it a choice for the work listed here. It won't change the model a job runs."}
           {jobs.length > 0 && ` Before removing it, change these assignments: ${jobs.join(", ")}.`}
@@ -137,7 +137,7 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
     const all = rows.filter((row) => row.provider === provider);
     const engines = custom.filter((e) => e.provider === provider && (!kind || kind === "classification") && `${provider} ${e.engine} classifier`.toLowerCase().includes(search));
     const listed = all.filter((row) => (!kind || row.kinds.includes(kind)) &&
-      [label, provider, row.name, status(row, catalog), row.listed?.status, ...row.kinds.map((k) => TYPES[k])].join(" ").toLowerCase().includes(search));
+      [label, provider, row.name, status(row, catalog), row.listed?.standing, ...row.kinds.map((k) => TYPES[k])].join(" ").toLowerCase().includes(search));
     if (!listed.length && !engines.length) return null;
     const names = new Set(all.map((row) => row.name));
     const count = selected.filter((row) => names.has(row.name)).length;

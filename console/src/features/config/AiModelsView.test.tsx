@@ -41,7 +41,7 @@ const TOOLS = { "pi-lean": ["bash"], "pi-plan": ["read", "create_issue"], "pi-re
 function model(name: string, provider: string, kinds: ModelKind[], extra: Partial<CatalogModel> = {}): CatalogModel {
   return {
     name, provider, engine: name.split(":")[0], model: name.split(":")[1] ?? "", kinds, selectable: true, hidden: false,
-    input_per_1m: "4", output_per_1m: "20", status: "active", replacement: null, sunset_date: null, ...extra,
+    input_per_1m: "4", output_per_1m: "20", standing: "active", replacement: null, sunset_date: null, ...extra,
   };
 }
 const CATALOG = {
@@ -50,17 +50,17 @@ const CATALOG = {
     model("claude:claude-opus-5-5", "anthropic", ["completions", "classification"]),
     model("claude:claude-sonnet-5-5", "anthropic", ["completions"]),
     model("claude:claude-haiku-5-5", "anthropic", ["completions"]),
-    model("claude:claude-haiku-4-5", "anthropic", ["completions"], { status: "deprecated", sunset_date: "2027-01-22" }),
+    model("claude:claude-haiku-4-5", "anthropic", ["completions"], { standing: "deprecated", sunset_date: "2027-01-22" }),
     model("openai-responses:gpt-6-sol", "openai", ["completions"]),
     model("openai:text-embedding-3-small", "openai", ["embedding"]),
     model("openai:text-embedding-3-large", "openai", ["embedding"]),
     model("openai-decisions", "openai", ["classification"]),
     model("jev:jev-latest", "Other", ["classification"]),
     model("rt:a", "Voice", ["speech"]),
-    model("rt:b", "Voice", ["speech"], { status: "overdue", sunset_date: "2026-01-22" }),
+    model("rt:b", "Voice", ["speech"], { standing: "overdue", sunset_date: "2026-01-22" }),
     model("alt:one", "Alt", ["completions"]),
     model("alt:two", "Alt", ["completions"]),
-    model("alt:retired", "Alt", ["completions"], { selectable: false, status: "retired" }),
+    model("alt:retired", "Alt", ["completions"], { selectable: false, standing: "retired" }),
     model("alt:free", "Alt", ["completions"], { selectable: false, input_per_1m: null, output_per_1m: null }),
     model("alt:hidden", "Alt", ["classification"], { hidden: true }),
     model("alt:video", "Alt", []),

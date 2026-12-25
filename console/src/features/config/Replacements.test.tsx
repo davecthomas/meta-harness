@@ -7,16 +7,16 @@ import { Replacements } from "./Replacements";
 
 const NEXT: CatalogModel = {
   name: "a:next", provider: "A", engine: "a", model: "next", kinds: ["completions"],
-  status: "active", selectable: true, hidden: false, input_per_1m: "4", output_per_1m: "20", sunset_date: null, replacement: null,
+  standing: "active", selectable: true, hidden: false, input_per_1m: "4", output_per_1m: "20", sunset_date: null, replacement: null,
 };
 const OLD: CatalogModel = {
-  ...NEXT, model: "old", name: "a:old", status: "overdue", sunset_date: "2026-12-01", input_per_1m: "3", replacement: NEXT.name,
+  ...NEXT, model: "old", name: "a:old", standing: "overdue", sunset_date: "2026-12-01", input_per_1m: "3", replacement: NEXT.name,
 };
-const UNUSED: CatalogModel = { ...OLD, model: "oldest", name: "a:oldest", status: "retired", selectable: false, replacement: "off:disabled" };
+const UNUSED: CatalogModel = { ...OLD, model: "oldest", name: "a:oldest", standing: "retired", selectable: false, replacement: "off:disabled" };
 const ROWS: ModelReplacement[] = [
   { model: UNUSED, used_by: [], choices: [] },
   { model: OLD, used_by: ["Agent Chat", "Plan a goal"], choices: [NEXT, { ...NEXT, name: "a:unpriced", selectable: false }, OLD, UNUSED] },
-  { model: { ...OLD, name: "a:embed", status: "deprecated", kinds: ["embedding"], sunset_date: null }, used_by: ["Find similar goals"],
+  { model: { ...OLD, name: "a:embed", standing: "deprecated", kinds: ["embedding"], sunset_date: null }, used_by: ["Find similar goals"],
     choices: [{ ...NEXT, name: "a:search", kinds: ["embedding"] }] },
 ];
 

@@ -26,7 +26,7 @@ function ReplacementRow({ row, allowed, value, onChange, readOnly, busy, reasons
       <div className="replacement-row">
         <div>
           <Text size="sm" fw={600}>{model.name}</Text>
-          <Text size="sm" c="dimmed">{model.status === "retired" ? "Retired" : "Deprecated"}</Text>
+          <Text size="sm" c="dimmed">{model.standing === "retired" ? "Retired" : "Deprecated"}</Text>
         </div>
         <div><span className="model-column">Stops working</span>{stops(model)}</div>
         <div><span className="model-column">Used by</span>{jobs.join(", ") || "Nothing"}</div>
@@ -73,7 +73,7 @@ export function Replacements({ rows: offered, allowed, readOnly, resolveEdits }:
 }) {
   const [picks, setPicks] = useState<Record<string, string>>({});
   const [reasons, setReasons] = useState<string[]>([]);
-  const rows = offered.map((row) => ({ ...row, choices: row.choices.filter((choice) => choice.selectable && choice.status === "active") }));
+  const rows = offered.map((row) => ({ ...row, choices: row.choices.filter((choice) => choice.selectable && choice.standing === "active") }));
   const action = useAction();
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {

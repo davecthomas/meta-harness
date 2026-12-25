@@ -50,7 +50,7 @@ export interface CatalogModel {
   engine: string;
   model: string;
   kinds: ModelKind[];
-  status: "active" | "deprecated" | "overdue" | "retired";
+  standing: "active" | "deprecated" | "overdue" | "retired";
   sunset_date: string | null;
   replacement: string | null;
   input_per_1m: string | null;
