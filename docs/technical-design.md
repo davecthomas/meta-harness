@@ -6491,7 +6491,8 @@ one may have failed. If any of this is in doubt, the merge deploys. A deploy sta
     again, and one that Terraform's state lacks. The edge's plan leaves every server out. The deploy then fails at its
     end, and its issue names the server and what to do. Remove, on Scale and cost, mends the first: its removal is a
     plain delete, which the deploy makes. A server on another commit than the VM's gets no new run.
-  - The last step tells the scheduler that the deploy is over, whatever came of it.
+  - The last step tells the scheduler that the deploy is over, whatever came of it once it had signed in to Google
+    Cloud.
   - Every step that can run long has a limit of its own. On each path of a deploy that updates the VM in place, they fit
     in the job's 360 minutes, GitHub's most (`tests/test_deploy_servers.py`). So a deploy that adds a server and runs
     long still opens its issue.

@@ -562,8 +562,8 @@ class _Deploy:
             stub.chmod(0o755)
 
     def job(self, given: str = "", **outcomes: str) -> str:
-        """Runs the job from the list of the added servers to the issue, and returns all its steps printed. The steps
-        that touch the added servers run for real. Each other one ends as OUTCOMES says by its id, or works. given: the
+        """Runs the job, and returns what its steps printed. From the list of the added servers on, the steps that
+        touch them run for real. Each other one ends as OUTCOMES says by its id, or works. given: the
         machine type the run was started with. Fills self.outcomes and self.limits, by a step's name, and
         self.failed."""
         for name in ("cloud", "state", "says"):
@@ -1187,7 +1187,9 @@ def test_a_server_no_deploy_can_remove_is_named_with_what_to_do(tmp_path: Path) 
     assert deploy.moved() and deploy.outcomes[CHECK] == "failure"
 
 
-@pytest.mark.parametrize("fails", [{}, {"smoke": "failure"}, {"wait": "failure"}, {"apply": "failure"}])
+@pytest.mark.parametrize(
+    "fails", [{}, {"smoke": "failure"}, {"wait": "failure"}, {"apply": "failure"}, {"platform": "failure"}]
+)
 def test_every_deploy_says_when_it_is_over_whatever_came_of_it(tmp_path: Path, fails: dict[str, str]) -> None:
     """Scale and cost said a deploy was adding a server for hours after that deploy had failed."""
     deploy = _Deploy(tmp_path, TWO)
@@ -1195,6 +1197,16 @@ def test_every_deploy_says_when_it_is_over_whatever_came_of_it(tmp_path: Path, f
     (told,) = deploy.calls("servers.sh --over")
     assert "ssh mh-vm" in told and "--over 600 " in f"{told} ".replace("'", " "), "it began 600 seconds ago"
     assert deploy.calls("servers.sh")[-1] == told and deploy.outcomes[OVER] == "success"
+
+
+@pytest.mark.parametrize("fails", ["checks", "signed_in"])
+def test_a_deploy_that_never_signed_in_has_no_way_to_say_it_is_over(tmp_path: Path, fails: str) -> None:
+    deploy = _Deploy(tmp_path, TWO)
+    deploy.job(**{fails: "failure"})
+    assert deploy.failed and deploy.outcomes[OVER] == "skipped" and not deploy.calls("servers.sh")
+    steps = _deploy_steps()
+    began = next(n for n, step in enumerate(steps) if "BEGAN=" in step.get("run", ""))
+    assert began < next(n for n, step in enumerate(steps) if step.get("id") == "signed_in")
 
 
 def test_a_deploy_that_cannot_say_it_is_over_tries_three_times_and_fails_for_nothing(tmp_path: Path) -> None:
