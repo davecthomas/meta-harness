@@ -197,6 +197,12 @@ list and every model in use, so nothing a sysadmin allowed is lost. It gets wide
 be picked for any job of its kind. That runs nothing new, since only the ordered lists decide what runs. A job added
 to Muxxy later joins an older document with its default models, and those join `allowed` too.
 
+An older **Find similar goals** job can have an empty list and still run. When reading that version, fill in
+the model the planner uses: Planning's saved `similar_goals.model`, or `config/planner.json` if Planning names none.
+Read the saved Planning document directly. Calling `similar_goals.settings()` here would read `ai_models` again.
+Include the inherited model in `allowed` and count it as in use. Never add it back to a proposed edit before
+checking the save.
+
 **Old and new code side by side.** The release before this one already reads a document with one top-level list and no
 others. It fills each job's list from the models that job uses. A rollback to it has two effects:
 
@@ -233,6 +239,8 @@ Muxxy uses. A video model, or any other kind, is not on it.
 - The allowed lists on each job, each tier and the classifiers are gone. Every picker offers the allowed models that
   can do its work. The page stops reading `known` and `router_known` from `GET /v1/config/ai-models`. `page()` keeps
   each job's name and what it does. The pickers use `GET /v1/config/catalog` and `allowed`.
+- **Find similar goals** keeps its single, read-only model and has no fallback. Allowing another embedding model
+  does not switch the search to it. If the current model is deprecated or sunsetted, use Part 2's Models to replace.
 - A person who can read the page and not change it sees the same blocks, read-only. The switches and the Select all
   and Deselect all buttons do nothing.
 
@@ -287,6 +295,8 @@ zero-cost check serves the same one.
 - A document from each earlier shape (one list, and a list for each job) reads with every model it allowed or used,
   and saves with no reason.
 - A document that lacks a job Muxxy added later reads with that job's default models allowed.
+- For an older empty Find similar goals list, test both a saved Planning model and the file default.
+  The page shows the one search uses. Allowing another leaves it unchanged. Removing the one in use fails.
 - A document in the new shape passes the check of the release before this one: a recorded copy of that release's
   `upgraded` reads it.
 - Before the first complete read, the page accepts a draft. Neither a save nor Make active can change the saved

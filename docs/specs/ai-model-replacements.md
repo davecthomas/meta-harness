@@ -36,7 +36,8 @@ October 2, 2026, and library 4.22.0 lists March 15, 2027. So a passed date makes
 
 With no catalog kept, no model has a standing, so there are no alerts.
 
-A model is **in use** when a job, a tier or a classifier names it.
+A model is **in use** when a job, a tier or a classifier names it. This includes the embedding model that
+Find similar goals inherits in older settings (Part 1).
 
 ## What we want
 
@@ -134,9 +135,12 @@ With changes staged on the page, the button first asks to save or discard them, 
   that is waiting to start keeps the models it was created with, and tries its next one when the first can't run.
 - **Agent Chat.** A new model turns each person's agents off until they confirm it, as any change of model does today.
   The row says: "Everyone who uses Agent Chat has to turn their agents on again."
-- **Find similar goals.** Each open goal's numbers are made again the next time it is compared, as `similar_goals`
-  does now when the model changes. The match cut-off was set for the old model, so the row says: "Check the similarity
-  cut-off under Planning after you replace this."
+- **Find similar goals.** Before saving, show: "The next search rebuilds embeddings for the open goals it checks.
+  This can take longer and cost more. Check the similarity cut-off under Planning after the switch."
+  Save the replacement as the job's single model, even when the old one came from Planning or the file.
+  `planner.goal_embedding` stores the engine and model name with each vector. Keep `similar_goals.similar`'s
+  existing rule: rebuild a vector from the goal's text before scoring if either name differs. If embedding fails,
+  report the failed search. Never compare vectors from different models.
 - **A person's own coding models in Settings.** One that names the old model stops applying, and their tier follows
   the sysadmin's list again when none is left. That is what happens today when a sysadmin removes a model.
 - **Other harnesses.** It names models to compare prices, and runs none, so it is left alone.
@@ -202,5 +206,9 @@ console/src/features/help/topics.ts, deploy/shipped_models.py, .github/workflows
 - A disabled provider's models never appear, even as suggestions. If a sysadmin disables the provider after
   another opens the panel, the server refuses the stale choice and saves nothing. It also refuses to remove
   a model a job now uses. Two simultaneous replacements of different models both take effect when still valid.
+- A deprecated embedding model inherited from older settings shows Find similar goals under Used by. The panel
+  warns before the save. After replacement, the next search uses the new model for both the query and open goals.
+  Test a provider switch with equal vector lengths and a model switch with different lengths. A failed rebuild
+  returns no scores. A later successful search rebuilds the missing vectors, then the next search reuses them.
 - `shipped_models.py` fails on a retired model in each of the three files, and warns on a deprecated one and on any in
   `other_harnesses.json`. The daily job opens its issue when a shipped model is retired.
