@@ -70,7 +70,12 @@ words belong beside the route, so a change to the route changes them, and CI has
     input names. One `repo` input covers both `{owner}` and `{name}`.
 - **The lists of routes still to describe.** This spec adds, for each group of route files, a list of the routes
   that have no words yet, one line each as `METHOD path`. Each list sits in `tests/spoken_waiting/`:
-  - `planner_service.txt`: the routes in `planner/service.py`.
+  - `planner_service.txt`: the routes in `planner/service.py`, and the routes of every other planner module that
+    `planner/service.py` registers and that neither `voice-routes-planner-parts.md` nor
+    `voice-routes-planner-admin.md` names. These are `check_limits.py`, `self_healing.py`, `stuck_follow_ups.py`,
+    `goal_types.py`, `document_flow.py`, `goal_edits.py`, `goal_save.py`, `person_hold_api.py`,
+    `pull_request_goal.py`, `trust_api.py`, `cancel_tasks_api.py`, `notices.py`, `start_items.py` and
+    `costs/by_hand.py`. `voice-routes-planner.md` empties this list.
   - `planner_parts.txt`: the routes in the planner modules `voice-routes-planner-parts.md` names.
   - `planner_admin.txt`: the routes in the modules `voice-routes-planner-admin.md` names.
   - `tasks_and_others.txt`: the routes of the task service, the scheduler, the event service and the edge.
