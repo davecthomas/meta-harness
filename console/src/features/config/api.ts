@@ -49,6 +49,7 @@ export interface CatalogModel {
   provider: string;
   engine: string;
   model: string;
+  default_model?: string | null;
   kinds: ModelKind[];
   standing: "active" | "deprecated" | "overdue" | "retired";
   sunset_date: string | null;

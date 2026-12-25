@@ -36,7 +36,7 @@ test("suggestions stay blank, clearing disables the save, and only the chosen ro
   const send = show();
   const pick = screen.getByLabelText("Replace a:old") as HTMLSelectElement;
   const save = screen.getByRole("button", { name: "Replace models" }) as HTMLButtonElement;
-  expect([...pick.options].map((o) => o.text)).toEqual(["Pick a model", "a:next · Suggested · Adds to allowed models"]);
+  expect([...pick.options].map((o) => o.text)).toEqual(["Pick a model", "A · next · $4.00 in, $20.00 out / 1M tokens · Suggested · Adds to allowed models"]);
   expect(pick.value).toBe("");
   expect(save.disabled).toBe(true);
   expect(screen.getByText("Was due Dec 1, 2026")).toBeTruthy();

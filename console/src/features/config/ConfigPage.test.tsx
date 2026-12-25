@@ -84,7 +84,7 @@ test("the AI models tab lays out each tier with its thinking level and its candi
   expect(screen.getByText("Try the next tier up")).toBeTruthy();
   const tier = within(screen.getByTestId("tier-standard"));
   expect(tier.getByText("pi-lean")).toBeTruthy();
-  expect(tier.getAllByText("claude:claude-sonnet-5").length).toBeGreaterThan(0);
+  expect(tier.getByText("Anthropic · claude-sonnet-5 · No price listed")).toBeTruthy();
   expect(screen.queryByLabelText("Allowed models of standard")).toBeNull();
   expect(await screen.findByLabelText("Allowed models")).toBeTruthy();
   expect(screen.getByRole("tab", { name: /Harness profiles/ })).toBeTruthy();
@@ -109,7 +109,7 @@ test("an edit in place is staged and marked, and Review and save saves every cha
   expect(saved).toHaveLength(0);
 
   fireEvent.click(screen.getByRole("button", { name: "Edit Model 1 in standard" }));
-  fireEvent.click(await screen.findByRole("option", { name: "openai-responses:gpt-6-sol", hidden: true }));
+  fireEvent.click(await screen.findByRole("option", { name: "OpenAI · gpt-6-sol · No price listed", hidden: true }));
   expect(await screen.findByText("2 changes not saved yet")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Review and save" }));
@@ -315,7 +315,7 @@ test("unchecking a model in use offers one replacement for the draft and keeps o
   expect(apply.disabled).toBe(true);
   fireEvent.focus(pick);
   fireEvent.change(pick, { target: { value: "gpt" } });
-  fireEvent.click(await dialog.findByRole("option", { name: next, hidden: true }));
+  fireEvent.click(await dialog.findByRole("option", { name: "OpenAI · gpt-6-sol · No price listed", hidden: true }));
   fireEvent.click(apply);
   await waitFor(() => expect(box.checked).toBe(false));
   expect(preview).toHaveBeenLastCalledWith({ model: old, replacement: next, document: draft });

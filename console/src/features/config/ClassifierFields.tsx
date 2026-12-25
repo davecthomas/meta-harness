@@ -2,7 +2,7 @@ import { Group, Stack, Text } from "@mantine/core";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import type { Entry } from "./catalog";
-import { useModelSelection } from "./ModelSelection";
+import { useModelLabels, useModelSelection } from "./ModelSelection";
 
 export interface ClassifierList {
   engines: { engine: string; models: string[]; allowDefault: boolean }[] | null;
@@ -73,7 +73,10 @@ export function ClassifierFields(props: {
 }) {
   const { engines, error } = props.list;
   const select = useModelSelection();
+  const labels = useModelLabels();
   const chosen = engines?.find((e) => e.engine.toLowerCase() === props.engine.trim().toLowerCase());
+  const engineName = chosen?.engine ?? props.engine;
+  const describe = (model: string) => labels.get(`${engineName}:${model}`) ?? model;
   const noEngine = !props.engine.trim();
   const models = engines === null ? null : chosen?.models ?? [];
   const pickEngine = (engine: string) => {
@@ -99,6 +102,8 @@ export function ClassifierFields(props: {
             strict
             empty="the default engine"
             known={engines?.map((e) => e.engine) ?? null}
+            said={(engine) => engines?.some((e) => e.engine === engine && e.allowDefault) && labels.has(engine)
+              ? `${engine} · ${labels.get(engine)}` : engine}
             unreadable={error}
             testId="classifier-engine-unknown"
             changed={props.engineChanged}
@@ -134,7 +139,9 @@ export function ClassifierFields(props: {
               what="model"
               where={`Engine ${chosen?.engine ?? props.engine}`}
               value={props.model}
-              empty={chosen && !chosen.allowDefault ? "pick a model" : "the engine's default"}
+              shown={describe(props.model)}
+              said={describe}
+              empty={chosen && !chosen.allowDefault ? "pick a model" : labels.get(engineName) ?? "the engine's default"}
               known={models}
               strict
               unreadable={error}
@@ -143,8 +150,7 @@ export function ClassifierFields(props: {
               readOnly={props.readOnly}
               onCommit={(model) => {
                 if (!model && chosen && !chosen.allowDefault) return "Pick an allowed model or allow this engine's default first.";
-                const engine = chosen?.engine ?? props.engine;
-                select([model ? `${engine}:${model}` : engine], () => props.onModel(model));
+                select([model ? `${engineName}:${model}` : engineName], () => props.onModel(model));
               }}
             />
           )}

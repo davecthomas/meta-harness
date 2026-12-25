@@ -3,9 +3,9 @@ import { Alert, Button, Checkbox, Group, Paper, Stack, Switch, Table, Text, Text
 import { IconChevronDown, IconChevronRight, IconSearch } from "@tabler/icons-react";
 import { useNow } from "../../clock";
 import { SectionTitle } from "../../components/ui";
-import { dateTimeWithZone, money, number } from "../../display";
+import { dateTimeWithZone, moneyAsSet, number } from "../../display";
 import type { ModelCatalog, ModelKind } from "./api";
-import { choices, deprecation, hasCodingLimit, KINDS, lostKinds, rate, TYPES, uses, type Entry } from "./catalog";
+import { choices, deprecation, hasCodingLimit, KINDS, lostKinds, providerName, rate, TYPES, uses, type Entry } from "./catalog";
 import { Reasons, type Staging } from "./ConfigViews";
 import { CODING_HELP, ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
 import { useModelSelection } from "./ModelSelection";
@@ -18,21 +18,12 @@ const NEED: Record<ModelKind, string> = {
   completions: "text model", embedding: "embedding model", speech: "voice model", classification: "classifier",
 };
 
-const PROVIDERS = new Map([
-  ["openai", "OpenAI"], ["anthropic", "Anthropic"], ["google", "Google"], ["voyage", "Voyage AI"],
-  ["typesafe", "TypeSafe (Jev)"], ["bedrock", "Amazon Bedrock"], ["aws", "AWS"], ["xai", "xAI"],
-]);
-
-function providerName(id: string): string {
-  return PROVIDERS.get(id) ?? id.charAt(0).toUpperCase() + id.slice(1);
-}
-
 function status({ listed, selectable }: Entry, catalog: ModelCatalog | null): string {
   if (!catalog) return "Waiting for the gateway's list";
   if (!listed) return selectable ? "Custom classifier" : "Not in the gateway's list";
   if (listed.standing === "retired") return "Retired";
   if (!selectable) return "Unavailable";
-  return deprecation(listed);
+  return deprecation(listed, catalog);
 }
 
 function AddName({ engine, allowed, add }: { engine?: string; allowed: string[]; add: (name: string) => void }) {
@@ -68,10 +59,11 @@ function ModelRow({ row, catalog, jobs, checked, readOnly, toggle }: {
   row: Entry; catalog: ModelCatalog | null; jobs: string[]; checked: boolean; readOnly?: boolean; toggle: () => void;
 }) {
   const { name, listed, kinds } = row;
-  const label = listed && !listed.model ? `${name.split("-").map(providerName).join(" ")}, its default model` : name;
+  const label = listed && !listed.model
+    ? `${name.split("-").map(providerName).join(" ")} default: ${listed.default_model ?? "model name unavailable"}` : name;
   const state = status(row, catalog);
   const statusId = useId();
-  const warning = checked && !!deprecation(listed);
+  const warning = checked && !!deprecation(listed, catalog);
   const work = kinds.map((kind) => TYPES[kind]).join(" · ");
   const input = rate(listed, "input_per_1m");
   const output = rate(listed, "output_per_1m");
@@ -83,6 +75,7 @@ function ModelRow({ row, catalog, jobs, checked, readOnly, toggle }: {
           <Checkbox label={label} checked={checked} onChange={toggle} disabled={readOnly || (!row.selectable && !checked)}
             color={warning ? "red.8" : undefined} aria-describedby={state ? statusId : undefined} />
           <ModelHelp about={name}>
+            {listed?.default_model && `This follows the engine's default, currently ${listed.default_model}. An update can change it. `}
             {!catalog ? "Muxxy can check this name once the gateway's model list arrives." :
               listed?.standing === "retired" ? "The provider no longer runs this model. You can't add it back after removal." :
               !row.selectable ? "Keep this model where you already use it, or choose another. You can't give it to a new job." :
@@ -95,8 +88,8 @@ function ModelRow({ row, catalog, jobs, checked, readOnly, toggle }: {
         </Group>
       </Table.Td>
       <Table.Td c="dimmed">{work}</Table.Td>
-      <Table.Td><span className="model-column">Input cost</span>{input === null ? "—" : money(input)}</Table.Td>
-      <Table.Td><span className="model-column">Output cost</span>{output === null ? "—" : money(output)}</Table.Td>
+      <Table.Td><span className="model-column">Input cost</span>{input === null ? "—" : moneyAsSet(input, 2)}</Table.Td>
+      <Table.Td><span className="model-column">Output cost</span>{output === null ? "—" : moneyAsSet(output, 2)}</Table.Td>
       <Table.Td>
         {state && <Text id={statusId} size="sm" fw={600}>{state}</Text>}
         {missingLimit && <Text size="sm">Not for coding: no verified output limit.</Text>}
@@ -165,7 +158,7 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
     const all = rows.filter((row) => row.provider === provider);
     const engines = custom.filter((e) => e.provider === provider && (!kind || kind === "classification") && `${provider} ${e.engine} classifier`.toLowerCase().includes(search));
     const listed = all.filter((row) => (!kind || row.kinds.includes(kind)) &&
-      [label, provider, row.name, status(row, catalog), row.listed?.standing, ...row.kinds.map((k) => TYPES[k])].join(" ").toLowerCase().includes(search));
+      [label, provider, row.name, row.listed?.default_model, status(row, catalog), row.listed?.standing, ...row.kinds.map((k) => TYPES[k])].join(" ").toLowerCase().includes(search));
     if (!listed.length && !engines.length) return null;
     const names = new Set(all.map((row) => row.name));
     const count = selected.filter((row) => names.has(row.name)).length;

@@ -88,6 +88,7 @@ class Model:
     hidden: bool = False
     selectable: bool = True
     coding_output_limit: int | None = None
+    default_model: str | None = None
 
     @property
     def standing(self) -> str:
@@ -150,7 +151,13 @@ def parse(document: Any, read_at: datetime | None = None) -> Catalog:
         engines.append(Engine(e.engine, e.provider, e.has_known_models))
         if e.default_model:
             models[e.engine] = Model(
-                e.engine, e.provider, e.engine, "", ("classification",), hidden=e.engine in ALIASES
+                e.engine,
+                e.provider,
+                e.engine,
+                "",
+                ("classification",),
+                hidden=e.engine in ALIASES,
+                default_model=e.default_model,
             )
 
     seen: set[str] = set()
@@ -166,6 +173,12 @@ def parse(document: Any, read_at: datetime | None = None) -> Catalog:
                 if not source or source.provider != entry.provider:
                     raise BadCatalog(f"The gateway lists {entry.model} without a matching {engine} engine.")
                 row = _model(entry, use, engine, kind)
+                # The engine alone follows its classifier default. Keep that choice distinct
+                # from pinning the named model, even when they have the same price today.
+                if kind == "classification" and source.default_model == entry.model:
+                    models[engine] = replace(
+                        models[engine], input_per_1m=row.input_per_1m, output_per_1m=row.output_per_1m
+                    )
                 if kind == "completions":
                     row = replace(row, coding_output_limit=coding_limits.get(entry.model))
                 # Keep unpriced text visible to alerts, but never offer it through a second use as a classifier.
