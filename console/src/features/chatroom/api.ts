@@ -22,6 +22,7 @@ export interface Room {
   repos?: { repo_id: string; repo_name: string }[];
   agents_available: boolean;
   setup_failed?: boolean;
+  activity?: "no_run" | "waiting" | "no_report" | "pending" | "quiet" | "failed" | "unverified" | "answered" | null;
   enabled: boolean;
   generation: number;
   agents: Agent[];

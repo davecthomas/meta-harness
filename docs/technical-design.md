@@ -5350,7 +5350,8 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | An issue is split into parts, or its split is undone | `issue_split`, `issue_split_undone` | The Task Manager looks at the issue's stopped task. | The goal's owner, in Needs you. |
 | A goal changes or is met | `goal_changed`, `goal_met` | The goal turn starts a goal that waited on it. On `goal_changed`, the Task Manager holds or moves its tasks. | The goal's owner, in Needs you. The goal's owner, once, for their first goal met. The goal's owner, when a sysadmin stopped it. |
 | A goal starts or stops watching a label | `goal_watch_set` | The label watch looks for the label's new issues. | The goal's owner, in Needs you. |
-| A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
+| A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | On `plan_updated`, the Chatroom recovery checks for a new approach in the worker's plan. An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
+| A run reports work or ends | `issue_planned`, `plan_summarized`, `file_changed`, `review_submitted`, `pull_request_summary`, `attempt_finished` | The Chatroom recovery checks for new evidence the goal owner's architects can discuss. | Nobody. |
 | A change to Muxxy waits for approval, is approved or is sent back | `approval_waits`, `approval_given`, `approval_sent_back` | An answer moves the change in the same request. | Whoever may approve it, or its author once it is sent back, in Needs you. |
 | A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The server plan looks again. | Nobody. |
 | The kill switch goes on or off, or a deploy ends | `kill_switch_changed` | The Task Manager looks at each open task again. | Nobody. |
@@ -5366,7 +5367,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | Servers are added or removed | `machine_size_changed` | At its next timer turn, the server plan checks whether the work needs more or fewer. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
 | A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. | Nobody. |
 | A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
-| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: Chatroom recovery, admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, server look, shipped version. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, server look, shipped version. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 

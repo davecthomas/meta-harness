@@ -39,6 +39,34 @@ def queue(conn: Connection, room: dict, kind: str, key: str, seat: int | None, p
     )
 
 
+def queue_notes(conn: Connection, room: dict, reports: list[tuple[str, str]] | None = None) -> int:
+    """Reserve private notes and live reports by the same key. Only the speaker reads their verified text."""
+    if not room["enabled"]:
+        return 0
+    return conn.execute(
+        """INSERT INTO chatroom.chat_turn
+               (owner, id, trigger_key, generation, start_event_id, repo_id, source_key, kind, due_at)
+           SELECT r.owner, gen_random_uuid()::text, 'note:' || due.source_key, r.generation,
+                  r.start_event_id, r.repo_id, due.source_key, 'note', due.received_at
+           FROM chatroom.chat_run r JOIN (
+               SELECT start_event_id, start_event_id AS source_key, received_at
+               FROM chatroom.chat_note WHERE owner = %s AND state = 'pending'
+               UNION ALL
+               SELECT start_id, source_id, now() FROM unnest(%s::text[], %s::text[]) u(start_id, source_id)
+           ) due USING (start_event_id)
+           WHERE r.owner = %s AND r.generation = %s AND r.started_at >= %s
+           ON CONFLICT DO NOTHING""",
+        (
+            room["owner"],
+            [start for start, _ in reports or ()],
+            [key for _, key in reports or ()],
+            room["owner"],
+            room["generation"],
+            room["enabled_at"],
+        ),
+    ).rowcount
+
+
 def _slots(conn: Connection, owner: str, parent: dict, skip: str = "") -> tuple[int, list[int]]:
     """Count attempted automatic replies across consent changes, including silence and failed calls."""
     root = parent["root_id"]
@@ -125,12 +153,13 @@ def access(conn: Connection, t: dict) -> list[dict]:
         run = rows(
             conn,
             "SELECT r.repo_id, r.account_id, r.visibility FROM chatroom.chat_run r "
-            "JOIN chatroom.chat_note n USING (owner, start_event_id) "
-            "WHERE r.owner = %s AND r.start_event_id = %s AND r.generation = %s AND n.state = 'pending' "
+            "LEFT JOIN chatroom.chat_note n USING (owner, start_event_id) "
+            "WHERE r.owner = %s AND r.start_event_id = %s AND r.generation = %s AND (%s OR n.state = 'pending') "
             "AND r.task_id = %s AND r.run_id = %s AND r.role = %s AND r.repo_id = %s",
             owner,
             t["start_event_id"],
             t["generation"],
+            bool(t["report_key"]),
             t["task_id"],
             t["run_id"],
             t["role"],

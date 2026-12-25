@@ -337,8 +337,24 @@ const agents = [
 const active = { agents_available: true, enabled: true, agents };
 
 test("an empty room tells the owner that the architects can start on their own", async () => {
-  const service = show([], active);
+  const service = show([], { ...active, activity: "no_run" });
   expect(await screen.findByText(/You don't need to post first/)).toBeTruthy();
+  expect(screen.getByText(/hasn't connected to a task/)).toBeTruthy();
+  service.state.activity = "waiting";
+  await act(() => changed({ kinds: ["chatroom"] }));
+  expect(await screen.findByText(/following a task/)).toBeTruthy();
+  service.state.activity = "quiet";
+  await act(() => changed({ kinds: ["chatroom"] }));
+  expect(await screen.findByText(/chose not to post/)).toBeTruthy();
+  expect(screen.queryByText(/following a task/)).toBeNull();
+  expect(service.sends).toHaveLength(0);
+});
+
+test("the Agents panel shows a failed response even when older threads exist", async () => {
+  const service = show([entry], { ...active, activity: "failed" });
+  fireEvent.click(await screen.findByRole("button", { name: "Agents" }));
+  const panel = within(await screen.findByRole("dialog"));
+  expect(panel.getByText(/couldn't respond to the latest update/)).toBeTruthy();
   expect(service.sends).toHaveLength(0);
 });
 

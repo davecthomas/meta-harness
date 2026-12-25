@@ -33,8 +33,16 @@ def create_app(service_keys: dict[str, str] | None = None, lead: bool = False, f
                 passes.every(
                     "Chatroom recovery",
                     jobs.INTERVAL,
-                    jobs.resume,
-                    why="A missed wake, a lost announcement or an expired claim has no event.",
+                    jobs.follow,
+                    on=(
+                        "plan_updated",
+                        "issue_planned",
+                        "file_changed",
+                        "review_submitted",
+                        "pull_request_summary",
+                        "plan_summarized",
+                        "attempt_finished",
+                    ),
                 )
             )
         try:

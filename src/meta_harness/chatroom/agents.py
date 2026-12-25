@@ -55,6 +55,23 @@ def _pending(conn: Connection, owner: str) -> bool:
     )
 
 
+def _activity(conn: Connection, room: dict) -> str | None:
+    """Explain the latest run update without reading the note or exposing the task or provider's response."""
+    if not room["enabled"]:
+        return None
+    row = conn.execute(
+        """SELECT CASE WHEN t.state IN ('queued', 'claimed') THEN 'pending'
+                       WHEN t.outcome IS NOT NULL THEN t.outcome
+                       WHEN r.ended_at IS NULL THEN 'waiting'
+                       ELSE 'no_report' END
+             FROM chatroom.chat_run r LEFT JOIN chatroom.chat_turn t USING (owner, start_event_id)
+            WHERE r.owner = %s AND r.generation = %s AND r.started_at >= %s
+            ORDER BY coalesce(t.due_at, r.started_at) DESC, t.claimed_at DESC LIMIT 1""",
+        (room["owner"], room["generation"], room["enabled_at"]),
+    ).fetchone()
+    return row[0] if row else "no_run"
+
+
 def status(owner: str) -> dict:
     """Read the four permanent seats and the settings the owner would be confirming now."""
     settings = model.status(owner)
@@ -71,6 +88,7 @@ def status(owner: str) -> dict:
             "generation": room["generation"],
             "agents_available": True,
             "agents": agents,
+            "activity": _activity(conn, room),
             "setup_failed": failed,
             "problem": settings["problem"] or (SETUP_FAILED if failed else None),
         }
@@ -159,7 +177,7 @@ def _current(conn: Connection, t: dict) -> bool:
 
 def _finish(conn: Connection, t: dict, outcome: str) -> None:
     owner = t["owner"]
-    state = "skipped" if outcome == "failed" else "done"
+    state = "skipped" if outcome in ("failed", "unverified") else "done"
     conn.execute(
         "UPDATE chatroom.chat_turn SET state = %s, outcome = %s WHERE owner = %s AND id = %s",
         (state, outcome, owner, t["id"]),
@@ -170,7 +188,7 @@ def _finish(conn: Connection, t: dict, outcome: str) -> None:
             "WHERE owner = %s AND kind = 'name' AND state = 'queued'",
             (owner,),
         )
-    if t["kind"] == "note":
+    if t["kind"] == "note" and t["source_key"] == t["start_event_id"]:
         conn.execute(
             "UPDATE chatroom.chat_note SET state = %s, text = NULL WHERE owner = %s AND start_event_id = %s",
             (state, owner, t["start_event_id"]),
@@ -200,15 +218,7 @@ def _claim(owner: str, seen: list[str]) -> dict | None:
                     "UPDATE chatroom.chat_turn SET state = 'queued' WHERE owner = %s AND id = %s", (owner, held["id"])
                 )
         if len(voices.seats(conn, owner)) == 4:
-            conn.execute(
-                "INSERT INTO chatroom.chat_turn (owner, id, trigger_key, generation, start_event_id, repo_id, "
-                "source_key, kind, due_at) SELECT r.owner, gen_random_uuid()::text, 'note:' || r.start_event_id, "
-                "r.generation, r.start_event_id, r.repo_id, r.start_event_id, 'note', n.received_at "
-                "FROM chatroom.chat_run r JOIN chatroom.chat_note n USING (owner, start_event_id) "
-                "WHERE r.owner = %s AND r.generation = %s AND n.state = 'pending' AND r.started_at >= %s "
-                "ON CONFLICT DO NOTHING",
-                (owner, room["generation"], room["enabled_at"]),
-            )
+            turns.queue_notes(conn, room)
         jobs = turns.rows(
             conn,
             "UPDATE chatroom.chat_turn SET state = 'claimed', claimed_at = now(), attempts = attempts + 1 "
@@ -228,12 +238,16 @@ def _claim(owner: str, seen: list[str]) -> dict | None:
             run = turns.rows(
                 conn,
                 "SELECT n.text AS note, r.task_id, r.run_id, r.role, r.account_id, r.visibility "
-                "FROM chatroom.chat_run r JOIN chatroom.chat_note n USING (owner, start_event_id) "
+                "FROM chatroom.chat_run r LEFT JOIN chatroom.chat_note n "
+                "ON n.owner = r.owner AND n.start_event_id = r.start_event_id "
+                "AND n.start_event_id = %s AND n.state = 'pending' "
                 "WHERE r.owner = %s AND r.start_event_id = %s",
+                t["source_key"],
                 owner,
                 t["start_event_id"],
             )
             t.update(run[0])
+            t["report_key"] = t["source_key"] if t["note"] is None else ""
         return t
 
 
@@ -265,16 +279,18 @@ async def _name(t: dict, role: str) -> None:
 
 
 def _later(t: dict) -> None:
-    """Give evidence a chance to arrive, at most two minutes beyond the end of the attempt."""
+    """A private note can precede its evidence. A report we already saw may have been superseded."""
     with db.session() as conn:
         if not _current(conn, t):
             return
-        if conn.execute(
-            "SELECT 1 FROM chatroom.chat_run WHERE owner = %s AND start_event_id = %s "
-            "AND ended_at < now() - interval '2 minutes'",
-            (t["owner"], t["start_event_id"]),
-        ).fetchone():
-            _finish(conn, t, "failed")
+        if (
+            t["report_key"]
+            or conn.execute(
+                "SELECT 1 FROM chatroom.chat_run WHERE owner = %s AND start_event_id = %s AND ended_at < now() - %s",
+                (t["owner"], t["start_event_id"], notes.GRACE),
+            ).fetchone()
+        ):
+            _finish(conn, t, "unverified")
         else:
             conn.execute(
                 "UPDATE chatroom.chat_turn SET state = 'queued', claimed_at = NULL, due_at = now() "
@@ -283,16 +299,22 @@ def _later(t: dict) -> None:
             )
 
 
+async def _evidence(t: dict) -> list[dict]:
+    return await notes.evidence(t["owner"], t["start_event_id"], report_key=t["report_key"])
+
+
 async def _speak(t: dict, role: str) -> None:
     owner = t["owner"]
     evidence = []
     if t["kind"] == "note":
-        evidence = await notes.evidence(owner, t["start_event_id"])
+        evidence = await _evidence(t)
         if not evidence:
             _later(t)
             return
         t["repo_name"] = evidence[0]["repo_name"]
         t["title"] = evidence[0].get("task", "")
+        if t["report_key"]:
+            t["note"] = evidence[0]["text"]
         if not t["note"] or any(s[k] != t[k] for s in evidence for k in ("role", "task_id", "run_id")):
             raise errors.NotNow()
         scope_keys = ("start_event_id", "repo_id", "account_id", "visibility")
@@ -325,7 +347,7 @@ async def _speak(t: dict, role: str) -> None:
             fields[key] = await model.prepare(fields[key])
         tools.check_text(fields)
         if t["kind"] == "note":
-            latest = await notes.evidence(owner, t["start_event_id"])
+            latest = await _evidence(t)
             if any(s not in latest for s in cited):
                 raise errors.NotNow()
         await _access(scopes)
