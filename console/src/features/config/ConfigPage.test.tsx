@@ -309,12 +309,13 @@ test("unchecking a model in use offers one replacement for the draft and keeps o
   const dialog = within(await screen.findByRole("dialog", { name: "This model is in use" }));
   expect(dialog.getByText(/Plan a goal, tier standard/)).toBeTruthy();
   expect(box.checked).toBe(true);
-  const pick = await dialog.findByLabelText("Replace with");
+  const pick = await dialog.findByRole("combobox", { name: "Replace with" });
   expect(preview).toHaveBeenCalledWith({ model: old, document: draft });
   const apply = dialog.getByRole("button", { name: "Replace everywhere" }) as HTMLButtonElement;
   expect(apply.disabled).toBe(true);
-  fireEvent.click(pick);
-  fireEvent.click(await screen.findByRole("option", { name: next }));
+  fireEvent.focus(pick);
+  fireEvent.change(pick, { target: { value: "gpt" } });
+  fireEvent.click(await dialog.findByRole("option", { name: next, hidden: true }));
   fireEvent.click(apply);
   await waitFor(() => expect(box.checked).toBe(false));
   expect(preview).toHaveBeenLastCalledWith({ model: old, replacement: next, document: draft });

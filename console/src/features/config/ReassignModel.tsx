@@ -41,7 +41,7 @@ export function ReassignModel({ model, staging, catalog, jobs, onClose }: {
           !available.length ? <Text role="alert">No active model fits every use. Allow another provider or change the assignments separately.</Text> :
           <>
             <Group gap={4} wrap="nowrap" align="end">
-              <Select label="Replace with" placeholder="Pick a model" searchable flex={1} miw={0}
+              <Select label="Replace with" placeholder="Pick a model" searchable flex={1} miw={0} comboboxProps={{ withinPortal: false }}
                 value={next?.name ?? null} disabled={change.busy} onChange={(value) => { change.clear(); setPicked(value); }}
                 data={available.map(({ name }) => ({ value: name, label: document.allowed.includes(name) ? name : `${name} · Adds to allowed models` }))}
                 nothingFoundMessage="No matching models" />
