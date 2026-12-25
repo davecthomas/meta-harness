@@ -3,8 +3,11 @@
 Part 2 of 2. It needs Part 1, [Global AI catalog](ai-model-catalog.md), built first: the gateway's catalog kept in
 `config.model_catalog`, and the one allowed list.
 
-Providers withdraw models. Muxxy tells a sysadmin before one it uses stops working, suggests the replacement, and
-swaps it everywhere in one save.
+Providers withdraw models. The page lists each allowed model that is deprecated or sunsetted. A model that is not
+allowed is not listed. For each row, the sysadmin picks a replacement that is not deprecated and not sunsetted. One
+save applies the rows they filled in.
+
+Sunsetted means the sunset date has passed (`overdue`) or the provider has withdrawn the model (`retired`).
 
 ## Why
 
@@ -75,7 +78,8 @@ date calls for one.
 ### 2. The replacement panel
 
 AI models shows **Models to replace** at the top, above Allowed models. It has one row for each allowed model that is
-`deprecated`, `overdue` or `retired`. So each need opens a page with its row.
+deprecated or sunsetted. A deprecated or sunsetted model that is not allowed has no row. So each need opens a page
+with its row.
 
 | Column | What it shows |
 |---|---|
@@ -88,9 +92,10 @@ AI models shows **Models to replace** at the top, above Allowed models. It has o
 Amounts use `display.money` (`console/src/display.ts`). An embedding model shows its input price only. Dates in
 "Stops working" use `display.date` from `console/src/display.ts`.
 
-- **What the select offers:** every active model in the catalog that can do all the work the old one does, the
-  gateway's replacement first and marked "suggested". It includes models that are not allowed yet, since a replacement
-  often isn't. With no suggestion, nothing is picked and the row says "Pick a model".
+- **What the select offers:** every model in the catalog that is not deprecated and not sunsetted, and that can do all
+  the work the old one does. The gateway's replacement is first and marked "suggested" only when it is one of those.
+  A deprecated or sunsetted suggestion is not offered and is not picked. The list includes models that are not allowed
+  yet, since a replacement often isn't. With no suggestion, nothing is picked and the row says "Pick a model".
 - **"Keep for now"** is also a choice, for a model that is `deprecated` or `overdue`.
 - **A model nothing uses** starts on "Remove from allowed".
 - **One button, "Replace models",** saves every row that has a choice other than Keep for now. It is off while no row
@@ -182,7 +187,8 @@ console/src/features/help/topics.ts, deploy/shipped_models.py, .github/workflows
   and none for `unlisted`. When the event service refuses the event, the next turn sends it again.
 - The needs list has one need for each model in the order above, none at 31 days and one at 30. A person who can't
   change AI models gets none. It clears once the model is replaced.
-- Each need has a row in the panel.
+- Each need has a row in the panel. A deprecated or sunsetted model that is not allowed has no row. A deprecated
+  replacement is not in the select.
 - `replaced`: a model in two jobs, a tier and a classifier is swapped in each place, and the profile and timeout stay.
   A list that has both keeps the first. A tier keeps two pairs that differ only in profile. An unused model leaves
   `allowed`.

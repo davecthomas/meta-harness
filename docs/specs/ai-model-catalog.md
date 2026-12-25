@@ -3,9 +3,14 @@
 Part 1 of 2. [AI model deprecation alerts and replacements](ai-model-replacements.md) is Part 2 and needs this built
 first.
 
-A sysadmin opens models from any provider in one place. Every job, coding tier and classifier then picks from that one
-list. What exists, what it costs and whether its provider still serves it come from the HTTP Gateway, the service that
-makes the calls.
+A sysadmin sees every provider, and every model of a kind Muxxy uses. Muxxy uses text, embeddings, speech and
+classifiers. It leaves the other kinds out.
+
+The sysadmin turns a provider off, and none of its models stay allowed. For a provider left on, they check models one
+by one. Each provider has Select all and Deselect all.
+
+Every job, coding tier and classifier then picks from that one list. What exists, what it costs and whether its
+provider still serves it come from the HTTP Gateway, the service that makes the calls.
 
 ## Why
 
@@ -190,30 +195,36 @@ others. It fills each job's list from the models that job uses. A rollback to it
 
 ### 5. The page
 
-Configuration, AI models starts with **Allowed models**, above Models for each job.
+Configuration, AI models starts with **Allowed models**, above Models for each job. The page lists only the kinds
+Muxxy uses. A video model, or any other kind, is not on it.
 
-- One row for each provider, by name: Anthropic, Google, OpenAI, and any other the catalog has models for. Each row is
-  a searchable multi-select of that provider's models.
-- A classifier engine that can run its own default model is an option in its provider's row: "OpenAI Decisions, its
-  default model". The shipped classifier is one of these.
-- An engine whose models the catalog can't know has a row where the name is typed. A typed name is offered only to
+- One block for each provider, by name: Anthropic, Google, OpenAI, and any other the catalog has models for.
+- Each block has a switch. Off clears every model of that provider. On shows its models, each with a checkbox.
+- **Select all** checks every model in that block. **Deselect all** clears them and turns the switch off.
+- The page stores no separate provider flag. A provider is on when at least one of its models is allowed.
+- Turning a provider off, or clearing a model a job still uses, is refused until that job names another allowed model.
+  The reason names the job.
+- The model list can be searched. A classifier engine that can run its own default model is a checkbox in its
+  provider's block: "OpenAI Decisions, its default model". The shipped classifier is one of these.
+- An engine whose models the catalog can't know has a block where the name is typed. A typed name is offered only to
   the classifiers.
-- An option shows the model's name, what it does when that is not text (`embeddings`, `speech`, `classifier`), and its
+- A checkbox shows the model's name, what it does when that is not text (`embeddings`, `speech`, `classifier`), and its
   price: "$4.00 in, $20.00 out per 1M tokens". An embedding model shows its input price only. A deprecated one adds
-  "deprecated, stops working Jan 22, 2027". A retired one is not offered. Prices use `display.money` and dates use
-  `display.date` (`console/src/display.ts`). The examples are the en-US reading.
-- A chosen model that is deprecated, retired or not in the gateway's list says so on its chip.
-- Under the rows: "Every job, tier and classifier below picks from these models."
+  "deprecated, stops working Jan 22, 2027". A retired one is not offered, so Select all cannot turn it on. Prices use
+  `display.money` and dates use `display.date` (`console/src/display.ts`). The examples are the en-US reading.
+- A chosen model that is deprecated, retired or not in the gateway's list says so beside its checkbox.
+- Under the blocks: "Every job, tier and classifier below picks from these models."
 - The refusal reasons about the list show under it (`staging.ts` gains the target `allowed`).
 - The allowed lists on each job, each tier and the classifiers are gone. Every picker offers the allowed models that
   can do its work. The page stops reading `known` and `router_known` from `GET /v1/config/ai-models`. `page()` keeps
   each job's name and what it does. The pickers use `GET /v1/config/catalog` and `allowed`.
-- A person who can read the page and not change it sees the same rows, read-only.
+- A person who can read the page and not change it sees the same blocks, read-only. The switches and the Select all
+  and Deselect all buttons do nothing.
 
 `GET /v1/config/catalog` serves the kept catalog, its versions and `read_at`. It joins `OPEN_CONFIG`, as the lists it
 replaces are open to every user.
 
-Help's "For the sysadmin: AI models" (`console/src/features/help/topics.ts`) describes the one list.
+Help's "For the sysadmin: AI models" (`console/src/features/help/topics.ts`) describes the provider switches and the one list.
 
 ## Order
 
@@ -264,5 +275,6 @@ zero-cost check serves the same one.
   chat starts, and a call fails with the existing no-model message.
 - A guard test fails any module that imports `ai_api_unified.pricing` or reads `/v1/catalog`, except `catalog.py`, and
   `config/models.py` and `costs/compare.py` for Other harnesses. `classifiers.py` is not an exception.
-- Console: the rows group by provider, a job's picker offers only allowed models of its kind, a retired or unpriced
-  model is never offered, and no per-job allowed list is drawn.
+- Console: the blocks group by provider. The switch, Select all and Deselect all change that provider's checkboxes. A
+  job's picker offers only allowed models of its kind. A retired model, an unpriced model, and a kind Muxxy does not
+  use are never offered. No per-job allowed list is drawn.
