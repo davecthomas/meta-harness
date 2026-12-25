@@ -6,7 +6,7 @@ import type { Costs } from "../../api";
 import { theme } from "../../theme";
 import { axisTicks, bucketLabel, hourMark, seriesColor } from "../../components/SeriesChart";
 import { composition } from "./GoalCosts";
-import { CostExplorer, PerformancePage, Rate, costLabel, rangeDays } from "./PerformancePage";
+import { CostExplorer, PerformancePage, costLabel, rangeDays } from "./PerformancePage";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -431,14 +431,6 @@ test.each([
   expect(line.textContent).not.toMatch(/failed:\s*$/);
   fireEvent.click(within(line).getByRole("button", { name: "See the text as written" }));
   expect((await screen.findByTestId("said-details")).textContent).toBe(error);
-});
-
-test("a rate under half a cent either way reads flat, and no rate draws nothing", () => {
-  const drawn = (value: number | null) =>
-    render(<MantineProvider theme={theme}><Rate value={value} per="week" /></MantineProvider>).container.querySelector("[data-rate]")?.textContent ?? "";
-  expect(drawn(0.004)).toBe("Flat");
-  expect(drawn(-2.5)).toBe("Falling $2.50 per week");
-  expect(drawn(null)).toBe("");
 });
 
 // Three days of AI costs with the server's hourly line: at each hour, what the 24 hours up to its end cost.

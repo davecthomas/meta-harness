@@ -2,9 +2,9 @@
 how many runs they all hold (docs/technical-design.md, Scale and cost).
 
     GET /v1/costs/scale       each number of added servers with its run slots and cost, from the last 7 days' costs, how
-                              many servers the work needs (sizing.py), where adding and removing them stands
-                              (autoscale.py), the memory the runs used (vm_use.memory) and the servers added and removed
-                              (resizes.py)
+                              many servers the work needs (sizing.py), how much room the busiest of the last days
+                              left free (headroom.py), where adding and removing servers stands (autoscale.py), the
+                              memory the runs used (vm_use.memory) and the servers added and removed (resizes.py)
     GET /v1/costs/scale/now   what fills the VM now (vm_use.now), apart from the rest because it changes with every
                               task, and the rest is slow to work out
     GET /v1/costs/scale/servers  each server, its task sandboxes in use and what waits for one (server_use.py)
@@ -258,9 +258,9 @@ def _by_servers(there: Fleet, other: Decimal, tasks: int | None, wanted: int | N
 
 def answer(conn: psycopg.Connection, now: datetime, delivered: Callable[[date, date], int | None]) -> dict[str, Any]:
     """What GET /v1/costs/scale serves: the model of each number of added servers, each day's demand and how many servers
-    it calls for (sizing.py), where adding and removing them stands, the memory the runs used over those days, and the
-    servers added and removed."""
-    from meta_harness.costs import autoscale, fleet, resizes, sizing, vm_use
+    it calls for (sizing.py), how much room the busiest of the last days left free (headroom.py), where adding and
+    removing servers stands, the memory the runs used over those days, and the servers added and removed."""
+    from meta_harness.costs import autoscale, fleet, headroom, resizes, sizing, vm_use
 
     by = sizing.rule()
     days = sizing.read_days(conn, by, now.date())
@@ -268,6 +268,8 @@ def answer(conn: psycopg.Connection, now: datetime, delivered: Callable[[date, d
     return {
         **model(conn, now.date(), delivered, fleet.read(conn, now), plan["servers_wanted"] if plan else None),
         "demand": sizing.demand(conn, by, days),
+        # Against the limit the page's count of the sandboxes in use reads, so both say the same room.
+        "headroom": headroom.of(days, vm_use.limit(), by.spare_percent),
         "plan": plan,
         "autoscale": autoscale.served(conn, now),
         "memory": vm_use.memory(conn, days[0].day),
