@@ -1,6 +1,6 @@
 // Created by the meta-harness in run t-fc9eba5bd270:run-1 on harness:pi-careful/claude:claude-opus-5-5.
 
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { Footer, FOOTER_LOGO_HEIGHT } from "./Footer";
@@ -59,4 +59,37 @@ test("without the version the footer asks for none", () => {
   expect(within(screen.getByTestId("footer")).getByRole("img", { name: "Muxxy" })).toBeTruthy();
   expect(screen.queryByTestId("version")).toBeNull();
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("the footer names the gateway that runs and its library, each linked to its release", async () => {
+  vi.stubGlobal("fetch", (url: string) =>
+    url === "/v1/version/gateway" ? respond({ gateway: "3.2.0", library: "4.22.0" }) : respond({ version: "0.21.1", commit: null }),
+  );
+
+  renderFooter();
+
+  const versions = await screen.findByTestId("gateway-version");
+  expect(versions.textContent).toBe("Gateway v3.2.0 · ai-api-unified v4.22.0");
+  expect(within(versions).getByRole("link", { name: "v3.2.0" }).getAttribute("href")).toBe(
+    "https://github.com/davecthomas/ai-api-unified-http/releases/tag/v3.2.0",
+  );
+  expect(within(versions).getByRole("link", { name: "v4.22.0" }).getAttribute("href")).toBe(
+    "https://github.com/davecthomas/ai-api-unified/releases/tag/v4.22.0",
+  );
+});
+
+test.each([
+  ["cannot be read", () => respond({ detail: "the HTTP Gateway did not answer" }, 502), null],
+  ["is not set up", () => respond({ gateway: null, library: null }), null],
+  ["does not name its library", () => respond({ gateway: "3.2.0", library: null }), "Gateway v3.2.0"],
+])("when the gateway %s, the footer shows Muxxy's version and only what is known", async (_why, answer, shown) => {
+  const asked = vi.fn(answer);
+  vi.stubGlobal("fetch", (url: string) => (url === "/v1/version/gateway" ? asked() : respond({ version: "0.21.1", commit: null })));
+
+  renderFooter();
+
+  expect((await screen.findByTestId("version")).textContent).toBe("v0.21.1");
+  await waitFor(() => expect(asked).toHaveBeenCalled());
+  if (shown) expect((await screen.findByTestId("gateway-version")).textContent).toBe(shown);
+  else expect(screen.queryByTestId("gateway-version")).toBeNull();
 });

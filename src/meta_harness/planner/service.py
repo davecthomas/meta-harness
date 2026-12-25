@@ -204,7 +204,7 @@ from meta_harness.planner import (
     shipped,
     filings,
 )
-from meta_harness.planner import muxxy_devs
+from meta_harness.planner import gateway_version_api, muxxy_devs
 from meta_harness.planner import milestones, notices
 from meta_harness.planner import refs as ref_rule
 from meta_harness.planner import pickup_api, plan_waits
@@ -4300,6 +4300,7 @@ def create_app(
     narratives.register(app, operator, load, narratives.Narratives(tasks, events, narrative_writer))
     needs.register(app, operator, tasks, events)
     outside_api.register(app, operator, tasks)
+    gateway_version_api.register(app, operator, gateway_transport)
 
     async def start_goal(fields: dict, who: str, record: start_items.Record) -> dict:
         """Creates a goal as POST /v1/goals does, for one started from another goal's items."""
