@@ -121,16 +121,22 @@ def _proposal(conn: Connection, owner: str, parent: dict) -> dict | None:
     return found[0] if found else None
 
 
-def invite(conn: Connection, owner: str, entry: dict, *, successor: bool = False) -> None:
-    """Invite a named speaker or reserve one automatic slot. Prose never requests a turn."""
+def invite(conn: Connection, owner: str, entry: dict, *, successor: bool = False, ask_any: bool = False) -> None:
+    """Invite the speaker the owner asked for or reserve one automatic slot. Prose never requests a turn.
+
+    With ask_any, the agent the owner replied to answers. For any other message the model picks who does.
+    """
     room = store.lock(conn, owner)
     if not room["enabled"] or len(voices.seats(conn, owner)) != 4:
         return
     pair = entry.get("pair")
     if (pair and pair.get("stopped_at")) or entry["kind"] == "decision":
         return
-    if not entry.get("seat") and entry.get("ask") and entry["kind"] == "message":
-        queue(conn, room, "direct", f"direct:{entry['id']}", entry["ask"], entry)
+    if not entry.get("seat") and (entry.get("ask") or ask_any) and entry["kind"] == "message":
+        seat = entry["ask"]
+        if not seat and entry["parent_id"]:
+            seat = store.get(conn, owner, entry["parent_id"])["seat"]
+        queue(conn, room, "direct", f"direct:{entry['id']}", seat, entry)
         return
     if not successor and entry["kind"] == "message" and (not pair or entry.get("parent_id")):
         return

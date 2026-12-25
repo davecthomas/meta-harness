@@ -154,10 +154,10 @@ async def configure(
     return status(owner)
 
 
-def invite(conn: Connection, owner: str, entry: dict) -> None:
+def invite(conn: Connection, owner: str, entry: dict, *, ask_any: bool = False) -> None:
     """Called only in the transaction adding a new human entry."""
     if entry.get("seat") is None:
-        turns.invite(conn, owner, entry)
+        turns.invite(conn, owner, entry, ask_any=ask_any)
 
 
 def _current(conn: Connection, t: dict) -> bool:
@@ -370,7 +370,10 @@ async def _job(t: dict, role: str) -> None:
         else:
             await _speak(t, role)
     except Exception as err:  # A provider, writing check or database error may contain the private text.
-        log.warning("Chatroom %s failed: %s", t["kind"], type(err).__name__, extra={"problem": "work"})
+        failure = type(err).__name__
+        if isinstance(err, tools.Rejected):
+            failure = f"{failure} ({err.reason})"
+        log.warning("Chatroom %s failed: %s", t["kind"], failure, extra={"problem": "work"})
         with db.session() as conn:
             if _current(conn, t):
                 _finish(conn, t, "failed")

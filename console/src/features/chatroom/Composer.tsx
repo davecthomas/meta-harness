@@ -1,4 +1,4 @@
-import { Button, Checkbox, Group, Radio, Select, Stack, Text, Textarea, TextInput } from "@mantine/core";
+import { Button, Group, Radio, Select, Stack, Text, Textarea, TextInput } from "@mantine/core";
 import { IconSend } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
@@ -9,6 +9,9 @@ import { number } from "../../display";
 import { chatroomApi as api, type Entry, type PostKind, type Room, type Verdict } from "./api";
 
 export const kinds = { message: "Message", insight: "Insight", proposal: "Proposal", decision: "Decision" };
+// The two choices in "Reply from" beside the agents' names. Every name starts with a capital, so none matches.
+const ANY = "any";
+const NOBODY = "nobody";
 const textLabels = { message: "Message", insight: "What did you learn?", proposal: "What do you recommend?" };
 export const choicesUnavailable = "Muxxy couldn't load the choices. Type a value or try again.";
 
@@ -23,7 +26,9 @@ export interface Draft {
   evidence: string;
   alternative: string;
   why: string;
-  asking: boolean;
+  // Whether the message asks for a reply. Null until its author chooses or writes: it asks when an agent can reply.
+  asking: boolean | null;
+  // The agent asked by name. Empty asks any agent.
   agent: string;
   verdict?: Verdict;
 }
@@ -31,7 +36,7 @@ export interface Draft {
 export function blank(repo = "", kind: PostKind = "message"): Draft {
   return {
     request: crypto.randomUUID(), kind, repo, text: "", subject: "", category: "", topic: "",
-    evidence: "", alternative: "", why: "", asking: false, agent: "",
+    evidence: "", alternative: "", why: "", asking: null, agent: "",
   };
 }
 
@@ -70,13 +75,13 @@ export function Composer({ room, repos, draft, edit, done, cancel, parent, reply
   const repo = draft.repo;
   const stale = root && !!repo && repos && !repos.includes(repo);
   const staleCategory = root && !!draft.category && !room.categories.includes(draft.category);
-  const asking = kind === "message" && draft.asking;
+  const asking = kind === "message" && (draft.asking ?? allowed);
   const unavailable = asking && !allowed;
   const agent = asking && allowed ? room.agents.find((a) => a.name === draft.agent) : null;
-  const label = asking ? "Question" : textLabels[kind];
+  const label = asking && draft.agent ? "Question" : textLabels[kind];
   const errors = {
     repo: root && (!repo.trim() || stale) ? stale ? "No longer available" : "Choose a listed repo." : undefined,
-    agent: asking && !agent ? draft.agent ? "No longer available" : "Choose a listed agent." : undefined,
+    agent: unavailable || (asking && draft.agent && !agent) ? "No longer available" : undefined,
     subject: root ? fieldError(draft.subject, "Subject", 80, true) : undefined,
     category: staleCategory ? "No longer available" : undefined,
     topic: root ? fieldError(draft.topic, "Topic", 60, true) : undefined,
@@ -91,8 +96,8 @@ export function Composer({ room, repos, draft, edit, done, cancel, parent, reply
     setConfirm(valid);
   };
   const action = kind === "insight" ? "Save insight" : kind === "proposal" ? "Post proposal" : asking ? agent ? `Ask ${agent.name}` : "Ask an agent" : parent ? "Post reply" : "Post";
-  const says = agent
-    ? `Ask ${agent.name} for one reply? This counts toward both Agent Chat limits.`
+  const says = asking
+    ? `Ask ${agent?.name ?? "an agent"} for one reply? This counts toward both Agent Chat limits.`
     : "Add this to your room? You can reply later but can't edit it." + (allowed && kind !== "message" ? " Agent replies count toward both Agent Chat limits." : "");
   useEffect(() => {
     if (reply) input.current?.focus();
@@ -107,7 +112,7 @@ export function Composer({ room, repos, draft, edit, done, cancel, parent, reply
       ...(kind === "insight" ? { evidence: draft.evidence.trim() } : {}),
       ...(kind === "proposal" ? { alternative: draft.alternative.trim(), replaces_id: replace ? parent : undefined } : {}),
       ...(kind !== "message" ? { why: draft.why.trim() } : {}),
-      ...(agent ? { ask: agent.seat } : {}),
+      ...(agent ? { ask: agent.seat } : asking ? { ask_any: true } : {}),
     }, draft.request));
     setCheck(false);
     done(entry);
@@ -139,7 +144,10 @@ export function Composer({ room, repos, draft, edit, done, cancel, parent, reply
       </Group>
       {reply && <Text className="chat-quote" size="sm" lineClamp={2}>{reply.text}</Text>}
       {kind === "message" && allowed && (
-        <Checkbox label="Ask an agent" checked={asking} onChange={(e) => edit({ asking: e.currentTarget.checked })} />
+        <Select label="Reply from" searchable allowDeselect={false}
+          data={[{ value: ANY, label: "Any agent" }, ...room.agents.map((a) => ({ value: a.name, label: `${a.name} · ${a.voice}` })), { value: NOBODY, label: "Nobody" }]}
+          value={asking ? draft.agent || ANY : NOBODY} error={errors.agent}
+          onChange={(value) => value && edit({ asking: value !== NOBODY, agent: value === ANY || value === NOBODY ? "" : value })} />
       )}
       {unavailable && (
         <Group gap="xs">
@@ -147,10 +155,8 @@ export function Composer({ room, repos, draft, edit, done, cancel, parent, reply
           <Button variant="default" size="xs" onClick={() => edit({ asking: false, agent: "" })}>Keep as a message</Button>
         </Group>
       )}
-      {asking && allowed && <Select label="Agent" searchable data={room.agents.map((a) => ({ value: a.name, label: `${a.name} · ${a.voice}` }))}
-        value={draft.agent || null} onChange={(value) => edit({ agent: value ?? "" })} error={(check || !!draft.agent) && errors.agent} />}
       <Textarea ref={input} label={label} minRows={root ? 4 : 2} maxRows={6} autosize value={draft.text}
-        onChange={(e) => edit({ text: e.currentTarget.value })} error={(check || draft.text) && errors.text} />
+        onChange={(e) => edit({ text: e.currentTarget.value, ...(asking ? { asking } : {}) })} error={(check || draft.text) && errors.text} />
       {kind === "insight" && <Textarea label="Evidence" value={draft.evidence} onChange={(e) => edit({ evidence: e.currentTarget.value })} error={(check || draft.evidence) && errors.evidence} />}
       {kind === "proposal" && <Textarea label="Alternative" value={draft.alternative} onChange={(e) => edit({ alternative: e.currentTarget.value })} error={(check || draft.alternative) && errors.alternative} />}
       {kind !== "message" && <Textarea label={kind === "proposal" ? "Why" : "Why it matters"} value={draft.why} onChange={(e) => edit({ why: e.currentTarget.value })} error={(check || draft.why) && errors.why} />}

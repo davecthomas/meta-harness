@@ -35,6 +35,7 @@ class Room:
         self.owner = f"trestle.{uuid4().hex}@example.org"
         self.settings = {"model": MODEL, "day": {}, "month": {}, "problem": None}
         self.calls: list[tuple[str, dict]] = []
+        self.schemas: list[dict] = []
         self.answers: list[dict] = []
         self.evidence: dict[str, list[dict]] = {}
         self.during: Callable[[], Awaitable[None]] | None = None
@@ -45,6 +46,7 @@ class Room:
         assert owner == owners.asking() == self.owner and confirmed_model == MODEL
         data = json.loads(prompt)
         self.calls.append((repo, data))
+        self.schemas.append(schema)
         if action := self.during:
             self.during = None
             await action()
@@ -93,7 +95,9 @@ class Room:
             }
         ]
 
-    def post(self, text: str, kind: str = "message", scope: dict = TICKETS, **fields: object) -> dict:
+    def post(
+        self, text: str, kind: str = "message", scope: dict = TICKETS, *, ask_any: bool = False, **fields: object
+    ) -> dict:
         with db.session() as conn:
             entry = store.append(
                 conn,
@@ -106,10 +110,11 @@ class Room:
                     "why": outbound.trusted("One receipt per ticket.") if kind != "message" else "",
                     "evidence": outbound.trusted("See the retry test.") if kind == "insight" else "",
                     "alternative": outbound.trusted("Retry once.") if kind == "proposal" else "",
+                    "ask_any": ask_any,
                     **fields,
                 },
             )
-            agents.invite(conn, self.owner, entry)
+            agents.invite(conn, self.owner, entry, ask_any=ask_any)
             return entry
 
     def get(self, entry: dict) -> dict:
@@ -124,6 +129,7 @@ class Room:
         await self.run()
         assert len(agents.status(self.owner)["agents"]) == 4
         self.calls.clear()
+        self.schemas.clear()
 
 
 @pytest.fixture
@@ -206,7 +212,7 @@ async def test_direct_questions_go_first_without_inviting_a_reply_to_a_plain_mes
     room.post("Quill, look here.")
     question = room.post("What happens to a receipt?", ask=4)
     assert room.get(question)["reply_state"] == "pending"
-    room.answers = [REPLY]
+    room.answers = [{**REPLY, "seat": 1, "why": "A message has no reason.", "subject": "Receipts"}]
     await room.run()
     await room.run()
     assert len(room.calls) == 2 and room.calls[0][1]["seat"] == 4
@@ -214,7 +220,36 @@ async def test_direct_questions_go_first_without_inviting_a_reply_to_a_plain_mes
         original, reply = store.entries(conn, room.owner, thread_of=question["id"])["entries"]
         assert original["reply_state"] == "answered"
         assert (reply["seat"], reply["parent_id"], reply["text"]) == (4, question["id"], REPLY["text"])
+        assert reply["why"] == "" and reply["subject"] is None
     assert room.prepared == [REPLY["text"]]
+
+
+@pytest.mark.db
+async def test_the_model_picks_who_answers_a_plain_message_unless_it_replies_to_an_agent(room: Room) -> None:
+    await room.enable()
+    message = room.post("A receipt can arrive late.", ask_any=True)
+    assert (room.get(message)["reply_state"], room.get(message)["reply_seat"]) == ("pending", None)
+    room.answers = [{**REPLY, "seat": 3}]
+    await room.run()
+    [(_, data)] = room.calls
+    assert "seat" not in data and data["parent"] == 1 and data["sources"][0]["text"] == message["text"]
+    assert (room.get(message)["reply_state"], room.get(message)["reply_seat"]) == ("answered", 3)
+    with db.session() as conn:
+        _, answer = store.entries(conn, room.owner, thread_of=message["id"])["entries"]
+    assert (answer["seat"], answer["parent_id"]) == (3, message["id"])
+
+    follow_up = room.post("In the printer's log.", parent_id=answer["id"], ask_any=True)
+    assert room.get(follow_up)["reply_seat"] == 3
+    room.answers = [{**REPLY, "text": "Which line of the log?", "seat": 1}]
+    await room.run()
+    assert room.calls[1][1]["seat"] == 3
+    with db.session() as conn:
+        assert store.entries(conn, room.owner, thread_of=message["id"])["entries"][-1]["seat"] == 3
+
+    correction = room.post("I meant the queue's log.", parent_id=follow_up["id"], ask_any=True)
+    await room.run()
+    assert len(room.calls) == 3 and "seat" not in room.calls[2][1]
+    assert (room.get(correction)["reply_state"], room.get(correction)["reply_seat"]) == ("quiet", None)
 
 
 @pytest.mark.db
@@ -433,6 +468,7 @@ async def test_verified_notes_open_then_join_one_ordinary_thread_once_per_start(
     await room.run()
     assert len(room.calls) == 2
     assert room.calls[0][1]["matches"] == []
+    assert room.schemas[0]["properties"]["tool"]["enum"] == ["quiet", "chat_post"]
     assert room.calls[0][1]["sources"][0]["number"] == 1
     assert len(room.calls[0][1]["speakers"]) == 4
     room.note("second", "reviewer")
@@ -441,6 +477,7 @@ async def test_verified_notes_open_then_join_one_ordinary_thread_once_per_start(
     await room.run()
     assert len(room.calls) == 4 and len(room.calls[2][1]["matches"]) == 1
     assert room.calls[2][1]["matches"][0]["eligible"] == [3, 4]
+    assert room.schemas[2]["properties"]["parent"]["enum"] == [1]
     with db.session() as owned:
         entries = store.entries(owned, room.owner)["entries"]
         reply = entries[0]
@@ -526,25 +563,104 @@ def test_only_numbered_sources_that_fit_the_prompt_can_be_cited() -> None:
         invitation.read({**REPLY, "sources": [len(sent) + 1]})
 
 
+def test_a_note_can_join_only_a_thread_with_an_eligible_speaker() -> None:
+    threads = [{"text": "Two tickets", "eligible": []}, {"text": "Late receipt", "eligible": [2]}]
+
+    def invitation(*matches: dict) -> tools.Invitation:
+        made = tools.Invitation([{"seat": 2}, {"seat": 3}], None, "Lost receipt", [{"text": "file"}], list(matches))
+        assert len(json.loads(made.request()[0])["matches"]) == len(matches)
+        return made
+
+    closed, one = invitation(threads[0]), invitation(*threads)
+    assert closed.schema()["properties"]["tool"]["enum"] == ["quiet", "chat_post"]
+    assert "parent" not in closed.schema()["properties"]
+    assert one.schema()["properties"]["tool"]["enum"] == ["quiet", "chat_reply", "chat_post"]
+    assert one.schema()["properties"]["parent"]["enum"] == [2]
+    reply = {**REPLY, "seat": 2, "note_type": "question", "parent": 2}
+    fields = one.read({**reply, "subject": "Receipts", "category": "Testing", "topic": "Printing"})
+    assert fields == {"kind": "message", "text": REPLY["text"], "seat": 2, "note_type": "question"}
+    for made, change, reason in (
+        (closed, {"parent": 1}, "tool"),
+        (one, {"parent": 1}, "parent"),
+        (one, {"parent": True}, "parent"),
+        (one, {"seat": 3}, "seat"),
+    ):
+        with pytest.raises(tools.Rejected) as rejected:
+            made.read({**reply, **change})
+        assert rejected.value.reason == reason
+
+
+def _without(answer: dict, *keys: str) -> dict:
+    return {k: v for k, v in answer.items() if k not in keys}
+
+
 @pytest.mark.parametrize(
-    "change",
+    ("answer", "reason"),
     [
-        {"kind": "decision"},
-        {"sources": [0]},
-        {"sources": [2]},
-        {"sources": [True]},
-        {"owner": "other"},
-        {"kind": "proposal"},
-        {"category": "Other"},
-        {"note_type": "question"},
-        {"subject": "a" * 81},
-        {"seat": 5},
+        ({**OPENING, "kind": "decision"}, "kind"),
+        ({**OPENING, "sources": [0]}, "sources"),
+        ({**OPENING, "sources": [2]}, "sources"),
+        ({**OPENING, "sources": [True]}, "sources"),
+        ({**OPENING, "owner": "other"}, "fields"),
+        ({**OPENING, "kind": "proposal"}, "fields"),
+        (_without(OPENING, "why"), "fields"),
+        (_without(OPENING, "seat"), "fields"),
+        (_without(OPENING, "tool"), "fields"),
+        ({**OPENING, "category": "Other"}, "category"),
+        ({**OPENING, "note_type": "question"}, "note_type"),
+        ({**OPENING, "parent": 1}, "parent"),
+        ({**OPENING, "subject": "a" * 81}, "length"),
+        ({**OPENING, "text": "I agree."}, "agreement"),
+        ({**OPENING, "kind": "proposal", "alternative": OPENING["text"]}, "alternative"),
+        ({**OPENING, "kind": "message", "note_type": "question"}, "question"),
+        ({**OPENING, "seat": 5}, "seat"),
+        ({**OPENING, "seat": 1}, "seat"),
+        ({**OPENING, "text": ["private words"]}, "fields"),
     ],
 )
-def test_the_model_cannot_expand_an_invitation(change: dict) -> None:
+def test_the_model_cannot_expand_an_invitation(answer: dict, reason: str) -> None:
     invitation = tools.Invitation([{"seat": 2}], None, note="Lost receipt", sources=[{"text": "file"}])
-    with pytest.raises(errors.OutsideError):
-        invitation.read({**OPENING, **change})
+    with pytest.raises(tools.Rejected) as rejected:
+        invitation.read(answer)
+    assert rejected.value.reason == reason and str(rejected.value) == ""
+
+
+@pytest.mark.parametrize(
+    ("seat", "answer", "kept"),
+    [
+        (2, {**REPLY, "why": "x", "alternative": "x", "note_type": "question", "seat": 1}, {"seat": 2}),
+        (2, {**REPLY, "subject": "x", "category": "Testing", "topic": "x"}, {"seat": 2}),
+        (2, {**REPLY, "ask": 1}, {"seat": 2, "ask": 1}),
+        (None, {**REPLY, "seat": 1}, {"seat": 1}),
+        (
+            2,
+            {**REPLY, "kind": "insight", "why": "Fewer reprints.", "alternative": "x", "ask": 1},
+            {"kind": "insight", "why": "Fewer reprints.", "seat": 2},
+        ),
+        (2, {"tool": "quiet", "text": "Nothing to add."}, None),
+    ],
+)
+def test_a_field_the_choice_has_no_use_for_is_dropped(seat: int | None, answer: dict, kept: dict | None) -> None:
+    fields = tools.Invitation([{"seat": 1}, {"seat": 2}], seat, sources=[{"text": "file"}]).read(answer)
+    assert fields == (None if kept is None else {"kind": "message", "text": REPLY["text"], **kept})
+
+
+@pytest.mark.parametrize(
+    ("seat", "change", "reason"),
+    [
+        (2, {"parent": 2}, "parent"),
+        (2, {"tool": "chat_post"}, "parent"),
+        (2, {"ask": 2}, "ask"),
+        (2, {"ask": 1, "text": "Check the log."}, "question"),
+        (None, {}, "fields"),
+        (None, {"seat": 3}, "seat"),
+    ],
+)
+def test_a_reply_keeps_its_parent_and_never_asks_its_own_seat(seat: int | None, change: dict, reason: str) -> None:
+    invitation = tools.Invitation([{"seat": 1}, {"seat": 2}], seat, sources=[{"text": "file"}])
+    with pytest.raises(tools.Rejected) as rejected:
+        invitation.read({**REPLY, **change})
+    assert rejected.value.reason == reason
 
 
 def test_bad_name_pool_fails_by_filename(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

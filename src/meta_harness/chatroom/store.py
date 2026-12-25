@@ -113,7 +113,7 @@ PUBLIC = """
            run.task_id, run.role AS source_role, run.run_id,
            answer.id AS settled_by, successor.id AS replaced_by, other.id AS target_replaced_by,
            pair.first_id, pair.second_id, pair.second_repo_id, pair.second_repo_name, pair.stopped_at,
-           reply.reply_state
+           reply.reply_state, reply.reply_seat
       FROM chatroom.chat_entry e
       JOIN chatroom.chat_entry root ON (root.owner, root.id) = (e.owner, e.root_id)
       LEFT JOIN chatroom.chat_run run ON (run.owner, run.start_event_id) = (e.owner, e.start_event_id)
@@ -124,11 +124,12 @@ PUBLIC = """
       LEFT JOIN chatroom.chat_entry other ON (other.owner, other.replaces_id) = (e.owner, e.replaces_id)
            AND other.verdict = 'accept'
       LEFT JOIN LATERAL (
-        SELECT CASE WHEN state IN ('queued', 'claimed') THEN 'pending' ELSE outcome END AS reply_state
+        SELECT CASE WHEN state IN ('queued', 'claimed') THEN 'pending' ELSE outcome END AS reply_state,
+               seat AS reply_seat
           FROM chatroom.chat_turn
          WHERE owner = e.owner AND parent_id = e.id AND kind = 'direct'
          LIMIT 1
-      ) reply ON e.ask IS NOT NULL
+      ) reply ON true
 """
 
 
@@ -251,8 +252,10 @@ def _post(fields: dict) -> dict:
         raise errors.YoursToFix("Choose a listed kind.")
     if fields.get("category") and fields["category"] not in CATEGORIES:
         raise errors.YoursToFix("Choose a listed category.")
-    if fields.get("ask") is not None and kind != "message":
+    if (fields.get("ask") is not None or fields.get("ask_any")) and kind != "message":
         raise errors.YoursToFix("Post a message to ask an agent.")
+    if fields.get("ask") is not None and fields.get("ask_any"):
+        raise errors.YoursToFix("Choose either one agent or any agent.")
     if fields.get("replaces_id") and kind != "proposal":
         raise errors.YoursToFix("Post a proposal to change a decision.")
     if fields.get("parent_id") and any(fields.get(k) for k in ("subject", "category", "topic")):
@@ -338,7 +341,8 @@ def append(conn: Connection, owner: str, fields: dict) -> dict:
     if previous := _retry(conn, owner, request_id, post):
         return get(conn, owner, previous)
     seats = [s for s in (post["seat"], post["ask"]) if s is not None]
-    if seats:
+    ask_any = fields.get("ask_any")
+    if seats or ask_any:
         complete = conn.execute("SELECT count(*) FROM chatroom.chat_seat WHERE owner = %s", (owner,)).fetchone()
         if not room["enabled"] or complete != (4,) or any(type(s) is not int or not 1 <= s <= 4 for s in seats):
             raise errors.YoursToFix("Choose a listed agent.")
@@ -347,7 +351,7 @@ def append(conn: Connection, owner: str, fields: dict) -> dict:
         parent = _row(conn, owner, post["parent_id"])
         if any(parent[k] != post[k] for k in ("repo_id", "account_id", "visibility")):
             raise errors.YoursToFix("Reply in the original repo.")
-        if parent["stopped_at"] and (post["seat"] or post["ask"]):
+        if parent["stopped_at"] and (post["seat"] or post["ask"] or ask_any):
             raise errors.NotNow(STOPPED)
         post["root_id"] = parent["root_id"]
     if post["replaces_id"] and _target(conn, owner, post)["replaced_by"]:
