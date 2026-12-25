@@ -5806,7 +5806,8 @@ both raises an error.
   - The states are Ready, Starting, Updating, Finishing its tasks, Not answering and Not ready (`servers.shown`). Ready
     follows the rule that gives runs a server (`servers._takes`). A look that failed and a task sandbox that did not
     start keep new runs off a server for a while. Muxxy handles both by itself, so the page shows neither. A server
-    whose looks have all failed for a minute reads Not answering.
+    whose looks have all failed for a minute reads Not answering. One that is to go reads To be removed once it holds no
+    task.
   - Only a reader of the users gets the tasks: one row for each task sandbox in use, what waits for one, and why a
     server is not ready. Others get the blocks and their counts. What waits is in the order the scheduler starts it
     (`admission.fair_order`): the first 50, with how many wait in all.

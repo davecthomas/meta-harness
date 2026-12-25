@@ -29,6 +29,8 @@ const STATES: Record<ServerState, { state: State; said: string }> = {
   not_answering: { state: "attention", said: "Not answering" },
   not_ready: { state: "warn", said: "Not ready" },
 };
+// One that is to go, and holds no task any more.
+const EMPTIED = { state: "info", said: "To be removed" } as const;
 
 // The buttons need where adding and removing servers stands (autoscale). onStarted: told why GitHub started no deploy for
 // a press, "" when it did. onChangeLimit: opens the limit's field.
@@ -58,7 +60,7 @@ export function ScaleServers({ autoscale, onStarted, onChangeLimit }: Changes) {
 function ServerBlock({ server, autoscale, onStarted }: { server: TaskServer } & Pick<Changes, "autoscale" | "onStarted">) {
   // The run whose box and row are lit, while the pointer or the keyboard is on either.
   const [lit, setLit] = useState<string | null>(null);
-  const { state, said } = STATES[server.state];
+  const { state, said } = server.state === "finishing" && !server.in_use ? EMPTIED : STATES[server.state];
   // A reader who is sent no reason can do nothing about it, so for them no state is drawn as a warning.
   const icon = server.why === undefined && state !== "good" ? "info" : state;
   const runs = server.runs ?? [];

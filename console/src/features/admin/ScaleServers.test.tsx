@@ -55,15 +55,16 @@ test("each server says its name, its state, how many of its task sandboxes are i
   expect(screen.queryByTestId("scale-waiting"), "nothing waits").toBeNull();
 });
 
-test.each<[ServerState, string, string, string]>([
-  ["ready", "", "Ready", "good"],
-  ["starting", "", "Starting", "info"],
-  ["updating", "", "Updating", "info"],
-  ["finishing", "", "Finishing its tasks", "info"],
-  ["not_answering", "", "Not answering", "attention"],
-  ["not_ready", "its disk is almost full", "Not ready: its disk is almost full.", "warn"],
-])("a server that is %s says so", async (state, why, said, icon) => {
-  await show({ servers: [server({ state, why })], waiting: [] });
+test.each<[ServerState, number, string, string, string]>([
+  ["ready", 0, "", "Ready", "good"],
+  ["starting", 0, "", "Starting", "info"],
+  ["updating", 0, "", "Updating", "info"],
+  ["finishing", 2, "", "Finishing its tasks", "info"],
+  ["finishing", 0, "", "To be removed", "info"],
+  ["not_answering", 0, "", "Not answering", "attention"],
+  ["not_ready", 0, "its disk is almost full", "Not ready: its disk is almost full.", "warn"],
+])("a server that is %s, with %i of its task sandboxes in use, says so", async (state, in_use, why, said, icon) => {
+  await show({ servers: [server({ state, in_use, why })], waiting: [] });
   const label = screen.getByTestId("server-state");
   expect([label.textContent, label.dataset.state]).toEqual([said, icon]);
 });
