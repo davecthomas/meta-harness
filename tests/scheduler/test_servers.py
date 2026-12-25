@@ -208,6 +208,37 @@ def test_a_policy_under_the_servers_room_counts_the_runs_of_a_server_being_remov
     assert servers.places(held, 3).free == 1, "three at once is three, wherever they are"
 
 
+@pytest.mark.parametrize("first_run", [False, True])
+async def test_a_run_lands_on_no_server_that_was_to_go_since_the_pass_picked_it(repo, goals, monkeypatch, first_run):  # noqa: F811
+    """A person pressed Remove, or auto-scaling asked for fewer, between the pass's look and the slot it gave."""
+    tasks = Tasks()
+    admission, started = _admission(tasks, goals, max_running=9)
+    task_id = await _in_flight(tasks, admission, started, repo, "g-ana")
+    _server(ONE)
+    name = "keep" if first_run else "give"
+    real = getattr(slots, name)
+
+    def removed_first(run_id: str, server: str = CONTROL) -> Any:
+        assert server == ONE, "the pass picked it"
+        with db.connect(autocommit=True) as conn:
+            servers.keep_only(conn, ())
+        return real(run_id, server)
+
+    if first_run:
+        task_id = tasks.add(repo, goal_id="g-ana", paths=["docs"])
+    else:
+        assert _run(task_id, 2) is False
+    with monkeypatch.context() as pressed:
+        pressed.setattr(slots, name, removed_first)
+        await admission.pass_once()
+    run = 1 if first_run else 2
+    assert _run(task_id, run) is False, "it waits on"
+    with db.connect(autocommit=True) as conn:
+        assert servers.emptied(conn), "so the deploy may remove the server"
+    await admission.pass_once()
+    assert _on(f"{task_id}:run-{run}") == CONTROL
+
+
 def test_a_main_server_that_is_not_ready_takes_a_run_only_when_no_other_can():
     _server(CONTROL, room=2, address=None, ready=False)
     _server(ONE, room=1)
