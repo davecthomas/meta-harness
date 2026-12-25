@@ -9,8 +9,8 @@ classifiers. It leaves the other kinds out.
 The sysadmin turns a provider off, and none of its models stay allowed. For a provider left on, they check models one
 by one. Each provider has Select all and Deselect all.
 
-A save cannot leave a required kind with no model. Muxxy needs at least one text model, one embedding model, one
-voice model and one classifier.
+Muxxy needs at least one text model, one embedding model, one voice model and one classifier. A sysadmin cannot
+turn off the last usable model of any of those kinds.
 
 Every job, coding tier and classifier then picks from that one list. What exists, what it costs and whether its
 provider still serves it come from the HTTP Gateway, the service that makes the calls.
@@ -101,10 +101,10 @@ A new module, `src/meta_harness/config/catalog.py`, is where Muxxy learns which 
   `why`: the gateway sends no event when a deploy replaces it. A deploy swaps the gateway before it starts the new
   planner, so each gateway update is read as soon as the planner leads. The read goes through
   `remote.connect("gateway", ...)`.
-- **A bad answer never replaces a good one.** The pass keeps the last row when the gateway can't be reached or
-  refuses, or when the answer has no model for text, embeddings or speech. Those are the kinds the jobs use
-  (`Job.catalog`). A first answer that lacks one of them is not stored. The pass records its failure as every pass
-  does.
+- **A bad answer never replaces a good one.** The pass keeps the last row if the gateway fails or omits any
+  required kind: text, embeddings, speech or classification. It records the failure even on the first read, when
+  there is no row to keep. A catalog that reports a retirement still counts as complete, even for the last model
+  of a kind. Muxxy needs that news to warn the sysadmin.
 - **Each good answer updates `read_at`,** the same answer included. The page says when the list was last read once
   that is more than a day ago.
 - **An event when it changes.** The pass emits `model_catalog_changed` (version 1: `service_version`,
@@ -116,7 +116,7 @@ A new module, `src/meta_harness/config/catalog.py`, is where Muxxy learns which 
 
 | Reader | What it reads | With nothing kept |
 |---|---|---|
-| `config/ai_models.py` `known_for`, `known_for_tiers`, `known_classifiers` | What a job, tier or classifier may name | A save checks only that a name reads `<engine>:<model>`. The pickers say the list couldn't be read, and take a typed name |
+| `config/ai_models.py` `known_for`, `known_for_tiers`, `known_classifiers` | What a job, tier or classifier may name | Keep the saved choices. The page says why it cannot check changes. A sysadmin can draft a typed name but cannot save model changes until the first complete read. |
 | `chatroom/model.py` `_valid` | Whether a model does the kind of work Agent Chat needs. One the catalog lacks passes | It checks the shape of the name and that people can hold a key for its provider |
 
 - **Agent Chat never stops for the catalog.** Its startup check reads the shipped order for shape alone, since a
@@ -151,7 +151,10 @@ away.
 
 ```json
 {
-  "allowed": ["claude:claude-opus-5-5", "openai-responses:gpt-6-sol", "openai:text-embedding-3-small", "openai-decisions"],
+  "allowed": [
+    "claude:claude-opus-5-5", "openai-responses:gpt-6-sol", "openai:text-embedding-3-small",
+    "openai-realtime:gpt-realtime-2.1", "openai-decisions"
+  ],
   "router": {"classifier": {}, "tiers": []},
   "jobs": {"plan": {"profile": "pi-plan", "models": ["claude:claude-opus-5-5"]}}
 }
@@ -170,14 +173,16 @@ away.
   - the save adds a name to `allowed` that is retired or not in the catalog. An engine whose models the catalog can't
     know, such as `openai-compatible`, takes any name. That name is a classifier model, and the wrong kind for every
     other job.
-  - a required kind would have no allowed model left. "Muxxy needs at least one embedding model. Leave one on." The
-    same sentence names text, voice or classifiers. Voice is the `speech` catalog. A model counts for each kind it
-    does. A deprecated model counts. A retired model does not. With no catalog kept, this check waits, because the
-    kinds are not known yet.
-- **A retired model already in use never blocks another change.** A sysadmin who must turn off a job or drop a failing
-  provider can save that at once. `ai_models.check` compares the document with the active version. `store.check` and
-  `store.rollback` pass that version in. `others` stays the other kinds' documents, as it does now. Make active is
-  refused only when the version being activated uses a retired model the active version does not already use.
+  - a change removes the last usable model of a required kind from `allowed`. Name each kind the change would
+    leave without a model: "Muxxy needs at least one embedding model. Leave one on."
+  - the sysadmin changes model choices before Muxxy has a complete catalog to check them against.
+- **Check the whole change.** `ai_models.check` compares the active and proposed lists against the same kept
+  catalog. `store.check` and `store.rollback` pass in the active version. Save, Make active and Part 2's Replace
+  models all use this check. A model counts for each kind Muxxy can use it for. Deprecated models count;
+  retired models do not. A sysadmin can add one model and remove another in the same save.
+- **A provider can retire the last model of a kind.** Show which kind needs a replacement. A sysadmin can fix
+  one kind at a time or change an unrelated job. No change may leave another kind without its last usable model
+  or give a retired model a new use.
 - **A model missing from the catalog is not retired.** The gateway runs a model its library doesn't list, and refuses
   only a retired one. After an older gateway comes back, a model in use can be missing from its list. It keeps
   working, and the page marks it "Not in the gateway's list".
@@ -211,8 +216,9 @@ Muxxy uses. A video model, or any other kind, is not on it.
 - The page stores no separate provider flag. A provider is on when at least one of its models is allowed.
 - Turning a provider off, or clearing a model a job still uses, is refused until that job names another allowed model.
   The reason names the job.
-- The last allowed model of a required kind cannot be cleared. Turning that provider off, Deselect all, or clearing
-  that checkbox leaves it on and shows the reason under the list. The save refuses the same change.
+- Check the result of a provider switch, Deselect all or a single checkbox against the whole list. If it would
+  remove the last usable model of any required kind, leave the selection unchanged and say why under the list.
+  This also covers clearing several models of the same kind at once.
 - The model list can be searched. A classifier engine that can run its own default model is a checkbox in its
   provider's block: "OpenAI Decisions, its default model". The shipped classifier is one of these.
 - An engine whose models the catalog can't know has a block where the name is typed. A typed name is offered only to
@@ -265,13 +271,14 @@ zero-cost check serves the same one.
 
 - The pass keeps a new catalog and emits the event once. The event's schema is registered in
   `tests/events/registered_schemas.json` and is not changed later. The same answer again emits nothing and moves
-  `read_at`. An unreachable gateway, a refusal, and an answer with no text, embedding or speech model each leave the
-  kept row as it was. A first answer that lacks one of those kinds is not stored.
+  `read_at`. An unreachable gateway, a refusal or a missing required kind (including classification) leaves the
+  kept row as it was. The pass rejects an incomplete first answer. It accepts a complete catalog even when the
+  provider has retired the last voice model.
 - A save that adds a retired model, uses a model that is not allowed, or uses one of the wrong kind is refused, and
   the reason names the job. A deprecated model saves.
-- A save that leaves no text model, no embedding model, no voice model or no classifier is refused, and the reason
-  names the kind. A retired model does not count as that one. A deprecated model does. With nothing kept, the check
-  waits.
+- Save and Make active refuse to drop the last usable text model, embedding model, voice model or classifier.
+  Each reason names the kind. A retired model does not count. A deprecated model does. A swap that keeps all
+  four kinds passes.
 - With a retired model already in use, a save that changes another job passes. A save that adds the retired model to
   another job doesn't. Make active of a version that uses a retired model the active version does not use is refused.
   Make active of a version that uses only that same retired model passes.
@@ -282,13 +289,13 @@ zero-cost check serves the same one.
 - A document that lacks a job Muxxy added later reads with that job's default models allowed.
 - A document in the new shape passes the check of the release before this one: a recorded copy of that release's
   `upgraded` reads it.
-- With nothing kept, a save with well-formed names passes, the pickers take a typed name, and Agent Chat starts and
-  answers.
+- Before the first complete read, the page accepts a draft. Neither a save nor Make active can change the saved
+  models. Agent Chat starts and answers. After a failed refresh, saves still use the last complete catalog.
 - With a shipped Agent Chat model retired, chat starts, and answers on a saved list that is good. With nothing saved,
   chat starts, and a call fails with the existing no-model message.
 - A guard test fails any module that imports `ai_api_unified.pricing` or reads `/v1/catalog`, except `catalog.py`, and
   `config/models.py` and `costs/compare.py` for Other harnesses. `classifiers.py` is not an exception.
 - Console: the blocks group by provider. The switch, Select all and Deselect all change that provider's checkboxes. A
   job's picker offers only allowed models of its kind. A retired model, an unpriced model, and a kind Muxxy does not
-  use are never offered. No per-job allowed list is drawn. Clearing the last model of a required kind leaves it on
-  and shows the reason.
+  use are never offered. No per-job allowed list is drawn. A checkbox cannot clear the last usable model.
+  When one provider has both remaining voice models, neither Off nor Deselect all clears the block. Both say why.
