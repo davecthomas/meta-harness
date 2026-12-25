@@ -21,7 +21,7 @@ model. The rest of the deploy goes ahead.
 
 ## When a model needs replacing
 
-`catalog.standing(name)` answers one of these for a model, from the kept catalog and today's date:
+`catalog.standing(name)` answers one of these for a model, from the kept catalog and today's UTC date:
 
 | Standing | When |
 |---|---|
@@ -31,8 +31,8 @@ model. The rest of the deploy goes ahead.
 | `retired` | The catalog lists it as retired |
 | `unlisted` | The catalog lacks it |
 
-`overdue` is not `retired`, since providers move dates. The library listed one Google image model as ending on October
-2, 2026, and a later release lists March 15, 2027. So a passed date makes the alert urgent and refuses nothing.
+`overdue` is not `retired`, since providers move dates. The library listed `gemini-2.5-flash-image` as ending on
+October 2, 2026, and library 4.22.0 lists March 15, 2027. So a passed date makes the alert urgent and refuses nothing.
 
 `unlisted` is not `retired` either: the gateway still runs such a model. It raises no alert, and the page marks it.
 
@@ -49,15 +49,16 @@ engine's default model. The library picks that one, so it never needs replacing 
 in-use model with the last one it told. When it is worse, the pass sends `model_standing_changed` (version 1: `model`,
 `standing`, `was`, `sunset_date`, `replacement`, `used_by`).
 
-- A new table, `config.model_told` (`model`, `standing`, `told_at`), holds the last standing told. It starts empty, so
-  a model that is already deprecated when this ships gets its notice.
+- A new table, `config.model_told` (`model`, `standing`, `told_at`), holds the last standing told. `model` is the
+  primary key. It starts empty, so a model that is already deprecated when this ships gets its notice.
 - The pass compares every hour, since a sunset date can pass with no new catalog.
 - It sends with `EventClient.append`, which fails when the event service doesn't take the event, and writes the row
   after that. A crash between the two can repeat a notice, and never loses one.
 - A better standing, or `unlisted`, sends nothing.
 
 A new entry in `informs.BUILDERS` turns the event into an Inbox item for every sysadmin, with `notify` on:
-"claude-opus-4-5 stops working on Jan 22, 2027. Plan a goal and the complex tier use it." It links to AI models.
+"claude-opus-4-5 stops working on Jan 22, 2027. Plan a goal and the complex tier use it." It links to AI models. The
+date is written with `display.date` in `src/meta_harness/display.py`.
 
 **A need when it's time to act.** Each in-use model gets one need (`actions.for_models`) while it is:
 
@@ -69,9 +70,10 @@ A new entry in `informs.BUILDERS` turns the event into an Inbox item for every s
   it."
 
 They come in that order. The action is `replace_model`, its `ASKS` label is "Replace the model", and its button opens
-AI models at the panel below. Only a person who can change AI models gets it. The planner's `watch` pass already reads
-the needs on a pace, so a model that reaches its last 30 days shows with no event. The need goes when no job uses the
-model.
+AI models at the panel below. `needs.gather_both` calls `actions.for_models`, and the held-gateway need reads the
+`next` row. Only a person who can change the `ai_models` area gets it. The 30 days are UTC days. Dates in the need
+are written with that same helper. The planner's `watch` pass already reads the needs on a pace, so a model that reaches
+its last 30 days shows with no event. The need goes when no job uses the model.
 
 A deprecated model with no date, or with more than 30 days left, has the notice and the panel, and no need. The notice
 stays in the Inbox for a week. After that the panel still shows the model, and a need comes when its standing or its
@@ -93,6 +95,9 @@ AI models shows **Models to replace** at the top, above Allowed models. It has o
 | Replace with | A select, with the gateway's replacement already picked |
 | Price per 1M tokens | Now, and after: "$5.00 in, $25.00 out → $4.00 in, $20.00 out" |
 
+Amounts use `display.money` (`console/src/display.ts`). An embedding model shows its input price only. Dates in
+"Stops working" use `display.date` from `console/src/display.ts`.
+
 - **What the select offers:** every active model in the catalog that can do all the work the old one does, the
   gateway's replacement first and marked "suggested". It includes models that are not allowed yet, since a replacement
   often isn't. With no suggestion, nothing is picked and the row says "Pick a model".
@@ -104,11 +109,12 @@ AI models shows **Models to replace** at the top, above Allowed models. It has o
   has one. A row with no pick stays as it is and stops nothing.
 - Rows sort as the needs do, then by date.
 
-`GET /v1/config/ai-models` serves the rows as `to_replace`, so the page works out nothing by itself. A person who can
-only read the page sees the rows and no button.
+`GET /v1/config/ai-models` gains `to_replace` on the response `page()` already returns, and keeps each job's name and
+what it does. The page works out no row by itself. A person who can only read the page sees the rows and no button.
 
 **The save.** `POST /v1/config/ai-models/replace` takes `{"replacements": {"<old>": "<new>", "<unused>": null}}`. It
-needs the change level on `ai_models`. The server makes the change, so it always starts from the active version:
+needs the change level on `ai_models`. The path stays under `/v1/config/ai-models`, which is already that area. The
+server makes the change, so it always starts from the active version:
 
 1. `store.change`, a new function, takes the kind's lock, reads the active version, applies the change, runs the
    checks a save runs, and inserts one version. Its note reads "Replaced claude-opus-4-5 with claude-opus-5-5." Two
@@ -122,8 +128,8 @@ needs the change level on `ai_models`. The server makes the change, so it always
 3. The answer is the saved version. A refusal lists each reason beside the row it is about, and saves nothing. For
    example, `one_provider` refuses a swap that leaves a pull request with no second model of its author's provider.
 
-The change is one version with a `config_changed` event, so Make active on the version before undoes it. When that
-would bring back a retired model, the check refuses it.
+The change is one version with a `config_changed` event, so Make active on the version before undoes it. That is
+refused only when it would use a retired model the active version does not already use, as Part 1's check does.
 
 With changes staged on the page, the button first asks to save or discard them, as Make active does.
 
@@ -163,9 +169,12 @@ Before Muxxy moves to a new gateway, it checks that gateway's catalog against th
   the database doesn't answer, the update logs a warning and moves to the new gateway. A broken check must not hold a
   gateway back.
 - **The `next` row never goes stale.** An update that finds the gateway unchanged deletes it, such as after someone
-  reverts `gateway.ref`. The catalog pass deletes it once the running gateway is that version.
+  reverts `gateway.ref`. The catalog pass deletes it once the running catalog's `service_version` equals the next
+  row's.
 
 A pull request that needs something only a new gateway has must merge once that gateway runs, as Part 1's order does.
+A run that has already started on a model the new gateway retires fails that call once the new gateway is in. The
+hold does not cover it.
 
 A model the current gateway refuses too is no reason to wait: it already fails, and its need already says so. A model
 the new catalog lacks is no reason either, since the gateway still runs it.
@@ -215,8 +224,10 @@ console/src/features/help/topics.ts, deploy/shipped_models.py, deploy/vm/boot.sh
 
 ## Tests
 
-- `standing` for each row of its table, with the date the day before, the day of and the day after a sunset. With
+- `standing` for each row of its table, with the UTC date the day before, the day of and the day after a sunset. With
   nothing kept, no model has one.
+- `model_standing_changed` is registered in `tests/events/registered_schemas.json`, and its fields are not changed
+  later.
 - The pass sends one event for a model already deprecated on its first turn, one when it becomes overdue with no new
   catalog, and one when it is retired. It sends none on a turn that changes nothing, none for a model nothing uses,
   and none for `unlisted`. When the event service refuses the event, the next turn sends it again.
