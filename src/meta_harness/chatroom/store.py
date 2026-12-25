@@ -26,6 +26,7 @@ CHANGED = "This thread changed. Read the latest replies or decision before you r
 REPLACED = "A newer decision stands. You can still decline this proposal or propose a change to the new decision."
 REUSED = "This post already exists. Start a new post to change the text."
 STOPPED = "Agents can no longer read this comparison."
+NO_REPLIES = "Agent replies are off. Post without a reply, or turn agents on."
 
 
 def _owner(conn: Connection, owner: str) -> None:
@@ -344,7 +345,11 @@ def append(conn: Connection, owner: str, fields: dict) -> dict:
     ask_any = fields.get("ask_any")
     if seats or ask_any:
         complete = conn.execute("SELECT count(*) FROM chatroom.chat_seat WHERE owner = %s", (owner,)).fetchone()
-        if not room["enabled"] or complete != (4,) or any(type(s) is not int or not 1 <= s <= 4 for s in seats):
+        ready = room["enabled"] and complete == (4,)
+        if ask_any and not ready:
+            # Nobody was chosen, so "choose a listed agent" would say nothing they can do.
+            raise errors.YoursToFix(NO_REPLIES)
+        if not ready or any(type(s) is not int or not 1 <= s <= 4 for s in seats):
             raise errors.YoursToFix("Choose a listed agent.")
     parent = None
     if post["parent_id"]:

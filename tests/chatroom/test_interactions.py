@@ -114,7 +114,8 @@ def test_a_plain_message_buys_one_reply_only_when_it_asks_any_agent(
 ) -> None:
     plain = {k: v for k, v in QUESTION.items() if k != "ask"}
     asking = {**plain, "ask_any": True, "request_id": "any"}
-    assert client.post(f"{URL}/entries", json=asking).status_code == 422
+    off = client.post(f"{URL}/entries", json=asking)
+    assert off.status_code == 422 and off.json()["detail"] == store.NO_REPLIES
     _enable(client, speakers)
     insight = {**asking, "kind": "insight", "evidence": "Retry test", "why": "Print once."}
     for refused, says in (({**asking, "ask": 3}, "one agent or any agent"), (insight, "Post a message")):
