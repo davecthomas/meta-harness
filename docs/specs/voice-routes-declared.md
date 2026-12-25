@@ -39,18 +39,21 @@ words belong beside the route, so a change to the route changes them, and CI has
       the console keeps now (`AT_ONCE` in `console/src/features/speech/spoken.ts`).
     - `question`: a route that saves nothing though its method isn't GET, such as drafting a goal from a spec.
       Muxxy calls it to answer, never as a change.
-    - `admin`: only a sysadmin may call it, when the route checks that inside its own code. A route that has
-      the `admin` dependency, or a path under `/v1/sysadmin`, is a sysadmin's anyway, and needs no flag.
+    - `admin`: only a sysadmin may call it, when the route checks that inside its own code. A route whose row in
+      `access_levels.py` makes it a sysadmin's is one anyway, and needs no flag. A path under `/v1/sysadmin` is
+      not enough, since some of them answer other users with their own row.
   - `Unspoken(why)`: a route a person can call but shouldn't use by voice, such as signing in, the talk
     socket itself, or a file upload. `why` is one sentence for a reader of the code.
   - `route(entry)`: what a route passes as `openapi_extra`, so the entry is part of the route's declaration:
     `@app.post("/v1/goals/{goal_id}/pause", openapi_extra=spoken.route(PAUSE))`. The entry may be a constant
     beside the route, so a long one doesn't crowd the decorator.
   - `entries(app)`: the spoken entries of an app's routes, each with its id, method, path, `says`, phrases,
-    inputs, whether it changes anything (any method but GET) and whether only a sysadmin may call it. The id is
+    inputs, whether it changes anything (any method but GET) and whether only a sysadmin may call it, from its row
+    in `access_levels.py` or its `admin` flag. The id is
     the service and the route's function name, such as `planner.pause`.
 - **A route a person can call** is any route that doesn't have the `service_only` or `service` dependency. This
-  rule is deliberately wide: a route that only services call is marked as one already.
+  rule is deliberately wide. A route that only services call but lacks that dependency, such as `GET /v1/payer`
+  or `POST /v1/slots`, is `Unspoken` and says so.
 - **`GET /v1/spoken`** on the planner, the task service, the scheduler and the event service answers
   `{hash, entries}`. `entries` holds that service's spoken entries; an `Unspoken` route and a route with no
   words yet are left out. `hash` is a hash of the entries, so a reader can tell when they changed. Any caller
@@ -60,15 +63,16 @@ words belong beside the route, so a change to the route changes them, and CI has
     routes still to describe;
   - an entry with fewer than three phrases or more than six, an empty `says`, or a phrase longer than 80
     characters;
-  - a phrase that names an id, a path, a link or a branch, by the patterns `talk_tools.py` keeps out of answers;
+  - a phrase that names an id, a path with a slash, a link starting `http` or a branch name, by patterns
+    that `spoken.py` holds;
   - a phrase two entries share, across every service;
   - an input named for a path parameter the route doesn't have, or a path parameter for a goal or a task that no
-    input names.
+    input names. One `repo` input covers both `{owner}` and `{name}`.
 - **The lists of routes still to describe.** This spec adds, for each group of route files, a list of the routes
   that have no words yet, one line each as `METHOD path`. Each list sits in `tests/spoken_waiting/`:
   - `planner_service.txt`: the routes in `planner/service.py`.
-  - `planner_parts.txt`: the routes in the planner's goal, plan and issue modules.
-  - `planner_admin.txt`: the routes in the planner's people, keys, costs and health modules.
+  - `planner_parts.txt`: the routes in the planner modules `voice-routes-planner-parts.md` names.
+  - `planner_admin.txt`: the routes in the modules `voice-routes-planner-admin.md` names.
   - `tasks_and_others.txt`: the routes of the task service, the scheduler, the event service and the edge.
 
   A list only shrinks. The test fails a route on a list that now has words, so the line comes off in the same
@@ -87,7 +91,7 @@ tests/test_spoken_routes.py, tests/spoken_waiting, tests/outbound/test_fixed_str
 
 - A route with `Spoken` is in its service's `GET /v1/spoken`, with its id, method, path, phrases and inputs.
 - An `Unspoken` route and a route on a waiting list are not.
-- A route with the `admin` dependency, or under `/v1/sysadmin`, is marked as a sysadmin's in its entry.
+- A route that `access_levels.py` makes a sysadmin's, or with the `admin` flag, is marked as a sysadmin's in its entry.
 - The hash changes when an entry's words change, and stays the same when nothing changed.
 - The route test fails a new route with no words, a route on a list that now has words, a phrase two entries
   share, and an entry with two phrases.
