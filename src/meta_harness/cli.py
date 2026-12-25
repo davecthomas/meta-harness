@@ -710,16 +710,16 @@ def _send_what_changed(events: Any) -> None:
 )
 def scheduler_drain(state: str, reason: str | None, minutes: int | None) -> None:
     """Start or end a deploy's drain: no new task starts, and the task sandboxes alive finish. A deploy that replaces
-    the server drains first (deploy/vm/drain.sh), and the new server's boot ends it. A drain a person set is left as it
+    the main server drains first (deploy/vm/drain.sh), and the new one's boot ends it. A drain a person set is left as it
     is."""
     from meta_harness.scheduler import drain
     from meta_harness.scheduler.admission import kill_switch
 
     events = clients.events("scheduler")
     if state == "on":
-        drain.start(events, reason or "a deploy replaces the server", minutes)
+        drain.start(events, reason or "a deploy replaces the main server", minutes)
     else:
-        drain.end(events, reason or "the server started")
+        drain.end(events, reason or "the main server started")
     click.echo(f"draining: {kill_switch()['draining']}")
     if drain.a_persons():
         # Never who: a deploy prints this in the public log of its run.

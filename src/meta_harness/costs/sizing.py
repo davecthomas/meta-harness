@@ -242,9 +242,7 @@ def work_out(conn: psycopg.Connection, fleet: Fleet, by: Rule) -> Plan | None:
         worked_out_at=fleet.now,
         spare_percent=by.spare_percent,
         servers_wanted=len(there) + asks.more - fewer if asks.listed else None,
-        servers_allowed=None
-        if fleet.budget.limit is None
-        else len(fits := fleet.within_limit(there)) + fleet.budget.more(fits),
+        servers_allowed=None if fleet.budget.limit is None else fleet.most,
     )
 
 

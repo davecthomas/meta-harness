@@ -214,7 +214,7 @@ def sources(conn: Any) -> dict[str, dict]:
         },
         "temporal": {
             "configured": False,
-            "note": "Temporal runs on the server, so its cost is inside Compute Engine's, under cloud.",
+            "note": "Temporal runs on the main server, so its cost is inside Compute Engine's, under cloud.",
         },
     }
 
@@ -390,7 +390,7 @@ def register(
         except Exception as err:  # noqa: BLE001 - without them the cost per task is left out, and the rest stands
             log.warning("could not read the tasks' outcomes: %s", err, extra={"problem": "outside"})
             return None
-        with Work.for_deployment("an admin's model of each machine size").run(), db.session(autocommit=True) as conn:
+        with Work.for_deployment("an admin's model of the servers").run(), db.session(autocommit=True) as conn:
             in_view = store.tasks(conn, first, last, {})
         return sum(1 for task_id in in_view if (known.get(task_id) or {}).get("outcome") == "merged")
 
@@ -421,7 +421,7 @@ def register(
         if at > datetime.now(UTC):
             raise errors.YoursToFix(
                 "changed_at is in the future.",
-                "Give the time the server took its new size, from Google Cloud's audit log",
+                "Give the time the main server took its new size, from Google Cloud's audit log",
             )
         sizes = [
             machine.Size(body.machine_type.strip(), body.slots),

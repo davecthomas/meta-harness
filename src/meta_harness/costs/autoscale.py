@@ -336,8 +336,8 @@ def served(conn: psycopg.Connection, now: datetime) -> dict[str, Any]:
     return {
         "on": rule.on,
         "limit": None if budget.limit is None else float(budget.limit),
-        # How many servers the limit holds in all.
-        "up_to": budget.more({}),
+        # How many servers the limit holds in all, as the cost model's slider goes (scale.py).
+        "up_to": fleet.most if fleet else budget.more({}),
         "waits": stands.case,
         "more": stands.more,
         "goes": [_named(name) for name in stands.goes],

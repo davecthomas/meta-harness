@@ -228,6 +228,7 @@ def test_the_marks_are_the_changes_in_the_days_asked_for(clean):
 
     assert [m["at"] for m in found] == ["2026-11-29T22:57:43+00:00", "2026-12-04T17:37:49+00:00"]
     assert found[0]["label"] == "e2-standard-32, 12 task sandboxes"
+    assert found[0]["short"] == "e2-standard-32"
     assert found[1]["change"] == "e2-standard-32, 12 task sandboxes to n2-standard-48, 14 task sandboxes"
     assert [m["machine_type"] for m in late] == ["e2-highmem-16"]
     assert len(events.emitted) == 3, "each change is announced, and the first size is no change"
@@ -240,8 +241,10 @@ def test_a_mark_of_added_servers_says_how_many_servers_there_are(clean):
             machine.write(conn, size, datetime(2026, 12, day, tzinfo=UTC), machine.last(conn), "planner")
         added, removed = machine.marks(conn, date(2026, 12, 1), date(2026, 12, 24))
     assert (added["label"], added["slots"]) == ("2 servers, 19 task sandboxes", 19)
-    assert added["change"] == "e2-highmem-16, 12 task sandboxes to 2 servers, 19 task sandboxes"
-    assert removed["change"] == "2 servers, 19 task sandboxes to e2-highmem-16, 12 task sandboxes"
+    assert added["change"] == "1 server, 12 task sandboxes to 2 servers, 19 task sandboxes"
+    assert (removed["label"], removed["short"]) == ("1 server, 12 task sandboxes", "1 server")
+    assert removed["change"] == "2 servers, 19 task sandboxes to 1 server, 12 task sandboxes"
+    assert added["short"] == "2 servers"
 
 
 # A regular user, as the edge names one: the access table refuses them every area of these routes.

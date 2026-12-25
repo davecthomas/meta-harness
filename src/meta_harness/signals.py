@@ -225,7 +225,7 @@ ROWS = (
 INBOX = {
     "health_issue_filed": "Every sysadmin, in the Inbox, when nobody asked for the issue",
     "task_stopped": "Every sysadmin but the goal's owner, in the Inbox",
-    "machine_size_changed": "Every sysadmin, in the Inbox, when auto-scaling resized the server",
+    "machine_size_changed": "Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself",
 }
 # Who a notice tells and when, by its kind (notices.KINDS).
 NOTICES = {

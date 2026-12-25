@@ -1,32 +1,31 @@
-"""The Scale and cost page's model: what Muxxy would cost per month and per task on each machine type it may
-run on, and how many runs each holds (docs/technical-design.md, Scale and cost).
+"""The Scale and cost page's model: what Muxxy would cost per month and per task with each number of added servers, and
+how many runs they all hold (docs/technical-design.md, Scale and cost).
 
-    GET /v1/costs/scale       each machine type's run slots and cost, from the last 7 days' costs, with how many servers
-                              the work needs (sizing.py), where adding and removing them stands (autoscale.py), the
-                              memory the runs used (vm_use.memory) and the servers added and removed (resizes.py)
+    GET /v1/costs/scale       each number of added servers with its run slots and cost, from the last 7 days' costs, how
+                              many servers the work needs (sizing.py), where adding and removing them stands
+                              (autoscale.py), the memory the runs used (vm_use.memory) and the servers added and removed
+                              (resizes.py)
     GET /v1/costs/scale/now   what fills the VM now (vm_use.now), apart from the rest because it changes with every
                               task, and the rest is slow to work out
     GET /v1/costs/scale/servers  each server, its task sandboxes in use and what waits for one (server_use.py)
 
-The machine types and their hourly prices are a Configuration kind (config/machine_prices.json), so an admin
-keeps the prices true and adds a type. Everything but the VM is taken as it was in the last 7 full days the bill
-covers: the AI calls and the Google Cloud bill apart from Compute Engine, as a daily average. A size's cost per day
-is that average and its own machine's price for a day. The bill's Compute Engine cost is the VM at the size it ran
-each day, after any discount Google gave, so the price list prices every size alike and a resize inside the 7 days
-moves nothing.
+The numbers go from none to the most the limit on added servers allows. A number's servers, their run slots and what they
+cost are the ones the rest of the page reads (fleet.Fleet), so the model and the page agree. The machine types and their
+hourly prices are a Configuration kind (config/machine_prices.json), so an admin keeps the prices true and adds a type.
 
-A size's run slots come from the one rule, capacity.slots, at the memory the kernel gives of the machine's. Every
-task runs in them, a sysadmin goal's as any other. The busiest moment of the 7 days, the most tasks that ran at
-once, says how many would have waited at each size.
+Everything but the servers is taken as it was in the last 7 full days the bill covers: the AI calls and the Google Cloud
+bill apart from Compute Engine, as a daily average. The bill's Compute Engine cost is the servers there were each day,
+after any discount Google gave, so the price list prices every number alike and a server added inside the 7 days moves
+nothing.
 """
 
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 import psycopg
 from fastapi import Depends, FastAPI
@@ -34,6 +33,9 @@ from fastapi import Depends, FastAPI
 from meta_harness import access_levels, capacity, db, inbound, owners
 from meta_harness.costs import compare, machine
 from meta_harness.work import Work
+
+if TYPE_CHECKING:
+    from meta_harness.costs.fleet import Fleet
 
 KIND = "machine_prices"
 # Machine prices' own field for the disk, beside its list of machines.
@@ -169,36 +171,10 @@ def sandbox_gb() -> float:
     return capacity.largest_sandbox_gb(_profiles())
 
 
-def slots_of(entry: dict[str, Any], sandbox: float) -> int:
-    """The run slots of a machine type in the price list, whose sandboxes may use `sandbox` GB each."""
-    return capacity.slots(entry["memory_gib"] * capacity.KERNEL_SHARE, sandbox)
-
-
 def listed_slots(machine_type: str) -> int | None:
     """The run slots of the main server at a machine type, None for one Machine prices lacks."""
-    entry = next((entry for entry in machines() if entry["machine_type"] == machine_type), None)
-    return None if entry is None else slots_of(entry, sandbox_gb())
-
-
-def busiest(conn: psycopg.Connection, first: date, last: date) -> dict[str, Any] | None:
-    """The most tasks that ran at once from the start of one day to the end of another, and the hour it happened
-    in; None when none ran."""
-    start = datetime.combine(first, time(), UTC)
-    end = datetime.combine(last + timedelta(days=1), time(), UTC)
-    rows = conn.execute(
-        "SELECT s.first_at, s.last_at FROM costs.run_span s WHERE s.last_at >= %s AND s.first_at < %s",
-        (start, end),
-    ).fetchall()
-    # Each run's start and end, an end before a start at the same moment, so two runs that meet never count as two.
-    moments = sorted([(max(a, start), 1) for a, _ in rows] + [(min(b, end), -1) for _, b in rows])
-    running, most, when = 0, 0, None
-    for at, step in moments:
-        running += step
-        if running > most:
-            most, when = running, at
-    if when is None:
-        return None
-    return {"at": when.replace(minute=0, second=0, microsecond=0).isoformat(), "tasks": most}
+    memory = next((entry["memory_gib"] for entry in machines() if entry["machine_type"] == machine_type), None)
+    return None if memory is None else capacity.slots(memory * capacity.KERNEL_SHARE, sandbox_gb())
 
 
 def _sum(conn: psycopg.Connection, source: str, first: date, last: date, item: str | None = None) -> Decimal:
@@ -210,47 +186,28 @@ def _sum(conn: psycopg.Connection, source: str, first: date, last: date, item: s
     return Decimal(found[0]) if found else Decimal(0)
 
 
-def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date], int | None]) -> dict[str, Any]:
-    """Each machine type's run slots and cost from the last DAYS full days the bill covers, and what that is made of.
-    delivered gives how many tasks' pull requests merged among the tasks with costs in some days, or None when
-    that cannot be read."""
+def model(
+    conn: psycopg.Connection,
+    today: date,
+    delivered: Callable[[date, date], int | None],
+    there: Fleet | None = None,
+    wanted: int | None = None,
+) -> dict[str, Any]:
+    """What each number of added servers costs and runs (`_by_servers`), from the last DAYS full days the bill covers, and
+    what that is made of. delivered gives how many tasks' pull requests merged among the tasks with costs in some days, or
+    None when that cannot be read. there: the servers now, None while what the main server runs is not known. wanted: how
+    many added servers the work needs, None when that is not known."""
     through = compare.cloud_through(conn)
     last = min(today - timedelta(days=1), through) if through else today - timedelta(days=1)
     first = last - timedelta(days=DAYS - 1)
     from meta_harness.config import store as config
-
-    document = config.current_document(KIND)
-    listed = machines(document)
-    ai, cloud = _sum(conn, "model", first, last), _sum(conn, "cloud", first, last)
-    compute = _sum(conn, "cloud", first, last, COMPUTE_ENGINE)
-    # Everything but the VM, per day: the AI calls and the bill apart from Compute Engine.
-    other = (ai + cloud - compute) / DAYS
-    tasks = delivered(first, last)
-    peak = busiest(conn, first, last)
-    sandbox = sandbox_gb()
-    now = machine.last(conn)
     from meta_harness.costs import restart
 
-    sizes = []
-    for entry in listed:
-        slots = slots_of(entry, sandbox)
-        per_day = other + entry["usd_per_hour"] * 24
-        sizes.append(
-            {
-                "machine_type": entry["machine_type"],
-                "vcpus": entry["vcpus"],
-                "memory_gib": entry["memory_gib"],
-                "usd_per_hour": float(entry["usd_per_hour"]),
-                "slots": slots,
-                "vm_per_day": round(float(entry["usd_per_hour"] * 24), 2),
-                "per_day": round(float(per_day), 2),
-                "per_month": round(float(per_day * DAYS_A_MONTH), 2),
-                "per_task": round(float(per_day * DAYS / tasks), 2) if tasks else None,
-                "waits": max(peak["tasks"] - slots, 0) if peak else 0,
-                "current": bool(now and now.machine_type == entry["machine_type"]),
-            }
-        )
-    sizes.sort(key=lambda s: (s["slots"], s["per_month"]))
+    ai, cloud = _sum(conn, "model", first, last), _sum(conn, "cloud", first, last)
+    compute = _sum(conn, "cloud", first, last, COMPUTE_ENGINE)
+    # Everything but the servers, per day: the AI calls and the bill apart from Compute Engine.
+    other = (ai + cloud - compute) / DAYS
+    tasks = delivered(first, last)
     return {
         "from": first.isoformat(),
         "to": last.isoformat(),
@@ -258,28 +215,60 @@ def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date
         "ai_usd": round(float(ai), 2),
         "cloud_usd": round(float(cloud), 2),
         "compute_engine_usd": round(float(compute), 2),
-        "other_per_day": round(float(other), 2),
         "delivered": tasks,
-        "busiest": peak,
-        "current": {"machine_type": now.machine_type, "slots": now.main.slots} if now else None,
-        "region": str(document.get("region") or ""),
+        "region": str(config.current_document(KIND).get("region") or ""),
         "deploys_url": restart.deploys_url(restart.own_repo()[0]),
-        "sizes": sizes,
+        "by_servers": _by_servers(there, other, tasks, wanted) if there else None,
+        # Read by a console from before added servers alone, which stops when it is missing. An open one reads this until
+        # it loads the new page.
+        "sizes": [],
+    }
+
+
+def _by_servers(there: Fleet, other: Decimal, tasks: int | None, wanted: int | None) -> dict[str, Any]:
+    """What Muxxy costs and how many runs it holds with each number of added servers, from none to the most the limit
+    allows (Fleet.most). other: what everything but the servers costs per day. tasks: how many were delivered in the DAYS
+    days. wanted: how many added servers the work needs.
+
+    now: the same for the servers there are, which may be more than the limit allows until the next deploy. pick: the
+    number Muxxy would have, None while nothing says what the work needs. unpriced: a machine type among the servers that
+    Machine prices has no price for, without which nothing is priced, "" when each has one."""
+    others = other * DAYS_A_MONTH
+
+    def at(count: int) -> dict[str, Any]:
+        servers = there.at(count)
+        cost = Decimal(str(there.usd_per_month(servers)))
+        return {
+            "servers": count,
+            "slots": there.room(servers),
+            "servers_per_month": round(float(cost), 2),
+            "per_month": round(float(cost + others), 2),
+            "per_task": round(float((cost + others) / DAYS_A_MONTH * DAYS / tasks), 2) if tasks else None,
+        }
+
+    unpriced = there.unpriced
+    return {
+        "rows": [] if unpriced else [at(count) for count in range(there.most + 1)],
+        "now": None if unpriced else at(len(there.standing)),
+        "pick": None if wanted is None else min(wanted, there.most),
+        "other_per_month": round(float(others), 2),
+        "unpriced": unpriced,
     }
 
 
 def answer(conn: psycopg.Connection, now: datetime, delivered: Callable[[date, date], int | None]) -> dict[str, Any]:
-    """What GET /v1/costs/scale serves: the model of each size, each day's demand and how many servers it calls for
-    (sizing.py), where adding and removing them stands, the memory the runs used over those days, and the servers added
-    and removed."""
-    from meta_harness.costs import autoscale, resizes, sizing, vm_use
+    """What GET /v1/costs/scale serves: the model of each number of added servers, each day's demand and how many servers
+    it calls for (sizing.py), where adding and removing them stands, the memory the runs used over those days, and the
+    servers added and removed."""
+    from meta_harness.costs import autoscale, fleet, resizes, sizing, vm_use
 
     by = sizing.rule()
     days = sizing.read_days(conn, by, now.date())
+    plan = sizing.served(conn)
     return {
-        **model(conn, now.date(), delivered),
+        **model(conn, now.date(), delivered, fleet.read(conn, now), plan["servers_wanted"] if plan else None),
         "demand": sizing.demand(conn, by, days),
-        "plan": sizing.served(conn),
+        "plan": plan,
         "autoscale": autoscale.served(conn, now),
         "memory": vm_use.memory(conn, days[0].day),
         "resizes": resizes.recent(conn, now),
@@ -298,14 +287,14 @@ def register(
 
     @app.get("/v1/costs/scale")
     def scale(who: str = Depends(operator)) -> dict:
-        """Each machine type Muxxy may run on: its run slots, and what Muxxy would cost
-        per day, per month and per task on it, from the last 7 days' costs. With them, how many servers the work needs
-        and the ones added and removed (answer). It counts every user's work and the cloud bill, in totals alone. Who
-        asked for a server is a person, so only a reader of the users is told (resizes.unnamed)."""
+        """Each number of added servers the limit allows: how many runs they hold with the main server, and what Muxxy
+        would cost per month and per task with them, from the last 7 days' costs. With them, how many servers the work
+        needs and the ones added and removed (answer). It counts every user's work and the cloud bill, in totals alone.
+        Who asked for a server is a person, so only a reader of the users is told (resizes.unnamed)."""
         from meta_harness.costs import resizes
 
         names_people = owners.reads_area(access_levels.USERS)
-        with Work.for_deployment("the model of each machine size").run(), db.session(autocommit=True) as conn:
+        with Work.for_deployment("the model of each number of servers").run(), db.session(autocommit=True) as conn:
             found = answer(conn, datetime.now(UTC), delivered)
         return found if names_people else {**found, "resizes": resizes.unnamed(found["resizes"])}
 
