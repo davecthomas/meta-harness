@@ -8,7 +8,7 @@ import { type GoalSpec } from "../SpecField";
 import { specName } from "../SpecDraft";
 import { pullOf, type PullPick } from "../PullRequestPick";
 import { moneyShort } from "../../../display";
-import { offers, type Source } from "./sources";
+import { isSource, offers, type Source } from "./sources";
 
 export type LabeledIssue = LabelIssue & { repo: string };
 type Amount = string | number;
@@ -77,6 +77,8 @@ const EMPTY: Values = {
 // prompt each leave their mark, and anything else was made of issues. A watch only a sysadmin sees is the
 // Self-healing system: only its card makes a sysadmin goal that watches (planner/self_healing.py).
 function sourceOf(goal: Goal): Source {
+  // The planner's own word for the type. A planner older than it sends none, and the fields say.
+  if (isSource(goal.type)) return goal.type;
   if (goal.pull_request) return "pull_request";
   if (goal.watch) return goal.audience === "sysadmin" ? "self_healing" : "watch";
   if (goal.spec) return "spec";
