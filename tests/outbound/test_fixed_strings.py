@@ -65,6 +65,17 @@ def _docstrings(tree: ast.Module) -> set[int]:
     return found
 
 
+def _spoken_phrases(tree: ast.Module) -> set[int]:
+    """The strings passed as `phrases` to a `Spoken(...)` call, by keyword or as the second positional argument.
+    They are what a person would say, so the scan does not judge them."""
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) == "Spoken":
+            given = [kw.value for kw in node.keywords if kw.arg == "phrases"] + node.args[1:2]
+            found |= {id(n) for value in given for n in ast.walk(value) if isinstance(n, (ast.Constant, ast.JoinedStr))}
+    return found
+
+
 def _strings(node: ast.AST, skip: set[int]) -> list[tuple[int, str]]:
     """Each string under node with its line: a plain one as it is, an f-string whole, its computed parts
     filled in, so a sentence is scanned as the sentence a person reads."""
@@ -85,7 +96,7 @@ def python_strings() -> list[tuple[str, int, str]]:
         if "migrations" in path.parts or "*" in exempt:
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        skip = _docstrings(tree)
+        skip = _docstrings(tree) | _spoken_phrases(tree)
         for statement in tree.body:
             top = _top_level_name(statement)
             if top in exempt or MODEL_NAME.search(top):
@@ -210,6 +221,21 @@ def test_the_scan_finds_a_planted_string_and_leaves_model_facing_text_and_names_
 
     assert all(prompts.source("goal-update")[:40] not in text for _, text in scanned)
     assert any("Try again" in text for _, text in scanned), "an error's remedy is a string for people"
+
+
+def test_the_scan_leaves_a_spoken_entrys_phrases_alone_and_reads_its_says():
+    source = (
+        "a = Spoken(says='This is a robust and seamless way to save.', phrases=('a robust seamless way to save',))\n"
+        "b = Spoken('Saved the goal for you.', ('a robust seamless way to save',))\n"
+        "c = Other(says='Hold a robust seamless thing.', phrases=('a robust seamless way to save',))\n"
+    )
+    tree = ast.parse(source)
+    strings = _strings(tree, _spoken_phrases(tree))
+    texts = [text for _, text in strings]
+    assert texts.count("a robust seamless way to save") == 1, "only a Spoken call's phrases are left out"
+    found = findings([("a.py", line, text) for line, text in strings])
+    assert found and all(line.startswith(("a.py:1:", "a.py:3:")) for line in found)
+    assert any("a.py:1:" in line for line in found)
 
 
 # The words a person reads for Muxxy's machine and for where it works on a task are "server" and "task sandbox"
