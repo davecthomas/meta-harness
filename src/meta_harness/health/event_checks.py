@@ -32,7 +32,7 @@ WATCH = "announced changes"
 NOT_BACK = "The last event the planner sent did not come back."
 WATCH_FAILED = "The planner could not look for changes with no event: {why}"
 # What people call the passes whose own names say less.
-NAMES = {"sweep": "goal turn", "supervisor": "Task Manager", "VM size plan": "server size plan"}
+NAMES = {"sweep": "goal turn", "supervisor": "Task Manager", "VM size plan": "server plan"}
 
 
 def _line(good: bool | None, at: datetime | None = None, problem: dict[str, Any] | None = None, says: str = "") -> dict:

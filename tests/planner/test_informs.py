@@ -261,6 +261,107 @@ def test_a_change_of_size_muxxy_did_not_ask_for_or_of_run_slots_alone_informs_no
     assert _served(http, ROOT)["informs"] == []
 
 
+def _servers(events: Events, now: list[str], before: list[str], asked_by: str = "auto-scaling", **more: Any) -> None:
+    """A change of the added servers as the planner records it (costs/autoscale.py). Each server runs 7 task sandboxes and
+    costs $278.82 per month beside the main server's 12 and $527.57."""
+    servers = {name: {"machine_type": "e2-highmem-8", "slots": 7} for name in {*now, *before}}
+    payload = {
+        "changed_at": datetime.now(UTC).isoformat(),
+        "machine_type": "e2-highmem-16",
+        "from_machine_type": "e2-highmem-16",
+        "slots": 12 + 7 * len(now),
+        "from_slots": 12 + 7 * len(before),
+        "servers": {name: servers[name] for name in now},
+        "from_servers": {name: servers[name] for name in before},
+        "usd_per_month": 527.57 + 278.82 * len(now),
+        "from_usd_per_month": 527.57 + 278.82 * len(before),
+        "asked_by": asked_by,
+    }
+    _event(events, "machine_size_changed", {**payload, **more})
+
+
+def test_a_server_auto_scaling_added_informs_each_sysadmin_with_what_muxxy_can_run_and_what_it_costs(
+    world: World,
+) -> None:
+    http, events, _ = world
+    before = _served(http, ROOT)
+    _servers(events, ["mh-server-1"], [])
+    served = _served(http, ROOT)
+    [item] = served["informs"]
+    assert (item["kind"], item["title"], item["what"], item["to"], item["href"], item["notify"]) == (
+        "servers_changed",
+        "Auto-scaling added a server. Muxxy can now run 19 task sandboxes, up from 12.",
+        "The servers now cost about $279 more per month.",
+        "/sysadmin/scale",
+        "",
+        True,
+    )
+    assert served["needs"] == before["needs"], "it asks nothing of the sysadmin"
+    assert _served(http, ANA)["informs"] == [], "a user who is not a sysadmin never gets it"
+
+
+ONE, TWO, THREE = "mh-server-1", "mh-server-2", "mh-server-3"
+
+
+@pytest.mark.parametrize(
+    ("now", "before", "more", "title", "what"),
+    [
+        (
+            [],
+            [ONE],
+            {},
+            "Auto-scaling removed a server. Muxxy can now run 12 task sandboxes, down from 19.",
+            "The servers now cost about $279 less per month.",
+        ),
+        (
+            [ONE, TWO, THREE],
+            [ONE],
+            {},
+            "Auto-scaling added 2 servers. Muxxy can now run 33 task sandboxes, up from 19.",
+            "The servers now cost about $558 more per month.",
+        ),
+        # A new server took the place of one that stayed down.
+        ([TWO], [ONE], {}, "Auto-scaling replaced a server. Muxxy can still run 19 task sandboxes.", ""),
+        (
+            [THREE],
+            [ONE, TWO],
+            {},
+            "Auto-scaling added a server and removed 2 servers. Muxxy can now run 19 task sandboxes, down from 26.",
+            "The servers now cost about $279 less per month.",
+        ),
+        # The main server sets no number of its own, and a server has no price.
+        ([ONE], [], {"slots": None, "usd_per_month": None}, "Auto-scaling added a server.", ""),
+    ],
+)
+def test_the_item_says_how_many_servers_were_added_and_removed(
+    world: World, now: list[str], before: list[str], more: dict[str, Any], title: str, what: str
+) -> None:
+    http, events, _ = world
+    _servers(events, now, before, **more)
+    assert [(i["title"], i["what"]) for i in _served(http, ROOT)["informs"]] == [(title, what)]
+
+
+def test_a_change_of_the_servers_muxxy_did_not_ask_for_informs_nobody(world: World) -> None:
+    http, events, _ = world
+    _servers(events, [ONE], [], asked_by="ada@example.com")
+    # Somebody deleted the server on Google Cloud.
+    _servers(events, [], [ONE], asked_by="")
+    assert _served(http, ROOT)["informs"] == []
+
+
+def test_a_resize_from_before_servers_were_added_keeps_its_words(world: World) -> None:
+    """The last version of the event names the added servers, and had none to name when the main server was resized."""
+    http, events, _ = world
+    size = {"machine_type": "n2-highmem-32", "slots": 24, "usd_per_month": 1529.39, "from_usd_per_month": 527.57}
+    _servers(events, [], [], **size)
+    [item] = _served(http, ROOT)["informs"]
+    assert (item["kind"], item["title"], item["what"]) == (
+        "vm_resized",
+        "Auto-scaling resized the server from 12 task sandboxes to 24.",
+        "The server now costs about $1,002 more per month.",
+    )
+
+
 def test_many_stopped_tasks_do_not_hide_an_issue_filed(world: World) -> None:
     http, events, signature = world
     _filed(events, signature)

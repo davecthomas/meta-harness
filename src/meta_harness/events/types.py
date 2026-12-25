@@ -2628,8 +2628,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "security_alert_filed": (),
     "security_reviewed": ("task",),
     "deploy_window": ("health",),
-    # A need for a server goes once it is there (actions.for_servers), and every sysadmin's Inbox tells of a resize
-    # auto-scaling asked for (planner/informs.py).
+    # A need for a server goes once it is there (actions.for_servers), and every sysadmin's Inbox tells of a server
+    # auto-scaling added or removed (planner/informs.py).
     "machine_size_changed": ("config", "needs"),
     "vm_size_planned": ("config", "needs"),
     "server_state_changed": ("config",),

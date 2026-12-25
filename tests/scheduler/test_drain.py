@@ -102,7 +102,7 @@ async def test_a_drain_past_its_end_time_ends_at_the_next_pass_and_tasks_start(r
         "on GitHub, under Actions, to see where it stopped"
     ]
     assert events.changes == [
-        ("drain", "deploy", "a deploy replaces the server"),
+        ("drain", "deploy", "a deploy replaces the main server"),
         ("off", "scheduler", "the drain reached its end time"),
     ]
 
@@ -163,6 +163,7 @@ def test_a_person_who_turns_the_kill_switch_on_or_off_leaves_a_deploys_drain_the
 
     _mh("scheduler", "drain", "off")
     assert (kill_switch()["draining"], kill_switch()["engaged"]) == (False, engaged)
+    assert events.changes[-1][1:] == ("deploy", "the main server started")
 
 
 def test_the_sandboxes_a_deploy_waits_for_are_the_slots_held():

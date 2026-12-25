@@ -1,6 +1,6 @@
 """The Inbox's items that inform: what happened that a sysadmin should know, asking nothing, such as an issue
-System health filed on its own, a user's first sign-in, a task that stopped in another user's goal or a VM
-auto-scaling resized.
+System health filed on its own, a user's first sign-in, a task that stopped in another user's goal or a server
+auto-scaling added or removed.
 
     POST /v1/sysadmin/informs/read    marks items read for the sysadmin asking, so they leave their Inbox
 
@@ -36,7 +36,7 @@ FILED_ON_ITS_OWN = "automatic"
 HEALTH_PAGE = "/sysadmin/health"
 # The Users page, where a user's first sign-in goes.
 USERS_PAGE = "/sysadmin/users"
-# The Scale and cost page, where a resize of the VM goes.
+# The Scale and cost page, where a change of the servers goes.
 SCALE_PAGE = "/sysadmin/scale"
 TITLE_CHARS = 120
 # Whose work an item is about. That person has it in what needs them, so `gather` leaves it out of their own Inbox.
@@ -97,13 +97,56 @@ def _task_stopped(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str,
     }
 
 
-def _vm_resized(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str, Any] | None:
+def _servers_changed(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str, Any] | None:
+    """Auto-scaling added servers for task sandboxes, removed some, or put new ones in the place of others: how many task
+    sandboxes all the servers run now and ran before, and how much more or less they cost per month. It links to Scale
+    and cost, and shows as a notification on every open console. A change a person asked for informs nobody, and neither
+    does one nobody asked for, such as a server deleted by hand. An event of the main server alone, from before servers
+    were added, keeps its own words (`_vm_resized`)."""
+    now, before = set(payload.get("servers") or {}), set(payload.get("from_servers") or {})
+    if now == before:
+        return _vm_resized(payload)
+    if payload.get("asked_by") != machine.AUTO:
+        return None
+    done = _added_and_removed(len(now - before), len(before - now))
+    return {
+        "kind": "servers_changed",
+        "title": f"Auto-scaling {done}.{_runs(payload.get('slots'), payload.get('from_slots'))}",
+        "what": _cost_change("The servers now cost", payload.get("usd_per_month"), payload.get("from_usd_per_month")),
+        "to": SCALE_PAGE,
+        "notify": True,
+    }
+
+
+def _added_and_removed(added: int, removed: int) -> str:
+    """What was done to the servers: "added a server", "removed 2 servers", or "replaced a server" for as many of each."""
+
+    def servers(count: int) -> str:
+        return "a server" if count == 1 else f"{display.number(count)} servers"
+
+    if added == removed:
+        return f"replaced {servers(added)}"
+    done = [f"{did} {servers(count)}" for did, count in (("added", added), ("removed", removed)) if count]
+    return " and ".join(done)
+
+
+def _runs(now: int | None, before: int | None) -> str:
+    """How many task sandboxes the servers run at once now, against before. "" while either is not known."""
+    if not now or not before:
+        return ""
+    if now == before:
+        return f" Muxxy can still run {machine.task_sandboxes(now)}."
+    way = "up" if now > before else "down"
+    return f" Muxxy can now run {machine.task_sandboxes(now)}, {way} from {display.number(before)}."
+
+
+def _vm_resized(payload: dict[str, Any]) -> dict[str, Any] | None:
     """Auto-scaling moved the main server to another machine type, as it did before it added servers: how many task
     sandboxes it ran and runs, and how much more or less it costs per month. The machine types stand for the numbers
     when one is not known or both are the same. It links to Scale and cost, and shows as a notification on every open
     console. The ask was auto-scaling's too when a sysadmin pressed a button for the size it picked, so the title names
-    auto-scaling and never says nobody pressed anything. A change of the added servers keeps the machine type and informs
-    nobody, and so do a resize a person asked for, one nobody asked for and a change of run slots alone."""
+    auto-scaling and never says nobody pressed anything. A resize a person asked for, one nobody asked for and a change
+    of run slots alone inform nobody."""
     size, before = payload.get("machine_type"), payload.get("from_machine_type")
     if payload.get("asked_by") != machine.AUTO or not size or not before or size == before:
         return None
@@ -112,22 +155,22 @@ def _vm_resized(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str, A
     return {
         "kind": "vm_resized",
         "title": f"Auto-scaling resized the server from {told or f'{before} to {size}'}.",
-        "what": _cost_change(payload.get("usd_per_month"), payload.get("from_usd_per_month")),
+        "what": _cost_change("The server now costs", payload.get("usd_per_month"), payload.get("from_usd_per_month")),
         "to": SCALE_PAGE,
         "notify": True,
     }
 
 
-def _cost_change(now: float | None, before: float | None) -> str:
-    """How much more or less the VM costs per month than before, in whole dollars. "" when either cost is not known, or
-    when they are the same to the dollar."""
+def _cost_change(costs: str, now: float | None, before: float | None) -> str:
+    """How much more or less the servers cost per month than before, in whole dollars. "" when either cost is not known,
+    or when they are the same to the dollar. costs: the sentence's start, "The servers now cost"."""
     if now is None or before is None:
         return ""
     more = Decimal(str(now)) - Decimal(str(before))
     amount = display.money_whole(abs(more))
     if amount == display.money_whole(0):
         return ""
-    return f"The server now costs about {amount} {'more' if more > 0 else 'less'} per month."
+    return f"{costs} about {amount} {'more' if more > 0 else 'less'} per month."
 
 
 # Each kind of item, by the event that records what happened.
@@ -135,7 +178,7 @@ BUILDERS: dict[str, Callable[[dict[str, Any], dict[str, Any]], dict[str, Any] | 
     "health_issue_filed": _issue_filed,
     "user_first_sign_in": _first_sign_in,
     "task_stopped": _task_stopped,
-    "machine_size_changed": _vm_resized,
+    "machine_size_changed": _servers_changed,
 }
 # The kinds of change that drop the items worked out: those of the events they are made from (events/types.py).
 KINDS = tuple(sorted({kind for event_type in BUILDERS for kind in CHANGES[event_type]}))
