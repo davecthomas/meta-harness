@@ -10,7 +10,7 @@ import { Details } from "../../components/Said";
 import { SettingLink } from "../../components/SettingLink";
 import { IssueLink } from "../../components/ui";
 import { HEALTH } from "../admin/healthCommands";
-import { SCALE } from "../admin/scaleCommands";
+import { SCALE, askedToRaise } from "../admin/scaleCommands";
 import { REMOVE_ONE, addWords, raiseWords } from "../admin/serverWords";
 import { startConnect } from "../github/GitHubConnect";
 import { tasksApi } from "../tasks/api";
@@ -303,9 +303,10 @@ export function raisesGoalBudget(action: string | null | undefined): boolean {
 // question: for settle_wait, the plan's question with its buttons, as the Plan page draws it.
 // fix_field: the Advanced setting a task's stop names (planner/actions.py STOP_FIELDS), such as Disk per run: a
 // sysadmin sees a link to its field beside the task's button.
-// add, server: for servers_due, how many servers its button adds, or the one it removes. limit: for servers_limit, the
-// limit in dollars its button saves. link: for servers_failed, Muxxy's deploys on GitHub.
-export type Need = { key?: string; email?: string; add?: number; server?: string; limit?: number; what: string; ref: string; action?: NeedAction | ""; improve?: boolean; fix_field?: string; buttons?: { improve?: string; review?: string; accept?: string }; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; fixable?: boolean; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string; question?: PlanQuestion };
+// add, server: for servers_due, how many servers its button adds, or the one it removes. limit, more, usd_per_month,
+// autoscale: for servers_limit, the limit in dollars its button raises it to, how many more servers that holds, what
+// they cost together per month, and whether Muxxy adds them by itself. link: for servers_failed, Muxxy's deploys on GitHub.
+export type Need = { key?: string; email?: string; add?: number; server?: string; limit?: number; more?: number; usd_per_month?: number | null; autoscale?: boolean; what: string; ref: string; action?: NeedAction | ""; improve?: boolean; fix_field?: string; buttons?: { improve?: string; review?: string; accept?: string }; task_id?: string; pr_url?: string; changes?: string[]; fixes?: { gap: string; change: string }[]; search?: string; rerun?: boolean; link?: string; fixable?: boolean; scope?: string; issues?: string[]; signature?: string; label?: string; awaited_id?: string; question?: PlanQuestion };
 
 // Events the goal page listens for, so a need is resolved where it is shown: the plan's approval, and the
 // goal's settings (its budget).
@@ -555,7 +556,7 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
     // More of them than the limit on their cost allows. With no amount to raise it to there is no button: any other
     // amount could remove the servers there are.
     case "servers_limit":
-      return need.limit == null ? null : <CommandButton command={SCALE.raise_limit} given={{ amount: need.limit }} label={raiseWords(need.limit)} size="xs" variant="default" doing="Saving…" onDone={onDone} />;
+      return need.limit == null ? null : <CommandButton command={askedToRaise(SCALE.raise_limit, { ...need, limit: need.limit })} given={{ amount: need.limit }} label={raiseWords(need.limit)} size="xs" variant="default" onDone={onDone} />;
     // A change of them no deploy could make: ask again, and the deploys, which show why.
     case "servers_failed":
       return (

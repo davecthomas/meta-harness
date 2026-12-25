@@ -5878,9 +5878,10 @@ both raises an error.
     what the person chose. Try again gives a server that never got ready a new number.
   - **Needs**, for every sysadmin: `servers_due` with auto-scaling off, while the work needs one more server or one
     fewer, with what that costs or saves per month. `servers_limit` when the work needs more servers than the limit
-    holds, with a button that raises it to the lowest whole $100 that does. That button never lowers the limit
-    (`raise_to`), since its page may be older than another sysadmin's raise. `servers_failed` when no deploy could make
-    the change asked for.
+    holds, with a button that raises it to the lowest whole $100 that does. That button asks
+    first, and says how many servers the higher limit makes room for and what they cost per month. It never lowers the
+    limit (`raise_to`), since its page may be older than another sysadmin's raise. `servers_failed` when no deploy could
+    make the change asked for.
 
   One lock (`restart.deciding`) covers the pass and each button, so two never decide on the servers at once.
 - **User activity:** the sysadmin's Users page has a User activity tab beside Users

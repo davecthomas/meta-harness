@@ -708,13 +708,15 @@ def test_a_server_to_remove_is_the_same_need_whichever_server_it_is():
 
 
 def test_a_limit_the_work_needs_more_than_is_one_need_that_carries_the_limit_to_save():
-    [need] = actions.for_servers_limit({"more": 2, "limit": 300.0, "raise_to": 900})
+    limit = {"more": 2, "limit": 300.0, "raise_to": 900, "usd_per_month": 557.64, "autoscale": True}
+    [need] = actions.for_servers_limit(limit)
 
     assert need["action"] == actions.SERVERS_LIMIT == "servers_limit"
     assert (need["asks"], need["limit"]) == ("Raise the limit on added servers", 900)
+    assert (need["more"], need["usd_per_month"], need["autoscale"]) == (2, 557.64, True)
     assert need["what"] == "Work needs 2 more servers than the $300 limit allows."
     assert needs.key_of(need) == "servers_limit:900"
-    [one] = actions.for_servers_limit({"more": 1, "limit": 300.0, "raise_to": 600})
+    [one] = actions.for_servers_limit({**limit, "more": 1, "raise_to": 600})
     assert one["what"] == "Work needs 1 more server than the $300 limit allows."
     assert actions.for_servers_limit(None) == []
 

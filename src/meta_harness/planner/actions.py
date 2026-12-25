@@ -1748,7 +1748,8 @@ def for_servers(room: dict | None) -> list[dict]:
 
 def for_servers_limit(limit: dict | None) -> list[dict]:
     """The need for a higher limit on what added servers cost, when the work needs more of them than it allows, or none.
-    It is gone once a limit that holds them is saved, or once the work needs fewer. limit: what its button saves."""
+    It is gone once a limit that holds them is saved, or once the work needs fewer. limit: what its button raises it to.
+    more, usd_per_month, autoscale: what that button asks first says of the servers it makes room for."""
     if limit is None:
         return []
     more = limit["more"]
@@ -1763,6 +1764,9 @@ def for_servers_limit(limit: dict | None) -> list[dict]:
             "asks": ASKS[SERVERS_LIMIT],
             "title": "Servers",
             "limit": limit["raise_to"],
+            "more": more,
+            "usd_per_month": limit["usd_per_month"],
+            "autoscale": limit["autoscale"],
             "goal_id": "",
             "signature": f"{limit['raise_to']}",
         }

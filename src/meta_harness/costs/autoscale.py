@@ -377,7 +377,7 @@ def raise_to(fleet: Fleet, stands: Standing) -> int | None:
 def needs(conn: psycopg.Connection, now: datetime) -> dict[str, Any]:
     """What the servers ask of the sysadmins (planner/actions.py): `room`, a server to add or remove with auto-scaling
     off; `limit`, when the work needs more than it allows; and `failed`, a change no deploy could make."""
-    _, plan, fleet, stands = _read(conn, now)
+    rule, plan, fleet, stands = _read(conn, now)
     if fleet is None:
         return {"room": None, "limit": None, "failed": None}
     limit, kind = fleet.budget.limit, fleet.budget.kind
@@ -402,8 +402,14 @@ def needs(conn: psycopg.Connection, now: datetime) -> dict[str, Any]:
     raises = raise_to(fleet, stands)
     return {
         "room": room,
-        "limit": {"more": stands.more, "limit": float(limit), "raise_to": raises}
-        if raises and limit is not None
+        "limit": {
+            "more": stands.more,
+            "limit": float(limit),
+            "raise_to": raises,
+            "usd_per_month": float(kind.usd_per_month * stands.more),
+            "autoscale": rule.on,
+        }
+        if raises and limit is not None and kind
         else None,
         "failed": {
             "adds": len(stands.comes),

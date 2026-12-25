@@ -380,6 +380,8 @@ def test_what_the_servers_need_is_asked_of_every_sysadmin_until_it_is_done(edge,
         assert set(serves()) == {"servers_limit"}
         assert serves()["servers_limit"]["what"] == "Work needs 1 more server than the $200 limit allows."
         assert serves()["servers_limit"]["limit"] == 300
+        served = serves()["servers_limit"]
+        assert (served["more"], served["usd_per_month"], served["autoscale"]) == (1, 278.82, False)
         planner.limit = 300
 
         # With auto-scaling on Muxxy adds it, and asks only once three deploys could not.

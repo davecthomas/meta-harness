@@ -1,6 +1,6 @@
 import { buttonLabel, bind, opens, type Asks, type Command, type Given, type Runs, type Sends } from "../../commands";
 import { HEALTH } from "../admin/healthCommands";
-import { SCALE } from "../admin/scaleCommands";
+import { SCALE, askedToRaise } from "../admin/scaleCommands";
 import { REMOVE_ONE, addWords, raiseWords } from "../admin/serverWords";
 import type { NeedsYouItem } from "../overview/needsYou";
 import { retryLimit } from "../tasks/Remedies";
@@ -202,7 +202,7 @@ export function firstButton(asked: Needed): { command: Command; label: string } 
     case "servers_due":
       return asked.add ? named(NEED.add_servers, addWords(asked.add)) : named(NEED.remove_server);
     case "servers_limit":
-      return asked.limit == null ? null : named(NEED.raise_servers_limit, raiseWords(asked.limit));
+      return asked.limit == null ? null : named(askedToRaise(NEED.raise_servers_limit, { ...asked, limit: asked.limit }), raiseWords(asked.limit));
     case "servers_failed":
       return named(NEED.try_servers_again);
     case "move_filed_issue":

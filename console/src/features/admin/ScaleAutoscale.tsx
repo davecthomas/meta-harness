@@ -13,7 +13,7 @@ import { useData } from "../../data";
 import { counted, monthDay, moneyWhole, number, time } from "../../display";
 import { ADVANCED_REMOVED, advancedSetting } from "../config/advanced";
 import { withoutRemoved } from "../config/ConfigViews";
-import { SCALE } from "./scaleCommands";
+import { SCALE, askedToRaise } from "./scaleCommands";
 import { LIMIT_FIELD } from "./scaleLink";
 import { REMOVE_ONE, addWords, listed, raiseWords } from "./serverWords";
 
@@ -82,8 +82,11 @@ function standingButtons(autoscale: AutoscaleStanding, onStarted: (why: string) 
       return <><CommandButton variant="default" command={SCALE.start_now} given={about} label="Remove it now" doing="Removing…" onDone={done} />{keep}</>;
     case "removing":
       return keep || null;
-    case "limit":
-      return raise === null ? null : <CommandButton command={SCALE.raise_limit} given={{ amount: raise }} label={raiseWords(raise)} doing="Saving…" onDone={done} />;
+    case "limit": {
+      if (raise === null) return null;
+      const cost = autoscale.server && more * autoscale.server.usd_per_month;
+      return <CommandButton command={askedToRaise(SCALE.raise_limit, { limit: raise, more, usd_per_month: cost, autoscale: autoscale.on })} given={{ amount: raise }} label={raiseWords(raise)} onDone={done} />;
+    }
     case "no_type":
       return <OpenMachinePrices />;
     case "failed":

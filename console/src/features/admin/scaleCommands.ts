@@ -1,4 +1,5 @@
-import { sending, sends, taken } from "../../commands";
+import { sending, sends, taken, type Command } from "../../commands";
+import { raiseAsks, type Raise } from "./serverWords";
 
 // What a sysadmin does with the servers that hold only task sandboxes, each as a command (see goals/goalCommands.ts).
 // The service holds every one of them to the limit on what added servers cost (costs/by_hand.py). The Scale and cost
@@ -39,3 +40,6 @@ export const SCALE = {
     area,
   },
 };
+
+// The command that raises the limit, here or as a need's, with its question for one raise.
+export const askedToRaise = <C extends Command>(command: C, raise: Raise): C => ({ ...command, asks: raiseAsks(raise) });

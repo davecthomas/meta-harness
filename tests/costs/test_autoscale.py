@@ -402,14 +402,16 @@ def test_a_limit_lowered_after_a_person_asked_keeps_their_ask_within_it(conn, pl
 
 def test_the_raise_offered_is_the_next_hundred_that_holds_the_work_and_none_past_the_most(conn, planner):
     """Five servers cost $1,394.10 and six $1,672.92, and a sysadmin sets no more than $1,500."""
-    for sandboxes, raises in ((12 + 5 * 7, 1400), (12 + 5 * 7 + 1, None)):
-        wants(conn, sandboxes)
-        planner.on, planner.limit = False, 0
-        assert planner.turn(after=MINUTE) == "limit"
-        found = _stands(conn, planner)
-        asked = autoscale.needs(conn, planner.now)["limit"]
-        assert autoscale.served(conn, planner.now)["raise_to"] == raises
-        assert asked == (raises and {"more": found.more, "limit": 0.0, "raise_to": raises}), "with no amount, no need"
+    planner.on, planner.limit = False, 0
+    wants(conn, 12 + 5 * 7)
+    assert planner.turn() == "limit"
+    assert autoscale.served(conn, planner.now)["raise_to"] == 1400
+    needed = {"more": 5, "limit": 0.0, "raise_to": 1400, "usd_per_month": 1394.1, "autoscale": False}
+    assert autoscale.needs(conn, planner.now)["limit"] == needed
+    wants(conn, 12 + 5 * 7 + 1)
+    assert planner.turn(after=MINUTE) == "limit"
+    assert autoscale.served(conn, planner.now)["raise_to"] is None
+    assert autoscale.needs(conn, planner.now)["limit"] is None, "with no amount to offer, no need"
 
 
 def test_a_limit_or_a_price_that_cannot_be_read_adds_no_server_and_removes_none(conn, planner, monkeypatch):

@@ -53,7 +53,6 @@ test.each<[string, Partial<Need>, string, string]>([
   ["a server to add", { action: "servers_due", add: 1 }, "Add 1 server", '{"add":1}'],
   ["two servers to add", { action: "servers_due", add: 2 }, "Add 2 servers", '{"add":2}'],
   ["a server to remove", { action: "servers_due", server: "mh-server-2" }, "Remove 1 server", '{"remove":"mh-server-2"}'],
-  ["a limit the work needs more than", { action: "servers_limit", limit: 900 }, "Raise the limit to $900", '{"raise_to":900}'],
   ["a change no deploy could make", { action: "servers_failed", link: DEPLOYS }, "Try again", '{"now":true}'],
 ])("the need for %s is done by one press", async (_, need, label, body) => {
   const sent: string[] = [];
@@ -65,6 +64,21 @@ test.each<[string, Partial<Need>, string, string]>([
   fireEvent.click(await screen.findByRole("button", { name: label }));
   await waitFor(() => expect(sent).toEqual([`/v1/costs/scale/servers ${body}`]));
   expect(screen.queryByRole("link", { name: "Deploys on GitHub" })?.getAttribute("href") ?? null).toBe(need.link ?? null);
+});
+
+test("the need for a higher limit asks first, and says what the raise makes room for", async () => {
+  const sent: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") sent.push(`${url} ${String(init.body)}`);
+    return Promise.resolve(new Response(JSON.stringify({}), { status: 200, headers: { "Content-Type": "application/json" } }));
+  });
+  show({ what: "Work needs servers.", ref: "", action: "servers_limit", limit: 900, more: 1, usd_per_month: 278.82, autoscale: true }, "", true);
+  fireEvent.click(screen.getByRole("button", { name: "Raise the limit to $900" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Raise the limit to $900?" }));
+  expect(dialog.getByText("Added servers can cost up to $900 per month. Muxxy adds 1 server, for about $279 more per month.")).toBeTruthy();
+  expect(sent, "nothing is sent before the answer").toEqual([]);
+  fireEvent.click(dialog.getByRole("button", { name: "Raise the limit to $900" }));
+  await waitFor(() => expect(sent).toEqual(['/v1/costs/scale/servers {"raise_to":900}']));
 });
 
 test("the need for a higher limit has no button when it names no amount", () => {

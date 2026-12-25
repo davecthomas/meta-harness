@@ -6,7 +6,7 @@ import type { Command, Given } from "../../commands";
 import { forget } from "../../data";
 import { theme } from "../../theme";
 import { HEALTH } from "../admin/healthCommands";
-import { SCALE } from "../admin/scaleCommands";
+import { SCALE, askedToRaise } from "../admin/scaleCommands";
 import { needsYouItems, type ServerNeed } from "../overview/needsYou";
 import { TASK } from "../tasks/taskCommands";
 import { AwayNeedButton, type NeedAction } from "./needActions";
@@ -175,7 +175,7 @@ test("a need's button that runs a task's or a problem's command is that command,
     [about("send_to_self_healing", { signature: "s-1" }), HEALTH.send, { problem: "s-1" }],
     [about("servers_due", { add: 2 }), SCALE.add_server, { count: 2 }],
     [about("servers_due", { server: "mh-server-2" }), SCALE.remove_server, { server: "mh-server-2" }],
-    [about("servers_limit", { limit: 900 }), SCALE.raise_limit, { amount: 900 }],
+    [about("servers_limit", { limit: 900 }), askedToRaise(SCALE.raise_limit, { limit: 900 }), { amount: 900 }],
     [about("servers_failed"), SCALE.try_again, {}],
   ];
   for (const [need, command, given] of pairs) {

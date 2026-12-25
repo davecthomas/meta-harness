@@ -288,6 +288,8 @@ test.each<[string, Partial<AutoscaleStanding>, [string, unknown][], boolean]>([
   for (const [name, body] of offered) {
     const sent = showScaling(standing);
     fireEvent.click(await screen.findByRole("button", { name }));
+    // A higher limit asks first (the test below).
+    if (standing.waits === "limit") fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name }));
     await waitFor(() => expect(sent).toEqual([{ url: PRESS, body }]));
     cleanup();
     forget();
@@ -304,6 +306,18 @@ test.each<[string, Partial<AutoscaleStanding>, [string, unknown][], boolean]>([
   showScaling(standing, { level: "read" });
   expect(await screen.findByTestId("scale-autoscale-said")).toBeTruthy();
   for (const [name] of offered) expect(screen.queryByRole("button", { name })).toBeNull();
+});
+
+test.each<[string, boolean, string]>([
+  ["on", true, "Added servers can cost up to $900 per month. Muxxy adds 2 servers, for about $558 more per month."],
+  ["off", false, "Added servers can cost up to $900 per month. You can then add 2 servers, for about $558 more per month."],
+])("raising the limit asks first, and says what it makes room for with auto-scaling %s", async (_, on, says) => {
+  const sent = showScaling({ on, waits: "limit", more: 2, raise_to: 900 });
+  fireEvent.click(await screen.findByRole("button", { name: "Raise the limit to $900" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Raise the limit to $900?" }));
+  expect(dialog.getByText(says)).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Not now" }));
+  expect(sent).toEqual([]);
 });
 
 test("with no machine type that fits, the box and Add a server both open Machine prices", async () => {
