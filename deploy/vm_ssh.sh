@@ -10,18 +10,25 @@ vm_ssh() {
     --command "$1"
 }
 
-# vm_login: a login that does nothing, tried until it works: this job's SSH key is new each run, and the VM refuses
-# it (Permission denied (publickey)) until the key has reached it, which can take a while. Fails after 6 tries.
+# vm_login [TRIES]: a login that does nothing, tried until it works: this job's SSH key is new each run, and the VM
+# refuses it (Permission denied (publickey)) until the key has reached it, which can take a while. Fails after TRIES
+# (default 6), of up to two minutes each.
 vm_login() {
-  local try
-  for try in 1 2 3 4 5 6; do
+  local try tries=${1:-6}
+  for try in $(seq "$tries"); do
     vm_ssh true 120 && return 0
-    [ "$try" = 6 ] && break
+    [ "$try" = "$tries" ] && break
     echo "the VM refused the login (try $try); trying again in 20 seconds"
     sleep 20
   done
-  echo "could not log in to the VM in 6 tries"
+  echo "could not log in to the VM in $tries tries"
   return 1
+}
+
+# vm_left TIME: the seconds left until TIME, and a minute once fewer are left: `timeout 0` would wait for ever.
+vm_left() {
+  local left=$(($1 - $(date +%s)))
+  echo "$((left > 60 ? left : 60))"
 }
 
 # vm_startup UNIT MODE [NAME=VALUE...]: runs the VM's startup script (deploy/vm/startup.sh), from the metadata the

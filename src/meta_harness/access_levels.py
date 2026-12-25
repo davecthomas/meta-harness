@@ -178,10 +178,10 @@ TABLE: dict[str, dict[str, str]] = {
     # Costs (the Costs page): every user's AI cost and the cloud bill (/v1/costs and /v1/costs/goals beyond a person's
     # own, which Performance shows; /v1/costs/harvest and /v1/costs/sizes). People, and the bill is the deployment's.
     COSTS: _row(CHANGE),
-    # Scale and cost (/v1/costs/scale and its restart): what Muxxy costs in all on each machine size, and how many
-    # tasks it runs at once, in totals, and each server with how many of its task sandboxes are in use
-    # (/v1/costs/scale/servers). Who asked for a restart, and which tasks are in the task sandboxes or wait for one,
-    # show to a reader of the users (USERS).
+    # Scale and cost (/v1/costs/scale): what Muxxy costs in all on each machine size, and how many tasks it runs at
+    # once, in totals, and each server with how many of its task sandboxes are in use, and the route that adds and
+    # removes one (/v1/costs/scale/servers). Who asked for a server, and which tasks are in the task sandboxes or wait
+    # for one, show to a reader of the users (USERS).
     SCALE: _row(CHANGE, READ, READ),
     # The comparison with other harnesses (/v1/costs/harnesses). People: it counts every user's work and the cloud
     # bill.

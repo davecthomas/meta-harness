@@ -1,5 +1,4 @@
 import { listed, query, read, send, shows } from "../../client";
-import type { VmSizeCost } from "../admin/api";
 
 // The configuration kinds the console shows. Each is an area of the access table by its name (access.ts), which says
 // who reads and who changes it.
@@ -95,8 +94,6 @@ export interface AsDeployment {
 // switch_on: a whole number the tab shows as a switch, which stores this when turned on and 0 when turned off.
 // choices: every value a choice setting takes, which its field offers. A service from before the Advanced tab
 // serves none, and each field then says "The default".
-// servers, automatic: for the two limits of auto-scaling, what each size of server runs and costs, and the size that
-// stands for an empty field (limitWords.ts). A service from before them serves neither.
 export interface AdvancedServed {
   type: string;
   section: string;
@@ -110,8 +107,6 @@ export interface AdvancedServed {
   or_zero?: boolean;
   switch_on?: number;
   choices?: string[];
-  servers?: VmSizeCost[];
-  automatic?: VmSizeCost | null;
 }
 
 // How numbers, money, dates and times read, as GET /v1/display serves them to every signed-in person: the Advanced
@@ -127,8 +122,8 @@ export const configApi = {
   // max_sandboxes: the most sandboxes the deployment's servers hold, the ceiling on max_parallel; null when unset.
   // servers: how many servers run them.
   // spend_ceilings: the task policy's spend ceilings, each one's default and highest amount.
-  // advanced: each Advanced setting's default and range, by key. autoscale: whether Muxxy resizes its VM by itself,
-  // so max_sandboxes is the limit and max_parallel is not used.
+  // advanced: each Advanced setting's default and range, by key. autoscale: whether Muxxy adds and removes servers by
+  // itself, so max_sandboxes is the limit and max_parallel is not used.
   configKinds: () =>
     read<{ kinds: ConfigSummary[]; source: "db" | "file"; max_sandboxes?: number | null; servers?: number; spend_ceilings?: SpendCeilings; advanced?: Record<string, AdvancedServed>; as_deployment?: AsDeployment; autoscale?: boolean }>("/v1/config", { on: ["config"] }),
   configModels: () =>
@@ -159,7 +154,7 @@ export const configApi = {
   configVersions: (kind: ConfigKind) =>
     read<ConfigVersion[]>(`/v1/config/${kind}/versions`, { on: ["config"] }, (r: unknown) => listed(r, "versions")),
   // Each answers the version it made active, which the page shows at once. A setting may be what a need asks for, such
-  // as the largest size of VM.
+  // as the limit on added servers.
   saveConfig: (kind: ConfigKind, document: unknown, note: string) =>
     send<ConfigVersion>(`/v1/config/${kind}`, { method: "PUT", body: JSON.stringify({ document, note: note || null }) }, { changes: [{ kinds: ["config", "needs"] }], shows: shows(configApi.config(kind), (active: ConfigVersion) => active) }),
   rollbackConfig: (kind: ConfigKind, version: number) =>

@@ -208,6 +208,37 @@ def test_a_policy_under_the_servers_room_counts_the_runs_of_a_server_being_remov
     assert servers.places(held, 3).free == 1, "three at once is three, wherever they are"
 
 
+@pytest.mark.parametrize("first_run", [False, True])
+async def test_a_run_lands_on_no_server_that_was_to_go_since_the_pass_picked_it(repo, goals, monkeypatch, first_run):  # noqa: F811
+    """A person pressed Remove, or auto-scaling asked for fewer, between the pass's look and the slot it gave."""
+    tasks = Tasks()
+    admission, started = _admission(tasks, goals, max_running=9)
+    task_id = await _in_flight(tasks, admission, started, repo, "g-ana")
+    _server(ONE)
+    name = "keep" if first_run else "give"
+    real = getattr(slots, name)
+
+    def removed_first(run_id: str, server: str = CONTROL) -> Any:
+        assert server == ONE, "the pass picked it"
+        with db.connect(autocommit=True) as conn:
+            servers.keep_only(conn, ())
+        return real(run_id, server)
+
+    if first_run:
+        task_id = tasks.add(repo, goal_id="g-ana", paths=["docs"])
+    else:
+        assert _run(task_id, 2) is False
+    with monkeypatch.context() as pressed:
+        pressed.setattr(slots, name, removed_first)
+        await admission.pass_once()
+    run = 1 if first_run else 2
+    assert _run(task_id, run) is False, "it waits on"
+    with db.connect(autocommit=True) as conn:
+        assert servers.emptied(conn), "so the deploy may remove the server"
+    await admission.pass_once()
+    assert _on(f"{task_id}:run-{run}") == CONTROL
+
+
 def test_a_main_server_that_is_not_ready_takes_a_run_only_when_no_other_can():
     _server(CONTROL, room=2, address=None, ready=False)
     _server(ONE, room=1)
@@ -578,6 +609,9 @@ async def test_a_look_keeps_what_each_server_says_and_tells_it_its_runs(agents):
         "start_failed_at": None,
         "emptying_at": None,
         "removed_at": None,
+        # Kept as a change is told, which the scheduler does after the look.
+        "state": None,
+        "unready_since": None,
     }
 
 
@@ -816,6 +850,107 @@ async def test_a_server_that_says_it_is_not_ready_is_told_once_by_name_with_why(
     assert f"server {ONE} is not ready" in told.getMessage() and "its disk is almost full" in told.getMessage()
     assert (_row(ONE)["ready"], _row(ONE)["why"]) == (False, "its disk is almost full")
     assert servers.places({}, 9).best() == CONTROL
+
+
+async def test_a_server_keeps_the_reason_it_gave_through_a_look_that_fails(agents):
+    """Its reason stays true for all Muxxy knows, so the page goes on saying it until the server answers or is lost."""
+    _server(ONE)
+    agents.answers[ONE] = {"ready": False, "why": "Docker does not answer"}
+    await _look()
+    agents.answers[ONE] = NO_ANSWER
+    await _look()
+    await _look()
+    assert _row(ONE)["why"] == "Docker does not answer"
+    with db.connect(autocommit=True) as conn:
+        shown = servers.shown(conn)[1]
+    assert (shown.state, shown.why) == ("not_ready", "Docker does not answer")
+    _set(ONE, "silent_since = now() - interval '61 seconds'")
+    await _look()
+    assert _row(ONE)["why"] == servers.LOST
+    del agents.answers[ONE]
+    await _look()
+    assert (_row(ONE)["ready"], _row(ONE)["why"]) == (True, "")
+
+
+# Telling of a change.
+
+
+def _changes() -> list[tuple[str, str, str | None]]:
+    """What is told now, each by the schema it was registered with."""
+    told = Events()
+    servers.tell_changes(told)
+    for kind, payload, _ in told.emitted:
+        assert kind == "server_state_changed"
+        jsonschema.validate(payload, by_key()[(kind, 1)].json_schema)
+    return [(payload["server"], payload["state"], payload["from_state"]) for _, payload, _ in told.emitted]
+
+
+def test_each_change_of_a_servers_state_is_told_once_from_new_to_gone():
+    assert _changes() == [], "the main server is there from the start"
+    servers.add(ONE, "10.10.1.2", "e2-highmem-8")
+    assert _changes() == [(ONE, "starting", None)] and _changes() == []
+    _server_answers = "answered_at = now(), room = 7, commit = 'abc123'"
+    _set(ONE, f"ready = true, {_server_answers}")
+    assert _changes() == [(ONE, "ready", "starting")]
+    _set(ONE, "ready = false, why = 'its disk is almost full'")
+    assert _changes() == [(ONE, "not_ready", "ready")]
+    _set(ONE, LOST)
+    assert _changes() == [(ONE, "not_answering", "not_ready")]
+    _set(CONTROL, "ready = false, why = 'task sandboxes do not start on it'")
+    assert _changes() == [(CONTROL, "not_ready", "ready")]
+    servers.remove(ONE)
+    assert _changes() == [(ONE, "removed", "not_answering")] and _changes() == []
+
+
+def test_how_long_a_server_has_not_been_ready_is_counted_through_every_state_but_ready():
+    """What replaces a server reads it (costs/fleet.py): a start, an update and a stop in a row are one time."""
+
+    def since() -> Any:
+        _changes()
+        return _row(ONE)["unready_since"]
+
+    servers.add(ONE, "10.10.1.2")
+    first = since()
+    assert first is not None
+    _set(ONE, "ready = false, answered_at = now(), room = 7, commit = 'older'")
+    assert since() == first, "updating"
+    _set(ONE, "ready = true, commit = 'abc123'")
+    assert since() is None
+    _set(ONE, LOST)
+    assert since() is not None
+
+    # One that was to go since it stopped, and is ready again, needs no other in its place.
+    _set(ONE, "emptying_at = now()")
+    assert since() is not None
+    _set(ONE, "ready = true, answered_at = now(), silent_since = NULL, silent_at = NULL")
+    assert since() is None
+
+
+async def test_the_scheduler_tells_the_changes_after_each_look(agents, monkeypatch):
+    servers.add(ONE, "10.10.1.2")
+    turns: dict[str, Any] = {}
+    monkeypatch.setattr(passes, "every", lambda name, seconds, turn, **_: turns.update({name: turn}))
+    admission, _ = _admission(Tasks())
+    app = create_app(admission, interval=3, operator_keys={}, service_keys={})
+    async with app.router.lifespan_context(app):
+        await turns["server look"]()
+    told = [payload for kind, payload, _ in admission.events.emitted if kind == "server_state_changed"]
+    assert told == [{"server": ONE, "state": "ready", "from_state": None}]
+
+
+def test_the_added_servers_are_read_with_the_runs_each_holds():
+    _server(ONE)
+    _server(TWO, emptying_at="2027-01-01")
+    _server("mh-server-3", removed_at="2027-01-01")
+    _hold(TWO, 2)
+    slots.release(_hold(ONE, 1)[0])
+    with db.connect(autocommit=True) as conn:
+        found = servers.added(conn)
+        assert servers.names_used(conn) and set(servers.names_used(conn)) == {ONE, TWO, "mh-server-3"}
+    assert [(s.name, s.state, s.emptying, s.runs) for s in found] == [
+        (ONE, "ready", False, 0),
+        (TWO, "finishing", True, 2),
+    ]
 
 
 # How many at once.

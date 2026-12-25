@@ -207,10 +207,8 @@ first versions.
   lists it until a sysadmin saves one the check takes, with no restart. It never stops a service, since a stop would
   lock the sysadmin out of the page that fixes it. A setting's field opens from `/config?kind=advanced&field=<key>`.
   A choice setting takes one value from the list its declaration gives (`choices`), which `GET /v1/config` serves
-  for its field to offer, and a save refuses any other. For the two sizes of auto-scaling it also serves the run slots
-  and the cost per month of each machine type (`servers`), and the size that stands for an empty field (`automatic`), so
-  the tab shows them as Scale and cost does (`config/limitWords.ts`). A saved size of VM that has left Machine prices still reads
-  as saved, so Muxxy stops at the VM's size and says which to pick again. Number and date format (`locale`) is
+  for its field to offer, and a save refuses any other. A saved document may still name a setting that is gone
+  (`advanced.REMOVED`): it loads, and the next save drops that setting. Number and date format (`locale`) is
   a BCP 47 tag from the locales Babel knows, en-US by default, and Time zone (`time_zone`) an IANA name from
   `zoneinfo`, America/Chicago by default ([Console rules](#console-rules), Numbers, money and dates).
   A message about a setting says "A sysadmin can raise <field>" or "A sysadmin can turn on <field>" with its label,
@@ -3225,7 +3223,8 @@ id. It asks nothing and is not counted. `GET /v1/tasks?has_it=outside` lists the
 repo `held_by` and each of its goals `outside`, and its `failing` count leaves out a held base.
 
 `GET /v1/needs` also serves `informs` to a sysadmin: what happened that they should know, such as an issue System
-health filed, a user's first sign-in, a task that stopped in another user's goal or a VM auto-scaling resized.
+health filed, a user's first sign-in, a task that stopped in another user's goal or a main server that
+auto-scaling resized.
 `planner/informs.py` decides each item from the event that records it. An item has a link and no action, is not
 counted, and leaves that sysadmin's Inbox once they open it or mark all read (`POST /v1/sysadmin/informs/read`, kept
 in `planner.inbox_read` for a week). The planner reads the last week's events by time (`GET /v1/events?since=`) once for every sysadmin and keeps the items
@@ -3246,14 +3245,11 @@ The item reads "<owner>'s task stopped: <task>", gives the reason, links to the 
 sysadmin gets no item for a goal of their own, since their Needs list has the task. A stopped task is never a problem
 on System health.
 
-A resize auto-scaling asked for is one as well. `machine_size_changed` says who asked for the machine type and what the
-VM costs per month at the old and the new one (VM size changes, under Errors and costs). The item reads "Auto-scaling
-resized the server from 12 task sandboxes to 28." and says how much more or less the server costs per month, to the
-dollar. When the event lacks either number, or both are the same, it names the two machine types in their place. When
-Machine prices lacks either size, or the cost is the same to the dollar, it says nothing of the cost. It links to
-Scale and cost and is marked `notify`. The ask is auto-scaling's too when a sysadmin pressed Move now or Try again for
-the size it picked, so every other sysadmin hears of that resize as well. A resize a person asked for on Scale and
-cost makes no item, and neither does a change of run slots alone.
+Another machine type for the main server is one as well, when `machine_size_changed` says that auto-scaling asked for
+it. The item reads "Auto-scaling resized the server from 12 task sandboxes to 28." and says how much more or less the
+servers cost per month, to the dollar. It links to Scale and cost and is marked `notify`. Auto-scaling changes the
+number of servers and never the main one, so only an event from before added servers makes this item. A server added or
+removed makes none. Scale and cost lists each of those.
 
 ### Milestones and notices
 
@@ -4619,13 +4615,15 @@ paths and, last, whether a sandbox is free. The first that holds the task is its
 - **The VM's ceiling:** `MH_MAX_SANDBOXES`, which the VM works out at each boot from its own memory
   (`capacity.py`). It keeps 16 GB for the services. Each run takes its sandbox, at the largest profile's memory cap,
   and its own Postgres, and one run more is left for a deploy's smoke task. So the machine type is the one setting
-  a resize changes (VM replacement, below). A save refuses a `max_parallel` above the ceiling. A policy the VM outgrew
+  that changes it (VM replacement, below). A server that holds only task sandboxes adds its own room to it. A save
+  refuses a `max_parallel` above the ceiling. A policy the servers outgrew
   runs at the ceiling, and the worker starts on it as the scheduler does (`routing.review_policy_lines`). The scheduler
   lists it in what needs the operator, and sends its settings report again when it fits, so the need goes without a
   restart. With auto-scaling on (Auto-scaling, under [Errors and costs](#errors-and-costs)), the ceiling is the limit
-  and `max_parallel` is not used (`store.max_parallel`). So Muxxy uses all of a VM that grew, and `GET /v1/limits`
-  says the same number. A save then takes any `max_parallel`, and the task policy's field shows the VM's slots, read
-  only.
+  and `max_parallel` is not used (`store.max_parallel`). So Muxxy uses each server it added, and `GET /v1/limits`
+  says the same number. A save then takes any `max_parallel`, and the task policy's field shows what the servers hold,
+  read only. A `max_parallel` that allowed all the task sandboxes there were goes on allowing them all once a server is
+  added or removed (`store.follow_the_servers`).
 - **Goal:** it must be active, except for a planning goal's planning task, and a reviewing goal's document review
   runs and its document's fix task, known by their kind (`tasks/kinds.py`). Its own `max_parallel`, Parallel tasks on
   the goal, limits its tasks in flight. It is empty for no limit, and may be above the sandboxes at once. A task is in
@@ -4656,9 +4654,9 @@ Unrenewed path locks expire after 6 hours. A lock per repo stops two schedulers 
 ### Sandbox slots and demand
 
 Each sandbox holds a slot from before it starts until it is removed (`scheduler/slots.py`). There are as many slots as
-the task policy's `max_parallel`, or as the VM holds with auto-scaling on. A task between its runs, as while its pull
-request's checks run, holds none. A deploy reads the slots to know which sandboxes to wait for before it stops the VM
-(`mh scheduler sandboxes`).
+the task policy's `max_parallel`, or as the servers hold with auto-scaling on. A task between its runs, as while its
+pull request's checks run, holds none. A deploy reads the slots to know which sandboxes to wait for before it stops the
+VM (`mh scheduler sandboxes`).
 
 - **A slot:** one row of `scheduler.sandbox_slot` for each run's sandbox, with the run, its task, its workflow and the
   sandbox's memory limit.
@@ -5361,7 +5359,8 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | Muxxy logs an error or a warning | `service_problem` | System health keeps it as a problem at its next look. | Every sysadmin, in Needs you. |
 | System health files an issue | `health_issue_filed` | Nothing. | Every sysadmin, in the Inbox, when nobody asked for the issue. |
 | A server stops or is removed, and a run on it starts again on another | `run_moved` | At its next timer turn, the server look removes what the run left there, once the server answers again. | Nobody. |
-| The server's size changes | `machine_size_changed` | At its next timer turn, the server size plan checks whether the work needs another size. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when auto-scaling resized the server. |
+| Servers are added or removed | `machine_size_changed` | At its next timer turn, the server size plan checks whether the work needs more or fewer. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when auto-scaling resized the server. |
+| A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server size plan records a server that is ready or gone, and asks for another in the place of one that stays down. | Nobody. |
 | A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
 | Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: Chatroom recovery, admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, server look, shipped version. | Whoever hears of the change it leads to. |
 
@@ -5761,22 +5760,20 @@ both raises an error.
   the buckets with one. Under half a cent either way reads Flat.
 - **Cost chart views:** the cost chart opens as stacked areas, and the buttons under it switch to stacked bars or a
   table; the browser keeps the pick. The filters name themselves inside their fields, which leaves out a row of labels.
-- **VM size changes:** both cost charts draw a line at each change of the VM's size, labeled with the new size
-  ("e2-highmem-16, 12 task sandboxes"); hovering or focusing the line shows the change. `costs.machine_size` holds each size
-  and when it took effect (`costs/machine.py`). A resize stops and starts the VM, so as the planner starts it reads
-  the machine type from the metadata server and the run slots from `MH_MAX_SANDBOXES`, and records a size that
-  differs from the last, with a `machine_size_changed` event. The event says who asked for the machine type: a person,
-  `auto-scaling`, or nobody. That is the ask whose deploy brought the VM there (`restart.brought`): the newest ask for
-  the machine type the VM now runs on that no earlier start marked done, among those a deploy was started for, or
-  took, in the last 320 minutes, the longest a deploy runs. An ask canceled, replaced or failed after a deploy took it
-  counts, since that deploy moves the VM all the same. An ask no deploy took does not, so a size a person gives a
-  deploy by hand is nobody's ask. It is read before the newest ask is settled. A change of run slots alone is nobody's
-  ask. The event also has what the VM alone costs per month at the old and the new machine type
-  (`scale.vm_per_month`), from Machine prices at that moment. When Machine prices cannot be read, the change is
-  recorded all the same with no costs, and a warning is logged. Off the VM the metadata server does not answer, and
-  nothing is recorded. An admin records a change from before this record began with `POST /v1/costs/sizes`, with its
-  time from Google Cloud's audit log. `GET /v1/costs` and `GET /v1/costs/harnesses` give the changes in their days as
-  `marks`.
+- **Changes of the servers:** both cost charts draw a line at each change of the servers, labeled with what they are now
+  ("2 servers, 19 task sandboxes", or "e2-highmem-16, 12 task sandboxes" with the main server alone). Hovering or
+  focusing the line shows the change. `costs.machine_size` holds each: when it took effect, the main server's machine
+  type, each added server with its machine type and room, and the task sandboxes all of them run (`costs/machine.py`).
+  - A change of the main server's machine type stops and starts it. So the planner looks once as it starts: it reads
+    the machine type from the metadata server and the run slots from `MH_MAX_SANDBOXES`, and records a size that
+    differs from the last. Nobody on the console asked for it, so it names no one. Off the VM the metadata server does
+    not answer, and nothing is recorded.
+  - The `VM size plan` pass records a change of the added servers, below. An added server counts once it was ready.
+  - Each sends `machine_size_changed`, version 3: the servers before and after, who asked (a person, `auto-scaling` or
+    nobody), and what they all cost per month before and after, from Machine prices at that moment. When Machine prices
+    cannot be read, the change is recorded all the same with no costs.
+  - An admin records a change from before this record began with `POST /v1/costs/sizes`, with its time from Google
+    Cloud's audit log. `GET /v1/costs` and `GET /v1/costs/harnesses` give the changes in their days as `marks`.
 - **Scale and cost:** the sysadmin's Scale and cost page (`console/src/features/admin/ScalePage.tsx`) models what
   Muxxy would cost on each machine type its VM can run on (`GET /v1/costs/scale`, `costs/scale.py`, admin only).
   The machine types, their CPUs, memory and hourly prices are a Configuration kind, `machine_prices`
@@ -5786,35 +5783,41 @@ both raises an error.
   that times 30.4, and per task is the 7 days at that size divided by the tasks whose pull request merged in them.
   A size's run slots come from `capacity.slots` at `KERNEL_SHARE` of its memory, the share the kernel reports of a
   machine type's memory, and any task runs in them. Picking a size on the slider or in the rows changes nothing on the
-  VM. The page keeps the size picked in its address (`?size=`), so a link opens it at one.
+  VM. The page keeps the size picked in its address (`?size=`), so a link opens it at one. `machine_prices` also has the
+  price of a server's disk per GB (`disk_usd_per_gb_month`).
 - **What fills the VM:** above the sizes, the same page shows what `GET /v1/costs/scale/now` gives (`vm_use.now`,
   `costs/vm_use.py`): the sandboxes in use of the most that may be alive, what waits for one (each run that asked for a
   slot and has none, and each queued task held for the limit alone) with when the longest wait began, and the tasks in
-  flight. It is a read of its own: every task's change makes it out of date, and the sizes, the demand and the resizes
+  flight. It is a read of its own: every task's change makes it out of date, and the sizes, the demand and the changes
   of `GET /v1/costs/scale` are slow to work out. The page reads it every 15 seconds too, as it does Servers below. The
   page counts the wait up itself. While the scheduler drains, it says who set the drain, why and until when. One line
   says the most memory a run used of what is kept for it and how many
-  sandboxes reached their own limit (`memory`, from `scheduler.sandbox_slot`). Resizes lists each size a person
-  or Muxxy asked for and each change of size in the last 90 days, with who asked, how it went and how long no sandbox
-  could start (`resizes`, `costs/resizes.py`). That time is the drain around the change, from the scheduler's
-  `kill_switch_changed` events. Who asked is a person, so only a reader of the users is told the name
-  (`resizes.unnamed`), and the page then says a sysadmin asked. A resize Muxxy asked for by itself names no person,
-  so every viewer is told.
+  sandboxes reached their own limit (`memory`, from `scheduler.sandbox_slot`).
+- **Servers added and removed** (`ScaleChanges.tsx`, served as `resizes`, `costs/resizes.py`) lists what was asked for
+  and each change of the servers in the last 90 days: "Added Server 1", "Removed Server 2" or "Replaced Server 1 with
+  Server 3", with who asked and how it went. An ask and the change it led to are one line. A change of the main server's
+  machine type keeps its own words. Who asked is a person, so only a reader of the users is told the name
+  (`resizes.unnamed`), and the page then says a sysadmin asked. What Muxxy asked for by itself names no person, so every
+  viewer is told.
 - **Servers:** under those figures, the page shows each server that runs task sandboxes (`ScaleServers.tsx`,
   `GET /v1/costs/scale/servers`, `costs/server_use.py`). A block has the server's name, machine type and state, how many
-  of its task sandboxes are in use, and one box for each it can run.
+  of its task sandboxes are in use, one box for each it can run, and what the server costs per month at list price, its
+  disks among it. An added server's block has Remove, and Keep it once it is to go.
   - The states are Ready, Starting, Updating, Finishing its tasks, Not answering and Not ready (`servers.shown`). Ready
     follows the rule that gives runs a server (`servers._takes`). A look that failed and a task sandbox that did not
     start keep new runs off a server for a while. Muxxy handles both by itself, so the page shows neither. A server
-    whose looks have all failed for a minute reads Not answering.
+    whose looks have all failed for a minute reads Not answering. One that is to go reads To be removed once it holds no
+    task.
   - Only a reader of the users gets the tasks: one row for each task sandbox in use, what waits for one, and why a
     server is not ready. Others get the blocks and their counts. What waits is in the order the scheduler starts it
     (`admission.fair_order`): the first 50, with how many wait in all.
   - The boxes add up to the sandboxes in use above. A server that is gone keeps its block while a run holds a place on
     it. One transaction reads the places and what waits, so no run is in a box and waiting at once.
   - The page reads it on each change of a task or of the configuration, and every 15 seconds, as often as the scheduler
-    looks at the servers. No event says that a server stopped, or that another user's task got a task sandbox.
-- **The size the demand calls for:** `costs/sizing.py` works it out from each minute's demand
+    looks at the servers. No event says that another user's task got a task sandbox.
+  - After each look the scheduler sends `server_state_changed` for each server whose state is another one than it last
+    told (`servers.tell_changes`), and for one that is gone. It wakes the pass below, and every open page reads again.
+- **How many servers the work needs:** `costs/sizing.py` works it out from each minute's demand
   (`scheduler.demand_minute`), where demand is the sandboxes alive and the work waiting for one:
   - A day's demand is the most sandboxes wanted for 10 minutes in a row: the lowest minute of each such run of minutes,
     and the highest of those. A minute with no row wanted none. A day is a UTC day, as on every page of costs. Only a
@@ -5822,68 +5825,66 @@ both raises an error.
   - The slots needed are the highest level reached on 2 of the last 28 days, no two of them next to each other. One
     burst can run past midnight, so it counts once wherever the day ends: of days in a row that reached a level, the
     first, the third and so on count. A day with no record joins no days.
-  - The VM is sized for the slots needed and 15% spare room, rounded up to a whole sandbox (`sizing.with_spare`): 11
-    slots needed make 13. So the VM grows before work has to wait for a sandbox. These numbers are Advanced settings
-    under Tasks and runs: `autoscale_minutes`, `autoscale_repeat_days`, `autoscale_days` and `autoscale_spare_percent`.
-  - The size picked is the cheapest machine type in Machine prices that holds the slots needed with their spare, and at
-    least one, or the one with the most slots when none does. It has fewer slots than the VM only once every day read
-    has a record.
-  - It holds at least as many as the smallest size a sysadmin set (`autoscale_floor`) and at most as many as the largest
-    (`autoscale_ceiling`), whether auto-scaling is on or off. With no smallest size set, the VM may shrink to the
-    smallest size in Machine prices. With no largest size set, it may grow to the largest there. When a largest size is
-    set and holds too few, the pick is the cheapest that holds as many as that size. A saved size that has left Machine
-    prices stands for the VM's own size. While the largest has left, Muxxy does not grow the VM, and while the smallest
-    has, it does not shrink it (`sizing.bounds`). A stored size that a save would refuse stands for the VM's own too.
+  - The servers hold the slots needed and 15% spare room, rounded up to a whole sandbox (`sizing.with_spare`): 11
+    slots needed make 13. So Muxxy adds a server before work has to wait for a sandbox. These numbers are Advanced
+    settings under Tasks and runs: `autoscale_minutes`, `autoscale_repeat_days`, `autoscale_days` and
+    `autoscale_spare_percent`.
+  - The work needs as many added servers as hold that beside the main one (`fleet.Fleet.demand`). It needs fewer than
+    there are only once every day read has a record.
   - The rule's settings are read together, in one read (`sizing.rule`, `advanced.values`). When they cannot be read,
-    each is its default, so auto-scaling is off for that read. A read for each setting could fail for the largest size
-    alone and leave auto-scaling on with no limit.
+    each is its default, so auto-scaling is off for that read.
 
-  The planner's `VM size plan` pass (`costs/autoscale.py`) works this out every 5 minutes and keeps it in the one row
-  of `costs.size_plan`, with the spare it was worked out with (`spare_percent`). A saved setting wakes it too. It sends
-  `vm_size_planned` when the size picked, the slots needed, the spare or what the move waits for (`waits`) changes. The
-  event's `slots_needed` has no spare in it. The page names the size in its row, and draws each day's demand against the
-  slots the VM had (`ScaleDemand.tsx`), with a line at the slots needed with their spare and a day that has no record
-  shaded. A tile says how that demand would go at the size picked.
-- **Auto-scaling:** with the Advanced setting Auto-scaling (`autoscale`, off as shipped), the same pass moves
-  the VM to the size picked. It asks as the Restart button does, and a deploy applies the ask. The switch is all it
-  needs: with no size set, Machine prices alone limits the size. A save refuses a smallest size that holds more than
-  the largest and, with the switch on, a size Machine prices does not list.
-  - **When:** the pass asks at a turn that finds no sandbox alive. Its ask waits for a quiet moment, and it starts a
-    deploy with no size, so the deploy reads the ask and looks again. A larger size that has waited 24 hours
-    (`size_plan.grow_since`) no longer waits for one: its deploy waits for the sandboxes alive. A smaller size always
-    waits for one.
-  - **How often:** by itself Muxxy starts at most one deploy in 24 hours. The time is in the database
-    (`size_ask.self_started_at`), since every deploy restarts the planner. A deploy a person starts does not count,
-    except for the ask it was for. A merge's deploy may apply the open ask.
-  - **Ends:** Muxxy cancels its own ask once the pick is another size or auto-scaling goes off. Three deploys that
-    could not apply it fail it, and Muxxy does not ask for that size again until a sysadmin presses Try again.
-  - **The page:** the Auto-scaling box (`ScaleAutoscale.tsx`) has the switch and the two sizes, Most task
-    sandboxes at once (`autoscale_ceiling`) and Fewest task sandboxes at once (`autoscale_floor`), saved as Advanced
-    settings. Each saves a machine type, and reads as the number of sandboxes it runs and its cost per month. The list
-    to pick from names the machine type too. A size not set reads Automatic, with the same two figures of the size that
-    stands for it. One line under them says how many sandboxes the VM can run at once now and what it costs per month.
-    Both come from `autoscale.between`: the smallest and the largest size the rule may pick (`sizing.span`) and the
-    VM's own. It is empty while a saved size that has left Machine prices stands for a VM whose own size the list
-    lacks, and the line is then left out. Then one sentence says where the next move stands (`autoscale.standing`,
-    served as `autoscale`). It also says when no size Muxxy may pick holds what the work needs. A move that waits has Move now
-    (`POST /v1/costs/scale/move-now`), which starts a deploy whatever runs, and Stay, which cancels the ask and turns
-    auto-scaling off. A failed one has Try again (`POST /v1/costs/scale/try-again`).
-  - **Needs**, for every sysadmin: `vm_resize_due` with auto-scaling off, while the VM runs another size than the one
-    picked, with the sandboxes work wanted, the room the VM needs with the spare and what the size costs more or less
-    per month. `vm_ceiling_low` when a largest size is set and holds fewer than the work needs with the spare, or a
-    saved size has left Machine prices. `vm_resize_failed` when no deploy could make Muxxy's move. Once a deploy has
-    made it, every sysadmin's Inbox tells of it (Needs and reports).
+  The planner's `VM size plan` pass (`costs/autoscale.py`) works this out every 5 minutes, and when a setting, a server
+  or an ask changes, and keeps it in the one row of `costs.size_plan`. It sends `vm_size_planned` when what the work
+  needs, or where adding and removing servers stands (`waits`), changes. The event's `slots_needed` has no spare in it.
+  The page draws each day's demand against the task sandboxes the servers had (`ScaleDemand.tsx`), with a line at the
+  slots needed with their spare and a day that has no record shaded.
+- **Added servers:** Muxxy grows by servers that hold only task sandboxes, beside the main one (Servers that hold only
+  task sandboxes, under [Production](#production)). Adding one stops nothing. The main server never changes size by
+  itself.
+  - **The limit:** the Advanced setting Most to spend on added servers per month (`added_servers_month_usd`, $300 as
+    shipped, $0 to $1,500) is a hard cap on all added servers together, at list price: each machine and its disk. One
+    place enforces it (`costs/added.py`). Whoever asks for a server, the ask is held to it as it is recorded
+    (`restart.ask_servers`), and a deploy checks again before it makes one (`restart.servers_for_deploy`). An ask names
+    every added server there may be, and one ask is open at a time, so two asks cannot pass it together. While the limit
+    or a price cannot be read, Muxxy adds no server and removes none for its cost. When the servers cost more than the
+    limit, whoever added them, Muxxy removes servers until they fit.
+  - **A new server** is the machine type in Machine prices with the lowest price for each task sandbox, among those
+    that hold 1 to 8, so a server that stops interrupts few runs. Its name has a number no server ever had
+    (`restart.next_number`), so a name in a log or a task's Timeline always means one server.
+  - **An ask** is a row of `costs.size_ask` with every added server there should be. A new one replaces the open one
+    whole. A deploy takes it once the main server runs the commit, which counts a try, so a merge's deploy applies an
+    open ask too. It is done when each server in it is ready and every other added one is gone (`restart.met`), and no
+    deploy takes it again. The pass then records the change. It fails once three deploys took it, and is an error in
+    System health. Muxxy then asks for that change again only when a sysadmin does.
+  - **Removing** a server marks it at once: it gets no new run. No deploy takes the ask while a server it removes holds
+    a run, so no deploy waits for a run and none stops one. A deploy already under way may take a server down whose ask
+    was replaced since. That server is not asked for again until the deploy is over (`restart.being_removed`).
+  - **A server not ready for 30 minutes** gets another in its place, at the same cost, with auto-scaling on or off. One
+    that a deploy has never got ready is left to its ask's three tries.
+  - **How often:** by itself Muxxy starts at most one deploy in 24 hours, for whatever it asks, a replacement among
+    them. The time is in the database (`size_ask.self_started_at`), since every deploy restarts the planner. A deploy a
+    person starts does not count, except for the ask it was for.
+  - **A deploy says when it is over** (`mh deploy servers --over`, `restart.over`), whatever came of it. Until then, or
+    for six hours when it could not say so, the page says that a deploy adds or removes the server.
+- **Auto-scaling:** with the Advanced setting Auto-scaling (`autoscale`, off as shipped), the pass asks for as many
+  servers as the work needs, up to the limit. When the others would hold the work it asks for one fewer, one at a time:
+  the server with the fewest runs goes first. The switch is all it needs.
+  - **The page:** the Auto-scaling box (`ScaleAutoscale.tsx`) has the switch and the limit. Then one sentence says
+    where adding and removing servers stands (`autoscale.standing`, served as `autoscale`), each with its button.
+  - **The buttons** are one route, `POST /v1/costs/scale/servers` (`costs/by_hand.py`, admin only): Add a server,
+    Remove, Keep it, Start it now, Try again and the limit. Each records its ask, and starts a deploy of main as the
+    GitHub App (`restart.started`): at once, or when the server to be removed holds no run. A deploy GitHub would not start leaves
+    the ask for the next one, and the page says why. Add, Remove and Keep it turn auto-scaling off, or Muxxy would undo
+    what the person chose. Try again gives a server that never got ready a new number.
+  - **Needs**, for every sysadmin: `servers_due` with auto-scaling off, while the work needs one more server or one
+    fewer, with what that costs or saves per month. `servers_limit` when the work needs more servers than the limit
+    holds, with a button that raises it to the lowest whole $100 that does. That button asks
+    first, and says how many servers the higher limit makes room for and what they cost per month. It never lowers the
+    limit (`raise_to`), since its page may be older than another sysadmin's raise. `servers_failed` when no deploy could
+    make the change asked for.
 
-  One lock (`restart.deciding`) covers the pass and each button, so two never decide on the VM's size at once.
-- **Restart with new settings:** the Scale and cost page's button asks the VM to run at the size picked
-  (`POST /v1/costs/scale/restart`, `costs/restart.py`, admin only). The ask is kept in `costs.size_ask`, replacing
-  any open one, and the planner starts a deploy of main with the size as its `machine_type` input, as the GitHub App
-  (`restart.start_deploy`). GitHub cancels a deploy that waits when a newer one queues, so every deploy also
-  applies the open ask (The VM's size, under Deployment). The planner settles the ask as it starts: done on the asked
-  size, failed when three deploys tried it and the VM runs another. Asking for the size the VM runs cancels the open
-  ask. A deploy GitHub would not start leaves the ask for the next deploy, and the page says why. An ask can also wait
-  for a quiet moment (`size_ask.when_quiet`): only a deploy that finds no sandbox alive applies it. The button's asks
-  do not wait. The button also turns auto-scaling off, or Muxxy would move the VM from the size chosen.
+  One lock (`restart.deciding`) covers the pass and each button, so two never decide on the servers at once.
 - **User activity:** the sysadmin's Users page has a User activity tab beside Users
   (`console/src/features/admin/UserActivity.tsx`). It reads `GET /v1/sysadmin/users/activity?tz=` (`planner/sysadmin.py`
   and `planner/user_activity.py`, admin only) as `Work.for_deployment`. The answer gives the buckets from the first
@@ -6488,7 +6489,13 @@ one may have failed. If any of this is in doubt, the merge deploys. A deploy sta
     to 30 minutes. If the smoke task fails, each server goes back with the VM.
   - Trouble with one server stops nothing else. The deploy leaves alone a server it could update only by making it
     again, and one that Terraform's state lacks. The edge's plan leaves every server out. The deploy then fails at its
-    end, and its issue names the server and what to do. A server on another commit than the VM's gets no new run.
+    end, and its issue names the server and what to do. Remove, on Scale and cost, mends the first: its removal is a
+    plain delete, which the deploy makes. A server on another commit than the VM's gets no new run.
+  - The last step tells the scheduler that the deploy is over, whatever came of it once it had signed in to Google
+    Cloud.
+  - Every step that can run long has a limit of its own. On each path of a deploy that updates the VM in place, they fit
+    in the job's 360 minutes, GitHub's most (`tests/test_deploy_servers.py`). So a deploy that adds a server and runs
+    long still opens its issue.
 - **Platform guard:** it refuses to delete or replace anything except IAM members and firewall rules. It keeps the
   grants the deploy account needs. It also refuses to create or update any `*_iam_policy` or `*_iam_binding`, or
   change an `attribute_condition`. Apply a refused plan by hand with `make platform`.
@@ -6600,20 +6607,13 @@ even if that interrupts a sandbox, and its summary names each one. If it can't r
 If neither can, the drain ends by itself at its end time. `deploy.yml` works that time out: the wait, and the limits of
 the steps from the drain to the VM's boot.
 
-**The VM's size:** each deploy plans the VM at a size it works out first. It takes the `machine_type` input of a
-manual Run workflow, else the size of the open ask, which an admin made with the Scale and cost page's Restart button
-or Muxxy made with auto-scaling on, else the size the VM runs. A size given by hand is not an ask: with auto-scaling
-on, Muxxy's next pick moves the VM again. The release stack's `machine_type` default sizes only the first VM. The
-deploy asks the VM for the open ask over IAP SSH (`deploy/vm/size.sh`, `mh deploy size`), which counts one of the
-ask's three tries; a VM it cannot ask keeps its size. When Google Cloud cannot say what size the VM runs, the deploy
-stops before it changes anything.
+**The VM's size:** each deploy plans the VM at a size it works out first: the `machine_type` input of a manual Run
+workflow, else the size the VM runs. So only a person who gives one changes it, and no page does. The deploy then drains
+as above, stops the VM, changes it and starts it again. The release stack's `machine_type` default sizes only the first
+VM. When Google Cloud cannot say what size the VM runs, the deploy stops before it changes anything.
 
-**An ask that waits for a quiet moment:** the same command turns the drain on and looks for a sandbox alive. With none,
-it answers the size, and the drain stays on until the VM has moved. With one, it leaves no drain of its own on and
-answers nothing, and the ask stays open with no try counted. A deploy given its size does not read the ask.
-
-**What goes wrong with a resize** is an error in System health: a drain that passed its end time, since its deploy did
-not end it, and an ask no deploy could apply in its three tries, a person's or Muxxy's.
+**What goes wrong with the drain of a deploy** is an error in System health when it passed its end time, since its
+deploy did not end it.
 
 ### Migrations and running workflows
 

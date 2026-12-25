@@ -4,7 +4,6 @@ check runs them.
 """
 
 import asyncio
-import re
 import uuid
 from contextlib import contextmanager
 
@@ -351,69 +350,59 @@ def _invited_ago(hours: int, email: str, sent: bool = False) -> None:
         )
 
 
-def _vm(*sizes: tuple[str, int]) -> None:
-    """Records the sizes the VM has run, the last being the one it runs."""
-    with db.connect(autocommit=True) as conn:
-        conn.execute("DELETE FROM costs.machine_size")
-        for n, (name, slots) in enumerate(sizes):
-            conn.execute(
-                "INSERT INTO costs.machine_size (changed_at, machine_type, slots, recorded_by) "
-                "VALUES (now() - make_interval(hours => %s), %s, %s, 'x')",
-                (len(sizes) - n, name, slots),
-            )
+def test_what_the_servers_need_is_asked_of_every_sysadmin_until_it_is_done(edge, monkeypatch):
+    from datetime import UTC, datetime, timedelta
 
+    from costs import added_servers
 
-def test_another_size_of_vm_is_asked_of_every_sysadmin_until_the_vm_runs_it(edge, monkeypatch):
-    from dataclasses import replace
-    from datetime import UTC, datetime
+    def serves() -> dict[str, dict]:
+        found = edge.get("/v1/needs", headers=_as("root@example.com", "admin")).json()["needs"]
+        return {n["action"]: n for n in found if n["action"].startswith("servers_")}
 
-    from meta_harness.costs import sizing
-
-    plan = sizing.Plan(
-        "n2-highmem-32", None, 14, [{"day": "2026-12-04", "demand": 14}, {"day": "2026-12-10", "demand": 14}],
-        0, 0, 28, 28, 10, 2, datetime.now(UTC),
-    )  # fmt: skip
-    try:
-        with db.connect(autocommit=True) as conn:
-            sizing.keep(conn, plan)
-        _vm(("e2-highmem-16", 12))
-        served = edge.get("/v1/needs", headers=_as("root@example.com", "admin")).json()["needs"]
-        [need] = [n for n in served if n["action"] == "vm_resize_due"]
-        assert need["key"] == "vm_resize_due:n2-highmem-32" and need["machine_type"] == "n2-highmem-32"
-        wanted = "Work wanted 14 task sandboxes on 2 days and the server can run 12. "
-        size = r"A server for \d+ task sandboxes \(n2-highmem-32\)"
-        assert re.fullmatch(rf"{re.escape(wanted)}{size} costs \$[\d,]+ more per month\.", need["what"]), need["what"]
+    now = datetime.now(UTC)
+    monkeypatch.setattr(added_servers, "NOW", now)
+    with added_servers.one_main_server() as conn:
+        planner = added_servers.Planner(monkeypatch, on=False)
+        added_servers.wants(conn, 17, today=now.date())
+        planner.turn()
+        assert set(serves()) == {"servers_due"}
+        need = serves()["servers_due"]
+        assert (need["key"], need["add"]) == ("servers_due:add 1", 1)
+        assert need["what"] == (
+            "Work wanted 17 task sandboxes on 2 days, and the servers can run 12. "
+            "One more server costs $279 more per month."
+        )
         for who, role in (("ana@example.com", "user"), ("dev@example.com", "muxxy_dev")):
-            assert "vm_resize_due" not in _actions(edge, who, role)
+            assert not {a for a in _actions(edge, who, role) if a.startswith("servers_")}
 
-        # With auto-scaling on Muxxy moves the VM itself, and asks only once it could not.
-        rule = sizing.Rule(10, 2, 28, on=True, ceiling="n2-highmem-32")
-        monkeypatch.setattr(sizing, "rule", lambda: rule)
-        assert not {"vm_resize_due", "vm_resize_failed"} & set(_actions(edge, "root@example.com", "admin"))
-        with db.connect(autocommit=True) as conn:
-            conn.execute(
-                "INSERT INTO costs.size_ask (asked_at, machine_type, asked_by, tries, settled_at, outcome) "
-                "VALUES (now(), 'n2-highmem-32', 'auto-scaling', 3, now(), 'failed')"
-            )
-        served = edge.get("/v1/needs", headers=_as("root@example.com", "admin")).json()["needs"]
-        [need] = [n for n in served if n["action"].startswith("vm_")]
-        assert need["key"] == "vm_resize_failed:n2-highmem-32"
-        size = r"a server for \d+ task sandboxes \(n2-highmem-32\)"
-        assert re.fullmatch(rf"Muxxy could not move to {size} in 3 deploys\.", need["what"]), need["what"]
-        monkeypatch.setattr(sizing, "rule", lambda: replace(rule, ceiling="n2-highmem-64"))
-        assert "vm_ceiling_low" in _actions(edge, "root@example.com", "admin")
+        # The limit holds no server, whoever would add it.
+        planner.limit = 200
+        assert set(serves()) == {"servers_limit"}
+        assert serves()["servers_limit"]["what"] == "Work needs 1 more server than the $200 limit allows."
+        assert serves()["servers_limit"]["limit"] == 300
+        served = serves()["servers_limit"]
+        assert (served["more"], served["usd_per_month"], served["autoscale"]) == (1, 278.82, False)
+        planner.limit = 300
+
+        # With auto-scaling on Muxxy adds it, and asks only once three deploys could not.
+        planner.on = True
+        planner.turn()
+        assert serves() == {}
+        conn.execute("UPDATE costs.size_ask SET tries = 3, settled_at = %s, outcome = 'failed'", (now,))
+        assert serves()["servers_failed"]["what"] == "Muxxy could not add a server in 3 deploys."
         for who, role in (("ana@example.com", "user"), ("dev@example.com", "muxxy_dev")):
-            assert not {"vm_ceiling_low", "vm_resize_failed"} & set(_actions(edge, who, role))
+            assert not {a for a in _actions(edge, who, role) if a.startswith("servers_")}
 
-        _vm(("e2-highmem-16", 12), ("n2-highmem-32", 28))
-        assert "vm_resize_failed" not in _actions(edge, "root@example.com", "admin"), "the VM runs the size picked"
-        monkeypatch.setattr(sizing, "rule", lambda: sizing.Rule(10, 2, 28))
-        assert "vm_resize_due" not in _actions(edge, "root@example.com", "admin"), "the VM runs the size picked"
-    finally:
-        with db.connect(autocommit=True) as conn:
-            sizing.keep(conn, None)
-            conn.execute("DELETE FROM costs.machine_size")
-            conn.execute("DELETE FROM costs.size_ask")
+        added_servers.there(conn, "mh-server-1", since=now - timedelta(days=1))
+        added_servers.recorded(conn, "mh-server-1", at=now - timedelta(hours=1))
+        assert serves() == {}, "the servers hold the work"
+
+        # With it off, a server the work no longer needs is for a sysadmin to remove.
+        planner.on = False
+        added_servers.wants(conn, 3, today=now.date())
+        planner.turn()
+        need = serves()["servers_due"]
+        assert (need["key"], need["server"]) == ("servers_due:remove", "mh-server-1") and "add" not in need
 
 
 def test_an_invite_unsent_after_a_day_is_asked_of_every_sysadmin_and_of_no_one_else(edge):

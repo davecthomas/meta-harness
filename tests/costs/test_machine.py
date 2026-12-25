@@ -1,4 +1,4 @@
-"""The VM's size over time, and the marks the cost charts draw at each change.
+"""The servers' size over time, and the marks the cost charts draw at each change.
 
 The metadata server is a fake transport and the event service a list: no Google Cloud.
 """
@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from meta_harness import auth, db, migrations, said
 from meta_harness.costs import api as costs_api
-from meta_harness.costs import compare, machine, restart
+from meta_harness.costs import compare, machine
 from meta_harness.events import types
 
 
@@ -31,8 +31,8 @@ def migrated():
 @pytest.fixture
 def clean():
     with db.connect(autocommit=True) as conn:
-        conn.execute("DELETE FROM costs.machine_size")
-        conn.execute("DELETE FROM costs.size_ask")
+        for table in ("costs.machine_size", "costs.size_ask", "scheduler.server"):
+            conn.execute(f"DELETE FROM {table}")
 
 
 class Events:
@@ -94,14 +94,16 @@ def test_startup_records_a_new_size_once_and_announces_each_change(clean, monkey
         "changed_at": "2026-12-10T00:00:00+00:00",
         "machine_type": "n2-standard-48",
         "slots": 14,
+        "servers": {},
         "from_machine_type": "e2-highmem-16",
         "from_slots": 12,
+        "from_servers": {},
         # Nothing said who asked, or what the VM costs.
         "asked_by": "",
         "usd_per_month": None,
         "from_usd_per_month": None,
     }
-    assert fields["schema_version"] == 2
+    assert fields["schema_version"] == 3
 
     monkeypatch.setenv("MH_MAX_SANDBOXES", "12")
     assert _record(events, "n2-standard-48", datetime(2026, 12, 11, tzinfo=UTC)), "a change of slots alone counts"
@@ -124,91 +126,63 @@ def _said(events: Events) -> dict:
     return {name: payload[name] for name in ("asked_by", "usd_per_month", "from_usd_per_month")}
 
 
-def _a_deploy_takes(machine_type: str, asked_by: str) -> None:
-    """An ask for a machine type, and a deploy that reads it from the VM before it plans the VM (restart.for_deploy)."""
-    now = datetime.now(UTC)
-    with db.connect(autocommit=True) as conn:
-        restart.ask(conn, machine_type, asked_by, now)
-        assert restart.for_deploy(conn, now) == machine_type
-
-
-# What the VM alone costs per month on two sizes, from the prices as shipped: a price per hour for 24 hours, 30.4 days.
+# What the main server costs per month at three sizes, from the prices as shipped, with no disk measured yet: a price
+# per hour for 24 hours, 30.4 days.
 COSTS = {"e2-highmem-16": 527.57, "n2-highmem-32": 1529.39}
 
 
-@pytest.mark.parametrize("asked_by", [restart.AUTO, "ada@example.com"])
-def test_a_resize_says_who_asked_for_it_and_what_the_vm_costs_and_settles_the_ask(clean, monkeypatch, asked_by):
+def test_a_new_machine_type_of_the_main_server_is_nobodys_ask_and_says_what_it_costs(clean, monkeypatch):
+    """Only a deploy given a machine type by hand resizes it. An ask for that size, from before servers were added, is
+    no part of it."""
     events = Events()
     _planner_starts(monkeypatch, events, "e2-highmem-16")
-    _a_deploy_takes("n2-highmem-32", asked_by)
+    with db.connect(autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO costs.size_ask (asked_at, machine_type, asked_by, tries, deploy_at) "
+            "VALUES (now(), 'n2-highmem-32', 'ada', 1, now())"
+        )
     _planner_starts(monkeypatch, events, "n2-highmem-32", 24)
-
-    assert len(events.emitted) == 1
-    assert _said(events) == {
-        "asked_by": asked_by,
+    assert len(events.emitted) == 1 and _said(events) == {
+        "asked_by": "",
         "usd_per_month": COSTS["n2-highmem-32"],
         "from_usd_per_month": COSTS["e2-highmem-16"],
     }
-    with db.connect(autocommit=True) as conn:
-        [outcome] = conn.execute("SELECT outcome FROM costs.size_ask").fetchall()
-    assert outcome == ("done",)
 
 
-def test_a_resize_nobody_asked_for_says_so_and_so_does_a_change_of_slots_alone(clean, monkeypatch):
-    events = Events()
-    _planner_starts(monkeypatch, events, "e2-highmem-16")
-    _planner_starts(monkeypatch, events, "n2-highmem-32", 24)
-    assert _said(events)["asked_by"] == ""
-
-    # An ask for the size the VM runs already did not bring its new run slots, though a deploy took it.
-    _a_deploy_takes("n2-highmem-32", restart.AUTO)
-    _planner_starts(monkeypatch, events, "n2-highmem-32", 20)
-    assert len(events.emitted) == 2
-    assert _said(events) == {
-        "asked_by": "",
-        "usd_per_month": COSTS["n2-highmem-32"],
-        "from_usd_per_month": COSTS["n2-highmem-32"],
-    }
+ADDED = {"mh-server-1": machine.added("e2-highmem-8", 7)}
 
 
-def test_a_resize_says_auto_scaling_asked_when_its_ask_was_canceled_after_a_deploy_took_it(clean, monkeypatch):
-    """A sysadmin turns auto-scaling off while the deploy that took its ask waits for the sandboxes alive: the VM
-    moves all the same, and the event says whose ask moved it."""
-    events = Events()
-    _planner_starts(monkeypatch, events, "e2-highmem-16")
-    _a_deploy_takes("n2-highmem-32", restart.AUTO)
-    with db.connect(autocommit=True) as conn:
-        restart.cancel(conn, datetime.now(UTC))
-    _planner_starts(monkeypatch, events, "n2-highmem-32", 24)
-    assert _said(events)["asked_by"] == restart.AUTO
-
-
-def test_a_resize_by_hand_to_the_size_of_an_ask_no_deploy_took_is_nobodys(clean, monkeypatch):
-    """Auto-scaling's ask waits for a quiet moment, and a person gives a deploy the same size by hand. That deploy
-    never reads the ask, so auto-scaling did not resize the VM."""
+def test_the_added_servers_stay_as_they_were_when_the_main_server_starts(clean, monkeypatch):
     events = Events()
     _planner_starts(monkeypatch, events, "e2-highmem-16")
     with db.connect(autocommit=True) as conn:
-        restart.ask(conn, "n2-highmem-32", restart.AUTO, datetime.now(UTC), when_quiet=True)
+        both = machine.Size("e2-highmem-16", 12).with_servers(ADDED)
+        assert both.slots == 19 and both.main == machine.Size("e2-highmem-16", 12)
+        machine.write(conn, both, datetime.now(UTC), machine.last(conn), "planner")
+    # Each deploy starts the planner again. The main server is as it was, so nothing changed.
+    _planner_starts(monkeypatch, events, "e2-highmem-16")
+    assert len(_rows()) == 2 and events.emitted == []
+
     _planner_starts(monkeypatch, events, "n2-highmem-32", 24)
-    assert _said(events)["asked_by"] == ""
+    [(_, payload, _)] = events.emitted
+    assert (payload["slots"], payload["from_slots"]) == (31, 19)
+    assert payload["servers"] == payload["from_servers"] == ADDED
+    # Each cost counts the added server: $263.82 for its machine and $15.00 for its disk.
+    assert _said(events)["from_usd_per_month"] == round(COSTS["e2-highmem-16"] + 278.82, 2)
 
 
 def test_a_price_list_that_cannot_be_read_does_not_keep_the_change_from_being_recorded(clean, monkeypatch, caplog):
     events = Events()
     _planner_starts(monkeypatch, events, "e2-highmem-16")
-    _a_deploy_takes("n2-highmem-32", restart.AUTO)
 
-    def unread(machine_type: str) -> float:
+    def unread() -> None:
         raise psycopg.OperationalError("the database is away")
 
-    monkeypatch.setattr(costs_api.scale, "vm_per_month", unread)
+    monkeypatch.setattr(costs_api.added, "budget", unread)
     with caplog.at_level(logging.WARNING, logger="meta_harness.costs"):
         _planner_starts(monkeypatch, events, "n2-highmem-32", 24)
-    assert _said(events) == {"asked_by": restart.AUTO, "usd_per_month": None, "from_usd_per_month": None}
+    assert _said(events) == {"asked_by": "", "usd_per_month": None, "from_usd_per_month": None}
     assert [row[0] for row in _rows()] == ["e2-highmem-16", "n2-highmem-32"]
-    with db.connect(autocommit=True) as conn:
-        assert conn.execute("SELECT outcome FROM costs.size_ask").fetchall() == [("done",)]
     said = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert said == ["the machine prices could not be read for a change of the VM's size: the database is away"] * 2
     assert {getattr(r, "problem", None) for r in caplog.records if r.levelno == logging.WARNING} == {"work"}
@@ -257,6 +231,17 @@ def test_the_marks_are_the_changes_in_the_days_asked_for(clean):
     assert found[1]["change"] == "e2-standard-32, 12 task sandboxes to n2-standard-48, 14 task sandboxes"
     assert [m["machine_type"] for m in late] == ["e2-highmem-16"]
     assert len(events.emitted) == 3, "each change is announced, and the first size is no change"
+
+
+def test_a_mark_of_added_servers_says_how_many_servers_there_are(clean):
+    main, one = machine.Size("e2-highmem-16", 12), machine.Size("e2-highmem-16", 12).with_servers(ADDED)
+    with db.connect(autocommit=True) as conn:
+        for day, size in ((1, main), (10, one), (20, main)):
+            machine.write(conn, size, datetime(2026, 12, day, tzinfo=UTC), machine.last(conn), "planner")
+        added, removed = machine.marks(conn, date(2026, 12, 1), date(2026, 12, 24))
+    assert (added["label"], added["slots"]) == ("2 servers, 19 task sandboxes", 19)
+    assert added["change"] == "e2-highmem-16, 12 task sandboxes to 2 servers, 19 task sandboxes"
+    assert removed["change"] == "2 servers, 19 task sandboxes to e2-highmem-16, 12 task sandboxes"
 
 
 # A regular user, as the edge names one: the access table refuses them every area of these routes.

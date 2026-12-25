@@ -1,9 +1,9 @@
 """The Scale and cost page's model: what Muxxy would cost per month and per task on each machine type it may
 run on, and how many runs each holds (docs/technical-design.md, Scale and cost).
 
-    GET /v1/costs/scale       each machine type's run slots and cost, from the last 7 days' costs, with the size the
-                              VM's demand calls for (sizing.py), where Muxxy's move to it stands (autoscale.py),
-                              the memory its runs used (vm_use.memory) and its resizes (resizes.py)
+    GET /v1/costs/scale       each machine type's run slots and cost, from the last 7 days' costs, with how many servers
+                              the work needs (sizing.py), where adding and removing them stands (autoscale.py), the
+                              memory the runs used (vm_use.memory) and the servers added and removed (resizes.py)
     GET /v1/costs/scale/now   what fills the VM now (vm_use.now), apart from the rest because it changes with every
                               task, and the rest is slow to work out
     GET /v1/costs/scale/servers  each server, its task sandboxes in use and what waits for one (server_use.py)
@@ -36,6 +36,8 @@ from meta_harness.costs import compare, machine
 from meta_harness.work import Work
 
 KIND = "machine_prices"
+# Machine prices' own field for the disk, beside its list of machines.
+DISK_KEY = "disk_usd_per_gb_month"
 PATH = Path(__file__).resolve().parents[3] / "config" / "machine_prices.json"
 DAYS = 7
 # A month's days, for a cost per month from a cost per day.
@@ -44,6 +46,12 @@ MAX_MACHINES = 20
 MAX_USD_PER_HOUR = Decimal("1000")
 MAX_GIB = 12_000
 MAX_VCPUS = 1_000
+# The one disk of a server that holds only task sandboxes (deploy/terraform/release/main.tf), and what a GB of that kind
+# of disk costs per month when Machine prices does not say: its list price.
+ADDED_DISK_GB = 150
+DISK_USD = Decimal("0.10")
+MAX_DISK_USD = Decimal("10")
+GIB = 1024**3
 # The bill's item for the VM, as Google Cloud's export names the service.
 COMPUTE_ENGINE = "Compute Engine"
 
@@ -53,15 +61,15 @@ def seed() -> dict[str, Any]:
     return json.loads(PATH.read_text(encoding="utf-8"))
 
 
-def _price(value: Any) -> Decimal | None:
-    """An hourly price above 0 and at most MAX_USD_PER_HOUR, or None."""
+def _price(value: Any, most: Decimal = MAX_USD_PER_HOUR) -> Decimal | None:
+    """A price above 0 and at most `most`, by default an hourly one's, or None."""
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         return None
     try:
         amount = Decimal(str(value).strip())
     except InvalidOperation:
         return None
-    return amount if amount.is_finite() and 0 < amount <= MAX_USD_PER_HOUR else None
+    return amount if amount.is_finite() and 0 < amount <= most else None
 
 
 def _whole(value: Any, most: int) -> int | None:
@@ -76,6 +84,11 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]] | None = N
     reasons = []
     if not isinstance(document.get("region"), str) or not document["region"].strip():
         reasons.append("region needs the Google Cloud region the prices are for, such as us-central1")
+    if document.get(DISK_KEY) is not None and _price(document[DISK_KEY], MAX_DISK_USD) is None:
+        reasons.append(
+            f"{DISK_KEY} needs the price of a GB of disk per month in dollars, above 0 and at most {MAX_DISK_USD}, "
+            f"such as {DISK_USD}"
+        )
     listed = document.get("machines")
     if not isinstance(listed, list) or not 1 <= len(listed) <= MAX_MACHINES:
         return [*reasons, f"machines needs 1 to {MAX_MACHINES} machine types"]
@@ -103,12 +116,8 @@ def check(document: dict[str, Any], others: dict[str, dict[str, Any]] | None = N
 def machines(document: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """The machine types and their prices, as saved. The save's check keeps a saved list valid, so an entry that is
     not is left out."""
-    if document is None:
-        from meta_harness.config import store as config
-
-        document = config.current_document(KIND)
     found = []
-    for entry in document.get("machines") or []:
+    for entry in _document(document).get("machines") or []:
         if not isinstance(entry, dict):
             continue
         price, memory = _price(entry.get("usd_per_hour")), _whole(entry.get("memory_gib"), MAX_GIB)
@@ -123,11 +132,30 @@ def a_month(usd_per_hour: Decimal) -> Decimal:
     return usd_per_hour * 24 * DAYS_A_MONTH
 
 
-def vm_per_month(machine_type: str) -> float | None:
-    """What the VM alone costs per month at a machine type, in dollars and cents, from the price list. None for a
-    machine type the list lacks."""
-    price = next((m["usd_per_hour"] for m in machines() if m["machine_type"] == machine_type), None)
-    return None if price is None else round(float(a_month(price)), 2)
+def disk_price(document: dict[str, Any] | None = None) -> Decimal:
+    """What a GB of a server's disk costs per month: as saved in Machine prices, else its list price."""
+    return _price(_document(document).get(DISK_KEY), MAX_DISK_USD) or DISK_USD
+
+
+def server_per_month(
+    machine_type: str, disk_gb: float = ADDED_DISK_GB, document: dict[str, Any] | None = None
+) -> Decimal | None:
+    """What one server costs per month, at list price: its machine and its disk. By default the disk is an added
+    server's. None for a machine type Machine prices lacks. document: that kind's, as saved when it is None."""
+    document = _document(document)
+    price = next((m["usd_per_hour"] for m in machines(document) if m["machine_type"] == machine_type), None)
+    if price is None:
+        return None
+    return round(a_month(price) + disk_price(document) * Decimal(str(disk_gb)), 2)
+
+
+def _document(document: dict[str, Any] | None) -> dict[str, Any]:
+    """Machine prices' document: the one given, or the one saved."""
+    if document is not None:
+        return document
+    from meta_harness.config import store as config
+
+    return config.current_document(KIND)
 
 
 def _profiles() -> dict[str, Any]:
@@ -144,6 +172,12 @@ def sandbox_gb() -> float:
 def slots_of(entry: dict[str, Any], sandbox: float) -> int:
     """The run slots of a machine type in the price list, whose sandboxes may use `sandbox` GB each."""
     return capacity.slots(entry["memory_gib"] * capacity.KERNEL_SHARE, sandbox)
+
+
+def listed_slots(machine_type: str) -> int | None:
+    """The run slots of the main server at a machine type, None for one Machine prices lacks."""
+    entry = next((entry for entry in machines() if entry["machine_type"] == machine_type), None)
+    return None if entry is None else slots_of(entry, sandbox_gb())
 
 
 def busiest(conn: psycopg.Connection, first: date, last: date) -> dict[str, Any] | None:
@@ -197,8 +231,6 @@ def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date
     now = machine.last(conn)
     from meta_harness.costs import restart
 
-    asked = restart.latest(conn, datetime.combine(first, time(), UTC))
-    repo = restart.own_repo()[0]
     sizes = []
     for entry in listed:
         slots = slots_of(entry, sandbox)
@@ -229,21 +261,17 @@ def model(conn: psycopg.Connection, today: date, delivered: Callable[[date, date
         "other_per_day": round(float(other), 2),
         "delivered": tasks,
         "busiest": peak,
-        "current": {"machine_type": now.machine_type, "slots": now.slots} if now else None,
+        "current": {"machine_type": now.machine_type, "slots": now.main.slots} if now else None,
         "region": str(document.get("region") or ""),
-        "ask": asked.said() if asked else None,
-        "max_tries": restart.MAX_TRIES,
-        "deploys_url": restart.deploys_url(repo),
+        "deploys_url": restart.deploys_url(restart.own_repo()[0]),
         "sizes": sizes,
     }
 
 
-def answer(
-    conn: psycopg.Connection, now: datetime, delivered: Callable[[date, date], int | None], events: Any = None
-) -> dict[str, Any]:
-    """What GET /v1/costs/scale serves: the model of each size, each day's demand and the size it calls for
-    (sizing.py), where Muxxy's own move to that size stands, the memory the runs used over those days, and the VM's
-    resizes."""
+def answer(conn: psycopg.Connection, now: datetime, delivered: Callable[[date, date], int | None]) -> dict[str, Any]:
+    """What GET /v1/costs/scale serves: the model of each size, each day's demand and how many servers it calls for
+    (sizing.py), where adding and removing them stands, the memory the runs used over those days, and the servers added
+    and removed."""
     from meta_harness.costs import autoscale, resizes, sizing, vm_use
 
     by = sizing.rule()
@@ -254,7 +282,7 @@ def answer(
         "plan": sizing.served(conn),
         "autoscale": autoscale.served(conn, now),
         "memory": vm_use.memory(conn, days[0].day),
-        "resizes": resizes.recent(conn, events, now),
+        "resizes": resizes.recent(conn, now),
     }
 
 
@@ -262,29 +290,24 @@ def register(
     app: FastAPI,
     operator: Callable[..., str],
     delivered: Callable[[date, date], int | None],
-    events: Any = None,
     tasks: Any = None,
 ) -> None:
     """Adds the routes above, which only whoever reads Scale and cost reaches (access_levels.SCALE, held by every
-    service's app: auth.held_to_table). delivered counts the merged tasks among those with costs in some days. events:
-    the event client, which a resize's drain is read from. tasks: the task service's client, which the tasks on the
-    servers are read from."""
+    service's app: auth.held_to_table). delivered counts the merged tasks among those with costs in some days. tasks: the
+    task service's client, which the tasks on the servers are read from."""
 
     @app.get("/v1/costs/scale")
     def scale(who: str = Depends(operator)) -> dict:
         """Each machine type Muxxy may run on: its run slots, and what Muxxy would cost
-        per day, per month and per task on it, from the last 7 days' costs. With them, the size its demand calls for
-        and its resizes (answer). It counts every user's work and the cloud bill, in totals alone. Who asked for a
-        restart or a resize is a person, so only a reader of the users is told (resizes.unnamed)."""
+        per day, per month and per task on it, from the last 7 days' costs. With them, how many servers the work needs
+        and the ones added and removed (answer). It counts every user's work and the cloud bill, in totals alone. Who
+        asked for a server is a person, so only a reader of the users is told (resizes.unnamed)."""
         from meta_harness.costs import resizes
 
         names_people = owners.reads_area(access_levels.USERS)
         with Work.for_deployment("the model of each machine size").run(), db.session(autocommit=True) as conn:
-            found = answer(conn, datetime.now(UTC), delivered, events)
-        if names_people:
-            return found
-        ask = resizes.unnamed([found["ask"]])[0] if found["ask"] else None
-        return {**found, "ask": ask, "resizes": resizes.unnamed(found["resizes"])}
+            found = answer(conn, datetime.now(UTC), delivered)
+        return found if names_people else {**found, "resizes": resizes.unnamed(found["resizes"])}
 
     @app.get("/v1/costs/scale/now")
     def scale_now(who: str = Depends(operator)) -> dict:

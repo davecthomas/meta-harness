@@ -92,22 +92,6 @@ def test_every_kind_is_seeded_from_its_file_on_first_read(client):
     assert client.get("/v1/config/profiles").json()["document"] == PROFILES
 
 
-def test_the_two_limits_of_auto_scaling_count_task_sandboxes_at_the_saved_harness_profiles(client):
-    """A profile that takes more memory leaves room for fewer on each size, and the Advanced tab says so."""
-
-    def most() -> int:
-        return client.get("/v1/config").json()["advanced"]["autoscale_ceiling"]["automatic"]["slots"]
-
-    before = most()
-    profiles = client.get("/v1/config/profiles").json()["document"]["profiles"]
-    larger = {
-        name: {**one, "resources": {**(one.get("resources") or {}), "memory_gb": 30}} for name, one in profiles.items()
-    }
-    saved = client.put("/v1/config/profiles", json={"document": {"profiles": larger}, "note": "more memory"})
-    assert saved.status_code == 200, saved.text
-    assert 0 < most() < before
-
-
 def test_the_planning_configuration_is_seeded_edited_and_checked_against_the_profiles(client):
     seeded = client.get("/v1/config/planning").json()
     assert seeded["version"] == 1 and seeded["document"]["goals"] == "all"
@@ -684,6 +668,49 @@ def test_a_policy_the_vm_outgrew_runs_on_the_room_left_and_says_so_until_it_fits
     assert client.put("/v1/config/task_policy", json={"document": {**policy, "max_parallel": 10}}).status_code == 200
     assert store.max_parallel(report=True) == 10
     assert fallback.DEFAULTED == {} and sent[-1] == {} and len(sent) == 3
+
+
+def _policies(conn) -> list[tuple[int, str]]:
+    """The most task sandboxes at once of each saved task policy, oldest first, with who saved it."""
+    return conn.execute(
+        "SELECT (document->>'max_parallel')::int, edited_by FROM config.config_version WHERE kind = 'task_policy' "
+        "ORDER BY version"
+    ).fetchall()
+
+
+def test_a_policy_that_allowed_every_task_sandbox_goes_on_doing_so_as_servers_come_and_go(client, monkeypatch, caplog):
+    from datetime import UTC, datetime, timedelta
+
+    from meta_harness import fallback
+    from meta_harness.costs import machine
+    from meta_harness.scheduler import servers
+
+    monkeypatch.setenv("MH_CONFIG_SOURCE", "db")
+    monkeypatch.setenv("MH_MAX_SANDBOXES", "12")
+    monkeypatch.setattr(fallback, "DEFAULTED", {})
+    monkeypatch.setattr(fallback, "_resend", lambda: None)
+    policy = client.get("/v1/config/task_policy").json()["document"]
+    client.put("/v1/config/task_policy", json={"document": {**policy, "max_parallel": 12}})
+    with db.connect(autocommit=True) as conn:
+        saved = store.follow_the_servers(conn, 12, 19)
+        assert saved and (saved["document"]["max_parallel"], saved["edited_by"]) == (19, store.SHIPPED_BY)
+        assert saved["note"] == ("the servers can now run 19 task sandboxes at once, and the policy allowed them all")
+        assert store.follow_the_servers(conn, 19, 19) is None
+
+        # A server is gone, and the pass has not recorded it yet. The policy still says what it held, and is no mistake.
+        conn.execute("DELETE FROM costs.machine_size")
+        main = machine.Size("e2-highmem-16", 12)
+        one = main.with_servers({"mh-server-1": machine.added("e2-highmem-8", 7)})
+        machine.write(conn, one, datetime.now(UTC) - timedelta(days=1), None, "planner")
+        monkeypatch.setattr(servers, "added_room", lambda: servers.Room(0, 0, 0))
+        assert store.max_parallel(report=True) == 12 and fallback.DEFAULTED == {} and caplog.records == []
+        store.follow_the_servers(conn, 19, 12)
+
+        # A number a person chose stays theirs.
+        client.put("/v1/config/task_policy", json={"document": {**policy, "max_parallel": 8}})
+        assert store.follow_the_servers(conn, 12, 19) is None
+        assert [most for most, _ in _policies(conn)][-3:] == [19, 12, 8]
+        conn.execute("DELETE FROM costs.machine_size")
 
 
 def test_added_servers_raise_the_limit_and_one_that_stops_lowers_it_and_makes_no_saved_policy_wrong(

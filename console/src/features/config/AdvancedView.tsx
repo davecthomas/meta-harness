@@ -10,16 +10,16 @@ import { api } from "../../api";
 import { Details } from "../../components/Said";
 import { useData } from "../../data";
 import type { IssueSource } from "../trackers/api";
-import { ADVANCED_SECTIONS, ISSUE_SIZES, advancedRowId, emptiedHint, type AdvancedSetting, type AdvancedType } from "./advanced";
+import { ADVANCED_REMOVED, ADVANCED_SECTIONS, ISSUE_SIZES, advancedRowId, type AdvancedSetting, type AdvancedType } from "./advanced";
 import type { AdvancedServed } from "./api";
-import { changed, type Staging } from "./ConfigViews";
-import { limitWords } from "./limitWords";
+import { changed, droppingRemoved, type Staging } from "./ConfigViews";
 
 // The Advanced settings: one row for each setting a sysadmin tunes, in sections (advanced.ts). Each value edits in
 // place and stages, as on every tab. A field shows the document's value, or "<value>, the default" from what the
 // service serves, or "The default" when it serves none. Emptying a field removes the value, so the default applies
 // again. field: the setting a link opened (`/config?kind=advanced&field=<key>`), scrolled to and opened.
-export function AdvancedView({ staging: s, served, field }: { staging: Staging; served?: Record<string, AdvancedServed> | null; field?: string | null }) {
+export function AdvancedView({ staging, served, field }: { staging: Staging; served?: Record<string, AdvancedServed> | null; field?: string | null }) {
+  const s = droppingRemoved(staging, ADVANCED_REMOVED);
   const opened = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     opened.current?.scrollIntoView?.({ block: "center" });
@@ -297,9 +297,7 @@ function choiceField(s: Staging, setting: AdvancedSetting, known: AdvancedServed
       what={setting.what ?? "value"}
       where={setting.where ?? "Muxxy"}
       value={typeof set === "string" ? set : ""}
-      empty={setting.empty ?? (typeof known?.default === "string" ? `${known.default}, the default` : "The default")}
-      {...(known?.servers && limitWords(set, known.servers, setting.empty ?? "", known.automatic))}
-      emptied={emptiedHint(setting)}
+      empty={typeof known?.default === "string" ? `${known.default}, the default` : "The default"}
       known={known?.choices ?? null}
       unreadable={known && !known.choices ? CHOICES_UNLISTED : null}
       strict

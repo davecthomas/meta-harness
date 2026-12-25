@@ -4630,6 +4630,64 @@
     ],
     "additionalProperties": true
   },
+  "machine_size_changed v3": {
+    "type": "object",
+    "properties": {
+      "changed_at": {
+        "type": "string"
+      },
+      "machine_type": {
+        "type": "string"
+      },
+      "slots": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "servers": {
+        "type": "object"
+      },
+      "from_machine_type": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "from_slots": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "from_servers": {
+        "type": "object"
+      },
+      "asked_by": {
+        "type": "string"
+      },
+      "usd_per_month": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "from_usd_per_month": {
+        "type": [
+          "number",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "changed_at",
+      "machine_type",
+      "servers",
+      "from_servers",
+      "asked_by"
+    ],
+    "additionalProperties": true
+  },
   "vm_size_planned v1": {
     "type": "object",
     "properties": {
@@ -5345,6 +5403,29 @@
     "required": [
       "from_server",
       "to_server"
+    ],
+    "additionalProperties": true
+  },
+  "server_state_changed v1": {
+    "type": "object",
+    "properties": {
+      "server": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string"
+      },
+      "from_state": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "server",
+      "state",
+      "from_state"
     ],
     "additionalProperties": true
   }

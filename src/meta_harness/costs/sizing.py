@@ -1,5 +1,5 @@
-"""The size of VM the work needs, worked out from the sandboxes it wanted each minute (docs/technical-design.md,
-Scale and cost).
+"""How many task sandboxes the work needs, worked out from the ones it wanted each minute, and how many added servers
+that takes (docs/technical-design.md, Scale and cost).
 
 The rule, from the scheduler's record (`scheduler.demand_minute`), where wanted is the sandboxes alive and the work
 waiting for one:
@@ -10,20 +10,15 @@ waiting for one:
 - The slots needed are the highest level the demand reached on `autoscale_repeat_days` of the last `autoscale_days`
   days, today included, no two of them next to each other. Any day boundary can cut one burst in two, so of the days
   in a row that reached a level, the first, the third and so on count (`counted`). A day with no record joins none.
-- The VM is sized for the slots needed and `autoscale_spare_percent` more, rounded up to a whole sandbox
-  (`with_spare`), so it grows before work has to wait.
-- The size picked is the cheapest machine type in Machine prices with that many run slots, or the one with the most
-  when none has. A size that holds no run is never picked.
-- It holds at least as many as the smallest size a sysadmin set (`autoscale_floor`), and at most as many as the
-  largest (`autoscale_ceiling`). With one not set, Machine prices alone limits the pick at that end. A saved size that
-  has left Machine prices stands for the VM's own: while the largest has, Muxxy does not grow the VM, and while the
-  smallest has, it does not shrink it (`bounds`).
-- It picks fewer slots than the VM runs only once each of those days has a record.
+- The servers hold the slots needed and `autoscale_spare_percent` more, rounded up to a whole sandbox (`with_spare`),
+  so Muxxy adds a server before work has to wait.
+- The work needs as many added servers as hold that beside the main one, which never changes size (fleet.py). It needs
+  fewer than there are only once each of those days has a record.
 
 Only a minute whose slots were sandboxes is read (`by_sandbox`), since a task in flight is no sandbox.
 
-`work_out` applies the rule. The planner keeps what it finds in `costs.size_plan` (autoscale.py), which the need for
-another size reads (`due`), and the Scale and cost page shows both the days and the plan (`demand`, `served`).
+`work_out` applies the rule. The planner keeps what it finds in `costs.size_plan` (autoscale.py), and the Scale and cost
+page shows both the days and the plan (`demand`, `served`).
 """
 
 from __future__ import annotations
@@ -32,7 +27,6 @@ from collections import deque
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from decimal import Decimal
 from typing import Any
 
 import psycopg
@@ -40,24 +34,20 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness.config import advanced
-from meta_harness.costs import machine, scale
+from meta_harness.costs import machine
+from meta_harness.costs.fleet import Fleet
 from meta_harness.scheduler import slots as sandbox_slots
-
-# What a plan says of the size it picks, beside the one the VM runs (Plan.case).
-KEEP, LARGER, SMALLER, LATER = "keep", "larger", "smaller", "later"
 
 
 @dataclass(frozen=True)
 class Rule:
-    """The Advanced settings the rule takes: how demand is counted, whether Muxxy resizes the VM by itself, the largest
-    and the smallest size it may pick, None when none is set, and the spare room it adds, as a percent."""
+    """The Advanced settings the rule takes: how demand is counted, whether Muxxy adds and removes servers by itself, and
+    the spare room it keeps, as a percent."""
 
     minutes: int
     repeat_days: int
     days: int
     on: bool = False
-    ceiling: str | None = None
-    floor: str | None = None
     spare_percent: int = 0
 
 
@@ -67,31 +57,19 @@ RULE_SETTINGS = (
     "autoscale_repeat_days",
     "autoscale_days",
     "autoscale",
-    "autoscale_ceiling",
-    "autoscale_floor",
     "autoscale_spare_percent",
 )
 
 
 def rule() -> Rule:
     """The rule's settings in force, from one read of them (advanced.values). A bad stored value reads as its default.
-    When the settings cannot be read, each is its default, so auto-scaling is off for that read: a read that failed
-    for the largest size alone would leave auto-scaling on with no limit. A largest or smallest size that is stored is
-    kept as its text even when a save would refuse it, so it stands for the VM's own size, as one that has left
-    Machine prices does (`bounds`), and never reads as none set."""
-    found, document = advanced.values(*RULE_SETTINGS)
-    stored = document if isinstance(document, dict) else {}
-
-    def size(key: str) -> str | None:
-        return str(stored[key]) if stored.get(key) not in (None, "") else found[key]
-
+    When the settings cannot be read, each is its default, so auto-scaling is off for that read."""
+    found, _ = advanced.values(*RULE_SETTINGS)
     return Rule(
         minutes=int(found["autoscale_minutes"]),
         repeat_days=int(found["autoscale_repeat_days"]),
         days=int(found["autoscale_days"]),
         on=bool(found["autoscale"]),
-        ceiling=size("autoscale_ceiling"),
-        floor=size("autoscale_floor"),
         spare_percent=int(found["autoscale_spare_percent"]),
     )
 
@@ -176,123 +154,21 @@ def slots_needed(days: Sequence[Day], repeat_days: int) -> tuple[int, list[Day]]
 
 
 def with_spare(level: int, percent: int) -> int:
-    """The slots the VM is sized for: a level of demand and that percent more, rounded up to a whole sandbox. It
+    """The slots the servers should hold: a level of demand and that percent more, rounded up to a whole sandbox. It
     counts in whole numbers, since a fraction such as 0.15 is not exact and could add a sandbox."""
     return (level * (100 + percent) + 99) // 100
 
 
 @dataclass(frozen=True)
-class Priced:
-    """A machine type in Machine prices, with its run slots."""
-
-    machine_type: str
-    slots: int
-    usd_per_hour: Decimal
-
-    def said(self) -> dict[str, Any]:
-        """What the console says of the size: its slots, and what the VM alone costs per month at it."""
-        return {
-            "machine_type": self.machine_type,
-            "slots": self.slots,
-            "usd_per_month": per_month(self.usd_per_hour),
-        }
-
-
-def per_month(usd_per_hour: Decimal) -> float:
-    """An hourly price as a cost per month, to the cent."""
-    return round(float(scale.a_month(usd_per_hour)), 2)
-
-
-def priced(prices: dict[str, Any] | None = None, sandbox: float | None = None) -> list[Priced]:
-    """Every machine type in Machine prices. prices: that kind's document, and sandbox: the memory a run's sandbox may
-    use, each as saved when it is None."""
-    memory = scale.sandbox_gb() if sandbox is None else sandbox
-    return [Priced(m["machine_type"], scale.slots_of(m, memory), m["usd_per_hour"]) for m in scale.machines(prices)]
-
-
-@dataclass(frozen=True)
-class Bounds:
-    """The fewest and the most run slots a size picked may hold. most: None when nothing limits it."""
-
-    least: int = 0
-    most: int | None = None
-
-
-def bounds(by: Rule, sizes: Sequence[Priced], runs: machine.Size | None) -> Bounds:
-    """What the smallest and largest sizes a sysadmin set allow. One that is not set limits nothing. One that has left
-    Machine prices stands for the size the VM runs, so Muxxy does not move past it."""
-    vm = (runs.slots or 0) if runs else None
-    ceiling, floor = _of(sizes, by.ceiling), _of(sizes, by.floor)
-    most = ceiling.slots if ceiling else vm if by.ceiling else None
-    return Bounds(least=floor.slots if floor else (vm or 0) if by.floor else 0, most=most)
-
-
-def _choose(
-    needed: int, sizes: Sequence[Priced], runs: machine.Size | None, within: Bounds
-) -> tuple[Priced, bool] | None:
-    """The size the rule chooses for the slots needed, before it looks at whether the VM may shrink yet, and whether it
-    holds those slots, or as many as the limits allow. A size that holds no run is left out, even with no slot needed.
-    None when no size fits the limits."""
-    allowed = [size for size in sizes if size.slots and (within.most is None or size.slots <= within.most)]
-    if not allowed:
-        return None
-    wanted = max(needed, within.least, 1)
-    wanted = wanted if within.most is None else min(wanted, within.most)
-    holds = [size for size in allowed if size.slots >= wanted]
-    most = max(size.slots for size in allowed)
-    vm = runs.machine_type if runs else None
-    choice = min(
-        holds or [size for size in allowed if size.slots == most],
-        # For the same price the VM keeps its size: a move that saves nothing would stop Muxxy for nothing.
-        key=lambda size: (size.usd_per_hour, size.machine_type != vm, -size.slots, size.machine_type),
-    )
-    return choice, bool(holds)
-
-
-def pick(
-    needed: int, sizes: Sequence[Priced], runs: machine.Size | None, recorded: bool, within: Bounds = Bounds()
-) -> tuple[str, str | None] | None:
-    """The machine type picked, and the smaller one that waits until every day is recorded, None when none waits.
-    needed: the slots the VM is sized for, its spare among them. sizes: what it is picked from. runs: the size the VM
-    runs, None when it is not known. recorded: whether every day read has a record. within: the slots a size may hold.
-    No size at all fits them: the VM's own, or None when that is not known."""
-    chosen = _choose(needed, sizes, runs, within)
-    if chosen is None:
-        return (runs.machine_type, None) if runs else None
-    choice, holds = chosen
-    if runs is None or runs.machine_type == choice.machine_type:
-        return choice.machine_type, None
-    if runs.slots is not None and choice.slots >= runs.slots:
-        return choice.machine_type, None
-    if not holds:
-        # The VM holds more than any size in the list, and the work wants more still.
-        return runs.machine_type, None
-    return (choice.machine_type, None) if recorded else (runs.machine_type, choice.machine_type)
-
-
-def span(by: Rule, sizes: Sequence[Priced], runs: machine.Size | None) -> tuple[Priced, Priced] | None:
-    """The smallest and the largest size the rule may pick within the limits a sysadmin set: the ones chosen when work
-    wants no sandbox, and when it wants more than any size holds. None when no size that holds a run is allowed."""
-    within = bounds(by, sizes, runs)
-    beyond = most_listed(sizes) + 1
-    smallest, largest = (_choose(needed, sizes, runs, within) for needed in (0, beyond))
-    return (smallest[0], largest[0]) if smallest and largest else None
-
-
-def most_listed(sizes: Sequence[Priced]) -> int:
-    """The most run slots any size in Machine prices holds."""
-    return max((size.slots for size in sizes), default=0)
-
-
-@dataclass(frozen=True)
 class Plan:
-    """The size the demand calls for, as the planner keeps it (`costs.size_plan`, whose columns these are).
-    slots_needed: the level of demand, with no spare. days: the days it came from, each {"day", "demand"}. days_above:
-    the days that wanted more than the slots needed, and counted_above, how many of them count (`counted`): fewer when
-    some are next to each other. spare_percent: the spare room the size was picked with."""
+    """What the demand calls for, as the planner keeps it (`costs.size_plan`, whose columns these are). machine_type: the
+    main server's. slots_needed: the level of demand, with no spare. days: the days it came from, each {"day",
+    "demand"}. days_above: the days that wanted more than the slots needed, and counted_above, how many of them count
+    (`counted`): fewer when some are next to each other. spare_percent: the spare room it was worked out with.
+    servers_wanted: how many added servers hold that, None when Machine prices has no type for one. servers_allowed: the
+    most the limit on their cost allows, None when that cannot be read."""
 
     machine_type: str
-    later_machine_type: str | None
     slots_needed: int
     days: list[dict[str, Any]]
     days_above: int
@@ -302,39 +178,27 @@ class Plan:
     minutes: int
     repeat_days: int
     worked_out_at: datetime
-    # What the pass adds (autoscale.py): why Muxxy has not moved the VM to the size picked, as the last event said it,
-    # and since when the pick has called for a larger VM with auto-scaling on.
+    # What the pass adds (autoscale.py): where adding and removing servers stands, as the last event said it.
     waits: str = ""
-    grow_since: datetime | None = None
     spare_percent: int = 0
+    servers_wanted: int | None = None
+    servers_allowed: int | None = None
 
     @property
     def slots_with_spare(self) -> int:
-        """The slots the VM is sized for: the ones needed and the spare."""
+        """The slots the servers should hold: the ones needed and the spare."""
         return with_spare(self.slots_needed, self.spare_percent)
 
-    def case(self, runs: machine.Size | None, sizes: Sequence[Priced]) -> str | None:
-        """What the plan means for the VM: KEEP its size, a LARGER one, a SMALLER one (or one with as many slots for
-        less), or LATER, a smaller one once every day is recorded. None when the VM's size is not known, or when
-        Machine prices no longer lists the size picked, until the next pass picks another."""
-        picked = _of(sizes, self.machine_type)
-        if runs is None:
-            return None
-        if self.machine_type == runs.machine_type:
-            return LATER if self.later_machine_type else KEEP
-        if picked is None:
-            return None
-        return LARGER if picked.slots > (runs.slots or 0) else SMALLER
+    @property
+    def every_day(self) -> bool:
+        """Whether each day the rule reads has a record, without which no server goes."""
+        return self.days_recorded == self.days_read
 
 
 COLUMNS = (
-    "machine_type, later_machine_type, slots_needed, days, days_above, counted_above, days_read, days_recorded, "
-    "minutes, repeat_days, worked_out_at, waits, grow_since, spare_percent"
+    "machine_type, slots_needed, days, days_above, counted_above, days_read, days_recorded, minutes, repeat_days, "
+    "worked_out_at, waits, spare_percent, servers_wanted, servers_allowed"
 )
-
-
-def _of(sizes: Sequence[Priced], machine_type: str | None) -> Priced | None:
-    return next((size for size in sizes if size.machine_type == machine_type), None)
 
 
 def read_days(conn: psycopg.Connection, by: Rule, today: date) -> list[Day]:
@@ -355,48 +219,32 @@ def _start(day: date) -> datetime:
     return datetime.combine(day, time(), UTC)
 
 
-def with_slots(runs: machine.Size | None, sizes: Sequence[Priced]) -> machine.Size | None:
-    """The size the VM runs, as last recorded (machine.last), with the run slots its type has in Machine prices when
-    the record has none."""
-    if runs is None or runs.slots is not None:
-        return runs
-    listed = _of(sizes, runs.machine_type)
-    return machine.Size(runs.machine_type, listed.slots if listed else None)
-
-
-def work_out(
-    conn: psycopg.Connection, now: datetime, by: Rule | None = None
-) -> tuple[Plan | None, machine.Size | None, list[Priced]]:
-    """The size the demand calls for now, the size the VM runs, and the sizes it was picked from. No plan while no day
-    has a record, or when Machine prices lists no size that holds a run. by: the rule's settings, read when None."""
-    by, sizes = by or rule(), priced()
-    runs = with_slots(machine.last(conn), sizes)
-    days = read_days(conn, by, now.date())
+def work_out(conn: psycopg.Connection, fleet: Fleet, by: Rule) -> Plan | None:
+    """What the demand calls for now. No plan while no day has a record. by: the rule's settings."""
+    days = read_days(conn, by, fleet.now.date())
     recorded = sum(day.recorded for day in days)
-    if not recorded or not any(size.slots for size in sizes):
-        return None, runs, sizes
+    if not recorded:
+        return None
     needed, came_from = slots_needed(days, by.repeat_days)
-    found = pick(with_spare(needed, by.spare_percent), sizes, runs, recorded == len(days), bounds(by, sizes, runs))
-    if found is None:
-        return None, runs, sizes
-    picked, later = found
-    return (
-        Plan(
-            machine_type=picked,
-            later_machine_type=later,
-            slots_needed=needed,
-            days=[{"day": day.day.isoformat(), "demand": day.demand} for day in came_from],
-            days_above=sum(day.recorded and day.demand > needed for day in days),
-            counted_above=len(counted(days, needed + 1)),
-            days_read=len(days),
-            days_recorded=recorded,
-            minutes=by.minutes,
-            repeat_days=by.repeat_days,
-            worked_out_at=now,
-            spare_percent=by.spare_percent,
-        ),
-        runs,
-        sizes,
+    there = fleet.standing
+    asks = fleet.demand(there, with_spare(needed, by.spare_percent))
+    fewer = len(asks.spare) if recorded == len(days) else 0
+    return Plan(
+        machine_type=fleet.main.machine_type,
+        slots_needed=needed,
+        days=[{"day": day.day.isoformat(), "demand": day.demand} for day in came_from],
+        days_above=sum(day.recorded and day.demand > needed for day in days),
+        counted_above=len(counted(days, needed + 1)),
+        days_read=len(days),
+        days_recorded=recorded,
+        minutes=by.minutes,
+        repeat_days=by.repeat_days,
+        worked_out_at=fleet.now,
+        spare_percent=by.spare_percent,
+        servers_wanted=len(there) + asks.more - fewer if asks.listed else None,
+        servers_allowed=None
+        if fleet.budget.limit is None
+        else len(fits := fleet.within_limit(there)) + fleet.budget.more(fits),
     )
 
 
@@ -409,7 +257,10 @@ def kept(conn: psycopg.Connection) -> Plan | None:
 
 def keep(conn: psycopg.Connection, plan: Plan | None) -> None:
     """Keeps the plan in place of the one before it, or keeps none. The one row is written over, never deleted first:
-    during a deploy two planners may run the pass at the same moment, and the later one's plan is kept."""
+    during a deploy two planners may run the pass at the same moment, and the later one's plan is kept.
+
+    Two columns only the code from before added servers reads: the smaller size it kept for later, and since when it
+    wanted a larger one. They are written empty, so that code, back after a deploy that failed, starts from nothing."""
     if plan is None:
         conn.execute("DELETE FROM costs.size_plan")
         return
@@ -417,43 +268,15 @@ def keep(conn: psycopg.Connection, plan: Plan | None) -> None:
     names = COLUMNS.split(", ")
     conn.execute(
         f"INSERT INTO costs.size_plan ({COLUMNS}) VALUES ({', '.join(f'%({name})s' for name in names)}) "
-        f"ON CONFLICT (id) DO UPDATE SET {', '.join(f'{name} = EXCLUDED.{name}' for name in names)}",
+        f"ON CONFLICT (id) DO UPDATE SET {', '.join(f'{name} = EXCLUDED.{name}' for name in names)}, "
+        "later_machine_type = NULL, grow_since = NULL",
         row,
     )
 
 
-def due(conn: psycopg.Connection) -> dict[str, Any] | None:
-    """What the need for another size says (actions.for_resize), from the kept plan: None when the VM runs the size
-    picked, or when either is not known. more_per_month: what the VM would cost more per month at that size, less than
-    0 when it costs less, and None when Machine prices has no price for the size the VM runs."""
-    plan, runs = kept(conn), machine.last(conn)
-    if plan is None or runs is None or plan.machine_type == runs.machine_type:
-        return None
-    sizes = priced()
-    vm = with_slots(runs, sizes) or runs
-    picked, now = _of(sizes, plan.machine_type), _of(sizes, runs.machine_type)
-    if picked is None:
-        # A size taken out of Machine prices since: the next pass picks another.
-        return None
-    return {
-        "machine_type": picked.machine_type,
-        "slots": picked.slots,
-        "vm_slots": vm.slots,
-        "case": plan.case(vm, sizes),
-        "slots_needed": plan.slots_needed,
-        "spare_percent": plan.spare_percent,
-        "slots_with_spare": plan.slots_with_spare,
-        "days_above": plan.days_above,
-        "counted_above": plan.counted_above,
-        "minutes": plan.minutes,
-        "repeat_days": plan.repeat_days,
-        "more_per_month": scale.a_month(picked.usd_per_hour - now.usd_per_hour) if now else None,
-    }
-
-
 def demand(conn: psycopg.Connection, by: Rule, days: Sequence[Day]) -> dict[str, Any]:
     """The days as the Scale and cost page draws them, with the slots they need, without and with the spare, the days
-    those came from, the rule's settings and each change of the VM's size in those days (machine.marks)."""
+    those came from, the rule's settings and each change of the servers in those days (machine.marks)."""
     needed, came_from = slots_needed(days, by.repeat_days)
     return {
         "days": [
@@ -481,16 +304,11 @@ def demand(conn: psycopg.Connection, by: Rule, days: Sequence[Day]) -> dict[str,
 
 
 def served(conn: psycopg.Connection) -> dict[str, Any] | None:
-    """The kept plan as the Scale and cost page says it, beside the size the VM runs (`runs`) and what the plan means
-    for it (`case`). None before the first."""
+    """The kept plan as the Scale and cost page says it. None before the first."""
     plan = kept(conn)
     if plan is None:
         return None
-    sizes = priced()
-    runs = with_slots(machine.last(conn), sizes)
     return {
-        "machine_type": plan.machine_type,
-        "later_machine_type": plan.later_machine_type,
         "slots_needed": plan.slots_needed,
         "spare_percent": plan.spare_percent,
         "slots_with_spare": plan.slots_with_spare,
@@ -502,6 +320,6 @@ def served(conn: psycopg.Connection) -> dict[str, Any] | None:
         "minutes": plan.minutes,
         "repeat_days": plan.repeat_days,
         "worked_out_at": plan.worked_out_at.isoformat(),
-        "runs": {"machine_type": runs.machine_type, "slots": runs.slots} if runs else None,
-        "case": plan.case(runs, sizes),
+        "servers_wanted": plan.servers_wanted,
+        "servers_allowed": plan.servers_allowed,
     }

@@ -1,8 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import { api, type AutoscaleStanding, type Scale, type ScaleSize, type VmDemand, type VmNow } from "../../api";
+import { api, type AutoscaleStanding, type Scale, type ScaleSize, type TaskServer, type VmDemand, type VmNow } from "../../api";
 import { changed, forget } from "../../data";
 import { fakeTime, pass } from "../../testClock";
 import { theme } from "../../theme";
@@ -25,7 +25,7 @@ const SCALE: Scale = {
   from: "2026-12-01", to: "2026-12-07", cloud_connected: true, ai_usd: 420, cloud_usd: 364, compute_engine_usd: 350,
   other_per_day: 69.01, delivered: 23, busiest: { at: "2026-12-05T10:00:00+00:00", tasks: 8 },
   current: { machine_type: "n2-standard-48", slots: 14 }, region: "us-central1",
-  ask: null, max_tries: 3, deploys_url: "https://github.com/octo/muxxy/actions/workflows/deploy.yml",
+  deploys_url: "https://github.com/octo/muxxy/actions/workflows/deploy.yml",
   sizes: [
     size("e2-highmem-8", 4, 2362, { waits: 6 }),
     size("e2-highmem-16", 12, 2625),
@@ -35,12 +35,10 @@ const SCALE: Scale = {
     days: ["2026-12-03", "2026-12-04", "2026-12-05"].map((day) => ({ day, recorded: true, demand: 8, alive: 8, waiting: 0, slots: 14, waited_minutes: 0 })),
     slots_needed: 8, came_from: ["2026-12-04", "2026-12-05"], minutes: 10, repeat_days: 2, days_read: 28, days_recorded: 28, marks: [],
   },
-  plan: {
-    machine_type: "e2-highmem-16", later_machine_type: null, slots_needed: 8, days: [{ day: "2026-12-04", demand: 8 }, { day: "2026-12-05", demand: 8 }],
-    days_above: 0, counted_above: 0, days_read: 28, days_recorded: 28, minutes: 10, repeat_days: 2, worked_out_at: "2026-12-05T18:00:00+00:00",
-    runs: { machine_type: "n2-standard-48", slots: 14 }, case: "smaller",
+  autoscale: {
+    on: false, limit: 300, up_to: 1, waits: "", more: 0, goes: [], comes: [], tasks: 0, after: null, tries: 0, raise_to: null, needed: 9, days_read: 28,
+    can_run: 14, usd_per_month: 543, server: { machine_type: "e2-highmem-8", slots: 7, usd_per_month: 278.82 }, room_for_one: true,
   },
-  autoscale: { on: false, ceiling: null, floor: null, waits: "off", machine_type: "e2-highmem-16", tries: 0, not_before: null, by: null },
   memory: { runs: 0, most_bytes: null, kept_bytes: 8 * 1024 ** 3, at_limit: 0 },
   resizes: [],
 };
@@ -48,15 +46,12 @@ const SCALE: Scale = {
 const NOW: VmNow = { sandboxes: 3, limit: 14, waiting: 0, longest_wait_since: null, tasks_in_flight: 9, drain: null };
 
 // What the parts of the page that every task changes read, each on its own.
-const LIVE: Record<string, unknown> = { "/v1/costs/scale/now": NOW, "/v1/costs/scale/servers": { servers: [{ name: "Main server", machine_type: "n2-standard-48", room: 14, state: "ready", in_use: 3 }] } };
+const LIVE: Record<string, unknown> = { "/v1/costs/scale/now": NOW, "/v1/costs/scale/servers": { servers: [{ key: "control", name: "Main server", machine_type: "n2-standard-48", room: 14, state: "ready", in_use: 3, usd_per_month: 543 }] } };
 
 const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 
-function show(found: Scale = SCALE, restart?: (body: { machine_type: string }) => unknown, at = "/sysadmin/scale") {
-  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
-    if (url === "/v1/costs/scale/restart" && restart) return json(restart(JSON.parse(String(init?.body))));
-    return json(url === "/v1/costs/scale" ? found : (LIVE[url] ?? {}));
-  });
+function show(found: Scale = SCALE, at = "/sysadmin/scale") {
+  vi.stubGlobal("fetch", (url: string) => json(url === "/v1/costs/scale" ? found : (LIVE[url] ?? {})));
   render(<MantineProvider theme={theme}><MemoryRouter initialEntries={[at]}><ScalePage /></MemoryRouter></MantineProvider>);
 }
 
@@ -84,7 +79,7 @@ test("the servers are under the three tiles, before the rest", async () => {
   expect(servers.nextElementSibling).toBe(screen.getByTestId("scale-autoscale"));
 });
 
-test("one who may only read the page models a size and is offered no restart", async () => {
+test("one who may only read the page models a size and is offered nothing that changes anything", async () => {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     asked.push(`${init?.method ?? "GET"} ${url}`);
@@ -94,8 +89,7 @@ test("one who may only read the page models a size and is offered no restart", a
 
   fireEvent.click(await screen.findByRole("button", { pressed: false, name: /^4 task sandboxes/ }));
   expect(screen.getByTestId("scale-pick").textContent).toBe("4 on e2-highmem-8");
-  expect(screen.queryByTestId("scale-restart")).toBeNull();
-  expect(screen.queryByRole("button", { name: /Restart/ })).toBeNull();
+  for (const name of [/Add/, /Remove/, /Change/, /Edit/]) expect(screen.queryByRole("button", { name })).toBeNull();
   // The page only reads: nothing it sends may change anything.
   expect(asked).toContain("GET /v1/costs/scale");
   expect(asked.filter((sent) => !sent.startsWith("GET "))).toEqual([]);
@@ -106,41 +100,6 @@ test("the basis line says what the model is made of, and where the prices are ch
   const basis = await screen.findByTestId("scale-basis");
   expect(basis.textContent).toContain("From Dec 1 to Dec 7: 23 tasks merged, $420.00 of AI and $364.00 of Google Cloud, $350.00 of it Compute Engine.");
   expect(screen.getByRole("link", { name: "Configuration, Machine prices" }).getAttribute("href")).toBe("/config?kind=machine_prices");
-});
-
-test("the Restart button is off at the size Muxxy runs, and on another size asks for it and says a deploy brings it", async () => {
-  const asked: string[] = [];
-  const ask = { asked_at: "2026-12-08T12:00:00+00:00", machine_type: "e2-highmem-16", asked_by: "ada", tries: 0, settled_at: null, outcome: null };
-  let found = SCALE;
-  show(SCALE, (body) => {
-    asked.push(body.machine_type);
-    found = { ...SCALE, ask };
-    vi.stubGlobal("fetch", (url: string) => json(url === "/v1/costs/scale" ? found : (LIVE[url] ?? {})));
-    return { ask, canceled: null, started: true, why: "" };
-  });
-  const button = await screen.findByRole("button", { name: "Restart with new settings" });
-  expect((button as HTMLButtonElement).disabled).toBe(true);
-  expect(screen.getByTestId("scale-restart-note").textContent).toBe("Muxxy runs on this size now. Pick another size to model it.");
-
-  fireEvent.click(screen.getByRole("button", { pressed: false, name: /^12 task sandboxes/ }));
-  expect(screen.getByTestId("scale-restart-note").textContent).toContain("Moves Muxxy to a server for 12 task sandboxes (e2-highmem-16).");
-  fireEvent.click(screen.getByRole("button", { name: "Restart with new settings" }));
-  expect(await screen.findByRole("button", { name: "Restart asked" })).toBeTruthy();
-  expect(asked).toEqual(["e2-highmem-16"]);
-  expect(screen.getByTestId("scale-restart-note").textContent).toContain("Muxxy restarts on a server for 12 task sandboxes (e2-highmem-16) at the next deploy.");
-  expect(screen.getByRole("link", { name: "Deploys on GitHub" }).getAttribute("href")).toBe(SCALE.deploys_url);
-
-  // Back on the size it runs, the button keeps it there, which cancels the ask.
-  fireEvent.click(screen.getByRole("button", { pressed: false, name: /^14 task sandboxes/ }));
-  expect(screen.getByRole("button", { name: "Stay on n2-standard-48" })).toBeTruthy();
-  expect(screen.getByTestId("scale-restart-note").textContent).toBe("A restart on a server for 12 task sandboxes (e2-highmem-16) waits for a deploy.");
-});
-
-test("an ask whose deploys did not bring the VM to it says so, and the button asks again", async () => {
-  show({ ...SCALE, ask: { asked_at: "2026-12-08T12:00:00+00:00", machine_type: "e2-highmem-8", asked_by: "ada", tries: 3, settled_at: "2026-12-08T15:00:00+00:00", outcome: "failed" } });
-  expect((await screen.findByTestId("scale-restart-failed")).textContent).toBe("The restart on a server for 4 task sandboxes (e2-highmem-8) failed in 3 deploys. Deploys on GitHub");
-  fireEvent.click(screen.getByRole("button", { pressed: false, name: /^4 task sandboxes/ }));
-  expect((screen.getByRole("button", { name: "Restart with new settings" }) as HTMLButtonElement).disabled).toBe(false);
 });
 
 test("the slider steps through each run slot count once, and a count two machine types share picks the cheaper", async () => {
@@ -154,37 +113,29 @@ test("the slider steps through each run slot count once, and a count two machine
 });
 
 test("the address opens the page at a size, and a size the list lacks opens it at the one Muxxy runs", async () => {
-  show(SCALE, undefined, "/sysadmin/scale?size=e2-highmem-8");
+  show(SCALE, "/sysadmin/scale?size=e2-highmem-8");
   expect((await screen.findByTestId("scale-pick")).textContent).toBe("4 on e2-highmem-8");
   cleanup();
   forget();
-  show(SCALE, undefined, "/sysadmin/scale?size=z9-huge-1");
+  show(SCALE, "/sysadmin/scale?size=z9-huge-1");
   expect((await screen.findByTestId("scale-pick")).textContent).toBe("14 on n2-standard-48");
 });
 
-test("Muxxy's pick is named in its row, and the button above picks it", async () => {
-  show();
-  const row = await screen.findByRole("button", { name: /Muxxy's pick/ });
-  expect(row.getAttribute("data-size")).toBe("e2-highmem-16");
-  expect(screen.getByTestId("scale-autoscale-said").textContent).toBe("Auto-scaling is off. Muxxy would move to a server for 12 task sandboxes (e2-highmem-16).");
-  fireEvent.click(screen.getByRole("button", { name: "Pick e2-highmem-16" }));
-  expect(screen.getByTestId("scale-pick").textContent).toBe("12 on e2-highmem-16");
-});
-
-test("with no day recorded the page says so and draws no chart", async () => {
-  show({ ...SCALE, plan: null, demand: { ...SCALE.demand!, days: SCALE.demand!.days.map((d) => ({ ...d, recorded: false, demand: 0, alive: 0 })), slots_needed: 0, came_from: [], days_recorded: 0 } });
-  expect((await screen.findByTestId("scale-autoscale-said")).textContent).toBe("Muxxy has no record of demand yet.");
+test("with no day recorded the page draws no chart, and still says what the servers can run", async () => {
+  show({ ...SCALE, demand: { ...SCALE.demand!, days: SCALE.demand!.days.map((d) => ({ ...d, recorded: false, demand: 0, alive: 0 })), slots_needed: 0, came_from: [], days_recorded: 0 } });
+  expect((await screen.findByTestId("scale-autoscale-said")).textContent).toBe("The servers can run 14 task sandboxes at once, for about $543 per month.");
   expect(screen.queryByTestId("scale-demand")).toBeNull();
-  expect(screen.queryByTestId("scale-resizes")).toBeNull();
+  expect(screen.queryByTestId("scale-changes")).toBeNull();
   expect(screen.getByTestId("scale-memory").textContent).toBe("No run's memory is recorded yet.");
   expect(screen.getByTestId("scale-figures").textContent).toContain("No day's demand is recorded yet.");
 });
 
 test("a planner that has yet to restart, which serves none of the new facts, still shows the sizes", async () => {
-  const { demand: _demand, plan: _plan, autoscale: _autoscale, memory: _memory, resizes: _resizes, ...before } = SCALE;
+  const { demand: _demand, autoscale: _autoscale, memory: _memory, resizes: _resizes, ...before } = SCALE;
   show(before);
   expect((await screen.findByTestId("scale-pick")).textContent).toBe("14 on n2-standard-48");
   expect(screen.queryByTestId("scale-autoscale")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Add a server|Change the limit/ })).toBeNull();
 });
 
 test("the task sandboxes in use and the servers are read again on each change and every 15 seconds, and the sizes are not", async () => {
@@ -213,30 +164,10 @@ test("the task sandboxes in use and the servers are read again on each change an
 test("a price list problem points at its field", () => {
   expect(reasonTarget("machine_prices", {}, "machines.2.usd_per_hour needs the machine's price per hour in dollars, above 0")).toBe("machines.2.usd_per_hour");
   expect(reasonTarget("machine_prices", {}, "region needs the Google Cloud region the prices are for, such as us-central1")).toBe("region");
-});
-
-test("Restart is busy from the press, and a refusal shows under it", async () => {
-  let answer: (status: number, body: unknown) => void = () => undefined;
-  vi.stubGlobal("fetch", (url: string) => {
-    if (url === "/v1/costs/scale/restart") return new Promise<Response>((resolve) => (answer = (status, body) => resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }))));
-    return json(url === "/v1/costs/scale" ? SCALE : (LIVE[url] ?? {}));
-  });
-  render(<MantineProvider theme={theme}><MemoryRouter><ScalePage /></MemoryRouter></MantineProvider>);
-  await screen.findByRole("button", { name: "Restart with new settings" });
-  fireEvent.click(screen.getByRole("button", { pressed: false, name: /^12 task sandboxes/ }));
-  const button = screen.getByRole("button", { name: "Restart with new settings" });
-  fireEvent.click(button);
-  expect(button.getAttribute("aria-busy")).toBe("true");
-  expect(button.textContent).toBe("Asking…");
-  answer(409, { detail: "A deploy is running." });
-  const failed = await screen.findByTestId("action-failed");
-  expect(failed.textContent).toContain("A deploy is running. Nothing changed.");
-  expect(button.parentElement?.contains(failed)).toBe(true);
+  expect(reasonTarget("machine_prices", {}, "disk_usd_per_gb_month needs the price of a GB of disk per month in dollars, above 0 and at most 10, such as 0.10")).toBe("disk_usd_per_gb_month");
 });
 
 // The Auto-scaling box
-
-const CHOICES = { type: "choice", section: "runs", default: null };
 
 // What the info beside a name says, by the name of its button.
 async function infoOf(name: string): Promise<string | null> {
@@ -244,137 +175,85 @@ async function infoOf(name: string): Promise<string | null> {
   return (await screen.findByRole("tooltip")).textContent;
 }
 
-// Draws the page with these settings saved. Returns every send, and answers a save of the settings as the service does.
-function showScaling(standing: Partial<AutoscaleStanding>, settings: Record<string, unknown> = {}, at = "/sysadmin/scale", refuse?: string, press: unknown = { ask: null, canceled: null, started: true, why: "" }, level: Level = "change", scale: Scale = SCALE) {
+// Draws the page with these settings saved and the servers standing so. Returns every send, and answers a save of the
+// settings as the service does, and a press as `press` says.
+function showScaling(standing: Partial<AutoscaleStanding>, { settings = {}, at = "/sysadmin/scale", refuse, press = { started: true, why: "" }, status = 200, level = "change", servers = [] }: {
+  settings?: Record<string, unknown>; at?: string; refuse?: string; press?: unknown; status?: number; level?: Level; servers?: TaskServer[];
+} = {}) {
   const sent: { url: string; body: any }[] = [];
-  const choices = { ...CHOICES, choices: scale.sizes.map((s) => s.machine_type) };
   let document = settings;
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (init?.method && init.method !== "GET") {
       const body = JSON.parse(String(init.body));
       sent.push({ url, body });
-      if (url !== "/v1/config/advanced") return json(press);
+      if (url !== "/v1/config/advanced") return json(press, status);
       if (refuse) return json({ detail: { reasons: [refuse] } }, 422);
       document = body.document;
     }
     if (url === "/v1/config/advanced") return json({ kind: "advanced", version: 4, document });
-    if (url === "/v1/config") return json({ kinds: [], source: "db", advanced: { autoscale: { type: "switch", section: "runs", default: false }, autoscale_ceiling: choices, autoscale_floor: choices } });
-    return json(url === "/v1/costs/scale" ? { ...scale, autoscale: { ...SCALE.autoscale, ...standing } } : (LIVE[url] ?? {}));
+    if (url === "/v1/config") return json({ kinds: [], source: "db", advanced: { autoscale: { type: "switch", section: "runs", default: false }, added_servers_month_usd: { type: "whole_dollars", section: "runs", default: 300, least: "0", above: false, most: "1500" } } });
+    if (url === "/v1/costs/scale/servers" && servers.length) return json({ servers });
+    return json(url === "/v1/costs/scale" ? { ...SCALE, autoscale: { ...SCALE.autoscale, ...standing } } : (LIVE[url] ?? {}));
   });
   render(<MantineProvider theme={theme}><MemoryRouter initialEntries={[at]}><Holds level={level}><ScalePage /></Holds></MemoryRouter></MantineProvider>);
   return sent;
 }
 
-test("the switch and the two sizes save through the settings, each as a version that keeps the rest", async () => {
-  const sent = showScaling({}, { task_steps: 40 });
-  fireEvent.click(await screen.findByRole("button", { name: "Edit Most task sandboxes at once" }));
-  const field = screen.getByRole("combobox", { name: "Most task sandboxes at once" });
-  fireEvent.change(field, { target: { value: "z9-huge-1" } });
-  fireEvent.keyDown(field, { key: "Enter" });
-  expect(await screen.findByText("Machine prices has no size named z9-huge-1: pick one from the list, or leave it empty for automatic")).toBeTruthy();
-  expect(sent).toEqual([]);
-  fireEvent.change(field, { target: { value: "n2-standard-48" } });
-  fireEvent.keyDown(field, { key: "Enter" });
-  await waitFor(() => expect(sent).toEqual([{ url: "/v1/config/advanced", body: { document: { task_steps: 40, autoscale_ceiling: "n2-standard-48" }, note: "Changed on Scale and cost" } }]));
+const LIMIT = "Most to spend on added servers per month";
+const PRESS = "/v1/costs/scale/servers";
+const TWO = { key: "mh-server-2", name: "Server 2" };
+const THREE = { key: "mh-server-3", name: "Server 3" };
 
-  const box = () => screen.getByTestId("scale-autoscale");
-  await waitFor(() => expect(box().textContent).toContain("14, $525 per month"));
-  fireEvent.click(screen.getByRole("switch", { name: "Auto-scaling" }));
-  await waitFor(() => expect(sent).toHaveLength(2));
-  expect(sent[1].body.document).toEqual({ task_steps: 40, autoscale_ceiling: "n2-standard-48", autoscale: true });
+test("one press turns auto-scaling on, and the save keeps the other settings and drops the two that are gone", async () => {
+  const sent = showScaling({}, { settings: { task_steps: 40, autoscale_ceiling: "n2-highmem-64", autoscale_floor: "e2-highmem-8" } });
+  fireEvent.click(await screen.findByRole("switch", { name: "Auto-scaling" }));
+  await waitFor(() => expect(sent).toEqual([{ url: "/v1/config/advanced", body: { document: { task_steps: 40, autoscale: true }, note: "Changed on Scale and cost" } }]));
 });
 
 test("a save the service refuses says why under its field", async () => {
-  const why = "autoscale_ceiling must be a value from its list on the Advanced tab";
-  showScaling({}, { autoscale_ceiling: "n2-highmem-64" }, "/sysadmin/scale", why);
+  const why = "autoscale must be true or false";
+  showScaling({}, { refuse: why });
   fireEvent.click(await screen.findByRole("switch", { name: "Auto-scaling" }));
   expect(await screen.findByText(why)).toBeTruthy();
 });
 
-const BETWEEN = {
-  smallest: { machine_type: "e2-highmem-8", slots: 4, usd_per_month: 263.82 },
-  largest: { machine_type: "n2-highmem-48", slots: 44, usd_per_month: 2294.08 },
-  now: { machine_type: "e2-highmem-16", slots: 12, usd_per_month: 527.57 },
-};
-
-test("one press turns auto-scaling on with no size picked, and an empty limit reads Automatic with the task sandboxes and cost of the size that stands for it", async () => {
-  const sent = showScaling({ between: BETWEEN });
-  await screen.findByRole("switch", { name: "Auto-scaling" });
-  const box = () => screen.getByTestId("scale-autoscale").textContent ?? "";
-  expect(box()).toContain("Automatic (44, $2,294 per month)");
-  expect(box()).toContain("Automatic (4, $264 per month)");
-  expect(box()).not.toContain("None");
-  fireEvent.click(screen.getByRole("switch", { name: "Auto-scaling" }));
-  await waitFor(() => expect(sent).toEqual([{ url: "/v1/config/advanced", body: { document: { autoscale: true }, note: "Changed on Scale and cost" } }]));
-});
-
-// The sizes with what each costs per hour, so each has a cost per month of its own.
-const PRICED = { ...SCALE, sizes: [size("e2-highmem-8", 4, 2362, { usd_per_hour: 0.3616 }), size("e2-highmem-16", 12, 2625, { usd_per_hour: 0.7231, current: true }), size("n2-highmem-32", 28, 3627, { usd_per_hour: 2.0962 })] };
-
-test("a saved limit reads as its task sandboxes and its cost per month, and the list names the machine type too", async () => {
-  const sent = showScaling({ on: true, ceiling: "n2-highmem-32", floor: "e2-highmem-8" }, { autoscale: true, autoscale_ceiling: "n2-highmem-32", autoscale_floor: "e2-highmem-8" }, "/sysadmin/scale", undefined, undefined, "change", PRICED);
-  const field = async (label: string) => (await screen.findByRole("button", { name: `Edit ${label}` })).parentElement?.textContent;
-  expect(await field("Most task sandboxes at once")).toBe("28, $1,529 per month");
-  expect(await field("Fewest task sandboxes at once")).toBe("4, $264 per month");
-
-  fireEvent.click(screen.getByRole("button", { name: "Edit Most task sandboxes at once" }));
-  const input = screen.getByRole<HTMLInputElement>("combobox", { name: "Most task sandboxes at once" });
-  expect(input.value).toBe("28, $1,529 per month (n2-highmem-32)");
-  fireEvent.change(input, { target: { value: "" } });
-  const options = await screen.findAllByRole("option");
-  expect(options.map((option) => option.textContent)).toEqual(["4, $264 per month (e2-highmem-8)", "12, $528 per month (e2-highmem-16)", "28, $1,529 per month (n2-highmem-32)"]);
-  // The one picked saves its machine type.
-  fireEvent.click(options[1]);
-  expect(input.value).toBe("12, $528 per month (e2-highmem-16)");
-  fireEvent.keyDown(input, { key: "Enter" });
-  await waitFor(() => expect(sent.map((s) => s.body.document)).toEqual([{ autoscale: true, autoscale_ceiling: "e2-highmem-16", autoscale_floor: "e2-highmem-8" }]));
-});
-
-test("a limit closed as it was saves nothing", async () => {
-  const sent = showScaling({ on: true, ceiling: "n2-highmem-32" }, { autoscale: true, autoscale_ceiling: "n2-highmem-32" }, "/sysadmin/scale", undefined, undefined, "change", PRICED);
-  fireEvent.click(await screen.findByRole("button", { name: "Edit Most task sandboxes at once" }));
-  const input = screen.getByRole("combobox", { name: "Most task sandboxes at once" });
-  // Typed as its machine type, it is the size already saved.
-  fireEvent.change(input, { target: { value: "n2-highmem-32" } });
-  fireEvent.keyDown(input, { key: "Enter" });
-  await waitFor(() => expect(screen.queryByRole("combobox")).toBeNull());
+test("the limit shows how many servers it holds, and saves an amount in its range alone", async () => {
+  const sent = showScaling({ up_to: 1 });
+  const box = await screen.findByTestId("scale-autoscale");
+  await waitFor(() => expect(within(box).getByTestId("scale-up-to").textContent).toBe("Up to 1 server"));
+  expect(box.textContent).toContain("$300");
+  fireEvent.click(screen.getByRole("button", { name: `Edit ${LIMIT}` }));
+  const field = screen.getByRole("textbox", { name: LIMIT });
+  fireEvent.change(field, { target: { value: "2000" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(await screen.findByText("At most 1500")).toBeTruthy();
   expect(sent).toEqual([]);
+  fireEvent.change(field, { target: { value: "900" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await waitFor(() => expect(sent).toEqual([{ url: PRESS, body: { limit: 900 } }]));
 });
 
-test.each([
-  ["the task sandboxes in use", "About Task sandboxes in use", TASK_SANDBOX_INFO],
-  ["the slider", "About Task sandboxes at once", TASK_SANDBOX_INFO],
-  ["the most", "What Most task sandboxes at once is", `${TASK_SANDBOX_INFO} This is the largest server auto-scaling may move to, from Machine prices. With none set, it is the largest one there.`],
-  ["the fewest", "What Fewest task sandboxes at once is", `${TASK_SANDBOX_INFO} This is the smallest server auto-scaling may move to, from Machine prices. With none set, it is the smallest one there. Set one to keep room for work you know is coming.`],
-])("the info says what a task sandbox is, beside %s", async (_, name, info) => {
+test("a link to the limit opens its field, and so does Change the limit beside Add a server", async () => {
+  showScaling({ room_for_one: false }, { at: "/sysadmin/scale?field=added_servers_month_usd" });
+  expect(await screen.findByRole("textbox", { name: LIMIT })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("textbox", { name: LIMIT }), { key: "Escape" });
+  expect(screen.queryByRole("textbox", { name: LIMIT })).toBeNull();
+  expect((await screen.findByTestId("scale-add")).textContent).toBe("Change the limitAnother server goes over the $300 limit.");
+  fireEvent.click(screen.getByRole("button", { name: "Change the limit" }));
+  expect(await screen.findByRole("textbox", { name: LIMIT })).toBeTruthy();
+});
+
+test("the info says what a task sandbox is, beside the task sandboxes in use and the slider", async () => {
   expect(TASK_SANDBOX_INFO).toBe("A task sandbox is where Muxxy works on one task. More task sandboxes mean more tasks worked on at the same time.");
-  showScaling({});
-  expect(await infoOf(name)).toBe(info);
+  for (const name of ["About Task sandboxes in use", "About Task sandboxes at once"]) {
+    showScaling({});
+    expect(await infoOf(name)).toBe(TASK_SANDBOX_INFO);
+    cleanup();
+    forget();
+  }
 });
 
-test("an emptied size names none until the page has read the sizes with none set there", async () => {
-  // The settings were just saved with no size, and the sizes are still the ones read with both set.
-  showScaling({ ceiling: "n2-standard-48", floor: "e2-highmem-16", between: { ...BETWEEN, smallest: BETWEEN.now, largest: { ...BETWEEN.largest, machine_type: "n2-standard-48" } } });
-  await screen.findByRole("switch", { name: "Auto-scaling" });
-  expect(screen.getAllByText("Automatic")).toHaveLength(2);
-});
-
-test.each<[string, Partial<AutoscaleStanding>, string | null]>([
-  ["on", { on: true, between: BETWEEN }, "The server can run 12 task sandboxes at once now, for $528 per month."],
-  ["off", { on: false, between: BETWEEN }, "The server can run 12 task sandboxes at once now, for $528 per month."],
-  ["a VM of one slot", { on: true, between: { ...BETWEEN, now: { ...BETWEEN.now, slots: 1 } } }, "The server can run 1 task sandbox at once now, for $528 per month."],
-  ["a VM whose price is not known", { on: true, between: { ...BETWEEN, now: { ...BETWEEN.now, usd_per_month: null } } }, "The server can run 12 task sandboxes at once now."],
-  ["a VM whose size is not known", { on: true, between: { ...BETWEEN, now: null } }, null],
-  ["a VM whose slots are not known", { on: true, between: { ...BETWEEN, now: { ...BETWEEN.now, slots: null } } }, null],
-  ["no size it may pick", { on: true, between: null }, null],
-  ["a planner that serves no sizes yet", { on: true }, null],
-])("the box says how many task sandboxes the server runs now and what it costs: %s", async (_, standing, line) => {
-  show({ ...SCALE, autoscale: { ...SCALE.autoscale!, ...standing } });
-  await screen.findByTestId("scale-autoscale-said");
-  expect(screen.queryByTestId("scale-autoscale-range")?.textContent ?? null).toBe(line);
-});
-
-test("the tile's info says the spare Muxxy adds, and nothing of it when there is none", async () => {
+test("the tile's info says the spare Muxxy keeps, and nothing of it when there is none", async () => {
   const info = async (spare: Partial<VmDemand>) => {
     cleanup();
     forget();
@@ -383,74 +262,158 @@ test("the tile's info says the spare Muxxy adds, and nothing of it when there is
     return (await screen.findByRole("tooltip")).textContent;
   };
   const demand = "The most task sandboxes work wanted for 10 minutes in a row on 2 of the last 28 days, against how many this size can run. Two days next to each other count once.";
-  expect(await info({ spare_percent: 15, slots_with_spare: 10 })).toBe(`${demand} Muxxy sizes the server for that plus 15% spare.`);
+  expect(await info({ spare_percent: 15, slots_with_spare: 10 })).toBe(`${demand} Muxxy keeps room for that plus 15% spare.`);
   expect(await info({ spare_percent: 0, slots_with_spare: 8 })).toBe(demand);
   expect(await info({})).toBe(demand);
   // The tile itself says how the demand goes, with no spare in it.
   expect(screen.getByTestId("scale-figures").textContent).toContain("8 task sandboxes at once");
 });
 
-test("a saved size Machine prices no longer lists is marked, and a link opens its field", async () => {
-  showScaling({ on: true, waits: "", machine_type: null }, { autoscale: true, autoscale_ceiling: "n2-highmem-64" }, "/sysadmin/scale?field=autoscale_ceiling");
-  expect((await screen.findByTestId("autoscale_ceiling-unlisted")).textContent).toBe("Machine prices has no size named n2-highmem-64");
-  expect(screen.getByRole("combobox", { name: "Most task sandboxes at once" })).toBeTruthy();
-  expect(screen.queryByRole("combobox", { name: "Fewest task sandboxes at once" })).toBeNull();
-});
-
-test("a move that waits offers Move now and Stay, each for the size it names", async () => {
-  const sent = showScaling({ on: true, waits: "quiet", machine_type: "e2-highmem-16" }, { autoscale: true });
-  fireEvent.click(await screen.findByRole("button", { name: "Move now" }));
-  await waitFor(() => expect(sent).toEqual([{ url: "/v1/costs/scale/move-now", body: { machine_type: "e2-highmem-16" } }]));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Move now" }).getAttribute("aria-busy")).not.toBe("true"));
-  fireEvent.click(screen.getByRole("button", { name: "Stay on n2-standard-48" }));
-  await waitFor(() => expect(sent[1]).toEqual({ url: "/v1/costs/scale/restart", body: { machine_type: "n2-standard-48" } }));
-  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-});
-
-test("one who may only read the page sees where auto-scaling stands and is offered no way to change it", async () => {
-  const settings = { autoscale: true, autoscale_ceiling: "n2-standard-48" };
-  for (const waits of ["quiet", "failed"] as const) {
-    // A link to a field opens it only for one who may change it.
-    const sent = showScaling({ on: true, waits, machine_type: "e2-highmem-16", tries: 3 }, settings, "/sysadmin/scale?field=autoscale_ceiling", undefined, undefined, "read");
-    expect((await screen.findByTestId("scale-autoscale-said")).textContent).toContain("e2-highmem-16");
-    const box = screen.getByTestId("scale-autoscale");
-    await waitFor(() => expect(box.textContent).toContain("14, $525 per month"));
-    for (const name of [/Move now/, /Stay on/, /Try again/, /Edit/]) expect(screen.queryByRole("button", { name })).toBeNull();
-    expect(screen.queryByRole("combobox")).toBeNull();
-    for (const control of box.querySelectorAll<HTMLInputElement>("input")) expect(control.disabled).toBe(true);
-    expect(sent).toEqual([]);
+// Each case's buttons, with what each sends, and whether the deploys are linked.
+test.each<[string, Partial<AutoscaleStanding>, [string, unknown][], boolean]>([
+  ["the servers hold the work", {}, [], false],
+  ["off, and the work needs more", { waits: "off_more", more: 2 }, [["Add 2 servers", { add: 2 }]], false],
+  ["off, and the work needs less", { waits: "off_less", more: 1, goes: [TWO] }, [["Remove 1 server", { remove: "mh-server-2" }]], false],
+  ["the record is too short", { on: true, waits: "days" }, [], false],
+  ["a deploy adds one", { on: true, waits: "adding", more: 1, comes: [TWO] }, [], true],
+  ["one waits for the next start", { on: true, waits: "add_waits", more: 1, comes: [TWO], after: "2026-12-25T22:10:00+00:00" }, [["Add it now", { now: true }]], false],
+  ["one goes, with tasks on it", { on: true, waits: "removing", more: 1, goes: [TWO], tasks: 3 }, [["Keep it", { keep: "mh-server-2" }]], false],
+  ["an empty one waits for the next start", { on: true, waits: "remove_waits", more: 1, goes: [TWO], after: "2026-12-25T22:10:00+00:00" }, [["Remove it now", { now: true }], ["Keep it", { keep: "mh-server-2" }]], false],
+  ["a deploy removes one", { on: true, waits: "removing_now", more: 1, goes: [TWO] }, [], true],
+  ["one takes another's place", { on: true, waits: "replacing", more: 1, goes: [TWO], comes: [THREE] }, [], false],
+  ["the limit allows fewer", { on: true, waits: "limit", more: 2, raise_to: 900 }, [["Raise the limit to $900", { raise_to: 900 }]], false],
+  ["no limit a sysadmin may set holds them", { on: true, waits: "limit", more: 9, raise_to: null }, [], false],
+  ["no deploy could add one", { on: true, waits: "failed", comes: [TWO], tries: 3 }, [["Try again", { now: true }]], true],
+])("the box offers what the case calls for: %s", async (_, standing, offered, deploys) => {
+  for (const [name, body] of offered) {
+    const sent = showScaling(standing);
+    fireEvent.click(await screen.findByRole("button", { name }));
+    // A higher limit asks first (the test below).
+    if (standing.waits === "limit") fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name }));
+    await waitFor(() => expect(sent).toEqual([{ url: PRESS, body }]));
     cleanup();
     forget();
   }
-});
-
-test("a deploy GitHub would not start for Move now says why", async () => {
-  showScaling({ on: true, waits: "next_deploy", machine_type: "e2-highmem-16" }, { autoscale: true }, "/sysadmin/scale", undefined, { ask: null, canceled: null, started: false, why: "GitHub answered 502" });
-  fireEvent.click(await screen.findByRole("button", { name: "Move now" }));
-  expect((await screen.findByTestId("scale-unstarted")).textContent).toBe("GitHub did not start a deploy: GitHub answered 502");
-});
-
-test("a failed move offers Try again and links the deploys, and one under way links them alone", async () => {
-  const sent = showScaling({ on: true, waits: "failed", machine_type: "e2-highmem-16", tries: 3 }, { autoscale: true });
-  expect((await screen.findByTestId("scale-autoscale-said")).textContent).toBe("Muxxy could not move to a server for 12 task sandboxes (e2-highmem-16) in 3 deploys.");
-  expect(screen.getByRole("link", { name: "Deploys on GitHub" }).getAttribute("href")).toBe(SCALE.deploys_url);
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  await waitFor(() => expect(sent).toEqual([{ url: "/v1/costs/scale/try-again", body: { machine_type: "e2-highmem-16" } }]));
+  showScaling(standing);
+  await screen.findByRole("switch", { name: "Auto-scaling" });
+  const box = within(screen.getByTestId("scale-autoscale"));
+  const buttons = box.queryAllByRole("button").map((button) => button.textContent).filter(Boolean);
+  expect(buttons).toEqual(offered.map(([name]) => name));
+  expect(box.queryAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(deploys ? [SCALE.deploys_url] : []);
   cleanup();
   forget();
-  showScaling({ on: true, waits: "deploy", machine_type: "e2-highmem-16" }, { autoscale: true });
-  expect((await screen.findByTestId("scale-autoscale-said")).textContent).toBe("A deploy is moving Muxxy to a server for 12 task sandboxes (e2-highmem-16).");
-  expect(screen.getByRole("link", { name: "Deploys on GitHub" })).toBeTruthy();
-  for (const name of ["Move now", "Try again", "Stay on n2-standard-48"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  // One who may only read the page sees the sentence, and no button.
+  showScaling(standing, { level: "read" });
+  expect(await screen.findByTestId("scale-autoscale-said")).toBeTruthy();
+  for (const [name] of offered) expect(screen.queryByRole("button", { name })).toBeNull();
 });
 
-test("Restart says it turns auto-scaling off while that is on, and leaves Muxxy's own ask to the box", async () => {
-  const ask = { asked_at: "2026-12-08T12:00:00+00:00", machine_type: "e2-highmem-16", asked_by: "auto-scaling", tries: 0, settled_at: null, outcome: null };
-  show({ ...SCALE, ask, autoscale: { ...SCALE.autoscale!, on: true, waits: "quiet" } });
-  fireEvent.click(await screen.findByRole("button", { pressed: false, name: /^12 task sandboxes/ }));
-  const note = () => screen.getByTestId("scale-restart-note").textContent;
-  expect(note()).toBe("Moves Muxxy to a server for 12 task sandboxes (e2-highmem-16). Running tasks finish first, then Muxxy stops while the server changes size. This turns auto-scaling off.");
-  expect((screen.getByRole("button", { name: "Restart with new settings" }) as HTMLButtonElement).disabled).toBe(false);
-  fireEvent.click(screen.getByRole("button", { pressed: false, name: /^14 task sandboxes/ }));
-  expect(note()).toBe("Muxxy runs on this size now. Pick another size to model it.");
+test.each<[string, boolean, string]>([
+  ["on", true, "Added servers can cost up to $900 per month. Muxxy adds 2 servers, for about $558 more per month."],
+  ["off", false, "Added servers can cost up to $900 per month. You can then add 2 servers, for about $558 more per month."],
+])("raising the limit asks first, and says what it makes room for with auto-scaling %s", async (_, on, says) => {
+  const sent = showScaling({ on, waits: "limit", more: 2, raise_to: 900 });
+  fireEvent.click(await screen.findByRole("button", { name: "Raise the limit to $900" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Raise the limit to $900?" }));
+  expect(dialog.getByText(says)).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Not now" }));
+  expect(sent).toEqual([]);
+});
+
+test.each<[string, AutoscaleStanding["waits"], string]>([
+  ["the Auto-scaling box, while work needs a server", "no_type", "scale-autoscale"],
+  ["the place of Add a server, while it needs none", "", "scale-add"],
+])("with no machine type that fits, the page says so once, with the way to add one: in %s", async (_, waits, at) => {
+  showScaling({ on: true, waits, more: waits ? 1 : 0, server: null, up_to: 0, room_for_one: false });
+  const place = within(await screen.findByTestId(at));
+  await screen.findByRole("region", { name: "Main server" });
+  expect(screen.getAllByText("No machine type in Machine prices holds 1 to 8 task sandboxes.")).toHaveLength(1);
+  expect(screen.getAllByRole("link", { name: "Open Machine prices" })).toHaveLength(1);
+  expect(place.getByText("No machine type in Machine prices holds 1 to 8 task sandboxes.")).toBeTruthy();
+  expect(place.getByRole("link", { name: "Open Machine prices" }).getAttribute("href")).toBe("/config?kind=machine_prices");
+  expect(screen.queryByRole("button", { name: "Add a server" })).toBeNull();
+  await screen.findByRole("switch", { name: "Auto-scaling" });
+  expect(screen.queryByTestId("scale-up-to"), "the limit holds no server nothing is known of").toBeNull();
+});
+
+test("a deploy GitHub would not start says why, and links the deploys", async () => {
+  showScaling({ on: true, waits: "add_waits", more: 1, comes: [TWO] }, { press: { started: false, why: "GitHub answered 502" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Add it now" }));
+  expect((await screen.findByTestId("scale-unstarted")).textContent).toBe("GitHub did not start a deploy: GitHub answered 502");
+  expect(screen.getByRole("link", { name: "Deploys on GitHub" }).getAttribute("href")).toBe(SCALE.deploys_url);
+});
+
+test("Add a server says what one holds and costs, is busy from the press, and shows an error message under it", async () => {
+  const sent = showScaling({}, { press: { detail: "A deploy is removing Server 1 now." }, status: 409 });
+  expect((await screen.findByTestId("scale-add")).textContent).toBe("Add a server7 more task sandboxes for about $279 per month.");
+  const button = screen.getByRole("button", { name: "Add a server" });
+  fireEvent.click(button);
+  expect([button.getAttribute("aria-busy"), button.textContent]).toEqual(["true", "Adding…"]);
+  const failed = await screen.findByTestId("action-failed");
+  expect(failed.textContent).toContain("A deploy is removing Server 1 now. Nothing changed.");
+  expect(button.parentElement?.contains(failed)).toBe(true);
+  expect(sent).toEqual([{ url: PRESS, body: { add: 1 } }]);
+  cleanup();
+  forget();
+  showScaling({ on: true });
+  expect((await screen.findByTestId("scale-add")).textContent).toContain("per month. Auto-scaling turns off.");
+});
+
+const SERVER: TaskServer = { key: "mh-server-1", name: "Server 1", machine_type: "e2-highmem-8", room: 7, state: "ready", in_use: 3, usd_per_month: 278.82 };
+const MAIN: TaskServer = { ...SERVER, key: "control", name: "Main server", machine_type: "e2-highmem-16", room: 12 };
+
+test("Remove asks first and says when the server goes, and the main server has none", async () => {
+  const sent = showScaling({ on: true }, { servers: [MAIN, SERVER] });
+  fireEvent.click(await screen.findByRole("button", { name: "Remove Server 1" }));
+  expect(screen.queryByRole("button", { name: "Remove Main server" })).toBeNull();
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain("Server 1 takes no new tasks and goes once its 3 tasks finish. Auto-scaling turns off.");
+  expect(sent, "nothing is sent before the answer").toEqual([]);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Remove Server 1" }));
+  await waitFor(() => expect(sent).toEqual([{ url: PRESS, body: { remove: "mh-server-1" } }]));
+});
+
+test("Remove on an empty server says a deploy starts now, and nothing of auto-scaling while that is off", async () => {
+  showScaling({ on: false }, { servers: [MAIN, { ...SERVER, in_use: 0 }] });
+  fireEvent.click(await screen.findByRole("button", { name: "Remove Server 1" }));
+  expect((await screen.findByRole("dialog")).textContent).toContain("Server 1 takes no new tasks, and a deploy that starts now removes it.");
+  expect(screen.getByRole("dialog").textContent).not.toContain("Auto-scaling");
+});
+
+test("a server that is to go offers Keep it, and none while a deploy removes or replaces it", async () => {
+  const goes = [{ key: "mh-server-1", name: "Server 1" }];
+  const sent = showScaling({ waits: "removing", more: 1, goes, tasks: 3 }, { servers: [MAIN, { ...SERVER, state: "finishing" }] });
+  const block = within(await screen.findByRole("region", { name: "Server 1" }));
+  fireEvent.click(await block.findByRole("button", { name: "Keep it" }));
+  await waitFor(() => expect(sent).toEqual([{ url: PRESS, body: { keep: "mh-server-1" } }]));
+  for (const waits of ["removing_now", "replacing", "adding"] as const) {
+    cleanup();
+    forget();
+    showScaling({ waits, more: 1, goes, comes: waits === "removing_now" ? [] : [TWO] }, { servers: [MAIN, SERVER] });
+    const now = within(await screen.findByRole("region", { name: "Server 1" }));
+    await screen.findByTestId("scale-autoscale-said");
+    expect(now.queryByRole("button"), waits).toBeNull();
+  }
+});
+
+test.each<[string, Partial<AutoscaleStanding>, Level, number]>([
+  ["with tasks on it", { on: true, waits: "removing", tasks: 3 }, "change", 1],
+  ["empty", { on: true, waits: "remove_waits", after: "2026-12-25T22:10:00+00:00" }, "change", 1],
+  ["with auto-scaling off", { on: false, waits: "removing", tasks: 3 }, "change", 0],
+  ["to a reader, who has no button", { on: true, waits: "removing", tasks: 3 }, "read", 0],
+])("the page says once that Keep it turns auto-scaling off: a server that is to go, %s", async (_, standing, level, times) => {
+  showScaling({ ...standing, more: 1, goes: [{ key: "mh-server-1", name: "Server 1" }] }, { level, servers: [MAIN, { ...SERVER, state: "finishing" }] });
+  await screen.findByRole("region", { name: "Server 1" });
+  await screen.findByTestId("scale-autoscale-said");
+  expect(screen.queryAllByRole("button", { name: "Keep it" })).toHaveLength(level === "change" ? 2 : 0);
+  expect(screen.queryAllByText("Keep it turns Auto-scaling off.")).toHaveLength(times);
+});
+
+test("a Muxxy dev or a user sees each server and its cost, and no button", async () => {
+  showScaling({}, { servers: [MAIN, SERVER], level: "read" });
+  const block = await screen.findByRole("region", { name: "Server 1" });
+  await screen.findByTestId("scale-autoscale-said");
+  expect(block.textContent).toContain("3 of 7 task sandboxes in use" + "$279 per month");
+  expect(within(block).queryByRole("button")).toBeNull();
+  expect(screen.queryByTestId("scale-add")).toBeNull();
 });

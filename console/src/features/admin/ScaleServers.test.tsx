@@ -27,14 +27,14 @@ const run = (task: string, title: string, minutes: number, more: Partial<Sandbox
   owner: "Ada",
   ...more,
 });
-const server = (more: Partial<TaskServer> = {}): TaskServer => ({ name: "Main server", machine_type: "e2-highmem-16", room: 7, state: "ready", in_use: 0, why: "", runs: [], ...more });
+const server = (more: Partial<TaskServer> = {}): TaskServer => ({ key: "control", name: "Main server", machine_type: "e2-highmem-16", usd_per_month: 542.57, room: 7, state: "ready", in_use: 0, why: "", runs: [], ...more });
 
 async function show(answer: TaskServers): Promise<void> {
   vi.stubGlobal("fetch", (url: string) => {
     const body = url === "/v1/costs/scale/servers" ? answer : { needs: [] };
     return Promise.resolve(new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }));
   });
-  render(<MantineProvider theme={theme}><MemoryRouter><ScaleServers /></MemoryRouter></MantineProvider>);
+  render(<MantineProvider theme={theme}><MemoryRouter><ScaleServers onStarted={() => undefined} onChangeLimit={() => undefined} /></MemoryRouter></MantineProvider>);
   await pass(0);
 }
 
@@ -42,28 +42,29 @@ const boxes = (name: string) => [...within(screen.getByRole("region", { name }))
 // The rows of the list of tasks in a section. Each opens its task, so each is a link.
 const rows = (section: string) => within(within(screen.getByRole("region", { name: section })).getByTestId("rows-table")).getAllByRole("link", { name: /^Open task / });
 
-test("each server says its name, its state and how many of its task sandboxes are in use, one box for each", async () => {
+test("each server says its name, its state, how many of its task sandboxes are in use and what it costs, one box for each", async () => {
   await show({
-    servers: [server({ in_use: 2, runs: [run("t-1", "Add a README", 5), run("t-2", "Fix the export", 3)] }), server({ name: "Server 1", machine_type: "e2-highmem-8", room: 4 })],
+    servers: [server({ in_use: 2, runs: [run("t-1", "Add a README", 5), run("t-2", "Fix the export", 3)] }), server({ name: "Server 1", machine_type: "e2-highmem-8", room: 4, usd_per_month: null })],
     waiting: [],
   });
   const main = screen.getByRole("region", { name: "Main server" });
-  expect(main.textContent).toContain("Main server" + "e2-highmem-16" + "Ready" + "2 of 7 task sandboxes in use");
+  expect(main.textContent).toContain("Main server" + "e2-highmem-16" + "Ready" + "2 of 7 task sandboxes in use" + "$543 per month");
   expect(boxes("Main server").map((box) => box.dataset.used ?? "free")).toEqual(["true", "true", ...Array(5).fill("free")]);
-  expect(screen.getByRole("region", { name: "Server 1" }).textContent).toContain("0 of 4 task sandboxes in use");
+  expect(screen.getByRole("region", { name: "Server 1" }).textContent).toMatch(/0 of 4 task sandboxes in use$/);
   expect(boxes("Server 1")).toHaveLength(4);
   expect(screen.queryByTestId("scale-waiting"), "nothing waits").toBeNull();
 });
 
-test.each<[ServerState, string, string, string]>([
-  ["ready", "", "Ready", "good"],
-  ["starting", "", "Starting", "info"],
-  ["updating", "", "Updating", "info"],
-  ["finishing", "", "Finishing its tasks", "info"],
-  ["not_answering", "", "Not answering", "attention"],
-  ["not_ready", "its disk is almost full", "Not ready: its disk is almost full.", "warn"],
-])("a server that is %s says so", async (state, why, said, icon) => {
-  await show({ servers: [server({ state, why })], waiting: [] });
+test.each<[ServerState, number, string, string, string]>([
+  ["ready", 0, "", "Ready", "good"],
+  ["starting", 0, "", "Starting", "info"],
+  ["updating", 0, "", "Updating", "info"],
+  ["finishing", 2, "", "Finishing its tasks", "info"],
+  ["finishing", 0, "", "To be removed", "info"],
+  ["not_answering", 0, "", "Not answering", "attention"],
+  ["not_ready", 0, "its disk is almost full", "Not ready: its disk is almost full.", "warn"],
+])("a server that is %s, with %i of its task sandboxes in use, says so", async (state, in_use, why, said, icon) => {
+  await show({ servers: [server({ state, in_use, why })], waiting: [] });
   const label = screen.getByTestId("server-state");
   expect([label.textContent, label.dataset.state]).toEqual([said, icon]);
 });
@@ -144,13 +145,13 @@ test.each<[ServerState, string, string]>([
   ["not_ready", "Not ready", "info"],
   ["not_answering", "Not answering", "info"],
 ])("a server that is %s is no warning to a reader who is not told why", async (state, said, icon) => {
-  await show({ servers: [{ name: "Server 1", machine_type: "e2-highmem-8", room: 3, state, in_use: 0 }] });
+  await show({ servers: [{ key: "mh-server-1", name: "Server 1", usd_per_month: 278.82, machine_type: "e2-highmem-8", room: 3, state, in_use: 0 }] });
   const label = screen.getByTestId("server-state");
   expect([label.textContent, label.dataset.state]).toEqual([said, icon]);
 });
 
 test("a reader who is sent no task sees the servers and their boxes, and no list", async () => {
-  await show({ servers: [{ name: "Main server", machine_type: "e2-highmem-16", room: 3, state: "not_ready", in_use: 2 }] });
+  await show({ servers: [{ key: "control", name: "Main server", usd_per_month: 542.57, machine_type: "e2-highmem-16", room: 3, state: "not_ready", in_use: 2 }] });
   expect(screen.getByTestId("server-state").textContent).toBe("Not ready");
   expect(boxes("Main server").map((box) => !!box.dataset.used)).toEqual([true, true, false]);
   expect(screen.queryByTestId("rows-table")).toBeNull();
@@ -160,7 +161,7 @@ test("a reader who is sent no task sees the servers and their boxes, and no list
 
 test("a read that fails says so and what to do", async () => {
   vi.stubGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ detail: "the store is not answering" }), { status: 400, headers: { "Content-Type": "application/json" } })));
-  render(<MantineProvider theme={theme}><MemoryRouter><ScaleServers /></MemoryRouter></MantineProvider>);
+  render(<MantineProvider theme={theme}><MemoryRouter><ScaleServers onStarted={() => undefined} onChangeLimit={() => undefined} /></MemoryRouter></MantineProvider>);
   await pass(0);
   expect(screen.getByTestId("read-failed").textContent).toBe("Could not read the servers: the store is not answering. The page tries again in 15 seconds.");
 });

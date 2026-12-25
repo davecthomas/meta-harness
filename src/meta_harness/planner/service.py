@@ -1759,14 +1759,15 @@ def create_app(
             )
             sized = passes.once("the VM's size", asyncio.to_thread(costs_api.record_size, events))
             started.append(sized)
-            # The size of VM the work's demand calls for, and the move to it with auto-scaling on. A saved setting
-            # wakes it. The timer reads what no event says: how many sandboxes work wanted, and a quiet moment.
+            # The servers for task sandboxes: how many the work needs, and the ask for them. A saved setting wakes it, and
+            # a server that is ready, stops or is gone. The timer reads what no event says: how many sandboxes work
+            # wanted, and that a server to be removed holds no run.
             started.append(
                 passes.every(
                     vm_size_plan.NAME,
                     vm_size_plan.EVERY_SECONDS,
                     lambda woken: vm_size_plan.turn(events, sized),
-                    on=("config_changed",),
+                    on=("config_changed", "server_state_changed"),
                 )
             )
             if supervise_seconds > 0:

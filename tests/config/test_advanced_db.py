@@ -70,6 +70,23 @@ def client():
     app.state.pool.close()
 
 
+def test_one_setting_is_saved_by_itself_and_the_sizes_that_are_gone_leave_the_document(client):
+    """Raise the limit, and a server added by hand, change one setting each (advanced.put)."""
+    saved = {"autoscale": True, "step_up_turns": 40, "autoscale_ceiling": "n2-highmem-48", "autoscale_floor": None}
+    with db.connect(autocommit=True) as conn:
+        store.active(conn, "advanced")
+        store._insert(conn, "advanced", saved, "ada", "", "edit", None)
+        put = advanced.put(conn, {"added_servers_month_usd": 600}, "bo", "why")
+        assert put and put["document"] == {"autoscale": True, "step_up_turns": 40, "added_servers_month_usd": 600}
+        assert (put["edited_by"], put["note"]) == ("bo", "why")
+        assert advanced.put(conn, {"added_servers_month_usd": 600}, "bo", "again") is None
+        off = advanced.turn_off_autoscale(conn, "bo", "a server by hand")
+        assert off and off["document"]["autoscale"] is False
+        assert advanced.turn_off_autoscale(conn, "bo", "again") is None
+    # The console's save of the page that still held them drops them too, and one by hand that names them is taken.
+    assert client.put("/v1/config/advanced", json={"document": saved}).status_code == 200
+
+
 def test_on_a_fresh_database_the_first_save_seeds_every_kind_without_waiting(client):
     """The task policy's save seeds Advanced inside it, which reads the task policy with settled_document: a read
     that took the seed's lock would wait on the save's own uncommitted seed for good."""

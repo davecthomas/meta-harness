@@ -658,9 +658,35 @@ def max_parallel(*, report: bool = False) -> int:
     follows = _follows_the_vm()
     if report and (follows or asked <= most):
         _fits_the_vm()
-    elif report:
+    elif report and asked != _recorded_room():
         _more_than_the_vm(asked, most, alone=not added.servers)
     return room if follows else min(asked, room)
+
+
+def _recorded_room() -> int | None:
+    """How many task sandboxes the servers held as last recorded. For the moments between a server's removal and its
+    record, a policy that allowed them all still says this number, and follow_the_servers is about to change it."""
+    from meta_harness.costs import machine
+
+    with db.session(autocommit=True) as conn:
+        last = machine.last(conn)
+    return last.slots if last else None
+
+
+def follow_the_servers(conn: psycopg.Connection, before: int | None, now: int | None) -> dict[str, Any] | None:
+    """After servers were added or removed: a task policy that allowed as many task sandboxes at once as they held goes
+    on allowing them all. before, now: how many they held and hold. Returns the version saved, None when the policy
+    says another number, which a person chose."""
+    if not from_database() or before is None or now is None or before == now:
+        return None
+    kind = "task_policy"
+    with conn.transaction():
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"config:{kind}",))
+        document = active(conn, kind)["document"]
+        if document.get("max_parallel") != before:
+            return None
+        note = f"the servers can now run {display.number(now)} task sandboxes at once, and the policy allowed them all"
+        return _insert(conn, kind, {**document, "max_parallel": now}, SHIPPED_BY, note, "edit", None)
 
 
 def _follows_the_vm() -> bool:

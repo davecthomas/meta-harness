@@ -9,6 +9,7 @@
 #   servers.sh --there JSON    records which there are, each with its address and machine type. When one that is not
 #                              among them still answers, and no ask removes it, this records nothing, prints why and
 #                              fails
+#   servers.sh --over SECONDS  records that the deploy that began this many seconds ago is over
 set -euo pipefail
 set -a
 # shellcheck source=/dev/null

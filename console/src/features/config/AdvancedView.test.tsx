@@ -45,7 +45,7 @@ const SERVED: Record<string, AdvancedServed> = {
   updates_min_seconds: { type: "seconds", section: "timing", default: 90, least: "0", above: true },
   locale: { type: "choice", section: "display", default: "en-US", choices: ["de-DE", "en-GB", "en-US"] },
   autoscale: { type: "switch", section: "runs", default: false },
-  autoscale_ceiling: { type: "choice", section: "runs", default: null, choices: ["e2-highmem-16", "n2-highmem-32"] },
+  added_servers_month_usd: { type: "whole_dollars", section: "runs", default: 300, least: "0", above: false, most: "1500" },
   time_zone: { type: "choice", section: "display", default: "America/Chicago", choices: ["America/Chicago", "Europe/Berlin", "UTC"] },
 };
 
@@ -519,39 +519,20 @@ test("a link to a choice opens its field", () => {
   expect(screen.getByRole("combobox", { name: "Number and date format" })).toBeTruthy();
 });
 
-test("a choice with no default says what its empty field means, takes a value from its list, and names whose list it is", async () => {
+test("a change drops the settings that are gone from a saved document", async () => {
+  show(<Staged start={{ autoscale_ceiling: "n2-highmem-64", autoscale_floor: "e2-highmem-8", locale: "en-GB" }} />);
+  fireEvent.click(rowOf("autoscale").getByRole("switch", { name: "Auto-scaling" }));
+  await waitFor(() => expect(staged()).toEqual({ locale: "en-GB", autoscale: true }));
+});
+
+test("the limit on added servers reads in whole dollars per month, and keeps to its range", async () => {
   show(<Staged start={{}} />);
-  const row = rowOf("autoscale_ceiling");
-  expect(row.getByText("Automatic")).toBeTruthy();
-  fireEvent.click(row.getByRole("button", { name: "Edit Most task sandboxes at once" }));
-  choose("Most task sandboxes at once", "z9-huge-1");
-  expect(await screen.findByText("Machine prices has no size named z9-huge-1: pick one from the list, or leave it empty for automatic")).toBeTruthy();
-  choose("Most task sandboxes at once", "n2-highmem-32");
-  await waitFor(() => expect(staged().autoscale_ceiling).toBe("n2-highmem-32"));
-  // A service that does not serve what each size runs and costs leaves the machine type.
-  expect(row.getByText("n2-highmem-32")).toBeTruthy();
-});
-
-test("a limit of auto-scaling reads as its task sandboxes and its cost per month, as on Scale and cost, and saves its machine type", async () => {
-  const small = { machine_type: "e2-highmem-16", slots: 12, usd_per_month: 527.57 };
-  const large = { machine_type: "n2-highmem-32", slots: 28, usd_per_month: 1529.39 };
-  const limit = { ...SERVED.autoscale_ceiling, servers: [small, large], automatic: large };
-  show(<Staged start={{}} served={{ ...SERVED, autoscale_ceiling: limit }} />);
-  const row = rowOf("autoscale_ceiling");
-  expect(row.getByText("Automatic (28, $1,529 per month)")).toBeTruthy();
-
-  fireEvent.click(row.getByRole("button", { name: "Edit Most task sandboxes at once" }));
-  fireEvent.focus(screen.getByRole("combobox", { name: "Most task sandboxes at once" }));
-  expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual(["12, $528 per month (e2-highmem-16)", "28, $1,529 per month (n2-highmem-32)"]);
-  choose("Most task sandboxes at once", "12, $528 per month (e2-highmem-16)");
-  await waitFor(() => expect(staged()).toEqual({ autoscale_ceiling: "e2-highmem-16" }));
-  expect(row.getByText("12, $528 per month")).toBeTruthy();
-});
-
-test("a saved limit that has left Machine prices is marked, and shows its machine type", () => {
-  const servers = [{ machine_type: "e2-highmem-16", slots: 12, usd_per_month: 527.57 }];
-  show(<Staged start={{ autoscale_ceiling: "n2-highmem-64" }} served={{ ...SERVED, autoscale_ceiling: { ...SERVED.autoscale_ceiling, servers, automatic: servers[0] } }} />);
-  const row = rowOf("autoscale_ceiling");
-  expect(row.getByText("n2-highmem-64")).toBeTruthy();
-  expect(row.getByText("Machine prices has no size named n2-highmem-64")).toBeTruthy();
+  const label = "Most to spend on added servers per month";
+  expect(rowOf("added_servers_month_usd").getByText("$300 per month, the default")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: `Edit ${label}` }));
+  enter(label, "1600");
+  expect(await screen.findByText("At most $1,500")).toBeTruthy();
+  enter(label, "0");
+  await waitFor(() => expect(staged()).toEqual({ added_servers_month_usd: 0 }));
+  expect(rowOf("added_servers_month_usd").getByText("$0 per month")).toBeTruthy();
 });

@@ -6,9 +6,9 @@ import { LabelTip } from "../../components/ui";
 import { counted, number, percent } from "../../display";
 import { SizeMarks, markPlace } from "../performance/SizeMarks";
 
-// Each day's demand for sandboxes against the slots the VM had, drawn by the console's one chart (SeriesChart): a bar
-// for a day's demand in its two parts, the slots the VM had as steps, the slots Muxxy sizes the VM for as a flat line,
-// and a line at each change of the VM's size. The days the size is worked out from have their figure over them. A day
+// Each day's demand for sandboxes against the slots the servers had, drawn by the console's one chart (SeriesChart): a
+// bar for a day's demand in its two parts, the slots the servers had as steps, the slots Muxxy keeps room for as a flat
+// line, and a line at each change of the servers. The days those slots come from have their figure over them. A day
 // with no record is shaded, so it never reads as a day that wanted nothing.
 
 const ALIVE = "alive";
@@ -23,7 +23,7 @@ const NEEDED = "Task sandboxes needed";
 // enough.
 export const nextDays = (demand: VmDemand): string => (demand.repeat_days > 1 ? " Two days next to each other count once." : "");
 
-// The slots Muxxy sizes the VM for: the ones needed and the spare. A planner from before the spare serves none.
+// The slots Muxxy keeps room for: the ones needed and the spare. A planner from before the spare serves none.
 export const withSpare = (sized: SlotsNeeded): number => sized.slots_with_spare ?? sized.slots_needed;
 
 // "15% spare", or nothing when the spare adds no sandbox.

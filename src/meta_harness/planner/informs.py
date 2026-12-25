@@ -98,12 +98,12 @@ def _task_stopped(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str,
 
 
 def _vm_resized(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str, Any] | None:
-    """Auto-scaling asked for another machine type (costs/autoscale.py), and the VM now runs on it: how many task
+    """Auto-scaling moved the main server to another machine type, as it did before it added servers: how many task
     sandboxes it ran and runs, and how much more or less it costs per month. The machine types stand for the numbers
     when one is not known or both are the same. It links to Scale and cost, and shows as a notification on every open
-    console. The ask is auto-scaling's too when a sysadmin pressed Move now or Try again for the size it picked, so
-    the title names auto-scaling and never says nobody pressed anything. A resize a person asked for, one nobody asked
-    for and a change of run slots alone inform nobody."""
+    console. The ask was auto-scaling's too when a sysadmin pressed a button for the size it picked, so the title names
+    auto-scaling and never says nobody pressed anything. A change of the added servers keeps the machine type and informs
+    nobody, and so do a resize a person asked for, one nobody asked for and a change of run slots alone."""
     size, before = payload.get("machine_type"), payload.get("from_machine_type")
     if payload.get("asked_by") != machine.AUTO or not size or not before or size == before:
         return None

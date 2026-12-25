@@ -871,9 +871,18 @@ async def _files_back(tag: str, run_id: str, ref: str, gb: int) -> bool:
     return came
 
 
-# How long cleanup_run waits for a run's files. The rest of its time (workflows.CLEANUP_RUN_TIMEOUT) is for the grant
-# and the sandbox.
-FILES_BACK_SECONDS = 180.0
+# How fast a run's files come back from an added server, in bytes per second: what its 150 GB disk reads
+# (costs/scale.py ADDED_DISK_GB), which is slower than the network and the main server's disk.
+FILES_BACK_SPEED = 40_000_000
+# The longest cleanup_run waits for them, whatever the limit. The rest of its time (workflows.CLEANUP_RUN_TIMEOUT) is for
+# the grant and the sandbox.
+FILES_BACK_MOST = 480.0
+
+
+def files_back_seconds(gb: int) -> float:
+    """How long cleanup_run waits for a run's files: a minute for the server to answer, and as long as files up to the
+    run's disk limit, gb, take at FILES_BACK_SPEED. A shorter wait lost the work of a run whose workspace was large."""
+    return min(60 + gb * disk_watch.GB / FILES_BACK_SPEED, FILES_BACK_MOST)
 
 
 async def _files_back_for_cleanup(tag: str, run_id: str, ref: str) -> None:
@@ -886,13 +895,15 @@ async def _files_back_for_cleanup(tag: str, run_id: str, ref: str) -> None:
     Raises:
         ApplicationError: They did not come, or the run's server is not known, and cleanup_run is tried again.
     """
+    seconds = 0.0
     try:
         if (await run_server.sandboxes(run_id, must_know=not _last_try(activity.info()))).here:
             return
         gb = await asyncio.to_thread(disk_watch.limit_gb)
-        await asyncio.wait_for(_files_back(tag, run_id, ref, gb), timeout=FILES_BACK_SECONDS)
+        seconds = files_back_seconds(gb)
+        await asyncio.wait_for(_files_back(tag, run_id, ref, gb), timeout=seconds)
     except (ApplicationError, run_files.OverLimit, run_server.ServerUnknown, TimeoutError) as err:
-        why = str(err) or f"they did not come within {display.number(FILES_BACK_SECONDS)} seconds"
+        why = str(err) or f"they did not come within {display.number(round(seconds))} seconds"
         if isinstance(err, run_files.OverLimit) or (isinstance(err, ApplicationError) and err.non_retryable):
             activity.logger.error(
                 "%s what run %s changed cannot come back from its server, so it is lost: %s",

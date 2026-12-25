@@ -19,7 +19,6 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from meta_harness import acting, display, fallback, github_user, outside, owners, shown
 from meta_harness import said as plain_words
-from meta_harness.config import advanced
 from meta_harness.costs import machine
 from meta_harness.health import destination
 from meta_harness.health import store as health_store
@@ -94,14 +93,13 @@ SEND_TO_SELF_HEALING = "send_to_self_healing"
 # An invited person whose invite email has no recorded send after a day (for_unsent_invites): its button opens the
 # invite email on the Users page.
 SEND_INVITE = "send_invite"
-# The work's demand calls for another size of VM than the one Muxxy runs on, with auto-scaling off (for_resize): its
-# button opens that size on the Scale and cost page.
-VM_RESIZE_DUE = "vm_resize_due"
-# The largest size Muxxy may grow its VM to holds fewer sandboxes than the work wants with the spare, or a saved largest
-# or smallest size has left Machine prices (for_size_limits): its button opens that field on the Scale and cost page.
-VM_CEILING_LOW = "vm_ceiling_low"
-# Muxxy could not move its VM to the size the work calls for (for_failed_resize): its button asks again.
-VM_RESIZE_FAILED = "vm_resize_failed"
+# The work needs more servers for task sandboxes, or fewer, with auto-scaling off (for_servers): its button adds or
+# removes them.
+SERVERS_DUE = "servers_due"
+# It needs more of them than the limit on their cost allows (for_servers_limit): its button raises the limit.
+SERVERS_LIMIT = "servers_limit"
+# No deploy could add or remove one (for_failed_servers): its button asks again.
+SERVERS_FAILED = "servers_failed"
 # A goal whose document's review found something that blocks, or did not finish (document_review.asks): its owner
 # presses Review again, once the document is changed where it lives, or Accept as it is.
 REVIEW_DOCUMENT = "review_document"
@@ -1724,115 +1722,116 @@ def for_unsent_invites(rows: list[dict]) -> list[dict]:
     ]
 
 
-def for_resize(due: dict | None) -> list[dict]:
-    """The need for another size of VM, from what the kept plan calls for (costs/sizing.py due), or none. It is gone
-    once the VM runs that size, or once the plan calls for the size the VM runs."""
-    if due is None:
+def for_servers(room: dict | None) -> list[dict]:
+    """The need to add or remove a server for task sandboxes while auto-scaling is off, from what the work needs
+    (costs/autoscale.py needs), or none. It is gone once the servers hold the work, or once such a change is asked for.
+    add, server: what its button sends (by_hand.py), one of them."""
+    if room is None:
         return []
+    add, remove = room["add"], room["remove"]
     return [
         {
-            "what": resize_said(due),
+            "what": servers_said(room),
             "ref": "",
-            "action": VM_RESIZE_DUE,
+            "action": SERVERS_DUE,
             "task_id": "",
             "pr_url": "",
-            "asks": ASKS[VM_RESIZE_DUE],
-            "title": due["machine_type"],
-            "machine_type": due["machine_type"],
+            "asks": ASKS[SERVERS_DUE],
+            "title": "Servers",
+            **({"add": add} if add else {"server": remove}),
             "goal_id": "",
-            "signature": due["machine_type"],
+            # Which server would go changes with the runs on each, and is the same need.
+            "signature": f"add {add}" if add else "remove",
         }
     ]
 
 
-def for_size_limits(limits: list[dict]) -> list[dict]:
-    """The need for another largest or smallest size, one for each saved size to pick again (costs/autoscale.py
-    needs). It is gone once a size that fits is saved, or once the work wants less."""
+def for_servers_limit(limit: dict | None) -> list[dict]:
+    """The need for a higher limit on what added servers cost, when the work needs more of them than it allows, or none.
+    It is gone once a limit that holds them is saved, or once the work needs fewer. limit: what its button raises it to.
+    more, usd_per_month, autoscale: what that button asks first says of the servers it makes room for."""
+    if limit is None:
+        return []
+    more = limit["more"]
     return [
         {
-            "what": size_limit_said(limit),
+            "what": f"Work needs {display.number(more)} more server{'' if more == 1 else 's'} than the "
+            f"{display.money_whole(limit['limit'])} limit allows.",
             "ref": "",
-            "action": VM_CEILING_LOW,
+            "action": SERVERS_LIMIT,
             "task_id": "",
             "pr_url": "",
-            "asks": ASKS[VM_CEILING_LOW],
-            "title": limit["machine_type"],
-            "machine_type": limit["machine_type"],
+            "asks": ASKS[SERVERS_LIMIT],
+            "title": "Servers",
+            "limit": limit["raise_to"],
+            "more": more,
+            "usd_per_month": limit["usd_per_month"],
+            "autoscale": limit["autoscale"],
             "goal_id": "",
-            "signature": limit["field"],
-            "fix_field": limit["field"],
+            "signature": f"{limit['raise_to']}",
         }
-        for limit in limits
     ]
 
 
-def size_limit_said(limit: dict) -> str:
-    """Why a saved largest or smallest size is to be picked again: it has left Machine prices, or it holds fewer
-    sandboxes than the work wanted and the spare."""
-    name = advanced.SETTINGS[limit["field"]].label
-    if limit["slots"] is None:
-        return f"{limit['machine_type']}, saved for {name}, is no longer in Machine prices. Pick another."
-    wanted = f"Work wanted {machine.task_sandboxes(limit['slots_needed'])} on {_days(limit['repeat_days'])}"
-    if spare := spare_said(limit):
-        wanted = f"{wanted}. {spare}"
-    return f"{wanted}, and {name} is {display.number(limit['slots'])}."
-
-
-def for_failed_resize(failed: dict | None) -> list[dict]:
-    """The need for a move of the VM that no deploy could make, or none. It is gone once a sysadmin asks again, or once
-    the work calls for another size. link: Muxxy's deploys on GitHub, which show why."""
+def for_failed_servers(failed: dict | None) -> list[dict]:
+    """The need for a change of the servers that no deploy could make, or none. It is gone once a sysadmin asks again, or
+    once the work needs it no more. link: Muxxy's deploys on GitHub, which show why."""
     if failed is None:
         return []
     return [
         {
-            "what": failed_resize_said(failed),
+            "what": failed_servers_said(failed),
             "ref": "",
-            "action": VM_RESIZE_FAILED,
+            "action": SERVERS_FAILED,
             "task_id": "",
             "pr_url": "",
-            "asks": ASKS[VM_RESIZE_FAILED],
-            "title": failed["machine_type"],
-            "machine_type": failed["machine_type"],
+            "asks": ASKS[SERVERS_FAILED],
+            "title": "Servers",
             "goal_id": "",
-            "signature": failed["machine_type"],
+            "signature": "add" if failed["adds"] else "remove",
             "link": failed["link"],
         }
     ]
 
 
-def failed_resize_said(failed: dict) -> str:
-    """The size Muxxy could not move the VM to, and how many deploys tried."""
-    tries = failed["tries"]
-    deploys = f"{display.number(tries)} deploy{'' if tries == 1 else 's'}"
-    return f"Muxxy could not move to {machine.server_said(failed['machine_type'], failed['slots'])} in {deploys}."
-
-
-def resize_said(due: dict) -> str:
-    """How many sandboxes the work wanted and how many the VM needs room for with the spare, beside how many it can
-    run, then the size picked, how many it runs and what it costs more or less per month."""
-    held = display.number(due["vm_slots"]) if due["vm_slots"] else ""
-    if spare := spare_said(due):
-        wanted = f"{demand_said(due)}.{next_days_said(due)} {spare}{f', and it can run {held}' if held else ''}."
+def failed_servers_said(failed: dict) -> str:
+    """The change of the servers Muxxy could not make, and how many deploys tried."""
+    adds, goes, tries = failed["adds"], " and ".join(failed["goes"]), failed["tries"]
+    if adds and goes:
+        change = f"replace {goes}"
+    elif adds:
+        change = "add a server" if adds == 1 else f"add {display.number(adds)} servers"
     else:
-        wanted = f"{demand_said(due)}{f' and the server can run {held}' if held else ''}.{next_days_said(due)}"
-    size = machine.server_said(due["machine_type"], due["slots"])
-    more = due["more_per_month"]
-    if more is None:
-        return f"{wanted} That calls for {size}."
-    amount = display.money_whole(abs(more))
-    costs = "the same" if amount == display.money_whole(0) else f"{amount} {'more' if more > 0 else 'less'}"
-    return f"{wanted} {size[0].upper()}{size[1:]} costs {costs} per month."
+        change = f"remove {goes}"
+    return f"Muxxy could not {change} in {display.number(tries)} deploy{'' if tries == 1 else 's'}."
 
 
-def demand_said(due: dict) -> str:
-    """The sandboxes the work wanted, as the size rule reads them (costs/sizing.py): a level the VM cannot hold with
+def servers_said(room: dict) -> str:
+    """How many task sandboxes the work wanted and how many the servers need room for with the spare, beside how many
+    they can run, then what the servers to add cost more per month, or the one to remove saves."""
+    held = display.number(room["can_run"])
+    if spare := spare_said(room):
+        wanted = f"{demand_said(room)}.{next_days_said(room)} {spare}, and they can run {held}."
+    else:
+        wanted = f"{demand_said(room)}, and the servers can run {held}.{next_days_said(room)}"
+    if room["usd_per_month"] is None:
+        return wanted
+    amount, add = display.money_whole(room["usd_per_month"]), room["add"]
+    if not add:
+        return f"{wanted} One server fewer costs {amount} less per month."
+    more = "One more server costs" if add == 1 else f"{display.number(add)} more servers cost"
+    return f"{wanted} {more} {amount} more per month."
+
+
+def demand_said(room: dict) -> str:
+    """The task sandboxes the work wanted, as the rule reads them (costs/sizing.py): a level the servers cannot hold with
     the spare, with its days, else the most it wanted. When some days wanted more, too few of them for the rule, it
     says how many."""
-    needed, above = due["slots_needed"], due["days_above"]
-    if _too_many(due):
-        return f"Work wanted {machine.task_sandboxes(needed)} on {_days(due['repeat_days'])}"
+    needed, above = room["slots_needed"], room["days_above"]
+    if _too_many(room):
+        return f"Work wanted {machine.task_sandboxes(needed)} on {_days(room['repeat_days'])}"
     if not needed:
-        held = f"for {display.number(due['minutes'])} minute{'' if due['minutes'] == 1 else 's'} in a row"
+        held = f"for {display.number(room['minutes'])} minute{'' if room['minutes'] == 1 else 's'} in a row"
         if above:
             return f"Work wanted a task sandbox {held} on only {_days(above)}"
         return f"Work wanted no task sandbox {held}"
@@ -1841,27 +1840,27 @@ def demand_said(due: dict) -> str:
     return f"Work wanted at most {machine.task_sandboxes(needed)}"
 
 
-def next_days_said(due: dict) -> str:
+def next_days_said(room: dict) -> str:
     """The sentence after demand_said's when the days it counts are more than the rule counts, since some are next to
     each other (costs/sizing.py counted): two days in a row may be one burst. Empty when there are none."""
-    above, counted = due["days_above"], due["counted_above"]
-    if _too_many(due) or above == counted:
+    above, counted = room["days_above"], room["counted_above"]
+    if _too_many(room) or above == counted:
         return ""
     return f" Those days count as {_days(counted)}, since {'they' if above == 2 else 'some'} are next to each other."
 
 
-def _too_many(due: dict) -> bool:
-    """Whether the slots the VM is sized for, the spare among them, are more than it holds."""
-    return due["slots_with_spare"] > (due["vm_slots"] or 0)
+def _too_many(room: dict) -> bool:
+    """Whether the work needs more task sandboxes, the spare among them, than the servers can run."""
+    return room["slots_with_spare"] > room["can_run"]
 
 
-def spare_said(sized: dict) -> str:
-    """The room the VM needs once Muxxy adds the spare to the sandboxes the work wanted (costs/sizing.py with_spare),
-    for its caller to end the sentence. Empty when the spare adds no sandbox."""
-    if sized["slots_with_spare"] == sized["slots_needed"]:
+def spare_said(room: dict) -> str:
+    """The room the servers need once Muxxy adds the spare to the task sandboxes the work wanted (costs/sizing.py
+    with_spare), for its caller to end the sentence. Empty when the spare adds no task sandbox."""
+    if room["slots_with_spare"] == room["slots_needed"]:
         return ""
-    spare, room = display.percent(sized["spare_percent"]), display.number(sized["slots_with_spare"])
-    return f"With {spare} spare, the server needs room for {room}"
+    spare, needs = display.percent(room["spare_percent"]), display.number(room["slots_with_spare"])
+    return f"With {spare} spare, the servers need room for {needs}"
 
 
 def _days(count: int) -> str:
@@ -2205,11 +2204,11 @@ ASKS = {
     MOVE_ISSUE: "Move the issue",
     # An invite no one recorded sending a day after it was made, for every sysadmin (for_unsent_invites).
     SEND_INVITE: "Email the invite",
-    # Another size of VM than the one Muxxy runs on, for every sysadmin (for_resize).
-    VM_RESIZE_DUE: "Decide on the server's size",
-    # A largest or smallest size to pick again (for_size_limits), and a move no deploy could make (for_failed_resize).
-    VM_CEILING_LOW: "Pick the auto-scaling limits",
-    VM_RESIZE_FAILED: "Try the server resize again",
+    # The servers for task sandboxes, for every sysadmin: how many (for_servers), their limit (for_servers_limit), and a
+    # change no deploy could make (for_failed_servers).
+    SERVERS_DUE: "Decide on the number of servers",
+    SERVERS_LIMIT: "Raise the limit on added servers",
+    SERVERS_FAILED: "Try the change of servers again",
     # System health's high problems, and problems with Muxxy's own systems, on the Health page (for_health).
     "check_health": "Decide on system problems",
     # A high defect System health suggests, filed by its button when file_issues is ask (for_health).
@@ -2367,12 +2366,12 @@ def said(need: dict, goal: dict, link: dict | None, task: dict | None, plan: dic
         return need.get("what") or scope_said(need.get("scope") or github_user.WORKFLOW_SCOPE)
     if action == SEND_INVITE:
         return need.get("what") or "An invite email has not gone out yet."
-    if action == VM_RESIZE_DUE:
-        return need.get("what") or "The work calls for another size of server."
-    if action == VM_CEILING_LOW:
-        return need.get("what") or "An auto-scaling limit needs another pick."
-    if action == VM_RESIZE_FAILED:
-        return need.get("what") or "Muxxy could not move to the size of server the work calls for."
+    if action == SERVERS_DUE:
+        return need.get("what") or "The work needs another number of servers."
+    if action == SERVERS_LIMIT:
+        return need.get("what") or "Work needs more servers than the limit on their cost allows."
+    if action == SERVERS_FAILED:
+        return need.get("what") or "Muxxy could not add or remove a server."
     if action == "resume":
         return need.get("what") or "This goal waits for a goal that has stopped. Start now ends the wait."
     if action == AWAITED:

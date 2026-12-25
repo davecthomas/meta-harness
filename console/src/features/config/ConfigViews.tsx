@@ -38,9 +38,12 @@ export function changed(s: Staging, path: Path): boolean {
 // them out. The service ignores them in a stored document.
 export function droppingRemoved(s: Staging, removed: readonly string[]): Staging {
   if (!removed.some((key) => key in s.document)) return s;
-  const without = (doc: Record<string, any>) => Object.fromEntries(Object.entries(doc).filter(([key]) => !removed.includes(key)));
-  return { ...s, stage: (path, value) => s.stage([], without(setIn(s.document, path, value))) };
+  return { ...s, stage: (path, value) => s.stage([], withoutRemoved(setIn(s.document, path, value), removed)) };
 }
+
+// A document without the settings its kind no longer has.
+export const withoutRemoved = (document: Record<string, any>, removed: readonly string[]): Record<string, any> =>
+  Object.fromEntries(Object.entries(document).filter(([key]) => !removed.includes(key)));
 
 // Staged as one value: an empty list or text removes the key, so the document says nothing rather than "".
 export function stageOptional(s: Staging, path: Path, value: unknown) {
@@ -155,8 +158,8 @@ function ceilingRow(s: Staging, key: keyof SpendCeilings, label: string, per: st
 
 // The reviewers are under AI models. overage: Default overage for a new goal, on Advanced, in percent; null when it is
 // not known, and the budget policy's line then names the setting.
-// autoscale: whether Muxxy resizes the VM by itself. The VM's slots are then the limit, and Task sandboxes at once
-// shows them. servers: how many servers run task sandboxes.
+// autoscale: whether Muxxy adds and removes servers by itself. What they hold together is then the limit, and Task
+// sandboxes at once shows it. servers: how many servers run task sandboxes.
 export function TaskPolicyView({ policy, maxSandboxes, servers = 1, autoscale = false, staging, ceilings, overage = null }: { policy: Record<string, any>; maxSandboxes: number | null; servers?: number; autoscale?: boolean; staging?: Staging; ceilings?: SpendCeilings | null; overage?: number | null }) {
   const s = droppingRemoved(staging ?? viewOnly(policy), TASK_POLICY_REMOVED);
   const doc = s.document;

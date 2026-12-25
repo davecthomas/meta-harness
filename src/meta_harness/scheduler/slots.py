@@ -159,17 +159,21 @@ def ask(
 
 
 def _give(conn: psycopg.Connection, run_id: str, server: str = CONTROL) -> bool:
-    """Gives the run the slot it asked for, on this server. True when it still waited for it."""
+    """Gives the run the slot it asked for, on this server. True when it still waited for it, and the server is not one a
+    deploy is to remove. That is read here again: it may have been asked for since the server was picked, and a run there
+    would start again elsewhere."""
     given = conn.execute(
-        "UPDATE scheduler.sandbox_slot SET given_at = now(), server = nullif(%s, %s) "
-        "WHERE run_id = %s AND given_at IS NULL AND released_at IS NULL",
-        (server, CONTROL, run_id),
+        "UPDATE scheduler.sandbox_slot SET given_at = now(), server = nullif(%(server)s, %(control)s) "
+        "WHERE run_id = %(run_id)s AND given_at IS NULL AND released_at IS NULL AND NOT EXISTS "
+        "(SELECT 1 FROM scheduler.server WHERE name = %(server)s AND emptying_at IS NOT NULL)",
+        {"server": server, "control": CONTROL, "run_id": run_id},
     )
     return given.rowcount > 0
 
 
 def give(run_id: str, server: str = CONTROL) -> bool:
-    """An admission pass gives a waiting run its slot, on this server. True when it still waited for one."""
+    """An admission pass gives a waiting run its slot, on this server. False when it waits for none any more, or when the
+    server is to be removed: the run then goes on waiting (_give)."""
     with db.session(autocommit=True) as conn:
         return _give(conn, run_id, server)
 
