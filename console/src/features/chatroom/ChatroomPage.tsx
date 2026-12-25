@@ -59,8 +59,8 @@ function Notebook({ room }: { room: Room }) {
   const shown = typeof picked === "object" ? picked : null;
   const newThread = picked === "new";
   const detail = newThread || !!shown;
-  // New goal lists names only. If the room doesn't list its repos, keep the tab identities
-  // we have seen so far, even when a category or a search leaves one of those tabs empty.
+  // Only New thread needs the full repo list. Older rooms omit repos, so keep the ones
+  // seen in discussions even when a search or category hides them.
   const [known] = useState(() => new Map<string, string>());
   const saved = new Map(room.repos?.map(({ repo_id, repo_name }) => [repo_id, repo_name] as const) ?? known);
   for (const entry of list.entries) {
@@ -70,13 +70,11 @@ function Notebook({ room }: { room: Room }) {
   useEffect(() => {
     if (!room.repos) for (const [id, name] of saved) known.set(id, name);
   }, [room.repos, list.top.data, list.entries.length]);
-  const repos = new Map(saved);
   const counts = new Map<string, number>();
   for (const name of saved.values()) counts.set(name, (counts.get(name) ?? 0) + 1);
-  for (const name of names ?? []) if (!counts.has(name)) repos.set(name, name);
   const active = filters.repo_id ?? ALL;
-  const repo = repos.get(active) ?? "";
-  const options = [...repos].map(([value, name]) => ({
+  const repo = saved.get(active) ?? "";
+  const options = [...saved].map(([value, name]) => ({
     value, label: (counts.get(name) ?? 0) > 1 ? `${name} (${value})` : name,
   }));
   const top = list.entries[0];
