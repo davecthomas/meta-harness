@@ -10,7 +10,7 @@ The sysadmin turns a provider off, and none of its models stay allowed. For a pr
 by one. Each provider has Select all and Deselect all.
 
 Muxxy needs at least one text model, one embedding model, one voice model and one classifier. A sysadmin cannot
-turn off the last usable model of any of those kinds.
+turn off the last usable model of any of those kinds, even when no job uses it.
 
 Every job, coding tier and classifier then picks from that one list. What exists, what it costs and whether its
 provider still serves it come from the HTTP Gateway, the service that makes the calls.
@@ -178,6 +178,10 @@ Muxxy uses. A video model, or any other kind, is not on it.
 - Check the result of a provider switch, Deselect all or a single checkbox against the whole list. If it would
   remove the last usable model of any required kind, leave the selection unchanged and say why under the list.
   This also covers clearing several models of the same kind at once.
+- **Talk with Muxxy can be off.** Clearing that job's model turns off conversations. It doesn't remove the
+  model from the catalog. Today only OpenAI supplies voice models Muxxy can use. When a provider supplies
+  all the remaining voice models, explain beside its switch: "This provider has all your allowed voice models.
+  Muxxy needs at least one, even when Talk with Muxxy is off."
 - The model list can be searched. A classifier engine that can run its own default model is a checkbox in its
   provider's block: "OpenAI Decisions, its default model". The shipped classifier is one of these.
 - An engine whose models the catalog can't know has a block where the name is typed. A typed name is offered only to
@@ -192,10 +196,18 @@ Muxxy uses. A video model, or any other kind, is not on it.
 - The allowed lists on each job, each tier and the classifiers are gone. Every picker offers the allowed models that
   can do its work. The page stops reading `known` and `router_known` from `GET /v1/config/ai-models`. `page()` keeps
   each job's name and what it does. The pickers use `GET /v1/config/catalog` and `allowed`.
+- **Models for each job** starts with each job collapsed. Show its name and models in the order Muxxy tries them,
+  or "Off" for an optional job with none. Expand a job to see what it does and use its existing controls.
+  Collapsing it keeps the draft order and leaves any error visible. This includes Agent Chat.
 - **Find similar goals** keeps its single, read-only model and has no fallback. Allowing another embedding model
   does not switch the search to it. If the current model is deprecated or sunsetted, use Part 2's Models to replace.
 - A person who can read the page and not change it sees the same blocks, read-only. The switches and the Select all
   and Deselect all buttons do nothing.
+
+**What's this for?** Put an info button beside each group of controls: search and filters, provider switches,
+bulk selection, individual models, jobs, tiers, classifiers, fallback order, review and save, and version history.
+Use the same button in Part 2. Explain what the choice changes and why it might be blocked. A click, tap or
+keyboard press opens the help, even in read-only mode. Escape or a press outside closes it without changing a choice.
 
 `GET /v1/config/catalog` serves the kept catalog, its versions and `read_at`. It joins `OPEN_CONFIG`, as the lists it
 replaces are open to every user.
@@ -260,4 +272,8 @@ zero-cost check serves the same one.
 - Console: the blocks group by provider. The switch, Select all and Deselect all change that provider's checkboxes. A
   job's picker offers only allowed models of its kind. A retired model, an unpriced model, and a kind Muxxy does not
   use are never offered. No per-job allowed list is drawn. A checkbox cannot clear the last usable model.
-  When one provider has both remaining voice models, neither Off nor Deselect all clears the block. Both say why.
+  With Talk with Muxxy off and both remaining voice models at one provider, the page explains why it must stay on.
+  Neither Off nor Deselect all clears the block. Save and Make active enforce the same rule.
+- Expand Agent Chat, reorder its models and collapse it. The summary shows the draft order. Reopening it keeps
+  the edits. A collapsed job still shows a save error.
+- Open and dismiss help by pointer and keyboard for each group, including read-only controls. No choice changes.

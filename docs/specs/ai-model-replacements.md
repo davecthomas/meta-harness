@@ -102,9 +102,13 @@ Amounts use `display.money` (`console/src/display.ts`). An embedding model shows
 - **Replace models** sends only the rows the sysadmin filled in. Clearing a choice leaves that model alone.
   Disable the button while no row has a choice.
 - Rows sort as the needs do, then by date.
+- Use Part 1's "What's this for?" buttons for the panel, each replacement picker, the price comparison and
+  Replace models. Explain which jobs change, when a model joins the allowed list and why a choice may be missing.
+  Keep the warnings about Agent Chat and embeddings visible before the save, outside the help.
 
 `GET /v1/config/ai-models` gains `to_replace` on the response `page()` already returns, and keeps each job's name and
-what it does. The page works out no row by itself. A person who can only read the page sees the rows and no button.
+what it does. The page works out no row by itself. A person with read-only access sees the rows and help,
+without pickers or the Replace models button.
 
 **The save.** `POST /v1/config/ai-models/replace` takes `{"replacements": {"<old>": "<new>", "<unused>": null}}`. It
 needs the change level on `ai_models`. The path stays under `/v1/config/ai-models`, which is already that area. The
@@ -210,6 +214,7 @@ console/src/features/help/topics.ts, deploy/shipped_models.py, .github/workflows
   models both retire, fixing either one first works. The other still needs attention.
 - With a suggestion and an unused model on screen, the button starts off. Picking one replacement sends only
   that row. Clearing it disables the button again. Removing an unused model takes an explicit choice.
+- Opening help neither picks a suggestion nor clears a choice. A read-only viewer can open help but cannot replace a model.
 - A disabled provider's models never appear, even as suggestions. If a sysadmin disables the provider after
   another opens the panel, the server refuses the stale choice and saves nothing. It also refuses to remove
   a model a job now uses. Two simultaneous replacements of different models both take effect when still valid.
