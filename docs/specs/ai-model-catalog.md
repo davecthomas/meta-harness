@@ -91,6 +91,11 @@ A new module, `src/meta_harness/config/catalog.py`, is where Muxxy learns which 
   `anthropic` still works and still saves.
 - **A text model with no price is never offered or accepted.** The gateway refuses a run whose cost it can't count.
   Muxxy leaves those models out today too.
+- **Coding tiers need a limit for each model's reply.** Gateway 3.3.0 gives no output limits. Use the worker's
+  `config/output_limits.json`. Check each new entry against the provider's published maximum. The default of
+  8,192 tokens can cut off a tool call. Three cutoffs in a row end the run.
+  Only offer a coding model with its own positive limit. Save and Make active must refuse a tier without one.
+  Name the tier and model. Keep that model available for other jobs it supports.
 
 The installed library still builds the router in the worker, and `check_tiers` still asks it whether a router loads.
 That check does not import `ai_api_unified.pricing`. `classifiers.py` stops reading `DICT_MODEL_INFO`, and
@@ -196,6 +201,8 @@ Muxxy uses. A video model, or any other kind, is not on it.
 - The allowed lists on each job, each tier and the classifiers are gone. Every picker offers the allowed models that
   can do its work. The page stops reading `known` and `router_known` from `GET /v1/config/ai-models`. `page()` keeps
   each job's name and what it does. The pickers use `GET /v1/config/catalog` and `allowed`.
+- For text models, the catalog includes `coding_output_limit`. Explain why a model without a limit cannot join
+  a coding tier. Mark any such model already in a tier. Do not change a saved choice on read.
 - **Models for each job** starts with each job collapsed. Show its name and models in the order Muxxy tries them,
   or "Off" for an optional job with none. Expand a job to see what it does and use its existing controls.
   Collapsing it keeps the draft order and leaves any error visible. This includes Agent Chat.
@@ -217,12 +224,15 @@ list, and that each required kind keeps one model.
 
 ## Order
 
-1. Pin an image with the complete catalog in `deploy/vm/gateway.ref`. Add `/v1/catalog` to `ROUTES` in
+1. Merge the specs alone. In a separate pull request to `main`, pin the image in `deploy/vm/gateway.ref`.
+   Add `/v1/catalog` to `ROUTES` in
    `deploy/gateway_image.sh` so the smoke check proves the image serves it.
-2. Once that image is running, add `catalog.py`, its table and its pass. Move the readers to it.
+2. Wait for that deploy to finish before merging the app changes. They add `catalog.py`, its table and its
+   pass and move the readers to it.
 3. Ship the one allowed list, the page and Help together, since each needs the others.
 
-Paths: src/meta_harness/config, src/meta_harness/chatroom/model.py, src/meta_harness/run_service/fake_gateway.py,
+Paths: config/output_limits.json, src/meta_harness/run_service/routing.py, src/meta_harness/config,
+src/meta_harness/chatroom/model.py, src/meta_harness/run_service/fake_gateway.py,
 src/meta_harness/planner/service.py, src/meta_harness/events/types.py, src/meta_harness/access_levels.py,
 console/src/features/config, console/src/features/help/topics.ts, deploy/gateway_image.sh, deploy/vm/gateway.ref, tests
 
@@ -253,6 +263,8 @@ zero-cost check serves the same one.
   Make active of a version that uses only that same retired model passes.
 - A model in use that the catalog lacks refuses nothing. A model added to `allowed` that the catalog lacks is refused.
 - The shipped document saves unchanged, its classifier with no model included.
+- Every shipped coding candidate has its own limit. A text model with only the default can still write reports.
+  The tier picker leaves it out. Save and Make active refuse it even as a fallback.
 - A document from each earlier shape (one list, and a list for each job) reads with every model it allowed or used,
   and saves with no reason.
 - A document that lacks a job Muxxy added later reads with that job's default models allowed.
