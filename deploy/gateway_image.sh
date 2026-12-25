@@ -23,6 +23,7 @@ REDIS_PORT=6390
 # the harness's model client (images/harness-pi/extension/model-client.ts). Talk's /v1/speech-to-speech is a WebSocket,
 # which the gateway's OpenAPI document does not list; its capabilities route stands for it.
 ROUTES=(
+  /v1/catalog
   /v1/completions
   /v1/conversations/turn
   /v1/embeddings
