@@ -390,6 +390,19 @@ test("a server that is to go offers Keep it, and none while a deploy removes or 
   }
 });
 
+test.each<[string, Partial<AutoscaleStanding>, Level, number]>([
+  ["with tasks on it", { on: true, waits: "removing", tasks: 3 }, "change", 1],
+  ["empty", { on: true, waits: "remove_waits", after: "2026-12-25T22:10:00+00:00" }, "change", 1],
+  ["with auto-scaling off", { on: false, waits: "removing", tasks: 3 }, "change", 0],
+  ["to a reader, who has no button", { on: true, waits: "removing", tasks: 3 }, "read", 0],
+])("the page says once that Keep it turns auto-scaling off: a server that is to go, %s", async (_, standing, level, times) => {
+  showScaling({ ...standing, more: 1, goes: [{ key: "mh-server-1", name: "Server 1" }] }, { level, servers: [MAIN, { ...SERVER, state: "finishing" }] });
+  await screen.findByRole("region", { name: "Server 1" });
+  await screen.findByTestId("scale-autoscale-said");
+  expect(screen.queryAllByRole("button", { name: "Keep it" })).toHaveLength(level === "change" ? 2 : 0);
+  expect(screen.queryAllByText("Keep it turns Auto-scaling off.")).toHaveLength(times);
+});
+
 test("a Muxxy dev or a user sees each server and its cost, and no button", async () => {
   showScaling({}, { servers: [MAIN, SERVER], level: "read" });
   const block = await screen.findByRole("region", { name: "Server 1" });

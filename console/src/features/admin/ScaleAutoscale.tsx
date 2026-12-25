@@ -46,6 +46,8 @@ export function ScaleAutoscale({ autoscale, deploysUrl, unstarted, onStarted, op
   const { waits } = autoscale;
   const said = standingSaid(autoscale);
   const buttons = standingButtons(autoscale, onStarted);
+  // Where a server's Keep it shows, here or beside the server, to one who may press it.
+  const keepsOff = useMayChange() && autoscale.on && (waits === "removing" || waits === "remove_waits");
   const deploys = waits === "adding" || waits === "removing_now" || waits === "failed" || !!unstarted;
   return (
     <Paper withBorder p="md" ref={box} data-testid="scale-autoscale">
@@ -55,6 +57,7 @@ export function ScaleAutoscale({ autoscale, deploysUrl, unstarted, onStarted, op
         <Group justify="space-between" align="center" wrap="wrap" gap="md">
           <Stack gap={4} style={{ flex: "1 1 20rem" }}>
             {waits === "failed" ? <StateLabel state="attention" testId="scale-autoscale-said">{said}</StateLabel> : <Text data-testid="scale-autoscale-said">{said}</Text>}
+            {keepsOff && <Text size="sm">Keep it turns Auto-scaling off.</Text>}
             {unstarted && <StateLabel state="attention" testId="scale-unstarted">GitHub did not start a deploy: {unstarted}</StateLabel>}
             {deploys && deploysUrl && <Anchor href={deploysUrl} target="_blank" rel="noreferrer" size="sm">Deploys on GitHub</Anchor>}
           </Stack>
