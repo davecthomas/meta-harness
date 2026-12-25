@@ -86,13 +86,17 @@ def embedding_catalog() -> list[dict[str, Any]]:
 
 def catalog() -> list[dict[str, Any]]:
     """Every priced completions model, as `<engine>:<model>` with its lifecycle status, by engine then name."""
+    from ai_api_unified.videos.ai_google_gemini_videos import AIGoogleGeminiVideos
+
     found = []
     for (provider, model), info in DICT_MODEL_INFO.items():
         engine = ENGINE_FOR_PROVIDER.get(provider)
         rates = info.pricing.token_rates if info.pricing is not None else None
         # No output price: an embedding or image model. A "decisions/" model is a classifier. A model that
-        # takes and gives speech answers no completions call, so no run can use it.
+        # takes and gives speech, or makes video, answers no completions call, so no run can use it.
         if not engine or rates is None or rates.output_per_1m is None or "/" in model or (provider, model) in _speech():
+            continue
+        if model in AIGoogleGeminiVideos.SUPPORTED_VIDEO_MODELS:
             continue
         found.append(_row(engine, model, info))
     return _by_name(found)
