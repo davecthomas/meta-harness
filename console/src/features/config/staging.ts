@@ -116,35 +116,22 @@ const JOBS: [string, string][] = [
   ["chatroom", "Agent Chat"],
 ];
 
-// The targets of every job's reasons: its row and its allowed list. AiModelsView shows them together when the
-// jobs cannot be listed, so a reason about a job still shows somewhere.
-export function jobReasonTargets(): string[] {
-  return JOBS.flatMap(([key]) => [`job:${key}`, `job:${key}:allowed`]);
+export function jobName(key: string): string {
+  return JOBS.find(([id]) => id === key)?.[1] ?? key;
 }
 
-// The label the service gives the classifiers' allowed list, as it gives a job its name and a tier "tier <name>".
+// AiModelsView shows these together when the jobs cannot be listed.
+export function jobReasonTargets(): string[] {
+  return JOBS.map(([key]) => `job:${key}`);
+}
+
+// The label the service gives the classifiers.
 const CLASSIFIERS = "the classifiers";
 
 // What follows a tier's model in a reason about its profile or its engine (`check_tiers` in config/kinds.py).
 // tests/config/test_ai_models_allowed.py fails when the service says it another way.
 const NAMES_PROFILE = "names the profile";
 const NAMES_ENGINE = "names engine";
-
-// The ways the service refuses an allowed list (`_check_allowed` in config/ai_models.py), each as it follows the
-// list's label; <model> stands for the model it names. tests/config/test_ai_models_allowed.py fails when the
-// service says it another way.
-const ALLOWED_WORDINGS = [
-  "needs an allowed list of models",
-  "the library does not know <model> for this job",
-  "uses <model>, which is not in its allowed models",
-];
-const ALLOWED_PATTERNS = ALLOWED_WORDINGS.map((w) => new RegExp(`^${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("<model>", "\\S+")}`));
-
-// Whether a reason is about an allowed list, given what follows the list's label (a job's name, "tier <name>" or
-// "the classifiers"). The one place the console knows those words: the job, tier and classifier reasons all ask it.
-export function aboutAllowed(rest: string): boolean {
-  return ALLOWED_PATTERNS.some((pattern) => pattern.test(rest));
-}
 
 // What follows a label in a reason: the label, then a space or ": ".
 function afterLabel(reason: string, label: string): string {
@@ -186,17 +173,16 @@ function fieldOf(rest: string, fields: string[]): string | null {
 
 // Where a refused save's reason belongs in a kind's view. A reason about one value targets it:
 // "profile:<name>:<field>" (field as in PROFILE_FIELDS, such as "resources.memory_gb"), "repo:<name>:<field>",
-// "tier:<name>:thinking", "tier:<name>:candidates", "tier:<name>:allowed", "tier:<name>:candidate:<i>" with
-// ":profile" or ":model" when the reason is about that part, or a field ("classifier", "classifier:allowed",
+// "tier:<name>:thinking", "tier:<name>:candidates", "tier:<name>:candidate:<i>" with
+// ":profile" or ":model" when the reason is about that part, or a field ("classifier", "allowed",
 // "default_tier", "on_exhausted", a task policy target in TASK_POLICY_FIELDS). A reason about a tier, profile or
 // repo as a whole targets "tier:<name>", "profile:<name>" or "repo:<name>". null: no value in the view is about
 // it, so it shows above the view.
 export function reasonTarget(kind: ConfigKind, document: Record<string, any>, reason: string): string | null {
-  // AI models: a reason that names a job goes on that job's row, "job:<key>", or on its allowed list,
-  // "job:<key>:allowed", when it is about that list; any other is placed as the tiers' were.
   if (kind === "ai_models") {
+    if (/^(allowed\b|Muxxy needs at least one\b)/i.test(reason)) return "allowed";
     const job = JOBS.find(([key, name]) => reason.startsWith(`${name} `) || reason.startsWith(`${name}:`) || reason.startsWith(`jobs.${key}.`) || reason.startsWith(`jobs.${key} `));
-    if (job) return reason.startsWith(job[1]) && aboutAllowed(afterLabel(reason, job[1])) ? `job:${job[0]}:allowed` : `job:${job[0]}`;
+    if (job) return `job:${job[0]}`;
     return reasonTarget("tiers", document.router ?? {}, reason);
   }
   if (kind === "tiers") {
@@ -204,7 +190,6 @@ export function reasonTarget(kind: ConfigKind, document: Record<string, any>, re
     if (tier) {
       const at = `tier:${tier.name}`;
       const rest = afterLabel(reason, `tier ${tier.name}`);
-      if (aboutAllowed(rest)) return `${at}:allowed`;
       if (rest.startsWith("thinking ")) return `${at}:thinking`;
       if (rest.startsWith("has no candidates")) return `${at}:candidates`;
       const index = ((tier.models ?? []) as unknown[]).findIndex((m) => rest.startsWith(`${String(m)} `));
@@ -216,7 +201,7 @@ export function reasonTarget(kind: ConfigKind, document: Record<string, any>, re
       }
       return at;
     }
-    if (reason.startsWith(`${CLASSIFIERS} `) || reason.startsWith(`${CLASSIFIERS}:`)) return aboutAllowed(afterLabel(reason, CLASSIFIERS)) ? "classifier:allowed" : null;
+    if (reason.startsWith(`${CLASSIFIERS} `) || reason.startsWith(`${CLASSIFIERS}:`)) return "classifier";
     if (reason.startsWith("default_tier")) return "default_tier";
     if (reason.startsWith("classifier")) return "classifier";
     if (reason.startsWith("on_exhausted")) return "on_exhausted";
@@ -335,6 +320,7 @@ export function shapeProblems(kind: ConfigKind, document: Record<string, any>): 
     }
   };
   if (kind === "ai_models") {
+    if (!isStrings(document.allowed)) problems.push("allowed must be a list of models");
     if (!isObject(document.router)) problems.push("router must be an object");
     else problems.push(...shapeProblems("tiers", document.router).map((problem) => `router.${problem}`));
     if (!isObject(document.jobs)) problems.push("jobs must be an object of named entries");
@@ -343,7 +329,6 @@ export function shapeProblems(kind: ConfigKind, document: Record<string, any>): 
         if (!isObject(job)) problems.push(`jobs.${name} must be an object`);
         else {
           optional(job.models, isStrings, `jobs.${name}.models must be a list of models`);
-          optional(job.allowed, isStrings, `jobs.${name}.allowed must be a list of models`);
         }
       }
   } else if (kind === "tiers") {

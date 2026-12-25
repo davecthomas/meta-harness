@@ -10,7 +10,10 @@
                                           servers by itself, so max_sandboxes is the most at once
     GET  /v1/display                      how numbers, money, dates and times read: the locale and the time zone
                                           the services write in, defaults included, for every signed-in person
-    GET  /v1/config/models                the models a tier candidate can name, for the tier form
+    GET  /v1/config/catalog               the latest complete list of models Muxxy can use
+    GET  /v1/config/ai-models             each job and the allowed models due for replacement
+    POST /v1/config/ai-models/replace     replace selected models throughout the active configuration
+    GET  /v1/config/models                the installed library's prices for Other harnesses
     GET  /v1/config/classifiers           the router classifier's engines, each with its models, for the tier form
     GET  /v1/config/images                the harness images the deployment builds, for a profile's image; 422
                                           says why when they cannot be listed
@@ -39,8 +42,8 @@ from fastapi import APIRouter, Depends, Query
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
-from meta_harness import owners
-from meta_harness.config import advanced, ai_models, images, programs, skills, store
+from meta_harness import owners, spoken
+from meta_harness.config import advanced, ai_models, catalog, images, programs, replacements, skills, store
 from meta_harness.config.classifiers import classifier_engines
 from meta_harness.config.kinds import (
     GOAL_SPEND_CEILING_USD,
@@ -53,7 +56,7 @@ from meta_harness.config.kinds import (
     most_sandboxes,
     servers_there_are,
 )
-from meta_harness.config.models import catalog, embedding_catalog
+from meta_harness.config.models import catalog as comparison_models, embedding_catalog
 from meta_harness.planner import repos
 from meta_harness import inbound
 
@@ -61,6 +64,10 @@ from meta_harness import inbound
 class SaveIn(BaseModel):
     document: dict[str, Any]
     note: str | None = Field(default=None, max_length=500)
+
+
+class ReplaceIn(BaseModel):
+    replacements: dict[str, str | None] = Field(min_length=1)
 
 
 class SkillIn(BaseModel):
@@ -171,10 +178,19 @@ def router(
         dates and times in the viewer's own time zone."""
         return {"locale": advanced.value("locale"), "time_zone": advanced.value("time_zone")}
 
+    @api.get(
+        "/v1/config/catalog",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("The model pickers need the whole price list, too long to read aloud.")
+        ),
+    )
+    def model_catalog(who: str = Depends(operator)) -> dict:
+        return catalog.served()
+
     @api.get("/v1/config/models")
     def models(who: str = Depends(operator)) -> dict:
-        """Every priced completions model a tier candidate can name, as <engine>:<model>."""
-        return {"models": catalog()}
+        """Prices the installed library can compare for Other harnesses."""
+        return {"models": comparison_models()}
 
     @api.get("/v1/config/embedding-models")
     def embedding_models(who: str = Depends(operator)) -> dict:
@@ -205,7 +221,35 @@ def router(
     @api.get("/v1/config/ai-models")
     def every_model(who: str = Depends(operator)) -> dict:
         """Every model Muxxy uses, by job, as the services read them now (ai_models.py)."""
-        return ai_models.page()
+        _, document = store.active_document("ai_models")
+        current = catalog.current()
+        return {**ai_models.page(current), "to_replace": replacements.to_replace(document, current)}
+
+    @api.post(
+        "/v1/config/ai-models/replace",
+        openapi_extra=spoken.route(
+            spoken.Unspoken("A sysadmin must review prices and affected jobs before replacing models.")
+        ),
+    )
+    def replace_models(body: ReplaceIn, who: str = Depends(operator)) -> dict:
+        """Apply only explicit choices, checking them again under the active version's lock."""
+
+        def update(document: dict[str, Any], kept: catalog.Catalog | None) -> tuple[dict[str, Any], str]:
+            proposed, note = replacements.replaced(document, body.replacements, kept)
+            refuse_extra("ai_models", proposed)
+            return proposed, note
+
+        try:
+            with pool().connection() as conn:
+                saved = store.change(conn, "ai_models", who, update)
+        except ConfigError as err:
+            # A tier or review rule can reject an otherwise valid pick. Show it beside the chosen row.
+            if len(body.replacements) == 1:
+                old = next(iter(body.replacements))
+                raise inbound.Refused([f"{old}: {reason}" for reason in err.reasons]) from err
+            raise inbound.Refused(err.reasons) from err
+        changed("ai_models", saved, who)
+        return saved
 
     @api.get("/v1/config/classifiers")
     def classifiers(who: str = Depends(operator)) -> dict:

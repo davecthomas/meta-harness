@@ -29,11 +29,13 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
 
+from ai_api_unified.ai_provider_exceptions import AiProviderConfigurationError
+from ai_api_unified.ai_provider_registry import get_ai_provider_spec
 from ai_api_unified.routing.router_config import load_router_config
 
 from meta_harness.config.skills import check_skills, seed_skills
 from meta_harness.trackers import registry as tracker_registry
-from meta_harness.run_service.routing import replaced_engine_reason
+from meta_harness.run_service.routing import output_limits, replaced_engine_reason
 
 from meta_harness.run_service.paths import REPO_ROOT
 from meta_harness import display, errors
@@ -597,9 +599,20 @@ def check_tiers(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> 
     except ValueError as err:
         return [f"the router configuration could not be read: {err}. Fix that and save again"]
     reasons = []
+    # The worker builds these classifiers locally. Parsing the router alone accepts engines only a
+    # newer gateway knows, so also ask the installed library whether it can build each classifier.
+    if config.classifier:
+        for classifier in (config.classifier, *config.classifier.fallbacks):
+            if not classifier.engine or classifier.engine == "none":
+                continue
+            try:
+                get_ai_provider_spec("classification", classifier.engine)
+            except AiProviderConfigurationError as err:
+                reasons.append(f"the classifiers: {err}. Pick an engine the worker supports.")
     if config.default_tier is None:
         reasons.append("default_tier is required: the router needs a tier for a task the classifier cannot place")
     profiles = (others.get("profiles") or {}).get("profiles", {})
+    _, coding_limits = output_limits()
     for tier in config.tiers:
         thinking = getattr(tier.thinking, "value", tier.thinking)
         if thinking is not None and thinking not in THINKING_LEVELS:
@@ -620,6 +633,8 @@ def check_tiers(document: dict[str, Any], others: dict[str, dict[str, Any]]) -> 
                 )
             elif why := replaced_engine_reason(label, engine):
                 reasons.append(f"tier {tier.name}: {why}")
+            elif model not in coding_limits:
+                reasons.append(f"tier {tier.name} uses {inner}, which has no coding output limit. Pick another model.")
     return reasons
 
 

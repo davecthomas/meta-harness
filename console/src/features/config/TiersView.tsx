@@ -1,9 +1,11 @@
-import { ActionIcon, Badge, Button, Card, Code, Group, MultiSelect, SimpleGrid, Stack, Text, Tooltip } from "@mantine/core";
+import { ActionIcon, Badge, Button, Card, Group, SimpleGrid, Stack, Text, Tooltip } from "@mantine/core";
 import { IconArrowDown, IconArrowUp, IconPlus, IconTrash } from "@tabler/icons-react";
 import { InlineField } from "../../components/InlineField";
 import { Facts, SubTitle } from "../../components/ui";
 import { useState } from "react";
-import { allowedClassifierList, classifierChoices, ClassifierFields, type ClassifierList } from "./ClassifierFields";
+import { ClassifierFields, type ClassifierList } from "./ClassifierFields";
+import { ModelField } from "./ModelField";
+import { CODING_HELP, ModelHelp, modelLabel } from "./ModelHelp";
 import { changed, Reasons, stageOptional, type Staging } from "./ConfigViews";
 import { RemovedRows } from "./RemovedRows";
 import { getIn, joinCandidate, move, setIn, splitCandidate } from "./staging";
@@ -21,10 +23,8 @@ function withValue(options: string[], value: string): string[] {
 
 // The router: its classifier, default tier, what happens when a tier is used up, and each tier with its
 // description, thinking level and candidates, which are a harness profile and a model each, in the order
-// the run loop tries them. classifiers: the engines and models the classifier is picked from; until it is
-// given, the list is still loading. models: the models a harness run can use. Each tier and the classifiers
-// have their own allowed list, and pick only from it.
-export function TiersView({ staging: s, profiles, models, classifiers }: { staging: Staging; profiles: string[]; models: string[]; classifiers?: ClassifierList }) {
+// the run loop tries them. Both lists come from Allowed models.
+export function TiersView({ staging: s, profiles, models, classifiers }: { staging: Staging; profiles: string[]; models: string[] | null; classifiers?: ClassifierList }) {
   const router = s.document;
   const tiers: any[] = router.tiers ?? [];
   const classifier: Record<string, any> = router.classifier ?? {};
@@ -80,8 +80,6 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
     }));
   // Where each one's fields are in the document, to mark a change not saved yet.
   const pathOf = (i: number, field: string) => (i === 0 ? ["classifier", field] : ["classifier", "fallbacks", i - 1, field]);
-  const classifierAllowed: string[] = Array.isArray(router.allowed) ? router.allowed : [];
-  const offeredClassifiers: ClassifierList = allowedClassifierList(classifiers ?? { engines: null, error: null }, classifierAllowed);
   const exhausted = router.on_exhausted ?? "fail";
   // A new tier goes last, the hardest work's place, named so no two share a name, with nothing to try yet:
   // the save is refused until it has a candidate, and says so on its card.
@@ -97,6 +95,7 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
         Tiers go from the easiest work to the hardest. Muxxy tries a task on its tier's models in the order listed.
       </Text>
       <Facts
+        help={modelLabel}
         items={[
           [
             "Classifier models, in the order tried",
@@ -107,7 +106,7 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
                   <ClassifierFields
                     engine={typeof t.engine === "string" ? t.engine : ""}
                     model={typeof t.model === "string" ? t.model : ""}
-                    list={offeredClassifiers}
+                    list={classifiers ?? { engines: null, error: null }}
                     engineChanged={changed(s, pathOf(i, "engine"))}
                     modelChanged={changed(s, pathOf(i, "model"))}
                     readOnly={s.readOnly}
@@ -133,19 +132,11 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
                   <Text size="xs" c="dimmed">Confidence at least</Text>
                   <InlineField kind="number" label="Classifier minimum confidence" value={classifier.min_confidence ?? null} min={0} max={1} step={0.05} decimalScale={2} allowEmpty empty="any" changed={changed(s, ["classifier", "min_confidence"])} readOnly={s.readOnly} onCommit={(v) => { const next = { ...classifier }; if (v === null || v === undefined) delete next.min_confidence; else next.min_confidence = v; s.stage(["classifier"], Object.keys(next).length ? next : undefined); }} />
                 </Group>
+                <ModelHelp about="Classifier fallback order">
+                  Use the arrows to change which classifier tries first. Each fallback needs a different provider.
+                  Allow an engine by itself to use its default. Choose none to route without a classifier.
+                </ModelHelp>
               </Group>
-              <MultiSelect
-                aria-label="Allowed classifier models"
-                data={[...new Set([...classifierChoices(classifiers?.engines ?? null), ...classifierAllowed])]}
-                value={classifierAllowed}
-                onChange={(next) => s.stage(["allowed"], next)}
-                searchable
-                readOnly={s.readOnly}
-                placeholder={s.readOnly ? undefined : "Allowed classifier models"}
-                nothingFoundMessage="No classifier by that name"
-                data-testid="classifier-allowed"
-              />
-              <Reasons reasons={s.reasons("classifier:allowed")} />
               <Reasons reasons={s.reasons("classifier")} />
             </Stack>,
             // What the row is for: these models decide which models run every task, and nothing on the page said so.
@@ -200,7 +191,7 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
   );
 }
 
-function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved }: { staging: Staging; tier: any; index: number; count: number; profiles: string[]; models: string[]; onRemoved?: (tier: any, index: number) => void }) {
+function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved }: { staging: Staging; tier: any; index: number; count: number; profiles: string[]; models: string[] | null; onRemoved?: (tier: any, index: number) => void }) {
   const all: any[] = s.document.tiers ?? [];
   const isDefault = s.document.default_tier === tier.name;
   // Moving a tier changes which is easier and which harder: one staged change, the list in its new order.
@@ -210,8 +201,6 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
     onRemoved?.(tier, index);
   };
   const candidates: string[] = tier.models ?? [];
-  const allowed: string[] = Array.isArray(tier.allowed) ? tier.allowed : [];
-  const offered = models.filter((m) => allowed.includes(m));
   const path = ["tiers", index];
   const setCandidates = (next: string[]) => s.stage([...path, "models"], next);
   const original: string[] = getIn(s.original, [...path, "models"]) ?? [];
@@ -252,11 +241,15 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
     <Card withBorder padding="lg" data-testid={`tier-${tier.name}`}>
       {/* Every card has the same rows, whatever its badges: what it is and its controls, then its name and
           thinking level. A name beside the badges sat a row higher in a card with one badge than with two. */}
-      <Group justify="space-between" align="center" mb={6} wrap="nowrap" mih={28}>
-        <Group gap="xs" wrap="nowrap" data-testid={`tier-marks-${tier.name}`}>
+      <Group justify="space-between" align="center" mb={6} gap="xs" mih={28}>
+        <Group gap="xs" data-testid={`tier-marks-${tier.name}`}>
           <Badge variant="light" radius="sm">Tier {index + 1}</Badge>
           {isDefault && <Badge variant="light" color="indigo" radius="sm" tt="none">Default</Badge>}
           {getIn(s.original, ["tiers"])?.every((t: any) => t.name !== tier.name) && <Badge size="xs" color="yellow" variant="light" tt="none">not saved</Badge>}
+          <ModelHelp about={`Tier ${tier.name}`}>
+            The description tells the classifier which tasks belong here. Thinking sets how much effort the model spends.
+            Move easier work earlier. Choose a new default before removing the default tier.
+          </ModelHelp>
         </Group>
         {!s.readOnly && (
           <Group gap={4} wrap="nowrap" data-testid={`tier-controls-${tier.name}`}>
@@ -278,7 +271,7 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
           </Group>
         )}
       </Group>
-      <Group justify="space-between" align="center" mb="xs" wrap="nowrap">
+      <Group justify="space-between" align="center" mb="xs">
         <Group gap="xs" wrap="nowrap">
           <InlineField
             kind="text"
@@ -314,22 +307,9 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
         readOnly={s.readOnly}
         onCommit={(v) => stageOptional(s, [...path, "description"], v.trim())}
       />
-      <SubTitle mt="md">Allowed models</SubTitle>
-      <MultiSelect
-        aria-label={`Allowed models of ${tier.name}`}
-        data={[...new Set([...models, ...allowed])]}
-        value={allowed}
-        onChange={(next) => s.stage([...path, "allowed"], next)}
-        searchable
-        readOnly={s.readOnly}
-        placeholder={s.readOnly ? undefined : "Add a model"}
-        nothingFoundMessage="No model by that name"
-        w="100%"
-        maw={{ base: "100%", sm: 860 }}
-        data-testid={`tier-allowed-${tier.name}`}
-      />
-      <Reasons reasons={s.reasons(`${at}:allowed`)} />
-      <SubTitle mt="md">Coding models, in the order tried</SubTitle>
+      <SubTitle mt="md">
+        {modelLabel("Coding models, in the order tried", `Pair an allowed text model with a harness profile. ${CODING_HELP} Use the arrows to move a pair earlier or later. Keep at least one pair in each tier.`)}
+      </SubTitle>
       <Stack gap={6}>
         {candidates.map((candidate, i) => {
           const { profile, model } = splitCandidate(String(candidate));
@@ -338,9 +318,9 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
           const where = `coding model ${i + 1} in ${tier.name}`;
           return (
             <Stack key={i} gap={2}>
-              <Group gap="xs" wrap="nowrap" align="center">
+              <Group gap="xs" align="center">
                 <Text size="sm" c="dimmed" w={18}>{i + 1}.</Text>
-                <div style={{ flex: "0 0 auto", minWidth: 0 }}>
+                <div style={{ minWidth: 0 }}>
                 <InlineField
                   kind="select"
                   label={`Profile for ${where}`}
@@ -354,21 +334,16 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
                   onCommit={(v) => replace(joinCandidate(v ?? "", model))}
                 />
                 </div>
-                <div style={{ flex: "1 1 0", minWidth: 0, overflow: "hidden" }}>
-                <InlineField
-                  kind="select"
-                  searchable
+                <div style={{ flex: "1 1 12rem", minWidth: 0 }}>
+                <ModelField
+                  coding
                   label={`Model ${i + 1} in ${tier.name}`}
-                  value={model || null}
-                  data={withValue(offered, model)}
-                  // One line, cut with "…" where the card is narrow, and whole on hover: a long name ran under
-                  // the row's buttons.
-                  display={model ? <Tooltip label={model}><Code style={{ display: "block", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "100%" }}>{model}</Code></Tooltip> : undefined}
-                  empty="pick a model"
+                  value={model}
+                  models={models}
                   changed={was?.model !== model}
                   reasons={s.reasons(`${at}:candidate:${i}:model`)}
                   readOnly={s.readOnly}
-                  onCommit={(v) => replace(joinCandidate(profile, v ?? ""))}
+                  onChange={(v) => replace(joinCandidate(profile, v))}
                 />
                 </div>
                 {!s.readOnly && (

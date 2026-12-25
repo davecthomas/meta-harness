@@ -173,10 +173,26 @@ first versions.
   browser that blocks storage opens the first tab, with no error.
 - `ai_models` holds every model and the `router` section. Services take the coding tiers from it, not from `tiers`, so a
   save or rollback of `tiers` is refused (409) while `ai_models` has a router, and says to save in AI models.
-- The classifiers, each coding tier and each other AI job have their own `allowed` list (`config/ai_models.py`). A save
-  is refused if one of them uses a model outside its list, or a list has a model the library doesn't know for that
-  work. An older version's single list is converted when read. Each new list gets the models already in use there.
-  The router that services read has no `allowed` lists.
+- The planner reads `GET /v1/catalog` when it takes the lead, then hourly. Until it has a complete answer it tries
+  every minute. `config/catalog.py` keeps the last complete answer in `config.model_catalog`. A changed answer
+  sends `model_catalog_changed`. Other harnesses still compares prices from the installed library.
+- Jobs, coding tiers and classifiers pick from one `allowed` list (`config/ai_models.py`). Older lists and the models
+  in use become that list on read. Only the order saved for each job decides what runs. A save, rollback or
+  replacement cannot remove the last usable text model, embedding model, voice model or classifier. It cannot
+  give a retired model a new use. A missing name or a passed sunset date alone does not mean a model has retired.
+- A coding tier needs a limit for each model's reply, including fallbacks. `run_service/routing.py` reads
+  `config/output_limits.json` for the worker and the catalog. The default still covers other jobs and older runs.
+  The tier picker, replacements, saves and rollbacks require the model's own entry. The catalog shows
+  `coding_output_limit` as null for a text model without one. Other jobs can still choose it.
+  When adding a limit, check the provider's maximum for that model. Muxxy uses
+  [Anthropic's recommended 64,000 for coding](https://platform.claude.com/docs/en/about-claude/models/optimizing-for-cost-and-intelligence),
+  [Google's synchronous limit](https://ai.google.dev/gemini-api/docs/models/gemini-3.8-flash) and
+  [OpenAI's per-model maximum](https://developers.openai.com/api/docs/models).
+- The same pass checks the models in use even after a failed read. When a provider deprecates a model, its sunset
+  passes or it retires, `config/model_alerts.py` sends `model_standing_changed` to the event service before recording
+  what it told sysadmins in `config.model_told`. Sysadmins get an Inbox notice and, from 30 days before sunset
+  or on retirement, a need. In AI models they choose which replacements to make. `config/replacements.py` checks
+  them against the latest version under its lock and `config/store.py` saves one version for the whole change.
 - Each save runs the startup checks of the service that reads it. A refusal lists every reason. Every candidate and
   reviewer pair needs an existing profile. A profile that is in use cannot be removed.
 - A saved version is active at once and records `config_changed` with who saved it. Routing uses the
@@ -3309,8 +3325,8 @@ bytes, and everything else as the gateway's frames.
   last report comes with its `session.ended` frame, and leaving a conversation asks for it and waits up to five
   seconds. A conversation whose socket is lost keeps what was recorded and loses the cost since its last report.
 - **The model** is the AI models job "Talk with Muxxy" (`config/ai_models.py`). It takes one model, since a
-  conversation cannot move to another model halfway. It picks from the models that take and give speech
-  (`speech_catalog` in `config/models.py`): the library's own list, for the providers a user can hold a key for.
+  conversation cannot move to another model halfway. It picks from allowed models that take and give speech
+  through an engine Muxxy supports (`config/catalog.py`).
   No coding tier and no other job is offered one. `config/planner.json` ships the job with
   `openai-realtime:gpt-realtime-2.1`. A models document with no entry for the job uses that one, and one that
   lists no model for it turns talking off.
@@ -5354,6 +5370,8 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A run reports work or ends | `issue_planned`, `plan_summarized`, `file_changed`, `review_submitted`, `pull_request_summary`, `attempt_finished` | The Chatroom recovery checks for new evidence the goal owner's architects can discuss. | Nobody. |
 | A change to Muxxy waits for approval, is approved or is sent back | `approval_waits`, `approval_given`, `approval_sent_back` | An answer moves the change in the same request. | Whoever may approve it, or its author once it is sent back, in Needs you. |
 | A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The server plan looks again. | Nobody. |
+| The gateway's model list changes | `model_catalog_changed` | The planner checks the models in use against the new list. | Nobody. |
+| A provider plans to withdraw a model in use, the date passes or the provider withdraws it | `model_standing_changed` | Nothing. | Every sysadmin once the model stops working or has 30 days or fewer left, in Needs you. Every sysadmin, in the Inbox. |
 | The kill switch goes on or off, or a deploy ends | `kill_switch_changed` | The Task Manager looks at each open task again. | Nobody. |
 | A user's role changes, or their access ends | `user_role_changed`, `user_deprovisioned` | Muxxy ends what a former Muxxy dev has open on Muxxy's own repo. On `user_role_changed`, the Task Manager looks at the stopped tasks that wait for the user's new role. | Nobody. |
 | A user adds or removes a key or a GitHub connection | `user_key_set`, `user_key_removed`, `github_connected`, `github_disconnected` | On `user_key_set`, `github_connected`, the Task Manager looks at the stopped tasks that wait for the user's key or connection. | The user, in Needs you. |
@@ -5367,7 +5385,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | Servers are added or removed | `machine_size_changed` | At its next timer turn, the server plan checks whether the work needs more or fewer. | Every sysadmin, in Needs you. Every sysadmin, in the Inbox, when Muxxy added or removed a server by itself. |
 | A server starts, stops answering, is ready again or is gone | `server_state_changed` | The server plan records a server that is ready or gone, and asks for another in the place of one that stays down. | Nobody. |
 | A change was saved with no event | `change_found` | The goal turn looks at the goal that changed. The Task Manager looks at the open tasks. | The goal's owner, in Needs you. |
-| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, milestones, needs watch, outside watch, repo health, repo lessons, run-folders, server look, shipped version. | Whoever hears of the change it leads to. |
+| Something changes outside Muxxy, or time passes | None | Every pass also has a timer. These have nothing else: admission, announced changes, cost harvest, events check, following events, milestones, model catalog, needs watch, outside watch, repo health, repo lessons, run-folders, server look, shipped version. | Whoever hears of the change it leads to. |
 
 <!-- signals.table() ends -->
 

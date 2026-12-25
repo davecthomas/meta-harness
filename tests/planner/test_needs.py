@@ -6,10 +6,13 @@ test_needs_served.py.
 """
 
 import re
+from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
+from meta_harness.config.model_alerts import Alert
 from meta_harness.events.types import CHANGES
 from meta_harness.planner import actions, filings, needs
 from meta_harness.supervisor import moves, rules
@@ -390,6 +393,7 @@ INPUTS = {
     ),
     "which outside systems are down, which holds work apart as waiting": ("outside_observed",),
     "the settings each service fell back from": ("settings_checked",),
+    "which models need replacing, and their notices": ("model_catalog_changed", "model_standing_changed"),
     # Which of them an open goal holds is the goal's issues above.
     "the issues Muxxy filed that no open goal holds and could not move to their pick-up status": (
         "filed_issue_pickup",
@@ -641,6 +645,20 @@ def test_a_set_aside_issue_held_for_a_plan_problem_is_listed_at_every_level(auto
     [need] = actions.for_goal(goal, [held], [])
     assert (need["ref"], need["goal_id"]) == ("jira:VL-2", "g-1")
     assert actions.held_view(held)["held_buttons"] == ["plan_again_issue", "open_issue"]
+
+
+def test_a_deprecated_model_needs_a_replacement_only_in_its_last_30_utc_days(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = Mock()
+    monkeypatch.setattr(actions, "datetime", clock)
+    clock.now.return_value = datetime(2026, 12, 22, 23, 59, tzinfo=UTC)
+    dated = Alert("engine:old", "deprecated", "2027-01-22", None, ["Plan a goal"])
+    no_date = Alert("engine:other", "deprecated", None, None, ["the classifier"])
+    assert not actions.for_models([dated, no_date])
+    clock.now.return_value = datetime(2026, 12, 23, tzinfo=UTC)
+    [need] = actions.for_models([dated, no_date])
+    assert need["what"] == "old stops working on Jan 22, 2027. Plan a goal uses it."
+    assert actions.said(need, {}, None, None, None) == need["what"]
+    clock.now.assert_called_with(UTC)
 
 
 def test_an_unsent_invite_is_one_need_for_the_person():

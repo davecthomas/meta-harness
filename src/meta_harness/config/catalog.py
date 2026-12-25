@@ -1,0 +1,274 @@
+"""The running gateway's model list. Keep a complete answer across outages and service restarts."""
+
+import asyncio
+from dataclasses import asdict, dataclass, replace
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from typing import Annotated, Any, Literal
+
+import psycopg
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field, ValidationError
+
+from meta_harness import db, environment, errors, passes, remote, retrying
+from meta_harness.run_service import routing
+
+# A gateway capability alone does not mean Muxxy can use every engine that offers it.
+ENGINES: dict[str, tuple[str, set[str] | None]] = {
+    "completions": ("completions", {"claude", "openai-responses", "google-gemini"}),
+    "embeddings": ("embedding", {"openai", "google-gemini", "voyage"}),
+    "speech_to_speech": ("speech", {"openai-realtime"}),
+    "classification": ("classification", None),
+}
+ALIASES = {"openai", "anthropic"}
+# Most urgent first, for both the replacement panel and sysadmin notices.
+STANDINGS = ("retired", "overdue", "deprecated")
+Name = Annotated[str, Field(min_length=1, pattern=r"^\S+$")]
+Price = Annotated[Decimal, Field(ge=0, allow_inf_nan=False)]
+
+
+class BadCatalog(errors.OutsideError):
+    """A gateway answer that must not replace the last good catalog."""
+
+
+class _Engine(BaseModel):
+    capability: Name
+    engine: Name
+    provider: Name
+    default_model: Name | None
+    has_known_models: bool
+
+
+class _Use(BaseModel):
+    capability: Name
+    engines: list[Name]
+    input_usd_per_1m_tokens: Price | None
+    output_usd_per_1m_tokens: Price | None
+
+
+class _Entry(BaseModel):
+    provider: Name
+    model: Name
+    status: Literal["active", "deprecated", "retired"]
+    sunset_date: date | None
+    recommended_replacement: Name | None
+    uses: list[_Use]
+
+
+class _Answer(BaseModel):
+    service_version: Name
+    library_version: Name
+    engines: list[_Engine]
+    models: list[_Entry]
+
+
+@dataclass(frozen=True)
+class Engine:
+    """A classifier may take a name that only its own server knows."""
+
+    engine: str
+    provider: str
+    lists_models: bool
+
+
+@dataclass(frozen=True)
+class Model:
+    """A name in the allowed list, shared by every job that can use it."""
+
+    name: str
+    provider: str
+    engine: str
+    model: str
+    kinds: tuple[str, ...]
+    status: str = "active"
+    sunset_date: str | None = None
+    replacement: str | None = None
+    input_per_1m: str | None = None
+    output_per_1m: str | None = None
+    hidden: bool = False
+    selectable: bool = True
+    coding_output_limit: int | None = None
+
+    @property
+    def standing(self) -> str:
+        """A missed sunset calls for attention but only a retirement stops use."""
+        if self.status == "deprecated" and self.sunset_date and self.sunset_date < datetime.now(UTC).date().isoformat():
+            return "overdue"
+        return self.status
+
+    def served(self) -> dict[str, Any]:
+        """Keep the provider's status distinct from Muxxy's judgment that a sunset has passed."""
+        return {**asdict(self), "standing": self.standing}
+
+
+@dataclass(frozen=True)
+class Catalog:
+    models: dict[str, Model]
+    engines: list[Engine]
+    service_version: str
+    library_version: str
+    read_at: datetime | None = None
+
+    def known(self, kind: str) -> set[str]:
+        """Include retired names so a saved use can still be identified."""
+        return {name for name, model in self.models.items() if kind in model.kinds}
+
+
+def _model(entry: _Entry, use: _Use, engine: str, kind: str) -> Model:
+    """Keep prices with their engine, including when a classifier costs less than a text reply."""
+    incoming, outgoing = use.input_usd_per_1m_tokens, use.output_usd_per_1m_tokens
+    return Model(
+        name=f"{engine}:{entry.model}",
+        provider=entry.provider,
+        engine=engine,
+        model=entry.model,
+        kinds=(kind,),
+        status=entry.status,
+        sunset_date=entry.sunset_date.isoformat() if entry.sunset_date else None,
+        replacement=f"{engine}:{entry.recommended_replacement}" if entry.recommended_replacement else None,
+        input_per_1m=str(incoming) if incoming is not None else None,
+        output_per_1m=str(outgoing) if outgoing is not None else None,
+        hidden=kind == "classification" and engine in ALIASES,
+        selectable=entry.status != "retired"
+        and (kind != "completions" or (incoming is not None and outgoing is not None)),
+    )
+
+
+def parse(document: Any, read_at: datetime | None = None) -> Catalog:
+    """Read the offline and HTTP forms of the same catalog. Reject incomplete snapshots as a whole."""
+    try:
+        answer = _Answer.model_validate(document)
+    except ValidationError as err:
+        raise BadCatalog("The gateway returned an invalid model catalog. Check the gateway version.") from err
+    listed = {(e.capability, e.engine): e for e in answer.engines}
+    _, coding_limits = routing.output_limits()
+    engines = []
+    models: dict[str, Model] = {}
+    for e in answer.engines:
+        if e.capability != "classification":
+            continue
+        engines.append(Engine(e.engine, e.provider, e.has_known_models))
+        if e.default_model:
+            models[e.engine] = Model(
+                e.engine, e.provider, e.engine, "", ("classification",), hidden=e.engine in ALIASES
+            )
+
+    seen: set[str] = set()
+    for entry in answer.models:
+        for use in entry.uses:
+            if use.capability not in ENGINES:
+                continue
+            kind, supported = ENGINES[use.capability]
+            for engine in use.engines:
+                if supported is not None and engine not in supported:
+                    continue
+                source = listed.get((use.capability, engine))
+                if not source or source.provider != entry.provider:
+                    raise BadCatalog(f"The gateway lists {entry.model} without a matching {engine} engine.")
+                row = _model(entry, use, engine, kind)
+                if kind == "completions":
+                    row = replace(row, coding_output_limit=coding_limits.get(entry.model))
+                # Keep unpriced text visible to alerts, but never offer it through a second use as a classifier.
+                seen.add(kind)
+                if old := models.get(row.name):
+                    if kind in old.kinds:
+                        raise BadCatalog(f"The gateway lists {row.name} twice for {kind}.")
+                    row = replace(row if kind == "completions" else old, kinds=(*old.kinds, kind))
+                models[row.name] = row
+    if missing := {kind for kind, _ in ENGINES.values()} - seen:
+        raise BadCatalog(f"The gateway catalog lacks models for {', '.join(sorted(missing))}.")
+    return Catalog(models, engines, answer.service_version, answer.library_version, read_at)
+
+
+_cached: Catalog | None = None
+
+
+def current(conn: psycopg.Connection | None = None) -> Catalog | None:
+    """Reuse this process's parsed copy only while the database still has the same read time."""
+    global _cached
+    if conn is None:
+        with db.session(autocommit=True) as session:
+            return current(session)
+    cached = _cached
+    row = conn.execute(
+        "SELECT read_at, CASE WHEN read_at IS DISTINCT FROM %s::timestamptz THEN document END"
+        " FROM config.model_catalog WHERE slot = 'current'",
+        (cached.read_at if cached else None,),
+    ).fetchone()
+    if not row:
+        return None
+    if cached and cached.read_at == row[0]:
+        return cached
+    result = parse(row[1], row[0])
+    _cached = result
+    return result
+
+
+def standing(name: str) -> str | None:
+    """Distinguish a name missing from the gateway's list from a provider's explicit retirement."""
+    kept = current()
+    if not kept:
+        return None
+    return kept.models[name].standing if name in kept.models else "unlisted"
+
+
+def served() -> dict[str, Any]:
+    """The catalog for the console. A missing first read leaves the saved choices visible."""
+    kept = current()
+    return {
+        "service_version": kept.service_version if kept else None,
+        "library_version": kept.library_version if kept else None,
+        "read_at": kept.read_at.isoformat() if kept and kept.read_at else None,
+        "models": [m.served() for m in kept.models.values()] if kept else [],
+        "engines": [asdict(e) for e in kept.engines] if kept else [],
+    }
+
+
+def keep(document: Any, events: Any) -> None:
+    """Update the time on every good read, but wake the console only for a different answer."""
+    catalog = parse(document)
+    with db.session() as conn:
+        before = conn.execute(
+            "SELECT service_version, document = %s FROM config.model_catalog WHERE slot = 'current'", (Jsonb(document),)
+        ).fetchone()
+        conn.execute(
+            """INSERT INTO config.model_catalog (slot, service_version, library_version, document)
+               VALUES ('current', %s, %s, %s)
+               ON CONFLICT (slot) DO UPDATE SET service_version = excluded.service_version,
+                  library_version = excluded.library_version, document = excluded.document, read_at = excluded.read_at""",
+            (catalog.service_version, catalog.library_version, Jsonb(document)),
+        )
+    if not before or not before[1]:
+        events.emit(
+            "model_catalog_changed",
+            {
+                "service_version": catalog.service_version,
+                "library_version": catalog.library_version,
+                "from_service_version": before[0] if before else None,
+            },
+        )
+
+
+async def refresh(events: Any, transport: Any = None) -> None:
+    """Fetch registry data with the deployment's gateway key. This makes no model call."""
+    url, key = environment.GATEWAY_URL(), environment.GATEWAY_API_KEY()
+    if not url or not key:
+        raise errors.SettingError("Set GATEWAY_URL and GATEWAY_API_KEY to read the model catalog.")
+    async with remote.connect(
+        "gateway", url.rstrip("/"), remote.bearer(key), timeout=15, policy=retrying.QUICK, transport=transport
+    ) as gateway:
+        document = await gateway.get("/v1/catalog")
+    await asyncio.to_thread(keep, document, events)
+
+
+def pace() -> float:
+    """Retry sooner while there is no complete list to check saves against."""
+    return 3600 if current() else 60
+
+
+async def turn(events: Any, transport: Any = None) -> None:
+    """A sunset can pass even while the gateway is down."""
+    from meta_harness.config import model_alerts
+
+    await passes.part("read model catalog", lambda: refresh(events, transport))
+    await asyncio.to_thread(model_alerts.check, events)

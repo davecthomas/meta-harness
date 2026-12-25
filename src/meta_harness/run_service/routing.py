@@ -118,10 +118,14 @@ def candidate(engine: str, model: str) -> Candidate:
 OUTPUT_LIMITS_PATH = REPO_ROOT / "config" / "output_limits.json"
 
 
-def _output_limits() -> dict[str, Any]:
-    """config/output_limits.json: a default and a limit per model. It is a file of its own because the
-    models.json schema in the gateway library refuses fields it does not know."""
-    return dict(json.loads(OUTPUT_LIMITS_PATH.read_text(encoding="utf-8")))
+def output_limits() -> tuple[int, dict[str, int]]:
+    """Keep the fallback separate so only explicit limits qualify a model for coding."""
+    limits = json.loads(OUTPUT_LIMITS_PATH.read_text(encoding="utf-8"))
+    if not isinstance(limits, dict):
+        raise CandidateError("output_limits.json must contain an object.")
+    if problems := _limit_errors(limits):
+        raise CandidateError("output_limits.json: " + "; ".join(problems))
+    return limits["default"], limits.get("models") or {}
 
 
 def _limit_errors(limits: dict[str, Any]) -> list[str]:
@@ -140,16 +144,9 @@ def _limit_errors(limits: dict[str, Any]) -> list[str]:
 
 
 def output_limit(model: str) -> int:
-    """The most output tokens a run may use on this model: its entry in models.json, else the default.
-
-    Raises:
-        CandidateError: The limit is missing or not a positive integer.
-    """
-    limits = _output_limits()
-    problems = _limit_errors(limits)
-    if problems:
-        raise CandidateError("; ".join(problems))
-    return int((limits.get("models") or {}).get(model, limits["default"]))
+    """Use the model's reply limit, keeping the default for other jobs and earlier runs."""
+    default, models = output_limits()
+    return models.get(model, default)
 
 
 def pinned(pin: str) -> Candidate:
@@ -354,13 +351,19 @@ def validate() -> list[str]:
     errors = [error for name, profile in profiles().items() for error in profile_errors(name, profile)]
     if errors:
         raise CandidateError(f"{PROFILES_PATH.name}: " + "; ".join(errors))
-    limit_errors = _limit_errors(_output_limits())
-    if limit_errors:
-        raise CandidateError("output_limits.json: " + "; ".join(limit_errors))
+    _, coding_limits = output_limits()
+    # File-only deployments bypass the console's save check. A preexisting database choice
+    # must not prevent the worker from starting while the sysadmin fixes it.
+    from_file = not _from_database()
     lines = []
     config = router().config
     for tier in config.tiers:
-        names = [candidate(c.engine, c.model).label for c in tier.candidates]
+        names = []
+        for entry in tier.candidates:
+            pair = candidate(entry.engine, entry.model)
+            if from_file and pair.model not in coding_limits:
+                raise CandidateError(f"tier {tier.name}: set a limit for {pair.model} in output_limits.json")
+            names.append(pair.label)
         thinking = getattr(tier, "thinking", None)
         level = getattr(thinking, "value", thinking)
         if level is not None and level not in THINKING_LEVELS:

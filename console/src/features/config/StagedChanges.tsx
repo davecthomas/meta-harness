@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Alert, Button, Code, Group, JsonInput, List, Modal, Paper, ScrollArea, Stack, Text, TextInput } from "@mantine/core";
 import { IconDeviceFloppy, IconTrash } from "@tabler/icons-react";
 import { useAction, type Run } from "../../action";
@@ -7,7 +7,7 @@ import { describeChanges, lineDiff } from "./staging";
 
 // The bar above a kind's view while changes are staged: how many, against which version, and the way to
 // drop them or to review and save them as the next version.
-export function StagedBar(props: { count: number; version: number; onDiscard: () => void; onReview: () => void }) {
+export function StagedBar(props: { count: number; version: number; onDiscard: () => void; onReview: () => void; help?: ReactNode }) {
   return (
     // Stays in view while the page scrolls, under the header: an edit far down the page is still plainly unsaved.
     <Paper withBorder p="sm" mb="md" data-testid="staged-bar" style={{ borderColor: "var(--mantine-color-yellow-5)", position: "sticky", top: 64, zIndex: 5, background: "var(--mantine-color-body)" }}>
@@ -21,6 +21,7 @@ export function StagedBar(props: { count: number; version: number; onDiscard: ()
         <Group gap="xs">
           <Button size="xs" variant="default" leftSection={<IconTrash size={14} />} onClick={props.onDiscard}>Discard</Button>
           <Button size="xs" leftSection={<IconDeviceFloppy size={14} />} onClick={props.onReview}>Review and save</Button>
+          {props.help}
         </Group>
       </Group>
     </Paper>
@@ -38,6 +39,8 @@ export function ReviewDialog(props: {
   onSave: (run: Run, note: string) => Promise<unknown>;
   // Why the service refused the save, when it did: shown here, with the dialog still open on the changes.
   reasons?: string[];
+  blocked?: string;
+  help?: ReactNode;
 }) {
   const [note, setNote] = useState("");
   const [json, setJson] = useState(false);
@@ -73,11 +76,13 @@ export function ReviewDialog(props: {
           </ScrollArea.Autosize>
         )}
         <TextInput label="Note" description="Shown in the version history." value={note} onChange={(e) => setNote(e.currentTarget.value)} />
+        {props.blocked && <Alert color="yellow">{props.blocked}</Alert>}
         <Group justify="flex-end" align="flex-start">
           <Button variant="default" disabled={saving.busy} onClick={props.onClose}>Back to editing</Button>
-          <ActionButton action={saving} leftSection={<IconDeviceFloppy size={16} />} doing="Saving…" run={(run) => props.onSave(run, note)}>
+          <ActionButton action={saving} disabled={!!props.blocked} leftSection={<IconDeviceFloppy size={16} />} doing="Saving…" run={(run) => props.onSave(run, note)}>
             Save as version {props.version + 1}
           </ActionButton>
+          {props.help}
         </Group>
       </Stack>
     </Modal>

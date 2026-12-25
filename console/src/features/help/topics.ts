@@ -828,11 +828,15 @@ export const TOPICS: Topic[] = [
       {
         kind: "terms",
         items: [
-          ["Allowed models", "The models you can use for jobs."],
-          ["Models for each job", "The coding models for each kind of task, and the model that decides each task's kind. Below them are the models for planning, reviews and other jobs."],
+          ["Models to replace", "Check which jobs use a model before its provider stops running it. Pick an active model from a provider you already allow. If a coding tier uses the model, its replacement needs a verified output limit. Replace models saves only the rows you choose. It adds any new choices to Allowed models. You can remove an unused model without replacing it."],
+          ["Allowed models", "Jobs, coding tiers and classifiers share one list. Open a provider and check a model to turn it on. Select all includes every available model from that provider, even those a search hides. Turning the provider off or pressing Deselect all clears its models. Move their jobs first."],
+          ["Models for each job", "Open a job to pick from the allowed models that can do its work. The arrows change the order. Close the job to see that order without losing your edits."],
+          ["Coding tiers and classifiers", "Classifiers decide which tier fits a task. Each tier lists the models and harness profiles Muxxy tries for that work. Coding tiers need a verified output limit so Muxxy knows how long each reply can be. Other jobs and classifiers can still use models without one."],
         ],
       },
-      { kind: "text", text: "Muxxy tries models in the order listed. For jobs with several models, it can use the next one when a model can't be used. For Review a plan, it picks one model. Find similar goals also uses one." },
+      { kind: "text", text: "Keep at least one usable text model, embedding model, voice model and classifier. Talk with Muxxy can be off, but you still need a voice model. Deprecated models count. Retired models don't." },
+      { kind: "text", text: "Allowing a model does not assign it to a job. Find similar goals uses one embedding model. Change it under Models to replace when it's going away. The next search rebuilds embeddings for the open goals it checks. This can cost more. Check the similarity cut-off under Planning." },
+      { kind: "text", text: "When a model can't run, Muxxy can try the next one. For Review a plan, it picks one model. If you change the models for Agent Chat, everyone who uses it must turn their agents on again." },
       { kind: "text", text: "For Review a pull request, list at least two models. Muxxy skips the one that wrote the change. For Review a plan, include a model from a different family than the planner's first model." },
       { kind: "text", text: "Each user who pays with their own keys needs keys for the providers you choose." },
     ],

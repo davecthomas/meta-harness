@@ -21,12 +21,14 @@ test("a row is what the planner's list says: what it asks, what it is about, why
     need({ key: "approve_plan:g-1", action: "approve_plan", asks: "Approve the plan", goal_id: "g-1", goal: "Add exports", what: "The plan is ready, with 3 new tasks. None of its tasks start until you approve it." }),
     need({ key: "merge:t-1", action: "merge", asks: "Merge", task_id: "t-1", title: "CSV export", goal_id: "g-1", goal: "Add exports", pr_url: "https://github.com/o/r/pull/9", what: "CSV export: its pull request passed checks and review.", since: "2026-11-23T10:00:00Z" }),
     need({ key: "raise_budget:g-2", action: "raise_budget", asks: "Raise the budget", goal_id: "g-2", goal: "Add imports" }),
+    need({ key: "replace_model:engine:old", action: "replace_model", asks: "Replace the model", title: "engine:old" }),
   ]);
 
   expect(rows.map((r) => [r.key, r.action, r.title, r.to])).toEqual([
     ["approve_plan:g-1", "Approve the plan", "Add exports", "/goals/g-1?need=approve_plan&key=approve_plan%3Ag-1"],
     ["task-t-1", "Merge", "CSV export", "/tasks/t-1"],
     ["goal-g-2", "Raise the budget", "Add imports", "/goals/g-2?need=raise_budget&key=raise_budget%3Ag-2"],
+    ["replace_model:engine:old", "Replace the model", "engine:old", "/config?kind=ai_models#models-to-replace"],
   ]);
   expect(rows[0].detail).toBe("The plan is ready, with 3 new tasks. None of its tasks start until you approve it.");
   expect([rows[1].href, rows[1].hrefLabel, rows[1].since]).toEqual(["https://github.com/o/r/pull/9", "Open the pull request", "2026-11-23T10:00:00Z"]);

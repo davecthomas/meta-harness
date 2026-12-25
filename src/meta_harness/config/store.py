@@ -7,6 +7,7 @@ anything reads it, so a fresh deployment starts from what it shipped with.
 import json
 import logging
 import time
+from copy import deepcopy
 from decimal import Decimal
 from collections.abc import Callable
 from typing import Any
@@ -15,6 +16,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from meta_harness import db, display, errors
+from meta_harness.config import ai_models, catalog
 from meta_harness.config.kinds import KINDS, ConfigError, check_task_policy
 from meta_harness.config.kinds import sandbox_ceiling
 from meta_harness import environment
@@ -29,15 +31,12 @@ def from_database() -> bool:
     return environment.by_name(SOURCE_ENV, "file") == "db"
 
 
-def _row(row: tuple | None) -> dict[str, Any] | None:
-    if row is None:
-        return None
+def _row(conn: psycopg.Connection, row: tuple) -> dict[str, Any]:
     kind, version, document, edited_by, note, origin, rolled_back_from, created_at = row
     if kind == "ai_models":
-        # A version saved with the old top-level allowed list is read with each job's own list.
-        from meta_harness.config import ai_models
-
-        document = ai_models.upgraded(document)
+        # Read Planning directly. Its runtime view already depends on this document.
+        planning = active(conn, "planning")["document"] if ai_models.inherits_embedding(document) else None
+        document = ai_models.upgraded(document, planning)
     return {
         "kind": kind,
         "version": version,
@@ -53,16 +52,18 @@ def _row(row: tuple | None) -> dict[str, Any] | None:
 COLUMNS = "v.kind, v.version, v.document, v.edited_by, v.note, v.origin, v.rolled_back_from, v.created_at"
 
 
-def active(conn: psycopg.Connection, kind: str) -> dict[str, Any]:
-    """The active version of a kind, seeding it from the deployment's file when it has none."""
+def _active_row(conn: psycopg.Connection, kind: str) -> tuple | None:
     _known(kind)
-    row = conn.execute(
+    return conn.execute(
         f"SELECT {COLUMNS} FROM config.active a JOIN config.config_version v USING (kind, version) WHERE a.kind = %s",
         (kind,),
     ).fetchone()
-    if row is None:
-        return _seed(conn, kind)
-    return _row(row)
+
+
+def active(conn: psycopg.Connection, kind: str) -> dict[str, Any]:
+    """The active version of a kind, seeding it from the deployment's file when it has none."""
+    row = _active_row(conn, kind)
+    return _row(conn, row) if row else _seed(conn, kind)
 
 
 def active_version(conn: psycopg.Connection, kind: str) -> int | None:
@@ -76,7 +77,7 @@ def versions(conn: psycopg.Connection, kind: str, limit: int = 50) -> list[dict[
         f"SELECT {COLUMNS} FROM config.config_version v WHERE v.kind = %s ORDER BY v.version DESC LIMIT %s",
         (kind, limit),
     ).fetchall()
-    return [_row(r) for r in rows]
+    return [_row(conn, r) for r in rows]
 
 
 def others(conn: psycopg.Connection, kind: str) -> dict[str, dict[str, Any]]:
@@ -84,8 +85,26 @@ def others(conn: psycopg.Connection, kind: str) -> dict[str, dict[str, Any]]:
     return {name: active(conn, name)["document"] for name in KINDS if name != kind}
 
 
-def check(conn: psycopg.Connection, kind: str, document: dict[str, Any]) -> None:
-    reasons = KINDS[kind].check(document, others(conn, kind))
+def _snapshot(conn: psycopg.Connection, kind: str) -> ai_models.Snapshot:
+    """Read the version a change will replace after any competing change has committed."""
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"config:{kind}",))
+    document = active(conn, kind)["document"]
+    return ai_models.Snapshot(document, catalog.current(conn) if kind == "ai_models" else None)
+
+
+def check(
+    conn: psycopg.Connection,
+    kind: str,
+    document: dict[str, Any],
+    *,
+    before: ai_models.Snapshot | None = None,
+    replace_embedding: bool = False,
+) -> None:
+    if kind == "ai_models":
+        before = before or _snapshot(conn, kind)
+        reasons = ai_models.check(document, others(conn, kind), before, replace_embedding=replace_embedding)
+    else:
+        reasons = KINDS[kind].check(document, others(conn, kind))
     if reasons:
         raise ConfigError(reasons)
 
@@ -96,6 +115,21 @@ def save(conn: psycopg.Connection, kind: str, document: dict[str, Any], who: str
     active(conn, kind)
     with conn.transaction():
         check(conn, kind, document)
+        _read_by_services(conn, kind)
+        return _insert(conn, kind, document, who, note, "edit", None)
+
+
+def change(
+    conn: psycopg.Connection,
+    kind: str,
+    who: str,
+    update: Callable[[dict[str, Any], catalog.Catalog | None], tuple[dict[str, Any], str | None]],
+) -> dict[str, Any]:
+    """Apply an edit to the latest version under its lock. Check the result against the same snapshot."""
+    with conn.transaction():
+        before = _snapshot(conn, kind)
+        document, note = update(deepcopy(before.active), before.current)
+        check(conn, kind, document, before=before, replace_embedding=True)
         _read_by_services(conn, kind)
         return _insert(conn, kind, document, who, note, "edit", None)
 
@@ -113,15 +147,16 @@ def rollback(
     _known(kind)
     with conn.transaction():
         row = conn.execute(
-            "SELECT document FROM config.config_version WHERE kind = %s AND version = %s", (kind, version)
+            f"SELECT {COLUMNS} FROM config.config_version v WHERE kind = %s AND version = %s", (kind, version)
         ).fetchone()
         if row is None:
             raise LookupError(f"{kind} has no version {version}")
-        check(conn, kind, row[0])
+        document = _row(conn, row)["document"]
+        check(conn, kind, document, replace_embedding=True)
         if extra is not None:
-            extra(row[0])
+            extra(document)
         _read_by_services(conn, kind)
-        return _insert(conn, kind, row[0], who, note or f"rolled back to version {version}", "rollback", version)
+        return _insert(conn, kind, document, who, note or f"rolled back to version {version}", "rollback", version)
 
 
 def _read_by_services(conn: psycopg.Connection, kind: str) -> None:
@@ -441,13 +476,9 @@ def _seed(conn: psycopg.Connection, kind: str) -> dict[str, Any]:
     with conn.transaction():
         # Another reader may have seeded it a moment ago.
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"config:{kind}",))
-        existing = conn.execute(
-            f"SELECT {COLUMNS} FROM config.active a JOIN config.config_version v USING (kind, version) "
-            "WHERE a.kind = %s",
-            (kind,),
-        ).fetchone()
+        existing = _active_row(conn, kind)
         if existing:
-            return _row(existing)
+            return _row(conn, existing)
         return _insert(conn, kind, document, "seed", KINDS[kind].seeded_from, "seed", None)
 
 
@@ -461,24 +492,21 @@ def _insert(
     rolled_back_from: int | None,
 ) -> dict[str, Any]:
     conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"config:{kind}",))
-    (latest,) = conn.execute(
+    [(latest,)] = conn.execute(
         "SELECT coalesce(max(version), 0) FROM config.config_version WHERE kind = %s", (kind,)
-    ).fetchone()
+    ).fetchall()
     version = latest + 1
-    conn.execute(
-        "INSERT INTO config.config_version (kind, version, document, edited_by, note, origin, rolled_back_from) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+    [row] = conn.execute(
+        "INSERT INTO config.config_version AS v (kind, version, document, edited_by, note, origin, rolled_back_from) "
+        f"VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING {COLUMNS}",
         (kind, version, Jsonb(document), who, note, origin, rolled_back_from),
-    )
+    ).fetchall()
     conn.execute(
         "INSERT INTO config.active (kind, version) VALUES (%s, %s) "
         "ON CONFLICT (kind) DO UPDATE SET version = EXCLUDED.version, changed_at = now()",
         (kind, version),
     )
-    row = conn.execute(
-        f"SELECT {COLUMNS} FROM config.config_version v WHERE v.kind = %s AND v.version = %s", (kind, version)
-    ).fetchone()
-    return _row(row)
+    return _row(conn, row)
 
 
 def announce(events: Any, saved: dict[str, Any], who: str) -> None:
@@ -507,7 +535,11 @@ def active_document(kind: str) -> tuple[int, dict[str, Any]]:
         cached = _cache.get(kind)
         if cached and version is not None and cached[0] == version:
             return cached
-        current = active(conn, kind)
+        row = _active_row(conn, kind)
+        current = _row(conn, row) if row else _seed(conn, kind)
+        # An inherited model can change with Planning while this version stays the same.
+        if row and kind == "ai_models" and ai_models.inherits_embedding(row[2]):
+            return current["version"], current["document"]
     _cache[kind] = (current["version"], current["document"])
     return _cache[kind]
 
@@ -522,8 +554,6 @@ def current_document(kind: str) -> dict[str, Any]:
     if from_database():
         document = active_document(kind)[1]
         if kind in MODELS_FROM:
-            from meta_harness.config import ai_models
-
             return ai_models.overlay(kind, document, active_document("ai_models")[1])
         return document
     _known(kind)

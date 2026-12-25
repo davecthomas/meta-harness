@@ -1582,6 +1582,33 @@ REGISTRY: list[EventType] = [
         ),
     ),
     EventType(
+        "model_catalog_changed",
+        1,
+        _object(
+            {
+                "service_version": {"type": "string"},
+                "library_version": {"type": "string"},
+                "from_service_version": {"type": ["string", "null"]},
+            },
+            ["service_version", "library_version", "from_service_version"],
+        ),
+    ),
+    EventType(
+        "model_standing_changed",
+        1,
+        _object(
+            {
+                "model": {"type": "string"},
+                "standing": {"enum": ["deprecated", "overdue", "retired"]},
+                "was": {"type": ["string", "null"]},
+                "sunset_date": {"type": ["string", "null"]},
+                "replacement": {"type": ["string", "null"]},
+                "used_by": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            },
+            ["model", "standing", "was", "sunset_date", "replacement", "used_by"],
+        ),
+    ),
+    EventType(
         "issue_joined",
         1,
         _object(
@@ -2507,6 +2534,8 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "check_limit_raise_started": ("repo", "needs"),
     "compacted": (),
     "config_changed": ("config",),
+    "model_catalog_changed": ("config", "needs"),
+    "model_standing_changed": ("needs",),
     "debug_ping": (),
     "failure_diagnosed": (),
     "file_changed": (),

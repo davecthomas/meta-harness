@@ -269,14 +269,14 @@ export function LabelTip({ label, info, named }: { label: ReactNode; info: strin
 // Label and value pairs, two columns wide on a large screen.
 // A row's label, its value, and an optional note on what the setting is for: an "i" beside the label shows it on
 // hover or focus.
-export function Facts({ items }: { items: ([string, ReactNode] | [string, ReactNode, string])[] }) {
+export function Facts({ items, help }: { items: ([string, ReactNode] | [string, ReactNode, string])[]; help?: (label: string, info: string) => ReactNode }) {
   return (
     <Table variant="vertical" withTableBorder layout="fixed" className="mh-facts">
       <Table.Tbody>
         {items.map(([label, value, info]) => (
           <Table.Tr key={label}>
             <Table.Th className="mh-facts-label">
-              {info ? <LabelTip label={label} info={info} /> : label}
+              {info ? help?.(label, info) ?? <LabelTip label={label} info={info} /> : label}
             </Table.Th>
             <Table.Td style={{ overflowWrap: "anywhere" }}>{value}</Table.Td>
           </Table.Tr>

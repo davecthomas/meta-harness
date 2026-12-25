@@ -6,6 +6,7 @@ It answers the calls the sample makes to ai-api-unified-http 1.19.0, with
 the same paths, status codes and JSON fields:
 
   GET    /healthz                    service_version "fake"
+  GET    /v1/catalog                 a sample of the gateway's offline export
   POST   /v1/run-grants              issue a run grant, or a new key for a live one
   GET    /v1/run-grants/{run_id}     the grant, without its key
   DELETE /v1/run-grants/{run_id}     revoke it and report what it spent
@@ -61,6 +62,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 from meta_harness import environment
 
@@ -373,6 +375,11 @@ class Handler(BaseHTTPRequestHandler):
         return parsed if isinstance(parsed, dict) else {}
 
     def do_GET(self) -> None:
+        if self.path == "/v1/catalog":
+            if self._bearer() != API_KEY:
+                return self._send(401, {"detail": "unknown API key"})
+            sample = Path(__file__).resolve().parents[3] / "tests/config/gateway_catalog.json"
+            return self._send(200, json.loads(sample.read_text(encoding="utf-8")))
         if self.path == "/healthz":
             return self._send(
                 200, {"status": "ok", "service_version": "fake", "api_version": "v1", "library_version": "none"}

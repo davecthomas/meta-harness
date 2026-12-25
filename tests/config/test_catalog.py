@@ -1,0 +1,150 @@
+"""Only a full answer from the running gateway can change what a sysadmin may select."""
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import Mock, call
+
+import httpx
+import pytest
+
+from meta_harness import migrations, passes
+from meta_harness.config import catalog
+from meta_harness.run_service.paths import REPO_ROOT
+
+
+@pytest.fixture
+def answer() -> dict:
+    return json.loads(Path(__file__).with_name("gateway_catalog.json").read_text())
+
+
+def test_engine_prices_and_uses_are_kept_together(model_catalog):
+    rows = model_catalog.models
+    text = rows["openai-responses:gpt-6-luna"]
+    assert set(text.kinds) == {"completions", "classification"}
+    assert text.output_per_1m == "0.50"
+    decisions = rows["openai-decisions:gpt-6-luna"]
+    assert decisions.kinds == ("classification",)
+    assert decisions.output_per_1m == "0"
+    assert rows["openai-decisions"].model == ""
+    assert rows["openai:gpt-6-luna"].hidden
+    assert rows["anthropic:deepseek.v3.2"].hidden
+    assert not rows["bedrock:deepseek.v3.2"].hidden
+    assert not rows["openai:text-embedding-3-small"].hidden
+    assert not rows["openai-responses:gpt-5.1"].selectable
+    assert not rows["claude:claude-opus-4-1"].selectable
+    assert "google-gemini:gemini-2.5-flash-image" not in rows
+    assert "openai-compatible" not in rows
+    assert catalog.Engine("openai-compatible", "openai-compatible", False) in model_catalog.engines
+
+
+@pytest.mark.parametrize("kind", list(catalog.ENGINES))
+def test_each_kind_must_have_models_even_if_engines_are_listed(answer, kind):
+    for model in answer["models"]:
+        model["uses"] = [use for use in model["uses"] if use["capability"] != kind]
+    with pytest.raises(catalog.BadCatalog, match="lacks models"):
+        catalog.parse(answer)
+
+
+def test_withdrawal_of_all_voice_models_is_still_a_complete_answer(answer):
+    for entry in answer["models"]:
+        if entry["model"].startswith("gpt-realtime"):
+            entry["status"] = "retired"
+    kept = catalog.parse(answer)
+    assert kept.known("speech") == {"openai-realtime:gpt-realtime-2", "openai-realtime:gpt-realtime-2.1"}
+    assert not any(kept.models[m].selectable for m in kept.known("speech"))
+
+
+@pytest.mark.parametrize(("day", "expected"), [(21, "deprecated"), (22, "deprecated"), (23, "overdue")])
+def test_sunset_is_not_retirement_and_starts_after_the_last_utc_day(model_catalog, monkeypatch, day, expected):
+    clock = Mock()
+    clock.now.return_value = datetime(2027, 1, day, 23, 59, tzinfo=UTC)
+    monkeypatch.setattr(catalog, "datetime", clock)
+    assert catalog.standing("claude:claude-opus-4-5") == expected
+    clock.now.assert_called_with(UTC)
+    assert catalog.standing("openai-responses:gpt-6-sol") == "active"
+    assert catalog.standing("claude:claude-opus-4-1") == "retired"
+    assert catalog.standing("another:model") == "unlisted"
+
+
+def test_only_the_gateway_catalog_supplies_runnable_models():
+    root = REPO_ROOT / "src/meta_harness"
+    readers = {
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*.py")
+        if "/v1/catalog" in path.read_text() or "ai_api_unified.pricing" in path.read_text()
+    }
+    assert readers == {
+        "config/catalog.py",
+        "run_service/fake_gateway.py",  # Serves the same route in the zero-cost check.
+        "config/models.py",  # Other harnesses compares costs without running models.
+        "costs/compare.py",
+    }
+
+
+@pytest.fixture
+def empty_catalog(conn, monkeypatch):
+    migrations.apply(conn)
+    conn.execute("TRUNCATE config.model_catalog")
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
+    monkeypatch.setenv("GATEWAY_API_KEY", "gateway-test-key")
+    yield
+    conn.execute("TRUNCATE config.model_catalog")
+
+
+@pytest.mark.db
+def test_only_a_different_complete_answer_wakes_the_page(empty_catalog, answer):
+    events = Mock()
+    catalog.keep(answer, events)
+    first = catalog.current()
+    assert catalog.current() is first
+    catalog.keep(answer, events)
+    assert catalog.current().read_at > first.read_at
+    changed = {**answer, "service_version": "3.3.1"}
+    catalog.keep(changed, events)
+    assert catalog.current().service_version == "3.3.1"
+    assert events.emit.call_args_list == [
+        call(
+            "model_catalog_changed",
+            {"service_version": "3.3.0", "library_version": "4.23.1", "from_service_version": None},
+        ),
+        call(
+            "model_catalog_changed",
+            {"service_version": "3.3.1", "library_version": "4.23.1", "from_service_version": "3.3.0"},
+        ),
+    ]
+    catalog.keep({**changed, "models": changed["models"][1:]}, events)
+    assert events.emit.call_count == 3
+
+
+@pytest.mark.db
+async def test_leader_retries_until_it_has_a_catalog_then_keeps_checking_sunsets(empty_catalog, answer, monkeypatch):
+    from meta_harness.config import model_alerts
+
+    alerts = Mock()
+    events = Mock()
+    monkeypatch.setattr(model_alerts, "check", alerts)
+    assert catalog.standing("old:model") is None
+    assert catalog.served()["models"] == []
+    refused = httpx.MockTransport(lambda request: httpx.Response(403))
+    partial = httpx.MockTransport(lambda request: httpx.Response(200, json={**answer, "models": []}))
+    good = Mock(return_value=httpx.Response(200, json=answer))
+    await catalog.turn(events, refused)
+    assert catalog.pace() == 60
+    await catalog.turn(events, partial)
+    assert catalog.pace() == 60
+    assert passes.status("read model catalog").failures >= 2
+    events.emit.assert_not_called()
+    await catalog.turn(events, httpx.MockTransport(good))
+    assert catalog.pace() == 3600
+    request = good.call_args.args[0]
+    assert str(request.url) == "http://gateway.test/v1/catalog"
+    assert request.headers["authorization"] == "Bearer gateway-test-key"
+    kept = catalog.current()
+    await catalog.turn(events, partial)
+    await catalog.turn(events, refused)
+    await catalog.turn(events, httpx.MockTransport(Mock(side_effect=httpx.ConnectError("offline"))))
+    assert catalog.pace() == 3600
+    assert catalog.current() is kept
+    events.emit.assert_called_once()
+    assert alerts.call_count == 6

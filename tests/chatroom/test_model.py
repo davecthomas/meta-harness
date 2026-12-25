@@ -12,7 +12,7 @@ import pytest
 
 from meta_harness import ai, charter, errors, outbound, prompts, spend, user_keys, work
 from meta_harness.chatroom import model, tools, voices
-from meta_harness.config import ai_models, skills
+from meta_harness.config import ai_models, catalog, skills
 from meta_harness.outbound import credentials, rules
 from meta_harness.planner import user_keys_api
 from meta_harness.run_service import writing
@@ -43,7 +43,7 @@ class Gateway:
 
 
 @pytest.fixture
-def gateway(monkeypatch: pytest.MonkeyPatch) -> Iterator[Gateway]:
+def gateway(monkeypatch: pytest.MonkeyPatch, model_catalog: catalog.Catalog) -> Iterator[Gateway]:
     monkeypatch.delenv("MH_CONFIG_SOURCE", raising=False)
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "gw")
@@ -183,6 +183,29 @@ def test_a_bad_file_stops_startup_by_name(settings: dict, monkeypatch: pytest.Mo
     monkeypatch.setattr(ai_models, "planner_file", lambda: settings)
     with pytest.raises(errors.SettingError, match="planner.json"):
         model.check_settings()
+
+
+def test_an_old_file_model_neither_stops_startup_nor_overrides_saved_chat(
+    gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        ai_models, "planner_file", lambda: {"chatroom": {"engine": "claude", "model": "claude-sonnet-4-5"}}
+    )
+    model.check_settings()
+    monkeypatch.setattr(ai_models, "call_models", lambda job: ORDER)
+    assert model._models() == ORDER
+    monkeypatch.setattr(ai_models, "call_models", lambda job: None)
+    with pytest.raises(ai.NoModel, match="choose a model"):
+        model._models()
+
+
+def test_chat_keeps_well_formed_choices_before_the_first_catalog_and_when_unlisted(
+    gateway: Gateway, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ai_models, "call_models", lambda job: ["claude:older-choice"])
+    assert model._models() == ["claude:older-choice"]
+    monkeypatch.setattr(catalog, "current", lambda: None)
+    assert model._models() == ["claude:older-choice"]
 
 
 async def test_losing_the_file_setting_blocks_calls_but_keeps_the_balances(

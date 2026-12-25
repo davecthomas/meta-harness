@@ -6,12 +6,16 @@ check runs them.
 import asyncio
 import uuid
 from contextlib import contextmanager
+from datetime import UTC, datetime
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db, passes, remote
-from meta_harness.planner import store
+from meta_harness import db, kept, passes, remote
+from meta_harness.config import catalog, model_alerts, replacements
+from meta_harness.config import store as config_store
+from meta_harness.planner import actions, store
 from meta_harness.supervisor import moves, rules
 from meta_harness.supervisor.remedies import raise_limit
 
@@ -348,6 +352,49 @@ def _invited_ago(hours: int, email: str, sent: bool = False) -> None:
             "CASE WHEN %s THEN now() END)",
             (email, hours, sent),
         )
+
+
+def test_only_people_who_can_change_ai_models_get_the_model_needs_in_order_until_replaced(
+    edge: TestClient, model_catalog: catalog.Catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    retired = "claude:claude-opus-4-1"
+    overdue = "google-gemini:gemini-2.5-pro"
+    soon = "claude:claude-opus-4-5"
+    active = "claude:claude-opus-5-5"
+    document = {
+        "allowed": [soon, active, overdue, retired],
+        "router": {},
+        "jobs": {"plan": {"models": [soon, overdue]}, "report": {"models": [retired, soon]}},
+    }
+    clock = Mock()
+    clock.now.return_value = datetime(2026, 12, 23, tzinfo=UTC)
+    monkeypatch.setattr(actions, "datetime", clock)
+    monkeypatch.setattr(catalog, "datetime", clock)
+    active_document = config_store.active_document
+    monkeypatch.setattr(
+        config_store, "active_document", lambda kind: (1, document) if kind == "ai_models" else active_document(kind)
+    )
+
+    headers = _as("root@example.com", "admin")
+    served = edge.get("/v1/needs", headers=headers).json()["needs"]
+    found = [n for n in served if n["action"] == "replace_model"]
+    assert [n["key"] for n in found] == [f"replace_model:{name}" for name in (retired, overdue, soon)]
+    assert {n["asks"] for n in found} == {"Replace the model"}
+    assert [n["what"] for n in found] == [
+        "claude-opus-4-1 no longer works. Report on work uses it.",
+        "gemini-2.5-pro was due to stop working on Dec 1, 2026. Plan a goal uses it.",
+        "claude-opus-4-5 stops working on Jan 22, 2027. Plan a goal and Report on work use it.",
+    ]
+    assert [n["title"] for n in found] == [
+        row["model"]["name"] for row in replacements.to_replace(document, model_catalog)
+    ]
+    assert "replace_model" not in _actions(edge, "ana@example.com", "user")
+    assert "replace_model" not in _actions(edge, "dev@example.com", "muxxy_dev")
+
+    document, _ = replacements.replaced(document, {retired: active, overdue: active, soon: active}, model_catalog)
+    kept.recorded("config_changed")
+    assert not model_alerts.in_use()
+    assert "replace_model" not in _actions(edge, "root@example.com", "admin")
 
 
 def test_what_the_servers_need_is_asked_of_every_sysadmin_until_it_is_done(edge, monkeypatch):

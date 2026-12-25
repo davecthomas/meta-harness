@@ -124,23 +124,35 @@ const OPUS = "claude:claude-opus-5-5";
 const SONNET = "claude:claude-sonnet-5-5";
 const HAIKU = "claude:claude-haiku-5-5";
 const EMBEDDING = "openai:text-embedding-3-small";
+const VOICE = "openai-realtime:voice";
+const CATALOG = {
+  read_at: NOW, service_version: "3.3.0", library_version: "4.22.0",
+  models: [OPUS, SONNET, HAIKU, EMBEDDING, VOICE, "openai-decisions"].map((name) => ({
+    name, provider: name.startsWith("claude:") ? "anthropic" : "openai", engine: name.split(":")[0], model: name.split(":")[1] ?? "",
+    kinds: name === EMBEDDING ? ["embedding"] : name === VOICE ? ["speech"] : name === "openai-decisions" ? ["classification"] : ["completions", "classification"],
+    standing: name === HAIKU ? "deprecated" : "active", hidden: false, selectable: true, sunset_date: null, replacement: name === HAIKU ? SONNET : null,
+    input_per_1m: "2", output_per_1m: name === EMBEDDING ? null : "10",
+    coding_output_limit: name === OPUS || name === SONNET ? 8192 : null,
+  })),
+  engines: [{ engine: "openai-decisions", provider: "openai", lists_models: true }, { engine: "claude", provider: "anthropic", lists_models: true }],
+};
 const AI_MODELS = {
-  allowed: ["openai-decisions", OPUS, SONNET, HAIKU],
+  allowed: ["openai-decisions", OPUS, SONNET, HAIKU, EMBEDDING, VOICE],
   router: {
     tiers: [
-      { name: "easy", description: "Config, copy, a one-file edit.", models: [`harness:pi-lean/${SONNET}`, `harness:pi-lean/${OPUS}`], allowed: [SONNET, OPUS], thinking: "medium" },
-      { name: "standard", description: "Most work: a feature or fix in one service or one part of the console, with clear acceptance checks.", models: [`harness:pi-lean/${OPUS}`, `harness:pi-lean/${SONNET}`], allowed: [OPUS, SONNET], thinking: "medium" },
-      { name: "complex", description: "Work that spans services, a database migration, a workflow change or security-sensitive code.", models: [`harness:pi-careful/${OPUS}`], allowed: [OPUS], thinking: "high" },
+      { name: "easy", description: "Config, copy, a one-file edit.", models: [`harness:pi-lean/${SONNET}`, `harness:pi-lean/${OPUS}`], thinking: "medium" },
+      { name: "standard", description: "Most work: a feature or fix in one service or one part of the console, with clear acceptance checks.", models: [`harness:pi-lean/${OPUS}`, `harness:pi-lean/${SONNET}`], thinking: "medium" },
+      { name: "complex", description: "Work that spans services, a database migration, a workflow change or security-sensitive code.", models: [`harness:pi-careful/${OPUS}`], thinking: "high" },
     ],
     classifier: { engine: "openai-decisions", min_confidence: 0.7, fallbacks: [{ engine: "claude", model: "claude-haiku-5-5" }] },
     default_tier: "standard",
     on_exhausted: "escalate",
   },
   jobs: {
-    plan: { profile: "pi-plan", allowed: [OPUS, SONNET], models: [OPUS] },
-    pr_review: { profile: "pi-review", allowed: [OPUS, SONNET], models: [OPUS, SONNET] },
-    report: { allowed: [HAIKU, SONNET], models: [HAIKU] },
-    similar_goals: { allowed: [EMBEDDING], models: [EMBEDDING] },
+    plan: { profile: "pi-plan", models: [OPUS] },
+    pr_review: { profile: "pi-review", models: [OPUS, SONNET] },
+    report: { models: [HAIKU] },
+    similar_goals: { models: [EMBEDDING] },
   },
 };
 const AI_MODEL_JOBS = {
@@ -149,9 +161,8 @@ const AI_MODEL_JOBS = {
     { key: "pr_review", name: "Review a pull request", does: "Reads a task's pull request and gives a verdict with findings.", tool: "submit_review", fallback: true, optional: false, many: true },
     { key: "report", name: "Report on work", does: "Writes the Overview's report and each goal's updates.", tool: "", fallback: true, optional: false, many: false },
     { key: "similar_goals", name: "Find similar goals", does: "Compares a new goal with the open ones before it starts.", tool: "", fallback: false, optional: false, many: false },
-  ],
-  known: [OPUS, SONNET, HAIKU],
-  embedding: EMBEDDING,
+  ].map((job) => ({ ...job, catalog: job.key === "similar_goals" ? "embedding" : "completions" })),
+  to_replace: [{ model: CATALOG.models[2], used_by: ["Report on work", "the classifiers"], choices: [CATALOG.models[1], CATALOG.models[0]] }],
 };
 const BASH_ALLOW = ["cd", "pwd", "ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "git", "uv", "npm", "make"];
 const PROFILES = {
@@ -189,7 +200,7 @@ const DOCUMENTS: Record<string, Record<string, unknown>> = { ai_models: AI_MODEL
 function configVersions(kind: string) {
   const seed = { kind, version: 1, document: DOCUMENTS[kind] ?? {}, edited_by: "seed", note: null, origin: "seed", rolled_back_from: null, created_at: "2026-11-07T23:00:00Z" };
   if (kind !== "ai_models") return [seed];
-  return [{ ...seed, version: 2, document: AI_MODELS, edited_by: "operator@example.com", note: "Review pull requests with a second model after the first", origin: "edit", created_at: NOW }, { ...seed, document: { ...AI_MODELS, jobs: { ...AI_MODELS.jobs, pr_review: { profile: "pi-review", allowed: [OPUS], models: [OPUS] } } } }];
+  return [{ ...seed, version: 2, document: AI_MODELS, edited_by: "operator@example.com", note: "Review pull requests with a second model after the first", origin: "edit", created_at: NOW }, { ...seed, document: { ...AI_MODELS, jobs: { ...AI_MODELS.jobs, pr_review: { profile: "pi-review", models: [OPUS] } } } }];
 }
 
 // The sysadmin's pages: the console's users and how much each uses Muxxy, the invite, the public pages, the
@@ -548,8 +559,7 @@ export function answer(world: World, url: URL): unknown {
     return { source: "db", max_sandboxes: 8, autoscale: true, advanced, kinds };
   }
   if (path === "/v1/config/models") return { models: [OPUS, SONNET, HAIKU].map((name) => ({ name, engine: name.split(":")[0], model: name.split(":")[1], status: "priced" })) };
-  if (path === "/v1/config/embedding-models") return { models: [{ name: EMBEDDING }] };
-  if (path === "/v1/config/classifiers") return { engines: [{ engine: "openai-decisions", models: [] }, { engine: "claude", models: ["claude-haiku-5-5", "claude-sonnet-5-5"] }] };
+  if (path === "/v1/config/catalog") return CATALOG;
   if (path === "/v1/config/ai-models") return AI_MODEL_JOBS;
   const kind = /^\/v1\/config\/(\w+)(\/versions)?$/.exec(path);
   // Only the kinds the AI models tab reads have a document here: a tab drawn over an empty one would show nothing.
@@ -656,7 +666,8 @@ export async function serve(page: Page, serving: Serving = {}): Promise<{ asked:
     class Quiet { close() {} addEventListener() {} removeEventListener() {} }
     (window as unknown as { EventSource: unknown }).EventSource = Quiet;
   });
-  await page.route(/\/(v1|auth)\//, async (route) => {
+  // Vite also serves source modules such as /src/features/auth/SignIn.tsx.
+  await page.route((url) => /^\/(v1|auth)\//.test(url.pathname), async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     asked.push(`${request.method()} ${url.pathname}`);
