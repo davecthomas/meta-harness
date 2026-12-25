@@ -1015,9 +1015,9 @@ def test_a_new_servers_first_boot_holds_up_neither_the_smoke_task_nor_the_edge(
         return done
 
     monkeypatch.setattr(_Deploy, "run", run)
-    deploy = _Deploy(tmp_path / "slow", TWO, ask=ask, boots={"mh-server-3": 900})
+    deploy = _Deploy(tmp_path / "slow", TWO, ask=ask, boots={"mh-server-3": 1500})
     deploy.job()
-    assert waits[BRING] == waits[EDGE] == 0 and 900 <= waits[CHECK] < 1200
+    assert waits[BRING] == waits[EDGE] == 0 and 1500 <= waits[CHECK] < 1800
     assert not deploy.failed and deploy.left() == []
     deploy = _Deploy(tmp_path / "never", TWO, ask=ask, boots={"mh-server-3": 9999})
     deploy.job()

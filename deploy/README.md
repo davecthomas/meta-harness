@@ -101,7 +101,7 @@ before there were any.
   secret is the key the main server calls that agent with. The main server
   works the key out from `MH_SERVERS_KEY`, and the deploy that makes the server
   puts it in the server's metadata. No log or plan shows it. The deploy waits up
-  to 20 minutes for the boot, once the edge and the console have moved.
+  to 30 minutes for the boot, once the edge and the console have moved.
 - **Updated:** after the main server, in every deploy, all at once. Task
   sandboxes keep running through an update.
 - **A failed update:** the server goes back to the commit it ran. It gets no new

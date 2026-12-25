@@ -813,9 +813,9 @@ jobs:
         # metadata names this deploy's commit. One that runs another would boot this one at a reboot, so its metadata
         # names the one it runs.
         if: ${{ !cancelled() && (steps.servers.outputs.any == 'true' || steps.servers.outcome == 'failure') }}
-        # A new server had the smoke task and the edge's step to boot in too. A deploy that stopped before the edge waits
-        # for no boot here.
-        timeout-minutes: ${{ steps.edge.outcome == 'success' && 25 || 5 }}
+        # Longer than a first boot's 30 minutes and the changes to the metadata. A deploy that stopped before the edge
+        # waits for no boot here.
+        timeout-minutes: ${{ steps.edge.outcome == 'success' && 35 || 5 }}
         env:
           WORKED_OUT: ${{ steps.servers.outcome }}
           BROUGHT: ${{ steps.bring.outcome }}
@@ -833,7 +833,7 @@ jobs:
           fi
           ready() {
             local report
-            report=$(vm_await 1200 "ok $GITHUB_SHA" "failed $GITHUB_SHA*") || true
+            report=$(vm_await 1800 "ok $GITHUB_SHA" "failed $GITHUB_SHA*") || true
             echo "it reported: ${report:-nothing}"
             [ "$report" = "ok $GITHUB_SHA" ] ||
               left "$(vm_said) is new and did not start, so it gets no tasks. It reported: ${report:-nothing}. Read /var/log/mh-boot.log on $VM, and deploy again."

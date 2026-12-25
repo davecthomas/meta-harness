@@ -6486,7 +6486,7 @@ one may have failed. If any of this is in doubt, the merge deploys. A deploy sta
     sandboxes keep running. The deploy then tells the scheduler which servers there are. The scheduler refuses a list
     that leaves out a server that still answers, unless an ask removes it (`servers.there_are`).
   - The smoke task and the edge come next. Only after them does the deploy wait for a new server's first boot, for up
-    to 20 minutes. If the smoke task fails, each server goes back with the VM.
+    to 30 minutes. If the smoke task fails, each server goes back with the VM.
   - Trouble with one server stops nothing else. The deploy leaves alone a server it could update only by making it
     again, and one that Terraform's state lacks. The edge's plan leaves every server out. The deploy then fails at its
     end, and its issue names the server and what to do. Remove, on Scale and cost, mends the first: its removal is a
