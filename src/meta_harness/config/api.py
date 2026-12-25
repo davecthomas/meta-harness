@@ -12,6 +12,7 @@
                                           the services write in, defaults included, for every signed-in person
     GET  /v1/config/catalog               the latest complete list of models Muxxy can use
     GET  /v1/config/ai-models             each job and the allowed models due for replacement
+    POST /v1/config/ai-models/preview     list replacements or switch a model throughout a draft without saving it
     POST /v1/config/ai-models/replace     replace selected models throughout the active configuration
     GET  /v1/config/models                the installed library's prices for Other harnesses
     GET  /v1/config/classifiers           the router classifier's engines, each with its models, for the tier form
@@ -68,6 +69,12 @@ class SaveIn(BaseModel):
 
 class ReplaceIn(BaseModel):
     replacements: dict[str, str | None] = Field(min_length=1)
+
+
+class PreviewIn(BaseModel):
+    document: replacements.Draft
+    model: str = Field(min_length=1)
+    replacement: str | None = Field(default=None, min_length=1)
 
 
 class SkillIn(BaseModel):
@@ -224,6 +231,13 @@ def router(
         _, document = store.active_document("ai_models")
         current = catalog.current()
         return {**ai_models.page(current), "to_replace": replacements.to_replace(document, current)}
+
+    @api.post(
+        "/v1/config/ai-models/preview",
+        openapi_extra=spoken.route(spoken.Unspoken("The model picker needs the unsaved draft on the page.")),
+    )
+    def preview_model(body: PreviewIn, who: str = Depends(operator)) -> dict:
+        return replacements.preview(body.document, body.model, body.replacement, catalog.current())
 
     @api.post(
         "/v1/config/ai-models/replace",

@@ -8,7 +8,7 @@ import pytest
 from meta_harness import inbound
 from meta_harness.config import ai_models
 from meta_harness.config.catalog import Catalog
-from meta_harness.config.replacements import replaced, to_replace, usage
+from meta_harness.config.replacements import Draft, preview, replaced, to_replace, usage
 
 OLD = "claude:claude-opus-4-5"
 NEW = "claude:claude-opus-5-5"
@@ -230,3 +230,81 @@ def test_no_catalog_means_no_rows_or_edits() -> None:
     with pytest.raises(inbound.Refused) as err:
         replaced(document, {OLD: NEW}, None)
     assert err.value.reasons[0].startswith(f"{OLD}:")
+
+
+def test_preview_uses_the_draft_for_every_assignment_and_keeps_the_first_profile_and_timeout(
+    model_catalog: Catalog,
+) -> None:
+    next_model = "claude:claude-opus-5-6"
+    draft = Draft.model_validate(
+        {
+            "allowed": [NEW, next_model, "claude:claude-sonnet-5-5"],
+            "jobs": {
+                "plan": {"models": [NEW, next_model], "profile": "pi-plan"},
+                "pr_review": {"models": ["claude:claude-sonnet-5-5"]},
+            },
+            "router": {
+                "tiers": [
+                    {
+                        "name": "easy",
+                        "models": [f"harness:p/{NEW}", f"harness:q/{next_model}", f"harness:p/{next_model}"],
+                    }
+                ],
+                "classifier": {
+                    "engine": "claude",
+                    "model": "claude-opus-5-5",
+                    "timeout_seconds": 3,
+                    "fallbacks": [{"engine": "claude", "model": "claude-opus-5-6"}],
+                },
+            },
+        }
+    )
+    assert next_model in preview(draft, NEW, None, model_catalog)["choices"]
+    changed = preview(draft, NEW, next_model, model_catalog)["document"]
+    assert changed["allowed"] == [next_model, "claude:claude-sonnet-5-5"]
+    assert changed["jobs"]["plan"] == {"models": [next_model], "profile": "pi-plan"}
+    assert changed["router"]["tiers"][0]["models"] == [f"harness:p/{next_model}", f"harness:q/{next_model}"]
+    assert changed["router"]["classifier"] == {
+        "engine": "claude",
+        "model": "claude-opus-5-6",
+        "timeout_seconds": 3,
+        "fallbacks": [],
+    }
+
+
+def test_preview_protects_the_only_usable_classifier_even_when_no_classifier_runs(model_catalog: Catalog) -> None:
+    other = "claude:claude-opus-5-6"
+    model_catalog.models[other] = replace(model_catalog.models[other], kinds=("completions",))
+    draft = Draft.model_validate({"allowed": [NEW], "jobs": {"plan": {"models": [NEW]}}, "router": {"tiers": []}})
+    assert other not in preview(draft, NEW, None, model_catalog)["choices"]
+    with pytest.raises(inbound.Refused):
+        preview(draft, NEW, other, model_catalog)
+    draft.allowed.append("claude")
+    assert other in preview(draft, NEW, None, model_catalog)["choices"]
+
+
+def test_preview_checks_the_latest_coding_limit_only_for_a_tier(model_catalog: Catalog) -> None:
+    draft = Draft.model_validate(ai_models.seed())
+    other = "claude:claude-opus-5-6"
+    assert other in preview(draft, NEW, None, model_catalog)["choices"]
+    model_catalog.models[other] = replace(model_catalog.models[other], coding_output_limit=None)
+    assert other not in preview(draft, NEW, None, model_catalog)["choices"]
+    with pytest.raises(inbound.Refused):
+        preview(draft, NEW, other, model_catalog)
+    assert other in preview(draft, "claude:claude-haiku-4-5", None, model_catalog)["choices"]
+
+
+def test_preview_follows_the_providers_in_the_draft_and_preserves_unfinished_edits(model_catalog: Catalog) -> None:
+    draft = Draft.model_validate(
+        {
+            "allowed": [OLD],
+            "jobs": {"plan": {"models": [OLD]}, "report": {"models": [NEW, NEW]}},
+            "router": {"tiers": [], "classifier": {"instructions": OLD}},
+        }
+    )
+    assert FLASH not in preview(draft, OLD, None, model_catalog)["choices"]
+    draft.allowed.append("google-gemini-decisions")
+    assert FLASH in preview(draft, OLD, None, model_catalog)["choices"]
+    changed = preview(draft, OLD, FLASH, model_catalog)["document"]
+    assert changed["jobs"]["report"]["models"] == [NEW, NEW]
+    assert changed["router"]["classifier"] == {"instructions": OLD}

@@ -1032,12 +1032,79 @@ def _as(role: str) -> dict[str, str]:
 
 
 PAGE = "/v1/config/ai-models"
+PREVIEW = PAGE + "/preview"
 REPLACE = PAGE + "/replace"
 MODELS = "/v1/config/ai_models"
 SEARCH = "openai:text-embedding-3-small"
 NEXT_SEARCH = "openai:text-embedding-3-large"
 VOICE = "openai-realtime:gpt-realtime-2.1"
 NEXT_VOICE = "openai-realtime:gpt-realtime-2"
+
+
+def test_only_an_admin_can_preview_a_swap_and_it_stays_in_the_draft(as_planner: TestClient) -> None:
+    active = as_planner.get(MODELS, headers=_as("admin")).json()
+    old, new = "claude:claude-opus-5-5", "claude:claude-opus-5-6"
+    draft = copy.deepcopy(active["document"])
+    assert new not in draft["allowed"]
+    draft["router"]["tiers"][0]["thinking"] = "high"
+    draft["jobs"]["size"]["models"] = [old]
+    body = {"document": draft, "model": old}
+
+    assert as_planner.post(PREVIEW, json=body, headers=_as("user")).status_code == 403
+    assert as_planner.post(PREVIEW, json=body, headers=_as("muxxy_dev")).status_code == 403
+    choices = as_planner.post(PREVIEW, json=body, headers=_as("admin")).json()["choices"]
+    assert new in choices and old not in choices
+    response = as_planner.post(PREVIEW, json={**body, "replacement": new}, headers=_as("admin"))
+    assert response.status_code == 200, response.text
+    # The shipped names occur only in assignments, including every tier's harness pairs.
+    assert response.json() == {"document": json.loads(json.dumps(draft).replace(old, new))}
+    assert as_planner.get(MODELS, headers=_as("admin")).json() == active
+    saved = as_planner.put(MODELS, json=response.json(), headers=_as("admin"))
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["version"] == 2
+
+
+@pytest.mark.parametrize(
+    ("old", "invalid"),
+    [
+        ("claude:claude-opus-5-5", "claude:claude-sonnet-5-5"),  # Would lose the only other reviewer.
+        ("claude:claude-haiku-5-5", "openai-responses:gpt-6-sol"),  # The main classifier uses OpenAI.
+        ("openai-decisions", "openai:gpt-6-sol"),  # Hidden alias.
+        ("openai-decisions", "openai-responses"),  # No named model.
+        ("openai-decisions", "jev:jev-latest"),  # Provider off.
+        ("claude:claude-haiku-4-5", "claude:claude-opus-4-5"),  # Deprecated.
+        (VOICE, VOICE),
+        (VOICE, SEARCH),
+    ],
+)
+def test_preview_refuses_a_pick_it_did_not_offer(client: TestClient, old: str, invalid: str) -> None:
+    body = {"document": client.get(MODELS).json()["document"], "model": old}
+    assert invalid not in client.post(PREVIEW, json=body).json()["choices"]
+    assert client.post(PREVIEW, json={**body, "replacement": invalid}).status_code == 422
+    assert not client.events.events
+
+
+def test_preview_cannot_switch_the_search_model(client: TestClient) -> None:
+    body = {"document": client.get(MODELS).json()["document"], "model": SEARCH, "replacement": NEXT_SEARCH}
+    refused = client.post(PREVIEW, json=body)
+    assert refused.status_code == 422 and "Models to replace" in refused.text
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"allowed": [[]]},
+        {"jobs": {"plan": {"models": [None]}}},
+        {"jobs": {"unknown": {"models": [VOICE]}}},
+        {"router": {"tiers": [{"name": "easy"}]}},
+        {"router": {"tiers": [{"name": "easy", "models": []}, {"name": "easy", "models": []}]}},
+        {"router": {"tiers": [], "classifier": {"fallbacks": [None]}}},
+    ],
+)
+def test_preview_rejects_malformed_draft_lists(client: TestClient, bad: dict) -> None:
+    draft = {**client.get(MODELS).json()["document"], **bad}
+    response = client.post(PREVIEW, json={"document": draft, "model": VOICE})
+    assert response.status_code == 422, response.text
 
 
 @pytest.fixture
