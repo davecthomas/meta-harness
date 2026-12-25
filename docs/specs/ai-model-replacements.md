@@ -43,13 +43,15 @@ Find similar goals inherits in older settings (Part 1).
 
 ### 1. The alerts
 
-**A notice when a model's standing gets worse.** On each hourly turn, the catalog pass compares the standing of every
-in-use model with the last one it told. When it is worse, the pass sends `model_standing_changed` (version 1: `model`,
+**A notice when a model's standing gets worse.** The catalog pass starts comparing on the first complete read,
+even if that read was a retry. It compares each in-use model's standing with the last one it told.
+When it is worse, the pass sends `model_standing_changed` (version 1: `model`,
 `standing`, `was`, `sunset_date`, `replacement`, `used_by`).
 
 - A new table, `config.model_told` (`model`, `standing`, `told_at`), holds the last standing told. `model` is the
   primary key. It starts empty, so a model that is already deprecated when this ships gets its notice.
-- The pass compares every hour, since a sunset date can pass with no new catalog.
+- After that, the pass checks every hour, even if it has to use the last good catalog. A sunset date can pass
+  without a new catalog.
 - It sends with `EventClient.append`, which fails when the event service doesn't take the event, and writes the row
   after that. A crash between the two can repeat a notice, and never loses one.
 - A better standing, or `unlisted`, sends nothing.
@@ -188,9 +190,10 @@ console/src/features/help/topics.ts, deploy/shipped_models.py, .github/workflows
   nothing kept, no model has one.
 - `model_standing_changed` is registered in `tests/events/registered_schemas.json`, and its fields are not changed
   later.
-- The pass sends one event for a model already deprecated on its first turn, one when it becomes overdue with no new
-  catalog, and one when it is retired. It sends none on a turn that changes nothing, none for a model nothing uses,
-  and none for `unlisted`. When the event service refuses the event, the next turn sends it again.
+- The pass sends nothing before the first complete read, then one event for a model already deprecated on that read.
+  It sends one when the model becomes overdue without a new catalog, and one when the provider retires it.
+  It sends none on a turn that changes nothing, none for a model nothing uses, and none for `unlisted`.
+  When the event service refuses the event, the next turn sends it again.
 - The needs list has one need for each model in the order above, none at 31 days and one at 30. A person who can't
   change AI models gets none. It clears once the model is replaced.
 - Each need has a row in the panel. A deprecated or sunsetted model that is not allowed has no row. A deprecated

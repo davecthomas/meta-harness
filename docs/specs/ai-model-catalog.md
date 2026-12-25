@@ -48,10 +48,12 @@ A new module, `src/meta_harness/config/catalog.py`, is where Muxxy learns which 
 
 - **Kept in one row.** A new table, `config.model_catalog`, has the columns `slot` (the primary key),
   `service_version`, `library_version`, `document` and `read_at`. One row, `current`.
-- **Read by one pass.** The planner runs `passes.every("model catalog", ...)`: as it starts, then every hour. Its
-  `why`: the gateway sends no event when a deploy replaces it. A deploy swaps the gateway before it starts the new
-  planner, so each gateway update is read as soon as the planner leads. The read goes through
-  `remote.connect("gateway", ...)`.
+- **Read by one pass.** The planner reads the catalog as soon as it leads, through `remote.connect("gateway", ...)`.
+  A deploy swaps the gateway before the planner starts. The `why` for `passes.every("model catalog", ...)`:
+  the gateway sends no event when a deploy replaces it.
+- **Retry sooner while saves are blocked.** Give `passes.every` a function for the wait between turns.
+  With no complete catalog saved, wait one minute after each failed or incomplete read. Once Muxxy has a
+  complete catalog, wait an hour between reads, even if a later refresh fails.
 - **A bad answer never replaces a good one.** The pass keeps the last row if the gateway fails or omits any
   required kind: text, embeddings, speech or classification. It records the failure even on the first read, when
   there is no row to keep. A catalog that reports a retirement still counts as complete, even for the last model
@@ -59,8 +61,8 @@ A new module, `src/meta_harness/config/catalog.py`, is where Muxxy learns which 
 - **Each good answer updates `read_at`,** the same answer included. The page says when the list was last read once
   that is more than a day ago.
 - **An event when it changes.** The pass emits `model_catalog_changed` (version 1: `service_version`,
-  `library_version`, `from_service_version`) when the document differs from the kept one. Its kinds of change are
-  `config` and `needs`, so open pages read again.
+  `library_version`, `from_service_version`) on the first complete read and when the document changes.
+  Its kinds of change are `config` and `needs`, so open pages read again.
 - **Every reader that decides what may run asks this module.** `catalog.current()` gives the kept catalog, and each
   process caches it by `read_at`. On a new deployment nothing is kept until the first read, and each reader still
   works:
@@ -248,6 +250,9 @@ zero-cost check serves the same one.
   `upgraded` reads it.
 - Before the first complete read, the page accepts a draft. Neither a save nor Make active can change the saved
   models. Agent Chat starts and answers. After a failed refresh, saves still use the last complete catalog.
+- Start with no catalog. Have the fake gateway fail, return an incomplete list, then return a complete one.
+  Check the pass's next wait after each turn: one minute, one minute, one hour. The first complete read
+  tells the open page it can check edits. A later failure still leaves an hour until the next read.
 - With a shipped Agent Chat model retired, chat starts, and answers on a saved list that is good. With nothing saved,
   chat starts, and a call fails with the existing no-model message.
 - A guard test fails any module that imports `ai_api_unified.pricing` or reads `/v1/catalog`, except `catalog.py`, and
