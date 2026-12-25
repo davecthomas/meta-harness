@@ -9,6 +9,7 @@ import { choices, deprecation, hasCodingLimit, KINDS, lostKinds, price, TYPES, u
 import { Reasons, type Staging } from "./ConfigViews";
 import { CODING_HELP, ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
 import { useModelSelection } from "./ModelSelection";
+import { ReassignModel } from "./ReassignModel";
 import "./models.css";
 
 const VOICE = "This provider has all your allowed voice models. Muxxy needs at least one, even when Talk with Muxxy is off.";
@@ -83,7 +84,8 @@ function ModelRow({ row, catalog, jobs, checked, readOnly, toggle }: {
             !row.selectable ? "Keep this model where you already use it, or choose another. You can't give it to a new job." :
             missingLimit ? "This model has no verified output limit, so coding tiers can't use it. You can still allow it for the work listed here." :
             "Checking this model makes it a choice for the work listed here. It won't change the model a job runs."}
-          {jobs.length > 0 && ` Before removing it, change these assignments: ${jobs.join(", ")}.`}
+          {jobs.length > 0 && ` Used by: ${jobs.join(", ")}.`}
+          {jobs.length > 0 && catalog && !kinds.includes("embedding") && " Uncheck it to pick a replacement for every use."}
           {kinds.includes("embedding") && " Use Models to replace when the search model is going away."}
         </ModelHelp>
       </Group>
@@ -117,6 +119,7 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
   const select = useModelSelection();
   const allowed: string[] = s.document.allowed ?? [];
   const usage = uses(s.document);
+  const [reassign, setReassign] = useState<{ model: string; draft: Staging["document"] } | null>(null);
   const search = query.trim().toLowerCase();
   const filtered = !!search || !!kind;
   const providers = new Set(rows.map((row) => row.provider));
@@ -140,6 +143,15 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
       return;
     }
     stage(allowed.filter((name) => !names.has(name)));
+  }
+
+  function toggleModel(row: Entry) {
+    if (!allowed.includes(row.name)) return allow([row.name]);
+    if (catalog && usage.has(row.name) && !s.document.jobs?.similar_goals?.models?.includes(row.name)) {
+      setNotice(null);
+      return setReassign({ model: row.name, draft: s.document });
+    }
+    remove(row.provider, new Set([row.name]));
   }
 
   const blocks = [...providers].sort().map((provider) => {
@@ -200,7 +212,7 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
           )}
           {listed.map((row) => (
             <ModelRow key={row.name} row={row} catalog={catalog} jobs={usage.get(row.name) ?? []} checked={allowed.includes(row.name)}
-              readOnly={s.readOnly} toggle={() => allowed.includes(row.name) ? remove(provider, new Set([row.name])) : allow([row.name])} />
+              readOnly={s.readOnly} toggle={() => toggleModel(row)} />
           ))}
           {engines.map(({ engine }) => s.readOnly ? <Text p="sm" size="sm" key={engine}>{engine} takes a custom classifier name.</Text> :
             <AddName key={engine} engine={engine} allowed={allowed} add={(name) => allow([name])} />)}
@@ -211,12 +223,16 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
 
   return (
     <section className="model-section" aria-label="Allowed models">
+      {reassign?.draft === s.document && catalog && !s.readOnly && (
+        <ReassignModel model={reassign.model} staging={s} catalog={catalog} jobs={usage.get(reassign.model) ?? []}
+          onClose={() => setReassign(null)} />
+      )}
       <SectionTitle right={<Group gap={4} wrap="nowrap">
         <TextInput type="search" aria-label="Search models or providers" placeholder="Search models or providers" leftSection={<IconSearch size={16} />}
           value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
         <ModelHelp about="Search models or providers">Search by name, type or status. Search opens matching providers. It does not limit what Select all or Deselect all changes.</ModelHelp>
       </Group>}>
-        {modelLabel("Allowed models", `Check a model to let jobs of its type use it. Muxxy asks before you select a deprecated model, even with Select all. ${CODING_HELP} Choose which models run under Models for each job. Move a job before clearing its model.`)}
+        {modelLabel("Allowed models", `Check a model to let jobs of its type use it. Muxxy asks before you select a deprecated model, even with Select all. ${CODING_HELP} Uncheck a model in use to pick a replacement. For search embeddings, use Models to replace.`)}
       </SectionTitle>
       <Stack gap="sm">
         {catalog?.read_at && <LastRead at={catalog.read_at} />}

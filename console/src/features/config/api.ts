@@ -168,6 +168,10 @@ export const configApi = {
   }),
   replaceModels: (replacements: Record<string, string | null>) =>
     send<ConfigVersion>("/v1/config/ai-models/replace", { method: "POST", body: JSON.stringify({ replacements }) }, { changes: [{ kinds: ["config", "needs"] }], shows: shows(configApi.config("ai_models"), (active: ConfigVersion) => active) }),
+  // Check against the draft, including other edits. Neither request saves a version.
+  previewModelChange: (document: Record<string, unknown>, model: string, replacement?: string) =>
+    send<{ choices: string[] } | { document: Record<string, unknown> }>("/v1/config/ai-models/preview",
+      { method: "POST", body: JSON.stringify({ document, model, replacement }) }, {}),
   // Read a skill from a git repository or from its files, to look at before it is staged. Saves nothing.
   readSkill: (from: { url?: string; ref?: string; path?: string; files?: Record<string, string> }) =>
     send<{ name: string; skill: SkillEntry }>("/v1/config/skills/read", { method: "POST", body: JSON.stringify(from) }, {}),

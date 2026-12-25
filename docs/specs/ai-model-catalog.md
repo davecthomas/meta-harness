@@ -178,8 +178,11 @@ Muxxy uses. A video model, or any other kind, is not on it.
 - Each block has a switch. Off clears every model of that provider. On shows its models, each with a checkbox.
 - **Select all** checks every model in that block. **Deselect all** clears them and turns the switch off.
 - The page stores no separate provider flag. A provider is on when at least one of its models is allowed.
-- Turning a provider off, or clearing a model a job still uses, is refused until that job names another allowed model.
-  The reason names the job.
+- Turning a provider off or clearing all its models still names any jobs that must move first.
+- Unchecking one model in use shows its jobs, tiers and classifiers. Offer an active replacement that fits all
+  those uses from an enabled provider. Show the price and flag any model the change would add to Allowed models.
+  **Replace everywhere** changes the draft, including its allowed list. Keep other edits for Review and save.
+  Cancel leaves the draft alone. The search embedding still changes only under Models to replace.
 - Check the result of a provider switch, Deselect all or a single checkbox against the whole list. If it would
   remove the last usable model of any required kind, leave the selection unchanged and say why under the list.
   This also covers clearing several models of the same kind at once.
