@@ -41,13 +41,14 @@ const TOOLS = { "pi-lean": ["bash"], "pi-plan": ["read", "create_issue"], "pi-re
 function model(name: string, provider: string, kinds: ModelKind[], extra: Partial<CatalogModel> = {}): CatalogModel {
   return {
     name, provider, engine: name.split(":")[0], model: name.split(":")[1] ?? "", kinds, selectable: true, hidden: false,
+    coding_output_limit: kinds.includes("completions") ? 8192 : null,
     input_per_1m: "4", output_per_1m: "20", standing: "active", replacement: null, sunset_date: null, ...extra,
   };
 }
 const CATALOG = {
   read_at: "2026-10-01T04:00:00Z", engines: [{ engine: "custom", provider: "Local", lists_models: false }],
   models: [
-    model("claude:claude-opus-5-5", "anthropic", ["completions", "classification"]),
+    model("claude:claude-opus-5-5", "anthropic", ["completions", "classification"], { coding_output_limit: null }),
     model("claude:claude-sonnet-5-5", "anthropic", ["completions"]),
     model("claude:claude-haiku-5-5", "anthropic", ["completions"]),
     model("claude:claude-haiku-4-5", "anthropic", ["completions"], { standing: "deprecated", sunset_date: "2027-01-22" }),
@@ -257,6 +258,37 @@ test("allowing another embedding leaves search unchanged and the current one can
   expect(doc().jobs.similar_goals).toEqual(DOC.jobs.similar_goals);
   fireEvent.click(screen.getByRole("button", { name: "Edit Model 1 in standard" }));
   expect((await screen.findAllByRole("option")).map((o) => o.textContent)).not.toContain("openai:text-embedding-3-large");
+});
+
+test("a saved coding model without a verified limit stays visible but is no longer a choice", async () => {
+  const tier = { ...DOC.router.tiers[0], models: ["harness:pi-lean/claude:claude-opus-5-5"] };
+  const doc = show(false, { ...DOC, router: { ...DOC.router, tiers: [tier] } });
+  const card = within(screen.getByTestId("tier-standard"));
+  expect(await card.findByText(/No longer a choice.*verified output limit/)).toBeTruthy();
+  expect(card.getByText("claude:claude-opus-5-5")).toBeTruthy();
+  fireEvent.click(card.getByRole("button", { name: "Edit Model 1 in standard" }));
+  const choice = await screen.findByRole("option", { name: "claude:claude-sonnet-5-5" });
+  expect(screen.queryByRole("option", { name: "claude:claude-opus-5-5" })).toBeNull();
+  fireEvent.click(choice);
+  await waitFor(() => expect(doc().router.tiers).toEqual(DOC.router.tiers));
+  expect(card.queryByText(/No longer a choice/)).toBeNull();
+});
+
+test("Allowed models explains why a text model can still serve other jobs but cannot code", async () => {
+  show();
+  fireEvent.click(await screen.findByLabelText("Expand Anthropic"));
+  expect(screen.getByText("Not for coding: no verified output limit.")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("What's this for? claude:claude-opus-5-5"));
+  const help = await screen.findByRole("dialog");
+  expect(help.textContent).toContain("This model has no verified output limit, so coding tiers can't use it.");
+});
+
+test("a model without a verified output limit still offers its engine for classification", async () => {
+  show();
+  await screen.findByLabelText("Expand Anthropic");
+  fireEvent.click(within(screen.getByTestId("classifier-0")).getByLabelText("Edit Classifier engine"));
+  fireEvent.change(screen.getByRole("combobox", { name: "Classifier engine" }), { target: { value: "claude" } });
+  expect(await screen.findByRole("option", { name: "claude" })).toBeTruthy();
 });
 
 test("tiers and classifiers also block removal, and the reason names them", async () => {

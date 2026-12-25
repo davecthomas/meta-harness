@@ -5,9 +5,9 @@ import { useNow } from "../../clock";
 import { SectionTitle } from "../../components/ui";
 import { dateTimeWithZone, number } from "../../display";
 import type { ModelCatalog, ModelKind } from "./api";
-import { choices, KINDS, lostKinds, price, stops, TYPES, uses, type Entry } from "./catalog";
+import { choices, hasCodingLimit, KINDS, lostKinds, price, stops, TYPES, uses, type Entry } from "./catalog";
 import { Reasons, type Staging } from "./ConfigViews";
-import { ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
+import { CODING_HELP, ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
 import "./models.css";
 
 const VOICE = "This provider has all your allowed voice models. Muxxy needs at least one, even when Talk with Muxxy is off.";
@@ -70,6 +70,7 @@ function ModelRow({ row, catalog, jobs, checked, readOnly, toggle }: {
   const label = listed && !listed.model ? `${name.split("-").map(providerName).join(" ")}, its default model` : name;
   const state = status(row, catalog);
   const work = kinds.map((kind) => TYPES[kind]).join(" · ");
+  const missingLimit = row.selectable && kinds.includes("completions") && !hasCodingLimit(row);
   return (
     <div className="model-row">
       <Group gap={4} wrap="nowrap">
@@ -78,6 +79,7 @@ function ModelRow({ row, catalog, jobs, checked, readOnly, toggle }: {
           {!catalog ? "Muxxy can check this name once the gateway's model list arrives." :
             listed?.standing === "retired" ? "The provider no longer runs this model. You can't add it back after removal." :
             !row.selectable ? "Keep this model where you already use it, or choose another. You can't give it to a new job." :
+            missingLimit ? "This model has no verified output limit, so coding tiers can't use it. You can still allow it for the work listed here." :
             "Checking this model makes it a choice for the work listed here. It won't change the model a job runs."}
           {jobs.length > 0 && ` Before removing it, change these assignments: ${jobs.join(", ")}.`}
           {kinds.includes("embedding") && " Use Models to replace when the search model is going away."}
@@ -87,6 +89,7 @@ function ModelRow({ row, catalog, jobs, checked, readOnly, toggle }: {
       <Text size="sm" c="dimmed">{listed?.model && price(listed)}</Text>
       <div>
         {state && <Text size="sm" fw={600}>{state}</Text>}
+        {missingLimit && <Text size="sm">Not for coding: no verified output limit.</Text>}
         {jobs.length > 0 && <Text size="sm" c="dimmed">{jobs.join(", ")}</Text>}
       </div>
     </div>
@@ -206,7 +209,7 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
           value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
         <ModelHelp about="Search models or providers">Search by name, type or status. Search opens matching providers. It does not limit what Select all or Deselect all changes.</ModelHelp>
       </Group>}>
-        {modelLabel("Allowed models", "Check a model to let any job of its type use it. Choose which models run under Models for each job. Move a job before clearing its model.")}
+        {modelLabel("Allowed models", `Check a model to let jobs of its type use it. ${CODING_HELP} Choose which models run under Models for each job. Move a job before clearing its model.`)}
       </SectionTitle>
       <Stack gap="sm">
         {catalog?.read_at && <LastRead at={catalog.read_at} />}

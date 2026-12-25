@@ -7,6 +7,7 @@ import { Replacements } from "./Replacements";
 
 const NEXT: CatalogModel = {
   name: "a:next", provider: "A", engine: "a", model: "next", kinds: ["completions"],
+  coding_output_limit: null,
   standing: "active", selectable: true, hidden: false, input_per_1m: "4", output_per_1m: "20", sunset_date: null, replacement: null,
 };
 const OLD: CatalogModel = {
@@ -98,6 +99,15 @@ test("opening help never selects or clears a replacement", async () => {
   fireEvent.click(await screen.findByLabelText("Close help"));
   expect(pick.value).toBe(NEXT.name);
   expect(send).not.toHaveBeenCalled();
+});
+
+test("help explains why a replacement must fit the coding tier even when another job uses it", async () => {
+  const row = { model: OLD, used_by: ["Plan a goal", "the standard tier"], choices: [{ ...NEXT, coding_output_limit: 8192 }] };
+  render(<MantineProvider theme={theme}><Replacements rows={[row]} allowed={[OLD.name]} /></MantineProvider>);
+  fireEvent.click(screen.getByLabelText("What's this for? Replace a:old"));
+  const help = await screen.findByRole("dialog");
+  expect(help.textContent).toContain("its replacement needs a verified output limit");
+  expect(help.textContent).toContain("Plan a goal, the standard tier");
 });
 
 test.each(["Models to replace", "Replace a:old", "Price per 1M tokens", "Replace models"])("read-only: %s has help but no replacement controls", async (about) => {

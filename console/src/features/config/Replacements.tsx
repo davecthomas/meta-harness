@@ -12,6 +12,7 @@ import { Reasons } from "./ConfigViews";
 import { CHAT_WARNING, ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
 
 const REMOVE = "remove-from-allowed";
+const TIER_REPLACEMENT = "If a coding tier uses the model, its replacement needs a verified output limit.";
 const EMBEDDING_WARNING = "The next search rebuilds embeddings for the open goals it checks. This can take longer and cost more. Check the similarity cut-off under Planning after the switch.";
 
 function ReplacementRow({ row, allowed, value, onChange, readOnly, busy, reasons }: {
@@ -46,7 +47,8 @@ function ReplacementRow({ row, allowed, value, onChange, readOnly, busy, reasons
             )}
             <ModelHelp about={label}>
               Pick an active model that can do the same work from a provider you already allow.
-              The gateway may suggest one. A model you choose joins Allowed models if needed.
+              {jobs.length > 0 && model.kinds.includes("completions") && ` ${TIER_REPLACEMENT}`}
+              {" "}The gateway may suggest one. A model you choose joins Allowed models if needed.
               {" "}{jobs.length ? `Saving changes these assignments: ${jobs.join(", ")}.` : "Nothing uses this model. You can remove it without a replacement."}
             </ModelHelp>
           </Group>
@@ -105,7 +107,7 @@ export function Replacements({ rows: offered, allowed, readOnly, resolveEdits }:
   return (
     <section ref={panel} className="model-section" id="models-to-replace" aria-label="Models to replace">
       <SectionTitle right={modelLabel("Price per 1M tokens", `${PRICE_HELP} Pick a model to compare its price with the current one.`)}>
-        {modelLabel("Models to replace", "These allowed models are going away. A past date doesn't mean the model has stopped working. A retired model no longer works. Used by shows which assignments will change.")}
+        {modelLabel("Models to replace", `These allowed models are going away. A past date doesn't mean the model has stopped working. A retired model no longer works. Used by shows which assignments will change. ${TIER_REPLACEMENT}`)}
       </SectionTitle>
       <Paper withBorder>
         <div className="replacement-row replacement-head" aria-hidden="true">

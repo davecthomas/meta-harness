@@ -132,6 +132,7 @@ const CATALOG = {
     kinds: name === EMBEDDING ? ["embedding"] : name === VOICE ? ["speech"] : name === "openai-decisions" ? ["classification"] : ["completions", "classification"],
     standing: name === HAIKU ? "deprecated" : "active", hidden: false, selectable: true, sunset_date: null, replacement: name === HAIKU ? SONNET : null,
     input_per_1m: "2", output_per_1m: name === EMBEDDING ? null : "10",
+    coding_output_limit: name === OPUS || name === SONNET ? 8192 : null,
   })),
   engines: [{ engine: "openai-decisions", provider: "openai", lists_models: true }, { engine: "claude", provider: "anthropic", lists_models: true }],
 };

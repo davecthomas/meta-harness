@@ -828,10 +828,10 @@ export const TOPICS: Topic[] = [
       {
         kind: "terms",
         items: [
-          ["Models to replace", "Check which jobs use a model before its provider stops running it. Pick an active model from a provider you already allow. Replace models saves only the rows you choose. It adds any new choices to Allowed models. You can remove an unused model without replacing it."],
+          ["Models to replace", "Check which jobs use a model before its provider stops running it. Pick an active model from a provider you already allow. If a coding tier uses the model, its replacement needs a verified output limit. Replace models saves only the rows you choose. It adds any new choices to Allowed models. You can remove an unused model without replacing it."],
           ["Allowed models", "Jobs, coding tiers and classifiers share one list. Open a provider and check a model to turn it on. Select all includes every available model from that provider, even those a search hides. Turning the provider off or pressing Deselect all clears its models. Move their jobs first."],
           ["Models for each job", "Open a job to pick from the allowed models that can do its work. The arrows change the order. Close the job to see that order without losing your edits."],
-          ["Coding tiers and classifiers", "Classifiers decide which tier fits a task. Each tier lists the models and harness profiles Muxxy tries for that work."],
+          ["Coding tiers and classifiers", "Classifiers decide which tier fits a task. Each tier lists the models and harness profiles Muxxy tries for that work. Coding tiers need a verified output limit so Muxxy knows how long each reply can be. Other jobs and classifiers can still use models without one."],
         ],
       },
       { kind: "text", text: "Keep at least one usable text model, embedding model, voice model and classifier. Talk with Muxxy can be off, but you still need a voice model. Deprecated models count. Retired models don't." },

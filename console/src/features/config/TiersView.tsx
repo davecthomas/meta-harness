@@ -5,7 +5,7 @@ import { Facts, SubTitle } from "../../components/ui";
 import { useState } from "react";
 import { ClassifierFields, type ClassifierList } from "./ClassifierFields";
 import { ModelField } from "./ModelField";
-import { ModelHelp, modelLabel } from "./ModelHelp";
+import { CODING_HELP, ModelHelp, modelLabel } from "./ModelHelp";
 import { changed, Reasons, stageOptional, type Staging } from "./ConfigViews";
 import { RemovedRows } from "./RemovedRows";
 import { getIn, joinCandidate, move, setIn, splitCandidate } from "./staging";
@@ -308,7 +308,7 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
         onCommit={(v) => stageOptional(s, [...path, "description"], v.trim())}
       />
       <SubTitle mt="md">
-        {modelLabel("Coding models, in the order tried", "Pair each allowed text model with a harness profile. Use the arrows to move a pair earlier or later. Keep at least one pair in each tier.")}
+        {modelLabel("Coding models, in the order tried", `Pair an allowed text model with a harness profile. ${CODING_HELP} Use the arrows to move a pair earlier or later. Keep at least one pair in each tier.`)}
       </SubTitle>
       <Stack gap={6}>
         {candidates.map((candidate, i) => {
@@ -336,6 +336,7 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
                 </div>
                 <div style={{ flex: "1 1 12rem", minWidth: 0 }}>
                 <ModelField
+                  coding
                   label={`Model ${i + 1} in ${tier.name}`}
                   value={model}
                   models={models}

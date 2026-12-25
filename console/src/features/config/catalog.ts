@@ -47,6 +47,10 @@ export function choices(selected: Entry[], kind: ModelKind): string[] {
   return selected.filter((row) => row.selectable && row.kinds.includes(kind)).map((row) => row.name);
 }
 
+export function hasCodingLimit({ listed }: Entry): boolean {
+  return listed?.coding_output_limit != null && listed.coding_output_limit > 0;
+}
+
 // Count each multi-purpose model once for every kind it serves. A kind that already
 // has no usable model (for example, after a retirement) does not block other edits.
 export function lostKinds(selected: Entry[], removed: Set<string>): ModelKind[] {

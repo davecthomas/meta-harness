@@ -7,11 +7,11 @@ import { ErrorAlert, SectionTitle } from "../../components/ui";
 import { number } from "../../display";
 import type { AiModelJob } from "./api";
 import { AllowedModels } from "./AllowedModels";
-import { choices, entries } from "./catalog";
+import { choices, entries, hasCodingLimit } from "./catalog";
 import { classifierList } from "./ClassifierFields";
 import { changed, Reasons, type Staging } from "./ConfigViews";
 import { ModelField } from "./ModelField";
-import { CHAT_WARNING, ModelHelp, modelLabel } from "./ModelHelp";
+import { CHAT_WARNING, CODING_HELP, ModelHelp, modelLabel } from "./ModelHelp";
 import { Replacements } from "./Replacements";
 import { jobReasonTargets, move } from "./staging";
 import { TiersView } from "./TiersView";
@@ -157,8 +157,8 @@ export function AiModelsView({ staging: s, profileTools, version, resolveEdits }
             profiles={profiles.filter((name) => !job.tool || (profileTools[name] ?? []).includes(job.tool))} />
         ))}
       </Paper>
-      <SectionTitle>{modelLabel("Coding tiers and classifiers", "Classifiers choose a tier for each task. Each tier lists which models can do that work. Allow models above before adding them here.")}</SectionTitle>
-      <TiersView staging={router} profiles={profiles} models={catalog ? choices(selected, "completions") : null}
+      <SectionTitle>{modelLabel("Coding tiers and classifiers", `Classifiers choose a tier for each task. Allow models above before adding them here. ${CODING_HELP}`)}</SectionTitle>
+      <TiersView staging={router} profiles={profiles} models={catalog ? choices(selected.filter(hasCodingLimit), "completions") : null}
         classifiers={catalog ? classifierList(selected) : { engines: null, error: catalogRead.error }} />
     </div>
   );

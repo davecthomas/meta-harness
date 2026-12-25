@@ -55,6 +55,7 @@ export interface CatalogModel {
   replacement: string | null;
   input_per_1m: string | null;
   output_per_1m: string | null;
+  coding_output_limit: number | null;
   hidden: boolean;
   selectable: boolean;
 }

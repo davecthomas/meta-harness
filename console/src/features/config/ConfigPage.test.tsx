@@ -28,6 +28,7 @@ const CATALOG = {
   models: MODELS.allowed.map((name) => ({
     name, engine: name.split(":")[0], model: name.split(":")[1] ?? "", provider: name.startsWith("claude") ? "anthropic" : "openai",
     kinds: name.includes(":") ? ["completions"] : ["classification"], standing: "active", selectable: true, hidden: false,
+    coding_output_limit: name.includes(":") ? 8192 : null,
   })),
   engines: [],
 };
