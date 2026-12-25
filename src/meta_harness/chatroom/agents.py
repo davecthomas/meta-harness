@@ -55,6 +55,23 @@ def _pending(conn: Connection, owner: str) -> bool:
     )
 
 
+def _activity(conn: Connection, room: dict) -> str | None:
+    """Explain the latest run update without reading the note or exposing the task or provider's response."""
+    if not room["enabled"]:
+        return None
+    row = conn.execute(
+        """SELECT CASE WHEN t.state IN ('queued', 'claimed') THEN 'pending'
+                       WHEN t.outcome IS NOT NULL THEN t.outcome
+                       WHEN r.ended_at IS NULL THEN 'waiting'
+                       ELSE 'no_report' END
+             FROM chatroom.chat_run r LEFT JOIN chatroom.chat_turn t USING (owner, start_event_id)
+            WHERE r.owner = %s AND r.generation = %s AND r.started_at >= %s
+            ORDER BY coalesce(t.due_at, r.started_at) DESC, t.claimed_at DESC LIMIT 1""",
+        (room["owner"], room["generation"], room["enabled_at"]),
+    ).fetchone()
+    return row[0] if row else "no_run"
+
+
 def status(owner: str) -> dict:
     """Read the four permanent seats and the settings the owner would be confirming now."""
     settings = model.status(owner)
@@ -71,6 +88,7 @@ def status(owner: str) -> dict:
             "generation": room["generation"],
             "agents_available": True,
             "agents": agents,
+            "activity": _activity(conn, room),
             "setup_failed": failed,
             "problem": settings["problem"] or (SETUP_FAILED if failed else None),
         }
@@ -265,11 +283,13 @@ def _later(t: dict) -> None:
     with db.session() as conn:
         if not _current(conn, t):
             return
-        if t["report_key"] or conn.execute(
-            "SELECT 1 FROM chatroom.chat_run WHERE owner = %s AND start_event_id = %s "
-            "AND ended_at < now() - %s",
-            (t["owner"], t["start_event_id"], notes.GRACE),
-        ).fetchone():
+        if (
+            t["report_key"]
+            or conn.execute(
+                "SELECT 1 FROM chatroom.chat_run WHERE owner = %s AND start_event_id = %s AND ended_at < now() - %s",
+                (t["owner"], t["start_event_id"], notes.GRACE),
+            ).fetchone()
+        ):
             _finish(conn, t, "unverified")
         else:
             conn.execute(

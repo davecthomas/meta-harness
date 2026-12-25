@@ -177,11 +177,12 @@ def test_a_service_note_reaches_the_goal_owners_speaker_once_without_returning_r
     start = records.start()
     with TestClient(service.create_app(service_keys={"test-key": "worker"})) as http:
         http.headers["Authorization"] = "Bearer test-key"
+        assert http.get(f"{URL}/room", headers=owner).json()["activity"] == "no_run"
         offer = http.post(f"{URL}/offer", json={**ids, "repo": REPO}).json()
         assert offer == {"start_event_id": start, "generation": 1}
-        assert http.get(f"{URL}/room", headers=owner).json()["tasks"] == [
-            {"id": records.task_id, "repo": REPO, "title": "Receipt"}
-        ]
+        room = http.get(f"{URL}/room", headers=owner).json()
+        assert room["activity"] == "waiting"
+        assert room["tasks"] == [{"id": records.task_id, "repo": REPO, "title": "Receipt"}]
         records.add("file_changed", {"path": "test_receipt.py"})
         note = {**ids, **offer, "text": f"Ticket 41 printed twice. {SECRET}"}
         invalid = http.post(f"{URL}/notes", json={**note, "owner": "someone@example.org"})
@@ -190,6 +191,9 @@ def test_a_service_note_reaches_the_goal_owners_speaker_once_without_returning_r
         for _ in range(2):
             sent = http.post(f"{URL}/notes", json=note)
             assert sent.status_code == 204 and not sent.content
+        status = http.get(f"{URL}/room", headers=owner)
+        assert status.json()["activity"] == "answered"
+        assert "Ticket 41" not in status.text and start not in status.text
         page = http.get(f"{URL}/entries", headers=owner)
     first, follow_up = ask.await_args_list
     assert first.args[0] == records.owner and first.args[2] == REPO

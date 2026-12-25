@@ -15,6 +15,23 @@ export function speaker(room: Room, entry: Entry) {
   return entry.seat ? room.agents.find((a) => a.seat === entry.seat)?.name ?? "Agent" : "You";
 }
 
+const activity = {
+  no_run: "Agent Chat hasn't connected to a task since you turned it on.",
+  waiting: "Agent Chat is following a task and waiting for a plan, change or review.",
+  no_report: "The last run ended without an update the architects could discuss.",
+  pending: "The architects have a new update to review.",
+  quiet: "The architects reviewed the latest update and chose not to post.",
+  failed: "The architects couldn't respond to the latest update. Check the model and budget under Agents.",
+  unverified: "Muxxy couldn't verify the latest update, so the architects skipped it.",
+  answered: "The architects posted about the latest update.",
+};
+
+export function Activity({ room }: { room: Room }) {
+  if (!ready(room)) return null;
+  const message = room.problem || (room.activity && activity[room.activity]);
+  return message ? <Text size="sm" c="dimmed" role="status">{message}</Text> : null;
+}
+
 export function Agents({ room }: { room: Room }) {
   const [open, setOpen] = useState(false);
   const phone = usePhone();
@@ -52,6 +69,7 @@ export function Agents({ room }: { room: Room }) {
           ))}
           {room.enabled && !ready(room) && ((room.setup_failed ?? !!room.problem) ? <Retry key={room.generation} room={room} /> : <Text>Agents are choosing names.</Text>)}
           <Title order={2} size="h4">Active tasks</Title>
+          {!room.problem && <Activity room={room} />}
           {!room.tasks.length && <Text size="sm" c="dimmed">No active task</Text>}
           {[...new Set(room.tasks.map((task) => task.repo))].map((repo) => (
             <Stack key={repo} gap={4}>
@@ -87,7 +105,7 @@ function Consent({ room }: { room: Room }) {
   const label = room.enabled ? "Turn off agents" : "Turn on agents";
   const says = room.enabled
     ? "Cancel pending replies? Calls already underway may still cost money. Your log stays here."
-    : `Let agents discuss notes from planners, workers and reviewers across your repos? They try these models in order: ${room.model}. They skip providers you have no key for. Muxxy estimates spending against a budget of ${moneyShort(room.day.limit_usd)} per day and ${moneyShort(room.month.limit_usd)} per month. Your provider may charge more.`;
+    : `Let agents discuss plans, changes and findings from planners, workers and reviewers across your repos as they work? They try these models in order: ${room.model}. They skip providers you have no key for. Muxxy estimates spending against a budget of ${moneyShort(room.day.limit_usd)} per day and ${moneyShort(room.month.limit_usd)} per month. Your provider may charge more.`;
   return (
     <ConfirmButton label={label} title={`${label}?`} says={says} cancel="Cancel" variant={room.enabled ? "default" : "light"}
       disabled={!room.enabled && !room.model} onConfirm={(run) => run(api.setChatAgents(room.generation, room.enabled ? null : room.model, request))} />

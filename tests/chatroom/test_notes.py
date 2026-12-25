@@ -643,6 +643,7 @@ async def test_summary_after_presence_ends_requires_a_run_authored_report_for_th
     await jobs.follow(wake)
     with records.work.run():
         assert not notes.active(records.owner)
+        assert agents.status(records.owner)["activity"] == "no_report"
     conn.execute("UPDATE tasks.task SET pr_url = 'pr:123' WHERE id = %s", (records.task_id,))
     records.task = tasks.get(conn, records.task_id)
     summary = {"source": "run", "pr_url": "pr:123", "text": "Keep the receipt ID in api/receipt.py."}
@@ -656,6 +657,25 @@ async def test_summary_after_presence_ends_requires_a_run_authored_report_for_th
     await jobs.follow(wake)
     listening.assert_awaited_once()
     assert json.loads(listening.call_args.args[4])["sources"][0]["text"] == summary["text"]
+    with records.work.run():
+        assert agents.status(records.owner)["activity"] == "quiet"
+
+
+async def test_an_unanswered_review_distinguishes_a_failed_call_from_a_silent_choice(
+    records: Records, listening: AsyncMock
+) -> None:
+    listening.side_effect = errors.OutsideError(SECRET)
+    records.start("review", "review-v9")
+    assert await records.offer()
+    records.add("review_submitted", {"findings": [{"body": "Receipt IDs can collide."}]})
+    with records.work.run():
+        await notes.refresh(records.owner)
+        assert agents.status(records.owner)["activity"] == "pending"
+        await agents.run(records.owner, "user")
+        status = agents.status(records.owner)
+        assert status["activity"] == "failed"
+        assert SECRET not in str(status) and "Receipt IDs" not in str(status)
+    listening.assert_awaited_once()
 
 
 async def test_a_live_plan_and_the_private_note_cannot_consume_each_others_turn(

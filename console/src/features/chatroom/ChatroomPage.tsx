@@ -6,7 +6,7 @@ import { api } from "../../api";
 import { PageHeader, usePageTitle, usePhone } from "../../components/ui";
 import { readNow, useData } from "../../data";
 import { dateTimeWithZone } from "../../display";
-import { Agents, ready, speaker } from "./Agents";
+import { Activity, Agents, ready, speaker } from "./Agents";
 import { Composer, kinds, NoRepos } from "./Composer";
 import { Drafts, useDraft } from "./drafts";
 import { Newer, ReadProblem, usePages } from "./pages";
@@ -178,9 +178,10 @@ function Notebook({ room }: { room: Room }) {
                   <Text size="sm" c="dimmed">
                     {filtered ? "Nothing matches these filters."
                       : log ? "No insights, proposals or decisions yet."
-                      : ready(room) ? "No messages yet. Your architects can start a discussion when a planner, worker or reviewer flags a design choice. You don't need to post first."
+                      : ready(room) ? "No messages yet. Your architects can discuss design choices as work happens. You don't need to post first."
                       : "No messages yet. Pick a repo and start a conversation."}
                   </Text>
+                  {!filtered && !log && <Activity room={room} />}
                   {phone && filtered && <Button variant="default" onClick={clear}>Clear filters</Button>}
                 </Stack>
               )}
