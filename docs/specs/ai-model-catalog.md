@@ -1,0 +1,275 @@
+# Global AI catalog: one list of the models Muxxy may use
+
+Part 1 of 2. [AI model deprecation alerts and replacements](ai-model-replacements.md) is Part 2 and needs this built
+first.
+
+A sysadmin opens models from any provider in one place. Every job, coding tier and classifier then picks from that one
+list. What exists, what it costs and whether its provider still serves it come from the HTTP Gateway, the service that
+makes the calls.
+
+## Why
+
+- **There is no one place to allow a model.** Each job, each coding tier and the classifiers keep an allowed list of
+  their own (`config/ai_models.py`). Allowing one new model for every job means editing every list.
+- **Muxxy's list of models can be older than the gateway's.** The pickers and the save's checks read the
+  `ai-api-unified` library installed with Muxxy (`config/models.py`, `config/classifiers.py`). `pyproject.toml` pins
+  4.13.0. The gateway that `deploy/vm/gateway.ref` names runs 4.22.0. So Muxxy can't offer Opus 5.6, which the gateway
+  serves, and shows `claude-sonnet-4-5` as deprecated when the gateway refuses it as retired.
+- **A retired model can be saved.** The save checks only that the library knows the name. Today a save that gives
+  Report on work `claude:claude-opus-4-1`, a retired model, passes.
+- **Muxxy guesses what a model does from its name.** `embedding_catalog` looks for "embed" in the name. The library
+  states no kind for a model, so a video model priced by the token would show up as a coding model.
+
+## What the gateway serves today
+
+`GET /v1/models?engine=` gives a model's status, sunset date, replacement and price. It is not enough for this:
+
+- It takes one engine for each call, builds that engine's client, and for Gemini calls Google.
+- It covers text models only: no embeddings, classifiers or speech.
+- Its `catalog` holds only the names the engine lists as usable. OpenAI's list leaves out retired models, so a model
+  disappears when Muxxy most needs its replacement.
+
+## What we want
+
+### 1. The library says what each model does
+
+In the `ai-api-unified` repo:
+
+- `AIModelInfo` gains two fields:
+  - `kinds`: what the model does, in the library's own words for a capability, such as `completions`, `embeddings`,
+    `classification` and `speech_to_speech`.
+  - `max_output_tokens`: the provider's published limit, or none when the provider publishes none.
+- A public function, `model_catalog()`, returns one entry for each kind, engine and model the registry knows, retired
+  ones included. It reads the registry only. It builds no client, needs no key and makes no call.
+- A text model that a classifier engine can use has an entry for each kind, under the engine that runs it. So
+  `claude:claude-haiku-5-5` is listed for `completions` and for `classification`.
+- Each entry's `replacement` is a model of the same engine and kind, or none. When that model is replaced too, the
+  entry names the last one in the chain.
+- It also returns each engine with its provider, its kind, its default model, and whether the registry knows its
+  models. For `openai-compatible` it doesn't: the server behind it decides.
+- A library test fails when a registry entry has no kind.
+
+### 2. The gateway serves the whole catalog
+
+In the `ai-api-unified-http` repo:
+
+- `GET /v1/catalog`, signed like every other route, answers what `model_catalog()` returns:
+
+```json
+{
+  "service_version": "<the gateway's version>",
+  "library_version": "<its library's version>",
+  "engines": [
+    {"kind": "completions", "engine": "claude", "provider": "anthropic", "default_model": "<name>", "lists_models": true}
+  ],
+  "models": [
+    {
+      "kind": "completions",
+      "engine": "claude",
+      "model": "claude-opus-4-5",
+      "provider": "anthropic",
+      "status": "deprecated",
+      "sunset_date": "2027-01-22",
+      "replacement": "claude-opus-5-5",
+      "max_output_tokens": null,
+      "input_per_1m": "5.00",
+      "output_per_1m": "25.00"
+    }
+  ]
+}
+```
+
+- Prices are strings, as on `/v1/models`. A model with no price has null prices.
+- `python -m ai_api_unified_http.catalog` prints the same document with no key, no network and no running gateway.
+  Part 2's deploy check needs it.
+- `GET /v1/models` stays as it is.
+
+### 3. Muxxy keeps the gateway's catalog
+
+A new module, `src/meta_harness/config/catalog.py`, is where Muxxy learns which models it can run.
+
+- **Kept in one row.** A new table, `config.model_catalog`, has the columns `slot` (the primary key),
+  `service_version`, `library_version`, `document` and `read_at`. This part writes one row, `current`. Part 2 adds
+  `next`.
+- **Read by one pass.** The planner runs `passes.every("model catalog", ...)`: as it starts, then every hour. Its
+  `why`: the gateway sends no event when a deploy replaces it. A deploy swaps the gateway before it starts the new
+  planner, so each gateway update is read as soon as the planner leads. The read goes through
+  `remote.connect("gateway", ...)`.
+- **A bad answer never replaces a good one.** The pass keeps the last row when the gateway can't be reached or
+  refuses, or when the answer has no model of a kind that a job uses. The pass records its failure as every pass does.
+- **Each good answer updates `read_at`,** the same answer included. The page says when the list was last read once
+  that is more than a day ago.
+- **An event when it changes.** The pass emits `model_catalog_changed` (version 1: `service_version`,
+  `library_version`, `from_service_version`) when the document differs from the kept one. Its kinds of change are
+  `config` and `needs`, so open pages read again.
+- **Every reader that decides what may run asks this module.** `catalog.current()` gives the kept catalog, and each
+  process caches it by `read_at`. On a new deployment nothing is kept until the first read, and each reader still
+  works:
+
+| Reader | What it reads | With nothing kept |
+|---|---|---|
+| `config/ai_models.py` `known_for`, `known_for_tiers`, `known_classifiers` | What a job, tier or classifier may name | A save checks only that a name reads `<engine>:<model>`. The pickers say the list couldn't be read, and take a typed name |
+| `chatroom/model.py` `_valid` | Whether a model does the kind of work Agent Chat needs. One the catalog lacks passes | It checks the shape of the name and that people can hold a key for its provider |
+| `run_service/routing.py` `output_limit` | The most output a run may ask for (step 6) | The file's `default` |
+
+- **Agent Chat never stops for the catalog.** Its startup check reads the shipped order for shape alone, since a
+  service that doesn't start rolls back the whole deploy. A call reads the saved list first, and the shipped order
+  only when nothing is saved. Today it checks the shipped order before every call, so one bad shipped model would stop
+  chat for everyone.
+- **Other harnesses keeps the installed library** (`costs/compare.py`), for its picker and its prices. It compares
+  costs and runs no model. It needs the prices of cached reads, cache writes and long prompts, which this catalog
+  leaves out. `GET /v1/config/models` goes on serving it.
+- `GET /v1/config/embedding-models` and `/classifiers` answer from the kept catalog for pages opened before the
+  deploy. A later pull request removes them.
+- **Muxxy still decides which engines it uses for each kind.** One table in `catalog.py` holds them: `claude`,
+  `openai-responses` and `google-gemini` for text; `openai`, `google-gemini` and `voyage` for embeddings;
+  `openai-realtime` for speech; and every classification engine for classifiers. It ignores the other kinds.
+- **The page hides two classifier engines,** `openai` and `anthropic`, which reach the same models as
+  `openai-responses` and `bedrock`. So it shows each model once. A saved classifier that names one still works and
+  still saves.
+- **A text model with no price is never offered or accepted.** The gateway refuses a run whose cost it can't count.
+  Muxxy leaves those models out today too.
+
+The installed library still builds the router and its classifiers in the worker, and `check_tiers` still asks it
+whether a router loads. A classifier engine that only the gateway's newer library has is refused there, with the
+library's reason.
+
+### 4. One allowed list
+
+The `ai_models` document gets one top-level `allowed` list. The lists on `router`, on each tier and on each job go
+away.
+
+```json
+{
+  "allowed": ["claude:claude-opus-5-5", "openai-responses:gpt-6-sol", "openai:text-embedding-3-small", "openai-decisions"],
+  "router": {"classifier": {}, "tiers": []},
+  "jobs": {"plan": {"profile": "pi-plan", "models": ["claude:claude-opus-5-5"]}}
+}
+```
+
+- A name is `<engine>:<model>`, or a classifier engine alone, which runs its own default model. Allowing a name allows
+  it for each kind of work that model does.
+- An engine alone has no status and no price, so no rule about a retired model applies to it. The classifier engine
+  `none` needs no entry.
+- **A save is refused, with every reason, when:**
+  - a job, tier or classifier uses a model that is not allowed. "Plan a goal uses claude-opus-5-5, which is not an
+    allowed model. Allow it, or pick another."
+  - the save gives a job, tier or classifier a retired model it did not already use. "Report on work uses
+    claude-opus-4-1, which its provider no longer runs. Pick another. The gateway suggests claude-opus-5."
+  - a job uses an allowed model of the wrong kind, such as an embedding model for Plan a goal.
+  - the save adds a name to `allowed` that is retired or not in the catalog. An engine whose models the catalog can't
+    know, such as `openai-compatible`, takes any name.
+- **A retired model already in use never blocks another change.** A sysadmin who must turn off a job or drop a failing
+  provider can save that at once. So the check compares the document with the active version: `store.check` passes it
+  the active document. Make active is compared the same way, so it can't bring a retired model back.
+- **A model missing from the catalog is not retired.** The gateway runs a model its library doesn't list, and refuses
+  only a retired one. After an older gateway comes back, a model in use can be missing from its list. It keeps
+  working, and the page marks it "Not in the gateway's list".
+- A deprecated model can still be allowed and used, and the page marks it.
+- A retired model stays in `allowed` until a sysadmin removes it. The page marks it, and no picker offers it.
+- The other checks stay as they are, `one_provider` included.
+- **A model the gateway gains is offered, and never allowed by itself.** A new model can cost more, so a sysadmin
+  allows it.
+
+**Older versions.** `ai_models.upgraded` converts a document as it is read. The new list holds every model on any old
+list and every model in use, so nothing a sysadmin allowed is lost. It gets wider: a model allowed for one job can now
+be picked for any job of its kind. That runs nothing new, since only the ordered lists decide what runs. A job added
+to Muxxy later joins an older document with its default models, and those join `allowed` too.
+
+**Old and new code side by side.** The release before this one already reads a document with one top-level list and no
+others. It fills each job's list from the models that job uses. A rollback to it has two effects:
+
+- A model that is allowed and not used drops off the list at the next save, and a sysadmin allows it again.
+- That release knows only its installed library's models. While a job uses a newer one, such as Opus 5.6 on library
+  4.13.0, it refuses every save, and Agent Chat stops when its model is the newer one. The jobs themselves still run.
+  The sysadmin moves to an older model before a planned rollback, or changes that job in the same save after one.
+
+### 5. The page
+
+Configuration, AI models starts with **Allowed models**, above Models for each job.
+
+- One row for each provider, by name: Anthropic, Google, OpenAI, and any other the catalog has models for. Each row is
+  a searchable multi-select of that provider's models.
+- A classifier engine that can run its own default model is an option in its provider's row: "OpenAI Decisions, its
+  default model". The shipped classifier is one of these.
+- An engine whose models the catalog can't know has a row where the name is typed.
+- An option shows the model's name, what it does when that is not text (`embeddings`, `speech`, `classifier`), and its
+  price: "$4.00 in, $20.00 out per 1M tokens". A deprecated one adds "deprecated, stops working Jan 22, 2027". A
+  retired one is not offered.
+- A chosen model that is deprecated, retired or not in the gateway's list says so on its chip.
+- Under the rows: "Every job, tier and classifier below picks from these models."
+- The refusal reasons about the list show under it (`staging.ts` gains the target `allowed`).
+- The allowed lists on each job, each tier and the classifiers are gone. Every picker offers the allowed models that
+  can do its work.
+- A person who can read the page and not change it sees the same rows, read-only.
+
+`GET /v1/config/catalog` serves the kept catalog, its versions and `read_at`. It joins `OPEN_CONFIG`, as the lists it
+replaces are open to every user.
+
+Help's "For the sysadmin: AI models" (`console/src/features/help/topics.ts`) describes the one list.
+
+### 6. A model with no output limit of its own
+
+`config/output_limits.json` names a limit model by model. A model it leaves out gets 8,192 output tokens, which cuts a
+coding run short. Allowing a new model should not need a pull request, so `output_limit(engine, model)` answers, in
+order:
+
+1. The file's entry for the model, by its name without the engine.
+2. The catalog's `max_output_tokens` for that engine and model, and no more than a new `most` key in the file, 64000.
+3. The file's `default`, 8192, when the catalog gives none, or nothing is kept.
+
+`_limit_errors` checks `most` at startup with the other limits, and a bad one stops the service as they do.
+
+A run's spend limit is unchanged.
+
+## Order
+
+1. The library release.
+2. The gateway release that runs it.
+3. A pull request here that names that release in `deploy/vm/gateway.ref`, and adds `/v1/catalog` to `ROUTES` in
+   `deploy/gateway_image.sh` so the smoke check proves the image serves it.
+4. `catalog.py`, its table and its pass. The readers move to it.
+5. The one allowed list, the page and Help, in one pull request, since each needs the others.
+6. The output limit from the catalog.
+
+Steps 4 and 5 merge after step 3 has deployed. Step 6 can be its own pull request after step 4.
+
+Paths: src/meta_harness/config, src/meta_harness/chatroom/model.py, src/meta_harness/run_service/routing.py,
+src/meta_harness/run_service/fake_gateway.py, src/meta_harness/planner/service.py, src/meta_harness/events/types.py,
+src/meta_harness/access_levels.py, config/output_limits.json, console/src/features/config,
+console/src/features/help/topics.ts, deploy/gateway_image.sh, deploy/vm/gateway.ref, tests
+
+## What this does not change
+
+- Which model any job runs. The ordered lists stay as saved.
+- Whose keys pay, and which keys a person must give.
+- What a person picks in Settings: they still choose from the models the coding tiers name.
+- The library version Muxxy pins.
+
+## Tests
+
+The gateway is a fake. Tests read a recorded catalog that a fixture keeps in the table, and the fake gateway of the
+zero-cost check serves the same one.
+
+- The pass keeps a new catalog and emits the event once. The same answer again emits nothing and moves `read_at`. An
+  unreachable gateway, a refusal, and an answer with no embedding model each leave the kept row as it was.
+- A save that adds a retired model, uses a model that is not allowed, or uses one of the wrong kind is refused, and
+  the reason names the job. A deprecated model saves.
+- With a retired model already in use, a save that changes another job passes. A save that adds the retired model to
+  another job doesn't. Make active on a version that used it is refused.
+- A model in use that the catalog lacks refuses nothing. A model added to `allowed` that the catalog lacks is refused.
+- The shipped document saves unchanged, its classifier with no model included.
+- A document from each earlier shape (one list, and a list for each job) reads with every model it allowed or used,
+  and saves with no reason.
+- A document that lacks a job Muxxy added later reads with that job's default models allowed.
+- A document in the new shape passes the check of the release before this one: a recorded copy of that release's
+  `upgraded` reads it.
+- With nothing kept, a save with well-formed names passes, the pickers take a typed name, and Agent Chat starts and
+  answers.
+- With a shipped Agent Chat model retired, chat starts, and answers on a saved list that is good.
+- `output_limit` answers the file's entry, then the catalog's limit cut to `most`, then the default. A bad `most`
+  stops the service at startup and names the setting.
+- A guard test fails any module that imports `ai_api_unified.pricing` or reads `/v1/catalog`, except `catalog.py`, and
+  `config/models.py` and `costs/compare.py` for Other harnesses.
+- Console: the rows group by provider, a job's picker offers only allowed models of its kind, a retired or unpriced
+  model is never offered, and no per-job allowed list is drawn.
