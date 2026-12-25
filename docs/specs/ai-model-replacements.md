@@ -10,8 +10,8 @@ Sunsetted means the sunset date has passed (`overdue`) or the provider has withd
 
 ## Why
 
-- **Nothing in Muxxy says a model is going away.** The gateway knows each model's status, sunset date and replacement.
-  The console draws none of them.
+- **Nothing in Muxxy says a model is going away.** The console doesn't show the status, sunset date or suggested
+  replacement from Part 1's catalog.
 - **Replacing a model by hand is slow and easy to get half right.** One model can be in several jobs, several tiers
   and the classifiers.
 - **Shipped settings go stale too.** The files in `config/` name the models a new deployment starts with. No check

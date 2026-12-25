@@ -30,68 +30,19 @@ provider still serves it come from the HTTP Gateway, the service that makes the 
   treats a priced model with an output price as a coding model. The library states no kind, so a video model priced
   by the token would show up as a coding model.
 
-## What the gateway serves today
+## What Muxxy needs before it can switch
 
-`GET /v1/models?engine=` gives a model's status, sunset date, replacement and price. It is not enough for this:
+The image Muxxy pins today lists text models one engine at a time. Its list can omit a retired model.
+Muxxy needs a release with a complete catalog before it can use that catalog to check saves.
 
-- It takes one engine for each call, builds that engine's client, and for Gemini calls Google.
-- It covers text models only: no embeddings, classifiers or speech.
-- Its `catalog` holds only the names the engine lists as usable. OpenAI's list leaves out retired models, so a model
-  disappears when Muxxy most needs its replacement.
+The planner reads `GET /v1/catalog`. It uses the provider, engine and model name, each kind of work the model
+can do, input and output prices, status, sunset date and suggested replacement. It needs retired entries too.
+For classifiers it also reads the engine's default and whether the engine lists its models.
+The checks in Part 2 need the same catalog from an image without calling a provider.
 
 ## What we want
 
-### 1. The library says what each model does
-
-In the `ai-api-unified` repo:
-
-- `AIModelInfo` gains `kinds`: what the model does, in the library's own words for a capability, such as
-  `completions`, `embeddings`, `classification` and `speech_to_speech`.
-- A public function, `model_catalog()`, returns one entry for each kind, engine and model the registry knows, retired
-  ones included. It reads the registry only. It builds no client, needs no key and makes no call.
-- A text model that a classifier engine can use has an entry for each kind, under the engine that runs it. So
-  `claude:claude-haiku-5-5` is listed for `completions` and for `classification`.
-- Each entry's `replacement` is a model of the same engine and kind, or none. When that model is replaced too, the
-  entry names the last one in the chain.
-- It also returns each engine with its provider, its kind, its default model, and whether the registry knows its
-  models. For `openai-compatible` it doesn't: the server behind it decides.
-- A library test fails when a registry entry has no kind.
-
-### 2. The gateway serves the whole catalog
-
-In the `ai-api-unified-http` repo:
-
-- `GET /v1/catalog`, signed like every other route, answers what `model_catalog()` returns:
-
-```json
-{
-  "service_version": "<the gateway's version>",
-  "library_version": "<its library's version>",
-  "engines": [
-    {"kind": "completions", "engine": "claude", "provider": "anthropic", "default_model": "<name>", "lists_models": true}
-  ],
-  "models": [
-    {
-      "kind": "completions",
-      "engine": "claude",
-      "model": "claude-opus-4-5",
-      "provider": "anthropic",
-      "status": "deprecated",
-      "sunset_date": "2027-01-22",
-      "replacement": "claude-opus-5-5",
-      "input_per_1m": "5.00",
-      "output_per_1m": "25.00"
-    }
-  ]
-}
-```
-
-- Prices are strings, as on `/v1/models`. A model with no price has null prices.
-- `python -m ai_api_unified_http.catalog` prints the same document with no key, no network and no running gateway.
-  Part 2's check of the shipped files needs it.
-- `GET /v1/models` stays as it is.
-
-### 3. Muxxy keeps the gateway's catalog
+### 1. Muxxy keeps the gateway's catalog
 
 A new module, `src/meta_harness/config/catalog.py`, is where Muxxy learns which models it can run.
 
@@ -144,7 +95,7 @@ That check does not import `ai_api_unified.pricing`. `classifiers.py` stops read
 `known_classifiers` reads the catalog. A classifier engine that only the gateway's newer library has is refused when
 the router loads, with the library's reason.
 
-### 4. One allowed list
+### 2. One allowed list
 
 The `ai_models` document gets one top-level `allowed` list. The lists on `router`, on each tier and on each job go
 away.
@@ -211,7 +162,7 @@ others. It fills each job's list from the models that job uses. A rollback to it
   4.13.0, it refuses every save, and Agent Chat stops when its model is the newer one. The jobs themselves still run.
   The sysadmin moves to an older model before a planned rollback, or changes that job in the same save after one.
 
-### 5. The page
+### 3. The page
 
 Configuration, AI models starts with **Allowed models**, above Models for each job. The page lists only the kinds
 Muxxy uses. A video model, or any other kind, is not on it.
@@ -252,14 +203,10 @@ list, and that each required kind keeps one model.
 
 ## Order
 
-1. The library release.
-2. The gateway release that runs it.
-3. A pull request here that names that release in `deploy/vm/gateway.ref`, and adds `/v1/catalog` to `ROUTES` in
+1. Pin an image with the complete catalog in `deploy/vm/gateway.ref`. Add `/v1/catalog` to `ROUTES` in
    `deploy/gateway_image.sh` so the smoke check proves the image serves it.
-4. `catalog.py`, its table and its pass. The readers move to it.
-5. The one allowed list, the page and Help, in one pull request, since each needs the others.
-
-Steps 4 and 5 merge after step 3 has deployed.
+2. Once that image is running, add `catalog.py`, its table and its pass. Move the readers to it.
+3. Ship the one allowed list, the page and Help together, since each needs the others.
 
 Paths: src/meta_harness/config, src/meta_harness/chatroom/model.py, src/meta_harness/run_service/fake_gateway.py,
 src/meta_harness/planner/service.py, src/meta_harness/events/types.py, src/meta_harness/access_levels.py,
