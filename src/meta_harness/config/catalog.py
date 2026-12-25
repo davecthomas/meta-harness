@@ -124,7 +124,8 @@ def _model(entry: _Entry, use: _Use, engine: str, kind: str) -> Model:
         input_per_1m=str(incoming) if incoming is not None else None,
         output_per_1m=str(outgoing) if outgoing is not None else None,
         hidden=kind == "classification" and engine in ALIASES,
-        selectable=entry.status != "retired",
+        selectable=entry.status != "retired"
+        and (kind != "completions" or (incoming is not None and outgoing is not None)),
     )
 
 
@@ -159,12 +160,7 @@ def parse(document: Any, read_at: datetime | None = None) -> Catalog:
                 if not source or source.provider != entry.provider:
                     raise BadCatalog(f"The gateway lists {entry.model} without a matching {engine} engine.")
                 row = _model(entry, use, engine, kind)
-                if (
-                    kind == "completions"
-                    and row.status != "retired"
-                    and (row.input_per_1m is None or row.output_per_1m is None)
-                ):
-                    continue
+                # Keep unpriced text visible to alerts, but never offer it through a second use as a classifier.
                 seen.add(kind)
                 if old := models.get(row.name):
                     if kind in old.kinds:

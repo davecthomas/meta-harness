@@ -173,10 +173,18 @@ first versions.
   browser that blocks storage opens the first tab, with no error.
 - `ai_models` holds every model and the `router` section. Services take the coding tiers from it, not from `tiers`, so a
   save or rollback of `tiers` is refused (409) while `ai_models` has a router, and says to save in AI models.
-- The classifiers, each coding tier and each other AI job have their own `allowed` list (`config/ai_models.py`). A save
-  is refused if one of them uses a model outside its list, or a list has a model the library doesn't know for that
-  work. An older version's single list is converted when read. Each new list gets the models already in use there.
-  The router that services read has no `allowed` lists.
+- The planner reads `GET /v1/catalog` when it takes the lead, then hourly. Until it has a complete answer it tries
+  every minute. `config/catalog.py` keeps the last complete answer in `config.model_catalog`. A changed answer
+  sends `model_catalog_changed`. Other harnesses still compares prices from the installed library.
+- Jobs, coding tiers and classifiers pick from one `allowed` list (`config/ai_models.py`). Older lists and the models
+  in use become that list on read. Only the order saved for each job decides what runs. A save, rollback or
+  replacement cannot remove the last usable text model, embedding model, voice model or classifier. It cannot
+  give a retired model a new use. A missing name or a passed sunset date alone does not mean a model has retired.
+- The same pass checks the models in use even after a failed read. When a provider deprecates a model, its sunset
+  passes or it retires, `config/model_alerts.py` sends `model_standing_changed` to the event service before recording
+  what it told sysadmins in `config.model_told`. Sysadmins get an Inbox notice and, from 30 days before sunset
+  or on retirement, a need. In AI models they choose which replacements to make. `config/replacements.py` checks
+  them against the latest version under its lock and `config/store.py` saves one version for the whole change.
 - Each save runs the startup checks of the service that reads it. A refusal lists every reason. Every candidate and
   reviewer pair needs an existing profile. A profile that is in use cannot be removed.
 - A saved version is active at once and records `config_changed` with who saved it. Routing uses the
@@ -3309,8 +3317,8 @@ bytes, and everything else as the gateway's frames.
   last report comes with its `session.ended` frame, and leaving a conversation asks for it and waits up to five
   seconds. A conversation whose socket is lost keeps what was recorded and loses the cost since its last report.
 - **The model** is the AI models job "Talk with Muxxy" (`config/ai_models.py`). It takes one model, since a
-  conversation cannot move to another model halfway. It picks from the models that take and give speech
-  (`speech_catalog` in `config/models.py`): the library's own list, for the providers a user can hold a key for.
+  conversation cannot move to another model halfway. It picks from allowed models that take and give speech
+  through an engine Muxxy supports (`config/catalog.py`).
   No coding tier and no other job is offered one. `config/planner.json` ships the job with
   `openai-realtime:gpt-realtime-2.1`. A models document with no entry for the job uses that one, and one that
   lists no model for it turns talking off.
