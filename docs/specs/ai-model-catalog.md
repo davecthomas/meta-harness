@@ -1,8 +1,5 @@
 # Global AI catalog: one list of the models Muxxy may use
 
-Part 1 of 2. [AI model deprecation alerts and replacements](ai-model-replacements.md) is Part 2 and needs this built
-first.
-
 A sysadmin sees every provider, and every model of a kind Muxxy uses. Muxxy uses text, embeddings, speech and
 classifiers. It leaves the other kinds out.
 

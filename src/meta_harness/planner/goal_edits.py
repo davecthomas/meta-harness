@@ -5,7 +5,7 @@
     GET /v1/goals/{id}/change   what a save of this change does to the goal's tasks, issues and plan
 
 The Change goal page shows the answer first. `what_happens` is the one function that decides: the save
-(docs/specs/change-goal-save.md) calls it too, so the page never says one thing while the save does another. It
+(planner/goal_save.py) calls it too, so the page never says one thing while the save does another. It
 reads only: it changes no row, records no event and calls no model.
 """
 

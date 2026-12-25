@@ -1,5 +1,4 @@
-"""A change that a stopped task waits for reaches that task at once, and no task that waits for another one
-(docs/specs/actions-that-fix-the-cause.md, How a change reaches a stopped task).
+"""A change that a stopped task waits for reaches that task at once, and no task that waits for another one.
 
 Each test here has the timer far away: a turn runs only for the event given."""
 

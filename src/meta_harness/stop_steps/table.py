@@ -1,5 +1,4 @@
-"""The table of failures: each reading of a stop, the condition it falls in, and the steps that act on it in order
-(docs/specs/actions-that-fix-the-cause.md, The table).
+"""The table of failures: each reading of a stop, the condition it falls in, and the steps that act on it in order.
 
 `reading` says what a stop's whole record reads as, and `row` gives the row of that reading. What stands in the way of a
 row's steps, such as a budget with no room, is `decide`'s. A new cause is a row here.

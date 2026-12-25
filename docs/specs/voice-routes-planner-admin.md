@@ -1,6 +1,6 @@
 # The planner's people, keys and health routes say what they do
 
-Part of `docs/specs/voice-everywhere.md`. Needs `docs/specs/voice-routes-declared.md` built first.
+Part of `docs/specs/voice-everywhere.md`. A route declares its words with `src/meta_harness/spoken.py`.
 
 ## Why
 
@@ -23,6 +23,7 @@ before Muxxy can find it by voice. Most are a sysadmin's, so this is where the r
   refuse a title that fits none or several, with those that fit.
 - **Secrets are never spoken.** A route that takes a key, a token or a password is `Unspoken`: a person must not
   read a secret aloud, and the planner keeps no words of a conversation. Its reason names the page to use.
+- **`GET /v1/payer`** (`user_keys_api.py`) is `Unspoken`: only Muxxy's services call it, to learn who pays for a task.
 - **Sign-in and public pages** (`public_pages.py`) are `Unspoken`: a conversation needs a signed-in person.
 - This spec empties `tests/spoken_waiting/planner_admin.txt` and deletes it.
 

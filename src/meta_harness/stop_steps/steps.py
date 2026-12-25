@@ -1,5 +1,5 @@
 """Each step a stopped task may take next: what it changes, who may press it, where its run starts and the request that
-does it (docs/specs/actions-that-fix-the-cause.md, Steps).
+does it.
 
 A step says nothing about when it helps. That is the table's (stop_steps/table.py) and decide's. The names of the steps
 are also what a stop's record says answered it (stop_steps/stops.py). This module imports nothing of Muxxy.

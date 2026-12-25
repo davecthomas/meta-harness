@@ -4183,10 +4183,9 @@ class RunTask:
     def _may_step_up(
         self, request: RunTaskInput, prepared: PreparedRun, route_result: RouteResult | None, candidate: Candidate
     ) -> bool:
-        """Whether a task's coding run may stop at its turn checkpoint and hand its work to the tier above
-        (docs/specs/run-step-up.md): once a workflow, for a routed run on one of its route's own pairs, when the
-        route found a tier above with a different first model, under the task's own max_tier. Not a planning or smoke
-        task. A workflow from before own_ceiling was sent keeps its ceiling, which may be a person's."""
+        """Whether a task's coding run may stop at its turn checkpoint and hand its work to the tier above: once a
+        workflow, for a routed run on one of its route's own pairs, when the route found a tier above with a different
+        first model, under the task's own max_tier. Not a planning or smoke task. A workflow from before own_ceiling was sent keeps its ceiling, which may be a person's."""
         if self._stepped_up or prepared.pinned or route_result is None or not self._task_id:
             return False
         if request.task_type in ("plan", "smoke") or not route_result.above or not route_result.above_candidates:

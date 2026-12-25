@@ -1,4 +1,4 @@
-"""A task's coding run still going at its turn checkpoint hands its work to the tier above (docs/specs/run-step-up.md).
+"""A task's coding run still going at its turn checkpoint hands its work to the tier above.
 
 The route names the tier above and its models. A run that may step up is told so (HarnessRequest.step_up), and the
 run activity turns that into the harness's turn checkpoint from the Advanced settings. A run that ends `step_up` has
