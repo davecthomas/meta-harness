@@ -5428,5 +5428,77 @@
       "from_state"
     ],
     "additionalProperties": true
+  },
+  "model_catalog_changed v1": {
+    "additionalProperties": true,
+    "properties": {
+      "from_service_version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "library_version": {
+        "type": "string"
+      },
+      "service_version": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "service_version",
+      "library_version",
+      "from_service_version"
+    ],
+    "type": "object"
+  },
+  "model_standing_changed v1": {
+    "additionalProperties": true,
+    "properties": {
+      "model": {
+        "type": "string"
+      },
+      "replacement": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "standing": {
+        "enum": [
+          "deprecated",
+          "overdue",
+          "retired"
+        ]
+      },
+      "sunset_date": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "used_by": {
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "type": "array"
+      },
+      "was": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "model",
+      "standing",
+      "was",
+      "sunset_date",
+      "replacement",
+      "used_by"
+    ],
+    "type": "object"
   }
 }

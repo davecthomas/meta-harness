@@ -390,6 +390,7 @@ INPUTS = {
     ),
     "which outside systems are down, which holds work apart as waiting": ("outside_observed",),
     "the settings each service fell back from": ("settings_checked",),
+    "which models need replacing, and their notices": ("model_catalog_changed", "model_standing_changed"),
     # Which of them an open goal holds is the goal's issues above.
     "the issues Muxxy filed that no open goal holds and could not move to their pick-up status": (
         "filed_issue_pickup",
