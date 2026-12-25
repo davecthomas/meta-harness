@@ -289,6 +289,8 @@ export interface TookIn {
 
 export interface IssueLink {
   ref: string;
+  // A person picked it for the goal by hand; false for one the goal's label took in.
+  picked?: boolean;
   // Why the planner chose the issue's repo, for an issue that named none.
   repo_reason?: string | null;
   task_id: string | null;
