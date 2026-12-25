@@ -29,32 +29,39 @@ export type GoalSpec = { name: string; text: string; source?: "file" | "upload";
 
 type From = "repo" | "issue" | "upload";
 
-// What a goal of a type does, up to the stage it stops after: the words for its box and its page's heading. stages:
-// the goal's own stages, which lack Review and Improve for a document goal from before them. Null for a type this
-// console does not know.
-export function goalTypeTitle(type: string, stop: Stage | null | undefined, stages?: Stage[]): string | null {
+// What a goal of a type does, up to the stage it stops after, and what it does it to in general words: its box's title
+// joins the two, and its page's heading names the document, label, issues or pull request in place of `what`
+// (GoalHeading.tsx). stages: the goal's own stages, which lack Review and Improve for a document goal from before
+// them. Null for a type this console does not know.
+export function goalTypeWords(type: string, stop: Stage | null | undefined, stages?: Stage[]): { does: string; what: string } | null {
   switch (type) {
     case "spec": {
       const reviews = !stages || stages.includes("review");
-      if (stop === "review") return "Review a document";
-      if (stop === "improve") return "Review and improve a document";
-      if (stop === "plan") return reviews ? "Review, improve, and plan from a document" : "Plan from a document";
-      return reviews ? "Review, improve, plan, and build from a document" : "Plan and build from a document";
+      if (stop === "review") return { does: "Review", what: "a document" };
+      if (stop === "improve") return { does: "Review and improve", what: "a document" };
+      if (stop === "plan") return { does: reviews ? "Review, improve, and plan from" : "Plan from", what: "a document" };
+      return { does: reviews ? "Review, improve, plan, and build from" : "Plan and build from", what: "a document" };
     }
     case "pull_request":
-      if (stop === "comment") return "Review a pull request";
-      return stop === "merge" ? "Review, fix, and merge a pull request" : "Review and fix a pull request";
+      if (stop === "comment") return { does: "Review", what: "a pull request" };
+      return { does: stop === "merge" ? "Review, fix, and merge" : "Review and fix", what: "a pull request" };
     case "watch":
-      return "Watch a label";
+      return { does: "Watch", what: "a label" };
     case "self_healing":
-      return "Self-healing system";
+      return { does: "Self-healing system", what: "" };
     case "issues":
-      return stop === "plan" ? "Plan existing issues" : "Plan and build existing issues";
+      return { does: stop === "plan" ? "Plan" : "Plan and build", what: "existing issues" };
     case "describe":
-      return stop === "plan" ? "Plan from a description" : "Plan and build from a description";
+      return { does: stop === "plan" ? "Plan from" : "Plan and build from", what: "a description" };
     default:
       return null;
   }
+}
+
+// The same words as one title.
+export function goalTypeTitle(type: string, stop: Stage | null | undefined, stages?: Stage[]): string | null {
+  const words = goalTypeWords(type, stop, stages);
+  return words && `${words.does} ${words.what}`.trim();
 }
 
 // What the goal does with the document, up to the stage it stops after: its box's title.
