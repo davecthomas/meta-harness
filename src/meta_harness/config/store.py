@@ -492,23 +492,20 @@ def _insert(
     rolled_back_from: int | None,
 ) -> dict[str, Any]:
     conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"config:{kind}",))
-    (latest,) = conn.execute(
+    [(latest,)] = conn.execute(
         "SELECT coalesce(max(version), 0) FROM config.config_version WHERE kind = %s", (kind,)
-    ).fetchone()
+    ).fetchall()
     version = latest + 1
-    conn.execute(
-        "INSERT INTO config.config_version (kind, version, document, edited_by, note, origin, rolled_back_from) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+    [row] = conn.execute(
+        "INSERT INTO config.config_version AS v (kind, version, document, edited_by, note, origin, rolled_back_from) "
+        f"VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING {COLUMNS}",
         (kind, version, Jsonb(document), who, note, origin, rolled_back_from),
-    )
+    ).fetchall()
     conn.execute(
         "INSERT INTO config.active (kind, version) VALUES (%s, %s) "
         "ON CONFLICT (kind) DO UPDATE SET version = EXCLUDED.version, changed_at = now()",
         (kind, version),
     )
-    row = conn.execute(
-        f"SELECT {COLUMNS} FROM config.config_version v WHERE v.kind = %s AND v.version = %s", (kind, version)
-    ).fetchone()
     return _row(conn, row)
 
 
