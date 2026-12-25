@@ -20,6 +20,8 @@ ENGINES: dict[str, tuple[str, set[str] | None]] = {
     "classification": ("classification", None),
 }
 ALIASES = {"openai", "anthropic"}
+# Most urgent first, for both the replacement panel and sysadmin notices.
+STANDINGS = ("retired", "overdue", "deprecated")
 Name = Annotated[str, Field(min_length=1, pattern=r"^\S+$")]
 Price = Annotated[Decimal, Field(ge=0, allow_inf_nan=False)]
 
