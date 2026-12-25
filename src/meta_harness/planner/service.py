@@ -243,7 +243,7 @@ from meta_harness.health import store as health_store
 from meta_harness.health import settings as health_settings
 from meta_harness.tasks import kinds as task_kinds
 from meta_harness.tasks.client import TaskApiError, TaskClient
-from meta_harness import spend
+from meta_harness import spend, spoken
 
 log = logging.getLogger("meta_harness.planner")
 
@@ -4329,5 +4329,6 @@ def create_app(
             return cost_facts.task_facts(conn, found, ends)
 
     app.state.harvest_costs = costs_api.register(app, operator, events, tasks, goal_or_none, task_facts)
+    spoken.register(app, "planner")
 
     return app

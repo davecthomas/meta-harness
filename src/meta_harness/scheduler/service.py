@@ -53,7 +53,7 @@ from meta_harness.scheduler import admission as admission_module
 from meta_harness.scheduler import drain, servers, slots
 from meta_harness.scheduler.admission import Admission
 from meta_harness.scheduler.client import WHY_CHARS
-from meta_harness import clients, db
+from meta_harness import clients, db, spoken
 
 log = logging.getLogger("meta_harness.scheduler")
 
@@ -206,6 +206,8 @@ def create_app(
     @app.post("/v1/slots/{run_id}/release")
     def give_a_slot_back(run_id: str, body: SlotReleaseIn, who: str = Depends(operator)) -> dict:
         return {"released": slots.release(run_id, body.sandbox_peak_bytes, body.database_peak_bytes)}
+
+    spoken.register(app, "scheduler")
 
     return app
 
