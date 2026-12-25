@@ -27,6 +27,10 @@ def test_engine_prices_and_uses_are_kept_together(model_catalog):
     assert decisions.kinds == ("classification",)
     assert decisions.output_per_1m == "0"
     assert rows["openai-decisions"].model == ""
+    assert rows["openai-decisions"].served()["default_model"] == "gpt-6-luna"
+    assert rows["openai-decisions"].input_per_1m == decisions.input_per_1m
+    assert rows["openai-decisions"].output_per_1m == "0"
+    assert rows["claude"].default_model == "claude-opus-5"
     assert rows["openai:gpt-6-luna"].hidden
     assert rows["anthropic:deepseek.v3.2"].hidden
     assert not rows["bedrock:deepseek.v3.2"].hidden

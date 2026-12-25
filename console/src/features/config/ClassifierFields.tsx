@@ -2,6 +2,7 @@ import { Group, Stack, Text } from "@mantine/core";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
 import type { Entry } from "./catalog";
+import { useModelLabels, useModelSelection } from "./ModelSelection";
 
 export interface ClassifierList {
   engines: { engine: string; models: string[]; allowDefault: boolean }[] | null;
@@ -71,9 +72,14 @@ export function ClassifierFields(props: {
   onModel: (model: string) => void;
 }) {
   const { engines, error } = props.list;
+  const select = useModelSelection();
+  const labels = useModelLabels();
   const chosen = engines?.find((e) => e.engine.toLowerCase() === props.engine.trim().toLowerCase());
+  const engineName = chosen?.engine ?? props.engine;
+  const describe = (model: string) => labels.get(`${engineName}:${model}`) ?? model;
   const noEngine = !props.engine.trim();
   const models = engines === null ? null : chosen?.models ?? [];
+  const defaultLabel = chosen?.allowDefault ? labels.get(engineName) : undefined;
   const pickEngine = (engine: string) => {
     if (routesWithoutClassifier(engine)) return props.onEngine(engine, "");
     // Clearing the engine while the list is read: the library's default engine cannot be listed, so the
@@ -81,11 +87,12 @@ export function ClassifierFields(props: {
     if (!engine.trim() && engines !== null) return props.onEngine("", "");
     const offered = engines?.find((e) => e.engine === engine)?.models ?? [];
     const keep = !props.model || engines === null || offered.some((m) => m.toLowerCase() === props.model.toLowerCase());
-    props.onEngine(engine, keep ? props.model : "");
+    const model = keep ? props.model : "";
+    select([model ? `${engine}:${model}` : engine], () => props.onEngine(engine, model));
   };
   return (
-    <Stack gap={4}>
-      <Group gap="lg" wrap="wrap" align="flex-start">
+    <Stack gap={4} style={{ flex: "1 1 11rem", containerType: "inline-size" }}>
+      <Group className="classifier-fields" gap="xs" align="flex-start">
         <Group gap={6} wrap="nowrap" align="flex-start">
           <Text size="xs" c="dimmed" mt={4}>Engine</Text>
           <PickedName
@@ -96,6 +103,8 @@ export function ClassifierFields(props: {
             strict
             empty="the default engine"
             known={engines?.map((e) => e.engine) ?? null}
+            said={(engine) => engines?.some((e) => e.engine === engine && e.allowDefault) && labels.has(engine)
+              ? `${engine} · ${labels.get(engine)}` : engine}
             unreadable={error}
             testId="classifier-engine-unknown"
             changed={props.engineChanged}
@@ -125,20 +134,27 @@ export function ClassifierFields(props: {
               readOnly={props.readOnly}
               onModel={props.onModel}
             />
+          ) : defaultLabel && !props.model && !models?.length ? (
+            <Text size="sm">{defaultLabel}</Text>
           ) : (
             <PickedName
               label="Classifier model"
               what="model"
               where={`Engine ${chosen?.engine ?? props.engine}`}
               value={props.model}
-              empty={chosen && !chosen.allowDefault ? "pick a model" : "the engine's default"}
+              shown={describe(props.model)}
+              said={describe}
+              empty={chosen && !chosen.allowDefault ? "pick a model" : labels.get(engineName) ?? "the engine's default"}
               known={models}
               strict
               unreadable={error}
               testId="classifier-model-unknown"
               changed={props.modelChanged}
               readOnly={props.readOnly}
-              onCommit={(model) => model || !chosen || chosen.allowDefault ? props.onModel(model) : "Pick an allowed model or allow this engine's default first."}
+              onCommit={(model) => {
+                if (!model && chosen && !chosen.allowDefault) return "Pick an allowed model or allow this engine's default first.";
+                select([model ? `${engineName}:${model}` : engineName], () => props.onModel(model));
+              }}
             />
           )}
         </Group>

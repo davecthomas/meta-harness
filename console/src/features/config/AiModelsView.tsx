@@ -12,6 +12,7 @@ import { classifierList } from "./ClassifierFields";
 import { changed, Reasons, type Staging } from "./ConfigViews";
 import { ModelField } from "./ModelField";
 import { CHAT_WARNING, CODING_HELP, ModelHelp, modelLabel } from "./ModelHelp";
+import { ModelSelection, useModelLabels } from "./ModelSelection";
 import { Replacements } from "./Replacements";
 import { jobReasonTargets, move } from "./staging";
 import { TiersView } from "./TiersView";
@@ -29,6 +30,7 @@ function JobModels({ job, staging: s, offered, profiles }: {
   job: AiModelJob; staging: Staging; offered: string[] | null; profiles: string[];
 }) {
   const [open, setOpen] = useState(false);
+  const labels = useModelLabels();
   const mine: { models?: string[]; profile?: string } = s.document.jobs?.[job.key] ?? {};
   const models = mine.models ?? [];
   const was: string[] = s.original.jobs?.[job.key]?.models ?? [];
@@ -56,13 +58,14 @@ function JobModels({ job, staging: s, offered, profiles }: {
       </Group>
       {!job.fallback && <Text size="sm" c="dimmed">{NO_FALLBACK}</Text>}
       {open && <Text size="sm">{job.does}</Text>}
+      {open && !job.fallback && labels.has(models[0]) && <Text size="sm">{labels.get(models[0])}</Text>}
       {open && job.fallback && <>
         {job.many && <Group gap={4}><Text size="sm" c="dimmed">First choice and fallbacks</Text><ModelHelp about={`Fallback order for ${job.name}`}>{ORDER}</ModelHelp></Group>}
         {models.map((model, i) => {
           const position = number(i + 1);
           const where = `model ${position} of ${job.name}`;
           return (
-            <Group key={i} gap="sm" align="center" maw={640}>
+            <Group key={i} gap="sm" align="center" maw={880}>
               <Text size="sm" fw={600} w={18} ta="right">{position}.</Text>
               <div style={{ flex: "1 1 13rem", minWidth: 0 }}>
                 <ModelField
@@ -142,7 +145,7 @@ export function AiModelsView({ staging: s, profileTools, version, resolveEdits }
   };
 
   return (
-    <div className="model-settings">
+    <ModelSelection catalog={catalog}>
       {failed && <Text size="sm" c="dimmed">The jobs could not be listed ({failed}). {READS_AGAIN}</Text>}
       {/* With no job rows, a refused save's reasons about jobs would show nowhere: they show here instead. */}
       {!page && <Reasons reasons={jobReasonTargets().flatMap((target) => s.reasons(target))} />}
@@ -160,6 +163,6 @@ export function AiModelsView({ staging: s, profileTools, version, resolveEdits }
       <SectionTitle>{modelLabel("Coding tiers and classifiers", `Classifiers choose a tier for each task. Allow models above before adding them here. ${CODING_HELP}`)}</SectionTitle>
       <TiersView staging={router} profiles={profiles} models={catalog ? choices(selected.filter(hasCodingLimit), "completions") : null}
         classifiers={catalog ? classifierList(selected) : { engines: null, error: catalogRead.error }} />
-    </div>
+    </ModelSelection>
   );
 }

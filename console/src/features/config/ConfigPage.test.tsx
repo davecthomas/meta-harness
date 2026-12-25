@@ -84,7 +84,7 @@ test("the AI models tab lays out each tier with its thinking level and its candi
   expect(screen.getByText("Try the next tier up")).toBeTruthy();
   const tier = within(screen.getByTestId("tier-standard"));
   expect(tier.getByText("pi-lean")).toBeTruthy();
-  expect(tier.getAllByText("claude:claude-sonnet-5").length).toBeGreaterThan(0);
+  expect(tier.getByText("Anthropic · claude-sonnet-5 · No price listed")).toBeTruthy();
   expect(screen.queryByLabelText("Allowed models of standard")).toBeNull();
   expect(await screen.findByLabelText("Allowed models")).toBeTruthy();
   expect(screen.getByRole("tab", { name: /Harness profiles/ })).toBeTruthy();
@@ -109,7 +109,7 @@ test("an edit in place is staged and marked, and Review and save saves every cha
   expect(saved).toHaveLength(0);
 
   fireEvent.click(screen.getByRole("button", { name: "Edit Model 1 in standard" }));
-  fireEvent.click(await screen.findByRole("option", { name: "openai-responses:gpt-6-sol", hidden: true }));
+  fireEvent.click(await screen.findByRole("option", { name: "OpenAI · gpt-6-sol · No price listed", hidden: true }));
   expect(await screen.findByText("2 changes not saved yet")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Review and save" }));
@@ -284,6 +284,65 @@ test("the first catalog read enables a typed draft and Make active without losin
   expect(screen.getByTestId("staged-bar")).toBeTruthy();
   expect(saved).toEqual([]);
   expect(rolledBack).toEqual([]);
+});
+
+test("unchecking a model in use offers one replacement for the draft and keeps other edits for review", async () => {
+  const save = vi.fn(() => respond({}));
+  stub(save);
+  const serve = globalThis.fetch;
+  const old = "claude:claude-sonnet-5";
+  const next = "openai-responses:gpt-6-sol";
+  const allowed = ["openai-decisions", old];
+  const draft = { ...MODELS, allowed, router: { ...TIERS, on_exhausted: "fail" }, jobs: { plan: { models: [old] } } };
+  const replaced = { ...draft, allowed: ["openai-decisions", next], jobs: { plan: { models: [next] } },
+    router: { ...draft.router, tiers: [{ ...TIERS.tiers[0], models: [`harness:pi-lean/${next}`] }] } };
+  const preview = vi.fn((body: { replacement?: string }) => respond(body.replacement ? { document: replaced } : { choices: [next] }));
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/config/ai_models") return respond({ ...VERSION, document: { ...MODELS, allowed, jobs: draft.jobs } });
+    if (url === "/v1/config/ai-models/preview") return preview(JSON.parse(String(init?.body)));
+    return serve(url, init);
+  });
+  renderPage();
+  await stageOneChange();
+  fireEvent.click(screen.getByLabelText("Expand Anthropic"));
+  const box = screen.getByLabelText(old) as HTMLInputElement;
+  fireEvent.click(box);
+  const dialog = within(await screen.findByRole("dialog", { name: "This model is in use" }));
+  expect(dialog.getByText(/Plan a goal, tier standard/)).toBeTruthy();
+  expect(box.checked).toBe(true);
+  const pick = await dialog.findByRole("combobox", { name: "Replace with" });
+  expect(preview).toHaveBeenCalledWith({ model: old, document: draft });
+  const apply = dialog.getByRole("button", { name: "Replace everywhere" }) as HTMLButtonElement;
+  expect(apply.disabled).toBe(true);
+  fireEvent.focus(pick);
+  fireEvent.change(pick, { target: { value: "gpt" } });
+  fireEvent.click(await dialog.findByRole("option", { name: "OpenAI · gpt-6-sol · No price listed · Adds to allowed models", hidden: true }));
+  expect((pick as HTMLInputElement).value).toBe("OpenAI · gpt-6-sol");
+  expect(dialog.getByText(/Adds to allowed models/, { selector: "strong" })).toBeTruthy();
+  fireEvent.click(apply);
+  await waitFor(() => expect(box.checked).toBe(false));
+  expect(preview).toHaveBeenLastCalledWith({ model: old, replacement: next, document: draft });
+  fireEvent.click(screen.getByRole("button", { name: "Review and save" }));
+  const review = await screen.findByTestId("review-changes");
+  expect(review.textContent).toContain("jobs");
+  expect(review.textContent).toContain("standard");
+  expect(review.textContent).toContain("on_exhausted");
+  expect(save).not.toHaveBeenCalled();
+});
+
+test("when no single replacement fits, cancel leaves the in-use model checked", async () => {
+  stub(() => respond({}));
+  const serve = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === "/v1/config/ai-models/preview" ? respond({ choices: [] }) : serve(url, init));
+  renderPage();
+  fireEvent.click(await screen.findByLabelText("Expand Anthropic"));
+  const box = screen.getByLabelText("claude:claude-sonnet-5") as HTMLInputElement;
+  fireEvent.click(box);
+  expect(await screen.findByText(/No active model fits every use/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(box.checked).toBe(true);
+  expect(screen.queryByTestId("staged-bar")).toBeNull();
 });
 
 test("Replace models asks about staged edits and keeps the picks after Discard", async () => {

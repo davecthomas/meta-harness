@@ -7,7 +7,7 @@ import { useAction, type Run } from "../../action";
 import { ActionButton } from "../../components/ActionButton";
 import { SectionTitle } from "../../components/ui";
 import { number } from "../../display";
-import { price, stops } from "./catalog";
+import { modelLabelWithPrice, price, stops } from "./catalog";
 import { Reasons } from "./ConfigViews";
 import { CHAT_WARNING, ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
 
@@ -39,7 +39,7 @@ function ReplacementRow({ row, allowed, value, onChange, readOnly, busy, reasons
                 <option value="">Pick a model</option>
                 {choices.map((choice) => (
                   <option key={choice.name} value={choice.name}>
-                    {choice.name}{model.replacement === choice.name && " · Suggested"}{!allowed.includes(choice.name) && " · Adds to allowed models"}
+                    {modelLabelWithPrice(choice)}{model.replacement === choice.name && " · Suggested"}{!allowed.includes(choice.name) && " · Adds to allowed models"}
                   </option>
                 ))}
                 {!jobs.length && <option value={REMOVE}>Remove from allowed</option>}

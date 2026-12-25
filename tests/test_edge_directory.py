@@ -309,6 +309,7 @@ AREA_REQUESTS = [
     *[("PUT", f"/v1/config/{kind}") for kind in KINDS],
     *[("POST", f"/v1/config/{kind}/rollback") for kind in KINDS],
     ("GET", "/v1/config/ai-models"),
+    ("POST", "/v1/config/ai-models/preview"),
     ("POST", "/v1/config/ai-models/replace"),
     ("GET", "/v1/config/skills/source"),
     ("POST", "/v1/config/skills/read"),

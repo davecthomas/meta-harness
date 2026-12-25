@@ -120,8 +120,8 @@ away.
 
 - A name is `<engine>:<model>`, or a classifier engine alone, which runs its own default model. Allowing a name allows
   it for each kind of work that model does.
-- An engine alone has no status and no price, so no rule about a retired model applies to it. The classifier engine
-  `none` needs no entry.
+- An engine alone follows its current default. Show that model's name, classifier rates and any deprecation warning.
+  Keep the engine name alone in the saved list. The classifier engine `none` needs no entry.
 - **A save is refused, with every reason, when:**
   - a job, tier or classifier uses a model that is not allowed. "Plan a goal uses claude-opus-5-5, which is not an
     allowed model. Allow it, or pick another."
@@ -175,11 +175,17 @@ Configuration, AI models starts with **Allowed models**, above Models for each j
 Muxxy uses. A video model, or any other kind, is not on it.
 
 - One block for each provider, by name: Anthropic, Google, OpenAI, and any other the catalog has models for.
+- Each provider lists active models first, with higher version numbers first within each family. The gateway gives no
+  release dates. Input cost and Output cost sort that provider's models in either direction. Missing prices stay last.
+  Default order restores the list. No sort changes which models run or the order a job tries them.
 - Each block has a switch. Off clears every model of that provider. On shows its models, each with a checkbox.
 - **Select all** checks every model in that block. **Deselect all** clears them and turns the switch off.
 - The page stores no separate provider flag. A provider is on when at least one of its models is allowed.
-- Turning a provider off, or clearing a model a job still uses, is refused until that job names another allowed model.
-  The reason names the job.
+- Turning a provider off or clearing all its models still names any jobs that must move first.
+- Unchecking one model in use shows its jobs, tiers and classifiers. Offer an active replacement that fits all
+  those uses from an enabled provider. Show the price and flag any model the change would add to Allowed models.
+  **Replace everywhere** changes the draft, including its allowed list. Keep other edits for Review and save.
+  Cancel leaves the draft alone. The search embedding still changes only under Models to replace.
 - Check the result of a provider switch, Deselect all or a single checkbox against the whole list. If it would
   remove the last usable model of any required kind, leave the selection unchanged and say why under the list.
   This also covers clearing several models of the same kind at once.
@@ -187,20 +193,27 @@ Muxxy uses. A video model, or any other kind, is not on it.
   model from the catalog. Today only OpenAI supplies voice models Muxxy can use. When a provider supplies
   all the remaining voice models, explain beside its switch: "This provider has all your allowed voice models.
   Muxxy needs at least one, even when Talk with Muxxy is off."
-- The model list can be searched. A classifier engine that can run its own default model is a checkbox in its
-  provider's block: "OpenAI Decisions, its default model". The shipped classifier is one of these.
+- Search includes the current model behind each classifier default. Label its checkbox with both names, for example
+  "OpenAI Decisions default: gpt-6-luna". Explain that an update can change this default.
 - An engine whose models the catalog can't know has a block where the name is typed. A typed name is offered only to
   the classifiers.
 - A checkbox shows the model's name, what it does when that is not text (`embeddings`, `speech`, `classifier`), and its
   price: "$4.00 in, $20.00 out per 1M tokens". An embedding model shows its input price only. A deprecated one adds
   "deprecated, stops working Jan 22, 2027". A retired one is not offered, so Select all cannot turn it on. Prices use
-  `display.money` and dates use `display.date` (`console/src/display.ts`). The examples are the en-US reading.
+  `display.moneyAsSet` and dates use `display.date` (`console/src/display.ts`). The examples are the en-US reading.
 - A chosen model that is deprecated, retired or not in the gateway's list says so beside its checkbox.
+- Before adding a deprecated model to Allowed models, a job, a coding tier or a classifier, ask for confirmation.
+  Show its name and when it stops working, even if that date has passed. Say when no date is known.
+  Select all asks once for all newly selected deprecated models, including any a filter hides. Cancel changes nothing.
+  Keep a red mark beside each checked deprecated model.
 - Under the blocks: "Every job, tier and classifier below picks from these models."
 - The refusal reasons about the list show under it (`staging.ts` gains the target `allowed`).
 - The allowed lists on each job, each tier and the classifiers are gone. Every picker offers the allowed models that
   can do its work. The page stops reading `known` and `router_known` from `GET /v1/config/ai-models`. `page()` keeps
   each job's name and what it does. The pickers use `GET /v1/config/catalog` and `allowed`.
+- Show provider, model, input cost and output cost on each assignment and in the picker, including replacements.
+  Quote rates per million tokens. For voice, use audio tokens. For embeddings, show only input cost.
+  Keep fractions of a cent and distinguish a missing price from zero.
 - For text models, the catalog includes `coding_output_limit`. Explain why a model without a limit cannot join
   a coding tier. Mark any such model already in a tier. Do not change a saved choice on read.
 - **Models for each job** starts with each job collapsed. Show its name and models in the order Muxxy tries them,

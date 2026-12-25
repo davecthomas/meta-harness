@@ -355,6 +355,7 @@ REQUIRED = {
     "speech": "voice model",
     "classification": "classifier",
 }
+EMBEDDING_CHANGE = "Find similar goals uses a single embedding model. Change it under Models to replace."
 
 
 @dataclass(frozen=True)
@@ -405,7 +406,7 @@ def _unavailable(model: catalog.Model) -> str:
     return f"{model.name}, which its provider no longer runs. Pick another.{suggestion}"
 
 
-def _check_list(current: catalog.Catalog, allowed: set[str], previous: set[str] | None) -> list[str]:
+def check_list(current: catalog.Catalog, allowed: set[str], previous: set[str] | None) -> list[str]:
     """Check additions and the kinds left after every addition and removal."""
     reasons = []
     for name in sorted(allowed - (previous or set())):
@@ -434,7 +435,7 @@ def _check_allowed(proposed: Any, router: dict[str, Any], jobs: dict[str, Any], 
         if allowed != previous or proposed_uses != was:
             return ["Allowed models: Muxxy needs the gateway's first complete model list. Try again after it arrives."]
         return []
-    reasons = _check_list(current, allowed, previous)
+    reasons = check_list(current, allowed, previous)
     for label, (kind, names) in proposed_uses.items():
         subject = f"{label} use" if label == "the classifiers" else f"{label} uses"
         for name in dict.fromkeys(names):
@@ -498,7 +499,7 @@ def check(
             and len(models) == 1
             and models != before.active["jobs"]["similar_goals"]["models"]
         ):
-            reasons.append("Find similar goals uses a single embedding model. Change it under Models to replace.")
+            reasons.append(EMBEDDING_CHANGE)
         if not models and not job.optional:
             reasons.append(f"{job.name} has no model. Add at least one")
         if len(models) != len(set(models)):

@@ -55,8 +55,8 @@ const CATALOG = {
     model("openai-responses:gpt-6-sol", "openai", ["completions"]),
     model("openai:text-embedding-3-small", "openai", ["embedding"]),
     model("openai:text-embedding-3-large", "openai", ["embedding"]),
-    model("openai-decisions", "openai", ["classification"]),
-    model("jev:jev-latest", "Other", ["classification"]),
+    model("openai-decisions", "openai", ["classification"], { default_model: "gpt-6-luna", input_per_1m: "0.10", output_per_1m: "0" }),
+    model("jev:jev-latest", "Other", ["classification"], { input_per_1m: "0.042", output_per_1m: "0" }),
     model("rt:a", "Voice", ["speech"]),
     model("rt:b", "Voice", ["speech"], { standing: "overdue", sunset_date: "2026-01-22" }),
     model("alt:one", "Alt", ["completions"]),
@@ -65,6 +65,14 @@ const CATALOG = {
     model("alt:free", "Alt", ["completions"], { selectable: false, input_per_1m: null, output_per_1m: null }),
     model("alt:hidden", "Alt", ["classification"], { hidden: true }),
     model("alt:video", "Alt", []),
+    model("extra:new", "Extra", ["completions"]),
+    model("extra:old", "Extra", ["completions", "classification"], { standing: "deprecated", sunset_date: "2027-01-22" }),
+    model("extra:late", "Extra", ["completions"], { standing: "overdue", sunset_date: "2026-01-22" }),
+    model("extra:undated", "Extra", ["completions"], { standing: "deprecated" }),
+    model("sort:alpha-2", "Sort", ["completions"], { input_per_1m: "10", output_per_1m: "12" }),
+    model("sort:alpha-10", "Sort", ["completions"], { input_per_1m: "2", output_per_1m: "20" }),
+    model("sort:beta-3", "Sort", ["embedding"], { input_per_1m: "0.5", output_per_1m: null }),
+    model("sort:alpha-1", "Sort", ["classification"], { standing: "deprecated", input_per_1m: null, output_per_1m: null }),
   ],
 };
 
@@ -83,9 +91,9 @@ function Shown({ readOnly, reasons = [], original = DOC }: { readOnly?: boolean;
   );
 }
 
-function show(readOnly = false, original = DOC) {
+function show(readOnly = false, original = DOC, catalog = CATALOG) {
   vi.stubGlobal("fetch", (url: string) => {
-    const body = url === "/v1/config/ai-models" ? PAGE : url === "/v1/config/catalog" ? CATALOG : {};
+    const body = url === "/v1/config/ai-models" ? PAGE : url === "/v1/config/catalog" ? catalog : {};
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(<Shown readOnly={readOnly} original={original} />);
@@ -99,11 +107,16 @@ test("every job is a row, its models numbered from the one tried first", async (
   expect(screen.queryByText("Gives a verdict")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Review a pull request" }));
   fireEvent.click(screen.getByRole("button", { name: "Plan a goal" }));
-  expect(review.textContent).toMatch(/1\..*claude:claude-opus-5-5.*2\..*openai-responses:gpt-6-sol/);
+  expect(review.textContent).toMatch(/1\..*Anthropic · claude-opus-5-5.*2\..*OpenAI · gpt-6-sol/);
+  expect(review.textContent).toContain("Anthropic · claude-opus-5-5 · $4.00 in, $20.00 out / 1M tokens");
   expect(review.textContent).toContain("pi-review");
-  expect(screen.getByTestId("job-plan").textContent).toMatch(/1\..*claude:claude-opus-5-5.*pi-plan/);
+  expect(screen.getByTestId("job-plan").textContent).toMatch(/1\..*Anthropic · claude-opus-5-5.*pi-plan/);
   // The classifiers and the coding tiers are on the same page, numbered the same way.
   expect(screen.getByTestId("classifier-0").textContent).toMatch(/^1\..*openai-decisions/);
+  expect(screen.getByTestId("classifier-0").textContent).toContain("OpenAI · gpt-6-luna (default) · $0.10 in, $0.00 out / 1M tokens");
+  expect(within(screen.getByTestId("classifier-0")).queryByLabelText("Edit Classifier model")).toBeNull();
+  expect(screen.getByTestId("classifier-1").textContent).toContain("Other · jev-latest · $0.042 in, $0.00 out / 1M tokens");
+  expect(screen.getByTestId("tier-standard").textContent).toContain("Anthropic · claude-sonnet-5-5 · $4.00 in, $20.00 out / 1M tokens");
   expect(screen.getByText("Coding models, in the order tried")).toBeTruthy();
 });
 
@@ -132,8 +145,8 @@ test("Agent Chat can add an allowed fallback after its first model, move it up a
   fireEvent.click(toggle);
   fireEvent.click(chat.getByRole("button", { name: "Add a model to Agent Chat" }));
   fireEvent.click(chat.getByRole("button", { name: /Edit model 2 of Agent Chat/i }));
-  const backup = await screen.findByRole("option", { name: "claude:claude-haiku-5-5" });
-  expect(screen.queryByRole("option", { name: "claude:claude-haiku-4-5" })).toBeNull();
+  const backup = await screen.findByRole("option", { name: "Anthropic · claude-haiku-5-5 · $4.00 in, $20.00 out / 1M tokens" });
+  expect(screen.queryByRole("option", { name: /claude-haiku-4-5/ })).toBeNull();
   fireEvent.click(backup);
   await waitFor(() => expect(doc().jobs.chatroom.models).toEqual(["claude:claude-haiku-4-5", "claude:claude-haiku-5-5"]));
   fireEvent.click(chat.getByRole("button", { name: "Move model 2 of Agent Chat up" }));
@@ -151,6 +164,7 @@ test("the embedding model is shown, not changed, and its note says it has no fal
   const similar = await screen.findByTestId("job-similar_goals");
   expect(similar.textContent).toContain("openai:text-embedding-3-small");
   fireEvent.click(within(similar).getByRole("button", { name: "Find similar goals" }));
+  expect(similar.textContent).toContain("OpenAI · text-embedding-3-small · $4.00 in / 1M tokens");
   expect(within(similar).getByText(/one embedding model and no fallback/)).toBeTruthy();
   expect(within(similar).queryByRole("button", { name: /Add a model|Remove model|Edit/ })).toBeNull();
 });
@@ -216,6 +230,123 @@ test("bulk actions span a filtered provider but skip retired, unpriced, hidden a
   expect(doc().allowed).toEqual(DOC.allowed);
 });
 
+test("a provider sorts prices as numbers, keeps unknown prices last and can return to active families in version order", async () => {
+  const doc = show();
+  fireEvent.click(await screen.findByLabelText("Expand Sort"));
+  fireEvent.click(screen.getByLabelText("Expand Alt"));
+  const provider = within(screen.getByRole("group", { name: "Sort" }));
+  const order = () => provider.getAllByRole("checkbox").map((box) => (box as HTMLInputElement).labels![0].textContent);
+  const input = provider.getByRole("button", { name: "Input cost" });
+  const output = provider.getByRole("button", { name: "Output cost" });
+  expect(order()).toEqual(["sort:alpha-10", "sort:alpha-2", "sort:beta-3", "sort:alpha-1"]);
+  fireEvent.click(input);
+  expect(order()).toEqual(["sort:beta-3", "sort:alpha-10", "sort:alpha-2", "sort:alpha-1"]);
+  expect(input.closest("th")?.getAttribute("aria-sort")).toBe("ascending");
+  fireEvent.click(input);
+  expect(order()).toEqual(["sort:alpha-2", "sort:alpha-10", "sort:beta-3", "sort:alpha-1"]);
+  expect(input.closest("th")?.getAttribute("aria-sort")).toBe("descending");
+  fireEvent.click(output);
+  expect(output.closest("th")?.getAttribute("aria-sort")).toBe("ascending");
+  expect(order()).toEqual(["sort:alpha-2", "sort:alpha-10", "sort:beta-3", "sort:alpha-1"]);
+  fireEvent.click(output);
+  expect(order()).toEqual(["sort:alpha-10", "sort:alpha-2", "sort:beta-3", "sort:alpha-1"]);
+  expect(within(screen.getByRole("group", { name: "Alt" })).getByRole("columnheader", { name: "Output cost" }).getAttribute("aria-sort")).toBe("none");
+  fireEvent.click(provider.getByRole("button", { name: "Default order" }));
+  expect(output.closest("th")?.getAttribute("aria-sort")).toBe("none");
+  expect(doc()).toEqual(DOC);
+});
+
+test("canceling a deprecated checkbox keeps it off; confirming marks the row until it is cleared", async () => {
+  const doc = show();
+  fireEvent.click(await screen.findByLabelText("Expand Extra"));
+  const box = screen.getByLabelText("extra:old") as HTMLInputElement;
+  fireEvent.click(box);
+  const prompt = within(await screen.findByRole("dialog", { name: "Select a deprecated model?" }));
+  expect(prompt.getByText("extra:old")).toBeTruthy();
+  expect(prompt.getByText(/stops working Jan 22, 2027/)).toBeTruthy();
+  expect(box.checked).toBe(false);
+  fireEvent.click(prompt.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(doc().allowed).toEqual(DOC.allowed);
+  fireEvent.click(box);
+  fireEvent.click(await screen.findByRole("button", { name: "Select anyway" }));
+  await waitFor(() => expect(doc().allowed).toEqual([...DOC.allowed, "extra:old"]));
+  expect(box.closest("[data-deprecated]")).toBeTruthy();
+  expect(document.getElementById(box.getAttribute("aria-describedby")!)?.textContent).toContain("Deprecated");
+  fireEvent.click(box);
+  expect(box.closest("[data-deprecated]")).toBeNull();
+  expect(doc().allowed).toEqual(DOC.allowed);
+});
+
+test("Select all asks once for new deprecated models even when filtered out and stages the whole selection together", async () => {
+  const original = { ...DOC, allowed: [...DOC.allowed, "extra:old"] };
+  const doc = show(false, original);
+  fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "extra:new" } });
+  fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+  const prompt = await screen.findByRole("dialog", { name: "Select deprecated models?" });
+  expect(prompt.textContent).toContain("extra:late");
+  expect(prompt.textContent).toContain("Was due Jan 22, 2026");
+  expect(prompt.textContent).toContain("extra:undated");
+  expect(prompt.textContent).toContain("No end date given");
+  expect(prompt.textContent).not.toContain("extra:old");
+  expect(doc()).toEqual(original);
+  fireEvent.click(within(prompt).getByRole("button", { name: "Select anyway" }));
+  await waitFor(() => expect(doc().allowed).toEqual([...original.allowed, "extra:new", "extra:late", "extra:undated"]));
+});
+
+test("selecting an engine warns about the named default but still saves the engine alone", async () => {
+  const alias = model("extra", "Extra", ["classification"], { default_model: "old" });
+  const doc = show(false, DOC, { ...CATALOG, models: [...CATALOG.models, alias] });
+  fireEvent.click(await screen.findByLabelText("Expand Extra"));
+  fireEvent.click(screen.getByLabelText("Extra default: old"));
+  const prompt = await screen.findByRole("dialog", { name: "Select a deprecated model?" });
+  expect(prompt.textContent).toContain("extra default: old");
+  expect(prompt.textContent).toContain("Jan 22, 2027");
+  fireEvent.click(within(prompt).getByRole("button", { name: "Select anyway" }));
+  await waitFor(() => expect(doc().allowed).toEqual([...DOC.allowed, "extra"]));
+});
+
+test("a job asks before using an already allowed deprecated model", async () => {
+  const doc = show();
+  fireEvent.click(await screen.findByRole("button", { name: "Plan a goal" }));
+  fireEvent.click(screen.getByLabelText("Edit Model 1 of Plan a goal"));
+  fireEvent.click(await screen.findByRole("option", { name: /claude-haiku-4-5/ }));
+  const prompt = await screen.findByRole("dialog", { name: "Select a deprecated model?" });
+  expect(doc().jobs.plan).toEqual(DOC.jobs.plan);
+  fireEvent.click(within(prompt).getByRole("button", { name: "Select anyway" }));
+  await waitFor(() => expect(doc().jobs.plan.models).toEqual(["claude:claude-haiku-4-5"]));
+});
+
+test("canceling a deprecated coding model keeps the tier's existing choice", async () => {
+  const doc = show();
+  await screen.findByLabelText("Expand Anthropic");
+  fireEvent.click(screen.getByLabelText("Edit Model 1 in standard"));
+  fireEvent.click(await screen.findByRole("option", { name: /claude-haiku-4-5/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(doc().router.tiers).toEqual(DOC.router.tiers);
+});
+
+test("a classifier checks the selected model under its engine", async () => {
+  const doc = show(false, { ...DOC, allowed: [...DOC.allowed, "extra:old"] });
+  await screen.findByLabelText("Expand Extra");
+  const first = within(screen.getByTestId("classifier-0"));
+  fireEvent.click(first.getByLabelText("Edit Classifier engine"));
+  const engine = screen.getByRole("combobox", { name: "Classifier engine" });
+  fireEvent.change(engine, { target: { value: "extra" } });
+  fireEvent.keyDown(engine, { key: "Enter" });
+  await waitFor(() => expect(doc().router.classifier.engine).toBe("extra"));
+  fireEvent.click(first.getByLabelText("Edit Classifier model"));
+  const model = screen.getByRole("combobox", { name: "Classifier model" });
+  fireEvent.change(model, { target: { value: "old" } });
+  fireEvent.keyDown(model, { key: "Enter" });
+  const prompt = await screen.findByRole("dialog", { name: "Select a deprecated model?" });
+  expect(prompt.textContent).toContain("extra:old");
+  expect(doc().router.classifier.model).toBeUndefined();
+  fireEvent.click(within(prompt).getByRole("button", { name: "Select anyway" }));
+  await waitFor(() => expect(doc().router.classifier.model).toBe("old"));
+});
+
 test("saved aliases remain visible but retired, unpriced and unlisted selections cannot be given to another job", async () => {
   show(false, { ...DOC, allowed: [...DOC.allowed, "alt:hidden", "alt:retired", "alt:free", "alt:missing"] });
   const alt = within(await screen.findByRole("group", { name: "Alt" }));
@@ -226,8 +357,17 @@ test("saved aliases remain visible but retired, unpriced and unlisted selections
   expect(alt.getByText("Not in the gateway's list")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Plan a goal" }));
   fireEvent.click(screen.getByRole("button", { name: /Edit model 1 of Plan a goal/i }));
-  expect(await screen.findByRole("option", { name: "claude:claude-opus-5-5" })).toBeTruthy();
-  expect(screen.queryByRole("option", { name: /^alt:/ })).toBeNull();
+  expect(await screen.findByRole("option", { name: /claude-opus-5-5/ })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /^(alt:|Alt ·)/ })).toBeNull();
+});
+
+test("voice choices quote audio rates and keep the model identifier in the draft", async () => {
+  const doc = show();
+  fireEvent.click(await screen.findByRole("button", { name: "Talk with Muxxy" }));
+  fireEvent.click(screen.getByLabelText("Add a model to Talk with Muxxy"));
+  fireEvent.click(screen.getByLabelText("Edit Model 1 of Talk with Muxxy"));
+  fireEvent.click(await screen.findByRole("option", { name: "Voice · a · $4.00 in, $20.00 out / 1M audio tokens" }));
+  await waitFor(() => expect(doc().jobs.talk.models).toEqual(["rt:a"]));
 });
 
 test("Talk can be off but neither bulk control nor the last checkbox can clear voice", async () => {
@@ -249,7 +389,7 @@ test("Talk can be off but neither bulk control nor the last checkbox can clear v
 test("allowing another embedding leaves search unchanged and the current one cannot be removed", async () => {
   const doc = show();
   fireEvent.click(await screen.findByLabelText("Expand OpenAI"));
-  expect(screen.getByLabelText("OpenAI Decisions, its default model")).toBeTruthy();
+  expect(screen.getByLabelText("OpenAI Decisions default: gpt-6-luna")).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: /Embeddings 1/ }));
   fireEvent.click(screen.getByLabelText("openai:text-embedding-3-large"));
   fireEvent.click(screen.getByLabelText("openai:text-embedding-3-small"));
@@ -257,7 +397,7 @@ test("allowing another embedding leaves search unchanged and the current one can
   expect(doc().allowed).toEqual([...DOC.allowed, "openai:text-embedding-3-large"]);
   expect(doc().jobs.similar_goals).toEqual(DOC.jobs.similar_goals);
   fireEvent.click(screen.getByRole("button", { name: "Edit Model 1 in standard" }));
-  expect((await screen.findAllByRole("option")).map((o) => o.textContent)).not.toContain("openai:text-embedding-3-large");
+  expect((await screen.findAllByRole("option")).map((o) => o.textContent)).not.toContainEqual(expect.stringContaining("text-embedding-3-large"));
 });
 
 test("a saved coding model without a verified limit stays visible but is no longer a choice", async () => {
@@ -265,10 +405,10 @@ test("a saved coding model without a verified limit stays visible but is no long
   const doc = show(false, { ...DOC, router: { ...DOC.router, tiers: [tier] } });
   const card = within(screen.getByTestId("tier-standard"));
   expect(await card.findByText(/No longer a choice.*verified output limit/)).toBeTruthy();
-  expect(card.getByText("claude:claude-opus-5-5")).toBeTruthy();
+  expect(card.getByText(/Anthropic · claude-opus-5-5/)).toBeTruthy();
   fireEvent.click(card.getByRole("button", { name: "Edit Model 1 in standard" }));
-  const choice = await screen.findByRole("option", { name: "claude:claude-sonnet-5-5" });
-  expect(screen.queryByRole("option", { name: "claude:claude-opus-5-5" })).toBeNull();
+  const choice = await screen.findByRole("option", { name: /claude-sonnet-5-5/ });
+  expect(screen.queryByRole("option", { name: /claude-opus-5-5/ })).toBeNull();
   fireEvent.click(choice);
   await waitFor(() => expect(doc().router.tiers).toEqual(DOC.router.tiers));
   expect(card.queryByText(/No longer a choice/)).toBeNull();
@@ -355,7 +495,7 @@ test("a job's picker uses the global allowed list and only models of its kind", 
     expect(found.length).toBeGreaterThan(0);
     return found;
   });
-  expect([...options].sort()).toEqual(["claude:claude-haiku-4-5", "claude:claude-haiku-5-5", "claude:claude-opus-5-5", "claude:claude-sonnet-5-5", "openai-responses:gpt-6-sol"]);
+  expect(options.map((label) => label?.split(" · ")[1]).sort()).toEqual(["claude-haiku-4-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-6-sol"]);
 });
 
 test.each(["Allowed models", "Search models or providers", "Model types and counts", "Anthropic provider", "Select or clear all Anthropic models",
