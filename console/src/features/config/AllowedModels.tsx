@@ -1,14 +1,15 @@
 import { useId, useState } from "react";
-import { Alert, Button, Checkbox, Group, Paper, Stack, Switch, Text, TextInput, UnstyledButton } from "@mantine/core";
+import { Alert, Button, Checkbox, Group, Paper, Stack, Switch, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight, IconSearch } from "@tabler/icons-react";
 import { useNow } from "../../clock";
 import { SectionTitle } from "../../components/ui";
-import { dateTimeWithZone, number } from "../../display";
+import { dateTimeWithZone, money, number } from "../../display";
 import type { ModelCatalog, ModelKind } from "./api";
-import { choices, deprecation, hasCodingLimit, KINDS, lostKinds, price, TYPES, uses, type Entry } from "./catalog";
+import { choices, deprecation, hasCodingLimit, KINDS, lostKinds, rate, TYPES, uses, type Entry } from "./catalog";
 import { Reasons, type Staging } from "./ConfigViews";
 import { CODING_HELP, ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
 import { useModelSelection } from "./ModelSelection";
+import { ProviderModels } from "./ProviderModels";
 import { ReassignModel } from "./ReassignModel";
 import "./models.css";
 
@@ -72,31 +73,36 @@ function ModelRow({ row, catalog, jobs, checked, readOnly, toggle }: {
   const statusId = useId();
   const warning = checked && !!deprecation(listed);
   const work = kinds.map((kind) => TYPES[kind]).join(" · ");
+  const input = rate(listed, "input_per_1m");
+  const output = rate(listed, "output_per_1m");
   const missingLimit = row.selectable && kinds.includes("completions") && !hasCodingLimit(row);
   return (
-    <div className="model-row" data-deprecated={warning || undefined}>
-      <Group gap={4} wrap="nowrap">
-        <Checkbox label={label} checked={checked} onChange={toggle} disabled={readOnly || (!row.selectable && !checked)}
-          color={warning ? "red.8" : undefined} aria-describedby={state ? statusId : undefined} />
-        <ModelHelp about={name}>
-          {!catalog ? "Muxxy can check this name once the gateway's model list arrives." :
-            listed?.standing === "retired" ? "The provider no longer runs this model. You can't add it back after removal." :
-            !row.selectable ? "Keep this model where you already use it, or choose another. You can't give it to a new job." :
-            missingLimit ? "This model has no verified output limit, so coding tiers can't use it. You can still allow it for the work listed here." :
-            "Checking this model makes it a choice for the work listed here. It won't change the model a job runs."}
-          {jobs.length > 0 && ` Used by: ${jobs.join(", ")}.`}
-          {jobs.length > 0 && catalog && !kinds.includes("embedding") && " Uncheck it to pick a replacement for every use."}
-          {kinds.includes("embedding") && " Use Models to replace when the search model is going away."}
-        </ModelHelp>
-      </Group>
-      <Text size="sm" c="dimmed">{work}</Text>
-      <Text size="sm" c="dimmed">{listed?.model && price(listed)}</Text>
-      <div>
+    <Table.Tr className="model-row" data-deprecated={warning || undefined}>
+      <Table.Td>
+        <Group gap={4} wrap="nowrap">
+          <Checkbox label={label} checked={checked} onChange={toggle} disabled={readOnly || (!row.selectable && !checked)}
+            color={warning ? "red.8" : undefined} aria-describedby={state ? statusId : undefined} />
+          <ModelHelp about={name}>
+            {!catalog ? "Muxxy can check this name once the gateway's model list arrives." :
+              listed?.standing === "retired" ? "The provider no longer runs this model. You can't add it back after removal." :
+              !row.selectable ? "Keep this model where you already use it, or choose another. You can't give it to a new job." :
+              missingLimit ? "This model has no verified output limit, so coding tiers can't use it. You can still allow it for the work listed here." :
+              "Checking this model makes it a choice for the work listed here. It won't change the model a job runs."}
+            {jobs.length > 0 && ` Used by: ${jobs.join(", ")}.`}
+            {jobs.length > 0 && catalog && !kinds.includes("embedding") && " Uncheck it to pick a replacement for every use."}
+            {kinds.includes("embedding") && " Use Models to replace when the search model is going away."}
+          </ModelHelp>
+        </Group>
+      </Table.Td>
+      <Table.Td c="dimmed">{work}</Table.Td>
+      <Table.Td><span className="model-column">Input cost</span>{input === null ? "—" : money(input)}</Table.Td>
+      <Table.Td><span className="model-column">Output cost</span>{output === null ? "—" : money(output)}</Table.Td>
+      <Table.Td>
         {state && <Text id={statusId} size="sm" fw={600}>{state}</Text>}
         {missingLimit && <Text size="sm">Not for coding: no verified output limit.</Text>}
         {jobs.length > 0 && <Text size="sm" c="dimmed">{jobs.join(", ")}</Text>}
-      </div>
-    </div>
+      </Table.Td>
+    </Table.Tr>
   );
 }
 
@@ -210,10 +216,12 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
               To turn on {label}, {listed.length ? "check a model below or press Select all." : "enter a classifier name below."}
             </Alert>
           )}
-          {listed.map((row) => (
-            <ModelRow key={row.name} row={row} catalog={catalog} jobs={usage.get(row.name) ?? []} checked={allowed.includes(row.name)}
-              readOnly={s.readOnly} toggle={() => toggleModel(row)} />
-          ))}
+          {!!listed.length && <ProviderModels provider={label} rows={listed}>
+            {(row) => (
+              <ModelRow key={row.name} row={row} catalog={catalog} jobs={usage.get(row.name) ?? []} checked={allowed.includes(row.name)}
+                readOnly={s.readOnly} toggle={() => toggleModel(row)} />
+            )}
+          </ProviderModels>}
           {engines.map(({ engine }) => s.readOnly ? <Text p="sm" size="sm" key={engine}>{engine} takes a custom classifier name.</Text> :
             <AddName key={engine} engine={engine} allowed={allowed} add={(name) => allow([name])} />)}
         </>}

@@ -175,6 +175,9 @@ Configuration, AI models starts with **Allowed models**, above Models for each j
 Muxxy uses. A video model, or any other kind, is not on it.
 
 - One block for each provider, by name: Anthropic, Google, OpenAI, and any other the catalog has models for.
+- Each provider lists active models first, with higher version numbers first within each family. The gateway gives no
+  release dates. Input cost and Output cost sort that provider's models in either direction. Missing prices stay last.
+  Default order restores the list. No sort changes which models run or the order a job tries them.
 - Each block has a switch. Off clears every model of that provider. On shows its models, each with a checkbox.
 - **Select all** checks every model in that block. **Deselect all** clears them and turns the switch off.
 - The page stores no separate provider flag. A provider is on when at least one of its models is allowed.

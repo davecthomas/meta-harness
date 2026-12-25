@@ -81,10 +81,17 @@ export function uses(document: Record<string, any>): Map<string, string[]> {
   return result;
 }
 
+export function rate(model: CatalogModel | undefined, key: "input_per_1m" | "output_per_1m"): string | null {
+  if (!model?.model || (key === "output_per_1m" && model.kinds.includes("embedding"))) return null;
+  return model[key] ?? null;
+}
+
 export function price(model: CatalogModel): string {
   const rates = [];
-  if (model.input_per_1m != null) rates.push(`${money(model.input_per_1m)} in`);
-  if (model.output_per_1m != null && !model.kinds.includes("embedding")) rates.push(`${money(model.output_per_1m)} out`);
+  const input = rate(model, "input_per_1m");
+  const output = rate(model, "output_per_1m");
+  if (input !== null) rates.push(`${money(input)} in`);
+  if (output !== null) rates.push(`${money(output)} out`);
   return rates.join(", ") || "No price listed";
 }
 

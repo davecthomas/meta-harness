@@ -69,6 +69,10 @@ const CATALOG = {
     model("extra:old", "Extra", ["completions", "classification"], { standing: "deprecated", sunset_date: "2027-01-22" }),
     model("extra:late", "Extra", ["completions"], { standing: "overdue", sunset_date: "2026-01-22" }),
     model("extra:undated", "Extra", ["completions"], { standing: "deprecated" }),
+    model("sort:alpha-2", "Sort", ["completions"], { input_per_1m: "10", output_per_1m: "12" }),
+    model("sort:alpha-10", "Sort", ["completions"], { input_per_1m: "2", output_per_1m: "20" }),
+    model("sort:beta-3", "Sort", ["embedding"], { input_per_1m: "0.5", output_per_1m: null }),
+    model("sort:alpha-1", "Sort", ["classification"], { standing: "deprecated", input_per_1m: null, output_per_1m: null }),
   ],
 };
 
@@ -218,6 +222,32 @@ test("bulk actions span a filtered provider but skip retired, unpriced, hidden a
   expect(doc().allowed).toEqual([...DOC.allowed, "alt:one", "alt:two"]);
   fireEvent.click(screen.getByRole("button", { name: "Deselect all" }));
   expect(doc().allowed).toEqual(DOC.allowed);
+});
+
+test("a provider sorts prices as numbers, keeps unknown prices last and can return to active families in version order", async () => {
+  const doc = show();
+  fireEvent.click(await screen.findByLabelText("Expand Sort"));
+  fireEvent.click(screen.getByLabelText("Expand Alt"));
+  const provider = within(screen.getByRole("group", { name: "Sort" }));
+  const order = () => provider.getAllByRole("checkbox").map((box) => (box as HTMLInputElement).labels![0].textContent);
+  const input = provider.getByRole("button", { name: "Input cost" });
+  const output = provider.getByRole("button", { name: "Output cost" });
+  expect(order()).toEqual(["sort:alpha-10", "sort:alpha-2", "sort:beta-3", "sort:alpha-1"]);
+  fireEvent.click(input);
+  expect(order()).toEqual(["sort:beta-3", "sort:alpha-10", "sort:alpha-2", "sort:alpha-1"]);
+  expect(input.closest("th")?.getAttribute("aria-sort")).toBe("ascending");
+  fireEvent.click(input);
+  expect(order()).toEqual(["sort:alpha-2", "sort:alpha-10", "sort:beta-3", "sort:alpha-1"]);
+  expect(input.closest("th")?.getAttribute("aria-sort")).toBe("descending");
+  fireEvent.click(output);
+  expect(output.closest("th")?.getAttribute("aria-sort")).toBe("ascending");
+  expect(order()).toEqual(["sort:alpha-2", "sort:alpha-10", "sort:beta-3", "sort:alpha-1"]);
+  fireEvent.click(output);
+  expect(order()).toEqual(["sort:alpha-10", "sort:alpha-2", "sort:beta-3", "sort:alpha-1"]);
+  expect(within(screen.getByRole("group", { name: "Alt" })).getByRole("columnheader", { name: "Output cost" }).getAttribute("aria-sort")).toBe("none");
+  fireEvent.click(provider.getByRole("button", { name: "Default order" }));
+  expect(output.closest("th")?.getAttribute("aria-sort")).toBe("none");
+  expect(doc()).toEqual(DOC);
 });
 
 test("canceling a deprecated checkbox keeps it off; confirming marks the row until it is cleared", async () => {
