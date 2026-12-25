@@ -244,6 +244,18 @@ async function stageOneChange() {
   expect(await screen.findByText("1 change not saved yet")).toBeTruthy();
 }
 
+test("a failed catalog read explains the failure and leaves the draft available", async () => {
+  stubTwoVersions();
+  const serve = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    url === "/v1/config/catalog" ? respond({ detail: "Catalog unavailable" }, 403) : serve(url, init),
+  );
+  renderPage();
+  expect(await screen.findByText(/couldn't read the model catalog/)).toBeTruthy();
+  expect(screen.getByLabelText("Model name")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "Make active" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
 test("the first catalog read enables a typed draft and Make active without losing the edits", async () => {
   const { saved, rolledBack } = stubTwoVersions();
   const serve = globalThis.fetch;

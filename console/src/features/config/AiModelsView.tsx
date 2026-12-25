@@ -3,7 +3,7 @@ import { ActionIcon, Alert, Badge, Button, Group, Paper, Stack, Text, Tooltip, U
 import { IconArrowDown, IconArrowUp, IconChevronDown, IconChevronRight, IconPlus, IconTrash } from "@tabler/icons-react";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
-import { SectionTitle } from "../../components/ui";
+import { ErrorAlert, SectionTitle } from "../../components/ui";
 import { number } from "../../display";
 import type { AiModelJob } from "./api";
 import { AllowedModels } from "./AllowedModels";
@@ -146,7 +146,7 @@ export function AiModelsView({ staging: s, profileTools, version, resolveEdits }
       {failed && <Text size="sm" c="dimmed">The jobs could not be listed ({failed}). {READS_AGAIN}</Text>}
       {/* With no job rows, a refused save's reasons about jobs would show nowhere: they show here instead. */}
       {!page && <Reasons reasons={jobReasonTargets().flatMap((target) => s.reasons(target))} />}
-      {catalogRead.error && <Text size="sm">The catalog could not be read ({catalogRead.error}). {READS_AGAIN}</Text>}
+      <ErrorAlert error={catalogRead.error} retry={false} next={`Muxxy couldn't read the model catalog. ${READS_AGAIN}`} />
       {!!page?.to_replace?.length && <Replacements key={version} rows={page.to_replace} allowed={s.original.allowed ?? []}
         readOnly={s.readOnly} resolveEdits={resolveEdits} />}
       {!catalogRead.loading && <AllowedModels staging={s} catalog={catalog} rows={rows} selected={selected} />}
