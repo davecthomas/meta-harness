@@ -53,7 +53,7 @@ test.each<[string, Partial<Need>, string, string]>([
   ["a server to add", { action: "servers_due", add: 1 }, "Add 1 server", '{"add":1}'],
   ["two servers to add", { action: "servers_due", add: 2 }, "Add 2 servers", '{"add":2}'],
   ["a server to remove", { action: "servers_due", server: "mh-server-2" }, "Remove 1 server", '{"remove":"mh-server-2"}'],
-  ["a limit the work needs more than", { action: "servers_limit", limit: 900 }, "Raise the limit to $900", '{"limit":900}'],
+  ["a limit the work needs more than", { action: "servers_limit", limit: 900 }, "Raise the limit to $900", '{"raise_to":900}'],
   ["a change no deploy could make", { action: "servers_failed", link: DEPLOYS }, "Try again", '{"now":true}'],
 ])("the need for %s is done by one press", async (_, need, label, body) => {
   const sent: string[] = [];

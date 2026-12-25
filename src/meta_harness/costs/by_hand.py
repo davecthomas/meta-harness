@@ -7,6 +7,7 @@ cost).
                                    {"now": true}               start the deploy for what is asked for, or ask again for
                                                                what its deploys could not do
                                    {"limit": 900}              set the most to spend on added servers per month
+                                   {"raise_to": 900}           raise it to at least that, and never lower it
 
 Each records an ask (restart.ask_servers), which holds it to the limit, and starts a deploy for it: at once, or when the
 server to be removed holds no run, which the planner's pass sees (autoscale.py). Add, remove and keep turn auto-scaling
@@ -49,6 +50,7 @@ class ServersIn(BaseModel):
     keep: str | None = None
     now: Literal[True] | None = None
     limit: int | None = Field(default=None, ge=0)
+    raise_to: int | None = Field(default=None, ge=0)
 
 
 def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
@@ -57,16 +59,17 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
 
     @app.post("/v1/costs/scale/servers")
     async def change_servers(body: ServersIn, who: str = Depends(operator)) -> dict:
-        """Adds, removes or keeps a server, starts the deploy for what is asked for, or sets the limit. Answers whether a
-        deploy started, and why GitHub would not start it when it would not."""
+        """Adds, removes or keeps a server, starts the deploy for what is asked for, or sets or raises the limit. Answers
+        whether a deploy started, and why GitHub would not start it when it would not."""
         if sum(getattr(body, name) is not None for name in ServersIn.model_fields) != 1:
             raise errors.YoursToFix(
-                "Say one thing to do with the servers.", "Send add, remove, keep, now or limit, and nothing else."
+                "Say one thing to do with the servers.",
+                "Send add, remove, keep, now, limit or raise_to, and nothing else.",
             )
         with Work.for_deployment("a sysadmin's change of the servers").run():
             asked, why = None, ""
-            if body.limit is not None:
-                await asyncio.to_thread(_set_limit, body.limit, who, events)
+            if (limit := body.raise_to if body.limit is None else body.limit) is not None:
+                await asyncio.to_thread(_set_limit, limit, who, events, body.raise_to is not None)
             else:
                 repo = restart.known_repo()
                 if asked := await asyncio.to_thread(_change, body, who, events):
@@ -76,8 +79,10 @@ def register(app: FastAPI, operator: Callable[..., str], events: Any) -> None:
         return {"started": asked is not None and not why, "why": why}
 
 
-def _set_limit(limit: int, who: str, events: Any) -> None:
-    """Saves the limit. The turn of the pass after it asks for what it then holds.
+def _set_limit(limit: int, who: str, events: Any, raises: bool) -> None:
+    """Saves the limit. The turn of the pass after it asks for what it then holds. raises: only a limit below this one
+    changes. The button is pressed on a page that may be older than another sysadmin's higher limit, and a lower limit
+    removes servers.
 
     Raises:
         YoursToFix: The limit is outside what a sysadmin may set.
@@ -86,7 +91,10 @@ def _set_limit(limit: int, who: str, events: Any) -> None:
     if advanced.problems(setting, limit, {}):
         most = display.money_whole(setting.most({}) or 0)
         raise errors.YoursToFix(f"{setting.label} goes up to {most}.", f"Give an amount from $0 to {most}.")
-    with db.session(autocommit=True) as conn:
+    with db.session(autocommit=True) as conn, restart.deciding(conn):
+        now = added.budget().limit
+        if raises and (now is None or now >= limit):
+            return
         saved = advanced.put(conn, {added.SETTING: limit}, who, "a person changed the limit on Scale and cost")
     if saved:
         config.announce(events, saved, who)

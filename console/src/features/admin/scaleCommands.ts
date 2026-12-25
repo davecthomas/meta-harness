@@ -23,6 +23,11 @@ export const SCALE = {
     ...sending("scale.set_limit", "Set the limit on added servers", "Sets the most to spend on added servers per month.", ["amount"], sends("scaleServers", (given) => [{ limit: taken(given, "amount") }])),
     area,
   },
+  // The button's, on a page that may be older than another sysadmin's higher limit: the service never lowers one for it.
+  raise_limit: {
+    ...sending("scale.raise_limit", "Raise the limit on added servers", "Raises the most to spend on added servers per month.", ["amount"], sends("scaleServers", (given) => [{ raise_to: taken(given, "amount") }])),
+    area,
+  },
   // These two start the deploy for what is asked for already. Each takes a server the change is about, so it is offered
   // only beside that change.
   start_now: {

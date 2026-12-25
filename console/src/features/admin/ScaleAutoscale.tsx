@@ -83,7 +83,7 @@ function standingButtons(autoscale: AutoscaleStanding, onStarted: (why: string) 
     case "removing":
       return keep || null;
     case "limit":
-      return raise === null ? null : <CommandButton command={SCALE.set_limit} given={{ amount: raise }} label={raiseWords(raise)} doing="Saving…" onDone={done} />;
+      return raise === null ? null : <CommandButton command={SCALE.raise_limit} given={{ amount: raise }} label={raiseWords(raise)} doing="Saving…" onDone={done} />;
     case "no_type":
       return <OpenMachinePrices />;
     case "failed":

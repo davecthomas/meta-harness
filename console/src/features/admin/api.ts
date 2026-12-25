@@ -351,7 +351,7 @@ export interface ServersChanged {
 
 // What a button asks for, one of these: so many more servers, one to remove or to keep, the deploy for what is asked for
 // already, or the most to spend on added servers per month.
-export type ServersAsked = { add: number } | { remove: string } | { keep: string } | { now: true } | { limit: number };
+export type ServersAsked = { add: number } | { remove: string } | { keep: string } | { now: true } | { limit: number } | { raise_to: number };
 
 // The model behind the Scale and cost page, from the last 7 full days the bill covers: what they cost, everything but
 // the VM as a daily average (other_per_day), the busiest moment, and each machine type, fewest slots first.
@@ -648,7 +648,7 @@ export const adminApi = {
   costsScaleNow: () => read<VmNow>("/v1/costs/scale/now", { on: ["task", "config"], every: SANDBOXES_PACE }),
   // Its rows are keyed by run and two may hold one task, so it names no `rows`: each change reads it again.
   costsScaleServers: () => read<TaskServers>("/v1/costs/scale/servers", { on: ["task", "config"], every: SANDBOXES_PACE }),
-  // Adds, removes or keeps a server, starts the deploy for what is asked for, or sets the limit on their cost. What
+  // Adds, removes or keeps a server, starts the deploy for what is asked for, or sets or raises the limit on their cost. What
   // shows it is read again at the answer: Scale and cost, and the needs.
   scaleServers: (asked: ServersAsked) =>
     send<ServersChanged>("/v1/costs/scale/servers", { method: "POST", body: JSON.stringify(asked) }, { changes: [{ kinds: ["config", "needs"] }] }),

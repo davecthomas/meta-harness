@@ -16,7 +16,7 @@ from meta_harness.costs import added, by_hand, restart, sizing
 
 from .added_servers import (
     HOUR,
-    LARGE,
+    KINDS,
     MINUTE,
     SMALL,
     Planner,
@@ -299,17 +299,20 @@ def test_a_deploy_github_would_not_start_leaves_the_ask_for_the_next_one(conn, p
 # The limit.
 
 
-def test_raising_the_limit_lets_the_pass_add_what_the_work_needs(conn, planner, client, monkeypatch):
-    kinds = {name: added.Kind(name, 7, added.Decimal("278.82")) for name in (SMALL, LARGE)}
+def _limit_as_saved(conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         added,
         "budget",
-        lambda: added.Budget(added.Decimal(_saved(conn).get(added.SETTING, 300)), kinds[SMALL], kinds),
+        lambda: added.Budget(added.Decimal(_saved(conn).get(added.SETTING, 300)), KINDS[SMALL], KINDS),
     )
+
+
+def test_raising_the_limit_lets_the_pass_add_what_the_work_needs(conn, planner, client, monkeypatch):
+    _limit_as_saved(conn, monkeypatch)
     wants(conn, 26, days=7)
     planner.turn()
     assert asks(conn) == [([ONE], "auto-scaling", None)]
-    assert _press(client, limit=600) == {"started": False, "why": ""}
+    assert _press(client, raise_to=600) == {"started": False, "why": ""}
     assert _saved(conn) == {"autoscale": True, "task_steps": 40, added.SETTING: 600}
     saved = config.active(conn, "advanced")
     assert saved["edited_by"] == "ada"
@@ -323,16 +326,36 @@ def test_raising_the_limit_lets_the_pass_add_what_the_work_needs(conn, planner, 
     assert _saved(conn)[added.SETTING] == 600
 
 
+def test_the_raise_button_never_lowers_a_limit_another_sysadmin_raised_and_the_field_still_does(
+    conn, planner, client, monkeypatch
+):
+    """The button's amount is from a page read before that raise. A lower limit removes servers."""
+    _limit_as_saved(conn, monkeypatch)
+    _press(client, raise_to=600)
+    assert _saved(conn)[added.SETTING] == 600
+    _press(client, limit=1200)
+    for amount in (900, 1200):
+        assert _press(client, raise_to=amount) == {"started": False, "why": ""}
+        assert _saved(conn)[added.SETTING] == 1200
+    assert len(planner.sent("config_changed")) == 2, "a press that changes nothing tells of nothing"
+    _press(client, limit=900)
+    assert _saved(conn)[added.SETTING] == 900
+    assert "goes up to $1,500" in _refused(client, 422, raise_to=1600)
+
+
 # Who may, and what a press says.
 
 
 def test_only_a_sysadmin_changes_the_servers(conn, planner, client):
-    for body in ({"add": 1}, {"now": True}, {"limit": 900}):
+    for body in ({"add": 1}, {"now": True}, {"limit": 900}, {"raise_to": 900}):
         assert client.post("/v1/costs/scale/servers", json=body, headers=USER).status_code == 403
     assert asks(conn) == [] and _saved(conn)["autoscale"] is True
 
 
-@pytest.mark.parametrize("body", [{}, {"add": 1, "remove": ONE}, {"add": 0}, {"now": False}, {"machine_type": SMALL}])
+@pytest.mark.parametrize(
+    "body",
+    [{}, {"add": 1, "remove": ONE}, {"limit": 0, "raise_to": 0}, {"add": 0}, {"now": False}, {"machine_type": SMALL}],
+)
 def test_a_press_says_one_thing(conn, planner, client, body):
     assert client.post("/v1/costs/scale/servers", json=body).status_code == 422
     assert asks(conn) == []

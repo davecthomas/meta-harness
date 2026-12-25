@@ -555,7 +555,7 @@ function DrawnNeedButton({ need, planning, goalId, label, onDone, away = false, 
     // More of them than the limit on their cost allows. With no amount to raise it to there is no button: any other
     // amount could remove the servers there are.
     case "servers_limit":
-      return need.limit == null ? null : <CommandButton command={SCALE.set_limit} given={{ amount: need.limit }} label={raiseWords(need.limit)} size="xs" variant="default" doing="Saving…" onDone={onDone} />;
+      return need.limit == null ? null : <CommandButton command={SCALE.raise_limit} given={{ amount: need.limit }} label={raiseWords(need.limit)} size="xs" variant="default" doing="Saving…" onDone={onDone} />;
     // A change of them no deploy could make: ask again, and the deploys, which show why.
     case "servers_failed":
       return (

@@ -281,7 +281,7 @@ test.each<[string, Partial<AutoscaleStanding>, [string, unknown][], boolean]>([
   ["an empty one waits for the next start", { on: true, waits: "remove_waits", more: 1, goes: [TWO], after: "2026-12-25T22:10:00+00:00" }, [["Remove it now", { now: true }], ["Keep it", { keep: "mh-server-2" }]], false],
   ["a deploy removes one", { on: true, waits: "removing_now", more: 1, goes: [TWO] }, [], true],
   ["one takes another's place", { on: true, waits: "replacing", more: 1, goes: [TWO], comes: [THREE] }, [], false],
-  ["the limit allows fewer", { on: true, waits: "limit", more: 2, raise_to: 900 }, [["Raise the limit to $900", { limit: 900 }]], false],
+  ["the limit allows fewer", { on: true, waits: "limit", more: 2, raise_to: 900 }, [["Raise the limit to $900", { raise_to: 900 }]], false],
   ["no limit a sysadmin may set holds them", { on: true, waits: "limit", more: 9, raise_to: null }, [], false],
   ["no deploy could add one", { on: true, waits: "failed", comes: [TWO], tries: 3 }, [["Try again", { now: true }]], true],
 ])("the box offers what the case calls for: %s", async (_, standing, offered, deploys) => {
