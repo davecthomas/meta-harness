@@ -16,6 +16,10 @@
 
 .model-settings .mantine-Code-root { white-space: normal; }
 .model-settings .mantine-NativeSelect-input { text-overflow: ellipsis; }
+.model-settings .classifier-fields { display: grid; grid-template-columns: 1fr; }
+@container (min-width: 48rem) {
+  .model-settings .classifier-fields { grid-template-columns: 16rem minmax(0, 1fr); }
+}
 .model-section { container-type: inline-size; scroll-margin-top: 6rem; }
 
 .model-block + .model-block,

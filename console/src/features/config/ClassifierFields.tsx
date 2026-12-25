@@ -91,8 +91,8 @@ export function ClassifierFields(props: {
     select([model ? `${engine}:${model}` : engine], () => props.onEngine(engine, model));
   };
   return (
-    <Stack gap={4}>
-      <Group gap="lg" wrap="wrap" align="flex-start">
+    <Stack gap={4} style={{ flex: "1 1 11rem", containerType: "inline-size" }}>
+      <Group className="classifier-fields" gap="xs" align="flex-start">
         <Group gap={6} wrap="nowrap" align="flex-start">
           <Text size="xs" c="dimmed" mt={4}>Engine</Text>
           <PickedName
