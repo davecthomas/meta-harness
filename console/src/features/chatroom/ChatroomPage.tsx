@@ -13,6 +13,7 @@ import { Newer, ReadProblem, usePages } from "./pages";
 import { Swimmer } from "./Swimmer";
 import { EntryKind, repoLabel, subject, Thread, type Selection } from "./Thread";
 import type { Entry, Filters, Kind, Room } from "./api";
+import { SUBTITLE } from "./subtitle";
 import "./chatroom.css";
 
 export function ChatroomPage() {
@@ -24,7 +25,7 @@ export function ChatroomPage() {
         <div className="chat-title">
           <div className="chat-heading-copy">
             <PageHeader title="Agent Chat" />
-            <Text size="sm" c="dimmed">Discuss repo decisions with your agents.</Text>
+            <Text size="sm" c="dimmed">{SUBTITLE}</Text>
           </div>
           <Swimmer />
           {state.data?.agents_available && <Agents room={state.data} />}

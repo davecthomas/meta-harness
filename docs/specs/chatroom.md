@@ -428,7 +428,7 @@ Show zero remaining if spending passes a limit. Leave the notebook usable at eit
 Give "Agent Chat" its own item in the left nav, at the same level as "Repos". Keep it visible when agents are off.
 Follow `console/src/features/repos/index.tsx` in new `features/chatroom/index.tsx`.
 Register it in `features/index.ts` with route `/chatroom`, area `chatroom` and the form sends in `names`.
-The navigation command and subtitle say "Discuss repo decisions with your agents."
+The navigation command and subtitle say "Agents discuss their decisions with you, and among each other."
 Use `Holds`, `PageHeader` with "Agent Chat" and `usePageTitle` for "Agent Chat · Muxxy".
 
 `features/chatroom/ChatroomPage.tsx` puts "All repos" and repo tabs below the header.
