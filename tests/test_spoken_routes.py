@@ -180,6 +180,8 @@ def input_mismatches(found: Iterable[Route]) -> list[str]:
     for _, route, entry in spoken_routes(found):
         where = ", ".join(lines(route))
         known = known_names(route) | set(path_names(route))
+        if {"owner", "name"} <= set(path_names(route)):
+            known.add("repo")
         for name in entry.takes:
             if name.split(".")[0] not in known:
                 out.append(f"{where}: the input {name!r} is not something the route reads")
@@ -328,3 +330,13 @@ def test_a_path_parameter_for_a_goal_or_task_with_no_input_fails() -> None:
 def test_inputs_that_name_path_parameters_and_body_fields_pass() -> None:
     takes = {"goal_id": spoken.Input.goal(), "note": spoken.Input.words(), "body.note": spoken.Input.words()}
     assert input_mismatches(_service(("POST", "/v1/goals/{goal_id}/x", _words(takes=takes)))) == []
+
+
+def test_a_repo_input_covers_owner_and_name_in_the_path() -> None:
+    found = _service(("GET", "/v1/repos/{owner}/{name}/x", _words(takes={"repo": spoken.Input.repo()})))
+    assert input_mismatches(found) == []
+
+
+def test_a_repo_input_on_a_route_without_owner_and_name_fails() -> None:
+    found = _service(("GET", "/v1/repos/{owner}/x", _words(takes={"repo": spoken.Input.repo()})))
+    assert len(input_mismatches(found)) == 1
