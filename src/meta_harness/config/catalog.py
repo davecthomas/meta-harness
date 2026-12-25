@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 
 import psycopg
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, BeforeValidator, Field, HttpUrl, TypeAdapter, ValidationError
 
 from meta_harness import db, environment, errors, passes, remote, retrying
 from meta_harness.run_service import routing
@@ -25,6 +25,7 @@ ALIASES = {"openai", "anthropic"}
 STANDINGS = ("retired", "overdue", "deprecated")
 Name = Annotated[str, Field(min_length=1, pattern=r"^\S+$")]
 Price = Annotated[Decimal, Field(ge=0, allow_inf_nan=False)]
+_WEB_URL = TypeAdapter(HttpUrl)
 
 
 class BadCatalog(errors.OutsideError):
@@ -46,6 +47,27 @@ class _Use(BaseModel):
     output_usd_per_1m_tokens: Price | None
 
 
+def _display_text(value: object) -> str | None:
+    """Missing or malformed display text must not keep a model out of the catalog."""
+    if not isinstance(value, str):
+        return None
+    return value.strip() or None
+
+
+def _provider_page(value: object) -> str | None:
+    """Only offer an absolute HTTPS link without credentials."""
+    page = _display_text(value)
+    if not page:
+        return None
+    try:
+        url = _WEB_URL.validate_python(page, strict=True)
+    except ValidationError:
+        return None
+    if url.scheme != "https" or not url.host or url.username is not None or url.password is not None:
+        return None
+    return page
+
+
 class _Entry(BaseModel):
     provider: Name
     model: Name
@@ -53,6 +75,8 @@ class _Entry(BaseModel):
     sunset_date: date | None
     recommended_replacement: Name | None
     uses: list[_Use]
+    description: Annotated[str | None, BeforeValidator(_display_text)] = None
+    description_url: Annotated[str | None, BeforeValidator(_provider_page)] = None
 
 
 class _Answer(BaseModel):
@@ -89,6 +113,8 @@ class Model:
     selectable: bool = True
     coding_output_limit: int | None = None
     default_model: str | None = None
+    description: str | None = None
+    description_url: str | None = None
 
     @property
     def standing(self) -> str:
@@ -124,6 +150,8 @@ def _model(entry: _Entry, use: _Use, engine: str, kind: str) -> Model:
         engine=engine,
         model=entry.model,
         kinds=(kind,),
+        description=entry.description,
+        description_url=entry.description_url,
         status=entry.status,
         sunset_date=entry.sunset_date.isoformat() if entry.sunset_date else None,
         replacement=f"{engine}:{entry.recommended_replacement}" if entry.recommended_replacement else None,
@@ -177,7 +205,11 @@ def parse(document: Any, read_at: datetime | None = None) -> Catalog:
                 # from pinning the named model, even when they have the same price today.
                 if kind == "classification" and source.default_model == entry.model:
                     models[engine] = replace(
-                        models[engine], input_per_1m=row.input_per_1m, output_per_1m=row.output_per_1m
+                        models[engine],
+                        input_per_1m=row.input_per_1m,
+                        output_per_1m=row.output_per_1m,
+                        description=row.description,
+                        description_url=row.description_url,
                     )
                 if kind == "completions":
                     row = replace(row, coding_output_limit=coding_limits.get(entry.model))

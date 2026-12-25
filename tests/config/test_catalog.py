@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from meta_harness import migrations, passes
-from meta_harness.config import catalog
+from meta_harness.config import catalog, replacements
 from meta_harness.run_service.paths import REPO_ROOT
 
 
@@ -40,6 +40,82 @@ def test_engine_prices_and_uses_are_kept_together(model_catalog):
     assert "google-gemini:gemini-2.5-flash-image" not in rows
     assert "openai-compatible" not in rows
     assert catalog.Engine("openai-compatible", "openai-compatible", False) in model_catalog.engines
+
+
+def test_older_catalogs_serve_empty_description_fields(model_catalog: catalog.Catalog) -> None:
+    row = model_catalog.models["openai-responses:gpt-6-luna"].served()
+    assert row["description"] is None
+    assert row["description_url"] is None
+
+
+@pytest.mark.db
+def test_catalog_shows_the_description_for_each_use_and_matching_classifier_default(
+    empty_catalog: None, answer: dict
+) -> None:
+    entry = next(m for m in answer["models"] if m["model"] == "gpt-6-luna")
+    entry.update(
+        description="  For short tasks.\n", description_url=" https://example.org/luna ", description_source="published"
+    )
+    catalog.keep({**answer, "service_version": "3.4.0"}, Mock())
+
+    rows = {m["name"]: m for m in catalog.served()["models"]}
+    text = rows["openai-responses:gpt-6-luna"]
+    named = rows["openai-decisions:gpt-6-luna"]
+    default = rows["openai-decisions"]
+    assert text["description"] == named["description"] == default["description"] == "For short tasks."
+    assert (
+        text["description_url"] == named["description_url"] == default["description_url"] == "https://example.org/luna"
+    )
+    assert rows["openai"]["description"] is None  # This engine defaults to a different model.
+
+
+def test_replacements_show_each_models_own_description_and_optional_page(answer: dict) -> None:
+    entries = {m["model"]: m for m in answer["models"]}
+    entries["gpt-realtime-2"].update(description="Voice chat.", description_url=None, description_source="library")
+    entries["gpt-realtime-2.1"].update(
+        description="Voice chat with tools.",
+        description_url="https://example.org/voice",
+        description_source="published",
+    )
+
+    (row,) = replacements.to_replace({"allowed": ["openai-realtime:gpt-realtime-2"]}, catalog.parse(answer))
+    assert row["model"]["description"] == "Voice chat."
+    assert row["model"]["description_url"] is None
+    (choice,) = row["choices"]
+    assert choice["description"] == "Voice chat with tools."
+    assert choice["description_url"] == "https://example.org/voice"
+
+
+@pytest.mark.parametrize("description", [None, "  \n", {"text": "unexpected"}])
+def test_bad_description_does_not_hide_a_valid_provider_page(answer: dict, description: object) -> None:
+    entry = next(m for m in answer["models"] if m["model"] == "gpt-6-luna")
+    entry.update(description=description, description_url="https://example.org/luna")
+    row = catalog.parse(answer).models["openai-decisions"]
+    assert row.description is None
+    assert row.description_url == "https://example.org/luna"
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        " ",
+        42,
+        "/models/luna",
+        "http://example.org",
+        "javascript:alert(1)",
+        "https:///missing-host",
+        "https://[invalid",
+        "https://example.org:bad",
+        "https://user@example.org",
+        "https://:password@example.org",
+    ],
+)
+def test_bad_provider_page_does_not_hide_the_description(answer: dict, page: object) -> None:
+    entry = next(m for m in answer["models"] if m["model"] == "gpt-6-luna")
+    entry.update(description="For short tasks.", description_url=page)
+    row = catalog.parse(answer).models["openai-decisions"]
+    assert row.description == "For short tasks."
+    assert row.description_url is None
 
 
 @pytest.mark.parametrize("kind", list(catalog.ENGINES))
