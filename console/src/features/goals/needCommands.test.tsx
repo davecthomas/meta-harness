@@ -93,8 +93,8 @@ const CASES: Record<NeedAction, { needs: Asked[]; byHand?: true }> = {
 };
 
 function Where() {
-  const { pathname, search } = useLocation();
-  return <p data-testid="where">{pathname + search}</p>;
+  const { pathname, search, hash } = useLocation();
+  return <p data-testid="where">{pathname + search + hash}</p>;
 }
 
 // Draws the need's buttons as a list away from its goal's page does. Returns the sends made and the reads asked.

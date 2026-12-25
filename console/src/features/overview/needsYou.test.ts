@@ -28,7 +28,7 @@ test("a row is what the planner's list says: what it asks, what it is about, why
     ["approve_plan:g-1", "Approve the plan", "Add exports", "/goals/g-1?need=approve_plan&key=approve_plan%3Ag-1"],
     ["task-t-1", "Merge", "CSV export", "/tasks/t-1"],
     ["goal-g-2", "Raise the budget", "Add imports", "/goals/g-2?need=raise_budget&key=raise_budget%3Ag-2"],
-    ["replace_model:engine:old", "Replace the model", "engine:old", "/config?kind=ai_models"],
+    ["replace_model:engine:old", "Replace the model", "engine:old", "/config?kind=ai_models#models-to-replace"],
   ]);
   expect(rows[0].detail).toBe("The plan is ready, with 3 new tasks. None of its tasks start until you approve it.");
   expect([rows[1].href, rows[1].hrefLabel, rows[1].since]).toEqual(["https://github.com/o/r/pull/9", "Open the pull request", "2026-11-23T10:00:00Z"]);

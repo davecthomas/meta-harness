@@ -88,7 +88,7 @@ def _model_changed(payload: dict[str, Any], problem: dict[str, Any]) -> dict[str
         "kind": model_alerts.CHANGED,
         "title": title,
         "what": what,
-        "to": "/config?kind=ai_models",
+        "to": "/config?kind=ai_models#models-to-replace",
         "notify": True,
     }
 

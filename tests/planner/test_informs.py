@@ -162,7 +162,7 @@ def test_a_model_notice_notifies_each_sysadmin_and_opens_ai_models(world: World)
     _event(events, "model_standing_changed", payload, datetime.now(UTC) - timedelta(days=8))
     _event(events, "model_standing_changed", payload)
     [item] = _served(http, ROOT)["informs"]
-    assert item["notify"] and item["to"] == "/config?kind=ai_models"
+    assert item["notify"] and item["to"] == "/config?kind=ai_models#models-to-replace"
     assert item["title"] == "claude-opus-4-5 stops working on Jan 22, 2027."
     assert item["what"] == "Plan a goal and the complex tier use it."
     assert _served(http, _as("ops@example.com", "admin"))["informs"] == [item]
