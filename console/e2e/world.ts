@@ -128,12 +128,12 @@ const VOICE = "openai-realtime:voice";
 const CATALOG = {
   read_at: NOW, service_version: "3.3.0", library_version: "4.22.0",
   models: [OPUS, SONNET, HAIKU, EMBEDDING, VOICE, "openai-decisions"].map((name) => ({
-    name, provider: name.startsWith("claude:") ? "Anthropic" : "OpenAI", engine: name.split(":")[0], model: name.split(":")[1] ?? "",
+    name, provider: name.startsWith("claude:") ? "anthropic" : "openai", engine: name.split(":")[0], model: name.split(":")[1] ?? "",
     kinds: name === EMBEDDING ? ["embedding"] : name === VOICE ? ["speech"] : name === "openai-decisions" ? ["classification"] : ["completions", "classification"],
-    status: "active", hidden: false, selectable: true, sunset_date: null, replacement: null,
+    status: name === HAIKU ? "deprecated" : "active", hidden: false, selectable: true, sunset_date: null, replacement: name === HAIKU ? SONNET : null,
     input_per_1m: "2", output_per_1m: name === EMBEDDING ? null : "10",
   })),
-  engines: [{ engine: "openai-decisions", provider: "OpenAI", lists_models: true }, { engine: "claude", provider: "Anthropic", lists_models: true }],
+  engines: [{ engine: "openai-decisions", provider: "openai", lists_models: true }, { engine: "claude", provider: "anthropic", lists_models: true }],
 };
 const AI_MODELS = {
   allowed: ["openai-decisions", OPUS, SONNET, HAIKU, EMBEDDING, VOICE],
@@ -161,7 +161,7 @@ const AI_MODEL_JOBS = {
     { key: "report", name: "Report on work", does: "Writes the Overview's report and each goal's updates.", tool: "", fallback: true, optional: false, many: false },
     { key: "similar_goals", name: "Find similar goals", does: "Compares a new goal with the open ones before it starts.", tool: "", fallback: false, optional: false, many: false },
   ].map((job) => ({ ...job, catalog: job.key === "similar_goals" ? "embedding" : "completions" })),
-  to_replace: [],
+  to_replace: [{ model: CATALOG.models[2], used_by: ["Report on work", "the classifiers"], choices: [CATALOG.models[1], CATALOG.models[0]] }],
 };
 const BASH_ALLOW = ["cd", "pwd", "ls", "cat", "head", "tail", "wc", "grep", "rg", "find", "git", "uv", "npm", "make"];
 const PROFILES = {
@@ -665,7 +665,8 @@ export async function serve(page: Page, serving: Serving = {}): Promise<{ asked:
     class Quiet { close() {} addEventListener() {} removeEventListener() {} }
     (window as unknown as { EventSource: unknown }).EventSource = Quiet;
   });
-  await page.route(/\/(v1|auth)\//, async (route) => {
+  // Vite also serves source modules such as /src/features/auth/SignIn.tsx.
+  await page.route((url) => /^\/(v1|auth)\//.test(url.pathname), async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     asked.push(`${request.method()} ${url.pathname}`);
