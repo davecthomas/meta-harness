@@ -257,7 +257,7 @@ _NEAREST_FIRST = tuple(sorted(PATHS, key=len, reverse=True))
 # Configuration's paths. The list of kinds itself (CONFIG) shows each person the kinds they read, and the lists a
 # configuration form picks from, by the first part under it (OPEN_CONFIG), are open to every user (config/api.py).
 CONFIG = "/v1/config"
-OPEN_CONFIG = frozenset({"models", "embedding-models", "classifiers", "images", "tools"})
+OPEN_CONFIG = frozenset({"catalog", "models", "embedding-models", "classifiers", "images", "tools"})
 # The paths whose every request is the sysadmin's unless a row above says otherwise.
 SYSADMIN_PREFIXES = ("/v1/admin", "/v1/sysadmin")
 

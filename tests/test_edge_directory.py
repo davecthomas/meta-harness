@@ -309,6 +309,7 @@ AREA_REQUESTS = [
     *[("PUT", f"/v1/config/{kind}") for kind in KINDS],
     *[("POST", f"/v1/config/{kind}/rollback") for kind in KINDS],
     ("GET", "/v1/config/ai-models"),
+    ("POST", "/v1/config/ai-models/replace"),
     ("GET", "/v1/config/skills/source"),
     ("POST", "/v1/config/skills/read"),
     ("GET", "/v1/sysadmin/health"),
@@ -391,6 +392,7 @@ DEV_READS = USER_READS | {
 # What a configuration form picks from, and the list of kinds: open to every user.
 OPEN_CONFIG = [
     "/v1/config",
+    "/v1/config/catalog",
     "/v1/config/models",
     "/v1/config/embedding-models",
     "/v1/config/classifiers",

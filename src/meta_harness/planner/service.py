@@ -78,6 +78,7 @@ from meta_harness.costs import autoscale as vm_size_plan
 from meta_harness.events import following
 from meta_harness.config import advanced
 from meta_harness.config import api as config_api
+from meta_harness.config import catalog
 from meta_harness.config import programs as config_programs
 from meta_harness.config import kinds
 from meta_harness.config import store as config_store
@@ -1677,6 +1678,14 @@ def create_app(
             (tests)."""
             if interval <= 0:
                 return
+            started.append(
+                passes.every(
+                    "model catalog",
+                    catalog.pace,
+                    lambda: catalog.turn(events, gateway_transport),
+                    why="The gateway sends no event for a new catalog or a sunset date passing.",
+                )
+            )
             started.append(
                 passes.every(
                     "sweep",

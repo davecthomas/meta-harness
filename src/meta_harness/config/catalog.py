@@ -10,10 +10,10 @@ import psycopg
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, ValidationError
 
-from meta_harness import db, environment, errors, remote, retrying
+from meta_harness import db, environment, errors, passes, remote, retrying
 
 # A gateway capability alone does not mean Muxxy can use every engine that offers it.
-ENGINES = {
+ENGINES: dict[str, tuple[str, set[str] | None]] = {
     "completions": ("completions", {"claude", "openai-responses", "google-gemini"}),
     "embeddings": ("embedding", {"openai", "google-gemini", "voyage"}),
     "speech_to_speech": ("speech", {"openai-realtime"}),
@@ -245,13 +245,26 @@ def keep(document: Any, events: Any) -> None:
         )
 
 
-async def refresh(events: Any) -> None:
+async def refresh(events: Any, transport: Any = None) -> None:
     """Fetch registry data with the deployment's gateway key. This makes no model call."""
     url, key = environment.GATEWAY_URL(), environment.GATEWAY_API_KEY()
     if not url or not key:
         raise errors.SettingError("Set GATEWAY_URL and GATEWAY_API_KEY to read the model catalog.")
     async with remote.connect(
-        "gateway", url.rstrip("/"), remote.bearer(key), timeout=15, policy=retrying.QUICK
+        "gateway", url.rstrip("/"), remote.bearer(key), timeout=15, policy=retrying.QUICK, transport=transport
     ) as gateway:
         document = await gateway.get("/v1/catalog")
     await asyncio.to_thread(keep, document, events)
+
+
+def pace() -> float:
+    """Retry sooner while there is no complete list to check saves against."""
+    return 3600 if current() else 60
+
+
+async def turn(events: Any, transport: Any = None) -> None:
+    """A sunset can pass even while the gateway is down."""
+    from meta_harness.config import model_alerts
+
+    await passes.part("read model catalog", lambda: refresh(events, transport))
+    await asyncio.to_thread(model_alerts.check, events)
