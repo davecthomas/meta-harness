@@ -24,7 +24,7 @@ def larger(task: dict, events: Any, strongest: bool = False) -> bool:
     """Whether the task's work is larger than one run, whatever its status: of high complexity, last routed to the complex
     tier, or past its size's turns on any tier. strongest: its last run was on the strongest tier it may use, which a
     task held to its pair or to a lower tier reaches below the complex one. Only stop_steps/facts.py says so yet: the
-    routes that split an issue refuse such a task until part 3 of docs/specs/actions-that-fix-the-cause.md."""
+    routes that split an issue refuse such a task until part 6 of docs/specs/actions-that-fix-the-cause.md."""
     # Imported here: the supervisor's loop imports this module.
     from meta_harness.supervisor import loop
 

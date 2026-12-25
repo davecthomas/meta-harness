@@ -1,6 +1,6 @@
 # The task service and the other services say what they do
 
-Part of `docs/specs/voice-everywhere.md`. Needs `docs/specs/voice-routes-declared.md` built first.
+Part of `docs/specs/voice-everywhere.md`. A route declares its words with `src/meta_harness/spoken.py`.
 
 ## Why
 
@@ -19,6 +19,7 @@ person can call. Each needs its words, or a reason it has none, before Muxxy can
 - **The scheduler and the event service.** Every route a person can call in `scheduler/service.py` and
   `events/service.py` gets an entry, or an `Unspoken` one with why. The kill switch, a sysadmin's, is spoken and
   always asks first, whatever its button does.
+- **`POST /v1/slots`** (`scheduler/service.py`) is `Unspoken`: only Muxxy's services call it, to ask for a place to run.
 - **The edge** (`edge/app.py`). Its routes are all `Unspoken` for now, each with why:
   - Signing in and out, and the privacy and terms pages: a conversation needs a signed-in person.
   - Switching between the sysadmin and user views: the conversation runs under the view it opened with

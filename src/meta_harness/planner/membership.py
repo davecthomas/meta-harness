@@ -1,4 +1,4 @@
-"""Which issues a goal holds, and the one way an issue leaves it (docs/specs/needs-one-place.md, "Membership").
+"""Which issues a goal holds, and the one way an issue leaves it.
 
 An issue's link (`planner.issue_link`) is the record of whether a goal holds it: a removed link is one the goal
 no longer holds, and its label does not bring it back. Every way out of a goal ends here, so the task of an issue

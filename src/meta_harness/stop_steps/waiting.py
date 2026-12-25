@@ -1,5 +1,4 @@
-"""What each stopped task waits on, and what comes next for it, as the Task Manager works it out on its pass
-(docs/specs/actions-that-fix-the-cause.md, How a change reaches a stopped task).
+"""What each stopped task waits on, and what comes next for it, as the Task Manager works it out on its pass.
 
     looked = waiting.look(tasks, events, now)
     looked.answer(task_id, said)       for each of looked.questions GitHub answered

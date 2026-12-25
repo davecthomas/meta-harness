@@ -1,6 +1,6 @@
 """Send to the self-healing goal: a filed problem that waits for a sysadmin gets System health's label on a press, and
 the Self-healing system goal fixes it (health/store.py send, planner/health_api.py). No row offers Fix it: System
-health files, and the goal that watches its label fixes (docs/specs/system-health-label-watch.md)."""
+health files, and the goal that watches its label fixes."""
 
 import asyncio
 import uuid

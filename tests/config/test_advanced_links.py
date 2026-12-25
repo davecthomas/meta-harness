@@ -1,6 +1,6 @@
 """Every message that names an Advanced setting says a sysadmin can change it, by the field's name on the Advanced
-tab, and brings that field's key to the console by its own path, so a sysadmin's link opens the field (rules 11
-and 12 of docs/specs/advanced-settings.md). No model, database or outside system is called."""
+tab, and brings that field's key to the console by its own path, so a sysadmin's link opens the field. No
+model, database or outside system is called."""
 
 import inspect
 import logging

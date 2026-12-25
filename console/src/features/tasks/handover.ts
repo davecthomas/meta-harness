@@ -1,4 +1,4 @@
-// A run still going at its turn checkpoint handed its work to a stronger model (docs/specs/run-step-up.md). It did
+// A run still going at its turn checkpoint handed its work to a stronger model. It did
 // not fail, so every view that shows how a run ended asks this one question before it calls a run a failure.
 export const STEP_UP = "step_up";
 

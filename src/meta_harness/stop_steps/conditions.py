@@ -1,5 +1,4 @@
-"""What stands in a stopped task's way, and whether it still does (docs/specs/actions-that-fix-the-cause.md,
-Conditions).
+"""What stands in a stopped task's way, and whether it still does.
 
 A condition is judged against the stop that stands. `state` answers HOLDS, OVER or UNREADABLE, from what Muxxy has
 recorded: the stop itself says that the condition held, and it holds until a record since then says otherwise. No
