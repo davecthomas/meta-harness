@@ -21,7 +21,7 @@ export function DeploysPage() {
         <Facts
           items={[
             ["Version", <Text size="sm">{deployed.version}</Text>],
-            ["Commit, on the server and the edge", deployed.commit ? <Anchor href={`${REPO_URL}/commit/${deployed.commit}`} target="_blank" ff="monospace" size="sm">{deployed.commit.slice(0, 12)}</Anchor> : <Text size="sm" c="dimmed">Not set here</Text>],
+            ["Commit, on the main server and the edge", deployed.commit ? <Anchor href={`${REPO_URL}/commit/${deployed.commit}`} target="_blank" ff="monospace" size="sm">{deployed.commit.slice(0, 12)}</Anchor> : <Text size="sm" c="dimmed">Not set here</Text>],
             ["Edge revision", <Code>{deployed.revision ?? "local"}</Code>],
             ["Deploy runs", <Anchor href={`${REPO_URL}/actions/workflows/deploy.yml`} target="_blank" size="sm">GitHub Actions</Anchor>],
           ]}

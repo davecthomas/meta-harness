@@ -1,8 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
-import { api, type AutoscaleStanding, type Scale, type ScaleSize, type TaskServer, type VmDemand, type VmNow } from "../../api";
+import { api, type AutoscaleStanding, type Scale, type ServersCost, type ServersModel, type TaskServer, type VmDemand, type VmNow } from "../../api";
 import { changed, forget } from "../../data";
 import { fakeTime, pass } from "../../testClock";
 import { theme } from "../../theme";
@@ -16,24 +16,23 @@ afterEach(() => {
   forget();
 });
 
-const size = (machine_type: string, slots: number, per_month: number, more: Partial<ScaleSize> = {}): ScaleSize => ({
-  machine_type, vcpus: 16, memory_gib: 128, usd_per_hour: 0.72, slots,
-  vm_per_day: 17.35, per_day: per_month / 30.4, per_month, per_task: per_month / 100, waits: 0, current: false, ...more,
-});
+// The main server runs 12 task sandboxes and costs $543 per month. Each added one runs 7 more for $278.82.
+const cost = (servers: number): ServersCost => {
+  const servers_per_month = 543 + 278.82 * servers;
+  const per_month = 2098 + servers_per_month;
+  return { servers, slots: 12 + 7 * servers, servers_per_month, per_month, per_task: per_month / 100 };
+};
+
+const MODEL: ServersModel = { rows: [0, 1, 2, 3].map(cost), now: cost(1), pick: 2, other_per_month: 2098, unpriced: "" };
 
 const SCALE: Scale = {
   from: "2026-12-01", to: "2026-12-07", cloud_connected: true, ai_usd: 420, cloud_usd: 364, compute_engine_usd: 350,
-  other_per_day: 69.01, delivered: 23, busiest: { at: "2026-12-05T10:00:00+00:00", tasks: 8 },
-  current: { machine_type: "n2-standard-48", slots: 14 }, region: "us-central1",
+  delivered: 23, region: "us-central1",
   deploys_url: "https://github.com/octo/muxxy/actions/workflows/deploy.yml",
-  sizes: [
-    size("e2-highmem-8", 4, 2362, { waits: 6 }),
-    size("e2-highmem-16", 12, 2625),
-    size("n2-standard-48", 14, 3800, { current: true }),
-  ],
+  by_servers: MODEL,
   demand: {
-    days: ["2026-12-03", "2026-12-04", "2026-12-05"].map((day) => ({ day, recorded: true, demand: 8, alive: 8, waiting: 0, slots: 14, waited_minutes: 0 })),
-    slots_needed: 8, came_from: ["2026-12-04", "2026-12-05"], minutes: 10, repeat_days: 2, days_read: 28, days_recorded: 28, marks: [],
+    days: ["2026-12-03", "2026-12-04", "2026-12-05"].map((day) => ({ day, recorded: true, demand: 22, alive: 19, waiting: 3, slots: 19, waited_minutes: 0 })),
+    slots_needed: 22, came_from: ["2026-12-04", "2026-12-05"], minutes: 10, repeat_days: 2, days_read: 28, days_recorded: 28, marks: [],
   },
   autoscale: {
     on: false, limit: 300, up_to: 1, waits: "", more: 0, goes: [], comes: [], tasks: 0, after: null, tries: 0, raise_to: null, needed: 9, days_read: 28,
@@ -55,21 +54,43 @@ function show(found: Scale = SCALE, at = "/sysadmin/scale") {
   render(<MantineProvider theme={theme}><MemoryRouter initialEntries={[at]}><ScalePage /></MemoryRouter></MantineProvider>);
 }
 
-test("the page opens on the size Muxxy runs on, and picking a row models another without changing anything", async () => {
-  show();
-  expect((await screen.findByTestId("scale-pick")).textContent).toBe("14 on n2-standard-48");
-  const figures = () => screen.getByTestId("scale-figures").textContent ?? "";
-  expect(figures()).toContain("$3,800");
-  expect(figures()).toContain("Same as now");
-  expect(screen.getByText("14 now")).toBeTruthy();
+// The address as the page left it.
+const Address = () => <output data-testid="address">{useLocation().search}</output>;
 
-  fireEvent.click(screen.getByRole("button", { pressed: false, name: /^4 task sandboxes/ }));
-  expect(screen.getByTestId("scale-pick").textContent).toBe("4 on e2-highmem-8");
-  expect(figures()).toContain("$1,438 less per month than now");
-  expect(figures()).toContain("At the demand Muxxy sizes for");
-  expect(figures()).toContain("4 run, 4 wait");
-  expect(figures()).toContain("8 task sandboxes at once. Now: all run");
-  expect(screen.getByRole("button", { pressed: true }).getAttribute("data-size")).toBe("e2-highmem-8");
+test("the page opens at the servers there are, and picking a row models another number without changing anything", async () => {
+  show();
+  expect((await screen.findByTestId("scale-pick")).textContent).toBe("1 added server, 19 task sandboxes");
+  const figures = () => screen.getByTestId("scale-figures").textContent ?? "";
+  expect(figures()).toContain("Per month with these servers$2,920Same as now");
+  expect(figures()).toContain("Per task with these servers$29.20Same as now");
+
+  fireEvent.click(screen.getByRole("button", { pressed: false, name: /^3 added servers/ }));
+  expect(screen.getByTestId("scale-pick").textContent).toBe("3 added servers, 33 task sandboxes");
+  expect(figures()).toContain("$3,477$558 more per month than now");
+  expect(figures()).toContain("$34.77$5.58 more per task than now");
+  expect(figures()).toContain("At the demand Muxxy sizes forAll run22 task sandboxes at once. Now: 19 run, 3 wait");
+  expect(screen.getByRole("button", { pressed: true }).getAttribute("data-servers")).toBe("3");
+});
+
+test("there is a row for each number, with now and Muxxy's pick, and its bar in the servers' part and the rest", async () => {
+  show();
+  const costs = await screen.findByTestId("scale-costs");
+  expect(costs.textContent).toMatch(/^Per month, by added serversServersAI and other cloud/);
+  const rows = within(costs).getAllByRole("button");
+  expect(rows.map((row) => row.textContent)).toEqual([
+    "0 added servers, 12 task sandboxes$2,641 per month$26.41 per task",
+    "1 added server, 19 task sandboxesNow$2,920 per month$29.20 per task",
+    "2 added servers, 26 task sandboxesMuxxy's pick$3,199 per month$31.99 per task",
+    "3 added servers, 33 task sandboxes$3,477 per month$34.77 per task",
+  ]);
+  const parts = within(rows[3]).getAllByTitle(/per month$/);
+  expect(parts.map((part) => part.title)).toEqual(["Servers $1,379 per month", "AI and other cloud $2,098 per month"]);
+  // The dearest number fills the width, split as its costs are.
+  expect(parts.map((part) => Math.round(parseFloat(part.style.width)))).toEqual([40, 60]);
+  cleanup();
+  forget();
+  show({ ...SCALE, by_servers: { ...MODEL, pick: 1 } });
+  expect((await screen.findByRole("button", { name: /^1 added server,/ })).textContent).toContain("Now, Muxxy's pick");
 });
 
 test("the servers are under the three tiles, before the rest", async () => {
@@ -79,7 +100,7 @@ test("the servers are under the three tiles, before the rest", async () => {
   expect(servers.nextElementSibling).toBe(screen.getByTestId("scale-autoscale"));
 });
 
-test("one who may only read the page models a size and is offered nothing that changes anything", async () => {
+test("one who may only read the page models a number and is offered nothing that changes anything", async () => {
   const asked: string[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     asked.push(`${init?.method ?? "GET"} ${url}`);
@@ -87,9 +108,9 @@ test("one who may only read the page models a size and is offered nothing that c
   });
   render(<MantineProvider theme={theme}><MemoryRouter><Holds level="read"><ScalePage /></Holds></MemoryRouter></MantineProvider>);
 
-  fireEvent.click(await screen.findByRole("button", { pressed: false, name: /^4 task sandboxes/ }));
-  expect(screen.getByTestId("scale-pick").textContent).toBe("4 on e2-highmem-8");
-  for (const name of [/Add/, /Remove/, /Change/, /Edit/]) expect(screen.queryByRole("button", { name })).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { pressed: false, name: /^0 added servers/ }));
+  expect(screen.getByTestId("scale-pick").textContent).toBe("0 added servers, 12 task sandboxes");
+  for (const name of [/^Add/, /^Remove/, /^Change/, /^Edit/]) expect(screen.queryByRole("button", { name })).toBeNull();
   // The page only reads: nothing it sends may change anything.
   expect(asked).toContain("GET /v1/costs/scale");
   expect(asked.filter((sent) => !sent.startsWith("GET "))).toEqual([]);
@@ -102,23 +123,50 @@ test("the basis line says what the model is made of, and where the prices are ch
   expect(screen.getByRole("link", { name: "Configuration, Machine prices" }).getAttribute("href")).toBe("/config?kind=machine_prices");
 });
 
-test("the slider steps through each run slot count once, and a count two machine types share picks the cheaper", async () => {
-  show({ ...SCALE, sizes: [SCALE.sizes[0], size("e2-standard-16", 4, 2500), ...SCALE.sizes.slice(1)] });
-  const thumb = await screen.findByRole("slider");
-  expect(["4", "12", "14 now"].map((label) => screen.getAllByText(label).length)).toEqual([1, 1, 1]);
-  fireEvent.keyDown(thumb, { key: "ArrowLeft" });
-  expect(screen.getByTestId("scale-pick").textContent).toMatch(/^12 on e2-highmem-16/);
-  fireEvent.keyDown(thumb, { key: "ArrowLeft" });
-  expect(screen.getByTestId("scale-pick").textContent).toMatch(/^4 on e2-highmem-8/);
+test("the slider goes from none to the most the limit allows, with the number now marked", async () => {
+  show();
+  const thumb = await screen.findByRole("slider", { name: "Added servers" });
+  const steps = () => [...document.querySelectorAll("[data-step]")].map((step) => step.textContent);
+  expect(steps()).toEqual(["0", "1 now", "2", "3"]);
+  for (const _ of [1, 2, 3, 4]) fireEvent.keyDown(thumb, { key: "ArrowRight" });
+  expect(screen.getByTestId("scale-pick").textContent).toBe("3 added servers, 33 task sandboxes");
+  for (const _ of [1, 2, 3, 4]) fireEvent.keyDown(thumb, { key: "ArrowLeft" });
+  expect(screen.getByTestId("scale-pick").textContent).toBe("0 added servers, 12 task sandboxes");
 });
 
-test("the address opens the page at a size, and a size the list lacks opens it at the one Muxxy runs", async () => {
-  show(SCALE, "/sysadmin/scale?size=e2-highmem-8");
-  expect((await screen.findByTestId("scale-pick")).textContent).toBe("4 on e2-highmem-8");
+test("with more servers than a lowered limit allows, the slider ends at the limit and the tiles still compare with now", async () => {
+  show({ ...SCALE, by_servers: { ...MODEL, rows: MODEL.rows.slice(0, 2), now: cost(3), pick: 1 } });
+  expect((await screen.findByTestId("scale-pick")).textContent).toBe("1 added server, 19 task sandboxes");
+  expect([...document.querySelectorAll("[data-step]")].map((step) => step.textContent)).toEqual(["0", "1"]);
+  expect(screen.getByTestId("scale-figures").textContent).toContain("$2,920$558 less per month than now");
+});
+
+test("the address opens the page at a number, keeps the one picked, and any other value opens it at the servers there are", async () => {
+  const pickAt = async (address: string) => {
+    cleanup();
+    forget();
+    show(SCALE, `/sysadmin/scale?${address}`);
+    return (await screen.findByTestId("scale-pick")).textContent;
+  };
+  expect(await pickAt("servers=0")).toBe("0 added servers, 12 task sandboxes");
+  const now = "1 added server, 19 task sandboxes";
+  // A link from when the page modeled the main server's machine type.
+  expect(await pickAt("size=n2-highmem-32")).toBe(now);
+  for (const other of ["servers=9", "servers=-1", "servers=1.5", "servers=", "servers=two"]) expect(await pickAt(other)).toBe(now);
+
   cleanup();
   forget();
-  show(SCALE, "/sysadmin/scale?size=z9-huge-1");
-  expect((await screen.findByTestId("scale-pick")).textContent).toBe("14 on n2-standard-48");
+  vi.stubGlobal("fetch", (url: string) => json(url === "/v1/costs/scale" ? SCALE : (LIVE[url] ?? {})));
+  render(<MantineProvider theme={theme}><MemoryRouter initialEntries={["/sysadmin/scale"]}><ScalePage /><Address /></MemoryRouter></MantineProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: /^2 added servers/ }));
+  expect(screen.getByTestId("address").textContent).toBe("?servers=2");
+});
+
+test("a server whose machine type has no price is named, with the way to add its price, in place of the model", async () => {
+  show({ ...SCALE, by_servers: { ...MODEL, rows: [], now: null, unpriced: "n2-standard-48" } });
+  expect((await screen.findByTestId("scale-unpriced")).textContent).toBe("Machine prices has no price for n2-standard-48. To see what the servers cost, add it in Configuration, Machine prices.");
+  expect(screen.getByRole("link", { name: "Configuration, Machine prices" }).getAttribute("href")).toBe("/config?kind=machine_prices");
+  expect(screen.queryByTestId("scale-figures")).toBeNull();
 });
 
 test("with no day recorded the page draws no chart, and still says what the servers can run", async () => {
@@ -130,15 +178,15 @@ test("with no day recorded the page draws no chart, and still says what the serv
   expect(screen.getByTestId("scale-figures").textContent).toContain("No day's demand is recorded yet.");
 });
 
-test("a planner that has yet to restart, which serves none of the new facts, still shows the sizes", async () => {
-  const { demand: _demand, autoscale: _autoscale, memory: _memory, resizes: _resizes, ...before } = SCALE;
+test("a planner that has yet to restart, which serves no model of the servers, still shows the rest of the page", async () => {
+  const { by_servers: _model, ...before } = SCALE;
   show(before);
-  expect((await screen.findByTestId("scale-pick")).textContent).toBe("14 on n2-standard-48");
-  expect(screen.queryByTestId("scale-autoscale")).toBeNull();
-  expect(screen.queryByRole("button", { name: /Add a server|Change the limit/ })).toBeNull();
+  expect(await screen.findByTestId("scale-autoscale")).toBeTruthy();
+  expect(screen.getByTestId("scale-demand")).toBeTruthy();
+  expect(screen.queryByTestId("scale-slider")).toBeNull();
 });
 
-test("the task sandboxes in use and the servers are read again on each change and every 15 seconds, and the sizes are not", async () => {
+test("the task sandboxes in use and the servers are read again on each change and every 15 seconds, and the cost model is not", async () => {
   fakeTime();
   const reads: string[] = [];
   vi.stubGlobal("fetch", (url: string) => {
@@ -152,7 +200,7 @@ test("the task sandboxes in use and the servers are read again on each change an
   expect(read()).toEqual(["/v1/costs/scale", ...both]);
   await act(() => changed({ kinds: ["task"] }));
   expect(read()).toEqual(both);
-  // A drain, and the most task sandboxes at once: the sizes change with the config too.
+  // A drain, and the most task sandboxes at once: the cost model changes with the config too.
   await act(() => changed({ kinds: ["config"] }));
   expect(read()).toEqual(["/v1/costs/scale", ...both]);
   // Another user's task, and a server that stops, are told by no event.
@@ -243,11 +291,11 @@ test("a link to the limit opens its field, and so does Change the limit beside A
   expect(await screen.findByRole("textbox", { name: LIMIT })).toBeTruthy();
 });
 
-test("the info says what a task sandbox is, beside the task sandboxes in use and the slider", async () => {
+test("the info says what a task sandbox is, and that the slider changes nothing", async () => {
   expect(TASK_SANDBOX_INFO).toBe("A task sandbox is where Muxxy works on one task. More task sandboxes mean more tasks worked on at the same time.");
-  for (const name of ["About Task sandboxes in use", "About Task sandboxes at once"]) {
+  for (const [name, info] of [["About Task sandboxes in use", TASK_SANDBOX_INFO], ["About Added servers", "Servers that hold only task sandboxes. The slider shows what another number would cost, and changes nothing."]]) {
     showScaling({});
-    expect(await infoOf(name)).toBe(TASK_SANDBOX_INFO);
+    expect(await infoOf(name)).toBe(info);
     cleanup();
     forget();
   }
@@ -261,12 +309,12 @@ test("the tile's info says the spare Muxxy keeps, and nothing of it when there i
     fireEvent.mouseEnter(await screen.findByRole("button", { name: "About At the demand Muxxy sizes for" }));
     return (await screen.findByRole("tooltip")).textContent;
   };
-  const demand = "The most task sandboxes work wanted for 10 minutes in a row on 2 of the last 28 days, against how many this size can run. Two days next to each other count once.";
-  expect(await info({ spare_percent: 15, slots_with_spare: 10 })).toBe(`${demand} Muxxy keeps room for that plus 15% spare.`);
-  expect(await info({ spare_percent: 0, slots_with_spare: 8 })).toBe(demand);
+  const demand = "The most task sandboxes work wanted for 10 minutes in a row on 2 of the last 28 days, against how many these servers run. Two days next to each other count once.";
+  expect(await info({ spare_percent: 15, slots_with_spare: 26 })).toBe(`${demand} Muxxy keeps room for that plus 15% spare.`);
+  expect(await info({ spare_percent: 0, slots_with_spare: 22 })).toBe(demand);
   expect(await info({})).toBe(demand);
   // The tile itself says how the demand goes, with no spare in it.
-  expect(screen.getByTestId("scale-figures").textContent).toContain("8 task sandboxes at once");
+  expect(screen.getByTestId("scale-figures").textContent).toContain("22 task sandboxes at once");
 });
 
 // Each case's buttons, with what each sends, and whether the deploys are linked.

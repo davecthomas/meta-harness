@@ -72,9 +72,19 @@ class Size:
         """Each added server's machine type, by name."""
         return {name: one["machine_type"] for name, one in self.servers.items()}
 
-    def said(self) -> str:
+    def named(self, counted: bool = False) -> str:
+        """The servers in a few words: "e2-highmem-16" for the main server alone, "2 servers" with added ones. counted:
+        counts the main server alone too, "1 server", as a line does that says a change from or to more."""
+        count = 1 + len(self.servers)
+        return (
+            f"{display.number(count)} server{'' if count == 1 else 's'}"
+            if self.servers or counted
+            else self.machine_type
+        )
+
+    def said(self, counted: bool = False) -> str:
         """The size as a chart's line names it: "e2-highmem-16, 12 task sandboxes", or "2 servers, 19 task sandboxes"."""
-        named = f"{display.number(1 + len(self.servers))} servers" if self.servers else self.machine_type
+        named = self.named(counted)
         return named if self.slots is None else f"{named}, {task_sandboxes(self.slots)}"
 
 
@@ -222,20 +232,24 @@ def history(conn: psycopg.Connection) -> list[tuple[datetime, Size, Size | None]
 
 def marks(conn: psycopg.Connection, first: date, last_day: date) -> list[dict[str, Any]]:
     """Each change of size from the start of one day to the end of another, oldest first: when it took effect,
-    the new size, its label for a chart's line, and the change in words for the line's hover."""
+    the new size, its label for a chart's line and the short one for a narrow chart, and the change in words for the
+    line's hover. A change of the added servers counts the servers on both sides. One of the main server alone names its
+    machine types."""
     start = datetime.combine(first, time(), UTC)
     end = datetime.combine(last_day + timedelta(days=1), time(), UTC)
     found = []
     for at, size, before in history(conn):
         if before is None or not start <= at < end:
             continue
+        counted = bool(size.servers or before.servers)
         found.append(
             {
                 "at": at.astimezone(UTC).isoformat(),
                 "machine_type": size.machine_type,
                 "slots": size.slots,
-                "label": size.said(),
-                "change": f"{before.said()} to {size.said()}",
+                "label": size.said(counted),
+                "short": size.named(counted),
+                "change": f"{before.said(counted)} to {size.said(counted)}",
             }
         )
     return found

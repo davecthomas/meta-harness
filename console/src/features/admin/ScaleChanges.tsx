@@ -18,7 +18,7 @@ export function ScaleChanges({ changes }: { changes: ServersChange[] }) {
             <Text fw={600}>{changeSaid(change)}</Text>
             <Group gap="0 var(--mantine-spacing-md)" wrap="wrap">
               <Text size="sm" c="dimmed">{dateTimeWithZone(change.at)}</Text>
-              <Text size="sm" c="dimmed">{askedSaid(change.asked_by)}</Text>
+              <Text size="sm" c="dimmed">{askedSaid(change)}</Text>
               {change.outcome === "failed" ? <StateLabel state="attention">{wentSaid(change)}</StateLabel> : <Text size="sm" c="dimmed">{wentSaid(change)}</Text>}
               {change.slots !== null && <Text size="sm" c="dimmed">{taskSandboxes(change.slots)} after</Text>}
             </Group>
@@ -38,9 +38,11 @@ function changeSaid({ added, removed, machine_type: runs, from_machine_type: ran
   return `${ran ? `${ran} to ` : ""}${runs}`;
 }
 
-// Who asked. The name is left out for a viewer who reads no other user, and null when nobody asked on this page.
-function askedSaid(by: string | null | undefined): string {
-  if (by === AUTO_SCALING) return "Auto-scaling";
+// Who asked. The name is left out for a viewer who reads no other user, and null when nobody asked on this page. With
+// Auto-scaling off, Muxxy still removes a server to fit the limit and replaces one that stays down, and the row does not
+// say how the switch stood. So one that leaves no more servers than before names Muxxy, as the Inbox does (informs.py).
+function askedSaid({ asked_by: by, added, removed }: ServersChange): string {
+  if (by === AUTO_SCALING) return removed.length && added.length <= removed.length ? "Muxxy" : "Auto-scaling";
   if (by === undefined) return "Asked for by a sysadmin";
   return by ? `Asked for by ${by}` : "Not asked for on this page";
 }

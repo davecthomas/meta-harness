@@ -361,21 +361,25 @@ function harnesses(q: URLSearchParams) {
     ],
   };
 }
-const scaleSize = (machine_type: string, vcpus: number, memory_gib: number, usd_per_hour: number, slots: number, waits: number, current = false) => ({
-  machine_type, vcpus, memory_gib, usd_per_hour, slots, vm_per_day: Math.round(usd_per_hour * 24 * 100) / 100,
-  per_day: Math.round((usd_per_hour * 24 + 6.2) * 100) / 100, per_month: Math.round((usd_per_hour * 24 + 6.2) * 30.4), per_task: Math.round(((usd_per_hour * 24 + 6.2) * 7 / 23) * 100) / 100, waits, current,
-});
-// 28 days of demand, the first 5 with no record, and two that wanted 14 sandboxes on a VM with slots for 8 to 12.
+// What Muxxy costs with a number of added servers, each with 7 task sandboxes beside the main server's 8, and $188 per
+// month of AI and other cloud.
+const scaleCost = (servers: number) => {
+  const servers_per_month = Math.round((542.57 + 278.82 * servers) * 100) / 100;
+  const per_month = servers_per_month + 188.48;
+  return { servers, slots: 8 + 7 * servers, servers_per_month, per_month, per_task: Math.round((per_month / 30.4 * 7 / 23) * 100) / 100 };
+};
+// 28 days of demand, the first 5 with no record, and two that wanted 14 task sandboxes: one before the added servers, when
+// the main server alone ran 8, and one after.
 const scaleDays = Array.from({ length: 28 }, (_, n) => {
   const recorded = n >= 5;
   const wanted = !recorded ? 0 : n === 16 || n === 22 ? 14 : (n * 5) % 9;
-  const slots = n <= 12 ? 12 : 8;
+  const slots = n <= 12 ? 12 : n < 20 ? 8 : 22;
   const day = new Date(Date.UTC(2026, 10, 4 + n)).toISOString().slice(0, 10);
   return { day, recorded, demand: wanted, alive: Math.min(wanted, slots), waiting: Math.max(wanted - slots, 0), slots, waited_minutes: wanted > slots ? 34 : 0 };
 });
 const cameFrom = scaleDays.filter((d) => d.demand === 14).map((d) => ({ day: d.day, demand: d.demand }));
 const GB = 1024 ** 3;
-const SCALE_NOW = { sandboxes: 4, limit: 22, waiting: 2, longest_wait_since: new Date(Date.now() - 245_000).toISOString(), tasks_in_flight: 9, drain: { by: "deploy", why: "a deploy replaces the server", since: "2026-12-01T15:00:00Z", until: null } };
+const SCALE_NOW = { sandboxes: 4, limit: 22, waiting: 2, longest_wait_since: new Date(Date.now() - 245_000).toISOString(), tasks_in_flight: 9, drain: { by: "deploy", why: "a deploy replaces the main server", since: "2026-12-01T15:00:00Z", until: null } };
 // Three servers: one ready, one that takes no run and one being removed. The first task's second task sandbox checks
 // its repo's default branch, and two runs wait.
 const IN_SANDBOX = ["Export the report as CSV", "Read the time zone from the profile", "Retry a failed upload", "Name the owner on each row", "Sort the list by date"];
@@ -402,7 +406,10 @@ function scaleServers(all: ReturnType<typeof tasks>) {
 const SCALE = {
   demand: {
     days: scaleDays, slots_needed: 14, spare_percent: 15, slots_with_spare: 17, came_from: cameFrom.map((d) => d.day), minutes: 10, repeat_days: 2, days_read: 28, days_recorded: 23,
-    marks: [{ at: "2026-11-16T17:37:00Z", machine_type: "e2-highmem-16", slots: 8, from: "n2-standard-48", from_slots: 12, label: "e2-highmem-16, 8 task sandboxes", change: "n2-standard-48, 12 task sandboxes to e2-highmem-16, 8 task sandboxes" }],
+    marks: [
+      { at: "2026-11-16T17:37:00Z", machine_type: "e2-highmem-16", slots: 8, label: "e2-highmem-16, 8 task sandboxes", short: "e2-highmem-16", change: "n2-standard-48, 12 task sandboxes to e2-highmem-16, 8 task sandboxes" },
+      { at: "2026-11-24T12:00:00Z", machine_type: "e2-highmem-16", slots: 22, label: "3 servers, 22 task sandboxes", short: "3 servers", change: "1 server, 8 task sandboxes to 3 servers, 22 task sandboxes" },
+    ],
   },
   memory: { runs: 2400, most_bytes: 2.9 * GB, kept_bytes: 8 * GB, at_limit: 3 },
   resizes: [
@@ -411,15 +418,15 @@ const SCALE = {
     { at: "2026-11-24T12:00:00Z", added: ["Server 1", "Server 2"], removed: [], machine_type: "e2-highmem-16", from_machine_type: "e2-highmem-16", slots: 22, asked_by: "ada@example.com", outcome: "done", tries: 1 },
     { at: "2026-11-16T17:37:00Z", added: [], removed: [], machine_type: "e2-highmem-16", from_machine_type: "n2-standard-48", slots: 8, asked_by: "ada@example.com", outcome: "done", tries: 1 },
   ],
-  from: "2026-11-25", to: "2026-12-01", cloud_connected: true, ai_usd: 420, cloud_usd: 164, compute_engine_usd: 121, other_per_day: 6.2, delivered: 23,
-  busiest: { at: "2026-11-29T15:00:00Z", tasks: 7 }, current: { machine_type: "e2-highmem-16", slots: 8 }, region: "us-central1",
+  from: "2026-11-25", to: "2026-12-01", cloud_connected: true, ai_usd: 420, cloud_usd: 164, compute_engine_usd: 121, delivered: 23, region: "us-central1",
   deploys_url: "https://github.com/o/r/actions/workflows/deploy.yml",
   // Auto-scaling is on, and Server 2 goes once the task on it ends.
   autoscale: {
     on: true, limit: 600, up_to: 2, waits: "removing", more: 1, goes: [{ key: "mh-server-2", name: "Server 2" }], comes: [], tasks: 1, after: null, tries: 0, raise_to: null,
     needed: 14, days_read: 28, can_run: 22, usd_per_month: 1100.21, server: { machine_type: "e2-highmem-8", slots: 7, usd_per_month: 278.82 }, room_for_one: false,
   },
-  sizes: [scaleSize("e2-highmem-8", 8, 64, 0.3616, 4, 3), scaleSize("e2-highmem-16", 16, 128, 0.7231, 8, 0, true), scaleSize("e2-standard-32", 32, 128, 1.072, 14, 0)],
+  // The $600 limit holds the two there are, and the work needs one.
+  by_servers: { rows: [0, 1, 2].map(scaleCost), now: scaleCost(2), pick: 1, other_per_month: 188.48, unpriced: "" },
 };
 
 // The Performance page's key numbers, each goal's cost, and the goals New goal showed as similar.

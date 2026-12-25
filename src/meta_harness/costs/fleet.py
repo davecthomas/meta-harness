@@ -142,6 +142,31 @@ class Fleet:
         """The added servers that are left once those that pass the limit have gone."""
         return self.budget.fitting(wanted, self.to_go(wanted))
 
+    @property
+    def most(self) -> int:
+        """The most added servers there may be under the limit: the ones there are that fit it, and as many new ones as
+        still fit beside them. While the limit cannot be read, the ones there are."""
+        fits = self.within_limit(self.standing)
+        return len(fits) + self.budget.more(fits)
+
+    def at(self, count: int) -> dict[str, str]:
+        """The added servers there would be at another number: the ones there are less the first to go, or with new ones
+        beside them."""
+        servers, kind = self.standing, self.budget.kind
+        for name in self.to_go(servers)[: max(len(servers) - count, 0)]:
+            del servers[name]
+        names = self.names(servers)
+        while kind and len(servers) < count:
+            servers[names.new(kind.machine_type)] = kind.machine_type
+        return servers
+
+    @property
+    def unpriced(self) -> str:
+        """A machine type among the servers that has no price, the main server's first. "" when each has one."""
+        if scale.server_per_month(self.main.machine_type) is None:
+            return self.main.machine_type
+        return next((kind for kind in self.standing.values() if kind not in self.budget.kinds), "")
+
     def replacing(self, wanted: Mapping[str, str], names: Names) -> dict[str, str]:
         """These added servers with a new one in the place of each that has not been ready for REPLACE_AFTER, of the same
         machine type, so at the same cost. One whose first deploys are still trying to make it ready is left to them."""

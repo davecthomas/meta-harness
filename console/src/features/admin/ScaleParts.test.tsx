@@ -136,15 +136,15 @@ test("the demand chart shades a day with no record, names the days that count an
   expect([...chart.querySelectorAll("[data-named]")].map((t) => t.textContent)).toEqual(["Dec 4: 14", "Dec 6: 14"]);
   expect(chart.querySelectorAll('[data-guide="average"]')).toHaveLength(1);
   expect(chart.querySelectorAll('[data-mark="n2-highmem-32"]')).toHaveLength(1);
-  expect(screen.getByTestId("scale-demand-legend").textContent).toBe("RunningWaitingNot recordedTask sandboxes the server can runTask sandboxes needed");
+  expect(screen.getByTestId("scale-demand-legend").textContent).toBe("RunningWaitingNot recordedTask sandboxes the servers can runTask sandboxes needed");
 
   const tip = (name: RegExp) => {
     fireEvent.focus(within(chart).getByRole("img", { name }));
     return screen.getByTestId("scale-demand-tip").textContent;
   };
-  expect(tip(/^Dec 4:/)).toBe("Dec 414 wanted for 10 minutes12Running2Waiting12 task sandboxes the server can runWork waited in 34 minutes");
-  expect(tip(/^Dec 3:/)).toBe("Dec 3Not recorded12 task sandboxes the server can run");
-  expect(tip(/^Dec 5:/)).toBe("Dec 5No task sandbox wanted for 10 minutes in a row12 task sandboxes the server can runNo work waited");
+  expect(tip(/^Dec 4:/)).toBe("Dec 414 wanted for 10 minutes12Running2Waiting12 task sandboxes the servers can runWork waited in 34 minutes");
+  expect(tip(/^Dec 3:/)).toBe("Dec 3Not recorded12 task sandboxes the servers can run");
+  expect(tip(/^Dec 5:/)).toBe("Dec 5No task sandbox wanted for 10 minutes in a row12 task sandboxes the servers can runNo work waited");
 });
 
 test("the chart's info says the rule, and leaves out days next to each other where one day is enough", async () => {
@@ -173,7 +173,7 @@ test("the chart's line is at the slots needed with their spare, and says so only
   expect(needed.y).toBeTruthy();
   expect(spare.y).toBe((await line({ slots_needed: 17 })).y);
   expect(spare.y).not.toBe(needed.y);
-  expect(spare.legend).toBe("RunningWaitingNot recordedTask sandboxes the server can runTask sandboxes needed with spare");
+  expect(spare.legend).toBe("RunningWaitingNot recordedTask sandboxes the servers can runTask sandboxes needed with spare");
   expect(spare.info).toMatch(/Two days next to each other count once\. The line adds 15% spare\.$/);
   const none = await line({ spare_percent: 0, slots_with_spare: 14 });
   expect(none).toEqual(needed);
@@ -184,7 +184,7 @@ test("with every day recorded nothing is shaded, and with no slot needed no line
   const chart = screen.getByTestId("scale-demand-chart");
   expect(chart.querySelector("[data-missing]")).toBeNull();
   expect(chart.querySelector("[data-guide]")).toBeNull();
-  expect(screen.getByTestId("scale-demand-legend").textContent).toBe("Running: NoneWaiting: NoneTask sandboxes the server can run");
+  expect(screen.getByTestId("scale-demand-legend").textContent).toBe("Running: NoneWaiting: NoneTask sandboxes the servers can run");
 });
 
 // Sandbox memory
@@ -227,19 +227,24 @@ test("the servers added and removed say which, who asked, how it went and what t
         { ...CHANGE, at: "2026-12-01T12:00:00+00:00", asked_by: undefined },
         // From before added servers: the main server's machine type.
         { ...CHANGE, at: "2026-11-20T12:00:00+00:00", added: [], from_machine_type: "e2-standard-32", slots: 12 },
+        // Muxxy's own: only Auto-scaling adds a server, and it resized the main one before that.
+        { ...CHANGE, at: "2026-11-19T12:00:00+00:00", asked_by: "auto-scaling" },
+        { ...CHANGE, at: "2026-11-18T12:00:00+00:00", added: [], from_machine_type: "e2-standard-32", slots: 12, asked_by: "auto-scaling" },
       ]}
     />,
   );
   const rows = within(screen.getByTestId("scale-changes")).getAllByRole("listitem").map((row) => row.textContent ?? "");
-  expect(rows).toHaveLength(10);
+  expect(rows).toHaveLength(12);
   expect(rows[0]).toMatch(/^Add Server 1Dec 10, 2026, .*Asked for by adaWaits for a deploy$/);
   expect(rows[1]).toMatch(/^Added Server 1Dec 8, 2026, .*Asked for by adaDone19 task sandboxes after$/);
-  expect(rows[2]).toMatch(/^Removed Server 2.*Auto-scalingDone12 task sandboxes after$/);
-  expect(rows[3]).toMatch(/^Replaced Server 1 with Server 3/);
+  expect(rows[2]).toMatch(/^Removed Server 2.*MuxxyDone12 task sandboxes after$/);
+  expect(rows[3]).toMatch(/^Replaced Server 1 with Server 3.*MuxxyDone19 task sandboxes after$/);
   expect(rows[4]).toMatch(/^Add Server 4 and Server 5.*Failed in 3 deploys$/);
   expect(rows[5]).toMatch(/^Remove Server 2.*Canceled$/);
   expect(rows[6]).toMatch(/^Replace Server 1 with Server 3.*Replaced by a later change$/);
   expect(rows[7]).toMatch(/^Removed Server 1.*Not asked for on this pageDone12 task sandboxes after$/);
   expect(rows[8]).toMatch(/^Added Server 1.*Asked for by a sysadminDone/);
   expect(rows[9]).toMatch(/^e2-standard-32 to e2-highmem-16.*Done12 task sandboxes after$/);
+  expect(rows[10]).toMatch(/^Added Server 1.*Auto-scalingDone19 task sandboxes after$/);
+  expect(rows[11]).toMatch(/^e2-standard-32 to e2-highmem-16.*Auto-scalingDone12 task sandboxes after$/);
 });
