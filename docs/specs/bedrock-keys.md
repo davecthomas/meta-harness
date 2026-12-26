@@ -52,8 +52,8 @@ config/output_limits.json, tests
 
 ## Part 2: A sysadmin can pick Bedrock models
 
-This part starts once PR #2096 has merged. That pull request adds `catalog.PROVIDER_KEYS`, which stops a sysadmin from
-picking a model whose provider has no deployment key.
+`catalog.PROVIDER_KEYS` stops a sysadmin from picking a model whose provider has no deployment key, and Bedrock is not
+in it yet.
 
 - **The deployment gets its own AWS key.** `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` join the `secrets` list in
   `deploy/terraform/platform/variables.tf`. Both are optional.
