@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { api } from "./api";
-import { KINDS, query, type Kind } from "./client";
+import { forbidden, KINDS, query, type Kind } from "./client";
 import { changed, streamIs, type Change } from "./data";
 
 // The console's one stream of what changed, open while someone is signed in.
@@ -58,9 +58,11 @@ function follow(): () => void {
   // The position of the last event heard, and when the stream last failed after it opened.
   let last: number | null = null;
   let downSince = 0;
-  const reopen = () => {
+  const reopen = (err?: unknown) => {
     if (failures === 0) downSince = Date.now();
     streamIs(false);
+    // Stop reconnecting when the edge refuses access (403), such as after deprovisioning.
+    if (forbidden(err)) return;
     if (live) retry = setTimeout(open, reopenAfter(++failures));
   };
   const open = () =>
