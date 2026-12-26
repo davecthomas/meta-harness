@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from meta_harness import db
+from meta_harness import db, work
 from meta_harness.supervisor import ledger, rules
 from meta_harness.supervisor.remedies import OUTCOMES, registry
 from meta_harness.supervisor.rules import ACTIONS
@@ -331,6 +331,7 @@ async def test_a_failure_the_rules_cannot_read_is_read_once_by_a_model_and_the_r
 
     async def diagnoser(reason):
         asked.append(reason)
+        assert work.current().task_id == task["id"], "the call's record says which task it was for"
         return "transient", "a full disk is the machine's, not the task's", "claude:test-model", "0.0002"
 
     supervisor = Supervisor(tasks, events, Workflows(), Host(), diagnoser=diagnoser)

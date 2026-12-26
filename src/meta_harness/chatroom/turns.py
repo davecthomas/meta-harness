@@ -1,6 +1,7 @@
 """Invitations, scoped context and the single append a speaker can make. All writes hold the room lock."""
 
 from collections import defaultdict
+from dataclasses import asdict
 from typing import LiteralString
 from uuid import uuid4
 
@@ -9,6 +10,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from meta_harness import errors
+from meta_harness.call_provenance import CallProvenance
 from meta_harness.chatroom import store, tools, voices
 from meta_harness.planner import muxxy_devs
 
@@ -326,10 +328,22 @@ def attribution(t: dict, cited: list[dict]) -> tuple[dict, list[str]]:
     return source, ids or [t["start_event_id"]]
 
 
+def _cites(entry: dict) -> dict:
+    """What a saved post cites, less the call that wrote it, which no two posts share."""
+    return {key: value for key, value in entry["source"].items() if key != store.MADE_BY}
+
+
 def publish(
-    conn: Connection, t: dict, scopes: list[dict], invitation: tools.Invitation, answer: dict, fields: dict
+    conn: Connection,
+    t: dict,
+    scopes: list[dict],
+    invitation: tools.Invitation,
+    answer: dict,
+    fields: dict,
+    made_by: CallProvenance,
 ) -> dict:
-    """Check the exact destination and remaining slots again, then save the post and successor together."""
+    """Check the exact destination and remaining slots again, then save the post and successor together. made_by: the
+    model call that wrote the post, kept in its source beside the call of the run it cites."""
     owner, scope = t["owner"], scopes[0]
     parent_id, root_id = t["parent_id"], t["root_id"]
     if t["kind"] == "note" and "parent" in answer:
@@ -359,7 +373,7 @@ def publish(
     cited = [invitation.sources[i - 1] for i in answer["sources"]]
     source, ids = attribution(t, cited)
     if any(
-        tools.words(e["text"]) == tools.words(fields["text"]) and (e["root_id"] == root_id or e["source"] == source)
+        tools.words(e["text"]) == tools.words(fields["text"]) and (e["root_id"] == root_id or _cites(e) == source)
         for e in history
     ):
         raise errors.NotNow()
@@ -369,7 +383,7 @@ def publish(
         {
             **scope,
             **fields,
-            "source": source,
+            "source": {**source, store.MADE_BY: asdict(made_by)},
             "parent_id": parent_id,
             "request_id": f"turn:{t['id']}",
             "start_event_id": t["start_event_id"],

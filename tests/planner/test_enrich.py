@@ -182,7 +182,7 @@ def cost_tables(monkeypatch):
     return saved
 
 
-def test_a_proposal_answers_a_richer_statement_and_saves_nothing(world):
+def test_a_proposal_answers_a_richer_statement_and_saves_nothing(world, spend_in_memory):
     client, goal, gateway, events, saved, costs = world
     gateway.responses = [ok({**ANSWER, "statement": "Make it really fast. " + ANSWER["statement"]})]
 
@@ -207,6 +207,8 @@ def test_a_proposal_answers_a_richer_statement_and_saves_nothing(world):
     assert '"project": "VL"' in asked["prompt"] and '"label": "speed"' in asked["prompt"]
     for part in ("out of scope", "how success is checked", "constraints", "questions"):
         assert part in asked["system_prompt"]
+    # The model call's own record names the goal, which only the request's body does.
+    assert {tried.goal_id for tried in spend_in_memory.tries} == {"g-1"}
     # The cost is a planning cost of the goal, and the rewrite a writing cost of it.
     assert [(c.item, str(c.usd), c.goal_id, c.operator) for c in costs] == [
         ("planning", "0.004", "g-1", "owner"),

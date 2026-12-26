@@ -22,6 +22,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from meta_harness import db, display, errors
+from meta_harness.call_provenance import CallProvenance, identifier
+from meta_harness.tasks import rows as task_rows
 from meta_harness.work import Work
 
 log = logging.getLogger("meta_harness.spend")
@@ -123,8 +125,38 @@ def amount(value: Any) -> Decimal:
     return found if found.is_finite() and found > 0 else Decimal(0)
 
 
+# What became of a try of a model call: the gateway answered it, it answered with an error, or it gave no answer.
+ANSWERED, FAILED, LOST = "answered", "failed", "lost"
+
+
+@dataclass(frozen=True)
+class Try:
+    """One try of a model call that was sent, as its row keeps it: what it cost, who paid, which call it was and what
+    it was about. It holds no prompt, no answer, no error's text and no name (call_provenance.py)."""
+
+    purpose: str
+    payer: str | None
+    # The model that was asked, as engine:model.
+    model: str
+    usd: Decimal
+    # The prompts it used (prompts.Prompt.used).
+    prompts: tuple[str, ...] = ()
+    status: str = ANSWERED
+    call: CallProvenance = CallProvenance()
+    # The Muxxy event its cost is recorded on (recorded_on), and the goal and the task the work was about. "" for none.
+    event: str = ""
+    goal_id: str = ""
+    task_id: str = ""
+
+
 class Ledger:
-    """Where each call's cost is kept: the planner's database."""
+    """Where each call's cost is kept: the planner's database.
+
+    A limit counts every payer's calls, whoever's work asks. The row rules hide another user's goal from a user's
+    work (row_rules.py), so under that work the sum would leave calls out and let one through that a limit stops. So
+    the ledger reads and writes as the deployment, whatever work is in effect."""
+
+    _WORK = Work.for_deployment("the spend limits")
 
     def spent(self, purposes: tuple[str, ...], since: datetime, *, payer: str | None = None) -> Decimal:
         where = "at >= %s"
@@ -135,17 +167,43 @@ class Ledger:
         if purposes:
             where += " AND (" + " OR ".join("purpose LIKE %s" for _ in purposes) + ")"
             values += [p.replace("%", r"\%").replace("_", r"\_") + "%" for p in purposes]
-        with db.session(autocommit=True) as conn:
+        with db.session(self._WORK, autocommit=True) as conn:
             row = conn.execute(
                 f"SELECT COALESCE(sum(usd), 0) FROM planner.model_spend WHERE {where}", values
             ).fetchone()
         return Decimal(str(row[0] if row else 0))
 
-    def add(self, purpose: str, payer: str | None, model: str, usd: Decimal, used: tuple[str, ...] = ()) -> None:
-        with db.session(autocommit=True) as conn:
+    def add(self, tried: Try) -> None:
+        call = tried.call
+        row = {
+            "purpose": tried.purpose,
+            "payer": tried.payer,
+            "model": tried.model or None,
+            "usd": tried.usd,
+            "prompts": list(tried.prompts) or None,
+            "status": tried.status,
+            "request_id": call.request_id or None,
+            "provider": call.provider or None,
+            "model_version": call.model_version or None,
+            "served_by": call.served_by or None,
+            "response_id": call.response_id or None,
+            # Only an answer says whether another model than the one asked gave it.
+            "fell_back": call.fell_back if tried.status == ANSWERED else None,
+            "event": identifier(tried.event) or None,
+            "goal_id": identifier(tried.goal_id) or None,
+            "task_id": identifier(tried.task_id) or None,
+        }
+        with db.session(self._WORK, autocommit=True) as conn:
+            if row["task_id"] and not row["goal_id"]:
+                # The row rules go by the goal, so a task's row names its task's.
+                row["goal_id"] = (task_rows.goal_and_caller(conn, tried.task_id) or {}).get("goal_id")
             conn.execute(
-                "INSERT INTO planner.model_spend (purpose, payer, model, usd, prompts) VALUES (%s, %s, %s, %s, %s)",
-                (purpose, payer, model or None, usd, list(used) or None),
+                "INSERT INTO planner.model_spend (purpose, payer, model, usd, prompts, status, request_id, provider, "
+                "model_version, served_by, response_id, fell_back, event, goal_id, task_id) VALUES (%(purpose)s, "
+                "%(payer)s, %(model)s, %(usd)s, %(prompts)s, %(status)s, %(request_id)s, %(provider)s, "
+                "%(model_version)s, %(served_by)s, %(response_id)s, %(fell_back)s, %(event)s, %(goal_id)s, "
+                "%(task_id)s)",
+                row,
             )
 
 
@@ -157,6 +215,8 @@ class Memory(Ledger):
         self.rows: list[tuple[datetime, str, str | None, str, Decimal]] = []
         # The prompts each row's call used (Prompt.used), in the rows' order.
         self.prompts: list[tuple[str, ...]] = []
+        # The whole of each row, in the rows' order.
+        self.tries: list[Try] = []
 
     def spent(self, purposes: tuple[str, ...], since: datetime, *, payer: str | None = None) -> Decimal:
         return sum(
@@ -168,9 +228,10 @@ class Memory(Ledger):
             Decimal(0),
         )
 
-    def add(self, purpose: str, payer: str | None, model: str, usd: Decimal, used: tuple[str, ...] = ()) -> None:
-        self.rows.append((datetime.now(UTC), purpose, payer, model, usd))
-        self.prompts.append(used)
+    def add(self, tried: Try) -> None:
+        self.rows.append((datetime.now(UTC), tried.purpose, tried.payer, tried.model, tried.usd))
+        self.prompts.append(tried.prompts)
+        self.tries.append(tried)
 
 
 ledger: Ledger = Ledger()
@@ -264,12 +325,35 @@ def event_of(workflow: str) -> str:
     return workflow.removeprefix(RECORDED) if workflow.startswith(RECORDED) else ""
 
 
-def record(work: Work, purpose: str, usd: Any, model: str = "", used: list[str] | None = None) -> None:
-    """Records what one model call cost, and the prompts it used (prompts.Prompt.used). A cost that cannot be
-    recorded is logged as Muxxy's fault: the call already happened, and the totals are short by it."""
+def record(
+    work: Work,
+    purpose: str,
+    usd: Any,
+    model: str = "",
+    used: list[str] | None = None,
+    *,
+    status: str = ANSWERED,
+    call: CallProvenance | None = None,
+) -> None:
+    """Records one try of a model call: what it cost, the prompts it used (prompts.Prompt.used), which call it was
+    (call_provenance.py) and what became of it. The work says who paid, and the goal and the task it was about. A try
+    that cannot be recorded is logged as Muxxy's fault: it already happened, and the totals are short by it."""
     cost = amount(usd)
     try:
-        ledger.add(purpose, work.payer, model, cost, tuple(used or ()))
+        ledger.add(
+            Try(
+                purpose=purpose,
+                payer=work.payer,
+                model=model,
+                usd=cost,
+                prompts=tuple(used or ()),
+                status=status,
+                call=call or CallProvenance(),
+                event=_recorded_on.get(),
+                goal_id=work.goal_id,
+                task_id=work.task_id,
+            )
+        )
     except Exception as err:  # noqa: BLE001 - the call stands; its cost is missing from the totals
         log.error(
             "could not record the %s a %s call cost, so the spend limits count less than was spent: %s: %s",

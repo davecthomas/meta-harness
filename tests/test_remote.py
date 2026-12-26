@@ -1,7 +1,9 @@
 """The one way Muxxy calls another system over HTTP (meta_harness.remote), and the ratchet that keeps it so."""
 
+import asyncio
 import re
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -67,6 +69,63 @@ async def test_no_answer_raises_unreachable_after_the_retries():
             await api.get("/x")
     assert len(tries) > 1, "the retry transport is under every Remote"
     assert "Jira did not answer" in str(raised.value)
+
+
+class _Each:
+    """A caller that numbers each try, and keeps what it is told of them."""
+
+    def __init__(self) -> None:
+        self.numbered, self.told = 0, []
+
+    def headers(self) -> dict[str, str]:
+        self.numbered += 1
+        return {"X-Try": str(self.numbered)}
+
+    def ended(self, sent: dict[str, str], answer: Any, headers: dict[str, str]) -> None:
+        self.told.append((sent["X-Try"], answer, headers.get("x-own")))
+
+
+async def test_a_caller_that_asks_signs_each_try_and_hears_what_came_of_it():
+    seen: list[str | None] = []
+    left = iter(
+        [
+            httpx.ConnectError("never left"),
+            httpx.ReadTimeout("no answer"),
+            httpx.Response(503, json={"message": "Busy"}),
+            httpx.Response(200, json={"n": 1}, headers={"X-Own": "a"}),
+        ]
+    )
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("X-Try"))
+        given = next(left)
+        if isinstance(given, Exception):
+            raise given
+        return given
+
+    each = _Each()
+    async with remote.connect("github", "https://a.test", transport=httpx.MockTransport(answer), each_try=each) as api:
+        assert await api.get("/x") == {"n": 1}
+    assert seen == ["1", "2", "3", "4"]
+    # The one that never left is not told.
+    lost, refused, answered = each.told
+    assert lost[0] == "2" and isinstance(lost[1], remote.Unreachable)
+    assert refused[0] == "3" and isinstance(refused[1], remote.Refused) and refused[1].detail == "Busy"
+    assert answered == ("4", {"n": 1}, "a")
+
+
+async def test_a_call_its_caller_stopped_waiting_for_counts_as_sent():
+    async def never(request: httpx.Request) -> httpx.Response:
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    each = _Each()
+    async with remote.connect("github", "https://a.test", transport=httpx.MockTransport(never), each_try=each) as api:
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.01):
+                await api.get("/x")
+    [(number, answer, _)] = each.told
+    assert number == "1" and isinstance(answer, remote.Unreachable)
 
 
 async def test_the_callers_address_and_signature_go_on_every_call():

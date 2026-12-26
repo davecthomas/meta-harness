@@ -3,11 +3,15 @@
 import re
 from pathlib import Path
 
-from meta_harness import owners, user_keys, work
+import pytest
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
+
+from meta_harness import acting, inbound, owners, user_keys, work
 from meta_harness.work import Work
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "meta_harness"
-SETS = re.compile(r"\b_(asking|admin|role|named|reading|payer|acts_as)\.(set|reset)\(")
+SETS = re.compile(r"\b_(asking|admin|role|named|reading|payer|acts_as|about_goal|about_task)\.(set|reset)\(")
 
 
 def _state() -> tuple:
@@ -96,6 +100,65 @@ def test_a_step_changes_one_fact_and_keeps_the_rest():
         with work.current().seen_by(None).run():
             assert owners.asking() is None and user_keys.payer() is None
         assert _state() == ("ana@example.com", False, True, "ana@example.com", True, "")
+
+
+def _about() -> tuple[str, str]:
+    return work.current().goal_id, work.current().task_id
+
+
+def test_work_for_a_goal_or_a_task_is_about_it_through_every_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(acting, "of_goal", lambda goal_id: "")
+    goal = {"id": "g-1", "owner": "ana@example.com", "acts_as": "", "repos": ["acme/web"]}
+    assert (Work.for_goal(goal).goal_id, Work.for_goal(goal).task_id) == ("g-1", "")
+    task = Work.for_task("t-1", "g-1")
+    for step in (task.paid_by("bo@example.com"), task.acting("bo"), task.about("acme/api"), task.seen_by("bo@x.com")):
+        with step.run():
+            assert _about() == ("g-1", "t-1")
+            with work.current().paid_by(None).run():
+                assert _about() == ("g-1", "t-1"), "the step after reads the work in effect"
+            # Work about something else is about nothing the work around it was.
+            with work.current().on(task_id="t-2").run():
+                assert _about() == ("", "t-2")
+    assert _about() == ("", "")
+
+
+def test_what_work_is_about_never_changes_who_reads_pays_or_acts() -> None:
+    for one in (
+        UNNAMED,
+        Work.for_deployment("a loop"),
+        Work.as_user("bo@example.com", "admin").acting("bo-gh"),
+        Work.from_request("ana@example.com", "user", reading=True).about("acme/web"),
+    ):
+        with one.run():
+            before = _state(), owners.for_headers(), owners.reading(), work.current().repo
+        with one.on("g-1", "t-1").run():
+            assert (_state(), owners.for_headers(), owners.reading(), work.current().repo) == before
+            assert _about() == ("g-1", "t-1")
+        assert one.on("g-1", "t-1").on() == one
+
+
+def test_a_request_is_about_the_goal_or_the_task_its_path_names() -> None:
+    app = FastAPI()
+    caller = Depends(inbound.identify({"svc": "edge"}, {"op": "dave"}))
+
+    @app.get("/goals/{goal_id}")
+    async def of_goal(goal_id: str, who: inbound.Caller = caller) -> tuple[str, str]:
+        return _about()
+
+    @app.get("/tasks/{task_id}")
+    async def of_task(task_id: str, who: inbound.Caller = caller) -> tuple[str, str]:
+        return _about()
+
+    @app.get("/list")
+    async def of_none(goal_id: str = "", who: inbound.Caller = caller) -> tuple[str, str]:
+        return _about()
+
+    with TestClient(app) as client:
+        for key in ("svc", "op"):
+            signed = {"Authorization": f"Bearer {key}"}
+            assert client.get("/goals/g-1", headers=signed).json() == ["g-1", ""]
+            assert client.get("/tasks/t-1", headers=signed).json() == ["", "t-1"]
+            assert client.get("/list?goal_id=g-1", headers=signed).json() == ["", ""], "a filter, not what it is about"
 
 
 def test_begin_holds_until_the_work_around_it_ends():

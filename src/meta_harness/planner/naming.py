@@ -123,7 +123,8 @@ async def name_unnamed(tasks: Any, events: Any, namer: Namer | None = None) -> i
             owner = await asyncio.to_thread(owners.owner_of_goal, goal_id)
             # One call names the batch: it is about a repo only when every task in it is.
             repos = {str(t.get("repo") or "") for t in batch}
-            with work.current().paid_by(owner or None).about(repos.pop() if len(repos) == 1 else "").run():
+            about = repos.pop() if len(repos) == 1 else ""
+            with work.current().paid_by(owner or None).about(about).on(goal_id).run():
                 names, model, cost = await (namer or write)(batch, found["taken"].get(goal_id, []))
         except (NamingError, user_keys.NoKeys) as err:
             for task in batch:

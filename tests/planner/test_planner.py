@@ -8,7 +8,7 @@ from decimal import Decimal
 import pytest
 from fastapi.testclient import TestClient
 
-from meta_harness import db, kept, migrations, passes
+from meta_harness import db, kept, migrations, passes, work
 from meta_harness.planner import label_watch, membership
 from meta_harness.planner import service as planner_service
 from meta_harness.planner import tracker as tracker_module
@@ -845,7 +845,7 @@ def test_a_goal_is_drafted_from_the_chosen_issues_and_nothing_is_saved(parts):
 
     async def drafter(label_asked, issues):
         seen.append((label_asked, [i.ref for i in issues]))
-        return Draft(title="T", statement="S", theme="Th", modality="feature", model="claude:m", usd_cost="0.001")
+        return Draft("T", "S", "Th", "feature", model="claude:m", usd_cost="0.001", request_id="a" * 32)
 
     with _drafting_api(parts, drafter) as client:
         drafted = client.post(
@@ -866,7 +866,9 @@ def test_a_goal_is_drafted_from_the_chosen_issues_and_nothing_is_saved(parts):
         "issues": 1,
         "model": "claude:m",
         "usd_cost": "0.001",
+        "request_id": "a" * 32,
     }
+    assert "request_id" not in body, "the event's, and nothing the page shows"
 
 
 def test_a_goal_is_drafted_from_several_labels_issues_each_read_once(parts):
@@ -1028,15 +1030,18 @@ def test_a_draft_the_gateway_could_not_make_is_a_502_with_the_reason(parts):
 # --- A goal's title -----------------------------------------------------------------------------------
 
 
-def _titled_api(parts, titles: list[str]):
-    """The planner with a titler that names each goal from titles, in order, and records what it read."""
+def _titled_api(parts, titles: list[str], about: list[str] | None = None):
+    """The planner with a titler that names each goal from titles, in order, and records what it read. about: takes
+    the goal each title's call says it is for."""
     from meta_harness.planner.drafting import Title
 
     read: list[str] = []
 
     async def titler(statement: str) -> Title:
         read.append(statement)
-        return Title(title=titles.pop(0), model="claude:claude-haiku-4-5", usd_cost="0.0001")
+        if about is not None:
+            about.append(work.current().goal_id)
+        return Title(titles.pop(0), model="claude:claude-haiku-4-5", usd_cost="0.0001", request_id="a" * 32)
 
     events, tracker, tasks = parts
     app = create_app(
@@ -1071,7 +1076,8 @@ async def test_a_goal_created_with_a_title_keeps_it_and_no_model_names_it(parts)
 
 async def test_a_goal_created_without_a_title_gets_one_from_the_model(parts):
     events, _, _ = parts
-    app, read = _titled_api(parts, ["Fix the save bugs"])
+    about: list[str] = []
+    app, read = _titled_api(parts, ["Fix the save bugs"], about)
     with TestClient(app) as client:
         goal = client.post(
             "/v1/goals",
@@ -1082,7 +1088,7 @@ async def test_a_goal_created_without_a_title_gets_one_from_the_model(parts):
         await _until(lambda: [p for t, p in events.events if t == "goal_titled"])
         shown = client.get(f"/v1/goals/{goal['id']}", headers=OPERATOR).json()
 
-    assert read == ["Every save loses the last edit. Fix it."]
+    assert read == ["Every save loses the last edit. Fix it."] and about == [goal["id"]]
     assert shown["title"] == "Fix the save bugs"
     [titled] = [p for t, p in events.events if t == "goal_titled"]
     assert titled == {
@@ -1090,6 +1096,7 @@ async def test_a_goal_created_without_a_title_gets_one_from_the_model(parts):
         "title": "Fix the save bugs",
         "model": "claude:claude-haiku-4-5",
         "usd_cost": "0.0001",
+        "request_id": "a" * 32,
     }
 
 

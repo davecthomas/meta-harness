@@ -247,6 +247,8 @@ class Written:
     finished: str = ""
     model: str = ""
     usd_cost: str = "0"
+    # The model call that wrote it (ai.Answer.call), for its event alone.
+    request_id: str = ""
 
 
 @dataclass
@@ -255,6 +257,8 @@ class Answered:
     in_record: bool = True
     model: str = ""
     usd_cost: str = "0"
+    # The model call that wrote it (ai.Answer.call), for its event alone.
+    request_id: str = ""
     # The steps the answer tells the operator to take: [{"goal_id": ..., "action": ...}].
     suggests: list[dict[str, str]] = field(default_factory=list)
 
@@ -707,6 +711,7 @@ async def answer_question(
         in_record=data.get("in_record") is not False,
         model=str(config["model"]),
         usd_cost=answer.usd,
+        request_id=answer.call.request_id,
         suggests=[
             {"goal_id": str(step.get("goal_id") or "").strip(), "action": str(step.get("action") or "").strip()}
             for step in data.get("suggests") or []
@@ -742,6 +747,7 @@ async def write_report(
         finished=str(data.get("finished") or "").strip(),
         model=str(config["model"]),
         usd_cost=answer.usd,
+        request_id=answer.call.request_id,
     )
 
 
@@ -958,6 +964,8 @@ class Overview:
         mine = lambda event: ((event.get("payload") or {}).get("owner") or None) == self.owner  # noqa: E731
         for event in sorted(filter(mine, found), key=lambda e: int(e["position"])):
             report = dict(event.get("payload") or {})
+            # The record's, and no part of what the page is given.
+            report.pop("request_id", None)
             day = str(report.get("written_at") or event.get("time_utc") or "")[:10]
             self.spent[day] = self.spent.get(day, Decimal(0)) + _cost(report)
             self.latest = report
@@ -1180,7 +1188,7 @@ class Overview:
             report["writing"] = passed
         if self.owner:
             report["owner"] = self.owner
-        self.events.emit(EVENT, report, actor="planner")
+        self.events.emit(EVENT, {**report, "request_id": written.request_id}, actor="planner")
         self.latest = report
         self.spent[_today()] = self.spent_today() + _cost(report)
         return self.view(written=True)
@@ -1248,7 +1256,7 @@ class Overview:
                 answer["writing"] = passed
             if self.owner:
                 answer["owner"] = self.owner
-            self.events.emit(ASKED, answer, actor=who)
+            self.events.emit(ASKED, {**answer, "request_id": answered.request_id}, actor=who)
             self.spent[_today()] = self.spent_today() + _cost(answer)
             shown = {k: v for k, v in answer.items() if k != "writing"}
             if checked is None:

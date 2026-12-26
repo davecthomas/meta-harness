@@ -148,10 +148,13 @@ class Sized:
     doubts: list[dict[str, str]] = field(default_factory=list)
     model: str = ""
     usd_cost: str = "0"
+    # The model call that cost it (ai.Answer.call), for its event alone.
+    request_id: str = ""
 
     def record(self, issue: Issue) -> dict[str, Any]:
         """What the issue link keeps: the sizing, and the issue's paths and checks, for the split drafts."""
-        return {**asdict(self), "paths": list(issue.paths), "checks": list(issue.checks)}
+        kept = {key: value for key, value in asdict(self).items() if key != "request_id"}
+        return {**kept, "paths": list(issue.paths), "checks": list(issue.checks)}
 
 
 Sizer = Callable[[Issue], Awaitable[Sized | None]]
@@ -177,6 +180,7 @@ def emit_sized(events: Events, ref: str, goal_id: str, sized: Sized, task_id: st
             "split": sized.split,
             "model": sized.model,
             "usd_cost": sized.usd_cost,
+            "request_id": sized.request_id,
         },
         actor="planner",
         task_id=task_id,
@@ -375,6 +379,7 @@ async def size_issue(
     if answer is None:
         raise SizingError("the model did not finish (length)")
     sized = parse(answer.data, issue, f"{config['engine']}:{config['model']}", answer.usd)
+    sized.request_id = answer.call.request_id
     return await _written(sized)
 
 

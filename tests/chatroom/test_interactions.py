@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from dataclasses import asdict
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -13,7 +14,7 @@ from meta_harness import db, passes
 from meta_harness.chatroom import changes, jobs, model, notes, repos, service, store
 from meta_harness.config import skills
 from test_agents import LABELS, MODEL, OPENING, REPLY, TICKETS, Room
-from test_notes import REPO, SECRET, Records, records as records
+from test_notes import REPO, SECRET, Records, records as records, wrote
 from test_service import URL, client as client
 
 pytestmark = pytest.mark.db
@@ -211,7 +212,7 @@ def _saved_source(conn: Connection, entry_id: str) -> dict:
 def test_a_service_note_reaches_the_goal_owners_speaker_once_without_returning_room_content(
     records: Records, conn: Connection, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    ask = AsyncMock(side_effect=[OPENING, {"tool": "quiet"}])
+    ask = AsyncMock(side_effect=[wrote(OPENING), wrote({"tool": "quiet"}, "b")])
     monkeypatch.setattr(model, "ask", ask)
     monkeypatch.setattr(model, "status", lambda owner: {"model": "speaker", "problem": None, "day": {}, "month": {}})
     monkeypatch.setattr(changes, "announce", AsyncMock())
@@ -248,9 +249,14 @@ def test_a_service_note_reaches_the_goal_owners_speaker_once_without_returning_r
     assert (entry["text"], entry["seat"], entry["source_role"]) == (OPENING["text"], OPENING["seat"], "worker")
     assert entry["task_id"] == records.task_id and entry["source"]["run_id"] == records.run_id
     assert entry["source"]["files"] == ["test_receipt.py"]
-    # The room keeps the model call behind the record it cited. Neither the page nor the architects see it.
-    assert _saved_source(conn, entry["id"])["call"] == call
-    assert call["request_id"] not in page.text + str(ask.await_args_list)
+    # The room keeps the model call behind the record it cited, and the one that wrote the post. Neither the page nor
+    # the architects see them.
+    saved = _saved_source(conn, entry["id"])
+    assert saved["call"] == call and saved["made_by"] == asdict(wrote(OPENING)[1])
+    shown = page.text + str(ask.await_args_list)
+    assert call["request_id"] not in shown and "a" * 32 not in shown
+    # Each turn's own call is recorded for the task and the goal it is about. A follow-up on the thread is about none.
+    assert first.kwargs == {"goal_id": records.goal["id"], "task_id": records.task_id} and not follow_up.kwargs
     assert "Ticket 41" not in page.text + caplog.text and start not in page.text
     assert "Private prompt" not in str(ask.await_args_list)
     assert SECRET not in page.text + caplog.text + str(ask.await_args_list)
@@ -291,7 +297,7 @@ async def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
     records.planning(conn, kind)
     start = records.start("task", template)
     opening = {**OPENING, "text": f"The {role} flagged a missing receipt on retry."}
-    ask = AsyncMock(side_effect=[opening, REPLY, {"tool": "quiet"}])
+    ask = AsyncMock(side_effect=[wrote(opening), wrote(REPLY, "b"), wrote({"tool": "quiet"}, "c")])
     monkeypatch.setattr(model, "ask", ask)
     monkeypatch.setattr(model, "status", lambda owner: {"model": "speaker", "problem": None, "day": {}, "month": {}})
     monkeypatch.setattr(changes, "announce", AsyncMock())
@@ -321,7 +327,11 @@ async def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
     first, reply = thread.json()["entries"]
     assert first["source_role"] == role and first["source"]["run_id"] == records.run_id
     assert first["evidence"] == "No receipt on retry." and first["source"]["files"] == []
-    assert _saved_source(conn, first["id"])["call"] == call
+    saved = _saved_source(conn, first["id"])
+    assert saved["call"] == call and saved["made_by"]["request_id"] == "a" * 32
+    # A reply to a post cites no run, so it keeps only the call that wrote it.
+    replied = _saved_source(conn, reply["id"])
+    assert "call" not in replied and replied["made_by"]["request_id"] == "b" * 32
     assert reply["parent_id"] == first["id"] and reply["text"] == REPLY["text"]
     assert reply["seat"] and reply["seat"] != first["seat"]
     initial, follow_up, quiet = ask.await_args_list
@@ -339,7 +349,7 @@ async def test_live_events_start_and_continue_a_discussion_before_the_worker_fin
     records.start()
     assert await records.offer()
     first = {**OPENING, "text": "The worker plans to keep receipts across retries.", "note_type": "design choice"}
-    ask = AsyncMock(side_effect=[first, REPLY, {"tool": "quiet"}, {"tool": "quiet"}])
+    ask = AsyncMock(side_effect=[wrote(a) for a in (first, REPLY, {"tool": "quiet"}, {"tool": "quiet"})])
     monkeypatch.setattr(model, "ask", ask)
     monkeypatch.setattr(model, "status", lambda owner: {"model": "speaker", "problem": None})
     monkeypatch.setattr(changes, "announce", AsyncMock())

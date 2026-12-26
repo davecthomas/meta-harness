@@ -162,5 +162,6 @@ def routes(app: FastAPI, events: Events, caller: Callable[..., Any], visible: Ca
             "usd_cost": result.usd,
         }
         events.emit("task_question_asked", {"question": question}, task_id=task_id, actor=who.actor)
-        events.emit("task_question_answered", said, task_id=task_id, actor="muxxy")
+        kept = {**said, "request_id": result.call.request_id}
+        events.emit("task_question_answered", kept, task_id=task_id, actor="muxxy")
         return said
