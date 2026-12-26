@@ -767,7 +767,9 @@ as a short code and none of the answer's words.
 
 `run_service/chatroom.py` asks about a live run while the worker clones the repo. Only an offer ready when the
 clone ends can enable `chat_note` in a new sandbox. A worker's note goes on `update_plan`, `edit` or `write`, a
-planner's on `plan_summary` and a reviewer's on `submit_review`. The pi server removes
+planner's on `plan_summary` and a reviewer's on `submit_review`. The offer asks for a design choice, a surprise
+or a question. It also asks for the rule and the reason when the work changes the repo's `AGENTS.md` or
+`CLAUDE.md`, goes against a rule there, was decided by one or goes past what the file covers. The pi server removes
 the field before saving the call. The first valid note on a successful call travels in a private frame.
 The worker sends it in the background with the verified run and opening event IDs. The text stays out of task
 events, logs and workflow history. A missing offer, busy sender or lost note never delays or retries a task.
