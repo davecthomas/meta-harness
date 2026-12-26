@@ -346,7 +346,7 @@ def known() -> set[str]:
 def _known(current: catalog.Catalog | None, kind: str) -> set[str]:
     if current is None:
         return set()
-    return {name for name in current.known(kind) if current.models[name].selectable}
+    return {name for name in current.known(kind) if current.models[name].available}
 
 
 REQUIRED = {
@@ -379,27 +379,14 @@ def uses(router: dict[str, Any], jobs: dict[str, Any]) -> dict[str, tuple[str, l
     return found
 
 
-def _kinds(current: catalog.Catalog, name: str) -> tuple[str, ...]:
-    """What the gateway can run, including classifiers whose server chooses the names."""
-    if model := current.models.get(name):
-        return model.kinds
-    engine, _, typed = name.partition(":")
-    if typed.strip() and any(e.engine == engine and not e.lists_models for e in current.engines):
-        return ("classification",)
-    return ()
-
-
 def _usable(current: catalog.Catalog, allowed: set[str]) -> set[str]:
-    """Kinds with at least one allowed model the provider still runs."""
-    return {
-        kind
-        for name in allowed
-        if name not in current.models or current.models[name].selectable
-        for kind in _kinds(current, name)
-    }
+    """Kinds with at least one allowed model this deployment can use."""
+    return {kind for name in allowed if (model := current.resolve(name)) and model.available for kind in model.kinds}
 
 
 def _unavailable(model: catalog.Model) -> str:
+    if model.selectable:
+        return f"{model.name}, but this deployment has no key for {model.provider}. Pick another provider."
     if model.status != "retired":
         return f"{model.name}, which has no price. Pick another."
     suggestion = f" The gateway suggests {model.replacement}." if model.replacement else ""
@@ -410,11 +397,11 @@ def check_list(current: catalog.Catalog, allowed: set[str], previous: set[str] |
     """Check additions and the kinds left after every addition and removal."""
     reasons = []
     for name in sorted(allowed - (previous or set())):
-        model = current.models.get(name)
-        if model and not model.selectable:
-            reasons.append(f"Allowed models: you picked {_unavailable(model)}")
-        elif not _kinds(current, name):
+        model = current.resolve(name)
+        if not model:
             reasons.append(f"Allowed models: the gateway does not list {name}. Pick a model it lists.")
+        elif not model.available:
+            reasons.append(f"Allowed models: you picked {_unavailable(model)}")
     lost = (_usable(current, previous) if previous is not None else set(REQUIRED)) - _usable(current, allowed)
     for kind, label in REQUIRED.items():
         if kind in lost:
@@ -423,7 +410,7 @@ def check_list(current: catalog.Catalog, allowed: set[str], previous: set[str] |
 
 
 def _check_allowed(proposed: Any, router: dict[str, Any], jobs: dict[str, Any], before: Snapshot) -> list[str]:
-    """Check the whole edit. An existing retirement must not block an unrelated repair."""
+    """Check the whole edit. An unavailable model in use must not block an unrelated repair."""
     if not isinstance(proposed, list) or not all(isinstance(m, str) and m.strip() == m and m for m in proposed):
         return ["Allowed models: give a list of model names. Use engine:model or a classifier engine with a default."]
     allowed = set(proposed)
@@ -438,17 +425,20 @@ def _check_allowed(proposed: Any, router: dict[str, Any], jobs: dict[str, Any], 
     reasons = check_list(current, allowed, previous)
     for label, (kind, names) in proposed_uses.items():
         subject = f"{label} use" if label == "the classifiers" else f"{label} uses"
+        prior = was.get(label, ("", []))[1]
         for name in dict.fromkeys(names):
             if name not in allowed:
                 reasons.append(f"{subject} {name}, which is not an allowed model. Allow it, or pick another.")
-            model = current.models.get(name)
-            already = name in was.get(label, ("", []))[1]
-            if model and not model.selectable:
-                if not already:
+            model = current.resolve(name)
+            already = name in prior
+            if model and not model.available:
+                # A saved fallback can stay, but making it the first try needs the provider's key.
+                promoted = name == names[0] and name not in prior[:1]
+                if not already or (promoted and not catalog.configured(model.provider)):
                     reasons.append(f"{subject} {_unavailable(model)}")
-                continue
-            kinds = _kinds(current, name)
-            if kind not in kinds and (kinds or not already):
+                if not model.selectable:
+                    continue
+            if (model and kind not in model.kinds) or (not model and not already):
                 article = "an" if kind == "embedding" else "a"
                 reasons.append(f"{subject} {name}. Pick {article} {REQUIRED[kind]} for this job.")
     return reasons

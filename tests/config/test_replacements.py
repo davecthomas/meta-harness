@@ -186,6 +186,24 @@ def test_a_suggested_model_that_loses_active_status_cannot_be_saved(model_catalo
     assert err.value.reasons[0].startswith(f"{OLD}:") and "active" in err.value.reasons[0]
 
 
+def test_a_missing_key_blocks_an_allowed_replacement_but_not_a_swap_away_from_that_provider(
+    model_catalog: Catalog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    document = {"allowed": [OLD, NEW, FLASH], "jobs": {"report": {"models": [OLD]}}, "router": {"tiers": []}}
+    draft = Draft.model_validate(document)
+    assert NEW in preview(draft, OLD, None, model_catalog)["choices"]
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+
+    (row,) = to_replace(document, model_catalog)
+    assert {m["name"] for m in row["choices"]} == {FLASH}
+    assert preview(draft, OLD, None, model_catalog)["choices"] == [FLASH]
+    with pytest.raises(inbound.Refused):
+        preview(draft, OLD, NEW, model_catalog)
+    with pytest.raises(inbound.Refused):
+        replaced(document, {OLD: NEW}, model_catalog)
+    assert replaced(document, {OLD: FLASH}, model_catalog)[0]["jobs"]["report"]["models"] == [FLASH]
+
+
 def test_a_suggestion_without_a_limit_stops_qualifying_when_a_tier_uses_the_old_model(model_catalog: Catalog) -> None:
     model_catalog.models[FLASH] = replace(model_catalog.models[FLASH], coding_output_limit=None)
     document = {"allowed": [GEMINI, NEW], "jobs": {"report": {"models": [GEMINI]}}}
