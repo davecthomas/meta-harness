@@ -7,6 +7,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+from meta_harness import work
 from meta_harness.planner import draft_sizes, plan_api, planning, plans
 from meta_harness.planner.sizing import Sized
 
@@ -266,6 +267,20 @@ def test_a_plans_task_sized_again_after_a_restart_records_each_sizing_and_its_co
         ("draft:g-restart:store", "0.003"),
         ("draft:g-restart:store", "0.003"),
     ], "each paid sizing is its own event"
+
+
+def test_the_call_that_sizes_a_plans_task_names_its_goal_and_planning_task():
+    """The call's own record names the same task as its issue_sized event."""
+    about: list[tuple[str, str]] = []
+
+    async def sizer(issue):
+        about.append((work.current().goal_id, work.current().task_id))
+        return Sized("small", model="m")
+
+    goal = {"id": "g-named", "repos": ["o/web"]}
+    drafts = [{"draft_id": "store", "title": "Build store", "body": "Build it."}]
+    asyncio.run(draft_sizes.findings(goal, drafts, sizer, Events(), task_id="t-plan"))
+    assert about == [("g-named", "t-plan")]
 
 
 def test_while_muxxy_sizes_an_ended_runs_tasks_the_plan_says_how_many_it_has_sized(world, monkeypatch):

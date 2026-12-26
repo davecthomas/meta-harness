@@ -234,7 +234,8 @@ def _usd(told: Any) -> str:
 class _Tries:
     """The tries of one model call, as they are sent (remote.EachTry). Each goes under an id of its own, since the
     gateway keeps one record for each request, and leaves one row whatever came of it: a provider can charge for a try
-    that then fails. A try that never left leaves none.
+    that then fails. A try that never left leaves none. The spend limits are checked again before each try after the
+    first, since the one before it can have cost money.
 
     purpose: what the spend limits count it as. model: the model on its row; none is the engine the answer names.
     used: the prompts on its row."""
@@ -245,6 +246,8 @@ class _Tries:
         self.sent, self.usd, self.call = "", "0", CallProvenance()
 
     def headers(self) -> dict[str, str]:
+        if self.sent:
+            spend.allow(self.work, self.purpose)
         self.sent = uuid.uuid4().hex
         return {REQUEST_ID: self.sent}
 
@@ -257,7 +260,7 @@ class _Tries:
             told, status = {"error": ""}, spend.LOST
         self.usd = _usd(told)
         self.call = call_provenance.of_gateway(told, headers.get(REQUEST_ID.lower()) or sent[REQUEST_ID])
-        model = self.model or str(told.get("engine") or "")
+        model = self.model or call_provenance.identifier(told.get("engine"))
         spend.record(self.work, self.purpose, self.usd, model, self.used, status=status, call=self.call)
 
 

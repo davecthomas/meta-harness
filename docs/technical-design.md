@@ -4661,7 +4661,8 @@ is the gateway's `usd_total`: every provider call the request made, those before
 one of them has no known price, it is `usd_cost`, the answering call alone.
 
 Muxxy keeps a row in `planner.model_spend` for each try it sends, so a call sent again (`retrying.py`) counts what
-every try cost. A try that never reached the gateway has none. Each row holds:
+every try cost. The spend limits are checked before every try, and before each batch of texts to embed. So a failed try
+that reaches a limit is the last. A try that never reached the gateway has no row. Each row holds:
 
 - **`status`:** `answered`, `failed` (the gateway answered with an error) or `lost` (no answer came). An answer the
   feature then rejects is still `answered`.

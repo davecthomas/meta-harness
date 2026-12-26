@@ -309,8 +309,12 @@ async def test_a_row_holds_nothing_a_call_said(conn: psycopg.Connection) -> None
             )
             assert done.data == {"name": secret}
             calls.append(done.call)
+    # A transcription's row takes its model from the engine the gateway names, so that must read as a name too.
+    for given in (httpx.Response(200, json=answered), httpx.Response(500, json={**said, "engine": secret})):
+        with contextlib.suppress(ai.AiError):
+            await ai.hear(MINE, b"x", "audio/webm", transport=_in_turn(given))
     rows = conn.execute("SELECT to_jsonb(m)::text FROM planner.model_spend m").fetchall()
-    assert len(rows) == 4 and len(calls) == 1
+    assert len(rows) == 6 and len(calls) == 1
     assert not [text for text in [*map(str, rows), *map(str, calls)] if "elican" in text]
 
 
@@ -353,6 +357,29 @@ async def test_a_call_over_a_spend_limit_is_not_made_and_says_how_to_raise_it(mo
     assert "A sysadmin can raise Cap on Muxxy's model calls in 24 hours" in str(raised.value)
     # Muxxy Health's button and the console's link open the field (spend.Limit fix_at, fix_field).
     assert (raised.value.fix_at, raised.value.fix_field) == ("config:advanced", "model_calls_day_usd")
+
+
+@pytest.mark.parametrize("kind", ROWS)
+async def test_a_failed_try_that_reaches_a_spend_limit_is_not_sent_again(
+    conn: psycopg.Connection, monkeypatch: pytest.MonkeyPatch, at_once: None, kind: str
+) -> None:
+    monkeypatch.setenv(spend.DAY_SETTING, "1")
+    sent: list[str] = []
+    failed = httpx.Response(503, json={"error": "provider_error", "usd_total": "1.00"})
+    with pytest.raises(spend.OverLimit):
+        await _call(kind, _in_turn(failed, httpx.Response(200, json=ANSWERED), sent=sent))
+    assert len(sent) == 1
+    assert [(row["status"], row["usd"]) for row in _kept(conn)] == [(spend.FAILED, Decimal("1.00"))]
+
+
+async def test_texts_embedded_in_batches_stop_at_a_spend_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(spend.DAY_SETTING, "1")
+    monkeypatch.setattr(ai, "EMBED_MOST", 1)
+    sent: list[str] = []
+    paid = httpx.Response(200, json={**ANSWERED, "usd_total": "1.00"})
+    with pytest.raises(spend.OverLimit):
+        await ai.embed(MINE, "embed", "openai:e", ["a", "b"], transport=_in_turn(paid, paid, sent=sent))
+    assert len(sent) == 1
 
 
 async def test_a_limit_covers_only_its_own_purposes(monkeypatch):
