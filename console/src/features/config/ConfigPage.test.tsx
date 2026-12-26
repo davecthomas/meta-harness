@@ -25,6 +25,10 @@ const MODELS = {
 const VERSION = { kind: "ai_models", version: 1, document: MODELS, edited_by: "seed", note: null, origin: "seed", rolled_back_from: null, created_at: "2026-11-07T23:00:00Z" };
 const CATALOG = {
   read_at: VERSION.created_at,
+  provider_setup: {
+    anthropic: { configured: true, setting: "ANTHROPIC_API_KEY" },
+    openai: { configured: true, setting: "OPENAI_API_KEY" },
+  },
   models: MODELS.allowed.map((name) => ({
     name, engine: name.split(":")[0], model: name.split(":")[1] ?? "", provider: name.startsWith("claude") ? "anthropic" : "openai",
     kinds: name.includes(":") ? ["completions"] : ["classification"], standing: "active", selectable: true, hidden: false,

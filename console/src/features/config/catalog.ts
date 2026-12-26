@@ -10,10 +10,16 @@ export const KINDS = Object.keys(TYPES) as ModelKind[];
 const PROVIDERS = new Map([
   ["openai", "OpenAI"], ["anthropic", "Anthropic"], ["google", "Google"], ["voyage", "Voyage AI"],
   ["typesafe", "TypeSafe (Jev)"], ["bedrock", "Amazon Bedrock"], ["aws", "AWS"], ["xai", "xAI"],
+  ["openai-compatible", "OpenAI-compatible"],
 ]);
 
 export function providerName(id: string): string {
   return PROVIDERS.get(id) ?? id.charAt(0).toUpperCase() + id.slice(1);
+}
+
+// Use the Gateway's provider, not an engine prefix. Its "anthropic" classifier runs on Bedrock.
+export function configured(catalog: ModelCatalog | null, provider: string): boolean {
+  return catalog?.provider_setup?.[provider]?.configured === true;
 }
 
 export interface Entry {
@@ -38,7 +44,7 @@ export function entries(catalog: ModelCatalog | null, allowed: string[]): Entry[
     const kinds = KINDS.filter((kind) => listed.kinds.includes(kind));
     const selectable = listed.selectable && kinds.length > 0;
     if (engine !== "none" && (selected.has(name) || (selectable && !hidden))) {
-      rows.set(name, { name, engine, provider, kinds, selectable, listed });
+      rows.set(name, { name, engine, provider, kinds, selectable: selectable && configured(catalog, provider), listed });
     }
   }
   for (const name of allowed) {
@@ -47,7 +53,7 @@ export function entries(catalog: ModelCatalog | null, allowed: string[]): Entry[
     const known = catalog.engines.find((e) => e.engine === engine);
     const typed = known?.lists_models === false && name.length > engine.length + 1;
     const provider = known?.provider ?? catalog.models.find((m) => m.engine === engine)?.provider ?? "Unlisted";
-    rows.set(name, { name, engine, provider, kinds: typed ? ["classification"] : [], selectable: typed });
+    rows.set(name, { name, engine, provider, kinds: typed ? ["classification"] : [], selectable: typed && configured(catalog, provider) });
   }
   return [...rows.values()];
 }

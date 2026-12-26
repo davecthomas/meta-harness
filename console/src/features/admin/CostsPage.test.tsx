@@ -219,7 +219,13 @@ test("under All, a cloud bill that cannot be read is said above totals that leav
 test("the Google Cloud page links to each server and the console and shows no costs", async () => {
   vi.stubGlobal("fetch", (url: string) => {
     const servers = [{ name: "mh-server-2", said: "Server 2" }];
-    const body = url.startsWith("/v1/admin/cloud") ? { project: "p-1", region: "us-central1", zone: "us-central1-a", servers } : {};
+    const body = url.startsWith("/v1/admin/cloud") ? { project: "p-1", region: "us-central1", zone: "us-central1-a", servers } : {
+      provider_setup: {
+        google: { configured: false, setting: "GOOGLE_GEMINI_API_KEY" },
+        openai: { configured: true, setting: "OPENAI_API_KEY" },
+        bedrock: { configured: false, setting: null },
+      },
+    };
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
   });
   render(<MantineProvider theme={theme}><MemoryRouter><CloudPage /></MemoryRouter></MantineProvider>);
@@ -227,6 +233,11 @@ test("the Google Cloud page links to each server and the console and shows no co
   expect(await screen.findByText("The main server")).toBeTruthy();
   expect(linked("The main server")).toContain("/zones/us-central1-a/instances/mh-vm?project=p-1");
   expect(linked("Server 2")).toContain("/zones/us-central1-a/instances/mh-server-2?project=p-1");
+  expect((await screen.findByText("Model providers")).closest("section")?.id).toBe("model-providers");
+  expect(linked("GOOGLE_GEMINI_API_KEY")).toContain("/secret/GOOGLE_GEMINI_API_KEY/versions?project=p-1");
+  expect(screen.getByText("Not configured")).toBeTruthy();
+  expect(screen.getByText("Key set")).toBeTruthy();
+  expect(screen.queryByText("Amazon Bedrock")).toBeNull();
   expect(screen.queryByText("Cloud costs")).toBeNull();
   expect(screen.queryByTestId("cost-stats")).toBeNull();
 });

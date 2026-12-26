@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { AiModelsView } from "./AiModelsView";
-import type { CatalogModel, ModelKind } from "./api";
+import type { CatalogModel, ModelKind, ProviderSetup } from "./api";
 import type { Staging } from "./ConfigViews";
 import { reasonTarget, setIn } from "./staging";
 import { theme } from "../../theme";
@@ -47,6 +47,9 @@ function model(name: string, provider: string, kinds: ModelKind[], extra: Partia
 }
 const CATALOG = {
   read_at: "2026-10-01T04:00:00Z", engines: [{ engine: "custom", provider: "Local", lists_models: false }],
+  provider_setup: Object.fromEntries<ProviderSetup>(
+    ["anthropic", "openai", "Local", "Other", "Voice", "Alt", "Extra", "Sort"].map((p) => [p, { configured: true, setting: `${p}_KEY` }]),
+  ),
   models: [
     model("claude:claude-opus-5-5", "anthropic", ["completions", "classification"], { coding_output_limit: null }),
     model("claude:claude-sonnet-5-5", "anthropic", ["completions"]),
@@ -106,6 +109,74 @@ const DESCRIBED = {
     ...item, description: `Details for ${item.name}`, description_url: `https://example.org/${item.name}`,
   })),
 };
+
+const MISSING_KEY = {
+  ...CATALOG,
+  provider_setup: { ...CATALOG.provider_setup, anthropic: { configured: false, setting: "ANTHROPIC_API_KEY" } },
+};
+
+test("opening a provider with no deployment key explains setup without offering controls or changing saved choices", async () => {
+  const doc = show(false, DOC, MISSING_KEY);
+  const provider = within(await screen.findByRole("group", { name: "Anthropic" }));
+  fireEvent.click(provider.getByRole("button", { name: /Anthropic.*Not configured/ }));
+  expect(provider.getByText(/Set up Anthropic for this deployment/)).toBeTruthy();
+  const link = provider.getByRole("link", { name: "Configure Anthropic" });
+  expect(link.getAttribute("href")).toBe("/sysadmin/cloud#model-providers");
+  expect(link.getAttribute("target")).toBe("_blank");
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "claude:claude-opus" } });
+  fireEvent.click(screen.getByRole("button", { name: "Text 1" }));
+  expect(provider.queryByRole("checkbox")).toBeNull();
+  expect(provider.queryByRole("switch")).toBeNull();
+  expect(provider.queryByText("Select all")).toBeNull();
+  expect(doc()).toEqual(DOC);
+});
+
+test("a saved model from a missing provider stays visible but cannot be picked for jobs or coding", async () => {
+  show(false, DOC, MISSING_KEY);
+  fireEvent.click(await screen.findByRole("button", { name: "Plan a goal" }));
+  expect(within(screen.getByTestId("job-plan")).getByText(/No longer a choice/)).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Edit Model 1 of Plan a goal"));
+  expect(await screen.findByRole("option", { name: /gpt-6-sol/ })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /claude/ })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Model 1 of Plan a goal" }), { key: "Escape" });
+  fireEvent.click(screen.getByLabelText("Edit Model 1 in standard"));
+  expect(await screen.findByRole("option", { name: /gpt-6-sol/ })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /claude/ })).toBeNull();
+});
+
+test("an unsupported provider has no custom classifier input and offers only supported settings", async () => {
+  show(false, DOC, {
+    ...CATALOG, engines: [{ engine: "anthropic", provider: "bedrock", lists_models: false }],
+    provider_setup: { ...CATALOG.provider_setup, bedrock: { configured: false, setting: null } },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /Amazon Bedrock.*Setup unavailable/ }));
+  expect(screen.getByText(/doesn't support setting up Amazon Bedrock/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "See provider settings" })).toBeTruthy();
+  expect(screen.queryByLabelText("Model for anthropic")).toBeNull();
+  expect(screen.getByLabelText("Expand Anthropic")).toBeTruthy();
+});
+
+test("arrows and removals cannot promote a fallback whose provider lost its key", async () => {
+  const missing = { configured: false, setting: "MISSING_KEY" };
+  show(false, { ...DOC, router: { ...DOC.router, tiers: [{
+    ...DOC.router.tiers[0], models: [...DOC.router.tiers[0].models, "harness:pi-lean/openai-responses:gpt-6-sol"],
+  }] } }, { ...CATALOG, provider_setup: { ...CATALOG.provider_setup, openai: missing, Other: missing } });
+  fireEvent.click(await screen.findByRole("button", { name: "Review a pull request" }));
+  expect(screen.getByLabelText("Move model 2 of Review a pull request up").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByLabelText("Move model 1 of Review a pull request down").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByLabelText("Remove model 1 of Review a pull request").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByLabelText("Remove model 2 of Review a pull request").hasAttribute("disabled")).toBe(false);
+  expect(screen.getByLabelText("Move classifier 2 up").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByLabelText("Move coding model 2 in standard up").hasAttribute("disabled")).toBe(true);
+});
+
+test("missing setup data never enables a provider or sends read-only users to an admin page", async () => {
+  show(true, DOC, { ...CATALOG, provider_setup: {} });
+  fireEvent.click(await screen.findByRole("button", { name: /OpenAI.*Setup unknown/ }));
+  expect(screen.getByText(/Ask a sysadmin about provider setup/)).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "See provider settings" })).toBeNull();
+  expect(screen.queryByLabelText("Allow OpenAI")).toBeNull();
+});
 
 test("search finds a provider by description and opening its page leaves allowed models alone", async () => {
   const doc = show(false, DOC, DESCRIBED);

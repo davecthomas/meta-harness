@@ -63,10 +63,17 @@ export interface CatalogModel {
   selectable: boolean;
 }
 
+export interface ProviderSetup {
+  configured: boolean;
+  // The deployment's setting name, never its value. Null when Muxxy has no setup for this provider.
+  setting: string | null;
+}
+
 export interface ModelCatalog {
   read_at: string | null;
   service_version: string | null;
   library_version: string | null;
+  provider_setup?: Record<string, ProviderSetup>;
   models: CatalogModel[];
   engines: { engine: string; provider: string; lists_models: boolean }[];
 }

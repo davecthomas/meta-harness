@@ -5,6 +5,7 @@ import { Facts, SubTitle } from "../../components/ui";
 import { useState } from "react";
 import { ClassifierFields, type ClassifierList } from "./ClassifierFields";
 import { ModelField } from "./ModelField";
+import { useFallbackLocks } from "./ModelSelection";
 import { CODING_HELP, ModelHelp, modelLabel } from "./ModelHelp";
 import { changed, Reasons, stageOptional, type Staging } from "./ConfigViews";
 import { RemovedRows } from "./RemovedRows";
@@ -52,6 +53,8 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
     { ...(typeof classifier.engine === "string" ? { engine: classifier.engine } : {}), ...(typeof classifier.model === "string" ? { model: classifier.model } : {}) },
     ...fallbacks,
   ];
+  const second = tried[1];
+  const locks = useFallbackLocks(second?.model ? `${second.engine}:${second.model}` : second?.engine);
   // Writes the list back: its first as the classifier's engine and model, the rest as its fallbacks. The
   // classifier's own settings (confidence, timeout) stay with the classifier whichever model is first.
   const stageTried = (next: Record<string, any>[]) => {
@@ -115,9 +118,9 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
                   />
                   {!s.readOnly && (
                     <Group gap={4} wrap="nowrap">
-                      <Tooltip label="Try it sooner"><ActionIcon variant="default" disabled={i === 0} aria-label={`Move classifier ${i + 1} up`} onClick={() => stageTried(move(tried, i, i - 1))}><IconArrowUp size={14} /></ActionIcon></Tooltip>
-                      <Tooltip label="Try it later"><ActionIcon variant="default" disabled={i === tried.length - 1} aria-label={`Move classifier ${i + 1} down`} onClick={() => stageTried(move(tried, i, i + 1))}><IconArrowDown size={14} /></ActionIcon></Tooltip>
-                      <Tooltip label="Remove it"><ActionIcon variant="default" color="red" disabled={tried.length === 1} aria-label={`Remove classifier ${i + 1}`} onClick={() => stageTried(tried.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon></Tooltip>
+                      <Tooltip label="Try it sooner"><ActionIcon variant="default" disabled={i === 0 || locks(i).up} aria-label={`Move classifier ${i + 1} up`} onClick={() => stageTried(move(tried, i, i - 1))}><IconArrowUp size={14} /></ActionIcon></Tooltip>
+                      <Tooltip label="Try it later"><ActionIcon variant="default" disabled={i === tried.length - 1 || locks(i).downOrRemove} aria-label={`Move classifier ${i + 1} down`} onClick={() => stageTried(move(tried, i, i + 1))}><IconArrowDown size={14} /></ActionIcon></Tooltip>
+                      <Tooltip label="Remove it"><ActionIcon variant="default" color="red" disabled={tried.length === 1 || locks(i).downOrRemove} aria-label={`Remove classifier ${i + 1}`} onClick={() => stageTried(tried.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon></Tooltip>
                     </Group>
                   )}
                 </Group>
@@ -201,6 +204,7 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
     onRemoved?.(tier, index);
   };
   const candidates: string[] = tier.models ?? [];
+  const locks = useFallbackLocks(splitCandidate(String(candidates[1] ?? "")).model);
   const path = ["tiers", index];
   const setCandidates = (next: string[]) => s.stage([...path, "models"], next);
   const original: string[] = getIn(s.original, [...path, "models"]) ?? [];
@@ -348,9 +352,9 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
                 </div>
                 {!s.readOnly && (
                   <Group gap={0} wrap="nowrap" ml="auto">
-                    <ActionIcon variant="subtle" color="gray" aria-label={`Move ${where} up`} disabled={i === 0} onClick={() => setCandidates(move(candidates, i, i - 1))}><IconArrowUp size={16} /></ActionIcon>
-                    <ActionIcon variant="subtle" color="gray" aria-label={`Move ${where} down`} disabled={i === candidates.length - 1} onClick={() => setCandidates(move(candidates, i, i + 1))}><IconArrowDown size={16} /></ActionIcon>
-                    <ActionIcon variant="subtle" color="red" aria-label={`Remove ${where}`} onClick={() => removeCandidate(i)}><IconTrash size={16} /></ActionIcon>
+                    <ActionIcon variant="subtle" color="gray" aria-label={`Move ${where} up`} disabled={i === 0 || locks(i).up} onClick={() => setCandidates(move(candidates, i, i - 1))}><IconArrowUp size={16} /></ActionIcon>
+                    <ActionIcon variant="subtle" color="gray" aria-label={`Move ${where} down`} disabled={i === candidates.length - 1 || locks(i).downOrRemove} onClick={() => setCandidates(move(candidates, i, i + 1))}><IconArrowDown size={16} /></ActionIcon>
+                    <ActionIcon variant="subtle" color="red" aria-label={`Remove ${where}`} disabled={locks(i).downOrRemove} onClick={() => removeCandidate(i)}><IconTrash size={16} /></ActionIcon>
                   </Group>
                 )}
               </Group>

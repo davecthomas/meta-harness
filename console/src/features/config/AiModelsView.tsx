@@ -7,13 +7,13 @@ import { ErrorAlert, SectionTitle } from "../../components/ui";
 import { number } from "../../display";
 import type { AiModelJob } from "./api";
 import { AllowedModels } from "./AllowedModels";
-import { choices, entries, hasCodingLimit, modelLabelWithPrice } from "./catalog";
+import { choices, configured, entries, hasCodingLimit, modelLabelWithPrice } from "./catalog";
 import { classifierList } from "./ClassifierFields";
 import { changed, Reasons, type Staging } from "./ConfigViews";
 import { ModelDescription } from "./ModelDescription";
 import { ModelField } from "./ModelField";
 import { CHAT_WARNING, CODING_HELP, ModelHelp, modelLabel } from "./ModelHelp";
-import { ModelSelection, useCatalogModels } from "./ModelSelection";
+import { ModelSelection, useCatalogModels, useFallbackLocks } from "./ModelSelection";
 import { Replacements } from "./Replacements";
 import { jobReasonTargets, move } from "./staging";
 import { TiersView } from "./TiersView";
@@ -34,6 +34,7 @@ function JobModels({ job, staging: s, offered, profiles }: {
   const catalog = useCatalogModels();
   const mine: { models?: string[]; profile?: string } = s.document.jobs?.[job.key] ?? {};
   const models = mine.models ?? [];
+  const locks = useFallbackLocks(models[1]);
   const fixed = !job.fallback && catalog.get(models[0]);
   const was: string[] = s.original.jobs?.[job.key]?.models ?? [];
   const set = (next: string[]) => s.stage(["jobs", job.key, "models"], next);
@@ -86,11 +87,11 @@ function JobModels({ job, staging: s, offered, profiles }: {
                 <Group gap={4} wrap="nowrap">
                   {job.many && (
                     <>
-                      <Tooltip label="Try it sooner"><ActionIcon variant="default" disabled={i === 0} aria-label={`Move ${where} up`} onClick={() => set(move(models, i, i - 1))}><IconArrowUp size={14} /></ActionIcon></Tooltip>
-                      <Tooltip label="Try it later"><ActionIcon variant="default" disabled={i === models.length - 1} aria-label={`Move ${where} down`} onClick={() => set(move(models, i, i + 1))}><IconArrowDown size={14} /></ActionIcon></Tooltip>
+                      <Tooltip label="Try it sooner"><ActionIcon variant="default" disabled={i === 0 || locks(i).up} aria-label={`Move ${where} up`} onClick={() => set(move(models, i, i - 1))}><IconArrowUp size={14} /></ActionIcon></Tooltip>
+                      <Tooltip label="Try it later"><ActionIcon variant="default" disabled={i === models.length - 1 || locks(i).downOrRemove} aria-label={`Move ${where} down`} onClick={() => set(move(models, i, i + 1))}><IconArrowDown size={14} /></ActionIcon></Tooltip>
                     </>
                   )}
-                  <Tooltip label="Remove it"><ActionIcon variant="default" color="red" disabled={models.length === 1 && !job.optional} aria-label={`Remove ${where}`} onClick={() => set(models.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon></Tooltip>
+                  <Tooltip label="Remove it"><ActionIcon variant="default" color="red" disabled={(models.length === 1 && !job.optional) || locks(i).downOrRemove} aria-label={`Remove ${where}`} onClick={() => set(models.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon></Tooltip>
                 </Group>
               )}
             </Group>
@@ -150,12 +151,13 @@ export function AiModelsView({ staging: s, profileTools, version, resolveEdits }
   };
 
   return (
-    <ModelSelection catalog={catalog}>
+    <ModelSelection catalog={catalog} selected={selected}>
       {failed && <Text size="sm" c="dimmed">The jobs could not be listed ({failed}). {READS_AGAIN}</Text>}
       {/* With no job rows, a refused save's reasons about jobs would show nowhere: they show here instead. */}
       {!page && <Reasons reasons={jobReasonTargets().flatMap((target) => s.reasons(target))} />}
       <ErrorAlert error={catalogRead.error} retry={false} next={`Muxxy couldn't read the model catalog. ${READS_AGAIN}`} />
-      {!!page?.to_replace?.length && <Replacements key={version} rows={page.to_replace} allowed={s.original.allowed ?? []}
+      {!!page?.to_replace?.length && <Replacements key={version} allowed={s.original.allowed ?? []}
+        rows={page.to_replace.map((row) => ({ ...row, choices: row.choices.filter((m) => configured(catalog, m.provider)) }))}
         readOnly={s.readOnly} resolveEdits={resolveEdits} />}
       {!catalogRead.loading && <AllowedModels staging={s} catalog={catalog} rows={rows} selected={selected} />}
       <SectionTitle>{modelLabel("Models for each job", "Open a job to change its models. The summary shows the order Muxxy tries them. Choose More to read about a model without selecting it. Provider page opens in a new tab when a link is available. Closing a job keeps your edits until you save or discard them.")}</SectionTitle>

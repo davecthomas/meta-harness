@@ -7,6 +7,8 @@ for (const theme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await serve(page);
     await page.goto("/config?kind=ai_models");
+    await page.getByRole("button", { name: /^Google.*Not configured/ }).press("Enter");
+    await expect(page.getByRole("link", { name: "Configure Google" })).toBeVisible();
     await page.getByRole("button", { name: "Expand OpenAI" }).click();
     await page.getByRole("button", { name: "Review a pull request", exact: true }).click();
     await page.getByTestId("job-pr_review").getByRole("button", { name: "More about claude:claude-opus-5-5" }).click();
@@ -80,6 +82,10 @@ test("the model list and an expanded job fit on a narrow phone", async ({ page }
   await page.setViewportSize({ width: 320, height: 720 });
   await serve(page);
   await page.goto("/config?kind=ai_models");
+  await page.getByRole("button", { name: /^Amazon Bedrock.*Setup unavailable/ }).click();
+  await expect(page.getByText(/doesn't support setting up Amazon Bedrock/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "See provider settings" })).toHaveAttribute("href", "/sysadmin/cloud#model-providers");
+  await expect(page.getByTestId("staged-bar")).toHaveCount(0);
   await page.getByLabel("Replace claude:claude-haiku-5-5", { exact: true }).click();
   const picker = page.getByRole("group", { name: "Replace claude:claude-haiku-5-5 choices" });
   await picker.getByLabel("More about claude:claude-sonnet-5-5").click();

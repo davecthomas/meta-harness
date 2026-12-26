@@ -829,6 +829,7 @@ export const TOPICS: Topic[] = [
         kind: "terms",
         items: [
           ["Models to replace", "Check which jobs use a model before its provider stops running it. Pick an active model from a provider you already allow. If a coding tier uses the model, its replacement needs a verified output limit. Replace models saves only the rows you choose. It adds any new choices to Allowed models. You can remove an unused model without replacing it."],
+          ["Provider setup", "Open a gray provider to see why you can't select its models. A sysadmin can check deployment keys under Google Cloud, Model providers. A personal key won't enable a provider here."],
           ["Allowed models", "Jobs, coding tiers and classifiers share one list. Open a provider and check a model to turn it on. Select all includes every available model from that provider, even those a search hides. Muxxy asks before you select a deprecated model. Cancel leaves the whole selection unchanged. Turning the provider off or pressing Deselect all clears its models. Move their jobs first."],
           ["Replace everywhere", "Uncheck a model in use to see which jobs, tiers and classifiers need it. Pick a replacement and press Replace everywhere. Review and save applies the changes together. For search embeddings, use Models to replace."],
           ["Model descriptions", "Search by name or description. Choose More to read about a model without selecting it. If the gateway gives a link, Provider page opens it in a new tab."],

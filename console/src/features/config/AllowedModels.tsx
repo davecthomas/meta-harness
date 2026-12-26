@@ -5,13 +5,14 @@ import { useNow } from "../../clock";
 import { SectionTitle } from "../../components/ui";
 import { dateTimeWithZone, moneyAsSet, number } from "../../display";
 import type { ModelCatalog, ModelKind } from "./api";
-import { choices, deprecation, hasCodingLimit, KINDS, lostKinds, providerName, rate, TYPES, uses, type Entry } from "./catalog";
+import { choices, configured, deprecation, hasCodingLimit, KINDS, lostKinds, providerName, rate, TYPES, uses, type Entry } from "./catalog";
 import { Reasons, type Staging } from "./ConfigViews";
 import { ModelDescription } from "./ModelDescription";
 import { CODING_HELP, ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
 import { useModelSelection } from "./ModelSelection";
 import { ProviderModels } from "./ProviderModels";
 import { ReassignModel } from "./ReassignModel";
+import { UnavailableProvider } from "./UnavailableProvider";
 import "./models.css";
 
 const VOICE = "This provider has all your allowed voice models. Muxxy needs at least one, even when Talk with Muxxy is off.";
@@ -165,6 +166,10 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
     if (!listed.length && !engines.length) return null;
     const names = new Set(all.map((row) => row.name));
     const count = selected.filter((row) => names.has(row.name)).length;
+    if (catalog && provider !== "Unlisted" && !configured(catalog, provider)) {
+      return <UnavailableProvider key={provider} label={label} setup={catalog.provider_setup?.[provider]}
+        count={count} total={all.length} readOnly={s.readOnly} />;
+    }
     const expanded = filtered || open.includes(provider);
     const add = all.filter((row) => row.selectable && !allowed.includes(row.name)).map((row) => row.name);
     const toggle = () => setOpen(expanded ? open.filter((p) => p !== provider) : [...open, provider]);
@@ -236,7 +241,7 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
           value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
         <ModelHelp about="Search models or providers">Search by name, description, type or status. Search opens matching providers. It does not limit what Select all or Deselect all changes.</ModelHelp>
       </Group>}>
-        {modelLabel("Allowed models", `Check a model to let jobs of its type use it. Muxxy asks before you select a deprecated model, even with Select all. ${CODING_HELP} Uncheck a model in use to pick a replacement. For search embeddings, use Models to replace.`)}
+        {modelLabel("Allowed models", `Check a model to let jobs of its type use it. Open a gray provider to see what setup it needs. Muxxy asks before you select a deprecated model, even with Select all. ${CODING_HELP} Uncheck a model in use to pick a replacement. For search embeddings, use Models to replace.`)}
       </SectionTitle>
       <Stack gap="sm">
         {catalog?.read_at && <LastRead at={catalog.read_at} />}

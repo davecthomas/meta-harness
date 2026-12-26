@@ -3,7 +3,7 @@ import { InlineField } from "../../components/InlineField";
 import { modelLabelWithPrice } from "./catalog";
 import { hasDescription, ModelDescription } from "./ModelDescription";
 import { ModelPicker } from "./ModelPicker";
-import { useCatalogModels, useModelSelection } from "./ModelSelection";
+import { useCatalogModels, useMissingProvider, useModelSelection } from "./ModelSelection";
 
 // Show the saved name even when it is no longer a choice. Never add it back
 // to the picker: a retired model can keep its place but cannot gain a new one.
@@ -14,6 +14,7 @@ export function ModelField({ models, value, coding, onChange, ...field }: {
   const select = useModelSelection();
   const catalog = useCatalogModels();
   const current = catalog.get(value);
+  const missing = useMissingProvider(value);
   const display = current ? modelLabelWithPrice(current) : value ? <Code>{value}</Code> : undefined;
   const common = { ...field, value: value || null, display, empty: "pick a model" };
   if (models === null) return <InlineField {...common} kind="text" placeholder="engine:model" onCommit={onChange} />;
@@ -28,7 +29,8 @@ export function ModelField({ models, value, coding, onChange, ...field }: {
         <InlineField {...common} kind="picker" value={value} onCommit={commit} details={<ModelDescription key={value} model={current} compact />}
           input={(pick, cancel) => <ModelPicker label={field.label} choices={choices} value={value} pick={pick} cancel={cancel} />} />
       ) : <InlineField {...common} kind="select" searchable data={choices} onCommit={commit} />}
-      {value && !models.includes(value) && <Text size="sm">No longer a choice. {coding && models.length ? "Pick a text model with a verified output limit." : "Check Allowed models."}</Text>}
+      {value && !models.includes(value) && <Text size="sm">No longer a choice. {missing ? `Check ${missing} under Allowed models.` :
+        coding && models.length ? "Pick a text model with a verified output limit." : "Check Allowed models."}</Text>}
       {!models.length && <Text size="sm">{coding ? "Allow a text model with a verified output limit first." : "Allow a model for this job first."}</Text>}
     </Stack>
   );
