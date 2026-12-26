@@ -40,6 +40,14 @@
   min-height: 24px;
   color: light-dark(var(--mantine-color-indigo-8), var(--mantine-color-indigo-3));
 }
+@media (pointer: coarse), (max-width: 40rem) {
+  .unavailable-provider .mantine-ActionIcon-root,
+  .unavailable-provider a {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .unavailable-provider a { display: inline-flex; align-items: center; gap: 4px; }
+}
 
 .model-block + .model-block,
 .replacement-head + .model-block,
