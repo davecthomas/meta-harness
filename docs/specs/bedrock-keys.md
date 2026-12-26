@@ -107,7 +107,8 @@ With no key saved, top to bottom:
 The permissions text, then the policy, then **Copy policy**:
 
 - "An AWS admin adds this policy to the key's user in AWS. Muxxy only shows it and never changes anything in AWS. The
-  admin may also need to turn on each Claude model for the account."
+  admin may also need to turn on each Claude model for the account. Some Claude models also need the account's data
+  retention mode set to aws_review. AWS may then keep and review what Muxxy sends them."
 
 ```json
 {
@@ -161,6 +162,8 @@ none, they see the empty fields.
   - `credential_rejected` or `profile_client_unavailable`: refuse with 422. "Amazon Bedrock didn't accept this key in
     us-east-1, so Muxxy didn't save it. Check both parts of the key, the Region and the permissions below". The gateway
     can't tell a wrong key from missing permissions, so the message names each thing to check.
+  - `provider_rejected_request`: refuse with 422, in the same words as `credential_rejected`. AWS answers this way
+    when the account's data retention mode rules out the model.
   - Anything else: refuse with 502. "Muxxy couldn't check this key, so it didn't save it. Save it again".
 - A key that works is stored as one JSON secret, `<user id>-aws`, by `user_keys.store`. The profile is then registered
   as it is for any other key.
@@ -193,7 +196,10 @@ Part 1 comes first. Parts 2 and 3 can then be built at the same time.
 - Regions outside the US
 - Saying which account or Region can run a model. AWS limits GLM 5.3 and 5.4 to some accounts, and Qwen3 235B is not in
   us-east-1.
-- Structured answers from Claude on Bedrock. That change belongs in `ai-api-unified`.
+- Structured answers from Claude on Bedrock. AWS supports them for each Claude model the gateway lists, and
+  `ai-api-unified` doesn't yet. Its `TUPLE_BEDROCK_STRUCTURED_OUTPUT_MODEL_MARKERS` needs the Claude 5 families.
+- Setting the account's data retention mode. AWS requires `aws_review` for Opus 5.6, Fable 5.1 and Fable 5.2, unless it
+  has approved the account for zero retention. The account's owner decides that in AWS.
 - Reading or changing anything in AWS IAM
 
 ## Tests
