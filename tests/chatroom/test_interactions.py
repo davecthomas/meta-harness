@@ -203,8 +203,13 @@ def test_only_a_service_acting_for_itself_can_hand_off_a_note(client: TestClient
     assert anonymous.status_code == 401 and SECRET not in anonymous.text
 
 
+def _saved_source(conn: Connection, entry_id: str) -> dict:
+    """What a post keeps of where its evidence came from, more than the API returns."""
+    return conn.execute("SELECT source FROM chatroom.chat_entry WHERE id = %s", (entry_id,)).fetchone()[0]
+
+
 def test_a_service_note_reaches_the_goal_owners_speaker_once_without_returning_room_content(
-    records: Records, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    records: Records, conn: Connection, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     ask = AsyncMock(side_effect=[OPENING, {"tool": "quiet"}])
     monkeypatch.setattr(model, "ask", ask)
@@ -221,7 +226,9 @@ def test_a_service_note_reaches_the_goal_owners_speaker_once_without_returning_r
         room = http.get(f"{URL}/room", headers=owner).json()
         assert room["activity"] == "waiting"
         assert room["tasks"] == [{"id": records.task_id, "repo": REPO, "title": "Receipt"}]
+        call = records.answer(1)
         records.add("file_changed", {"path": "test_receipt.py"})
+        records.answer(2)
         note = {**ids, **offer, "text": f"Ticket 41 printed twice. {SECRET}"}
         invalid = http.post(f"{URL}/notes", json={**note, "owner": "someone@example.org"})
         assert invalid.status_code == 422 and SECRET not in invalid.text
@@ -241,6 +248,9 @@ def test_a_service_note_reaches_the_goal_owners_speaker_once_without_returning_r
     assert (entry["text"], entry["seat"], entry["source_role"]) == (OPENING["text"], OPENING["seat"], "worker")
     assert entry["task_id"] == records.task_id and entry["source"]["run_id"] == records.run_id
     assert entry["source"]["files"] == ["test_receipt.py"]
+    # The room keeps the model call behind the record it cited. Neither the page nor the architects see it.
+    assert _saved_source(conn, entry["id"])["call"] == call
+    assert call["request_id"] not in page.text + str(ask.await_args_list)
     assert "Ticket 41" not in page.text + caplog.text and start not in page.text
     assert "Private prompt" not in str(ask.await_args_list)
     assert SECRET not in page.text + caplog.text + str(ask.await_args_list)
@@ -291,7 +301,10 @@ async def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
         http.headers["Authorization"] = "Bearer test-key"
         offer = http.post(f"{URL}/offer", json={**ids, "repo": REPO}).json()
         assert offer == {"start_event_id": start, "generation": 1}
-        report = records.add(event, payload)
+        # The report names the call that made it, which stands even over a later one.
+        call = records.answer(1)
+        records.answer(2)
+        report = records.add(event, {**payload, "call": call})
         wake = passes.Woken.by({**report, "goal_id": records.goal["id"]})
         if private_note:
             records.end()
@@ -308,6 +321,7 @@ async def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
     first, reply = thread.json()["entries"]
     assert first["source_role"] == role and first["source"]["run_id"] == records.run_id
     assert first["evidence"] == "No receipt on retry." and first["source"]["files"] == []
+    assert _saved_source(conn, first["id"])["call"] == call
     assert reply["parent_id"] == first["id"] and reply["text"] == REPLY["text"]
     assert reply["seat"] and reply["seat"] != first["seat"]
     initial, follow_up, quiet = ask.await_args_list
@@ -346,6 +360,8 @@ async def test_live_events_start_and_continue_a_discussion_before_the_worker_fin
         async with app.router.lifespan_context(app):
             await asyncio.wait_for(ready.wait(), timeout=5)
             assert set(passes.status("Chatroom recovery").on) == {*notes.SOURCES, "attempt_finished"}
+            # An image from before the calls had names.
+            records.add("model_call", {"turn": 1, "engine": "claude", "model": "claude-haiku-4-5"})
             plan = records.add("plan_updated", {"steps": [step]})
             passes.hear({**plan, "goal_id": records.goal["id"]})
             await passes.settled()
@@ -353,6 +369,7 @@ async def test_live_events_start_and_continue_a_discussion_before_the_worker_fin
             with db.session() as conn:
                 [latest] = store.entries(conn, records.owner)["entries"]
                 opening, reply = store.entries(conn, records.owner, thread_of=latest["root_id"])["entries"]
+                assert "call" not in _saved_source(conn, opening["id"])
             assert opening["text"] == first["text"] and reply["text"] == REPLY["text"]
             assert opening["seat"] != reply["seat"]
             assert opening["source"]["run_id"] == records.run_id

@@ -56,7 +56,7 @@ from temporalio.exceptions import ApplicationError
 
 from meta_harness.events.types import HARNESS_EVENT_TYPES
 from meta_harness import spend
-from meta_harness import charter, db, display, outbound, outside, said
+from meta_harness import call_provenance, charter, db, display, outbound, outside, said
 from meta_harness.said import capped
 from meta_harness.outbound import rules as writing_rules
 from meta_harness.run_service import (
@@ -2238,12 +2238,13 @@ def _service_lost(task_id: str, run_id: str, reason: str) -> None:
 
 
 def _forward(task_id: str, event: dict[str, Any]) -> None:
-    """Appends one harness server Run API event to the event service. Its event id makes a re-read a no-op."""
+    """Appends one harness server Run API event to the event service, with its model call's provenance checked, since
+    a sandbox sent it. Its event id makes a re-read a no-op."""
     if event["type"] not in HARNESS_EVENT_TYPES:
         return
     events.emit(
         event["type"],
-        event["data"] if isinstance(event.get("data"), dict) else {},
+        call_provenance.checked(event["type"], event["data"] if isinstance(event.get("data"), dict) else {}),
         task_id=task_id,
         run_id=event["run_id"],
         seq=event["id"],

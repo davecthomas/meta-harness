@@ -124,6 +124,20 @@ class Records:
         start["event_id"] = stable_event_id(self.run_id, "run_prompt", made["workflow"])
         return start["event_id"]
 
+    def answer(self, n: int) -> dict:
+        """The run's nth model call answers. Returns the call as its event names it."""
+        call = {
+            "request_id": str(n) * 32,
+            "provider": "anthropic",
+            "model_version": "claude-haiku-4-5-20251001",
+            "served_by": "claude:claude-haiku-4-5",
+            "response_id": f"msg_{n}",
+            "fell_back": False,
+            "at": self.at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        self.add("model_call", {"turn": n, "engine": "claude", "model": "claude-haiku-4-5", **call})
+        return call
+
     def end(self) -> dict:
         return self.add("attempt_finished", {"attempt": 1, "candidate": "sample-model"})
 
@@ -548,6 +562,39 @@ async def test_reused_run_id_keeps_each_attempt_and_its_sources_separate_across_
         await notes.refresh(records.owner)
         assert not notes.active(records.owner)
     assert not await notes.evidence(records.owner, first)
+
+
+async def test_each_record_names_the_last_model_call_answered_before_it(records: Records, conn: Connection) -> None:
+    start = records.start()
+    assert await records.offer() and await records.send(start)
+    records.add("file_changed", {"path": "before.py"})
+    first = records.answer(1)
+    during = records.at
+    second = records.answer(2)
+    records.add("model_call", {"turn": 3, "error": "The provider failed.", **first, "request_id": "f" * 32})
+    records.add("file_changed", {"path": "second.py"})
+    # The event service can receive an event late. The time it was recorded decides.
+    records.add("file_changed", {"path": "first.py"})["time_utc"] = during.isoformat()
+    third = records.answer(3)
+    records.end()
+    records.add("pull_request_summary", {**records.opened(conn), "text": "Prints once."})
+    with records.work.run():
+        found = await notes.evidence(records.owner, start)
+        assert {s["path"]: s.get("call") for s in found} == {
+            "before.py": None,
+            "second.py": second,
+            "first.py": first,
+            "": third,
+        }
+        # A retry under the same run ID has made no call yet, so its record names none of the earlier attempt's.
+        conn.execute("UPDATE tasks.task SET retries = 1, status = 'running' WHERE id = %s", (records.task_id,))
+        records.task = tasks.get(conn, records.task_id)
+    retry = records.start()
+    assert await records.offer() and await records.send(retry)
+    records.add("file_changed", {"path": "retry.py"})
+    with records.work.run():
+        [source] = await notes.evidence(records.owner, retry)
+    assert source["path"] == "retry.py" and "call" not in source
 
 
 async def test_recheck_blocks_a_changed_source_or_lost_access(

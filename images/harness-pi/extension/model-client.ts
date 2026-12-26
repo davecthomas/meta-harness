@@ -40,7 +40,10 @@ export const MODEL_CLIENT_API = "ai-api-unified-conversation-turn";
 /** The HTTP Gateway's error code when a run has spent its grant's limit (HTTP 402). */
 export const SPEND_LIMIT_ERROR = "run_grant_spend_limit";
 
-/** What the HTTP Gateway returns from `/v1/conversations/turn` (ai-api-unified-http 1.19.0). */
+/**
+ * What the HTTP Gateway returns from `/v1/conversations/turn` (ai-api-unified-http 1.19.0). A field marked optional
+ * came in 3.6.0, and an older gateway leaves it out.
+ */
 export interface GatewayTurnResponse {
 	text: string | null;
 	tool_calls: { id: string; name: string; input: Record<string, unknown> }[];
@@ -61,6 +64,14 @@ export interface GatewayTurnResponse {
 	served_by_fallback: boolean;
 	/** The run's spend against its grant, this turn included. */
 	run_grant: { run_id: string; spent_usd: string; spend_limit_usd: string; expires_at: string } | null;
+	/** The gateway's id for the request. It also goes in the `X-Request-Id` header. */
+	request_id?: string | null;
+	/** The company whose model answered, such as `anthropic`. */
+	provider?: string | null;
+	/** The exact model the provider named in its answer, with its version. Null when it named none. */
+	provider_reported_model?: string | null;
+	/** The provider's own id for the answer. */
+	provider_response_id?: string | null;
 }
 
 /** What the model client needs from the run in progress. */
@@ -85,7 +96,39 @@ export interface ModelCallRecord {
 	error?: string;
 	/** The HTTP Gateway's error code on a failed call, e.g. `run_grant_spend_limit`. */
 	errorCode?: string;
+	/** The gateway's id for the request, on an answer and on a failure. Absent when the gateway named none. */
+	requestId?: string;
 	aborted?: boolean;
+}
+
+/**
+ * Which model call this was, in the form Muxxy keeps everywhere (src/meta_harness/call_provenance.py). A text is ""
+ * when the gateway did not say it. It holds no prompt, answer or error message.
+ */
+export interface CallProvenance {
+	request_id: string;
+	provider: string;
+	/** The exact version the provider reported. */
+	model_version: string;
+	/** `engine:model` that answered. "" on a failed call: no model answered it. */
+	served_by: string;
+	response_id: string;
+	fell_back: boolean;
+	at: string;
+}
+
+/** The provenance of a call that has just ended. */
+export function provenanceOf(call: ModelCallRecord): CallProvenance {
+	const answer = call.response;
+	return {
+		request_id: call.requestId ?? "",
+		provider: answer?.provider ?? "",
+		model_version: answer?.provider_reported_model ?? "",
+		served_by: answer ? [answer.engine, answer.model].filter(Boolean).join(":") : "",
+		response_id: answer?.provider_response_id ?? "",
+		fell_back: answer?.served_by_fallback ?? false,
+		at: new Date().toISOString(),
+	};
 }
 
 export interface ModelClientOptions {
@@ -127,6 +170,12 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 function gatewayError(body: unknown): string | undefined {
 	const error = (body as { error?: unknown } | null | undefined)?.error;
 	return typeof error === "string" ? error : undefined;
+}
+
+/** The gateway's id for the request in an answer's or an error's body; undefined when it has none. */
+function gatewayRequestId(body: unknown): string | undefined {
+	const id = (body as { request_id?: unknown } | null | undefined)?.request_id;
+	return typeof id === "string" ? id : undefined;
 }
 
 /**
@@ -197,13 +246,14 @@ function fetchFailure(error: unknown): { reason: string; retry: boolean } {
  * not clear, so the run fails now and counts toward that system's outage
  * (src/meta_harness/outside.py). A gateway that stays unreachable or a store
  * that stays down fails the turn as "HTTP Gateway unavailable", which names the
- * gateway there.
+ * gateway there. `call` gets the request id of the last attempt, from its header.
  */
 async function fetchTurn(
 	clientOptions: ModelClientOptions,
 	url: string,
 	init: RequestInit,
 	signal: AbortSignal | undefined,
+	call: ModelCallRecord,
 ): Promise<Response> {
 	const budget = clientOptions.retryBudgetMs ?? RETRY_BUDGET_MS;
 	const base = clientOptions.retryBaseDelayMs ?? 1000;
@@ -212,8 +262,10 @@ async function fetchTurn(
 	const started = Date.now();
 	for (let attempt = 1; ; attempt++) {
 		let reason: string;
+		call.requestId = undefined;
 		try {
 			const response = await fetch(url, init);
+			call.requestId = response.headers.get("x-request-id") ?? undefined;
 			const again = await sendAgain(response);
 			if (again === undefined) return response;
 			await response.body?.cancel().catch(() => {});
@@ -330,6 +382,7 @@ export function createModelClientStream(clientOptions: ModelClientOptions) {
 						signal: options?.signal,
 					},
 					options?.signal,
+					call,
 				);
 				await options?.onResponse?.(
 					{ status: response.status, headers: Object.fromEntries(response.headers.entries()) },
@@ -337,6 +390,7 @@ export function createModelClientStream(clientOptions: ModelClientOptions) {
 				);
 				const json = (await response.json()) as unknown;
 				call.latencyMs = Date.now() - startedAt;
+				call.requestId = gatewayRequestId(json) ?? call.requestId;
 				if (!response.ok) {
 					const failure = json as { detail?: unknown; error?: unknown };
 					call.errorCode = gatewayError(failure);
