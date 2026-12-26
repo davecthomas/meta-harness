@@ -507,7 +507,7 @@ async def write(
     data = result.get("data")
     if result.get("finish_reason") != "complete" or not isinstance(data, dict):
         raise SplitError(f"the model did not finish ({result.get('finish_reason')}).", again)
-    return data, model, str(result.get("usd_cost") or "0")
+    return data, model, answer.usd
 
 
 async def plain(parts: list[dict[str, Any]]) -> list[tuple[str, str, str]]:

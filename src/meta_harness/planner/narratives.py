@@ -272,12 +272,12 @@ async def write(
     decides what to leave out (a product manager's leaves out code), and an instruction buried under the rules
     was ignored: the Product narrative talked about code. Returns (text, model, cost)."""
     config = settings()
-    result = await overview._structured(system, prompt, SCHEMA, transport, SPEND, config, last=reader)
-    text = str(result["data"].get("narrative") or "").strip()
+    answer = await overview._structured(system, prompt, SCHEMA, transport, SPEND, config, last=reader)
+    text = str(answer.data.get("narrative") or "").strip()
     if not text:
         raise NarrativeError("the model wrote nothing")
     where = outbound.for_console()
-    return str(await outbound.prepare(text, where)), str(config["model"]), str(result.get("usd_cost") or "0")
+    return str(await outbound.prepare(text, where)), str(config["model"]), answer.usd
 
 
 class Writing:

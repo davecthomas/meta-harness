@@ -332,8 +332,9 @@ holds the keys and gives each run limited access in their place.
   from the secret store, and keeps them in memory for five minutes by default. A grant fixes the profile's version.
   If a key is missing, the call fails and never uses the deployment's key. Embeddings and classifying always use the
   deployment's keys.
-- **A cost for each result.** Turns and structured calls return their usage, and their cost when a price is known. The
-  gateway also writes cost events to the data disk. It does not start if nothing would record them.
+- **A cost for each result.** Turns and structured calls return their usage, and their cost when a price is known. A
+  request that failed after it reached a provider returns its cost too. The gateway also writes cost events to the data
+  disk. It does not start if nothing would record them.
 - **Repeated requests answered from memory.** An exact repeat can come from the gateway's response cache at no cost.
 - **Separate rate limits.** Each run and each API key has its own, so one run cannot use up another's.
 
@@ -4638,10 +4639,14 @@ isn't counted.
   that ends between the two is missed.
 
 **Calls outside every run, task and goal limit:** task classification, single calls by the planner and supervisor,
-writing-pass rewrites, embeddings, and a spoken conversation ([Talk with Muxxy](#talk-with-muxxy)). Muxxy records
-no cost for embeddings. Cap on Muxxy's model calls in 24 hours, on Configuration's Advanced tab
-(`model_calls_day_usd`, $1 to $1,000), caps them together (`spend.py`). Its default is `MH_MODEL_CALLS_DAY_USD`, else
-$100.
+writing-pass rewrites, embeddings, and a spoken conversation ([Talk with Muxxy](#talk-with-muxxy)). Cap on Muxxy's
+model calls in 24 hours, on Configuration's Advanced tab (`model_calls_day_usd`, $1 to $1,000), caps them together
+(`spend.py`). Its default is `MH_MODEL_CALLS_DAY_USD`, else $100.
+
+`ai.py` records what each structured call, embedding and transcription cost, whether it answered or failed. The cost
+is the gateway's `usd_total`: every provider call the request made, those before a fallback answered included. When
+one of them has no known price, it is `usd_cost`, the answering call alone. A failed request that cost nothing leaves
+no row. When a failed request is sent again (`retrying.py`), only the last try's cost is recorded.
 
 `tasks/performance.py` defines the cost measures.
 
@@ -5694,7 +5699,7 @@ both raises an error.
   the scheduler not draining. The month's spend is, for each sysadmin goal open or changed this UTC month, the larger
   of its harvested costs and what the planner recorded it spent; the System line's other costs; what open goals may
   still spend; and System health's own model calls in `planner.health_spend` (each draft when paid, filed or not, a
-  $0.50 margin for a failed draft, whose cost the gateway does not give, the writing pass over a drafted title
+  $0.50 margin for a failed draft, the writing pass over a drafted title
   and body, and each summary, a failed one at $0.05). These limits bind automatic starts alone; every start, a sysadmin's Fix it too, holds one advisory lock
   while it counts the open sysadmin goals (one waiting on its plan counts) against `system_parallel`, and an
   automatic start reads its other limits under that lock. A problem that regressed or was filed again after a merged fix that never deployed, was ever dismissed
@@ -5728,8 +5733,10 @@ both raises an error.
   it is ready, as any goal's. No API key and no caller may be
   named `system`. A list that names the goal holding an issue names a sysadmin goal as `system` to anyone but a
   sysadmin, and the console says "a System health goal" there.
-- **Costs:** each model cost event is counted once (`costs/model_source.py`). That includes the router's classifier:
-  each `task_routed` event's `classifier_usd` is a cost of the task's goal, under the classifier's model, read by
+- **Costs:** each model cost event is counted once (`costs/model_source.py`). A call no event is for counts from the
+  gateway's own record of it (`costs/gateway_source.py`). So does a call that failed, as its event's kind and
+  activity, since no event holds what a failed call cost. The events include the router's classifier: each
+  `task_routed` event's `classifier_usd` is a cost of the task's goal, under the classifier's model, read by
   harvests of their own (`ROUTES`, `ROUTE_HOURS`) from the first event. Run spend comes from the
   [grant counter](#spend), not the gateway's cost log.
 - **Cloud costs** come from the billing account's usage cost export in BigQuery (`costs/cloud_source.py`), by billed
@@ -5746,8 +5753,9 @@ both raises an error.
 - **Activity:** each model cost row records the job Muxxy was doing (`costs.daily_cost.activity`, and the hourly
   table's), named as the AI models page names its jobs (`costs/activity.py`): a run is coding, a pull request
   review, a plan, or a review or fix of a document; a single call is its event's job (sizing, writing, reporting);
-  a writing pass is clean up; a gateway record names its job as its workflow. A row harvested before the column has
-  none and counts as Other. `GET /v1/costs` takes `group_by=activity` and an `activity` filter, and `labels` names
+  a writing pass is clean up; a gateway record names its job as its workflow, and a failed call's names its event,
+  whose job it takes. A row harvested before the column has none and counts as Other.
+  `GET /v1/costs` takes `group_by=activity` and an `activity` filter, and `labels` names
   each activity. The Performance page's legend entries are chips that hide or show their series in the chart and
   in Where the money went. The hidden keys are the `hide` parameter of the page's URL, and Show all clears them.
 - **Costs by the hour:** model costs are kept by the hour too (`costs.hourly_cost`), filled by a harvest of the

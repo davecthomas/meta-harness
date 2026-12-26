@@ -374,8 +374,7 @@ async def size_issue(
         break
     if answer is None:
         raise SizingError("the model did not finish (length)")
-    data, result = answer.data, answer.raw
-    sized = parse(data, issue, f"{config['engine']}:{config['model']}", str(result.get("usd_cost") or "0"))
+    sized = parse(answer.data, issue, f"{config['engine']}:{config['model']}", answer.usd)
     return await _written(sized)
 
 

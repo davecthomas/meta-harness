@@ -88,13 +88,12 @@ async def write(
         )
     except errors.MuxxyError as err:
         raise NamingError(str(err)) from err
-    data, result = answer.data, {"usd_cost": answer.usd}
     asked = {t["id"] for t in batch}
-    names = {str(n.get("id")): str(n.get("name") or "") for n in data.get("names") or [] if n.get("id") in asked}
+    names = {str(n.get("id")): str(n.get("name") or "") for n in answer.data.get("names") or [] if n.get("id") in asked}
     # A short name is shown wherever the task is: it goes through the writing pass like a title.
     plain = await outbound.plain(list(names.values()), outbound.TITLE)
     names = {key: str(made).strip() or name for (key, name), made in zip(names.items(), plain, strict=True)}
-    return names, model, str(result.get("usd_cost") or "0")
+    return names, model, answer.usd
 
 
 def fit(name: str) -> str | None:
