@@ -123,7 +123,7 @@ jobs:
             echo "REGION=$(jq -er .region <<<"$MH_ENVIRONMENT")"
             echo "ZONE=$(jq -er .zone <<<"$MH_ENVIRONMENT")"
           } >>"$GITHUB_ENV"
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         if: steps.merge.outputs.docs == 'true'
         continue-on-error: true
         with:
@@ -217,7 +217,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 deploy/main_checks.py "$GITHUB_SHA"
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         id: signed_in
         with:
           workload_identity_provider: projects/${{ env.PROJECT_NUMBER }}/locations/global/workloadIdentityPools/github/providers/github
