@@ -3,6 +3,7 @@ import { Alert, Button, Code, Group, JsonInput, List, Modal, Paper, ScrollArea, 
 import { IconDeviceFloppy, IconTrash } from "@tabler/icons-react";
 import { useAction, type Run } from "../../action";
 import { ActionButton } from "../../components/ActionButton";
+import { number } from "../../display";
 import { describeChanges, lineDiff } from "./staging";
 
 // The bar above a kind's view while changes are staged: how many, against which version, and the way to
@@ -36,17 +37,19 @@ export function ReviewDialog(props: {
   after: Record<string, any>;
   onClose: () => void;
   // Saves the changes with the note, its send through `run`. The page closes the review once it is saved.
-  onSave: (run: Run, note: string) => Promise<unknown>;
+  note: string;
+  onNote: (value: string) => void;
+  onSave: (run: Run) => Promise<unknown>;
   // Why the service refused the save, when it did: shown here, with the dialog still open on the changes.
   reasons?: string[];
   blocked?: string;
   help?: ReactNode;
 }) {
-  const [note, setNote] = useState("");
-  const [json, setJson] = useState(false);
+  const [json, setJson] = useState<"changes" | "draft" | null>(null);
   const saving = useAction();
   const changes = describeChanges(props.before, props.after);
-  const lines = lineDiff(JSON.stringify(props.before, null, 2), JSON.stringify(props.after, null, 2));
+  const draft = json ? JSON.stringify(props.after, null, 2) : "";
+  const lines = json === "changes" ? lineDiff(JSON.stringify(props.before, null, 2), draft) : [];
   return (
     <Modal opened onClose={() => !saving.busy && props.onClose()} title={`Save version ${props.version + 1}`} size="xl">
       <Stack gap="md">
@@ -62,24 +65,33 @@ export function ReviewDialog(props: {
             {changes.map((c) => <List.Item key={c}>{c}</List.Item>)}
           </List>
         </ScrollArea.Autosize>
-        <div>
-          <Button size="compact-xs" variant="subtle" onClick={() => setJson(!json)}>{json ? "Hide the JSON" : "Show the JSON"}</Button>
-        </div>
+        <Group gap="xs">
+          <Button size="xs" variant="default" aria-expanded={json === "draft"} onClick={() => setJson(json === "draft" ? null : "draft")}>
+            {json === "draft" ? "Hide draft JSON" : "Show draft JSON"}
+          </Button>
+          <Button size="xs" variant="default" aria-expanded={json === "changes"} onClick={() => setJson(json === "changes" ? null : "changes")}>
+            {json === "changes" ? "Hide JSON changes" : "Compare JSON"}
+          </Button>
+        </Group>
         {json && (
-          <ScrollArea.Autosize mah="35vh">
-            <Code block>
-              {lines
-                .filter((l, i, all) => l.sign !== " " || all.slice(Math.max(0, i - 2), i + 3).some((x) => x.sign !== " "))
-                .map((l) => `${l.sign} ${l.text}`)
-                .join("\n")}
-            </Code>
-          </ScrollArea.Autosize>
+          <Stack gap={4}>
+            <Text size="sm" fw={500}>{json === "draft" ? "Current draft: everything you're about to save." :
+              `Changes from version ${number(props.version)}: − removed from the saved version, + added to your draft. Unmarked lines are unchanged.`}</Text>
+            <ScrollArea.Autosize mah="35vh">
+              <Code block>
+                {json === "draft" ? draft : lines
+                  .filter((l, i, all) => l.sign !== " " || all.slice(Math.max(0, i - 2), i + 3).some((x) => x.sign !== " "))
+                  .map((l) => `${l.sign} ${l.text}`)
+                  .join("\n")}
+              </Code>
+            </ScrollArea.Autosize>
+          </Stack>
         )}
-        <TextInput label="Note" description="Shown in the version history." value={note} onChange={(e) => setNote(e.currentTarget.value)} />
+        <TextInput label="Note" description="Shown in the version history." value={props.note} onChange={(e) => props.onNote(e.currentTarget.value)} />
         {props.blocked && <Alert color="yellow">{props.blocked}</Alert>}
         <Group justify="flex-end" align="flex-start">
           <Button variant="default" disabled={saving.busy} onClick={props.onClose}>Back to editing</Button>
-          <ActionButton action={saving} disabled={!!props.blocked} leftSection={<IconDeviceFloppy size={16} />} doing="Saving…" run={(run) => props.onSave(run, note)}>
+          <ActionButton action={saving} disabled={!!props.blocked} leftSection={<IconDeviceFloppy size={16} />} doing="Saving…" run={props.onSave}>
             Save as version {props.version + 1}
           </ActionButton>
           {props.help}
@@ -125,7 +137,7 @@ export function JsonDialog(props: {
       <Stack gap="md">
         <JsonInput
           label="JSON"
-          description="Apply adds this JSON to your unsaved changes. Nothing changes until you press Review and save."
+          description="This is your current draft, including unsaved edits. Apply updates the draft. Review and save makes it active."
           value={text}
           onChange={(v) => {
             setText(v);

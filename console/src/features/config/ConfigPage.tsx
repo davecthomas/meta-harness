@@ -119,6 +119,7 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
   const [staged, setStaged] = useState<Record<string, any> | null>(null);
   const [reasons, setReasons] = useState<string[]>([]);
   const [reviewing, setReviewing] = useState(false);
+  const [note, setNote] = useState("");
   // When the review was opened by the unsaved-changes prompt: answers it once the review saves or closes.
   const reviewDone = useRef<((saved: boolean) => void) | null>(null);
   // The error of the review's last save, when that save failed. Closing the review then answers the prompt with
@@ -148,7 +149,12 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
   const count = current ? countChanges(original, document) : 0;
 
   // Stages a whole document; one that matches the active version leaves nothing staged.
-  const replace = (next: Record<string, any>) => setStaged(countChanges(original, next) ? next : null);
+  const replace = (next: Record<string, any>) => {
+    if (!countChanges(original, next)) return discard();
+    // The refusal describes the document we sent, not the corrected draft.
+    if (reasons.length && countChanges(document, next)) setReasons([]);
+    setStaged(next);
+  };
 
   function changed(saved: ConfigVersion, verb: string) {
     notifications.show({ color: "teal", title: `${summary.title} ${verb}`, message: `Version ${saved.version} is active.` });
@@ -157,7 +163,7 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
   // The checked save of every staged change, as one version, run by the review's Save button. A refusal with
   // reasons keeps the changes staged and the review open: the review lists the reasons, and each also shows
   // beside the value it is about. Any other failure shows beside the button, with what to do next.
-  async function save(run: Run, note: string): Promise<void> {
+  async function save(run: Run): Promise<void> {
     if (!current || !staged) return;
     setReasons([]);
     reviewFailed.current = null;
@@ -170,13 +176,14 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
       throw err;
     }
     unsaved.release();
-    setStaged(null);
+    discard();
     changed(saved, "saved");
     closeReview(true);
   }
 
   function discard() {
     setStaged(null);
+    setNote("");
     setReasons([]);
   }
 
@@ -334,6 +341,8 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
           version={current.version}
           before={original}
           after={document}
+          note={note}
+          onNote={setNote}
           onClose={() => closeReview(false)}
           reasons={reasons}
           onSave={save}

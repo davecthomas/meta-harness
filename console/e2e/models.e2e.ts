@@ -82,6 +82,33 @@ test("inspecting a job alternative keeps the picker open and the draft unchanged
   await expect(alternative).toHaveCount(0);
 });
 
+test("an abandoned fallback never reaches the review or the saved version", async ({ page }) => {
+  await serve(page);
+  await page.goto("/config?kind=ai_models");
+  const plan = page.getByTestId("job-plan");
+  await plan.getByRole("button", { name: "Plan a goal", exact: true }).click();
+  const add = plan.getByRole("button", { name: "Add a model to Plan a goal" });
+  await add.click();
+  await page.keyboard.press("Escape");
+  await expect(add).toBeFocused();
+  await expect(page.getByTestId("staged-bar")).toHaveCount(0);
+  await add.click();
+  await plan.getByRole("button", { name: /^Anthropic · claude-sonnet/ }).click();
+  await expect(plan.getByLabel("Edit Model 2 of Plan a goal")).toBeVisible();
+  await add.click();
+  await plan.getByRole("textbox").fill("unfinished search");
+  await page.getByRole("button", { name: "Review and save", exact: true }).click();
+  await expect(page.getByTestId("review-changes")).toHaveText("jobs › plan › models: added claude:claude-sonnet-5-5");
+  await page.getByRole("button", { name: "Show draft JSON" }).click();
+  const draft = page.getByRole("dialog").locator("pre");
+  expect(JSON.parse(await draft.innerText()).jobs.plan.models).toEqual(["claude:claude-opus-5-5", "claude:claude-sonnet-5-5"]);
+  await page.getByRole("button", { name: "Compare JSON" }).click();
+  await expect(page.getByText(/Changes from version 2:/)).toBeVisible();
+  const sent = page.waitForRequest((req) => req.method() === "PUT" && req.url().endsWith("/v1/config/ai_models"));
+  await page.getByRole("button", { name: "Save as version 3" }).click();
+  expect((await sent).postDataJSON().document.jobs.plan.models).toEqual(["claude:claude-opus-5-5", "claude:claude-sonnet-5-5"]);
+});
+
 test("the model list and an expanded job fit on a narrow phone", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await serve(page);

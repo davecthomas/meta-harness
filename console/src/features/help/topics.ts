@@ -834,7 +834,7 @@ export const TOPICS: Topic[] = [
           ["Replace everywhere", "Uncheck a model in use to see which jobs, tiers and classifiers need it. Pick a replacement and press Replace everywhere. Review and save applies the changes together. For search embeddings, use Models to replace."],
           ["Model descriptions", "Search by name or description. Choose More to read about a model without selecting it. If the gateway gives a link, Provider page opens it in a new tab."],
           ["Compare prices", "Press Input cost or Output cost to sort one provider's models. Press again to reverse the order. Each picker shows prices per million tokens. Voice uses audio tokens. Embeddings have only an input price."],
-          ["Models for each job", "Open a job to pick from the allowed models that can do its work. The arrows change the order. Close the job to see that order without losing your edits."],
+          ["Models for each job", "Open a job to pick from the allowed models that can do its work. Add a model shows only models the job doesn't use yet. Closing the picker without choosing a model leaves the list alone. The arrows change the order. Close the job to see that order without losing your edits."],
           ["Coding tiers and classifiers", "Classifiers decide which tier fits a task. A classifier default shows the model it uses today. An update can change that model. Each tier lists the models and harness profiles Muxxy tries for that work. Coding tiers need a verified output limit so Muxxy knows how long each reply can be. Other jobs and classifiers can still use models without one."],
         ],
       },
@@ -868,6 +868,7 @@ export const TOPICS: Topic[] = [
         items: [
           "Edit the values.",
           "Press Review and save.",
+          "Choose Show draft JSON to read the whole draft or Compare JSON to see what changed since the active version.",
           "Read the changes, then press Save as version, which shows the new version number.",
         ],
       },
