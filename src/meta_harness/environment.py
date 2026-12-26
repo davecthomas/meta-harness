@@ -44,6 +44,7 @@ def secrets() -> tuple[Setting, ...]:
 
 
 AI_MODELS_CONFIG = Setting("AI_MODELS_CONFIG")
+ANTHROPIC_API_KEY = Setting("ANTHROPIC_API_KEY", secret=True)
 EGRESS_PROXY_CONTAINER = Setting("EGRESS_PROXY_CONTAINER", "mh-egress-proxy")
 FAKE_FIRST_REVIEW = Setting("FAKE_FIRST_REVIEW", "clean")
 FAKE_GATEWAY_GRANTS = Setting("FAKE_GATEWAY_GRANTS")
@@ -53,6 +54,7 @@ GATEWAY_API_KEY = Setting("GATEWAY_API_KEY", secret=True)
 # reads the model calls no event records from it (costs/gateway_source.py). Elsewhere there is no such file.
 MH_GATEWAY_COST_LOG = Setting("MH_GATEWAY_COST_LOG", "/var/lib/meta-harness/gateway/cost-events.jsonl")
 GATEWAY_URL = Setting("GATEWAY_URL")
+GOOGLE_GEMINI_API_KEY = Setting("GOOGLE_GEMINI_API_KEY", secret=True)
 HARNESS_DIR = Setting("HARNESS_DIR")
 HARNESS_IMAGE = Setting("HARNESS_IMAGE", "harness-pi:dev")
 HARNESS_PROFILES = Setting("HARNESS_PROFILES")
@@ -110,6 +112,7 @@ MH_TASKS_URL = Setting("MH_TASKS_URL")
 MH_TASK_API_KEY = Setting("MH_TASK_API_KEY", secret=True)
 MH_VERSION = Setting("MH_VERSION")
 MH_ZONE = Setting("MH_ZONE")
+OPENAI_API_KEY = Setting("OPENAI_API_KEY", secret=True)
 RUNS_DIR = Setting("RUNS_DIR")
 # The most disk, in GB, one run may use: its workspace and reads, and what its container writes (disk_watch.py).
 RUN_DISK_LIMIT_GB = Setting("RUN_DISK_LIMIT_GB", "10")
@@ -118,3 +121,4 @@ SANDBOX_HEARTBEAT_SECONDS = Setting("SANDBOX_HEARTBEAT_SECONDS", "2")
 TEMPORAL_ADDRESS = Setting("TEMPORAL_ADDRESS", "localhost:7233")
 TEMPORAL_NAMESPACE = Setting("TEMPORAL_NAMESPACE", "default")
 TEMPORAL_UI_URL = Setting("TEMPORAL_UI_URL", "http://localhost:8233")
+TYPESAFE_API_KEY = Setting("TYPESAFE_API_KEY", secret=True)

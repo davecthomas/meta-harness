@@ -175,10 +175,16 @@ Configuration, AI models starts with **Allowed models**, above Models for each j
 Muxxy uses. A video model, or any other kind, is not on it.
 
 - One block for each provider, by name: Anthropic, Google, OpenAI, and any other the catalog has models for.
+- Gray out a provider when the deployment has no key for it. Opening that block explains why and links the
+  sysadmin to **Google Cloud → Model providers**. If Muxxy has no setup for that provider, say so.
+  Personal keys don't turn on a provider for the deployment.
+- Keep existing assignments when a key goes missing. List the selected models in the gray block, without controls.
+  Don't offer those models for new work or replacements,
+  or count them toward the last usable model of a kind. Enforce this on save and rollback too.
 - Each provider lists active models first, with higher version numbers first within each family. The gateway gives no
   release dates. Input cost and Output cost sort that provider's models in either direction. Missing prices stay last.
   Default order restores the list. No sort changes which models run or the order a job tries them.
-- Each block has a switch. Off clears every model of that provider. On shows its models, each with a checkbox.
+- Each configured provider has a switch. Off clears every model of that provider. On shows its models, each with a checkbox.
 - **Select all** checks every model in that block. **Deselect all** clears them and turns the switch off.
 - The page stores no separate provider flag. A provider is on when at least one of its models is allowed.
 - Turning a provider off or clearing all its models still names any jobs that must move first.
@@ -226,7 +232,15 @@ Muxxy uses. A video model, or any other kind, is not on it.
   a coding tier. Mark any such model already in a tier. Do not change a saved choice on read.
 - **Models for each job** starts with each job collapsed. Show its name and models in the order Muxxy tries them,
   or "Off" for an optional job with none. Expand a job to see what it does and use its existing controls.
+  Omit models already on that job from its picker, including the current choice. Other jobs can still use them.
   Collapsing it keeps the draft order and leaves any error visible. This includes Agent Chat.
+- **Add a model** opens the picker. Add a row only after the sysadmin picks a model and confirms any warning.
+  This also applies to coding models and classifiers. Canceling leaves the draft alone.
+  Reject blank entries in Edit JSON. A save that receives a blank job model names the job and the row.
+- Label the active version separately from the draft. After the first edit, move **Edit draft JSON** to the
+  unsaved changes bar. Show which version the draft will become if the save succeeds.
+  **Show draft JSON** shows the whole draft. **Compare JSON** marks additions and removals against the active version.
+  Keep the note when the sysadmin goes back to editing. Once the draft changes, clear errors from the earlier save.
 - **Find similar goals** keeps its single, read-only model and has no fallback. Allowing another embedding model
   does not switch the search to it. If the current model is deprecated or sunsetted, use Part 2's Models to replace.
 - A person who can read the page and not change it sees the same blocks, read-only. The switches and the Select all

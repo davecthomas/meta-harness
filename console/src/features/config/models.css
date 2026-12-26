@@ -30,6 +30,25 @@
 }
 .model-section { container-type: inline-size; scroll-margin-top: 6rem; }
 
+.unavailable-provider {
+  background: light-dark(var(--mantine-color-gray-1), var(--mantine-color-dark-6));
+  color: light-dark(var(--mantine-color-gray-7), var(--mantine-color-dark-1));
+}
+.unavailable-provider .mantine-UnstyledButton-root { color: inherit; }
+.unavailable-provider a {
+  display: inline-block;
+  min-height: 24px;
+  color: light-dark(var(--mantine-color-indigo-8), var(--mantine-color-indigo-3));
+}
+@media (pointer: coarse), (max-width: 40rem) {
+  .model-help.mantine-ActionIcon-root,
+  .unavailable-provider a {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .unavailable-provider a { display: inline-flex; align-items: center; gap: 4px; }
+}
+
 .model-block + .model-block,
 .replacement-head + .model-block,
 .model-row {

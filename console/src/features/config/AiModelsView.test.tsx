@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MantineProvider } from "@mantine/core";
 import { afterEach, expect, test, vi } from "vitest";
 import { AiModelsView } from "./AiModelsView";
-import type { CatalogModel, ModelKind } from "./api";
+import type { CatalogModel, ModelKind, ProviderSetup } from "./api";
 import type { Staging } from "./ConfigViews";
 import { reasonTarget, setIn } from "./staging";
 import { theme } from "../../theme";
@@ -47,6 +47,9 @@ function model(name: string, provider: string, kinds: ModelKind[], extra: Partia
 }
 const CATALOG = {
   read_at: "2026-10-01T04:00:00Z", engines: [{ engine: "custom", provider: "Local", lists_models: false }],
+  provider_setup: Object.fromEntries<ProviderSetup>(
+    ["anthropic", "openai", "Local", "Other", "Voice", "Alt", "Extra", "Sort"].map((p) => [p, { configured: true, setting: `${p}_KEY` }]),
+  ),
   models: [
     model("claude:claude-opus-5-5", "anthropic", ["completions", "classification"], { coding_output_limit: null }),
     model("claude:claude-sonnet-5-5", "anthropic", ["completions"]),
@@ -107,6 +110,79 @@ const DESCRIBED = {
   })),
 };
 
+const MISSING_KEY = {
+  ...CATALOG,
+  provider_setup: { ...CATALOG.provider_setup, anthropic: { configured: false, setting: "ANTHROPIC_API_KEY" } },
+};
+
+test("opening a provider with no deployment key explains setup without offering controls or changing saved choices", async () => {
+  const doc = show(false, DOC, MISSING_KEY);
+  const provider = within(await screen.findByRole("group", { name: "Anthropic" }));
+  fireEvent.click(provider.getByRole("button", { name: /Anthropic.*Not configured/ }));
+  expect(provider.getByText(/Set up Anthropic for this deployment/)).toBeTruthy();
+  expect(provider.getByText("4 of 4 selected")).toBeTruthy();
+  expect(provider.getAllByRole("listitem")).toHaveLength(4);
+  expect(provider.getByText("claude:claude-opus-5-5")).toBeTruthy();
+  expect(provider.queryByText("openai-responses:gpt-6-sol")).toBeNull();
+  const link = provider.getByRole("link", { name: "Configure Anthropic" });
+  expect(link.getAttribute("href")).toBe("/sysadmin/cloud#model-providers");
+  expect(link.getAttribute("target")).toBe("_blank");
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "claude:claude-opus" } });
+  fireEvent.click(screen.getByRole("button", { name: "Text 1" }));
+  expect(provider.queryByRole("checkbox")).toBeNull();
+  expect(provider.queryByRole("switch")).toBeNull();
+  expect(provider.queryByText("Select all")).toBeNull();
+  expect(doc()).toEqual(DOC);
+});
+
+test("a saved model from a missing provider stays visible but cannot be picked for jobs or coding", async () => {
+  show(false, DOC, MISSING_KEY);
+  fireEvent.click(await screen.findByRole("button", { name: "Plan a goal" }));
+  expect(within(screen.getByTestId("job-plan")).getByText(/No longer a choice/)).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Edit Model 1 of Plan a goal"));
+  expect(await screen.findByRole("option", { name: /gpt-6-sol/ })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /claude/ })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Model 1 of Plan a goal" }), { key: "Escape" });
+  fireEvent.click(screen.getByLabelText("Edit Model 1 in standard"));
+  expect(await screen.findByRole("option", { name: /gpt-6-sol/ })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /claude/ })).toBeNull();
+});
+
+test("an unsupported provider has no custom classifier input and offers only supported settings", async () => {
+  show(false, DOC, {
+    ...CATALOG, engines: [{ engine: "anthropic", provider: "bedrock", lists_models: false }],
+    provider_setup: { ...CATALOG.provider_setup, bedrock: { configured: false, setting: null } },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /Amazon Bedrock.*Setup unavailable/ }));
+  expect(screen.getByText(/doesn't support setting up Amazon Bedrock/)).toBeTruthy();
+  expect(within(screen.getByRole("group", { name: "Amazon Bedrock" })).queryByRole("list")).toBeNull();
+  expect(screen.getByRole("link", { name: "See provider settings" })).toBeTruthy();
+  expect(screen.queryByLabelText("Model for anthropic")).toBeNull();
+  expect(screen.getByLabelText("Expand Anthropic")).toBeTruthy();
+});
+
+test("arrows and removals cannot promote a fallback whose provider lost its key", async () => {
+  const missing = { configured: false, setting: "MISSING_KEY" };
+  show(false, { ...DOC, router: { ...DOC.router, tiers: [{
+    ...DOC.router.tiers[0], models: [...DOC.router.tiers[0].models, "harness:pi-lean/openai-responses:gpt-6-sol"],
+  }] } }, { ...CATALOG, provider_setup: { ...CATALOG.provider_setup, openai: missing, Other: missing } });
+  fireEvent.click(await screen.findByRole("button", { name: "Review a pull request" }));
+  expect(screen.getByLabelText("Move model 2 of Review a pull request up").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByLabelText("Move model 1 of Review a pull request down").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByLabelText("Remove model 1 of Review a pull request").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByLabelText("Remove model 2 of Review a pull request").hasAttribute("disabled")).toBe(false);
+  expect(screen.getByLabelText("Move classifier 2 up").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByLabelText("Move coding model 2 in standard up").hasAttribute("disabled")).toBe(true);
+});
+
+test("missing setup data never enables a provider or sends read-only users to an admin page", async () => {
+  show(true, DOC, { ...CATALOG, provider_setup: {} });
+  fireEvent.click(await screen.findByRole("button", { name: /OpenAI.*Setup unknown/ }));
+  expect(screen.getByText(/Ask a sysadmin about provider setup/)).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "See provider settings" })).toBeNull();
+  expect(screen.queryByLabelText("Allow OpenAI")).toBeNull();
+});
+
 test("search finds a provider by description and opening its page leaves allowed models alone", async () => {
   const doc = show(false, DOC, DESCRIBED);
   fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "DETAILS FOR rt:a" } });
@@ -149,6 +225,36 @@ test("a job can inspect a deprecated alternative before choosing it and still ge
   fireEvent.click(await screen.findByRole("button", { name: "Select anyway" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(doc().jobs.plan.models).toEqual(["claude:claude-haiku-4-5"]);
+});
+
+test("editing a fallback hides every model on this job but keeps other versions from the same provider", async () => {
+  const alternate = model("openai-responses:gpt-6.1-sol", "openai", ["completions"]);
+  const doc = show(false, { ...DOC, allowed: [...DOC.allowed, alternate.name] }, {
+    ...DESCRIBED, models: [...DESCRIBED.models, { ...alternate, description: "Another version.", description_url: null }],
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Review a pull request" }));
+  fireEvent.click(screen.getByLabelText("Edit Model 2 of Review a pull request"));
+  const picker = within(screen.getByRole("group", { name: "Model 2 of Review a pull request choices" }));
+  expect(picker.queryByText(/claude-opus-5-5/)).toBeNull();
+  expect(picker.queryByText(/gpt-6-sol/)).toBeNull();
+  fireEvent.change(picker.getByRole("textbox"), { target: { value: "gpt-6" } });
+  fireEvent.click(picker.getByRole("button", { name: /^OpenAI · gpt-6\.1-sol/ }));
+  await waitFor(() => expect(doc().jobs.pr_review.models).toEqual(["claude:claude-opus-5-5", alternate.name]));
+  fireEvent.click(screen.getByLabelText("Edit Model 1 of Review a pull request"));
+  const first = within(screen.getByRole("group", { name: "Model 1 of Review a pull request choices" }));
+  expect(first.getByRole("button", { name: /^OpenAI · gpt-6-sol/ })).toBeTruthy();
+  expect(first.queryByText(/gpt-6\.1-sol/)).toBeNull();
+});
+
+test("when all choices are assigned, the job explains how to get another instead of opening an empty list", async () => {
+  show(false, { ...DOC, allowed: DOC.jobs.pr_review.models });
+  const job = within(await screen.findByTestId("job-pr_review"));
+  fireEvent.click(job.getByText("Review a pull request"));
+  expect(job.getByText(/already uses every allowed model/)).toBeTruthy();
+  expect(job.queryByLabelText(/Edit Model|Add a model/)).toBeNull();
+  expect(job.queryByText(/No longer a choice/)).toBeNull();
+  fireEvent.click(job.getByLabelText("Remove model 2 of Review a pull request"));
+  expect(job.getByLabelText("Add a model to Review a pull request")).toBeTruthy();
 });
 
 test("the classifier picker keeps following an engine default distinct from pinning its current model", async () => {
@@ -200,9 +306,29 @@ test("a model is added to a job, moved first and removed; the only model of a jo
   expect(doc().jobs.pr_review.models).toEqual(["claude:claude-opus-5-5"]);
 
   fireEvent.click(screen.getByRole("button", { name: "Add a model to Review a pull request" }));
-  expect(doc().jobs.pr_review.models).toEqual(["claude:claude-opus-5-5", ""]);
+  expect(doc().jobs.pr_review.models).toEqual(["claude:claude-opus-5-5"]);
+  fireEvent.click(screen.getByRole("button", { name: /^OpenAI · gpt-6-sol/ }));
+  expect(doc().jobs.pr_review.models).toEqual(DOC.jobs.pr_review.models);
   // A job whose service calls one model takes one: no second is offered.
   expect(screen.queryByRole("button", { name: "Add a model to Plan a goal" })).toBeNull();
+});
+
+test("closing an add picker or declining a deprecated model never adds a blank fallback", async () => {
+  const doc = show(false, DOC, DESCRIBED);
+  const review = within(await screen.findByTestId("job-pr_review"));
+  fireEvent.click(review.getByText("Review a pull request"));
+  const add = review.getByRole("button", { name: "Add a model to Review a pull request" });
+  fireEvent.click(add);
+  expect(review.queryByLabelText("Edit Model 3 of Review a pull request")).toBeNull();
+  expect(doc()).toEqual(DOC);
+  fireEvent.keyDown(review.getByRole("textbox"), { key: "Escape" });
+  expect(review.queryByRole("textbox")).toBeNull();
+  expect(doc()).toEqual(DOC);
+  fireEvent.click(add);
+  fireEvent.click(review.getByRole("button", { name: /^Anthropic · claude-haiku-4-5/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(doc()).toEqual(DOC);
 });
 
 test("Agent Chat can add an allowed fallback after its first model, move it up and remove it", async () => {
@@ -211,9 +337,8 @@ test("Agent Chat can add an allowed fallback after its first model, move it up a
   const toggle = chat.getByRole("button", { name: "Agent Chat" });
   fireEvent.click(toggle);
   fireEvent.click(chat.getByRole("button", { name: "Add a model to Agent Chat" }));
-  fireEvent.click(chat.getByRole("button", { name: /Edit model 2 of Agent Chat/i }));
-  const backup = await screen.findByRole("option", { name: "Anthropic · claude-haiku-5-5 · $4.00 in, $20.00 out / 1M tokens" });
-  expect(screen.queryByRole("option", { name: /claude-haiku-4-5/ })).toBeNull();
+  const backup = chat.getByRole("button", { name: "Anthropic · claude-haiku-5-5 · $4.00 in, $20.00 out / 1M tokens" });
+  expect(chat.queryByRole("button", { name: /^Anthropic · claude-haiku-4-5/ })).toBeNull();
   fireEvent.click(backup);
   await waitFor(() => expect(doc().jobs.chatroom.models).toEqual(["claude:claude-haiku-4-5", "claude:claude-haiku-5-5"]));
   fireEvent.click(chat.getByRole("button", { name: "Move model 2 of Agent Chat up" }));
@@ -243,7 +368,9 @@ test("a job that may be off says so with no model, and can be given one", async 
   fireEvent.click(screen.getByRole("button", { name: "Size an issue" }));
   expect(size.textContent).toContain("None: this job is off");
   fireEvent.click(within(size).getByRole("button", { name: "Add a model to Size an issue" }));
-  expect(doc().jobs.size.models).toEqual([""]);
+  expect(doc().jobs.size.models).toEqual([]);
+  fireEvent.click(within(size).getByRole("button", { name: /^OpenAI · gpt-6-sol/ }));
+  expect(doc().jobs.size.models).toEqual(["openai-responses:gpt-6-sol"]);
 });
 
 test("a sandbox job's profile is picked from the profiles that have its tool", async () => {
@@ -395,6 +522,17 @@ test("canceling a deprecated coding model keeps the tier's existing choice", asy
   expect(doc().router.tiers).toEqual(DOC.router.tiers);
 });
 
+test("clearing a classifier fallback cannot leave an empty row", async () => {
+  const doc = show();
+  const fallback = within(await screen.findByTestId("classifier-1"));
+  fireEvent.click(fallback.getByLabelText("Edit Classifier engine"));
+  const engine = fallback.getByRole("combobox", { name: "Classifier engine" });
+  fireEvent.change(engine, { target: { value: "" } });
+  fireEvent.keyDown(engine, { key: "Enter" });
+  expect(await fallback.findByText("Pick an engine or remove this classifier.")).toBeTruthy();
+  expect(doc()).toEqual(DOC);
+});
+
 test("a classifier checks the selected model under its engine", async () => {
   const doc = show(false, { ...DOC, allowed: [...DOC.allowed, "extra:old"] });
   await screen.findByLabelText("Expand Extra");
@@ -425,7 +563,7 @@ test("saved aliases remain visible but retired, unpriced and unlisted selections
   expect(alt.getByText("Not in the gateway's list")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Plan a goal" }));
   fireEvent.click(screen.getByRole("button", { name: /Edit model 1 of Plan a goal/i }));
-  expect(await screen.findByRole("option", { name: /claude-opus-5-5/ })).toBeTruthy();
+  expect(await screen.findByRole("option", { name: /claude-sonnet-5-5/ })).toBeTruthy();
   expect(screen.queryByRole("option", { name: /^(alt:|Alt ·)/ })).toBeNull();
 });
 
@@ -433,8 +571,7 @@ test("voice choices quote audio rates and keep the model identifier in the draft
   const doc = show();
   fireEvent.click(await screen.findByRole("button", { name: "Talk with Muxxy" }));
   fireEvent.click(screen.getByLabelText("Add a model to Talk with Muxxy"));
-  fireEvent.click(screen.getByLabelText("Edit Model 1 of Talk with Muxxy"));
-  fireEvent.click(await screen.findByRole("option", { name: "Voice · a · $4.00 in, $20.00 out / 1M audio tokens" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Voice · a · $4.00 in, $20.00 out / 1M audio tokens" }));
   await waitFor(() => expect(doc().jobs.talk.models).toEqual(["rt:a"]));
 });
 
@@ -563,7 +700,7 @@ test("a job's picker uses the global allowed list and only models of its kind", 
     expect(found.length).toBeGreaterThan(0);
     return found;
   });
-  expect(options.map((label) => label?.split(" · ")[1]).sort()).toEqual(["claude-haiku-4-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-6-sol"]);
+  expect(options.map((label) => label?.split(" · ")[1]).sort()).toEqual(["claude-haiku-4-5", "claude-haiku-5-5", "claude-sonnet-5-5", "gpt-6-sol"]);
 });
 
 test.each(["Allowed models", "Search models or providers", "Model types and counts", "Anthropic provider", "Select or clear all Anthropic models",

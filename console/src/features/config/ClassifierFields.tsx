@@ -67,6 +67,7 @@ export function ClassifierFields(props: {
   engine: string;
   model: string;
   list: ClassifierList;
+  requireEngine?: boolean;
   engineChanged?: boolean;
   modelChanged?: boolean;
   readOnly?: boolean;
@@ -88,6 +89,7 @@ export function ClassifierFields(props: {
   const names = (models ?? []).map((model) => `${engineName}:${model}`);
   if (chosen?.allowDefault) names.unshift(engineName);
   const pickEngine = (engine: string) => {
+    if (!engine.trim() && props.requireEngine) return "Pick an engine or remove this classifier.";
     if (routesWithoutClassifier(engine)) return props.onEngine(engine, "");
     // Clearing the engine while the list is read: the library's default engine cannot be listed, so the
     // model could not be checked against it, and is dropped.

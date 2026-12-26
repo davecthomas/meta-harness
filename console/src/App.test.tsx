@@ -507,7 +507,7 @@ test("class names only: every header control is in the header, Stop everything h
   const header = document.querySelector("header") as HTMLElement;
   expect(header.contains(stop)).toBe(true);
   expect(stop.className).toContain("header-stop");
-  for (const name of [/^Needs you/, "Toggle theme", "Your account"]) {
+  for (const name of ["Menu", /^Needs you/, "Toggle theme", "Your account"]) {
     const control = within(header).getByRole("button", { name });
     expect(control.className).toContain("header-touch");
   }

@@ -223,9 +223,9 @@ function Console() {
       <RouteFocus />
       <AppShell.Header>
         {viewing && <ViewAsBanner view={viewing} />}
-        <Group h={HEADER_HEIGHT} px="md" justify="space-between" wrap="nowrap">
+        <Group className="header-bar" h={HEADER_HEIGHT} justify="space-between" wrap="nowrap">
           <Group gap="sm" wrap="nowrap">
-            <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" aria-label="Menu" />
+            <Burger className="header-touch" opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" aria-label="Menu" />
             {who && <MenuToggle hidden={hidden} onToggle={toggleMenu} />}
             <Anchor component={RouterLink} to="/" aria-label="Muxxy" display="flex" style={{ lineHeight: 0 }}>
               <Image src={lockup} alt="Muxxy" h={LOGO_HEIGHT} w="auto" fit="contain" visibleFrom="sm" />

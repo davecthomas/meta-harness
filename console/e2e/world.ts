@@ -127,8 +127,15 @@ const EMBEDDING = "openai:text-embedding-3-small";
 const VOICE = "openai-realtime:voice";
 const CATALOG = {
   read_at: NOW, service_version: "3.4.0", library_version: "4.24.0",
-  models: [OPUS, SONNET, HAIKU, EMBEDDING, VOICE, "openai-decisions"].map((name) => ({
-    name, provider: name.startsWith("claude:") ? "anthropic" : "openai", engine: name.split(":")[0], model: name.split(":")[1] ?? "",
+  provider_setup: {
+    anthropic: { configured: true, setting: "ANTHROPIC_API_KEY" },
+    openai: { configured: true, setting: "OPENAI_API_KEY" },
+    google: { configured: false, setting: "GOOGLE_GEMINI_API_KEY" },
+    bedrock: { configured: false, setting: null },
+  },
+  models: [OPUS, SONNET, HAIKU, EMBEDDING, VOICE, "openai-decisions", "gemini:example", "bedrock:example"].map((name) => ({
+    name, provider: name.startsWith("claude:") ? "anthropic" : name.startsWith("gemini:") ? "google" : name.startsWith("bedrock:") ? "bedrock" : "openai",
+    engine: name.split(":")[0], model: name.split(":")[1] ?? "",
     kinds: name === EMBEDDING ? ["embedding"] : name === VOICE ? ["speech"] : name === "openai-decisions" ? ["classification"] : ["completions", "classification"],
     standing: name === HAIKU ? "deprecated" : "active", hidden: false, selectable: true, sunset_date: null, replacement: name === HAIKU ? SONNET : null,
     input_per_1m: "2", output_per_1m: name === EMBEDDING ? null : "10",
@@ -159,7 +166,7 @@ const AI_MODELS = {
 };
 const AI_MODEL_JOBS = {
   jobs: [
-    { key: "plan", name: "Plan a goal", does: "Reads the repos and writes the goal's plan as issues.", tool: "create_issue", fallback: true, optional: false, many: false },
+    { key: "plan", name: "Plan a goal", does: "Reads the repos and writes the goal's plan as issues.", tool: "create_issue", fallback: true, optional: false, many: true },
     { key: "pr_review", name: "Review a pull request", does: "Reads a task's pull request and gives a verdict with findings.", tool: "submit_review", fallback: true, optional: false, many: true },
     { key: "report", name: "Report on work", does: "Writes the Overview's report and each goal's updates.", tool: "", fallback: true, optional: false, many: false },
     { key: "similar_goals", name: "Find similar goals", does: "Compares a new goal with the open ones before it starts.", tool: "", fallback: false, optional: false, many: false },

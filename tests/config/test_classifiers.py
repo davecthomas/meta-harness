@@ -21,6 +21,7 @@ def _client() -> TestClient:
     return TestClient(app)
 
 
+@pytest.mark.usefixtures("extra_model_providers")
 def test_the_classifier_engines_are_the_gateways_each_with_its_models():
     response = _client().get("/v1/config/classifiers")
     assert response.status_code == 200

@@ -1,4 +1,5 @@
 import type { ConfigKind } from "../../api";
+import { number } from "../../display";
 import { ADVANCED_SECTIONS } from "./advanced";
 import { REMEDIES } from "./remedies";
 
@@ -321,23 +322,32 @@ export function shapeProblems(kind: ConfigKind, document: Record<string, any>): 
   };
   if (kind === "ai_models") {
     if (!isStrings(document.allowed)) problems.push("allowed must be a list of models");
+    else if (document.allowed.some((name: string) => !name.trim())) problems.push("Remove the blank name from Allowed models");
     if (!isObject(document.router)) problems.push("router must be an object");
     else problems.push(...shapeProblems("tiers", document.router).map((problem) => `router.${problem}`));
     if (!isObject(document.jobs)) problems.push("jobs must be an object of named entries");
     else
       for (const [name, job] of Object.entries(document.jobs)) {
         if (!isObject(job)) problems.push(`jobs.${name} must be an object`);
-        else {
-          optional(job.models, isStrings, `jobs.${name}.models must be a list of models`);
-        }
+        else if (isStrings(job.models)) {
+          const blank = job.models.findIndex((model: string) => !model.trim());
+          if (blank >= 0) problems.push(`${jobName(name)}: model ${number(blank + 1)} is blank. Pick a model or remove that entry`);
+        } else optional(job.models, isStrings, `jobs.${name}.models must be a list of models`);
       }
   } else if (kind === "tiers") {
     optional(document.classifier, isObject, "classifier must be an object");
+    const fallbacks = document.classifier?.fallbacks;
+    if (Array.isArray(fallbacks) && fallbacks.some((f) => !isObject(f) || typeof f.engine !== "string" || !f.engine.trim())) {
+      problems.push("classifier.fallbacks: pick an engine or remove the empty fallback");
+    }
     if (document.tiers !== undefined && !Array.isArray(document.tiers)) problems.push("tiers must be a list");
     (Array.isArray(document.tiers) ? document.tiers : []).forEach((tier: unknown, i: number) => {
       if (!isObject(tier)) return problems.push(`tiers[${i}] must be an object`);
       if (typeof tier.name !== "string" || !tier.name.trim()) problems.push(`tiers[${i}] needs a name`);
       optional(tier.models, isStrings, `tiers[${i}].models must be a list of models`);
+      if (isStrings(tier.models) && tier.models.some((name: string) => !splitCandidate(name).model.trim())) {
+        problems.push(`tiers[${number(i)}].models: pick a coding model for ${tier.name} or remove the empty entry`);
+      }
     });
   } else if (kind === "profiles") {
     objectsOf(document.profiles, "profiles", (name, p) => {

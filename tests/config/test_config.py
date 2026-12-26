@@ -1041,6 +1041,62 @@ VOICE = "openai-realtime:gpt-realtime-2.1"
 NEXT_VOICE = "openai-realtime:gpt-realtime-2"
 
 
+def test_the_catalog_shows_provider_setup_without_changing_gateway_models_or_exposing_keys(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    monkeypatch.setenv("GOOGLE_GEMINI_API_KEY", " \t")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "")
+    monkeypatch.setenv("OPENAI_API_KEY", "private-key-for-catalog-test")
+    response = client.get("/v1/config/catalog")
+    assert "private-key-for-catalog-test" not in response.text
+    served = response.json()
+    assert served["provider_setup"] == {
+        "anthropic": {"configured": False, "setting": "ANTHROPIC_API_KEY"},
+        "google": {"configured": False, "setting": "GOOGLE_GEMINI_API_KEY"},
+        "openai": {"configured": True, "setting": "OPENAI_API_KEY"},
+        "typesafe": {"configured": False, "setting": "TYPESAFE_API_KEY"},
+        "bedrock": {"configured": False, "setting": None},
+        "openai-compatible": {"configured": False, "setting": None},
+        "voyage": {"configured": False, "setting": None},
+    }
+    models = {m["name"]: m for m in served["models"]}
+    assert models["anthropic:deepseek.v3.2"]["provider"] == "bedrock"
+    assert models["bedrock:deepseek.v3.2"]["selectable"]
+    assert models["claude:claude-opus-5-5"]["selectable"]
+    assert models["google-gemini-decisions"]["selectable"]
+
+
+def test_provider_setup_is_known_before_the_gateway_answers(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(catalog, "current", lambda: None)
+    served = client.get("/v1/config/catalog").json()
+    assert served["models"] == served["engines"] == []
+    assert served["provider_setup"] == {
+        "anthropic": {"configured": True, "setting": "ANTHROPIC_API_KEY"},
+        "google": {"configured": True, "setting": "GOOGLE_GEMINI_API_KEY"},
+        "openai": {"configured": True, "setting": "OPENAI_API_KEY"},
+        "typesafe": {"configured": True, "setting": "TYPESAFE_API_KEY"},
+    }
+
+
+def test_old_model_pickers_offer_only_configured_providers(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GOOGLE_GEMINI_API_KEY")
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    page = client.get(PAGE).json()
+    assert "openai-decisions" in page["router_known"]["classifiers"]
+    assert "google-gemini-decisions" not in page["router_known"]["classifiers"]
+    assert "claude:claude-opus-5-5" not in page["router_known"]["tiers"]
+    assert "bedrock:deepseek.v3.2" not in page["known"]
+    assert "anthropic:deepseek.v3.2" not in page["known"]
+    assert "google-gemini:gemini-3.8-flash" not in next(job["known"] for job in page["jobs"] if job["key"] == "report")
+    classifiers = client.get("/v1/config/classifiers").json()["engines"]
+    assert {e["engine"] for e in classifiers} == {"openai", "openai-responses", "openai-decisions", "jev", "none"}
+    embeddings = client.get("/v1/config/embedding-models").json()["models"]
+    assert {m["name"] for m in embeddings} == {SEARCH, NEXT_SEARCH}
+
+
 def test_only_an_admin_can_preview_a_swap_and_it_stays_in_the_draft(as_planner: TestClient) -> None:
     active = as_planner.get(MODELS, headers=_as("admin")).json()
     old, new = "claude:claude-opus-5-5", "claude:claude-opus-5-6"
@@ -1178,6 +1234,7 @@ def test_a_swap_that_removes_the_only_other_reviewer_names_the_row_and_saves_not
     assert not client.events.events
 
 
+@pytest.mark.usefixtures("extra_model_providers")
 def test_the_provider_must_still_be_allowed_when_the_swap_saves(client, expiring):
     other = "voyage:voyage-4"
     before = client.get(MODELS).json()["document"]
@@ -1349,6 +1406,10 @@ def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monk
             "the gateway does not list claude:no-such-model",
         ),
         (lambda d: d["jobs"]["plan"].update(models=[]), "Plan a goal has no model"),
+        (
+            lambda d: d["jobs"]["plan"].update(models=[*d["jobs"]["plan"]["models"][:1], ""]),
+            "Plan a goal: model 2 is blank",
+        ),
         (lambda d: d["jobs"]["plan"].update(profile="pi-review"), "lacks the create_issue tool"),
         (lambda d: d["jobs"]["pr_review"].update(profile="pi-gone"), "which does not exist"),
         (
@@ -1449,6 +1510,22 @@ def test_save_and_make_active_cannot_lose_the_last_usable_model_of_any_kind(
     assert client.get(path).json()["version"] == 2
 
 
+def test_missing_keys_allow_unrelated_edits_and_moving_away_but_not_restoring_a_model(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    document = client.get(MODELS).json()["document"]
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    document["jobs"]["size"]["models"] = []
+    client.put(MODELS, json={"document": document}).raise_for_status()
+    document["jobs"]["report"]["models"] = ["openai-responses:gpt-6-luna"]
+    client.put(MODELS, json={"document": document}).raise_for_status()
+
+    refused = client.post(f"{MODELS}/rollback", json={"version": 2})
+    assert refused.status_code == 422
+    assert "Report on work uses" in refused.text and "no key for anthropic" in refused.text
+    assert client.get(MODELS).json()["version"] == 3
+
+
 def test_make_active_accepts_the_same_retired_use_but_cannot_restore_one_that_stopped(
     client: TestClient, model_catalog: catalog.Catalog
 ) -> None:
@@ -1532,6 +1609,7 @@ def test_a_profile_a_job_runs_on_cannot_be_removed(client):
 
 
 @pytest.mark.parametrize("inherited", [None, "openai:text-embedding-3-large"])
+@pytest.mark.usefixtures("extra_model_providers")
 def test_the_planner_and_page_use_the_same_inherited_embedding_model(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, inherited: str | None
 ) -> None:

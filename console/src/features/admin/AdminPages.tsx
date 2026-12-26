@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Alert, Anchor, Code, Paper, SimpleGrid, Stack, Table, Tabs, Text } from "@mantine/core";
 import { Decisions } from "./Decisions";
+import { ModelProviders } from "./ModelProviders";
 import { api, type MhEvent } from "../../api";
 import { DataTable, ErrorAlert, Facts, PageHeader, usePageTitle } from "../../components/ui";
 import { Details } from "../../components/Said";
@@ -119,6 +120,7 @@ export function CloudPage() {
           </Paper>
         ))}
       </SimpleGrid>
+      <ModelProviders project={p} />
     </>
   );
 }

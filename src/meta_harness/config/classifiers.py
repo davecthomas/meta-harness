@@ -12,9 +12,9 @@ def classifier_engines() -> list[dict[str, Any]]:
     kept = catalog.current()
     choices: dict[str, list[str]] = {}
     if kept:
-        choices = {e.engine: [] for e in kept.engines}
+        choices = {e.engine: [] for e in kept.engines if catalog.configured(e.provider)}
         for model in kept.models.values():
-            if model.model and "classification" in model.kinds and model.selectable:
+            if model.model and "classification" in model.kinds and model.available:
                 choices[model.engine].append(model.model)
     listed = [{"engine": engine, "models": sorted(models)} for engine, models in sorted(choices.items())]
     return listed + [{"engine": STR_ROUTER_CLASSIFIER_NONE, "models": []}]
