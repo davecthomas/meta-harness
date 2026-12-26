@@ -40,14 +40,15 @@ def _counted(monkeypatch, tasks, events) -> collections.Counter:
 
 
 @pytest.mark.parametrize("runs", [3, 30])
-def test_a_yolo_goals_plan_reads_its_planning_spend_in_three_reads_however_often_it_planned(
+def test_a_yolo_goals_plan_is_read_in_four_reads_however_often_it_planned(
     world,  # noqa: F811
     yolo_offered,  # noqa: F811
     monkeypatch,
     runs,
 ):
     """Its plan's page asks whether the planner may plan on by itself (planning_spend.refusal). That once read the
-    goal's tasks twice, and for each planning run every request event in the deployment and the run's costs."""
+    goal's tasks twice, and for each planning run every request event in the deployment and the run's costs. One more
+    read is the model call that wrote the plan, which is one event."""
     client, events, tracker, tasks = world
     goal = _feature(client, autonomy="yolo")
     _planned(client, events, tasks, goal, [draft("store"), draft("api")])
@@ -62,7 +63,7 @@ def test_a_yolo_goals_plan_reads_its_planning_spend_in_three_reads_however_often
 
     assert client.get(f"/v1/goals/{goal['id']}/plan", headers=OPERATOR).status_code == 200
 
-    assert counts == {"tasks.list": 1, "events.read": 2}
+    assert counts == {"tasks.list": 1, "events.read": 3}
 
 
 def test_a_goals_spend_page_reads_its_tasks_events_in_one_read(world, monkeypatch):  # noqa: F811

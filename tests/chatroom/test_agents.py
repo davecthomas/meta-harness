@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from psycopg import Connection
 
-from meta_harness import db, errors, migrations, outbound, owners
+from meta_harness import call_provenance, db, errors, migrations, outbound, owners
 from meta_harness.call_provenance import CallProvenance
 from meta_harness.chatroom import agents, model, notes, repos, store, tools, voices
 from meta_harness.work import Work
@@ -585,6 +585,40 @@ def test_only_numbered_sources_that_fit_the_prompt_can_be_cited() -> None:
     assert 1 <= len(sent) < 20 and [s["number"] for s in sent] == list(range(1, len(sent) + 1))
     with pytest.raises(errors.OutsideError):
         invitation.read({**REPLY, "sources": [len(sent) + 1]})
+
+
+def test_a_record_says_which_model_made_it_and_when_and_loses_no_words_to_that() -> None:
+    call = {
+        "model_version": "claude-haiku-4-5-20251001",
+        "served_by": "claude:claude-haiku-4-5",
+        "at": "2026-12-26T15:04:05Z",
+        "request_id": "1" * 32,
+        "response_id": "msg_1",
+    }
+    made = {"model_version": call["model_version"], "at": call["at"]}
+
+    def sent(sources: list[dict], required: int = 1) -> list[dict]:
+        prompt, _ = tools.Invitation([{"seat": 2}], 2, sources=sources, required=required).request()
+        assert len(prompt.encode()) <= tools.CONTEXT_BYTES and not [w for w in ("1" * 32, "msg_1") if w in prompt]
+        return json.loads(prompt)["sources"]
+
+    evidence = {"text": "Two tickets.", "at": "2026-12-26T15:04:09Z", "call": call}
+    # A post names its architect's call, and not the call of the run it cites. Its own time is not the call's.
+    post = {"text": "Ask first.", "at": "2026-12-26T16:00:00Z", "source": {"made_by": call, "call": {}}}
+    public = {"text": "Ask first.", "provenance": call_provenance.shown(call), "source": {"files": []}}
+    old = {"text": "Ask first.", "at": "2026-12-26T16:00:00Z", "source": {"call": call}}
+    unversioned = {"text": "Ask first.", "call": {**call, "model_version": ""}}
+    shown = sent([evidence, post, public, old, unversioned])
+    facts = [{k: v for k, v in record.items() if k not in ("number", "text")} for record in shown]
+    assert facts == [made, made, made, {}, {"at": call["at"]}]
+
+    # A full context keeps each record's words. The parent's call is named first, and the oldest history's last.
+    full = [{"text": f"{i} " + "é" * 220} for i in range(20)]
+    named = [{**record, "call": call} for record in full]
+    for required in (1, 7):
+        before, after = sent(full, required), sent(named, required)
+        assert [r["text"] for r in after] == [r["text"] for r in before]
+        assert "model_version" in after[0] and "model_version" not in after[-1]
 
 
 def test_a_note_can_join_only_a_thread_with_an_eligible_speaker() -> None:

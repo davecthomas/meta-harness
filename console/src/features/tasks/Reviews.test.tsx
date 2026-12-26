@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { MantineProvider } from "@mantine/core";
 import { expect, test } from "vitest";
 import type { ReviewRound, Task } from "../../api";
+import { dateTimeWithZone } from "../../display";
 import { theme } from "../../theme";
 import { Reviews } from "./Reviews";
 
@@ -36,6 +37,29 @@ test("each round shows its verdict, findings linked at the reviewed commit, and 
   expect(within(first).getByText("a.py:3").getAttribute("href")).toBe("https://github.com/o/r/blob/abc1234ff/a.py#L3");
   expect(within(first).getByText(/fix run 3/)).toBeTruthy();
   expect(within(screen.getByTestId("review-2")).getByText(/Waiting for a person/)).toBeTruthy();
+});
+
+test("a review names the exact model version, the time and the request ID in place of the pair it was asked of", () => {
+  const at = "2026-12-26T15:04:05Z";
+  const provenance = { model_version: "claude-opus-5-5-20260115", model: "claude-opus-5-5", provider: "anthropic", at, request_id: "0b3f8c1d2e4a", fell_back: false };
+  const reviewed_at = "2026-12-26T15:06:00Z";
+  render(
+    <MantineProvider theme={theme}>
+      <MemoryRouter>
+        <Reviews task={TASK} rounds={[{ ...ROUNDS[0], reviewed_at, provenance }, { ...ROUNDS[1], reviewed_at, provenance: null }]} />
+      </MemoryRouter>
+    </MantineProvider>,
+  );
+  const known = screen.getByTestId("review-1");
+  expect(within(known).getByTestId("model-call").textContent).toBe(`claude-opus-5-5-20260115, profile pi-review${dateTimeWithZone(at)}Request ID 0b3f8c1d2e4a`);
+  // The model and the time each show once.
+  expect(within(known).getAllByTestId("candidate-name")).toHaveLength(1);
+  expect(known.textContent).not.toContain(dateTimeWithZone(reviewed_at));
+  // A review with no known call keeps the pair and the time it was posted.
+  const old = screen.getByTestId("review-2");
+  expect(within(old).queryByTestId("model-call")).toBeNull();
+  expect(within(old).getByTestId("candidate-name").textContent).toBe("claude-opus-5-5, profile pi-review");
+  expect(old.textContent).toContain(dateTimeWithZone(reviewed_at));
 });
 
 test("a pull request with no review yet says why", () => {

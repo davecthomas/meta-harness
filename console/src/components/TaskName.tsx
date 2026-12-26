@@ -16,13 +16,14 @@ export function TaskName({ id, size = "sm" }: { id: string; size?: "xs" | "sm" }
   return <Anchor component={Link} to={`/tasks/${id}`} size={size} title={task?.title}>{task ? taskName(task) : "Open the task"}</Anchor>;
 }
 
-// The id, for whoever needs it in a command or a log search: copied, not read.
-export function CopyId({ id }: { id: string }) {
+// The id, for whoever needs it in a command or a log search: copied, not read. what: the id's name, for one that is not
+// the task's and stands beside its button.
+export function CopyId({ id, what }: { id: string; what?: string }) {
   return (
     <CopyButton value={id}>
       {({ copied, copy }) => (
-        <Tooltip label={copied ? "Copied" : `Copy its ID, ${id}`} withArrow>
-          <ActionIcon variant="subtle" color="gray" size="sm" onClick={copy} aria-label="Copy the task's ID">
+        <Tooltip label={copied ? "Copied" : what ? `Copy ${what}` : `Copy its ID, ${id}`} withArrow>
+          <ActionIcon variant="subtle" color="gray" size="sm" onClick={copy} aria-label={`Copy ${what ?? "the task's ID"}`}>
             {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
           </ActionIcon>
         </Tooltip>

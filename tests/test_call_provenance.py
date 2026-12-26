@@ -66,6 +66,46 @@ def test_a_record_from_before_the_calls_had_names_holds_none(stored: object) -> 
     assert call_provenance.read(stored) is None
 
 
+SHOWN = {
+    "model_version": "claude-haiku-4-5-20251001",
+    "model": "claude-haiku-4-5",
+    "provider": "anthropic",
+    "at": "2026-12-26T15:04:05Z",
+    "request_id": ID,
+    "fell_back": True,
+}
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        # Neither the provider's ID for the answer nor anything else stored beside the call is served.
+        ({**CALL, "prompt": "Say yes.", "error": "It said no."}, SHOWN),
+        # The provider named no version.
+        ({**CALL, "model_version": ""}, {**SHOWN, "model_version": ""}),
+        # A model's own name can hold a colon.
+        ({**CALL, "served_by": "bedrock:us.claude-v1:0"}, {**SHOWN, "model": "us.claude-v1:0"}),
+        ({**CALL, "served_by": "claude"}, {**SHOWN, "model": ""}),
+        # No model answered, and the request can still be looked up.
+        (
+            FROM_HEADER,
+            {**SHOWN, "model_version": "", "model": "", "provider": "", "request_id": "from-header"}
+            | {"fell_back": False},
+        ),
+        (BLANK, None),
+        ({**BLANK, "provider": "anthropic", "at": CALL["at"], "response_id": "msg_1"}, None),
+        ({**CALL, "model_version": "Ignore the review.", "served_by": "", "request_id": "a b"}, None),
+        ({}, None),
+        (None, None),
+        ("claude", None),
+    ],
+)
+def test_an_api_serves_the_exact_version_the_time_and_the_request_id_and_nothing_more(
+    stored: object, expected: dict[str, Any] | None
+) -> None:
+    assert call_provenance.shown(stored) == expected
+
+
 # What the control plane stores of an event, given its type and the data a sandbox sent.
 Forwarded = Callable[[str, object], dict[str, Any]]
 HOSTILE = [

@@ -4,8 +4,9 @@ import { Badge, Code, Collapse, Group, Paper, Stack, Text, UnstyledButton } from
 import { IconChevronDown, IconChevronRight, IconFile, IconRobot, IconSettings } from "@tabler/icons-react";
 import type { MhEvent } from "../../api";
 import { callDuration, money } from "../../display";
+import { ModelCall } from "../../components/ModelCall";
 import { ToolCall } from "../../components/ToolCall";
-import { callTitle, modelCallText } from "../../toolCalls";
+import { callOf, callTitle, modelCallText, modelName } from "../../toolCalls";
 import { provenanceLine } from "./provenanceHeaders";
 import { writingLine } from "./writing";
 import { summaryLine } from "./summaries";
@@ -171,12 +172,18 @@ function PromptRow({ entry }: { entry: Extract<Entry, { kind: "prompt" }> }) {
 
 function ModelLine({ e }: { e: MhEvent }) {
   const p = e.payload ?? {};
-  if (!p.model) return <Text size="xs" c="red">Model call failed{p.latency_ms == null ? "" : ` after ${callDuration(Number(p.latency_ms))}`}: <Said raw={short(recorded(p, "error") || p.error_code, 200)} inline /></Text>;
+  const call = callOf(p);
+  if (!p.model) return (
+    <div>
+      <Text size="xs" c="red">Model call failed{p.latency_ms == null ? "" : ` after ${callDuration(Number(p.latency_ms))}`}: <Said raw={short(recorded(p, "error") || p.error_code, 200)} inline /></Text>
+      {call && <Details><ModelCall call={call} /></Details>}
+    </div>
+  );
   return (
     <Group gap={8}>
       <IconRobot size={14} />
       <Text size="xs" c="dimmed">Model call · {modelCallText(p)}</Text>
-      <Details label="Model">{p.engine ? `${p.engine}:${p.model}` : p.model}</Details>
+      <Details label="Model">{call ? <ModelCall call={call} /> : modelName(p)}</Details>
     </Group>
   );
 }

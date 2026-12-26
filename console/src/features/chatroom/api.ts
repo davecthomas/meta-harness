@@ -1,4 +1,5 @@
 import { query, read, send, shows } from "../../client";
+import type { CallProvenance } from "../../toolCalls";
 
 export type PostKind = "message" | "insight" | "proposal";
 export type Kind = PostKind | "decision";
@@ -74,6 +75,8 @@ export interface Entry {
   task_id: string | null;
   source_role: "planner" | "plan reviewer" | "document reviewer" | "worker" | "reviewer" | null;
   note_type: string | null;
+  // The model call that wrote the post; null for a person's, and when it is not known.
+  provenance?: CallProvenance | null;
   source?: {
     run_id?: string;
     task?: string;
@@ -83,6 +86,8 @@ export interface Entry {
     issue?: string;
     files?: string[];
     findings?: string[];
+    // The model call of the run behind the record the post cites.
+    provenance?: CallProvenance;
   };
 }
 

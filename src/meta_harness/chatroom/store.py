@@ -13,7 +13,7 @@ from psycopg import Connection
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from meta_harness import display, errors, inbound, outbound, owners
+from meta_harness import call_provenance, display, errors, inbound, outbound, owners
 from meta_harness.chatroom.categories import CATEGORIES
 from meta_harness.planner import muxxy_devs
 
@@ -154,11 +154,15 @@ def _public(row: dict) -> dict:
         pair["stopped_at"] = pair["stopped_at"].isoformat()
     row["pair"] = pair if pair["first_id"] else None
     source = row.pop("source")
+    # The architect's own call, which wrote the post. The run's call, behind the record it cites, goes with the source.
+    row["provenance"] = call_provenance.shown(source.get("made_by"))
     run_id = row.pop("run_id")
     if run_id:
         fields = ("task", "model", "at", "goal_id", "issue", "files", "findings")
         row["source"] = {k: source[k] for k in fields if k in source}
         row["source"]["run_id"] = run_id
+        if call := call_provenance.shown(source.get("call")):
+            row["source"]["provenance"] = call
     return row
 
 

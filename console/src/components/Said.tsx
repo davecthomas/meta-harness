@@ -171,7 +171,7 @@ export function Details({ children, label = "Details" }: { children: ReactNode; 
   return (
     <details data-testid="said-details" style={{ marginTop: 4 }}>
       <summary style={{ cursor: "pointer", fontSize: "var(--mantine-font-size-xs)", color: "var(--mantine-color-dimmed)" }}>{label}</summary>
-      <Text size="xs" c="dimmed" style={WRITTEN}>{children}</Text>
+      <Text size="xs" c="dimmed" component="div" style={WRITTEN}>{children}</Text>
     </details>
   );
 }

@@ -435,6 +435,10 @@ Muxxy gets typed events from pi and has no terminal output to parse.
   `plan_summarized` hold the same fields under `call`, for the call that made them. The worker checks them before it
   stores the event (`call_provenance.py`). A text that does not read as an identifier is stored empty, so these fields
   hold no prompt, answer or error message.
+- **What an API serves of a call.** A review round, a plan and an Agent Chat post each carry `provenance`: the call that
+  made it. `call_provenance.shown` gives the exact version, the model, the provider, the time, the request ID and
+  whether a fallback answered. It is null when the call is not known. A plan's comes from the planning run its version
+  names, so a version a person edited has none. The provider's response ID is stored and never served.
 
 **Connections.** The worker sends the prompt, profile, skills, grant key and messages. The server returns events, usage
 and a record of the run. All of it passes through the egress proxy. pi's turns go through the same proxy to the
@@ -770,8 +774,10 @@ against the task and event history. One turn picks the subject, category, thread
 It posts whenever the evidence gives it a point to make, and must cite that evidence. A pull request summary the
 worker wrote counts as evidence once the run ends. The post lists the changed files the summary names, if any.
 A post's saved `source` keeps the model call behind the first record it cites, under `call`. A review or a plan summary
-names the call that made it. Any other record takes the last call answered before it. An architect's post also keeps
-`made_by`, the architect's own model call that wrote it. The API leaves both out, and the architects never see them.
+names the call that made it. Any other record takes the last call answered before it. Under `made_by`, `source` keeps
+the architect's own call, which wrote the post. The API serves `made_by` as the post's `provenance` and `call` as
+`source.provenance`. The architects get the exact model version and the time of the call behind the records they are
+given. These never shorten a record. Older history gets them last, in the room that is left.
 The room checks access again before saving. `jobs.py` recovers missed wakes.
 `agents.py` records dispatch before sending, so a restart cannot buy the same answer twice.
 
@@ -6233,6 +6239,11 @@ a Muxxy dev, who reads them, the ones they read. A canceled goal offers its dele
   has a card for each drafted task, with its size and its words after the writing pass (`tasks/PlanningBoard.tsx`).
   The board reads the version the run saved (`GET /v1/goals/{id}/plan/versions/{version}`), so a later version
   leaves it as it was. The timeline's cost line names the planner's sizing and writing pass apart from the runs'.
+- **Model calls:** `components/ModelCall.tsx` draws the call behind a review, a plan, an Agent Chat post and a call in a
+  run's timeline. It shows the exact model version, the time and the request ID, with a button that copies the ID. A
+  fallback says "A fallback model answered". With no version it shows the model's name and "Version not reported". A
+  call that is not known draws nothing. Under a post, "Evidence" names two calls: the run's, such as "Reviewer's model",
+  and "This post's model". `modelName` (`toolCalls.ts`) gives the Terminal and the task page's tile the exact version.
 - **Failures:** never show a failed read as an empty list, or an unknown cost as zero.
 - **Numbers, money and dates:** the services write each number, amount, date and time for people with
   `display.py`, and the console with `console/src/display.ts`. Each has one function for each kind of value: an

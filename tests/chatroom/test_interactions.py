@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg import Connection
 
-from meta_harness import db, passes
+from meta_harness import call_provenance, db, passes
 from meta_harness.chatroom import changes, jobs, model, notes, repos, service, store
 from meta_harness.config import skills
 from test_agents import LABELS, MODEL, OPENING, REPLY, TICKETS, Room
@@ -249,12 +249,17 @@ def test_a_service_note_reaches_the_goal_owners_speaker_once_without_returning_r
     assert (entry["text"], entry["seat"], entry["source_role"]) == (OPENING["text"], OPENING["seat"], "worker")
     assert entry["task_id"] == records.task_id and entry["source"]["run_id"] == records.run_id
     assert entry["source"]["files"] == ["test_receipt.py"]
-    # The room keeps the model call behind the record it cited, and the one that wrote the post. Neither the page nor
-    # the architects see them.
-    saved = _saved_source(conn, entry["id"])
-    assert saved["call"] == call and saved["made_by"] == asdict(wrote(OPENING)[1])
-    shown = page.text + str(ask.await_args_list)
-    assert call["request_id"] not in shown and "a" * 32 not in shown
+    # The room keeps the model call behind the record it cited, and the one that wrote the post. The page names both, and
+    # the architects get the first one's exact version and its time. Neither gets the provider's own ID for an answer.
+    saved, made_by = _saved_source(conn, entry["id"]), asdict(wrote(OPENING)[1])
+    assert saved["call"] == call and saved["made_by"] == made_by
+    assert entry["source"]["provenance"] == call_provenance.shown(call)
+    assert entry["provenance"] == call_provenance.shown(made_by)
+    [record, *_] = json.loads(first.args[4])["sources"]
+    assert (record["model_version"], record["at"]) == (call["model_version"], call["at"])
+    asked = str(ask.await_args_list)
+    assert call["request_id"] not in asked and made_by["request_id"] not in asked
+    assert call["response_id"] not in page.text + asked
     # Each turn's own call is recorded for the task and the goal it is about. A follow-up on the thread is about none.
     assert first.kwargs == {"goal_id": records.goal["id"], "task_id": records.task_id} and not follow_up.kwargs
     assert "Ticket 41" not in page.text + caplog.text and start not in page.text
@@ -335,7 +340,8 @@ async def test_architects_discuss_a_planning_note_without_a_user_post_or_edit(
     assert reply["parent_id"] == first["id"] and reply["text"] == REPLY["text"]
     assert reply["seat"] and reply["seat"] != first["seat"]
     initial, follow_up, quiet = ask.await_args_list
-    assert json.loads(initial.args[4])["sources"] == [{"number": 1, "role": role, "text": first["evidence"]}]
+    made = {"model_version": call["model_version"], "at": call["at"]}
+    assert json.loads(initial.args[4])["sources"] == [{"number": 1, "role": role, "text": first["evidence"], **made}]
     assert "Private note" not in thread.text + follow_up.args[4] + quiet.args[4]
     assert "Private prompt" not in str(ask.await_args_list)
     assert "Private step" not in str(ask.await_args_list)

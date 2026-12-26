@@ -4,6 +4,7 @@ import { offers } from "./TaskManagerPanel";
 import { Alert, Anchor, Badge, Button, Card, Group, Modal, Stack, Text, Textarea } from "@mantine/core";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, type ReviewRound, type Task } from "../../api";
+import { ModelCall } from "../../components/ModelCall";
 import { Empty } from "../../components/ui";
 import { CandidateName, OutcomeBadge, VerdictBadge } from "./words";
 import { ActionButton } from "../../components/ActionButton";
@@ -92,13 +93,14 @@ export function Reviews({ task, rounds }: { task: Task; rounds: ReviewRound[] })
               <Group gap="xs">
                 <Text fw={650}>Round {r.round}</Text>
                 <VerdictBadge verdict={r.verdict} />
-                <CandidateName pair={r.reviewer} />
-                {r.reviewed_at && <Text size="xs" c="dimmed">{dateTimeWithZone(r.reviewed_at)}</Text>}
+                {!r.provenance && <CandidateName pair={r.reviewer} />}
+                {!r.provenance?.at && r.reviewed_at && <Text size="xs" c="dimmed">{dateTimeWithZone(r.reviewed_at)}</Text>}
               </Group>
               {r.head_sha && repo && (
                 <Text size="xs" c="dimmed">at commit <Anchor href={`https://github.com/${repo}/commit/${r.head_sha}`} target="_blank" ff="monospace" size="xs">{r.head_sha.slice(0, 7)}</Anchor></Text>
               )}
             </Group>
+            <ModelCall call={r.provenance} pair={r.reviewer} />
             {r.summary && (
               <Text size="sm" style={{ whiteSpace: "pre-wrap" }}><AsWritten>{r.summary}</AsWritten></Text>
             )}

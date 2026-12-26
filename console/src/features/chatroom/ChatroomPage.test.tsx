@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, test, vi } from "vitest";
 import { CHECK_FIRST } from "../../action";
 import { changed, streamIs } from "../../data";
+import { dateTimeWithZone } from "../../display";
 import { theme } from "../../theme";
 import { chatroomApi as api, type Entry, type Room } from "./api";
 import { ChatroomPage } from "./ChatroomPage";
@@ -503,6 +504,36 @@ test.each(["planner", "plan reviewer", "document reviewer"] as const)("a %s gets
   }], active);
   const source = await screen.findByRole("link", { name: `From ${role} · Receipt policy` });
   expect(source.getAttribute("href")).toBe("/tasks/t-1?run=t-1%3Arun-1");
+});
+
+test("a post names the run's model call and its own, each once and under its own label", async () => {
+  const call = (n: number) => ({ model_version: `claude-haiku-4-5-2025100${n}`, model: "claude-haiku-4-5", provider: "anthropic", at: `2026-12-26T15:0${n}:05Z`, request_id: `request-${n}`, fell_back: false });
+  const line = (n: number) => `claude-haiku-4-5-2025100${n}${dateTimeWithZone(call(n).at)}Request ID request-${n}`;
+  const source = { task: "Receipt test", run_id: "t-1:run-2", model: "review-a", at, files: [] };
+  const service = show([{
+    ...entry, seat: 1, task_id: "t-1", source_role: "reviewer", provenance: call(2), source: { ...source, provenance: call(1) },
+  }], active);
+  const shown = () => screen.queryAllByTestId("model-call").map((c) => c.textContent);
+  const evidence = () => document.querySelector(".chat-evidence");
+  await screen.findByText("Evidence");
+  expect(shown()).toEqual([`Reviewer's model${line(1)}`, `This post's model${line(2)}`]);
+  // The exact call shows in place of the run's own word for its model and time.
+  expect(evidence()?.textContent).not.toContain("review-a");
+  expect(evidence()?.textContent).not.toContain(dateTimeWithZone(at));
+  const becomes = async (fields: Partial<Entry>) => {
+    Object.assign(service.rows[0], fields);
+    await act(() => changed({ kinds: ["chatroom"] }));
+  };
+  // An older post has neither call, and keeps what its run said.
+  await becomes({ provenance: null, source });
+  expect(shown()).toEqual([]);
+  expect(evidence()?.textContent).toContain("Model: review-a");
+  expect(evidence()?.textContent).toContain(dateTimeWithZone(at));
+  // A reply cites no run, and still names its own call. With no call it has nothing to open.
+  await becomes({ provenance: call(2), source: undefined, source_role: null, evidence: "" });
+  expect(evidence()?.textContent).toBe(`DetailsThis post's model${line(2)}`);
+  await becomes({ provenance: null });
+  expect(evidence()).toBeNull();
 });
 
 test("sources link to the actual run, and naming an agent in text alone never requests a turn", async () => {

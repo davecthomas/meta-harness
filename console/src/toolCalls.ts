@@ -100,9 +100,34 @@ export function outputText(output: unknown): OutputText {
   return { first: all.slice(0, OUTPUT_LINES), rest: all.slice(OUTPUT_LINES), cut };
 }
 
-// A call's model, as <engine>:<model> when the event names the engine.
+// A call's model: the exact version that answered, and <engine>:<model> as it was asked for when the event names none.
 export function modelName(p: Record<string, any>): string {
-  return p.engine ? `${p.engine}:${p.model}` : String(p.model);
+  return p.model_version || (p.engine ? `${p.engine}:${p.model}` : String(p.model));
+}
+
+// The model call that made something, as an API serves it under `provenance` (src/meta_harness/call_provenance.py shown).
+// A text is "" when it is not known.
+export interface CallProvenance {
+  model_version: string;
+  model: string;
+  provider: string;
+  at: string;
+  request_id: string;
+  fell_back: boolean;
+}
+
+// The same facts of a model_call event, which holds them itself. Null for one from before events held them.
+export function callOf(p: Record<string, any>): CallProvenance | null {
+  if (!p.model_version && !p.served_by && !p.request_id) return null;
+  const served = String(p.served_by ?? "");
+  return {
+    model_version: String(p.model_version ?? ""),
+    model: served.slice(served.indexOf(":") + 1) || String(p.model ?? ""),
+    provider: String(p.provider ?? ""),
+    at: String(p.at ?? ""),
+    request_id: String(p.request_id ?? ""),
+    fell_back: p.fell_back === true,
+  };
 }
 
 // A model call as a line: its tokens, cost and time. A call that failed carries its error and no model.

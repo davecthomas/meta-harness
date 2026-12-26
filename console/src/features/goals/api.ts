@@ -8,6 +8,7 @@ import { refInPath } from "../trackers/refs";
 import { WRITING } from "../narratives/api";
 import { OPEN_GOAL_STATUSES, type Diagnosis, type Goal, type GoalShown, type IssueLink, type MhEvent, type Page, type Stage } from "../../api";
 import type { Served } from "../../said";
+import type { CallProvenance } from "../../toolCalls";
 import type { PlannerUpdate, PlannerUpdatesRead } from "./PlannerUpdates";
 import type { DescriptionsFound, FoundKey, IssueList } from "./issueFinder";
 import type { SimilarAnswer, SimilarGoal } from "./SimilarGoals";
@@ -363,6 +364,8 @@ export interface GoalPlan {
     created: Record<string, string>;
     created_by: string;
     created_at: string;
+    // The model call that wrote this version; null when it is not known, and for a version a person edited.
+    provenance?: CallProvenance | null;
   } | null;
 }
 

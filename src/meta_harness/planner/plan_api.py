@@ -196,6 +196,24 @@ def approved_by(events: Any, goal_id: str, approved: bool) -> dict:
     }
 
 
+def provenance(events: Any, plan: dict) -> dict | None:
+    """The model call that wrote this version of the plan, from the planning run that recorded it. None for a version
+    a person edited, which names no run. Events that cannot be read give nothing, and the page still shows the plan."""
+    if not plan.get("task_id"):
+        return None
+    try:
+        page = events.read(0, 1, before_position=2**62, event_type="plan_summarized", task_id=plan["task_id"])
+    except errors.OutsideError as err:
+        log.warning(
+            "goal %s: could not read which model call wrote its plan: %s",
+            plan["goal_id"],
+            err,
+            extra={"problem": "outside"},
+        )
+        return None
+    return plans.latest_call(page.get("events") or [])
+
+
 def register(
     app: FastAPI,
     operator: Callable[..., str],
@@ -289,6 +307,7 @@ def register(
                 "already_done": plans.all_done(plan),
                 # Each new task with its size and spend limit. Read-only: a save ignores `limit_usd` (DraftIn).
                 "drafts": plan_view.sized_drafts(plan, by_size),
+                "provenance": provenance(events, plan),
             }
         suggestion = suggestions.current(goal["id"])
         glance = plan_view.glance(goal, plan, by_size, parallel) if plan else None
