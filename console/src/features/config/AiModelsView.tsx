@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { ActionIcon, Alert, Badge, Button, Group, Paper, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
-import { IconArrowDown, IconArrowUp, IconChevronDown, IconChevronRight, IconPlus, IconTrash } from "@tabler/icons-react";
+import { ActionIcon, Alert, Badge, Group, Paper, Stack, Text, Tooltip, UnstyledButton } from "@mantine/core";
+import { IconArrowDown, IconArrowUp, IconChevronDown, IconChevronRight, IconTrash } from "@tabler/icons-react";
 import { api } from "../../api";
 import { InlineField } from "../../components/InlineField";
 import { ErrorAlert, SectionTitle } from "../../components/ui";
@@ -11,7 +11,7 @@ import { choices, configured, entries, hasCodingLimit, modelLabelWithPrice } fro
 import { classifierList } from "./ClassifierFields";
 import { changed, Reasons, type Staging } from "./ConfigViews";
 import { ModelDescription } from "./ModelDescription";
-import { ModelField } from "./ModelField";
+import { AddModel, ModelField } from "./ModelField";
 import { CHAT_WARNING, CODING_HELP, ModelHelp, modelLabel } from "./ModelHelp";
 import { ModelSelection, useCatalogModels, useFallbackLocks } from "./ModelSelection";
 import { Replacements } from "./Replacements";
@@ -102,11 +102,11 @@ function JobModels({ job, staging: s, offered, profiles }: {
         {!models.length && <Text size="sm" c={job.optional ? "dimmed" : "red"}>{job.optional ? "None: this job is off" : "None set"}</Text>}
         <Group gap="md" wrap="wrap" align="center">
           {!s.readOnly && !full && !allAssigned && (
-            <Button variant="default" size="xs" leftSection={<IconPlus size={14} />} aria-label={`Add a model to ${job.name}`} onClick={() => set([...models, ""])}>
-              Add a model
-            </Button>
+            <AddModel label={`Add a model to ${job.name}`} text="Add a model" models={offered} assigned={models}
+              onAdd={(name) => set([...models, name])} />
           )}
           {!s.readOnly && allAssigned && <Text size="sm" c="dimmed">This job already uses every allowed model of its type. Allow another model above to add a choice.</Text>}
+          {!s.readOnly && !models.length && offered?.length === 0 && <Text size="sm">Allow a model for this job first.</Text>}
           {job.tool && (
             <Group gap={6} wrap="nowrap">
               <Text size="xs" c="dimmed">Runs on</Text>

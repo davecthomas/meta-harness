@@ -166,7 +166,7 @@ const AI_MODELS = {
 };
 const AI_MODEL_JOBS = {
   jobs: [
-    { key: "plan", name: "Plan a goal", does: "Reads the repos and writes the goal's plan as issues.", tool: "create_issue", fallback: true, optional: false, many: false },
+    { key: "plan", name: "Plan a goal", does: "Reads the repos and writes the goal's plan as issues.", tool: "create_issue", fallback: true, optional: false, many: true },
     { key: "pr_review", name: "Review a pull request", does: "Reads a task's pull request and gives a verdict with findings.", tool: "submit_review", fallback: true, optional: false, many: true },
     { key: "report", name: "Report on work", does: "Writes the Overview's report and each goal's updates.", tool: "", fallback: true, optional: false, many: false },
     { key: "similar_goals", name: "Find similar goals", does: "Compares a new goal with the open ones before it starts.", tool: "", fallback: false, optional: false, many: false },

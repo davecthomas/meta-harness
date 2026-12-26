@@ -301,9 +301,29 @@ test("a model is added to a job, moved first and removed; the only model of a jo
   expect(doc().jobs.pr_review.models).toEqual(["claude:claude-opus-5-5"]);
 
   fireEvent.click(screen.getByRole("button", { name: "Add a model to Review a pull request" }));
-  expect(doc().jobs.pr_review.models).toEqual(["claude:claude-opus-5-5", ""]);
+  expect(doc().jobs.pr_review.models).toEqual(["claude:claude-opus-5-5"]);
+  fireEvent.click(screen.getByRole("button", { name: /^OpenAI · gpt-6-sol/ }));
+  expect(doc().jobs.pr_review.models).toEqual(DOC.jobs.pr_review.models);
   // A job whose service calls one model takes one: no second is offered.
   expect(screen.queryByRole("button", { name: "Add a model to Plan a goal" })).toBeNull();
+});
+
+test("closing an add picker or declining a deprecated model never adds a blank fallback", async () => {
+  const doc = show(false, DOC, DESCRIBED);
+  const review = within(await screen.findByTestId("job-pr_review"));
+  fireEvent.click(review.getByText("Review a pull request"));
+  const add = review.getByRole("button", { name: "Add a model to Review a pull request" });
+  fireEvent.click(add);
+  expect(review.queryByLabelText("Edit Model 3 of Review a pull request")).toBeNull();
+  expect(doc()).toEqual(DOC);
+  fireEvent.keyDown(review.getByRole("textbox"), { key: "Escape" });
+  expect(review.queryByRole("textbox")).toBeNull();
+  expect(doc()).toEqual(DOC);
+  fireEvent.click(add);
+  fireEvent.click(review.getByRole("button", { name: /^Anthropic · claude-haiku-4-5/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(doc()).toEqual(DOC);
 });
 
 test("Agent Chat can add an allowed fallback after its first model, move it up and remove it", async () => {
@@ -312,9 +332,8 @@ test("Agent Chat can add an allowed fallback after its first model, move it up a
   const toggle = chat.getByRole("button", { name: "Agent Chat" });
   fireEvent.click(toggle);
   fireEvent.click(chat.getByRole("button", { name: "Add a model to Agent Chat" }));
-  fireEvent.click(chat.getByRole("button", { name: /Edit model 2 of Agent Chat/i }));
-  const backup = await screen.findByRole("option", { name: "Anthropic · claude-haiku-5-5 · $4.00 in, $20.00 out / 1M tokens" });
-  expect(screen.queryByRole("option", { name: /claude-haiku-4-5/ })).toBeNull();
+  const backup = chat.getByRole("button", { name: "Anthropic · claude-haiku-5-5 · $4.00 in, $20.00 out / 1M tokens" });
+  expect(chat.queryByRole("button", { name: /^Anthropic · claude-haiku-4-5/ })).toBeNull();
   fireEvent.click(backup);
   await waitFor(() => expect(doc().jobs.chatroom.models).toEqual(["claude:claude-haiku-4-5", "claude:claude-haiku-5-5"]));
   fireEvent.click(chat.getByRole("button", { name: "Move model 2 of Agent Chat up" }));
@@ -344,7 +363,9 @@ test("a job that may be off says so with no model, and can be given one", async 
   fireEvent.click(screen.getByRole("button", { name: "Size an issue" }));
   expect(size.textContent).toContain("None: this job is off");
   fireEvent.click(within(size).getByRole("button", { name: "Add a model to Size an issue" }));
-  expect(doc().jobs.size.models).toEqual([""]);
+  expect(doc().jobs.size.models).toEqual([]);
+  fireEvent.click(within(size).getByRole("button", { name: /^OpenAI · gpt-6-sol/ }));
+  expect(doc().jobs.size.models).toEqual(["openai-responses:gpt-6-sol"]);
 });
 
 test("a sandbox job's profile is picked from the profiles that have its tool", async () => {
@@ -496,6 +517,17 @@ test("canceling a deprecated coding model keeps the tier's existing choice", asy
   expect(doc().router.tiers).toEqual(DOC.router.tiers);
 });
 
+test("clearing a classifier fallback cannot leave an empty row", async () => {
+  const doc = show();
+  const fallback = within(await screen.findByTestId("classifier-1"));
+  fireEvent.click(fallback.getByLabelText("Edit Classifier engine"));
+  const engine = fallback.getByRole("combobox", { name: "Classifier engine" });
+  fireEvent.change(engine, { target: { value: "" } });
+  fireEvent.keyDown(engine, { key: "Enter" });
+  expect(await fallback.findByText("Pick an engine or remove this classifier.")).toBeTruthy();
+  expect(doc()).toEqual(DOC);
+});
+
 test("a classifier checks the selected model under its engine", async () => {
   const doc = show(false, { ...DOC, allowed: [...DOC.allowed, "extra:old"] });
   await screen.findByLabelText("Expand Extra");
@@ -534,8 +566,7 @@ test("voice choices quote audio rates and keep the model identifier in the draft
   const doc = show();
   fireEvent.click(await screen.findByRole("button", { name: "Talk with Muxxy" }));
   fireEvent.click(screen.getByLabelText("Add a model to Talk with Muxxy"));
-  fireEvent.click(screen.getByLabelText("Edit Model 1 of Talk with Muxxy"));
-  fireEvent.click(await screen.findByRole("option", { name: "Voice · a · $4.00 in, $20.00 out / 1M audio tokens" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Voice · a · $4.00 in, $20.00 out / 1M audio tokens" }));
   await waitFor(() => expect(doc().jobs.talk.models).toEqual(["rt:a"]));
 });
 

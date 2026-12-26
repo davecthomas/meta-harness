@@ -1406,6 +1406,10 @@ def test_a_job_reads_its_models_from_the_models_document_once_saved(client, monk
             "the gateway does not list claude:no-such-model",
         ),
         (lambda d: d["jobs"]["plan"].update(models=[]), "Plan a goal has no model"),
+        (
+            lambda d: d["jobs"]["plan"].update(models=[*d["jobs"]["plan"]["models"][:1], ""]),
+            "Plan a goal: model 2 is blank",
+        ),
         (lambda d: d["jobs"]["plan"].update(profile="pi-review"), "lacks the create_issue tool"),
         (lambda d: d["jobs"]["pr_review"].update(profile="pi-gone"), "which does not exist"),
         (

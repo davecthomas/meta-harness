@@ -309,6 +309,13 @@ def test_a_new_text_model_needs_its_own_limit_only_for_coding(model_catalog: cat
     ]
 
 
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_an_unfinished_fallback_names_the_job_and_position_once(blank: str) -> None:
+    document = made()
+    document["jobs"]["plan"]["models"] = ["claude:claude-opus-5-5", "openai-responses:gpt-6-luna", blank]
+    assert ai_models.check(document, OTHERS) == ["Plan a goal: model 3 is blank. Pick a model or remove that entry."]
+
+
 def test_chatroom_accepts_ordered_fallbacks_or_none_but_not_duplicates_or_unlisted_models() -> None:
     document = made()
     allowed = ["claude:claude-haiku-4-5", "openai-responses:gpt-6-luna"]

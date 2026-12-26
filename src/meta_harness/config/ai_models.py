@@ -23,6 +23,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
+from meta_harness import display
 from meta_harness.config import catalog
 from meta_harness.run_service.paths import REPO_ROOT
 
@@ -427,6 +428,10 @@ def _check_allowed(proposed: Any, router: dict[str, Any], jobs: dict[str, Any], 
         subject = f"{label} use" if label == "the classifiers" else f"{label} uses"
         prior = was.get(label, ("", []))[1]
         for name in dict.fromkeys(names):
+            if not name.strip():
+                position = display.number(names.index(name) + 1)
+                reasons.append(f"{label}: model {position} is blank. Pick a model or remove that entry.")
+                continue
             if name not in allowed:
                 reasons.append(f"{subject} {name}, which is not an allowed model. Allow it, or pick another.")
             model = current.resolve(name)
