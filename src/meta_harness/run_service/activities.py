@@ -1189,7 +1189,7 @@ async def _written(kind: str, texts: list[str], task_id: str, repo: str, **extra
             activity.logger.warning("a %s text was left out of its post: %s", kind, err, extra={"problem": "work"})
             return await outbound.prepare(WITHHELD, outbound.Context(where.destination, where.kind, outbound.FIXED))
 
-    with work.current().paid_by(owner or None).about(repo).run():
+    with work.current().paid_by(owner or None).about(repo).on(task_id=task_id).run():
         checked = list(await asyncio.gather(*(one(text) for text in texts)))
     payload = writing.record(kind, outbound.writing_outcomes(checked), **extra)
     if payload and task_id:

@@ -22,6 +22,8 @@ POSTS = ("message", "insight", "proposal")
 VERDICTS = ("accept", "decline")
 LIMITS = {"text": 600, "evidence": 300, "alternative": 300, "why": 300, "subject": 80, "topic": 60}
 SCOPE = ("repo_id", "repo_name", "account_id", "visibility")
+# In a post's source: the model call that wrote the post (call_provenance.py).
+MADE_BY = "made_by"
 CHANGED = "This thread changed. Read the latest replies or decision before you rule."
 REPLACED = "A newer decision stands. You can still decline this proposal or propose a change to the new decision."
 REUSED = "This post already exists. Start a new post to change the text."
@@ -314,7 +316,7 @@ def _sources(conn: Connection, room: dict, post: dict, parent: dict | None) -> N
         ).fetchone()
         if comparison or run != (source.get("task_id"), source.get("run_id"), source.get("role")):
             raise errors.NotNow("This run no longer matches the thread.")
-    elif post["note_type"] or source.keys() - {"entries"}:
+    elif post["note_type"] or source.keys() - {"entries", MADE_BY}:
         raise errors.YoursToFix("Choose a source from this discussion.")
     if not (ids := source.get("entries")):
         return

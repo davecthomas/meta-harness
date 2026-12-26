@@ -18,6 +18,11 @@ MODEL_CALL = "model_call"
 MADE_BY_A_CALL = ("review_submitted", "plan_summarized")
 
 
+def identifier(value: object) -> str:
+    """The value when it reads as an identifier, else ""."""
+    return value if isinstance(value, str) and _IDENTIFIER.fullmatch(value) else ""
+
+
 @dataclass(frozen=True)
 class CallProvenance:
     """One model call. A text is "" when the gateway did not say it, or when it does not read as an identifier."""
@@ -38,11 +43,7 @@ class CallProvenance:
     def __post_init__(self) -> None:
         for field in fields(self):
             value = getattr(self, field.name)
-            if field.name == "fell_back":
-                kept: str | bool = value is True
-            else:
-                kept = value if isinstance(value, str) and _IDENTIFIER.fullmatch(value) else ""
-            object.__setattr__(self, field.name, kept)
+            object.__setattr__(self, field.name, value is True if field.name == "fell_back" else identifier(value))
 
 
 def of_gateway(body: Mapping[str, Any], request_id: str = "", at: datetime | None = None) -> CallProvenance:

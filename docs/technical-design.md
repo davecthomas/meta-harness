@@ -770,8 +770,8 @@ against the task and event history. One turn picks the subject, category, thread
 It posts whenever the evidence gives it a point to make, and must cite that evidence. A pull request summary the
 worker wrote counts as evidence once the run ends. The post lists the changed files the summary names, if any.
 A post's saved `source` keeps the model call behind the first record it cites, under `call`. A review or a plan summary
-names the call that made it. Any other record takes the last call answered before it. The API leaves `call` out, and the
-architects never see it.
+names the call that made it. Any other record takes the last call answered before it. An architect's post also keeps
+`made_by`, the architect's own model call that wrote it. The API leaves both out, and the architects never see them.
 The room checks access again before saving. `jobs.py` recovers missed wakes.
 `agents.py` records dispatch before sending, so a restart cannot buy the same answer twice.
 
@@ -3148,7 +3148,9 @@ accept a new key before it replaces an old one.
 - Every model call to the gateway names who pays: a goal's owner (`work.Work.for_goal`), the console user asking,
   or the deployment (`work.Work.for_deployment`, or a service's own request). `user_keys.stamp` refuses a call that names
   nobody (`NoPayer`), so a path that forgets the owner fails instead of billing the deployment.
-- One `Work` (`work.py`) says who a piece of work is for, who pays for it and who it acts as on the code host. The
+- One `Work` (`work.py`) says who a piece of work is for, who pays for it and who it acts as on the code host. It also
+  names the goal and the task the work is about, which only a model call's record reads: `Work.for_goal`,
+  `Work.for_task` and a request whose path names one set them, and `Work.on` sets them for a step. The
   code host (`code_hosts/`) reads whose access to use from `Work.acts_as` and from nothing else. Only
   `Work.from_request`, `Work.for_goal`, `Work.for_task` (in an activity), `Work.as_user` and
   `Work.for_deployment(reason)` make one. `work.run()` is the only code that sets those values, and
@@ -3365,6 +3367,8 @@ bytes, and everything else as the gateway's frames.
   again. At a limit it ends the conversation, and `Conversation.stopped` holds the limit's error. The gateway's
   last report comes with its `session.ended` frame, and leaving a conversation asks for it and waits up to five
   seconds. A conversation whose socket is lost keeps what was recorded and loses the cost since its last report.
+  Every row of a conversation holds its one request ID, from `session.started`. One that fails or is lost adds a row
+  at no cost that says so.
 - **The model** is the AI models job "Talk with Muxxy" (`config/ai_models.py`). It takes one model, since a
   conversation cannot move to another model halfway. It picks from allowed models that take and give speech
   through an engine Muxxy supports (`config/catalog.py`).
@@ -4654,8 +4658,25 @@ model calls in 24 hours, on Configuration's Advanced tab (`model_calls_day_usd`,
 
 `ai.py` records what each structured call, embedding and transcription cost, whether it answered or failed. The cost
 is the gateway's `usd_total`: every provider call the request made, those before a fallback answered included. When
-one of them has no known price, it is `usd_cost`, the answering call alone. A failed request that cost nothing leaves
-no row. When a failed request is sent again (`retrying.py`), only the last try's cost is recorded.
+one of them has no known price, it is `usd_cost`, the answering call alone.
+
+Muxxy keeps a row in `planner.model_spend` for each try it sends, so a call sent again (`retrying.py`) counts what
+every try cost. A try that never reached the gateway has none. Each row holds:
+
+- **`status`:** `answered`, `failed` (the gateway answered with an error) or `lost` (no answer came). An answer the
+  feature then rejects is still `answered`.
+- **`request_id`:** Muxxy makes a new ID for each try and sends it in `X-Request-Id`. The row keeps the ID the gateway
+  returns, or Muxxy's own when none comes back. The gateway keeps one cost record for each request, so two tries never
+  share an ID.
+- **What answered:** `provider`, `model_version` (the exact version the provider reported), `served_by` (the engine and
+  model), `response_id` and `fell_back`. An answer from a gateway that names none of these leaves them empty.
+- **What it was for:** `event`, the event that records its cost, `goal_id` and `task_id`. A call about several goals, or
+  about none yet, names no goal.
+
+No column holds a prompt, an answer, an error message or a goal or task name. `call_provenance.py` empties a text that
+does not read as an identifier. `payer` is the email of the user whose key paid. `ai.Answer.call`
+gives a feature the same fields for the try that answered. The events for a goal's title, draft and update, an issue's
+size, an Overview report or answer, and an answer about a task hold its `request_id` beside `usd_cost`.
 
 `tasks/performance.py` defines the cost measures.
 
@@ -5294,7 +5315,8 @@ works as the owner (`db.as_owner`). After each run it makes the role, grants it 
 row rules (`row_rules.py`). The rules mirror `owners.py`: a user reads their own goals and the goals their role
 reads ([Users](#users)), and a sysadmin every goal while their work reads widely. A table that names a goal or a
 task shows the rows of the goals and tasks its reader may see. A table of what a goal spent or may spend
-(`SPEND_BY_GOAL`) shows only the goals whose spend its reader sees. A
+(`SPEND_BY_GOAL`) shows only the goals whose spend its reader sees. The spend limits count every user's model calls, so
+`spend.Ledger` reads `planner.model_spend` as the deployment, whoever's work asks. A
 table whose rows belong to one person (`BY_OWNER`), such as what Muxxy understood in their conversations or their
 notices, shows each person only their own, an admin included. Work that names nobody reads every row. An admin page that counts every user's work, such as the sysadmin's counts,
 System health or an admin's costs, reads as `Work.for_deployment`. A person's save that must look at every user's
@@ -6836,6 +6858,7 @@ name used more than once in the code has its module beside it.
 | `AsyncRetryTransport` | `httpx.AsyncBaseTransport` | Retries transient failures of async HTTP clients. |
 | `CallProvenance` | none (dataclass) | Names one model call: its request ID, the model that answered and its exact version. |
 | `Conversation` | none | Holds one spoken conversation with a model open: passes sound and frames, records its cost as it grows and ends it at a spend limit. |
+| `EachTry` | `Protocol` | Signs each try of a call to another system, and hears what came of it. |
 | `Ends` | none (dataclass) | Says what ends one kind of wait: an event, a time, a person or a question asked again. |
 | `GitHubApps` | none | Gets installation tokens and makes GitHub REST calls. |
 | `Migration` | none (dataclass) | Identifies a component's database migration file. |

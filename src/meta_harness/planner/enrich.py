@@ -375,7 +375,8 @@ def register(
         404 for an unknown goal_id; 502 when the model fails, saying what to do."""
         goal = await asyncio.to_thread(load, body.goal_id, access_levels.CHANGE) if body.goal_id else None
         try:
-            proposal = await propose(known_of(body, goal))
+            with work.current().on(body.goal_id).run():
+                proposal = await propose(known_of(body, goal))
         except EnrichError as err:
             raise errors.OutsideError(
                 f"could not propose a statement: {err}. Try again, or write the statement yourself"

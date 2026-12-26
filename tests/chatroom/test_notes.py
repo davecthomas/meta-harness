@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from psycopg import Connection
 
 from meta_harness import clients, code_hosts, errors, migrations, owners, passes
+from meta_harness.call_provenance import CallProvenance
 from meta_harness.chatroom import agents, changes, jobs, model, notes, reports, repos, tools, voices
 from meta_harness.events import pages
 from meta_harness.events.client import new_event, stable_event_id
@@ -27,6 +28,11 @@ REPO = "kite/tickets"
 ABOUT = {"id": 12, "full_name": REPO, "owner": {"id": 9}, "visibility": "private"}
 OPERATOR = "operator@example.org"
 SECRET = "ghp_" + "x" * 36
+
+
+def wrote(answer: dict, call: str = "a") -> tuple[dict, CallProvenance]:
+    """An architect's answer with the model call that wrote it, as model.ask returns them."""
+    return answer, CallProvenance(call * 32, "anthropic", "claude-haiku-4-5-20251001", "claude:claude-haiku-4-5")
 
 
 class Records:
@@ -193,7 +199,7 @@ async def test_one_redacted_note_per_start_and_one_turn_even_on_repeated_wakes(
     assert conn.execute("SELECT text FROM chatroom.chat_note WHERE owner = %s", (records.owner,)).fetchall() == [
         ("Receipt [redacted]",)
     ]
-    ask = AsyncMock(return_value={"tool": "quiet"})
+    ask = AsyncMock(return_value=wrote({"tool": "quiet"}))
     monkeypatch.setattr(model, "ask", ask)
     monkeypatch.setattr(model, "status", lambda _: {"problem": None, "model": "speaker"})
     with records.work.run():
@@ -667,7 +673,7 @@ async def test_a_reassigned_task_cannot_bring_a_run_to_another_room(records: Rec
 
 @pytest.fixture
 def listening(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
-    ask = AsyncMock(return_value={"tool": "quiet"})
+    ask = AsyncMock(return_value=wrote({"tool": "quiet"}))
     monkeypatch.setattr(model, "ask", ask)
     monkeypatch.setattr(model, "status", lambda _: {"problem": None, "model": "speaker", "day": {}, "month": {}})
     monkeypatch.setattr(changes, "announce", AsyncMock())

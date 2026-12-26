@@ -85,8 +85,10 @@ def identify(
         for_reading: str | None = Header(default=None, alias=owners.FOR_READING),
         for_role: str | None = Header(default=None, alias=owners.FOR_ROLE),
     ) -> Caller:
+        # What the request's path names, for the record of the model calls it makes.
+        about = {name: connection.path_params.get(name) for name in ("goal_id", "task_id")}
         if own and (label := auth.label_for(key, own)):
-            Work.from_request(None).begin()
+            Work.from_request(None).on(**about).begin()
             return Caller(label, service=False, actor=label)
         if label := auth.label_for(key, services):
             auth.not_system(actor)
@@ -95,12 +97,13 @@ def identify(
             # (for_reading), whatever it names.
             reads = reads_every_goal(connection) if role is not None else only_reads(connection)
             if always_a_user:
-                Work.from_request(actor, role if role is not None else "", reading=reads).begin()
+                Work.from_request(actor, role if role is not None else "", reading=reads).on(**about).begin()
             else:
                 auth.not_system(for_user)
-                Work.from_request(
+                request = Work.from_request(
                     actor, role, for_user, for_admin, reading=reads, for_reading=for_reading, for_role=for_role
-                ).begin()
+                )
+                request.on(**about).begin()
             return Caller(label, service=True, actor=actor or label, role=role)
         raise UnknownKey(unknown)
 

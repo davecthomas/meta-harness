@@ -80,9 +80,8 @@ async def draft(name: str, text: str, transport: httpx.AsyncBaseTransport | None
             answer. The message says why.
     """
     config = drafting.settings()
-    data, usd = await drafting._structured(
-        prompts.render("draft-goal-from-spec"), prompt(name, text), SCHEMA, transport
-    )
+    answer = await drafting._structured(prompts.render("draft-goal-from-spec"), prompt(name, text), SCHEMA, transport)
+    data = answer.data
     title = " ".join(str(data.get("title") or "").split()).rstrip(".")
     statement = str(data.get("statement") or "").strip()
     if not title or not statement:
@@ -99,7 +98,7 @@ async def draft(name: str, text: str, transport: httpx.AsyncBaseTransport | None
         title=" ".join(str(checked[0]).split())[: drafting.TITLE_CHARS],
         statement=enrich.fitted(str(checked[1])),
         model=f"{config['engine']}:{config['model']}",
-        usd_cost=usd,
+        usd_cost=answer.usd,
         writing=writing.record("enrich", outbound.writing_outcomes(list(checked))),
     )
 

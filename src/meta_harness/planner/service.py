@@ -673,7 +673,7 @@ def create_app(
         """Give a goal with no title one its model writes. A failure leaves it untitled, and the console shows
         the start of its statement instead."""
         try:
-            with spend.recorded_on("goal_titled"):
+            with work.current().on(goal["id"]).run(), spend.recorded_on("goal_titled"):
                 titled = await name(goal["statement"])
         except Exception as err:  # noqa: BLE001 - a title is a convenience: log it and go on
             log.warning("could not title goal %s: %s", goal["id"], err, extra={"problem": "outside"})
@@ -687,7 +687,13 @@ def create_app(
             return
         events.emit(
             "goal_titled",
-            {"goal_id": goal["id"], "title": titled.title, "model": titled.model, "usd_cost": titled.usd_cost},
+            {
+                "goal_id": goal["id"],
+                "title": titled.title,
+                "model": titled.model,
+                "usd_cost": titled.usd_cost,
+                "request_id": titled.request_id,
+            },
             actor="planner",
             tags={"goal_id": goal["id"]},
         )
@@ -1012,7 +1018,7 @@ def create_app(
         sweep, and the goal's page keeps the one before it."""
         for goal in only if only is not None else await listed(updates.goals, "updates"):
             try:
-                with work.current().paid_by(owners.owner_of(goal)).about(work.goal_repo(goal)).run():
+                with work.current().paid_by(owners.owner_of(goal)).about(work.goal_repo(goal)).on(goal["id"]).run():
                     await updates.write(goal, tasks, events, update_writer)
             except asyncio.CancelledError:
                 raise
@@ -1933,6 +1939,8 @@ def create_app(
     app.state.plans_turn = plans_turn
     # Every reviewing goal's turn in the pass, before the plans' (document_review.turn).
     app.state.reviews_turn = reviews_turn
+    # The pass's updates of the goals it is given, or of every goal that has them.
+    app.state.update_goals = update_goals
     # Holds a goal for work that changes it, one at a time (goal_lock).
     app.state.goal_lock = goal_lock
     # Ends what former Muxxy devs left on Muxxy's own repo, for the pass, the press that takes the role away and tests.
@@ -2817,7 +2825,13 @@ def create_app(
         # What the title cost is recorded, as a saved goal's is: of no goal yet, so it counts as planning.
         events.emit(
             "goal_titled",
-            {"goal_id": "", "title": titled.title, "model": titled.model, "usd_cost": titled.usd_cost},
+            {
+                "goal_id": "",
+                "title": titled.title,
+                "model": titled.model,
+                "usd_cost": titled.usd_cost,
+                "request_id": titled.request_id,
+            },
             actor=who,
         )
         return {"title": titled.title}
@@ -2862,11 +2876,12 @@ def create_app(
                 "issues": len(issues),
                 "model": drafted.model,
                 "usd_cost": drafted.usd_cost,
+                "request_id": drafted.request_id,
             },
             actor=who,
         )
         return {
-            **asdict(drafted),
+            **{key: value for key, value in asdict(drafted).items() if key != "request_id"},
             "label": labels[0] if len(labels) == 1 else None,
             "labels": labels,
             "repos": names,
@@ -4312,9 +4327,11 @@ def create_app(
     gateway_version_api.register(app, operator, gateway_transport)
 
     async def start_goal(fields: dict, who: str, record: start_items.Record) -> dict:
-        """Creates a goal as POST /v1/goals does, for one started from another goal's items."""
+        """Creates a goal as POST /v1/goals does, for one started from another goal's items. The request is about that
+        other goal, and making this one is not."""
         try:
-            return await make_goal(GoalIn(**fields), who, record)
+            with work.current().on().run():
+                return await make_goal(GoalIn(**fields), who, record)
         except ValidationError as err:
             raise errors.YoursToFix(f"the new goal could not be made: {err}. Create it from New goal instead") from err
 

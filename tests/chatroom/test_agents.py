@@ -9,6 +9,7 @@ import pytest
 from psycopg import Connection
 
 from meta_harness import db, errors, migrations, outbound, owners
+from meta_harness.call_provenance import CallProvenance
 from meta_harness.chatroom import agents, model, notes, repos, store, tools, voices
 from meta_harness.work import Work
 
@@ -42,7 +43,9 @@ class Room:
         self.denied: set[str] = set()
         self.prepared: list[str] = []
 
-    async def ask(self, owner: str, role: str, repo: str, confirmed_model: str, prompt: str, schema: dict) -> dict:
+    async def ask(
+        self, owner: str, role: str, repo: str, confirmed_model: str, prompt: str, schema: dict, **about: str
+    ) -> tuple[dict, CallProvenance]:
         assert owner == owners.asking() == self.owner and confirmed_model == MODEL
         data = json.loads(prompt)
         self.calls.append((repo, data))
@@ -51,8 +54,8 @@ class Room:
             self.during = None
             await action()
         if self.answers:
-            return self.answers.pop(0)
-        return data if "names" in data else {"tool": "quiet"}
+            return self.answers.pop(0), CallProvenance()
+        return data if "names" in data else {"tool": "quiet"}, CallProvenance()
 
     async def check(self, scope: dict) -> None:
         assert set(scope) == set(store.SCOPE) and owners.asking() == self.owner
@@ -549,6 +552,27 @@ async def test_repeated_subject_does_not_buy_a_new_thread_or_a_retry(room: Room)
     assert len(room.calls) == 1
     with db.session() as conn:
         assert len(store.entries(conn, room.owner)["entries"]) == 1
+
+
+@pytest.mark.db
+async def test_the_same_words_about_the_same_records_are_not_posted_twice(room: Room) -> None:
+    """Each post keeps the call that wrote it, so two posts are compared by what they cite alone."""
+    await room.enable()
+    for start in ("first", "second", "third"):
+        room.note(start)
+    room.evidence["second"] = room.evidence["first"]
+    room.answers = [
+        OPENING,
+        {**OPENING, "subject": "Another heading entirely"},
+        {**OPENING, "subject": "One more heading"},
+    ]
+    while room.answers:
+        left = len(room.answers)
+        await room.run()
+        assert len(room.answers) < left, "each run asks for a note's post"
+    with db.session() as conn:
+        entries = store.entries(conn, room.owner)["entries"]
+    assert sorted(e["subject"] for e in entries) == [OPENING["subject"], "One more heading"]
 
 
 def test_only_numbered_sources_that_fit_the_prompt_can_be_cited() -> None:

@@ -68,7 +68,8 @@ async def _turn(owner: str = OWNER, confirmed: str = CONFIRMED) -> dict:
         seat=1,
         sources=[{"kind": "message", "text": "Did the printer send a receipt?"}],
     )
-    return await model.ask(owner, "admin", REPO, confirmed, *invitation.request())
+    data, _ = await model.ask(owner, "admin", REPO, confirmed, *invitation.request())
+    return data
 
 
 async def test_a_quiet_turn_uses_the_personal_profile_and_records_the_cost_and_prompts(
@@ -155,10 +156,16 @@ async def test_one_note_can_use_all_four_locked_architects_and_a_full_context(ga
     assert "Only the owner can settle an ADR" in system
 
 
-async def test_naming_draws_from_the_same_budget_without_a_project(gateway: Gateway) -> None:
+async def test_naming_draws_from_the_same_budget_without_a_project(
+    gateway: Gateway, spend_in_memory: spend.Memory
+) -> None:
     offered = {"names": ["Quill", "Snip"], "voices": ["Historian", "Minimalist"]}
     gateway.body["data"] = offered
-    assert await model.ask(OWNER, "user", "", CONFIRMED, *tools.naming(offered)) == offered
+    data, call = await model.ask(OWNER, "user", "", CONFIRMED, *tools.naming(offered), goal_id="g-1", task_id="t-1")
+    assert data == offered
+    [tried] = spend_in_memory.tries
+    assert tried.call == call and call.request_id == gateway.seen[0].headers[ai.REQUEST_ID]
+    assert (tried.goal_id, tried.task_id) == ("g-1", "t-1")
     [request] = gateway.seen
     assert gateway.profiles[request.headers[user_keys.PROFILE_HEADER]]["completions"]["fallbacks"] == ORDER
     assert user_keys.PROJECT_HEADER not in request.headers

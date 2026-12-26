@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from meta_harness import ai, charter, errors, outbound, owners, prompts, spend, user_keys
+from meta_harness.call_provenance import CallProvenance
 from meta_harness.chatroom import voices
 from meta_harness.config import ai_models, catalog
 from meta_harness.outbound import rules as writing_rules
@@ -150,13 +151,24 @@ def status(owner: str) -> dict:
     return result
 
 
-async def ask(owner: str, role: str, repo: str, confirmed_model: str, prompt: str, schema: dict) -> dict:
-    """Ask once for a name or a turn. The caller supplies the room's checked records and response schema.
+async def ask(
+    owner: str,
+    role: str,
+    repo: str,
+    confirmed_model: str,
+    prompt: str,
+    schema: dict,
+    *,
+    goal_id: str = "",
+    task_id: str = "",
+) -> tuple[dict, CallProvenance]:
+    """Ask once for a name or a turn, and return the answer with the call that made it. The caller supplies the room's
+    checked records and response schema. goal_id, task_id: what the turn is about, when it is one run's report.
 
     The answer comes back unchecked. voices.pick or Invitation.read holds the rules for it and says what broke.
     """
     owner = _owner(owner)
-    with Work.as_user(owner, role).paid_by(owner).about(repo).run() as work:
+    with Work.as_user(owner, role).paid_by(owner).about(repo).on(goal_id, task_id).run() as work:
         models = _models()
         if _confirmation(models) != confirmed_model:
             raise errors.NotNow(MODEL_CHANGED)
@@ -185,7 +197,7 @@ async def ask(owner: str, role: str, repo: str, confirmed_model: str, prompt: st
             if not err.sent:
                 raise
             raise ai.AiError("The Agent Chat model couldn't answer.", status=err.status) from None
-        return answer.data
+        return answer.data, answer.call
 
 
 async def prepare(text: str) -> outbound.Checked:

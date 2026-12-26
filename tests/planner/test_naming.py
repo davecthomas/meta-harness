@@ -127,13 +127,14 @@ def test_the_model_call_sends_titles_and_names_taken_and_keeps_only_the_tasks_as
 
 
 def test_a_goals_owners_keys_pay_for_naming_its_tasks(monkeypatch):
-    from meta_harness import user_keys
+    from meta_harness import user_keys, work
 
     monkeypatch.setattr(owners, "owner_of_goal", lambda goal_id: "ana@example.com" if goal_id == "g-1" else "")
     paid: list[str | None] = []
 
     async def namer(batch, taken):
         paid.append(user_keys.payer())
+        assert work.current().goal_id == (batch[0]["goal_id"] or ""), "each call's record says which goal it was for"
         return {t["id"]: f"name-{t['id']}" for t in batch}, "m", "0.01"
 
     tasks = Tasks([{"id": "t-1", "goal_id": "g-1", "title": "A"}, {"id": "t-2", "goal_id": None, "title": "B"}])

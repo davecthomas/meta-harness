@@ -113,6 +113,22 @@ def _by_ref(items: list[dict]) -> dict[str, dict]:
     return {item["ref"]: item for item in items}
 
 
+def test_making_a_goal_from_another_goals_items_is_no_work_on_that_other_goal(world, monkeypatch):
+    """The request's path names the other goal, so a model call made while the new goal is made would be kept as that
+    goal's."""
+    client, events, tracker, _, _ = world
+    goal = _feature(client)
+    create, about = store.create, []
+
+    def seen(*args, **fields):
+        about.append(work.current().goal_id)
+        return create(*args, **fields)
+
+    monkeypatch.setattr(store, "create", seen)
+    _started(client, goal, _follow_up(events, tracker, goal))
+    assert about == [""]
+
+
 def test_a_follow_up_starts_a_goal_that_holds_its_issue_stops_after_its_plan_and_has_the_first_goals_settings(world):
     client, events, tracker, tasks, _ = world
     goal = _feature(client, max_usd="40", strict_issues=True, priority=3, auto_merge=True, title="Exports")

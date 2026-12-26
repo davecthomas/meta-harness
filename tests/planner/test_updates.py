@@ -14,7 +14,7 @@ import json
 import httpx
 import pytest
 
-from meta_harness import prompts
+from meta_harness import ai, prompts, work
 from fastapi.testclient import TestClient
 
 from meta_harness import said as plain_words
@@ -33,12 +33,15 @@ class Writer:
 
     def __init__(self):
         self.calls: list[tuple[dict, dict | None]] = []
+        # The goal each update's model call says it is for.
+        self.about: list[str] = []
         self.fail: str | None = None
 
     async def __call__(self, found: dict, before: dict | None) -> updates.Written:
         if self.fail:
             raise updates.UpdateError(self.fail)
         self.calls.append((found, before))
+        self.about.append(work.current().goal_id)
         return updates.Written(
             headline=f"Update {len(self.calls)}",
             body="The plan is being drafted.",
@@ -46,6 +49,7 @@ class Writer:
             next="Tasks start once you approve.",
             model="claude:test-model",
             usd_cost="0.0021",
+            request_id="a" * 32,
         )
 
 
@@ -151,11 +155,12 @@ def test_an_update_is_written_once_for_a_state_and_again_when_the_goal_moves(wor
     found, before = writer.calls[0]
     assert before is None and found["goal"]["status"] == "planning" and found["plan"]["planning_task"] == "queued"
     [written] = [p for t, p in events.events if t == "goal_update_written"]
-    assert {k: written[k] for k in ("goal_id", "number", "model", "usd_cost")} == {
+    assert {k: written[k] for k in ("goal_id", "number", "model", "usd_cost", "request_id")} == {
         "goal_id": goal["id"],
         "number": 1,
         "model": "claude:test-model",
         "usd_cost": "0.0021",
+        "request_id": "a" * 32,
     }
     assert _write(goal, tasks, events, writer) is None, "nothing moved: nothing is written, and nothing spent"
     assert len(writer.calls) == 1
@@ -346,6 +351,13 @@ def test_two_updates_keep_their_distance_and_a_goal_has_only_its_share(world, mo
     assert len(writer.calls) == 3
 
 
+def test_an_update_the_pass_writes_is_a_call_for_its_goal(world):
+    client, _, _, writer = world
+    goals = [_feature(client), _feature(client)]
+    client.portal.call(client.app.state.update_goals, [_row(goal["id"]) for goal in goals])
+    assert writer.about == [goal["id"] for goal in goals]
+
+
 def test_an_update_that_cannot_be_written_says_so_with_what_to_do_and_keeps_the_last(world):
     client, events, tasks, writer = world
     goal = _feature(client)
@@ -410,7 +422,7 @@ def test_a_pass_covers_open_goals_and_a_closed_one_only_for_its_last_word(world,
 async def test_the_model_call_is_one_structured_request_on_the_configured_model(monkeypatch):
     monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
     monkeypatch.setenv("GATEWAY_API_KEY", "k")
-    seen = []
+    seen, ids = [], []
     answer = {
         "headline": "Two of three tasks are done.",
         "body": "The API task merged.",
@@ -420,6 +432,7 @@ async def test_the_model_call_is_one_structured_request_on_the_configured_model(
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(json.loads(request.content))
+        ids.append(request.headers[ai.REQUEST_ID])
         return httpx.Response(200, json={"data": answer, "finish_reason": "complete", "usd_cost": "0.0031"})
 
     written = await updates.write_update(
@@ -431,6 +444,7 @@ async def test_the_model_call_is_one_structured_request_on_the_configured_model(
         "The UI task starts.",
         "0.0031",
     )
+    assert written.request_id == ids[0], "its event names the call beside its cost"
     config = updates.settings()
     assert f"{seen[0]['engine']}:{seen[0]['model']}" == config["model"] == written.model
     assert seen[0]["max_response_tokens"] == config["max_response_tokens"]
