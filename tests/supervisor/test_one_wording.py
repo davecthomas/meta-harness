@@ -1,4 +1,4 @@
-"""One sentence per fact (docs/specs/needs-one-place.md, "One cause, one sentence").
+"""One sentence per fact, held in said.py.
 
 A Task Manager decision whose kind has a sentence in said.KINDS asks for that sentence's step (Decision fills it),
 so the needs list asks what the task's page says. A rule that writes its own ask beside such a kind is a second

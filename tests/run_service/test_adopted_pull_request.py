@@ -1,5 +1,5 @@
-"""A pull request goal's task works on a pull request Muxxy did not open (tasks/kinds.py PULL_REQUEST,
-docs/specs/review-and-fix-a-pull-request.md): every start goes to the review loop on it, with no coding run. One that
+"""A pull request goal's task works on a pull request Muxxy did not open (tasks/kinds.py PULL_REQUEST):
+every start goes to the review loop on it, with no coding run. One that
 only reviews (PULL_REQUEST_REVIEW) posts one review and pushes nothing.
 
 The RunTask workflow runs against the review loop's scripted activities, with stand-ins for the task service and for

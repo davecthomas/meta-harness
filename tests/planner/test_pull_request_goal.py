@@ -1,5 +1,5 @@
 """A pull request goal: one pull request Muxxy did not open, which its one task reviews and fixes
-(planner/pull_request_goal.py, docs/specs/review-and-fix-a-pull-request.md). The code host is a stand-in on
+(planner/pull_request_goal.py). The code host is a stand-in on
 code_hosts.GitHub; no test calls GitHub."""
 
 import random

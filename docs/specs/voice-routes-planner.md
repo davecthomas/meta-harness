@@ -1,6 +1,6 @@
 # The planner's goal routes say what they do
 
-Part of `docs/specs/voice-everywhere.md`. Needs `docs/specs/voice-routes-declared.md` built first.
+Part of `docs/specs/voice-everywhere.md`. A route declares its words with `src/meta_harness/spoken.py`.
 
 ## Why
 
@@ -62,8 +62,8 @@ src/meta_harness/planner/spec_draft.py, tests/spoken_waiting/planner_service.txt
 
 ## Tests
 
-- Every route in `planner/service.py` a person can call is in `GET /v1/spoken` or is `Unspoken` (the route test
-  of `voice-routes-declared.md` checks it once the list is gone).
+- Every route in `planner/service.py` a person can call is in `GET /v1/spoken` or is `Unspoken` (the
+  route test, `tests/test_spoken_routes.py`, checks it once the list is gone).
 - The goal list's entry takes its status and System health filter, and its phrases include one about System
   health goals.
 - `GET /v1/goals?system_health=true` answers a sysadmin only System health goals, and refuses anyone else with

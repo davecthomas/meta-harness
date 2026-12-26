@@ -1,7 +1,6 @@
 # Muxxy finds what the person means
 
-Part of `docs/specs/voice-everywhere.md`. Needs `docs/specs/voice-routes-declared.md` built first. It finds a
-route by voice only once that route's own spec is built too.
+Part of `docs/specs/voice-everywhere.md`. It finds a route by voice only once that route's own spec is built.
 
 ## Why
 

@@ -4,8 +4,8 @@
 
     POST /v1/goals/{id}/change   the fields, the issues to add and a described change, saved together
 
-The route follows docs/specs/change-goal-save.md. `goal_edits.what_happens` decides what the change does, so the
-page and the save never differ. The issues and tasks left in a removed repo are closed or canceled here too.
+`goal_edits.what_happens` decides what the change does, so the page and the save never differ. The issues and
+tasks left in a removed repo are closed or canceled here too.
 """
 
 import asyncio
