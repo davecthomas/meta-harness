@@ -370,10 +370,9 @@ async def _job(t: dict, role: str) -> None:
         else:
             await _speak(t, role)
     except Exception as err:  # A provider, writing check or database error may contain the private text.
-        failure = type(err).__name__
-        if isinstance(err, tools.Rejected):
-            failure = f"{failure} ({err.reason})"
-        log.warning("Chatroom %s failed: %s", t["kind"], failure, extra={"problem": "work"})
+        # The class name stays inside the log call: it is for the log and never for a person.
+        code = f" ({err.reason})" if isinstance(err, tools.Rejected) else ""
+        log.warning("Chatroom %s failed: %s", t["kind"], type(err).__name__ + code, extra={"problem": "work"})
         with db.session() as conn:
             if _current(conn, t):
                 _finish(conn, t, "failed")
