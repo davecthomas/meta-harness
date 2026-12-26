@@ -9,7 +9,9 @@ import { SectionTitle } from "../../components/ui";
 import { number } from "../../display";
 import { modelLabelWithPrice, price, stops } from "./catalog";
 import { Reasons } from "./ConfigViews";
+import { hasDescription, ModelDescription } from "./ModelDescription";
 import { CHAT_WARNING, ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
+import { ReplacementPicker, type ModelChoice } from "./ModelPicker";
 
 const REMOVE = "remove-from-allowed";
 const TIER_REPLACEMENT = "If a coding tier uses the model, its replacement needs a verified output limit.";
@@ -22,27 +24,33 @@ function ReplacementRow({ row, allowed, value, onChange, readOnly, busy, reasons
   const { model, choices, used_by: jobs } = row;
   const next = choices.find((choice) => choice.name === value);
   const label = `Replace ${model.name}`;
+  const options: ModelChoice[] = [
+    { value: "", label: "Pick a model" },
+    ...choices.map((choice) => ({
+      value: choice.name, model: choice,
+      label: modelLabelWithPrice(choice) + (model.replacement === choice.name ? " · Suggested" : "")
+        + (allowed.includes(choice.name) ? "" : " · Adds to allowed models"),
+    })),
+  ];
+  if (!jobs.length) options.push({ value: REMOVE, label: "Remove from allowed" });
   return (
     <div className="model-block" role="group" aria-label={model.name}>
       <div className="replacement-row">
         <div>
           <Text size="sm" fw={600}>{model.name}</Text>
           <Text size="sm" c="dimmed">{model.standing === "retired" ? "Retired" : "Deprecated"}</Text>
+          <ModelDescription model={model} compact />
         </div>
         <div><span className="model-column">Stops working</span>{stops(model)}</div>
         <div><span className="model-column">Used by</span>{jobs.join(", ") || "Nothing"}</div>
         <div className="replacement-pick">
           <span className="model-column">Replace with</span>
-          <Group wrap="nowrap" gap={4}>
-            {readOnly ? <Text size="sm" c="dimmed">A sysadmin chooses</Text> : (
+          <Group wrap="nowrap" gap={4} align="start">
+            {readOnly ? <Text size="sm" c="dimmed">A sysadmin chooses</Text> : choices.some(hasDescription) ? (
+              <ReplacementPicker label={label} choices={options} value={value} disabled={busy} onChange={onChange} />
+            ) : (
               <NativeSelect aria-label={label} value={value} disabled={busy} flex={1} onChange={(e) => onChange(e.currentTarget.value)}>
-                <option value="">Pick a model</option>
-                {choices.map((choice) => (
-                  <option key={choice.name} value={choice.name}>
-                    {modelLabelWithPrice(choice)}{model.replacement === choice.name && " · Suggested"}{!allowed.includes(choice.name) && " · Adds to allowed models"}
-                  </option>
-                ))}
-                {!jobs.length && <option value={REMOVE}>Remove from allowed</option>}
+                {options.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
               </NativeSelect>
             )}
             <ModelHelp about={label}>
@@ -54,6 +62,7 @@ function ReplacementRow({ row, allowed, value, onChange, readOnly, busy, reasons
           </Group>
           {!choices.length && <Text size="sm">No active model fits from your providers. Turn on another provider in Allowed models and save.</Text>}
           {next && <Text size="sm">{next.name}{!allowed.includes(next.name) && " · Adds to allowed models"}</Text>}
+          <ModelDescription model={next} compact />
         </div>
         <div className="replacement-price">
           <span className="model-column">Price per 1M tokens</span>

@@ -59,6 +59,14 @@ type Kinds =
       suffix?: string;
     }
   | { kind: "select"; value: string | null; data: FieldOption[]; onCommit: Commit<string | null>; clearable?: boolean; searchable?: boolean }
+  // A picker with its own controls. Only an explicit choice commits, never a blur while inspecting an option.
+  | {
+      kind: "picker";
+      value: string;
+      details?: ReactNode;
+      input: (pick: (value: string) => void, cancel: () => void) => ReactNode;
+      onCommit: Commit<string>;
+    }
   // nameByLabel: the switch's accessible name is `label` even with a switchLabel, whose words change with its value.
   | { kind: "switch"; value: boolean; onCommit: Commit<boolean>; switchLabel?: ReactNode; nameByLabel?: boolean }
   // A value with an input of its own (several inputs, a picker), drawn by `input` from the draft. Leaving the
@@ -108,6 +116,13 @@ export function InlineField(given: InlineFieldProps) {
   const props: InlineFieldProps = useMayChange() || given.readOnly ? given : { ...given, readOnly: true };
   const [editing, setEditing] = useState(false);
   const editingRef = useRef(false);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const wasPicking = useRef(false);
+  useEffect(() => {
+    // The pencil remounts when the picker closes. Leave focus alone if the user tabbed to another field.
+    if (wasPicking.current && !editing && document.activeElement === document.body) editButton.current?.focus();
+    wasPicking.current = editing && props.kind === "picker";
+  }, [editing, props.kind]);
   const action = useAction();
   const busy = action.busy;
   const [draft, setDraft] = useState<any>(null);
@@ -413,6 +428,8 @@ export function InlineField(given: InlineFieldProps) {
           rightSection={section}
         />
       );
+    } else if (props.kind === "picker") {
+      input = props.input((value) => void commit(value), cancel);
     } else if (props.kind === "select") {
       input = (
         <Select
@@ -502,6 +519,7 @@ export function InlineField(given: InlineFieldProps) {
         </div>
         {!props.readOnly && (
           <ActionIcon
+            ref={editButton}
             size="sm"
             variant="subtle"
             color="gray"
@@ -515,6 +533,7 @@ export function InlineField(given: InlineFieldProps) {
         )}
         {marks}
       </Group>
+      {props.kind === "picker" && props.details}
       {reasonsBlock}
     </Stack>
   );
@@ -554,7 +573,7 @@ function DefaultDisplay(props: InlineFieldProps) {
     const shown = props.unit === "dollars" ? money(props.value, props.decimalScale ?? 2) : props.unit === "percent" ? percent(props.value) : number(props.value);
     return <Text size="sm">{shown}{props.suffix ?? ""}</Text>;
   }
-  if (props.kind === "text" || props.kind === "textarea") {
+  if (props.kind === "text" || props.kind === "textarea" || props.kind === "picker") {
     if (!props.value) return <Empty>{props.empty}</Empty>;
     return (
       <Text size="sm" ff={props.monospace ? "monospace" : undefined} style={props.kind === "textarea" ? { whiteSpace: "pre-wrap" } : undefined}>
