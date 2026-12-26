@@ -196,14 +196,16 @@ export const STORE_DOWN_ERRORS: ReadonlySet<string> = new Set(["run_grant_store_
  * after its fallback chain has run, so the turn fails now. Its 503s are its
  * own stores (STORE_DOWN_ERRORS), sent again, or its settings
  * (`secret_store_not_configured`, `provider_not_configured`), which waiting
- * will not fix, so the turn fails now.
+ * will not fix, so the turn fails now. `call` gets the request id the body
+ * names, since nothing else reads the body of an answer that is sent again.
  */
-async function sendAgain(response: Response): Promise<string | undefined> {
+async function sendAgain(response: Response, call: ModelCallRecord): Promise<string | undefined> {
 	if (response.status !== 502 && response.status !== 503) return undefined;
 	const body = await response
 		.clone()
 		.json()
 		.catch(() => undefined);
+	call.requestId = gatewayRequestId(body) ?? call.requestId;
 	const code = gatewayError(body);
 	if (code === undefined) return `HTTP ${response.status}`;
 	if (response.status === 503 && STORE_DOWN_ERRORS.has(code)) return `HTTP 503 ${code}`;
@@ -246,7 +248,7 @@ function fetchFailure(error: unknown): { reason: string; retry: boolean } {
  * not clear, so the run fails now and counts toward that system's outage
  * (src/meta_harness/outside.py). A gateway that stays unreachable or a store
  * that stays down fails the turn as "HTTP Gateway unavailable", which names the
- * gateway there. `call` gets the request id of the last attempt, from its header.
+ * gateway there. `call` gets the request id of the last attempt.
  */
 async function fetchTurn(
 	clientOptions: ModelClientOptions,
@@ -266,7 +268,7 @@ async function fetchTurn(
 		try {
 			const response = await fetch(url, init);
 			call.requestId = response.headers.get("x-request-id") ?? undefined;
-			const again = await sendAgain(response);
+			const again = await sendAgain(response, call);
 			if (again === undefined) return response;
 			await response.body?.cancel().catch(() => {});
 			reason = again;

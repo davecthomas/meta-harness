@@ -210,16 +210,22 @@ for (const error of ["run_grant_store_unavailable", "secret_store_unavailable"])
 	});
 }
 
-test("a store that stays down fails the turn within the bound and names the gateway", async () => {
-	const s = await stub((n) => ({ status: 503, requestId: `try-${n}`, body: { error: "run_grant_store_unavailable", detail: "store down" } }));
-	const { result, logs, calls } = await runTurn(s.url, { retryBudgetMs: 300 });
-	s.server.close();
-	assert.equal(result.stopReason, "error");
-	assert.ok(logs.length >= 2);
-	assert.ok(s.bodies.length >= 2);
-	assert.match(String(result.errorMessage), /^HTTP Gateway unavailable after \d+ attempts \(HTTP 503 run_grant_store_unavailable\)$/);
-	assert.equal(calls[0].requestId, `try-${s.bodies.length}`, "the id of the last attempt");
-});
+for (const place of ["header", "body"]) {
+	test(`a store that stays down fails the turn within the bound and names the gateway, its id in the ${place}`, async () => {
+		const s = await stub((n) => {
+			const body = { error: "run_grant_store_unavailable", detail: "store down" };
+			const id = `try-${n}`;
+			return place === "header" ? { status: 503, requestId: id, body } : { status: 503, body: { ...body, request_id: id } };
+		});
+		const { result, logs, calls } = await runTurn(s.url, { retryBudgetMs: 300 });
+		s.server.close();
+		assert.equal(result.stopReason, "error");
+		assert.ok(logs.length >= 2);
+		assert.ok(s.bodies.length >= 2);
+		assert.match(String(result.errorMessage), /^HTTP Gateway unavailable after \d+ attempts \(HTTP 503 run_grant_store_unavailable\)$/);
+		assert.equal(calls[0].requestId, `try-${s.bodies.length}`, "the id of the last attempt");
+	});
+}
 
 test("a 502 with a code is the gateway's answer, not a store outage, and is not retried", async () => {
 	const s = await stub(() => ({ status: 502, body: { error: "run_grant_store_unavailable", detail: "odd" } }));
