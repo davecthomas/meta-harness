@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { serve } from "./world";
+import { answer, serve } from "./world";
 
 for (const theme of ["light", "dark"] as const) {
   test(`expanded model choices have readable text and large enough controls in the ${theme} theme`, async ({ page }) => {
@@ -83,7 +83,14 @@ test("inspecting a job alternative keeps the picker open and the draft unchanged
 });
 
 test("an abandoned fallback never reaches the review or the saved version", async ({ page }) => {
-  await serve(page);
+  await serve(page, {
+    take(route, url) {
+      if (route.request().method() !== "PUT" || url.pathname !== "/v1/config/ai_models") return false;
+      const active = answer("working", url) as object;
+      void route.fulfill({ json: { ...active, ...route.request().postDataJSON(), version: 3 } });
+      return true;
+    },
+  });
   await page.goto("/config?kind=ai_models");
   const plan = page.getByTestId("job-plan");
   await plan.getByRole("button", { name: "Plan a goal", exact: true }).click();
@@ -95,18 +102,26 @@ test("an abandoned fallback never reaches the review or the saved version", asyn
   await add.click();
   await plan.getByRole("button", { name: /^Anthropic · claude-sonnet/ }).click();
   await expect(plan.getByLabel("Edit Model 2 of Plan a goal")).toBeVisible();
+  await page.getByTestId("staged-bar").getByRole("button", { name: "Edit draft JSON" }).click();
+  const editor = page.getByRole("dialog", { name: "AI models: draft for version 3" });
+  const document = JSON.parse(await editor.getByLabel("JSON", { exact: true }).inputValue());
+  expect(document.jobs.plan.models).toEqual(["claude:claude-opus-5-5", "claude:claude-sonnet-5-5"]);
+  await editor.getByRole("button", { name: "Cancel" }).click();
   await add.click();
   await plan.getByRole("textbox").fill("unfinished search");
   await page.getByRole("button", { name: "Review and save", exact: true }).click();
   await expect(page.getByTestId("review-changes")).toHaveText("jobs › plan › models: added claude:claude-sonnet-5-5");
   await page.getByRole("button", { name: "Show draft JSON" }).click();
   const draft = page.getByRole("dialog").locator("pre");
-  expect(JSON.parse(await draft.innerText()).jobs.plan.models).toEqual(["claude:claude-opus-5-5", "claude:claude-sonnet-5-5"]);
+  expect(JSON.parse(await draft.innerText())).toEqual(document);
   await page.getByRole("button", { name: "Compare JSON" }).click();
   await expect(page.getByText(/Changes from version 2:/)).toBeVisible();
   const sent = page.waitForRequest((req) => req.method() === "PUT" && req.url().endsWith("/v1/config/ai_models"));
   await page.getByRole("button", { name: "Save as version 3" }).click();
-  expect((await sent).postDataJSON().document.jobs.plan.models).toEqual(["claude:claude-opus-5-5", "claude:claude-sonnet-5-5"]);
+  expect((await sent).postDataJSON().document).toEqual(document);
+  await expect(page.getByTestId("config-version-line")).toContainText("Active: Version 3");
+  await expect(page.getByTestId("staged-bar")).toHaveCount(0);
+  await expect(plan.getByLabel("Edit Model 2 of Plan a goal")).toBeVisible();
 });
 
 test("the model list and an expanded job fit on a narrow phone", async ({ page }) => {

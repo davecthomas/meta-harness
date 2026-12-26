@@ -30,4 +30,4 @@ export function modelLabel(label: string, info: string) {
 export const PRICE_HELP = "In is the cost of what you send. Out is the cost of the reply. Both prices are per million tokens. Voice prices cover audio tokens. Embeddings have only an input price.";
 export const CODING_HELP = "Coding tiers need a verified output limit so Muxxy knows how long each reply can be. Other jobs and classifiers don't need this limit.";
 export const CHAT_WARNING = "Everyone who uses Agent Chat has to turn their agents on again.";
-export const SAVE_HELP = "Review and save lists your edits. Save them together as one version, or go back to keep editing. Discard drops your edits. Choose replacements separately under Models to replace.";
+export const SAVE_HELP = "Edit draft JSON opens all your unsaved changes. Review and save lists your edits. Save them together as one version, or go back to keep editing. Discard drops your edits. Choose replacements separately under Models to replace.";

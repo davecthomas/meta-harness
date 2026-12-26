@@ -8,18 +8,19 @@ import { describeChanges, lineDiff } from "./staging";
 
 // The bar above a kind's view while changes are staged: how many, against which version, and the way to
 // drop them or to review and save them as the next version.
-export function StagedBar(props: { count: number; version: number; onDiscard: () => void; onReview: () => void; help?: ReactNode }) {
+export function StagedBar(props: { count: number; version: number; onEdit: () => void; onDiscard: () => void; onReview: () => void; help?: ReactNode }) {
   return (
     // Stays in view while the page scrolls, under the header: an edit far down the page is still plainly unsaved.
     <Paper withBorder p="sm" mb="md" data-testid="staged-bar" style={{ borderColor: "var(--mantine-color-yellow-5)", position: "sticky", top: 64, zIndex: 5, background: "var(--mantine-color-body)" }}>
       <Group justify="space-between" wrap="wrap" gap="sm">
         <Stack gap={0}>
           <Text size="sm" fw={600}>
-            {props.count} {props.count === 1 ? "change" : "changes"} not saved yet
+            {number(props.count)} {props.count === 1 ? "change" : "changes"} not saved yet
           </Text>
-          <Text size="sm" c="dimmed">Nothing changes until you press Review and save. These are changes to version {props.version}.</Text>
+          <Text size="sm" c="dimmed">Version {number(props.version)} stays active until you save this draft as version {number(props.version + 1)}.</Text>
         </Stack>
         <Group gap="xs">
+          <Button size="xs" variant="default" onClick={props.onEdit}>Edit draft JSON</Button>
           <Button size="xs" variant="default" leftSection={<IconTrash size={14} />} onClick={props.onDiscard}>Discard</Button>
           <Button size="xs" leftSection={<IconDeviceFloppy size={14} />} onClick={props.onReview}>Review and save</Button>
           {props.help}
@@ -51,7 +52,7 @@ export function ReviewDialog(props: {
   const draft = json ? JSON.stringify(props.after, null, 2) : "";
   const lines = json === "changes" ? lineDiff(JSON.stringify(props.before, null, 2), draft) : [];
   return (
-    <Modal opened onClose={() => !saving.busy && props.onClose()} title={`Save version ${props.version + 1}`} size="xl">
+    <Modal opened onClose={() => !saving.busy && props.onClose()} title={`Save version ${number(props.version + 1)}`} size="xl">
       <Stack gap="md">
         {(props.reasons ?? []).length > 0 && (
           <Alert color="red" title="Not saved: Muxxy refused this version" data-testid="review-refused">
@@ -59,7 +60,7 @@ export function ReviewDialog(props: {
             <Text size="sm" mt="xs">Go back to editing, fix each problem listed above, and save again. Your changes are still here.</Text>
           </Alert>
         )}
-        <Text size="sm">Your changes to version {props.version}, the active version:</Text>
+        <Text size="sm">Changes in this draft compared with active version {number(props.version)}:</Text>
         <ScrollArea.Autosize mah="35vh">
           <List size="sm" spacing={4} data-testid="review-changes">
             {changes.map((c) => <List.Item key={c}>{c}</List.Item>)}
@@ -92,7 +93,7 @@ export function ReviewDialog(props: {
         <Group justify="flex-end" align="flex-start">
           <Button variant="default" disabled={saving.busy} onClick={props.onClose}>Back to editing</Button>
           <ActionButton action={saving} disabled={!!props.blocked} leftSection={<IconDeviceFloppy size={16} />} doing="Saving…" run={props.onSave}>
-            Save as version {props.version + 1}
+            Save as version {number(props.version + 1)}
           </ActionButton>
           {props.help}
         </Group>

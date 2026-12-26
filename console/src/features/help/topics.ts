@@ -866,7 +866,7 @@ export const TOPICS: Topic[] = [
       {
         kind: "steps",
         items: [
-          "Edit the values.",
+          "Edit the values. Edit draft JSON opens the whole draft, including your unsaved changes. The active version stays in use until you save.",
           "Press Review and save.",
           "Choose Show draft JSON to read the whole draft or Compare JSON to see what changed since the active version.",
           "Read the changes, then press Save as version, which shows the new version number.",

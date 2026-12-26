@@ -29,7 +29,7 @@ import { countChanges, reasonTarget, setIn, shapeProblems } from "./staging";
 import type { Run } from "../../action";
 import { useData } from "../../data";
 import { keepTab, keptTab } from "./keptTab";
-import { dateTimeWithZone } from "../../display";
+import { dateTimeWithZone, number } from "../../display";
 
 const ORIGIN_COLORS: Record<string, string> = { seed: "gray", edit: "indigo", rollback: "orange" };
 // What the first version of a kind is called. Muxxy writes it, from a file under config/ for some kinds and from
@@ -251,19 +251,19 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
         <Group justify="space-between" wrap="wrap" gap="md">
           <Stack gap={2} style={{ flex: "1 1 360px" }}>
             <Text size="sm" data-testid="config-version-line">
-              Version {current.version} · {current.origin === "seed" ? FIRST_VERSION : `saved by ${current.edited_by}`} · {dateTimeWithZone(current.created_at)}
+              Active: Version {number(current.version)} · {current.origin === "seed" ? FIRST_VERSION : `saved by ${current.edited_by}`} · {dateTimeWithZone(current.created_at)}
               {current.note && current.origin !== "seed" ? ` · ${current.note}` : ""}
             </Text>
           </Stack>
           <Group gap={4}>
-            {changes && <Button variant="default" leftSection={<IconCode size={16} />} onClick={() => setEditingJson(true)}>Edit JSON</Button>}
+            {changes && !count && <Button variant="default" leftSection={<IconCode size={16} />} onClick={() => setEditingJson(true)}>Edit JSON</Button>}
             {aiModels && <ModelHelp about="AI models">Allowed models sets the choices for everyone. Jobs and tiers decide what runs. A sysadmin can also edit the whole version as JSON. {SAVE_HELP}</ModelHelp>}
           </Group>
         </Group>
       </Paper>
 
       {changes && count > 0 && (
-        <StagedBar count={count} version={current.version} onDiscard={discard} onReview={() => setReviewing(true)}
+        <StagedBar count={count} version={current.version} onEdit={() => setEditingJson(true)} onDiscard={discard} onReview={() => setReviewing(true)}
           help={aiModels && <ModelHelp about="Review and save">{SAVE_HELP}</ModelHelp>} />
       )}
       {loose.length > 0 && (
@@ -351,7 +351,8 @@ export function KindPanel({ summary, maxSandboxes, servers, autoscale = false, c
         />
       )}
       {changes && editingJson && (
-        <JsonDialog title={`${summary.title}: version ${current.version}${count ? ` with ${count} unsaved ${count === 1 ? "change" : "changes"}` : ""}`} document={document} check={(d) => shapeProblems(summary.kind, d)} onClose={() => setEditingJson(false)} onApply={replace} />
+        <JsonDialog title={count ? `${summary.title}: draft for version ${number(current.version + 1)}` : `${summary.title}: copy of active version ${number(current.version)}`} document={document}
+          check={(d) => shapeProblems(summary.kind, d)} onClose={() => setEditingJson(false)} onApply={replace} />
       )}
     </Holds>
   );

@@ -236,7 +236,9 @@ Muxxy uses. A video model, or any other kind, is not on it.
 - **Add a model** opens the picker. Add a row only after the sysadmin picks a model and confirms any warning.
   This also applies to coding models and classifiers. Canceling leaves the draft alone.
   Reject blank entries in Edit JSON. A save that receives a blank job model names the job and the row.
-- **Show draft JSON** shows the whole draft. **Compare JSON** marks additions and removals against the active version.
+- Label the active version separately from the draft. After the first edit, move **Edit draft JSON** to the
+  unsaved changes bar. Show which version the draft will become if the save succeeds.
+  **Show draft JSON** shows the whole draft. **Compare JSON** marks additions and removals against the active version.
   Keep the note when the sysadmin goes back to editing. Once the draft changes, clear errors from the earlier save.
 - **Find similar goals** keeps its single, read-only model and has no fallback. Allowing another embedding model
   does not switch the search to it. If the current model is deprecated or sunsetted, use Part 2's Models to replace.
