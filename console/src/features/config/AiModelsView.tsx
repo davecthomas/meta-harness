@@ -39,6 +39,7 @@ function JobModels({ job, staging: s, offered, profiles }: {
   const was: string[] = s.original.jobs?.[job.key]?.models ?? [];
   const set = (next: string[]) => s.stage(["jobs", job.key, "models"], next);
   const full = !job.many && models.length >= 1;
+  const allAssigned = !!offered?.length && offered.every((name) => models.includes(name));
   const summary = models.length ? models.map((m) => m || "Pick a model").join(" → ") : job.optional ? "Off" : "None set";
   return (
     <Stack gap="xs" p="sm" className="model-block" data-testid={`job-${job.key}`}>
@@ -77,7 +78,8 @@ function JobModels({ job, staging: s, offered, profiles }: {
                 <ModelField
                   label={`Model ${position} of ${job.name}`}
                   value={model}
-                  models={offered?.filter((o) => o === model || !models.includes(o)) ?? null}
+                  models={offered}
+                  assigned={models}
                   changed={was[i] !== model}
                   readOnly={s.readOnly}
                   onChange={(v) => set(models.map((m, j) => (j === i ? v : m)))}
@@ -99,11 +101,12 @@ function JobModels({ job, staging: s, offered, profiles }: {
         })}
         {!models.length && <Text size="sm" c={job.optional ? "dimmed" : "red"}>{job.optional ? "None: this job is off" : "None set"}</Text>}
         <Group gap="md" wrap="wrap" align="center">
-          {!s.readOnly && !full && (
+          {!s.readOnly && !full && !allAssigned && (
             <Button variant="default" size="xs" leftSection={<IconPlus size={14} />} aria-label={`Add a model to ${job.name}`} onClick={() => set([...models, ""])}>
               Add a model
             </Button>
           )}
+          {!s.readOnly && allAssigned && <Text size="sm" c="dimmed">This job already uses every allowed model of its type. Allow another model above to add a choice.</Text>}
           {job.tool && (
             <Group gap={6} wrap="nowrap">
               <Text size="xs" c="dimmed">Runs on</Text>

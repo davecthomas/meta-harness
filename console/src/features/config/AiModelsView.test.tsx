@@ -222,6 +222,36 @@ test("a job can inspect a deprecated alternative before choosing it and still ge
   expect(doc().jobs.plan.models).toEqual(["claude:claude-haiku-4-5"]);
 });
 
+test("editing a fallback hides every model on this job but keeps other versions from the same provider", async () => {
+  const alternate = model("openai-responses:gpt-6.1-sol", "openai", ["completions"]);
+  const doc = show(false, { ...DOC, allowed: [...DOC.allowed, alternate.name] }, {
+    ...DESCRIBED, models: [...DESCRIBED.models, { ...alternate, description: "Another version.", description_url: null }],
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Review a pull request" }));
+  fireEvent.click(screen.getByLabelText("Edit Model 2 of Review a pull request"));
+  const picker = within(screen.getByRole("group", { name: "Model 2 of Review a pull request choices" }));
+  expect(picker.queryByText(/claude-opus-5-5/)).toBeNull();
+  expect(picker.queryByText(/gpt-6-sol/)).toBeNull();
+  fireEvent.change(picker.getByRole("textbox"), { target: { value: "gpt-6" } });
+  fireEvent.click(picker.getByRole("button", { name: /^OpenAI · gpt-6\.1-sol/ }));
+  await waitFor(() => expect(doc().jobs.pr_review.models).toEqual(["claude:claude-opus-5-5", alternate.name]));
+  fireEvent.click(screen.getByLabelText("Edit Model 1 of Review a pull request"));
+  const first = within(screen.getByRole("group", { name: "Model 1 of Review a pull request choices" }));
+  expect(first.getByRole("button", { name: /^OpenAI · gpt-6-sol/ })).toBeTruthy();
+  expect(first.queryByText(/gpt-6\.1-sol/)).toBeNull();
+});
+
+test("when all choices are assigned, the job explains how to get another instead of opening an empty list", async () => {
+  show(false, { ...DOC, allowed: DOC.jobs.pr_review.models });
+  const job = within(await screen.findByTestId("job-pr_review"));
+  fireEvent.click(job.getByText("Review a pull request"));
+  expect(job.getByText(/already uses every allowed model/)).toBeTruthy();
+  expect(job.queryByLabelText(/Edit Model|Add a model/)).toBeNull();
+  expect(job.queryByText(/No longer a choice/)).toBeNull();
+  fireEvent.click(job.getByLabelText("Remove model 2 of Review a pull request"));
+  expect(job.getByLabelText("Add a model to Review a pull request")).toBeTruthy();
+});
+
 test("the classifier picker keeps following an engine default distinct from pinning its current model", async () => {
   const pin = "openai-decisions:gpt-6-luna";
   const doc = show(false, { ...DOC, allowed: [...DOC.allowed, pin] }, {
@@ -496,7 +526,7 @@ test("saved aliases remain visible but retired, unpriced and unlisted selections
   expect(alt.getByText("Not in the gateway's list")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Plan a goal" }));
   fireEvent.click(screen.getByRole("button", { name: /Edit model 1 of Plan a goal/i }));
-  expect(await screen.findByRole("option", { name: /claude-opus-5-5/ })).toBeTruthy();
+  expect(await screen.findByRole("option", { name: /claude-sonnet-5-5/ })).toBeTruthy();
   expect(screen.queryByRole("option", { name: /^(alt:|Alt ·)/ })).toBeNull();
 });
 
@@ -634,7 +664,7 @@ test("a job's picker uses the global allowed list and only models of its kind", 
     expect(found.length).toBeGreaterThan(0);
     return found;
   });
-  expect(options.map((label) => label?.split(" · ")[1]).sort()).toEqual(["claude-haiku-4-5", "claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5", "gpt-6-sol"]);
+  expect(options.map((label) => label?.split(" · ")[1]).sort()).toEqual(["claude-haiku-4-5", "claude-haiku-5-5", "claude-sonnet-5-5", "gpt-6-sol"]);
 });
 
 test.each(["Allowed models", "Search models or providers", "Model types and counts", "Anthropic provider", "Select or clear all Anthropic models",

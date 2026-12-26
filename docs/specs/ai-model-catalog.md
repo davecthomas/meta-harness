@@ -231,6 +231,7 @@ Muxxy uses. A video model, or any other kind, is not on it.
   a coding tier. Mark any such model already in a tier. Do not change a saved choice on read.
 - **Models for each job** starts with each job collapsed. Show its name and models in the order Muxxy tries them,
   or "Off" for an optional job with none. Expand a job to see what it does and use its existing controls.
+  Omit models already on that job from its picker, including the current choice. Other jobs can still use them.
   Collapsing it keeps the draft order and leaves any error visible. This includes Agent Chat.
 - **Find similar goals** keeps its single, read-only model and has no fallback. Allowing another embedding model
   does not switch the search to it. If the current model is deprecated or sunsetted, use Part 2's Models to replace.

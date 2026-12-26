@@ -46,6 +46,7 @@ test("inspecting a job alternative keeps the picker open and the draft unchanged
   await job.getByRole("button", { name: "Plan a goal", exact: true }).click();
   await job.getByLabel("Edit Model 1 of Plan a goal").click();
   const picker = job.getByRole("group", { name: "Model 1 of Plan a goal choices" });
+  await expect(picker.getByRole("button", { name: /^Anthropic · claude-opus/ })).toHaveCount(0);
   const search = picker.getByRole("textbox");
   await search.fill("REVIEWS CODE");
   await search.press("ArrowDown");
@@ -76,6 +77,9 @@ test("inspecting a job alternative keeps the picker open and the draft unchanged
   await expect(pencil).toBeFocused();
   await expect(job).toContainText("claude:claude-sonnet-5-5");
   await expect(page.getByTestId("staged-bar")).toBeVisible();
+  await pencil.click();
+  await expect(picker.getByRole("button", { name: /^Anthropic · claude-opus/ })).toBeVisible();
+  await expect(alternative).toHaveCount(0);
 });
 
 test("the model list and an expanded job fit on a narrow phone", async ({ page }) => {
