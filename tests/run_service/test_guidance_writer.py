@@ -2,6 +2,7 @@
 (docs/technical-design.md, "Repository guidance")."""
 
 import logging
+from types import SimpleNamespace
 import uuid
 
 import pytest
@@ -143,6 +144,20 @@ async def test_a_failed_record_of_the_ask_still_sends_it(monkeypatch, caplog):
         asked = await activities._ask_to_write("[t]", _coding_run(), guidance.Guidance(root_path="AGENTS.md"))
     assert "- Run make check. (from t-3, t-4)" in asked
     assert "could not record the rules the run is asked to write: event service down" in caplog.text
+
+
+async def test_a_task_sent_back_records_its_next_ask_as_an_event_of_its_own(monkeypatch, recorded):
+    """A task sent back with no pull request numbers its runs from 1 again, so the run id alone would drop the ask."""
+    monkeypatch.setattr(activities.clients, "has_key", lambda: True)
+    monkeypatch.setattr(activities.clients, "planner", Planner)
+    monkeypatch.setattr(guidance, "claim", lambda repo, task_id, run_id, ended: True)
+    monkeypatch.setattr(activities.activity, "in_activity", lambda: True)
+    for workflow_run in ("first", "first", "second"):
+        monkeypatch.setattr(activities.activity, "info", lambda run=workflow_run: SimpleNamespace(workflow_run_id=run))
+        await activities._ask_to_write("[t]", _coding_run(), guidance.Guidance(root_path="AGENTS.md"))
+    first, retried, second = (fields["event_id"] for _, _, fields in recorded)
+    assert first == retried, "a retry in the same workflow run records the ask once"
+    assert second != first, "the next workflow run's ask is kept"
 
 
 async def test_a_run_whose_waiting_rules_another_task_took_is_asked_nothing(monkeypatch, recorded):

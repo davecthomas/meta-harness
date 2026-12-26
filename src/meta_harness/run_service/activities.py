@@ -1462,6 +1462,8 @@ async def _ask_to_write(tag: str, request: HarnessRequest, found: Any) -> str:
         f"{tag} the run writes {request.repo}'s {file}" + (f", adding {' and '.join(adding)}" if adding else ""),
         flush=True,
     )
+    # A task sent back with no pull request numbers its runs from 1 again, so the workflow run is in the event id.
+    again = activity.info().workflow_run_id if activity.in_activity() else None
     try:
         await asyncio.to_thread(
             events.append,
@@ -1469,7 +1471,7 @@ async def _ask_to_write(tag: str, request: HarnessRequest, found: Any) -> str:
             {"run_id": request.run_id, "file": file, "missing": missing, "learned": learned, "standard": standard},
             task_id=request.task_id,
             run_id=request.run_id,
-            event_id=events.stable_id(request.run_id, "guidance_write_asked"),
+            event_id=events.stable_id(request.run_id, "guidance_write_asked", since=again),
         )
     except Exception as err:  # noqa: BLE001 - the run is still asked; only the record of it is missing
         activity.logger.warning(

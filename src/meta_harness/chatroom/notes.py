@@ -466,7 +466,7 @@ def _items(role: str, sources: list[dict], pr_url: str | None) -> Iterator[repor
                     yield event, path, body
         elif role == "worker" and (path := reports.changed_path(event)) and path not in paths:
             paths[path] = event
-            yield event, path, reports.rules_changed(path) if reports.rules_file(path) else path
+            yield reports.changed_item(event, path)
     if role != "worker":
         return
     # A delayed file event can follow the publish. Check the whole path, not a filename

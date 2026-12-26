@@ -71,6 +71,11 @@ def rules_changed(path: str) -> str:
     return f"The worker changed the repository's rules in {path}."
 
 
+def changed_item(event: dict, path: str) -> Item:
+    """One changed file as a record. A rules file says what kind of change it is."""
+    return event, path, rules_changed(path) if rules_file(path) else path
+
+
 def _learned(rule: dict) -> str:
     """A learned rule with its origin first, since a record is cut at its end. A rule can come from many tasks."""
     ids = rule["tasks"]
@@ -90,7 +95,9 @@ def _asked(event: dict) -> list[Item]:
     found += [_learned(rule) for rule in ask["learned"]]
     if ask["standard"]:
         count = display.number(len(ask["standard"]))
-        found.append(f"Standard design and scope rules Muxxy asked the worker to add where {file} lacks them: {count}.")
+        found.append(
+            f"Muxxy asked the worker to add {count} of its standard design and scope rules where {file} lacks them."
+        )
     return [(event, file, text) for text in found]
 
 
@@ -132,7 +139,7 @@ def work(start: str, events: list[dict]) -> dict[str, list[Item]]:
     completed: set[str] = set()
     for event in events:
         if path := changed_path(event):
-            edits[path] = event, path, path
+            edits[path] = changed_item(event, path)
         if event["event_type"] != "plan_updated" or not (steps := _checklist(event["payload"])):
             continue
         # Keep the first citation through status changes, including while an architect is answering.

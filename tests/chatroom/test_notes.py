@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from psycopg import Connection
 
 from meta_harness import clients, code_hosts, errors, migrations, owners, passes
-from meta_harness.chatroom import agents, changes, jobs, model, notes, repos, tools, voices
+from meta_harness.chatroom import agents, changes, jobs, model, notes, reports, repos, tools, voices
 from meta_harness.events import pages
 from meta_harness.events.client import new_event, stable_event_id
 from meta_harness.outbound import credentials
@@ -711,7 +711,7 @@ async def test_a_change_to_the_rules_muxxy_asked_for_is_one_report_with_each_rul
         "The repository had no AGENTS.md or CLAUDE.md. Muxxy asked the worker to add a short AGENTS.md.",
         "Rule learned from task t-3: Run make check.",
         "Rule learned from tasks t-4, t-5, t-6 and 2 more: Keep receipts. [redacted]",
-        "Standard design and scope rules Muxxy asked the worker to add where AGENTS.md lacks them: 2.",
+        "Muxxy asked the worker to add 2 of its standard design and scope rules where AGENTS.md lacks them.",
     ]
     prompt = json.loads(listening.call_args.args[4])
     assert prompt["note"] == changed
@@ -778,6 +778,20 @@ async def test_rules_written_through_the_shell_are_reported_once_the_summary_arr
     assert [(s["path"], s["text"], s["event_id"]) for s in found] == [
         ("CLAUDE.md", "Muxxy asked the worker to write the repository's rules in CLAUDE.md.", ask["event_id"]),
         ("CLAUDE.md", "Rule learned from earlier work: Run make check.", ask["event_id"]),
+    ]
+
+
+def test_a_completed_step_backed_by_a_rules_file_says_the_rules_changed() -> None:
+    def event(kind: str, payload: dict) -> dict:
+        return {"event_type": kind, "payload": payload}
+
+    done = event("plan_updated", {"steps": [{"step": "Add the rule", "status": "done"}]})
+    edits = [event("file_changed", {"path": path}) for path in ("AGENTS.md", "receipt.py")]
+    [items] = reports.work("start", [*edits, done]).values()
+    assert [(path, text) for _, path, text in items] == [
+        ("", "Reported complete: Add the rule"),
+        ("AGENTS.md", "The worker changed the repository's rules in AGENTS.md."),
+        ("receipt.py", "receipt.py"),
     ]
 
 
