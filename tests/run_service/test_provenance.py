@@ -191,7 +191,7 @@ async def test_a_published_pull_request_and_its_commit_say_which_task_run_and_mo
         "run": "run-task-t-1:run-1",
         "model": "harness:pi-lean/x:y",
     }
-    assert seen["message"].startswith("Fix save\n\nRun run-task-t-1:run-1 on harness:pi-lean/x:y.")
+    assert seen["message"].startswith("[#9] Fix save\n\nRun run-task-t-1:run-1 on harness:pi-lean/x:y.")
     assert result.provenance == said, "pull_request_opened carries what the description says"
 
 

@@ -17,6 +17,8 @@ def test_a_commit_says_its_kind_in_a_version_line_or_by_its_subject():
     assert versioning.kind_of("fix/review-no-rerun: the reviewer does not rerun (#220)") == "fix"
     assert versioning.kind_of("chore/version: tidy") == "none" and versioning.kind_of("docs: the design") == "none"
     assert versioning.kind_of("A subject that says nothing") == "fix", "an unmarked change counts as a fix"
+    assert versioning.kind_of("[VL-12] feat/x: y (#3)") == "feature", "the ticket before the prefix is passed over"
+    assert versioning.kind_of("[no ticket] docs: y") == "none" and versioning.kind_of("[VL-12] Say more") == "fix"
     assert versioning.kind_of("fix/x: y", "Version: feature") == "feature", "the version line wins"
 
 
