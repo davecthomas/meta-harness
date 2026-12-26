@@ -56,7 +56,7 @@ def embedding_catalog() -> list[dict[str, Any]]:
     kept = gateway.current()
     if not kept:
         return []
-    return _by_name([m.served() for m in kept.models.values() if "embedding" in m.kinds and m.selectable])
+    return _by_name([m.served() for m in kept.models.values() if "embedding" in m.kinds and m.available])
 
 
 def catalog() -> list[dict[str, Any]]:
