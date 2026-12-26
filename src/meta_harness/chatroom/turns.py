@@ -318,6 +318,8 @@ def attribution(t: dict, cited: list[dict]) -> tuple[dict, list[str]]:
     }
     if t["title"] and not source.get("task"):
         source["task"] = tools.excerpt(t["title"], 120)
+    if cited[0].get("call"):
+        source["call"] = cited[0]["call"]
     source["files"] = list(dict.fromkeys(tools.excerpt(s["path"], 300) for s in cited if s.get("path")))
     ids = list(dict.fromkeys(str(s["event_id"]) for s in cited if s.get("event_id")))
     source["event_ids"] = ids

@@ -20,7 +20,7 @@ const SERVER_TOKEN = "test-server-token";
 
 // ---------------------------------------------------------------- fake gateway
 
-type TurnReply = { status?: number; delayMs?: number; body: Record<string, unknown> };
+type TurnReply = { status?: number; delayMs?: number; headers?: Record<string, string>; body: Record<string, unknown> };
 interface FakeGateway {
 	url: string;
 	requests: { authorization: string | undefined; body: Record<string, unknown> }[];
@@ -57,6 +57,38 @@ const WRITE_TURN = turn({
 const DONE_TURN = turn({ text: "Done.", finish_reason: "complete", token: "tok-2" });
 const LS_TURN = turn({ finish_reason: "tool_use", tool_calls: [{ id: "toolu_ls", name: "ls", input: {} }], token: "tok-ls" });
 
+/** The gateway's id for its nth request. */
+const requestId = (n: number) => String(n).repeat(32).slice(0, 32);
+
+/** The turn as a gateway that names each call answers it, on its nth request. */
+function named(n: number, body: Record<string, unknown>): Record<string, unknown> {
+	return {
+		...body,
+		request_id: requestId(n),
+		provider: "anthropic",
+		provider_reported_model: "claude-haiku-4-5-20251001",
+		provider_response_id: `msg_${n}`,
+		served_by_fallback: true,
+	};
+}
+
+/** What the events say of the call `named` answered. Its time is checked and left out. */
+const answeredBy = (n: number) => ({
+	request_id: requestId(n),
+	provider: "anthropic",
+	model_version: "claude-haiku-4-5-20251001",
+	served_by: "claude:claude-haiku-4-5",
+	response_id: `msg_${n}`,
+	fell_back: true,
+});
+const UNANSWERED = { request_id: "", provider: "", model_version: "", served_by: "", response_id: "", fell_back: false };
+
+/** The model call an event names, without its time, which must be a UTC time. */
+function callOf(data: Record<string, unknown>): Record<string, unknown> {
+	assert.match(String(data.at), /^\d{4}-\d\d-\d\dT[\d:.]+Z$/);
+	return Object.fromEntries(Object.keys(UNANSWERED).map((key) => [key, data[key]]));
+}
+
 async function startGateway(reply: (callNumber: number) => TurnReply): Promise<FakeGateway> {
 	const requests: FakeGateway["requests"] = [];
 	const server: Server = createServer(async (request, response) => {
@@ -79,7 +111,7 @@ async function startGateway(reply: (callNumber: number) => TurnReply): Promise<F
 			});
 		}
 		if (response.destroyed) return;
-		response.writeHead(r.status ?? 200, { "content-type": "application/json" });
+		response.writeHead(r.status ?? 200, { "content-type": "application/json", ...r.headers });
 		response.end(JSON.stringify(r.body));
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -313,6 +345,9 @@ test("runs a task, streams typed events, re-attaches by run_id, and continues th
 		"event ids count up from 1",
 	);
 	assert.equal(events.find((e) => e.type === "file_changed")!.data.path, "hello.txt");
+	// This gateway is from before it named its calls: the event says what answered and leaves the rest blank.
+	const first = events.find((e) => e.type === "model_call")!;
+	assert.deepEqual(callOf(first.data), { ...UNANSWERED, served_by: "claude:claude-haiku-4-5" });
 	// The model's words come as its call returns, ahead of the turn's end, and the turn says they were shown.
 	const said = events.findIndex((e) => e.type === "model_text" && e.data.text === "Done.");
 	const ended = events.findIndex((e, i) => i > said && e.type === "turn_finished");
@@ -509,7 +544,7 @@ test("a turn checkpoint that is not a whole number of at least 1 is refused", as
 });
 
 test("a failed gateway call ends the run with ERROR model_error", async () => {
-	const gateway = await startGateway(() => ({ status: 500, body: { detail: "provider down" } }));
+	const gateway = await startGateway(() => ({ status: 500, headers: { "x-request-id": requestId(1) }, body: { detail: "provider down" } }));
 	const server = await startServer(gateway.url);
 	await api(server, "POST", "/run", runBody());
 	const events = await eventsUntilFinished(server, "task-1:0");
@@ -517,6 +552,8 @@ test("a failed gateway call ends the run with ERROR model_error", async () => {
 	assert.equal(finished.data.status, "ERROR");
 	assert.equal(finished.data.end_reason, "model_error");
 	assert.match(String(finished.data.error), /provider down/);
+	const failed = events.find((e) => e.type === "model_call")!;
+	assert.deepEqual(callOf(failed.data), { ...UNANSWERED, request_id: requestId(1) }, "the header names a failed call whose body does not");
 	assert.equal(gateway.requests.length, 1, "pi does not retry; the gateway's fallback chain is the only retry");
 	const usage = await api(server, "GET", "/usage");
 	assert.equal(usage.json.failed_calls, 1);
@@ -528,16 +565,20 @@ test("a grant at its spend limit ends the run with ERROR spend_limit", async () 
 	const limit = {
 		error: "run_grant_spend_limit",
 		detail: "Run 'task-1:0' has spent $0.002 of its $0.001 limit, so no further turns are allowed on this grant.",
+		request_id: requestId(2),
+		engine: "claude",
 	};
-	const gateway = await startGateway((n) => (n === 1 ? { body: LS_TURN } : { status: 402, body: limit }));
+	const gateway = await startGateway((n) => (n === 1 ? { body: named(1, LS_TURN) } : { status: 402, headers: { "x-request-id": requestId(9) }, body: limit }));
 	const server = await startServer(gateway.url);
 	await api(server, "POST", "/run", runBody({ profile: { name: "pi-lean", tools: ["ls"], max_turns: 10, max_minutes: 5 } }));
 	const events = await eventsUntilFinished(server, "task-1:0");
 	const finished = events.at(-1)!;
 	assert.equal(finished.data.status, "ERROR");
 	assert.equal(finished.data.end_reason, "spend_limit");
-	const refused = events.filter((e) => e.type === "model_call").at(-1)!;
+	const [answered, refused] = events.filter((e) => e.type === "model_call") as [SseEvent, SseEvent];
 	assert.equal(refused.data.error_code, "run_grant_spend_limit");
+	assert.deepEqual(callOf(answered.data), answeredBy(1));
+	assert.deepEqual(callOf(refused.data), { ...UNANSWERED, request_id: requestId(2) }, "a failed call names no model, though the body names an engine");
 	assert.equal(gateway.requests.length, 2);
 	await server.stop();
 	await gateway.close();
@@ -558,12 +599,12 @@ test("submit_review records the verdict and ends the review run", async () => {
 		findings: [{ path: "hello.txt", line: 1, body: "A comment would help.", blocking: false }],
 	};
 	const gateway = await startGateway((n) => ({
-		body: turn({
+		body: named(n, turn({
 			finish_reason: "tool_use",
 			// The first call breaks the rule that changes needs a blocking finding, so the tool refuses it and pi tries again.
 			tool_calls: [{ id: `toolu_review_${n}`, name: "submit_review", input: n === 1 ? empty : review }],
 			token: `tok-review-${n}`,
-		}),
+		})),
 	}));
 	const server = await startServer(gateway.url);
 	const profile = { name: "pi-review", tools: ["read", "ls", "submit_review"], max_turns: 10, max_minutes: 5 };
@@ -581,6 +622,7 @@ test("submit_review records the verdict and ends the review run", async () => {
 	const submitted = events.filter((e) => e.type === "review_submitted");
 	assert.equal(submitted.length, 1);
 	assert.equal(submitted[0]!.data.verdict, "changes");
+	assert.deepEqual(callOf(submitted[0]!.data.call as Record<string, unknown>), answeredBy(2), "the call whose answer was the review");
 	const refused = events.find((e) => e.type === "tool_result" && e.data.tool === "submit_review");
 	assert.equal(refused?.data.is_error, true);
 	// The accepted call ends the run: pi asks the gateway for no turn after it.
@@ -616,7 +658,9 @@ test("only a successful review can send a note, separately from its verdict and 
 	assert.equal(gateway.requests.length, 2);
 	for (const request of gateway.requests) checkNoteOffer(request, "submit_review");
 	assert.deepEqual(events.filter((e) => e.type === "chat_note").map((e) => e.data), [{ text: "private-review" }]);
-	assert.deepEqual(events.find((e) => e.type === "review_submitted")?.data, review);
+	const { call, ...recorded } = events.find((e) => e.type === "review_submitted")!.data;
+	assert.deepEqual(recorded, review);
+	assert.equal((call as Record<string, unknown>).served_by, "claude:claude-haiku-4-5");
 	assert.deepEqual(events.at(-1)!.data.review, review);
 	assert.doesNotMatch(JSON.stringify([events.filter((e) => e.type !== "chat_note"), gateway.requests, server.output()]), /private-/);
 	await server.stop();
@@ -875,7 +919,7 @@ test("a planning profile decides on existing issues and summarizes its plan, wit
 			notes: [" Once it ships, open the Reports page. ", "Once it ships, open the Reports page.", " "],
 		}),
 	];
-	const gateway = await startGateway((n) => ({ body: steps[n - 1] ?? DONE_TURN }));
+	const gateway = await startGateway((n) => ({ body: named(n, steps[n - 1] ?? DONE_TURN) }));
 	const server = await startServer(gateway.url);
 	// The profile names create_issue alone: a deploy never rewrites a deployment's stored profiles.
 	const profile = { name: "pi-plan", tools: ["read", "create_issue"], max_turns: 10, max_minutes: 5 };
@@ -899,7 +943,10 @@ test("a planning profile decides on existing issues and summarizes its plan, wit
 	assert.deepEqual(results.map((r) => r.data.is_error), [false, true, false, false, true]);
 	assert.match(JSON.stringify(results[1]!.data), /names the drafts that replace jira:VL-2 in replaced_by/);
 	assert.match(JSON.stringify(results[4]!.data), /cannot depend on itself/);
-	assert.deepEqual(events.filter((e) => e.type === "plan_summarized").map((e) => e.data), [
+	const summarized = events.filter((e) => e.type === "plan_summarized").map((e) => e.data);
+	const by = summarized.map(({ call }) => callOf(call as Record<string, unknown>));
+	assert.deepEqual(by, [answeredBy(6)], "the call whose answer was the summary, not an earlier one");
+	assert.deepEqual(summarized.map(({ call, ...plan }) => plan), [
 		{
 			summary: "Store first, then the API.",
 			gaps: ["No task covers export.", "Scoring is capped at $1 a day."],
@@ -928,7 +975,8 @@ test("a planner can send one private note with its summary without changing the 
 	const events = await eventsUntilFinished(server, "task-1:0");
 	assert.equal(gateway.requests.length, 2);
 	checkNoteOffer(gateway.requests[0]!, "plan_summary");
-	assert.deepEqual(events.filter((e) => e.type === "plan_summarized").map((e) => e.data), [{ ...plan, choices: [], notes: [] }]);
+	const summarized = events.filter((e) => e.type === "plan_summarized").map(({ data: { call, ...rest } }) => rest);
+	assert.deepEqual(summarized, [{ ...plan, choices: [], notes: [] }]);
 	assert.deepEqual(events.filter((e) => e.type === "chat_note").map((e) => e.data), [{ text: "private-retention" }]);
 	const visible = events.filter((e) => e.type !== "chat_note");
 	const record = await api(server, "GET", "/record");

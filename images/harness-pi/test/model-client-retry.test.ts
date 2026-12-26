@@ -26,7 +26,7 @@ const OK = {
  * A string body is sent as plain text, as a proxy in front of the gateway answers, and anything else as JSON.
  * "close" drops the connection with no answer.
  */
-type Handler = (attempt: number) => { status: number; body: unknown } | "close";
+type Handler = (attempt: number) => { status: number; body: unknown; requestId?: string } | "close";
 
 async function stub(handler: Handler): Promise<{ server: Server; url: string; bodies: string[] }> {
 	const bodies: string[] = [];
@@ -41,7 +41,8 @@ async function stub(handler: Handler): Promise<{ server: Server; url: string; bo
 				return;
 			}
 			const text = typeof answer.body === "string";
-			res.writeHead(answer.status, { "content-type": text ? "text/plain" : "application/json" });
+			const named = answer.requestId ? { "x-request-id": answer.requestId } : {};
+			res.writeHead(answer.status, { "content-type": text ? "text/plain" : "application/json", ...named });
 			res.end(text ? (answer.body as string) : JSON.stringify(answer.body));
 		});
 	});
@@ -210,13 +211,14 @@ for (const error of ["run_grant_store_unavailable", "secret_store_unavailable"])
 }
 
 test("a store that stays down fails the turn within the bound and names the gateway", async () => {
-	const s = await stub(() => ({ status: 503, body: { error: "run_grant_store_unavailable", detail: "store down" } }));
-	const { result, logs } = await runTurn(s.url, { retryBudgetMs: 300 });
+	const s = await stub((n) => ({ status: 503, requestId: `try-${n}`, body: { error: "run_grant_store_unavailable", detail: "store down" } }));
+	const { result, logs, calls } = await runTurn(s.url, { retryBudgetMs: 300 });
 	s.server.close();
 	assert.equal(result.stopReason, "error");
 	assert.ok(logs.length >= 2);
 	assert.ok(s.bodies.length >= 2);
 	assert.match(String(result.errorMessage), /^HTTP Gateway unavailable after \d+ attempts \(HTTP 503 run_grant_store_unavailable\)$/);
+	assert.equal(calls[0].requestId, `try-${s.bodies.length}`, "the id of the last attempt");
 });
 
 test("a 502 with a code is the gateway's answer, not a store outage, and is not retried", async () => {
@@ -245,6 +247,23 @@ test("a 502 a proxy wrote, not the gateway, is retried", async () => {
 	assert.equal(s.bodies.length, 2);
 	assert.equal(s.bodies[0], s.bodies[1]);
 	assert.match(logs[0], /HTTP 502/);
+});
+
+test("a failed answer that is not JSON keeps the request id of its header", async () => {
+	const s = await stub(() => ({ status: 500, requestId: "from-header", body: "Internal Server Error" }));
+	const { result, calls } = await runTurn(s.url);
+	s.server.close();
+	assert.equal(result.stopReason, "error");
+	assert.equal(calls[0].requestId, "from-header");
+});
+
+test("a turn whose last attempt got no answer names no request", async () => {
+	// The first attempt's id is of a request the gateway turned away, not of the one that failed.
+	const s = await stub((n) => (n === 1 ? { status: 503, requestId: "try-1", body: "" } : "close"));
+	const { result, calls } = await runTurn(s.url, { retryBudgetMs: 100 });
+	s.server.close();
+	assert.equal(result.stopReason, "error");
+	assert.equal(calls[0].requestId, undefined);
 });
 
 test("a connection closed with no answer is retried", async () => {

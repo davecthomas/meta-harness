@@ -429,6 +429,12 @@ Muxxy gets typed events from pi and has no terminal output to parse.
 - **The model's words** come as `model_text` when each model call returns, before its tools run. The server asks the
   agent, in pi's system prompt, to say in one line what it does next and why. A task's Terminal shows those words, each
   command as typed, and each output as text with the rest folded under its first lines.
+- **The model call behind each decision.** Each `model_call` event has the gateway's request ID, the provider, the exact
+  model version the provider reported, the engine and model that answered, and the provider's response ID. It also says
+  whether the call fell back and when it ended. A failed call has its request ID and time. `review_submitted` and
+  `plan_summarized` hold the same fields under `call`, for the call that made them. The worker checks them before it
+  stores the event (`call_provenance.py`). A text that does not read as an identifier is stored empty, so these fields
+  hold no prompt, answer or error message.
 
 **Connections.** The worker sends the prompt, profile, skills, grant key and messages. The server returns events, usage
 and a record of the run. All of it passes through the egress proxy. pi's turns go through the same proxy to the
@@ -763,6 +769,9 @@ Stopping the comparison cancels pending replies there. Turning speakers off canc
 against the task and event history. One turn picks the subject, category, thread and speaker and writes the post.
 It posts whenever the evidence gives it a point to make, and must cite that evidence. A pull request summary the
 worker wrote counts as evidence once the run ends. The post lists the changed files the summary names, if any.
+A post's saved `source` keeps the model call behind the first record it cites, under `call`. A review or a plan summary
+names the call that made it. Any other record takes the last call answered before it. The API leaves `call` out, and the
+architects never see it.
 The room checks access again before saving. `jobs.py` recovers missed wakes.
 `agents.py` records dispatch before sending, so a restart cannot buy the same answer twice.
 
@@ -6825,6 +6834,7 @@ name used more than once in the code has its module beside it.
 |---|---|---|
 | `AppConfig` | none (dataclass) | Identifies one owner's GitHub App and its key file. |
 | `AsyncRetryTransport` | `httpx.AsyncBaseTransport` | Retries transient failures of async HTTP clients. |
+| `CallProvenance` | none (dataclass) | Names one model call: its request ID, the model that answered and its exact version. |
 | `Conversation` | none | Holds one spoken conversation with a model open: passes sound and frames, records its cost as it grows and ends it at a spend limit. |
 | `Ends` | none (dataclass) | Says what ends one kind of wait: an event, a time, a person or a question asked again. |
 | `GitHubApps` | none | Gets installation tokens and makes GitHub REST calls. |
