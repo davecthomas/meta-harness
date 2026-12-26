@@ -25,6 +25,10 @@ const MODELS = {
 const VERSION = { kind: "ai_models", version: 1, document: MODELS, edited_by: "seed", note: null, origin: "seed", rolled_back_from: null, created_at: "2026-11-07T23:00:00Z" };
 const CATALOG = {
   read_at: VERSION.created_at,
+  provider_setup: {
+    anthropic: { configured: true, setting: "ANTHROPIC_API_KEY" },
+    openai: { configured: true, setting: "OPENAI_API_KEY" },
+  },
   models: MODELS.allowed.map((name) => ({
     name, engine: name.split(":")[0], model: name.split(":")[1] ?? "", provider: name.startsWith("claude") ? "anthropic" : "openai",
     kinds: name.includes(":") ? ["completions"] : ["classification"], standing: "active", selectable: true, hidden: false,
@@ -117,7 +121,13 @@ test("an edit in place is staged and marked, and Review and save saves every cha
   const changes = (await screen.findByTestId("review-changes")).textContent ?? "";
   expect(changes).toContain("router › tiers › standard › models: added harness:pi-lean/openai-responses:gpt-6-sol");
   expect(changes).toContain("router › tiers › standard › description");
-  fireEvent.click(screen.getByRole("button", { name: "Show the JSON" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show draft JSON" }));
+  expect(screen.getByText(/Current draft: everything/)).toBeTruthy();
+  const draft = screen.getByText(/"on_exhausted":/, { selector: "pre" });
+  expect(JSON.parse(draft.textContent!).router.tiers[0].models).toEqual(["harness:pi-lean/openai-responses:gpt-6-sol"]);
+  fireEvent.click(screen.getByRole("button", { name: "Compare JSON" }));
+  expect(screen.getByText(/Changes from version 1: .*added to your draft/)).toBeTruthy();
+  expect(screen.queryByText(/Current draft: everything/)).toBeNull();
   expect(await screen.findByText(/\+ .*harness:pi-lean\/openai-responses:gpt-6-sol/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Note"), { target: { value: "Sol first" } });
   fireEvent.click(screen.getByRole("button", { name: "Save as version 2" }));
@@ -177,7 +187,37 @@ test("a refused save shows each reason beside the value it is about, the rest on
   expect(screen.getByText("1 change not saved yet")).toBeTruthy();
 });
 
-test("Discard drops the staged changes, and Edit JSON opens the document with them", async () => {
+test("correcting a refused draft keeps the note and clears the old refusal before retrying", async () => {
+  const save = vi.fn()
+    .mockResolvedValueOnce(await respond({ detail: { reasons: ["Plan a goal: model 2 is blank. Pick a model or remove that entry."] } }, 422))
+    .mockResolvedValueOnce(await respond({ ...VERSION, version: 2 }));
+  stub(save);
+  renderPage();
+  await stageOneChange();
+  fireEvent.click(screen.getByRole("button", { name: "Review and save" }));
+  fireEvent.change(await screen.findByLabelText("Note"), { target: { value: "Add a fallback" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save as version 2" }));
+  expect(await screen.findByTestId("review-refused")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Back to editing" }));
+  fireEvent.click(screen.getByLabelText("Edit Model 1 in standard"));
+  fireEvent.click(await screen.findByRole("option", { name: /gpt-6-sol/ }));
+  await waitFor(() => expect(screen.queryByText(/model 2 is blank/)).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Edit draft JSON" }));
+  const editor = await screen.findByRole("dialog", { name: "AI models: draft for version 2" });
+  const corrected = JSON.parse((within(editor).getByRole("textbox") as HTMLTextAreaElement).value);
+  expect(corrected.router.tiers[0].models).toEqual(["harness:pi-lean/openai-responses:gpt-6-sol"]);
+  fireEvent.click(within(editor).getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review and save" }));
+  expect((await screen.findByLabelText("Note") as HTMLInputElement).value).toBe("Add a fallback");
+  expect(screen.queryByTestId("review-refused")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save as version 2" }));
+  await waitFor(() => expect(screen.queryByTestId("staged-bar")).toBeNull());
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(corrected.router.on_exhausted).toBe("fail");
+  expect(save.mock.calls[1][0]).toEqual({ note: "Add a fallback", document: corrected });
+});
+
+test("the JSON editor follows the draft, and Discard returns it to the active version", async () => {
   stub(() => respond({}));
   renderPage();
 
@@ -185,7 +225,11 @@ test("Discard drops the staged changes, and Edit JSON opens the document with th
   fireEvent.click(await screen.findByRole("option", { name: "Fail the task", hidden: true }));
   expect(await screen.findByText("1 change not saved yet")).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "Edit JSON" }));
+  expect(screen.getByTestId("config-version-line").textContent).toContain("Active: Version 1");
+  expect(screen.queryByRole("button", { name: "Edit JSON" })).toBeNull();
+  const bar = within(screen.getByTestId("staged-bar"));
+  expect(bar.getByText("Version 1 stays active until you save this draft as version 2.")).toBeTruthy();
+  fireEvent.click(bar.getByRole("button", { name: "Edit draft JSON" }));
   const json = (await screen.findByLabelText(/JSON/, { selector: "textarea" })) as HTMLTextAreaElement;
   expect(json.value).toContain('"on_exhausted": "fail"');
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -193,6 +237,9 @@ test("Discard drops the staged changes, and Edit JSON opens the document with th
   fireEvent.click(screen.getByRole("button", { name: "Discard" }));
   await waitFor(() => expect(screen.queryByText("1 change not saved yet")).toBeNull());
   expect(screen.getByText("Try the next tier up")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Edit JSON" }));
+  expect(await screen.findByRole("dialog", { name: "AI models: copy of active version 1" })).toBeTruthy();
+  expect((await screen.findByRole("textbox", { name: "JSON" }) as HTMLTextAreaElement).value).toContain('"on_exhausted": "escalate"');
 });
 
 // Version 2 is active and version 1 is older: a save and a rollback each make the next version active. `rollback`
@@ -627,7 +674,7 @@ test("a tier's name edits in place, and a rename carries the default tier with i
   fireEvent.keyDown(name, { key: "Enter" });
 
   expect(await screen.findByText("2 changes not saved yet")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Edit JSON" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit draft JSON" }));
   const json = (await screen.findByLabelText(/JSON/, { selector: "textarea" })) as HTMLTextAreaElement;
   expect(JSON.parse(json.value)).toMatchObject({ router: { default_tier: "small", tiers: [{ name: "small" }] } });
 });
@@ -645,6 +692,18 @@ test("Edit JSON refuses a document whose shape the view can't show, and stages n
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(screen.queryByText(/changes? to version 1/)).toBeNull();
   expect(screen.getByText("Tier 1")).toBeTruthy();
+});
+
+test("Edit JSON cannot stage an empty fallback even when the rest of the job is valid", async () => {
+  stub(() => respond({}));
+  renderPage();
+  fireEvent.click(await screen.findByRole("button", { name: "Edit JSON" }));
+  const input = await screen.findByLabelText(/JSON/, { selector: "textarea" });
+  const jobs = { plan: { models: [MODELS.allowed[1], "  "] } };
+  fireEvent.change(input, { target: { value: JSON.stringify({ ...MODELS, jobs }) } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  expect(await screen.findByText(/Not applied: Plan a goal: model 2 is blank/)).toBeTruthy();
+  expect(screen.queryByTestId("staged-bar")).toBeNull();
 });
 
 

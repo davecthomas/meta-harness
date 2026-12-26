@@ -5500,5 +5500,55 @@
       "used_by"
     ],
     "type": "object"
+  },
+  "guidance_write_asked v1": {
+    "type": "object",
+    "properties": {
+      "run_id": {
+        "type": "string"
+      },
+      "file": {
+        "type": "string"
+      },
+      "missing": {
+        "type": "boolean"
+      },
+      "learned": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "tasks": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "text",
+            "tasks"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "standard": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "run_id",
+      "file",
+      "missing",
+      "learned",
+      "standard"
+    ],
+    "additionalProperties": true
   }
 }

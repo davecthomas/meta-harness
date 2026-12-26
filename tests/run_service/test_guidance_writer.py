@@ -1,11 +1,15 @@
 """Which task adds a repo's missing AGENTS.md: one at a time, so two pull requests never both create it
 (docs/technical-design.md, "Repository guidance")."""
 
+import logging
+from types import SimpleNamespace
 import uuid
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from meta_harness import db, migrations
+from meta_harness.events import types
 from meta_harness.run_service import activities, guidance
 from meta_harness.run_service.shared import Candidate, HarnessRequest
 from meta_harness.run_service.security_review import TEMPLATE as SECURITY_TEMPLATE
@@ -87,6 +91,19 @@ class Planner:
         return [{"id": 7, "text": "Run make check.", "tasks": ["t-3", "t-4"]}] if ids == [7] else []
 
 
+@pytest.fixture(autouse=True)
+def recorded(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict, dict]]:
+    """Each event the run service appends, once it fits its registered schema. No test reaches the event service."""
+    found: list[tuple[str, dict, dict]] = []
+
+    def append(kind: str, payload: dict, **fields: str) -> None:
+        Draft202012Validator(types.by_key()[kind, 1].json_schema).validate(payload)
+        found.append((kind, payload, fields))
+
+    monkeypatch.setattr(activities.events, "append", append)
+    return found
+
+
 def _coding_run(adds: bool = True) -> HarnessRequest:
     candidate = Candidate(label="x", profile_name="pi-lean", engine="claude", model="m", profile={})
     return HarnessRequest(
@@ -95,7 +112,7 @@ def _coding_run(adds: bool = True) -> HarnessRequest:
 
 
 @pytest.mark.parametrize("claimed", [True, False])
-async def test_a_coding_run_holding_the_claim_is_asked_to_add_the_waiting_rules(monkeypatch, claimed):
+async def test_a_coding_run_holding_the_claim_is_asked_to_add_the_waiting_rules(monkeypatch, recorded, claimed):
     planner = Planner()
     monkeypatch.setattr(activities.clients, "has_key", lambda: True)
     monkeypatch.setattr(activities.clients, "planner", lambda: planner)
@@ -108,6 +125,48 @@ async def test_a_coding_run_holding_the_claim_is_asked_to_add_the_waiting_rules(
 
     assert planner.seen == [("o/r", "x", "# Rules", "t-1")], "the planner is told the file the run read, and the task"
     assert ("- Run make check. (from t-3, t-4)" in asked) is claimed
+    learned = [{"text": "Run make check.", "tasks": ["t-3", "t-4"]}]
+    payload = {"run_id": "t-1:run-1", "file": "AGENTS.md", "missing": False, "learned": learned, "standard": []}
+    event_id = activities.events.stable_id("t-1:run-1", "guidance_write_asked")
+    fields = {"task_id": "t-1", "run_id": "t-1:run-1", "event_id": event_id}
+    assert recorded == ([("guidance_write_asked", payload, fields)] if claimed else []), "a run asked nothing has none"
+
+
+async def test_a_failed_record_of_the_ask_still_sends_it(monkeypatch, caplog):
+    def refuse(*args: object, **fields: object) -> None:
+        raise RuntimeError("event service down")
+
+    monkeypatch.setattr(activities.clients, "has_key", lambda: True)
+    monkeypatch.setattr(activities.clients, "planner", Planner)
+    monkeypatch.setattr(guidance, "claim", lambda repo, task_id, run_id, ended: True)
+    monkeypatch.setattr(activities.events, "append", refuse)
+    with caplog.at_level(logging.WARNING):
+        asked = await activities._ask_to_write("[t]", _coding_run(), guidance.Guidance(root_path="AGENTS.md"))
+    assert "- Run make check. (from t-3, t-4)" in asked
+    assert "could not record the rules the run is asked to write: event service down" in caplog.text
+
+
+async def test_a_task_sent_back_records_its_next_ask_as_an_event_of_its_own(monkeypatch, recorded):
+    """A task sent back with no pull request numbers its runs from 1 again, so the run id alone would drop the ask."""
+    monkeypatch.setattr(activities.clients, "has_key", lambda: True)
+    monkeypatch.setattr(activities.clients, "planner", Planner)
+    monkeypatch.setattr(guidance, "claim", lambda repo, task_id, run_id, ended: True)
+    monkeypatch.setattr(activities.activity, "in_activity", lambda: True)
+    for workflow_run in ("first", "first", "second"):
+        monkeypatch.setattr(activities.activity, "info", lambda run=workflow_run: SimpleNamespace(workflow_run_id=run))
+        await activities._ask_to_write("[t]", _coding_run(), guidance.Guidance(root_path="AGENTS.md"))
+    first, retried, second = (fields["event_id"] for _, _, fields in recorded)
+    assert first == retried, "a retry in the same workflow run records the ask once"
+    assert second != first, "the next workflow run's ask is kept"
+
+
+async def test_a_run_whose_waiting_rules_another_task_took_is_asked_nothing(monkeypatch, recorded):
+    monkeypatch.setattr(activities.clients, "has_key", lambda: True)
+    monkeypatch.setattr(activities.clients, "planner", Planner)
+    monkeypatch.setattr(Planner, "repo_guidance_take", lambda self, repo, task_id, ids: [])
+    monkeypatch.setattr(guidance, "claim", lambda repo, task_id, run_id, ended: True)
+    assert await activities._ask_to_write("[t]", _coding_run(), guidance.Guidance(root_path="AGENTS.md")) == ""
+    assert recorded == []
 
 
 class PlannerWithStandard(Planner):
@@ -134,7 +193,7 @@ class PlannerWithStandard(Planner):
     ],
 )
 async def test_a_coding_run_holding_the_claim_adds_the_standard_rules_to_the_root_file_it_read(
-    monkeypatch, files, written
+    monkeypatch, recorded, files, written
 ):
     monkeypatch.setattr(activities.clients, "has_key", lambda: True)
     monkeypatch.setattr(activities.clients, "planner", PlannerWithStandard)
@@ -157,8 +216,13 @@ async def test_a_coding_run_holding_the_claim_adds_the_standard_rules_to_the_roo
         assert "Add a short AGENTS.md" not in asked, "a repo's own root file keeps speaking for it"
     else:
         assert "Add a short AGENTS.md" in asked and "Add each one AGENTS.md does" in asked
+    [(_, payload, _)] = recorded
+    assert (payload["file"], payload["missing"]) == (written or "AGENTS.md", not written)
+    assert payload["learned"] == [{"text": "Run make check.", "tasks": ["t-3"]}]
+    assert payload["standard"] == ["Do the whole task and nothing more."]
 
 
-async def test_a_run_that_adds_nothing_does_not_tell_the_planner(monkeypatch):
+async def test_a_run_that_adds_nothing_does_not_tell_the_planner(monkeypatch, recorded):
     monkeypatch.setattr(activities.clients, "planner", lambda: pytest.fail("not asked"))
     assert await activities._ask_to_write("[t]", _coding_run(adds=False), guidance.Guidance()) == ""
+    assert recorded == []

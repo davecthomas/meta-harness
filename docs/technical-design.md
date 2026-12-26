@@ -176,6 +176,11 @@ first versions.
 - The planner reads `GET /v1/catalog` when it takes the lead, then hourly. Until it has a complete answer it tries
   every minute. `config/catalog.py` keeps the last complete answer in `config.model_catalog`. A changed answer
   sends `model_catalog_changed`. Other harnesses still compares prices from the installed library.
+- `GET /v1/config/catalog` adds `provider_setup` to the gateway list. The planner checks the deployment keys
+  that `deploy/vm/boot.sh` gives it and the gateway. It reports the setting name and whether the key is set,
+  never its value. It uses the gateway's provider ID, since an engine name can point to another provider.
+  A provider without a key stays visible but can't supply new choices or count toward a required kind.
+  **Google Cloud → Model providers** links sysadmins to those keys in Secret Manager.
 - Jobs, coding tiers and classifiers pick from one `allowed` list (`config/ai_models.py`). Older lists and the models
   in use become that list on read. Only the order saved for each job decides what runs. A save, rollback or
   replacement cannot remove the last usable text model, embedding model, voice model or classifier. It cannot
@@ -759,6 +764,19 @@ It posts whenever the evidence gives it a point to make, and must cite that evid
 worker wrote counts as evidence once the run ends. The post lists the changed files the summary names, if any.
 The room checks access again before saving. `jobs.py` recovers missed wakes.
 `agents.py` records dispatch before sending, so a restart cannot buy the same answer twice.
+
+A worker's change to a rules file, an `AGENTS.md` or `CLAUDE.md` in any folder, is a report of its own. It buys at most
+one turn per attempt. Its records come in this order:
+
+- the file the worker changed, or the file Muxxy asked it to write
+- that the repo had no rules file, when Muxxy asked the run to add one
+- each rule Muxxy learned, with the tasks it came from
+- the number of standard rules Muxxy asked it to add
+- the lines of the worker's summary that name a rules file
+
+A run that Muxxy asked to write rules reports when it changes a rules file. An edit through the shell leaves no file
+event, so that run reports once its summary arrives. So does a run that changed a rules file unasked. The architects
+read these records and never the file.
 
 `tools.py` holds the rules for an answer. A note can join a thread only when a speaker there still has a turn left.
 Otherwise the model can open a thread or stay quiet. When a message asks any agent, the answer must name its speaker.
@@ -4539,6 +4557,9 @@ Every run on a repo but the security review gets the repo's `AGENTS.md` files in
   or CLAUDE.md the run read, under one heading. It leaves out any the file's own rules contradict. Muxxy gives them
   again to each later run of that task. Muxxy then keeps or removes each as it does a learned rule, and the goal of
   the task that added it pays for the check.
+- `guidance_write_asked` records what Muxxy asks a run to write: the file, whether the repo had none, each learned
+  rule with the tasks it came from, and the standard rules. When it can't be recorded, the run is still asked and the
+  worker logs a warning. Chatroom reads it to say which rules a change to the file came from.
 - An hourly pass, `repo lessons`, learns once a day per repo. It sends the `lessons` model the day's evidence:
   review findings the next round judged fixed, findings a person dismissed (which the repo does not want), checks
   that failed and then passed after a fix, with the end of the failed job's log, and a person's messages to running
@@ -5380,7 +5401,7 @@ and the Task Manager wake for a goal change that changes its status. An event th
 | A goal changes or is met | `goal_changed`, `goal_met` | The goal turn starts a goal that waited on it. On `goal_changed`, the Task Manager holds or moves its tasks. | The goal's owner, in Needs you. The goal's owner, once, for their first goal met. The goal's owner, when a sysadmin stopped it. |
 | A goal starts or stops watching a label | `goal_watch_set` | The label watch looks for the label's new issues. | The goal's owner, in Needs you. |
 | A plan is written, reviewed or approved | `plan_updated`, `plan_review_finished`, `plan_approved` | On `plan_updated`, the Chatroom recovery checks for a new approach in the worker's plan. An approval makes the plan's tasks in the same request. | The goal's owner, in Needs you. |
-| A run reports work or ends | `issue_planned`, `plan_summarized`, `file_changed`, `review_submitted`, `pull_request_summary`, `attempt_finished` | The Chatroom recovery checks for new evidence the goal owner's architects can discuss. | Nobody. |
+| A run reports work or ends | `issue_planned`, `plan_summarized`, `guidance_write_asked`, `file_changed`, `review_submitted`, `pull_request_summary`, `attempt_finished` | The Chatroom recovery checks for new evidence the goal owner's architects can discuss. | Nobody. |
 | A change to Muxxy waits for approval, is approved or is sent back | `approval_waits`, `approval_given`, `approval_sent_back` | An answer moves the change in the same request. | Whoever may approve it, or its author once it is sent back, in Needs you. |
 | A sysadmin saves the configuration | `config_changed` | The tracker sign-in check tries Muxxy's sign-in to each issue tracker. The label watch looks for new issues at the pace now set. The Task Manager decides each open task by what was saved. The server plan looks again. | Nobody. |
 | The gateway's model list changes | `model_catalog_changed` | The planner checks the models in use against the new list. | Nobody. |

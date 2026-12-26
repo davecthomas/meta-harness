@@ -153,6 +153,7 @@ ROWS = (
         (
             "issue_planned",
             "plan_summarized",
+            "guidance_write_asked",
             "file_changed",
             "review_submitted",
             "pull_request_summary",

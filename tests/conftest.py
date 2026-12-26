@@ -128,12 +128,26 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
 
 @pytest.fixture
 def model_catalog(monkeypatch: pytest.MonkeyPatch) -> Any:
-    """A subset of Gateway 3.3.0's offline export, without unrelated models or detailed pricing."""
+    """A subset of Gateway 3.3.0's offline export, with the deployment's providers set up."""
     from meta_harness.config import catalog
 
+    for setting in catalog.PROVIDER_KEYS.values():
+        monkeypatch.setenv(setting.name, "test-provider-key")
     kept = catalog.parse(json.loads((Path(__file__).parent / "config/gateway_catalog.json").read_text()))
     monkeypatch.setattr(catalog, "current", lambda conn=None: kept)
     return kept
+
+
+@pytest.fixture
+def extra_model_providers(monkeypatch: pytest.MonkeyPatch, model_catalog: Any) -> None:
+    """Simulate a deployment with extra providers to test their classifier and embedding rules."""
+    from meta_harness import environment
+    from meta_harness.config import catalog
+
+    for provider in ("bedrock", "openai-compatible", "voyage"):
+        monkeypatch.setitem(
+            catalog.PROVIDER_KEYS, provider, environment.Setting("TEST_PROVIDER_KEY", "test", secret=True)
+        )
 
 
 @pytest.fixture(autouse=True)

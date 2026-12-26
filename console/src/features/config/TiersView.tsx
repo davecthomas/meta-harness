@@ -4,7 +4,8 @@ import { InlineField } from "../../components/InlineField";
 import { Facts, SubTitle } from "../../components/ui";
 import { useState } from "react";
 import { ClassifierFields, type ClassifierList } from "./ClassifierFields";
-import { ModelField } from "./ModelField";
+import { AddModel, ModelField } from "./ModelField";
+import { useCatalogModels, useFallbackLocks } from "./ModelSelection";
 import { CODING_HELP, ModelHelp, modelLabel } from "./ModelHelp";
 import { changed, Reasons, stageOptional, type Staging } from "./ConfigViews";
 import { RemovedRows } from "./RemovedRows";
@@ -52,6 +53,13 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
     { ...(typeof classifier.engine === "string" ? { engine: classifier.engine } : {}), ...(typeof classifier.model === "string" ? { model: classifier.model } : {}) },
     ...fallbacks,
   ];
+  const named = tried.map(({ engine, model }) => model ? `${engine}:${model}` : engine);
+  const locks = useFallbackLocks(named[1]);
+  const catalog = useCatalogModels();
+  const used = new Set(named.map((name) => catalog.get(name)?.provider).filter(Boolean));
+  const alternatives = classifiers?.engines?.flatMap(({ engine, models, allowDefault }) => [
+    ...(allowDefault ? [engine] : []), ...models.map((model) => `${engine}:${model}`),
+  ]).filter((name) => !used.has(catalog.get(name)?.provider)) ?? null;
   // Writes the list back: its first as the classifier's engine and model, the rest as its fallbacks. The
   // classifier's own settings (confidence, timeout) stay with the classifier whichever model is first.
   const stageTried = (next: Record<string, any>[]) => {
@@ -107,6 +115,7 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
                     engine={typeof t.engine === "string" ? t.engine : ""}
                     model={typeof t.model === "string" ? t.model : ""}
                     list={classifiers ?? { engines: null, error: null }}
+                    requireEngine={tried.length > 1}
                     engineChanged={changed(s, pathOf(i, "engine"))}
                     modelChanged={changed(s, pathOf(i, "model"))}
                     readOnly={s.readOnly}
@@ -115,19 +124,21 @@ export function TiersView({ staging: s, profiles, models, classifiers }: { stagi
                   />
                   {!s.readOnly && (
                     <Group gap={4} wrap="nowrap">
-                      <Tooltip label="Try it sooner"><ActionIcon variant="default" disabled={i === 0} aria-label={`Move classifier ${i + 1} up`} onClick={() => stageTried(move(tried, i, i - 1))}><IconArrowUp size={14} /></ActionIcon></Tooltip>
-                      <Tooltip label="Try it later"><ActionIcon variant="default" disabled={i === tried.length - 1} aria-label={`Move classifier ${i + 1} down`} onClick={() => stageTried(move(tried, i, i + 1))}><IconArrowDown size={14} /></ActionIcon></Tooltip>
-                      <Tooltip label="Remove it"><ActionIcon variant="default" color="red" disabled={tried.length === 1} aria-label={`Remove classifier ${i + 1}`} onClick={() => stageTried(tried.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon></Tooltip>
+                      <Tooltip label="Try it sooner"><ActionIcon variant="default" disabled={i === 0 || locks(i).up} aria-label={`Move classifier ${i + 1} up`} onClick={() => stageTried(move(tried, i, i - 1))}><IconArrowUp size={14} /></ActionIcon></Tooltip>
+                      <Tooltip label="Try it later"><ActionIcon variant="default" disabled={i === tried.length - 1 || locks(i).downOrRemove} aria-label={`Move classifier ${i + 1} down`} onClick={() => stageTried(move(tried, i, i + 1))}><IconArrowDown size={14} /></ActionIcon></Tooltip>
+                      <Tooltip label="Remove it"><ActionIcon variant="default" color="red" disabled={tried.length === 1 || locks(i).downOrRemove} aria-label={`Remove classifier ${i + 1}`} onClick={() => stageTried(tried.filter((_, j) => j !== i))}><IconTrash size={14} /></ActionIcon></Tooltip>
                     </Group>
                   )}
                 </Group>
               ))}
               <Group gap="md" wrap="wrap" align="center">
                 {!s.readOnly && (
-                  <Button variant="default" size="xs" leftSection={<IconPlus size={14} />} onClick={() => stageTried([...tried, {}])}>
-                    Add a classifier
-                  </Button>
+                  <AddModel label="Add a classifier" models={alternatives} assigned={named} onAdd={(name) => {
+                    const [engine, ...parts] = name.split(":");
+                    stageTried([...tried, parts.length ? { engine, model: parts.join(":") } : { engine }]);
+                  }} />
                 )}
+                {!s.readOnly && alternatives?.length === 0 && <Text size="sm">Allow a classifier from another provider first.</Text>}
                 <Group gap={6} wrap="nowrap">
                   <Text size="xs" c="dimmed">Confidence at least</Text>
                   <InlineField kind="number" label="Classifier minimum confidence" value={classifier.min_confidence ?? null} min={0} max={1} step={0.05} decimalScale={2} allowEmpty empty="any" changed={changed(s, ["classifier", "min_confidence"])} readOnly={s.readOnly} onCommit={(v) => { const next = { ...classifier }; if (v === null || v === undefined) delete next.min_confidence; else next.min_confidence = v; s.stage(["classifier"], Object.keys(next).length ? next : undefined); }} />
@@ -201,6 +212,7 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
     onRemoved?.(tier, index);
   };
   const candidates: string[] = tier.models ?? [];
+  const locks = useFallbackLocks(splitCandidate(String(candidates[1] ?? "")).model);
   const path = ["tiers", index];
   const setCandidates = (next: string[]) => s.stage([...path, "models"], next);
   const original: string[] = getIn(s.original, [...path, "models"]) ?? [];
@@ -348,9 +360,9 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
                 </div>
                 {!s.readOnly && (
                   <Group gap={0} wrap="nowrap" ml="auto">
-                    <ActionIcon variant="subtle" color="gray" aria-label={`Move ${where} up`} disabled={i === 0} onClick={() => setCandidates(move(candidates, i, i - 1))}><IconArrowUp size={16} /></ActionIcon>
-                    <ActionIcon variant="subtle" color="gray" aria-label={`Move ${where} down`} disabled={i === candidates.length - 1} onClick={() => setCandidates(move(candidates, i, i + 1))}><IconArrowDown size={16} /></ActionIcon>
-                    <ActionIcon variant="subtle" color="red" aria-label={`Remove ${where}`} onClick={() => removeCandidate(i)}><IconTrash size={16} /></ActionIcon>
+                    <ActionIcon variant="subtle" color="gray" aria-label={`Move ${where} up`} disabled={i === 0 || locks(i).up} onClick={() => setCandidates(move(candidates, i, i - 1))}><IconArrowUp size={16} /></ActionIcon>
+                    <ActionIcon variant="subtle" color="gray" aria-label={`Move ${where} down`} disabled={i === candidates.length - 1 || locks(i).downOrRemove} onClick={() => setCandidates(move(candidates, i, i + 1))}><IconArrowDown size={16} /></ActionIcon>
+                    <ActionIcon variant="subtle" color="red" aria-label={`Remove ${where}`} disabled={locks(i).downOrRemove} onClick={() => removeCandidate(i)}><IconTrash size={16} /></ActionIcon>
                   </Group>
                 )}
               </Group>
@@ -364,9 +376,10 @@ function TierCard({ staging: s, tier, index, count, profiles, models, onRemoved 
       </Stack>
       {!s.readOnly && (
         <Group mt="sm">
-          <Button size="xs" variant="light" leftSection={<IconPlus size={14} />} onClick={() => setCandidates([...candidates, joinCandidate(profiles[0] ?? "", "")])}>
-            Add a coding model to {tier.name}
-          </Button>
+          <AddModel label={`Add a coding model to ${tier.name}`} models={profiles.length ? models : []}
+            onAdd={(model) => setCandidates([...candidates, joinCandidate(profiles[0], model)])} />
+          {!profiles.length && <Text size="sm">Add a profile first.</Text>}
+          {!candidates.length && models?.length === 0 && <Text size="sm">Allow a text model with a verified output limit first.</Text>}
         </Group>
       )}
       <Stack mt="sm" gap={4}>
