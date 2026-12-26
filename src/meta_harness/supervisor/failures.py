@@ -902,7 +902,7 @@ def from_words(reason: str | None) -> Read:
     else:
         kind = TRANSIENT if transient else PERMANENT
     # A permission a person gives is what the failure is, whatever system words it also carries: the Task Manager
-    # asks for it, so no card may say a system stopped answering (docs/specs/needs-one-place.md, part 4).
+    # asks for it, so no card may say a system stopped answering.
     diagnosis = named[0] if named and not permission else ""
     if permission:
         lift = PERMISSION_LIFTS[permission]

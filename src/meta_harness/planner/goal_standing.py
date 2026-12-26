@@ -4,7 +4,7 @@ A goal's status says what a person set it to, or what the planner found. It does
 getting anywhere. This reads that from two things, each decided in one place: whether any of its current tasks
 moves (`actions.moving`, the rule the goal's needs use too) and what it needs from a person (the needs list,
 planner/needs.py). So the goal's banner and its list of needs never disagree: the banner says the goal waits on
-you exactly when nothing moves and the list asks for something (docs/specs/needs-one-place.md, "One decider").
+you exactly when nothing moves and the list asks for something.
 """
 
 from dataclasses import dataclass

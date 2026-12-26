@@ -57,7 +57,7 @@ meets.
   `talk_tools.meant` reads them from the person's own goals or tasks, as the goal list and the task list serve
   them. The skill tells Muxxy to use them for "latest", "last", "newest", "just made" and the like. The
   question before a change reads back the title it found, so a person hears which goal Muxxy means.
-- **A question that is a POST.** An entry marked `question` (`voice-routes-declared.md`), such as drafting a
+- **A question that is a POST.** An entry marked `question` (`src/meta_harness/spoken.py`), such as drafting a
   goal from a spec, is called with `ask` whatever its method, since it saves nothing.
 - **The checks before `do`** are today's checks for a command (the "What the person tells Muxxy to do" table
   in the design doc), applied to routes:

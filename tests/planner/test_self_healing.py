@@ -1,5 +1,5 @@
 """The Self-healing system: New goal's card starts the goal that watches System health's label and fixes each
-issue it files (docs/specs/system-health-label-watch.md; planner/self_healing.py)."""
+issue it files (planner/self_healing.py)."""
 
 import asyncio
 import dataclasses

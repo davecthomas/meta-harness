@@ -1,5 +1,4 @@
-"""The Self-healing system: the goal that watches System health's label and fixes each issue System health files
-(docs/specs/system-health-label-watch.md).
+"""The Self-healing system: the goal that watches System health's label and fixes each issue System health files.
 
     GET /v1/sysadmin/self-healing   what New goal's "Self-healing system" card sets, and the open goal that
                                     watches the label, for the card and the System health tab's Fixing row

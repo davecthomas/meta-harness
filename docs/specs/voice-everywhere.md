@@ -6,16 +6,15 @@ would say for it. When a person speaks, Muxxy matches their words against those 
 page they mean, and calls it as them. Muxxy knows whether the person is a sysadmin, so it never offers what they
 can't use, and it tells them so when they ask for it.
 
-Nine specs build it. Each row links to one, in the order to build them.
+Eight specs build it. Each row links to one, in the order to build them.
 
 | Spec | What it adds | Needs first |
 |---|---|---|
-| [Every route says what it does](voice-routes-declared.md) | How a route declares its words and phrases, `GET /v1/spoken` on each service, and the test that finds a route with none | Nothing |
-| [The planner's goal routes say what they do](voice-routes-planner.md) | The words and phrases for the routes in `planner/service.py` | Every route says what it does |
-| [The planner's goal, plan and issue parts say what they do](voice-routes-planner-parts.md) | The same for the planner's modules about goals, plans and issues | Every route says what it does |
-| [The planner's people, keys and health routes say what they do](voice-routes-planner-admin.md) | The same for the planner's modules about people, keys, costs and System health | Every route says what it does |
-| [The task service and the other services say what they do](voice-routes-tasks.md) | The same for the task service, the scheduler, the event service and the edge | Every route says what it does |
-| [Muxxy finds what the person means](voice-find.md) | The catalog of routes and pages, the `find` tool, and the person's role in Muxxy's instructions | Every route says what it does |
+| [The planner's goal routes say what they do](voice-routes-planner.md) | The words and phrases for the routes in `planner/service.py` | Nothing |
+| [The planner's goal, plan and issue parts say what they do](voice-routes-planner-parts.md) | The same for the planner's modules about goals, plans and issues | Nothing |
+| [The planner's people, keys and health routes say what they do](voice-routes-planner-admin.md) | The same for the planner's modules about people, keys, costs and System health | Nothing |
+| [The task service and the other services say what they do](voice-routes-tasks.md) | The same for the task service, the scheduler, the event service and the edge | Nothing |
+| [Muxxy finds what the person means](voice-find.md) | The catalog of routes and pages, the `find` tool, and the person's role in Muxxy's instructions | Nothing |
 | [Muxxy asks, does and opens through the API](voice-ask-do-open.md) | The `ask`, `do` and `open` tools, which call a route or open a page as the person | Muxxy finds what the person means |
 | [Every page says what it shows](voice-pages.md) | Words and phrases for each page and tab, and the console's side of `open` and `changed` | Muxxy asks, does and opens through the API |
 | [Muxxy stops running the console's commands](voice-run-retired.md) | Removes the `run` tool and the console's `commands` frame, once every command's route is spoken | The four route specs, and every page says what it shows |
@@ -51,7 +50,7 @@ described too, so one description serves both.
 ## How it works
 
 1. **Each route says what it does.** A route a person can call declares one sentence (`says`), three to six
-   phrases a person would say for it, and the inputs a person can give it by voice (`voice-routes-declared.md`).
+   phrases a person would say for it, and the inputs a person can give it by voice (`src/meta_harness/spoken.py`).
    A route that a person shouldn't use by voice, such as signing in, says why instead.
 2. **Each page says what it shows.** Each console page and tab declares the same: a sentence and phrases
    (`voice-pages.md`).
@@ -125,7 +124,7 @@ Muxxy understood.
   - `issues`: keys such as VL-1523, given the tracker's prefix;
   - `repos`: several repos;
   - a `choice` labeled with the words people use, such as Chill, Standard, Assertive and YOLO
-    (`voice-routes-declared.md`).
+    (`src/meta_harness/spoken.py`).
 - A goal or a task can be named by when it started or was created: "the most recent goal", "the goal I just
   made" (`voice-ask-do-open.md`).
 

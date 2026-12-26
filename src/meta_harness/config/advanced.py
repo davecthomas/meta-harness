@@ -452,7 +452,7 @@ SETTINGS: dict[str, Setting] = {
             type=WHOLE_NUMBER,
             label="Turns before a stronger model takes over",
             # 50: of the standard tier's finished runs from 2026-11-15 to 2026-12-21, 99% were done by turn 54, and
-            # every run that hit its 80-turn limit was still going here (docs/specs/run-step-up.md).
+            # every run that hit its 80-turn limit was still going here.
             default=_constant(50),
             source="constant",
             least=Decimal(0),
@@ -920,9 +920,9 @@ def _said_default(setting: Setting, default: Any) -> str:
     return json.dumps(default, default=str)
 
 
-# How a message that names a setting says a sysadmin can change it, before the field's name (rule 11 of
-# docs/specs/advanced-settings.md): every message the server writes about a setting says "A sysadmin can raise" or
-# "A sysadmin can turn on" with the field's name, or the same words inside a sentence.
+# How a message that names a setting says a sysadmin can change it, before the field's name: every message the server
+# writes about a setting says "A sysadmin can raise" or "A sysadmin can turn on" with the field's name, or the same
+# words inside a sentence.
 CAN_CHANGE = ("sysadmin can raise ", "sysadmin can turn on ")
 
 

@@ -1,5 +1,4 @@
-"""What a person or Muxxy may do next with a stopped task (docs/specs/actions-that-fix-the-cause.md, The table and
-Before any step).
+"""What a person or Muxxy may do next with a stopped task.
 
 `offered` is pure: it takes the stop that stands and what was read about the task (stop_steps/facts.py), and reads
 nothing. The row of the table says which steps act on what stopped the task. The rules here then leave out each step
