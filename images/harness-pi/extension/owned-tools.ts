@@ -40,6 +40,8 @@ export const PLANNING_TOOLS = ["plan_issue", "plan_summary"] as const;
 export const NOTE_LIMIT = 300;
 const NOTE_INSTRUCTIONS =
 	" If you made a design choice, found a surprise or have a question worth keeping, add a chat note. " +
+	"The repository's AGENTS.md or CLAUDE.md is worth a note too: when your work changes it, goes against a rule there, " +
+	"was decided by one or goes past what it covers, name the rule and say why. " +
 	"Say what happened and why it matters. Skip routine progress. Send at most one note in a run. Never make another call just to send a note.";
 
 /**

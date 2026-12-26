@@ -244,6 +244,8 @@ function checkNoteOffer(request: FakeGateway["requests"][number], ...noteTools: 
 		assert.ok(!tool.input_schema.required?.includes("chat_note"));
 		assert.ok(tool.description.endsWith(
 			"If you made a design choice, found a surprise or have a question worth keeping, add a chat note. " +
+			"The repository's AGENTS.md or CLAUDE.md is worth a note too: when your work changes it, goes against a rule there, " +
+			"was decided by one or goes past what it covers, name the rule and say why. " +
 			"Say what happened and why it matters. Skip routine progress. Send at most one note in a run. Never make another call just to send a note.",
 		));
 	}
