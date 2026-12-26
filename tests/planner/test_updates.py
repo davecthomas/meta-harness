@@ -5,6 +5,7 @@ model is a fake writer, or a mock HTTP Gateway: no model is called.
 """
 
 from types import SimpleNamespace
+from datetime import UTC, datetime
 import logging
 import asyncio
 import time
@@ -14,15 +15,17 @@ import json
 import httpx
 import pytest
 
-from meta_harness import ai, prompts, work
+from meta_harness import ai, prompts, remote, retrying, spend, work
 from fastapi.testclient import TestClient
 
 from meta_harness import said as plain_words
 from meta_harness import db
 from meta_harness.config import kinds
+from meta_harness.costs import call_source, model_source
 from meta_harness.planner import planning, store, updates
 from meta_harness.planner.service import create_app
 
+from costs.test_costs import Events as CostEvents
 from .test_goal_changes_waiting import OFF, python_clock_off
 from .test_planner import OPERATOR, Events, FakeTasks, _no_title, migrated, registry  # noqa: F401
 from .test_planning import WritingTracker, _feature, _planned, draft
@@ -637,6 +640,73 @@ def test_an_update_that_wrongly_says_done_is_written_again_once_and_never_posted
     # Twice wrong: the update is written from the facts, never shown as an error.
     plain = asyncio.run(updates.write(goal, tasks, events, insists, asked=True))
     assert plain["headline"] == "1 issue still open."
+
+
+@pytest.fixture
+def costs_of_an_update(world, at_once, monkeypatch):
+    """Writes an update of a goal that has an issue open, through a gateway that answers from two lists: the drafts,
+    each with its cost, and what becomes of each rewrite the writing pass asks for. Answers what the Costs page then
+    shows, each cost's kind and activity with its dollars, once every source has been harvested twice."""
+    client, events, tasks, _ = world
+    goal = _feature(client)
+    real = updates.facts
+
+    def one_open(*args, **more):
+        found = real(*args, **more)
+        found["goal"]["open_issues"] = 1
+        return found
+
+    async def no_wait(seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(updates, "facts", one_open)
+    monkeypatch.setattr(retrying, "_async_sleep", no_wait)
+    monkeypatch.setattr(spend, "ledger", spend.Ledger())
+    monkeypatch.setenv("GATEWAY_URL", "http://gateway.test")
+    monkeypatch.setenv("GATEWAY_API_KEY", "gw")
+
+    def write(drafts: list[tuple[str, str, str]], rewrites: list[httpx.Response]) -> list[tuple[str, str, str]]:
+        def gateway(request: httpx.Request) -> httpx.Response:
+            if "headline" not in json.loads(request.content)["response_schema"]["properties"]:
+                return rewrites.pop(0)
+            headline, body, usd = drafts.pop(0)
+            data = {"headline": headline, "body": body, "needs_you": [], "next": ""}
+            return httpx.Response(200, json={"data": data, "finish_reason": "complete", "usd_total": usd})
+
+        monkeypatch.setattr(remote, "_Upgrades", lambda proxy=None: httpx.MockTransport(gateway))
+        since, sent = datetime.now(UTC), len(events.events)
+        with work.Work.for_deployment("a test").on(goal["id"]).run():
+            asyncio.run(updates.write(goal, tasks, events, asked=True))
+        assert not drafts and not rewrites, "every answer was asked for"
+        log = CostEvents()
+        for event_type, payload, *_ in events.events[sent:]:
+            log.add(event_type, payload, time_utc=datetime.now(UTC).isoformat())
+        assert [event["event_type"] for event in log.events] == ["goal_update_written"]
+        with db.connect(autocommit=True) as conn:
+            for table in ("daily_cost", "harvest", "counted_event"):
+                conn.execute(f"DELETE FROM costs.{table}")
+            for _ in range(2):
+                model_source.harvest(conn, log, lambda _: None, lambda _: None, since=since)
+                call_source.harvest(conn, since, lambda _: None, lambda _: None)
+            return conn.execute(
+                "SELECT item, activity, usd::text FROM costs.daily_cost WHERE goal_id = %s ORDER BY item", (goal["id"],)
+            ).fetchall()
+
+    return write
+
+
+def test_an_update_written_twice_costs_both_calls(costs_of_an_update):
+    """The event holds what the second call cost. The first, whose draft wrongly said the goal was done, is on none."""
+    wrong, right = "All tasks merged, goal done.", "One task left."
+    shown = costs_of_an_update([(wrong, "It waits on you.", "0.03"), (right, "It waits on you.", "0.02")], [])
+    assert shown == [("planning", "report", "0.050000")]
+
+
+def test_a_failed_rewrite_of_an_update_is_a_writing_cost(costs_of_an_update):
+    slop = "This is a pivotal testament to the robust landscape, and it underscores a seamless tapestry."
+    failed = [httpx.Response(400, json={"error": "bad_request", "usd_total": "0.004"}) for _ in range(2)]
+    shown = costs_of_an_update([("One task left.", slop, "0.02")], failed)
+    assert shown == [("planning", "report", "0.020000"), ("writing", "clean_up", "0.008000")]
 
 
 def test_the_facts_count_a_split_issues_parts_and_not_the_split_issue():

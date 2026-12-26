@@ -1,33 +1,36 @@
 """Model cost, harvested from the events that record it.
 
 A run's cost is its `attempt_finished` event: what the run's grant counted, the figure every other total in
-the meta-harness uses. The planner's own model calls are `goal_drafted`, `goal_titled`, `issue_sized`,
-`issue_fix_drafted` (a goal's, counted as planning), a goal's `narrative_written` and `next_steps_written`
-(counted as narratives) and the
-Overview's `overview_report_written` and `overview_question_answered`, which belong to no goal, and the writing pass's rewrites are `writing_checked`, a task's or, for a plan's issue, a goal's. Each harvest reads
-the events after the position the last one reached, and saves their costs with the new position in one
-transaction, so an event is counted once however a harvest ends.
+the meta-harness uses. The router's classifier is `task_routed`. Each harvest reads the events after the position the
+last one reached, and saves their costs with the new position in one transaction, so an event is counted once however
+a harvest ends.
+
+Muxxy's own model calls count from their rows (call_source.py). The other events here, such as `issue_sized`, each hold
+what one of those calls cost, and count for a call saved before `call_source.counted_from` alone. They can go, with
+`_before_the_rows`, once every event from before the hour after that moment is counted.
 
 The same events fill the hourly table under a harvest of their own, HOURS, with its own position: it began at the
 first event, so the hours of every cost counted before the table existed are there too.
 """
 
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Callable
 
 import psycopg
 
-from meta_harness import goal_repos, local_repos
+from meta_harness import goal_repos, local_repos, spend
 from meta_harness.costs import activity, store
 from meta_harness.costs.store import Cost
 
 SOURCE = "model"
 # The harvest of the same events into the hourly table: its own position and counted events, the same costs.
 HOURS = "model_hours"
+# The event that holds what a run cost.
+RUN_ENDED = "attempt_finished"
 EVENT_TYPES = (
-    "attempt_finished,goal_drafted,goal_titled,goal_update_written,issue_sized,plan_fixes_assessed,"
+    f"{RUN_ENDED},goal_drafted,goal_titled,goal_update_written,issue_sized,plan_fixes_assessed,"
     "failure_diagnosed,split_drafted,task_names_written,writing_checked,overview_report_written,"
     "overview_question_answered,issue_fix_drafted,next_steps_written,narrative_written"
 )
@@ -42,6 +45,8 @@ ROUTED = "task_routed"
 ROUTES = "model_routes"
 ROUTE_HOURS = "model_route_hours"
 PAGE = 2000
+# How long after its call an event can come and still be matched with the call's row (`_before_the_rows`).
+LATE = timedelta(hours=1)
 # The kind of cost a writing pass's rewrite is.
 WRITING = "writing"
 
@@ -80,22 +85,37 @@ def _day(event: dict) -> date:
     return _at(event).date()
 
 
+def _before_the_rows(conn: psycopg.Connection, event: dict, usd: Decimal, since: datetime | None) -> bool:
+    """Whether a call whose cost an event holds was saved before the rows count (`since`), so it counts here. An event
+    comes after its call, so one from before then is of a call from before then. For an event from the hour after, the
+    call's row says: the newest one saved before the event for that type of event and that cost."""
+    at = _at(event)
+    if since is None or at < since:
+        return True
+    if at >= since + LATE:
+        return False
+    called = spend.saved_at(conn, event["event_type"], usd, at - LATE, at)
+    return called is not None and called < since
+
+
 def harvest(
     conn: psycopg.Connection,
     events: Any,
     task: Callable[[str], dict | None],
     goal: Callable[[str], dict | None],
     hourly: bool = False,
+    since: datetime | None = None,
 ) -> int:
     """Harvest every model cost recorded since the last harvest. task and goal read one by id, or None when
-    it is gone. hourly: into the hourly table, as the HOURS harvest. Returns how many events were counted,
-    those of the router's classifier calls included."""
+    it is gone. hourly: into the hourly table, as the HOURS harvest. since: when Muxxy's own calls began to count from
+    their rows (call_source.counted_from), None before they have. Returns how many new events were read, those of the
+    router's classifier calls included."""
     name, routes = (HOURS, ROUTE_HOURS) if hourly else (SOURCE, ROUTES)
     counted = 0
     for source, types in ((name, EVENT_TYPES), (routes, ROUTED)):
         with conn.transaction():
             store.lock(conn, source)
-            counted += _harvest(conn, events, task, goal, source, types, hourly)
+            counted += _harvest(conn, events, task, goal, source, types, hourly, since)
     return counted
 
 
@@ -107,6 +127,7 @@ def _harvest(
     name: str,
     types: str,
     hourly: bool,
+    since: datetime | None,
 ) -> int:
     counted = 0
     # The position is read under the source's lock, in the transaction that adds. Reading starts a margin
@@ -127,7 +148,7 @@ def _harvest(
         costs = []
         for event in found:
             payload = event.get("payload") or {}
-            if event["event_type"] == "attempt_finished":
+            if event["event_type"] == RUN_ENDED:
                 usd = Decimal(str(payload.get("spent_usd") or 0))
                 spec = task(event.get("task_id") or "") or {}
                 owner = goal(spec.get("goal_id") or "") or {}
@@ -205,12 +226,14 @@ def _harvest(
                     engine=engine,
                     operator=owner.get("created_by") or event.get("actor") or "",
                 )
-            if usd:
+            leaves_no_row = event["event_type"] in (RUN_ENDED, ROUTED)
+            if usd and (leaves_no_row or _before_the_rows(conn, event, usd, since)):
                 costs.append(cost)
             # An update's or a report's own writing pass rides on its event: the rewrite's cost is a writing cost,
             # of the update's goal.
             passed = payload.get("writing") if event["event_type"] in CARRIES_WRITING else None
-            if isinstance(passed, dict) and (rewrite_usd := Decimal(str(passed.get("usd_cost") or 0))):
+            rewrite_usd = Decimal(str(passed.get("usd_cost") or 0)) if isinstance(passed, dict) else Decimal(0)
+            if passed and rewrite_usd and _before_the_rows(conn, event, rewrite_usd, since):
                 engine, model = model_of(str(passed.get("model") or ""))
                 costs.append(
                     replace(

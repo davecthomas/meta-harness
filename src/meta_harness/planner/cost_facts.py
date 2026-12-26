@@ -1,6 +1,6 @@
 """What the cost service asks of the planner about each task: its issue's labels and its pull request's outcome.
 
-Costs are recorded by task (costs/model_source.py), but a label or an outcome is not a cost's: an issue is
+Costs are recorded by task (costs/store.py), but a label or an outcome is not a cost's: an issue is
 relabeled and a pull request merges long after its runs cost what they cost. So they are looked up when costs
 are asked for, never stored on a cost row: the labels from the planner's own issue links, which each sweep
 refreshes (sweep.py), and the outcome from the own events of the pull request the task holds now,

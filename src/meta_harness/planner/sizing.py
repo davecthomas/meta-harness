@@ -161,9 +161,9 @@ Sizer = Callable[[Issue], Awaitable[Sized | None]]
 
 
 def emit_sized(events: Events, ref: str, goal_id: str, sized: Sized, task_id: str | None = None) -> None:
-    """Records a sizing the model answered as `issue_sized`, the event the cost harvest counts its cost from
-    (costs/model_source.py). The sweep, a plan's drafts and Fix with AI each call it once the sizer answers,
-    whether or not the issue is still the goal's: the call was paid for either way.
+    """Records a sizing the model answered as `issue_sized`, with what it cost. The sweep, a plan's drafts and Fix with
+    AI each call it once the sizer answers, whether or not the issue is still the goal's: the call was paid for either
+    way.
 
     Each paid sizing is an event of its own. Its id holds when it was recorded (stable_event_id's since), so a
     sizing done again, after a planner restart or once the issue was taken in again, is not dropped as a copy

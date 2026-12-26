@@ -12,7 +12,7 @@ The draft reads the issue's text, its sizing, the paths the goal's other issues 
 repo registry's default checks, and the repo's files nearest the issue's words, and answers each part as the text of
 a section (completing.complete, which the issue builder drafts with too). Its model and limits are
 config/planner.json's `issue_fixing`; the call is recorded as `issue_fix_drafted` with its cost, a planning cost of
-the goal (costs/model_source.py).
+the goal (costs/call_source.py).
 
 When the goal's plan added checks or paths to the issue that it does not hold yet (`plan_view.added`), fix-draft
 offers those first with no model call, and asks the model only for the parts they leave. A path the model drafts that

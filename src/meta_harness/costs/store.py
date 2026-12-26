@@ -62,9 +62,8 @@ class Cost:
 
     def hour_values(self) -> tuple:
         """The row of the hourly table: the start of the hour it was spent in, in place of its day. A cost with no
-        time is now's when its day is today, else its day's first hour, so it stays in its day."""
-        now = datetime.now(UTC)
-        at = self.at or (now if self.day == now.date() else datetime.combine(self.day, datetime.min.time()))
+        time is its day's first hour's, so it stays in its day."""
+        at = self.at or datetime.combine(self.day, datetime.min.time())
         at = at if at.tzinfo else at.replace(tzinfo=UTC)
         return (at.replace(minute=0, second=0, microsecond=0), *self.values()[1:])
 
@@ -126,16 +125,6 @@ def add(conn: psycopg.Connection, source: str, costs: list[Cost], upto: int, hou
             "(SELECT position FROM costs.harvest WHERE source = %s) - %s",
             (source, source, MARGIN),
         )
-
-
-def record(conn: psycopg.Connection, costs: list[Cost]) -> None:
-    """Add costs a service knows at the moment it spends them, such as a model call no event records. No
-    harvest position moves: these costs come from no harvested source, so nothing counts them again. Each goes to
-    its hour too, the hour it was spent in, or now's."""
-    with conn.transaction():
-        for cost in costs:
-            _insert(conn, cost)
-            _insert(conn, cost, hourly=True)
 
 
 def replace(conn: psycopg.Connection, source: str, first: date, last: date, costs: list[Cost]) -> None:
