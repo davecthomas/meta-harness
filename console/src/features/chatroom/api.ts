@@ -69,6 +69,8 @@ export interface Entry {
   ask: number | null;
   pair: Pair | null;
   reply_state: string | null;
+  // The agent who answers, once it is known.
+  reply_seat?: number | null;
   task_id: string | null;
   source_role: "planner" | "plan reviewer" | "document reviewer" | "worker" | "reviewer" | null;
   note_type: string | null;
@@ -116,6 +118,8 @@ interface Post {
   why?: string;
   replaces_id?: string;
   ask?: number;
+  // One reply from any agent.
+  ask_any?: boolean;
 }
 
 interface Decision {

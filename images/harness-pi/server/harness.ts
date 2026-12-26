@@ -359,9 +359,12 @@ export class Harness {
 		this.context = { grantKey: request.grant_key, cacheKey: request.harness_session_id, thinking: request.thinking, maxOutputTokens: request.max_output_tokens };
 		const tools = request.profile.tools;
 		if (request.allow_chat_note === true) {
-			if (tools.includes("create_issue") || tools.includes("plan_summary")) this.context.chatNoteTool = "plan_summary";
-			else if (tools.includes("submit_review")) this.context.chatNoteTool = "submit_review";
-			else if (tools.includes("write") || tools.includes("update_plan")) this.context.chatNoteTool = "update_plan";
+			if (tools.includes("create_issue") || tools.includes("plan_summary")) this.context.chatNoteTools = new Set(["plan_summary"]);
+			else if (tools.includes("submit_review")) this.context.chatNoteTools = new Set(["submit_review"]);
+			// Many workers never call update_plan, so a worker's note can also go on the calls that change files.
+			else if (tools.includes("write") || tools.includes("update_plan")) {
+				this.context.chatNoteTools = new Set(["update_plan", ...["edit", "write"].filter((tool) => tools.includes(tool))]);
+			}
 		}
 		this.stepUpTurns = request.step_up_turns;
 		this.track(run, async () => {
@@ -757,7 +760,7 @@ export class Harness {
 			turn.conversation_token = null;
 			const text = input.chat_note;
 			delete input.chat_note;
-			if (this.noteSent || name !== this.context?.chatNoteTool || typeof text !== "string" || text.length > 2 * NOTE_LIMIT) return;
+			if (this.noteSent || !this.context?.chatNoteTools?.has(name) || typeof text !== "string" || text.length > 2 * NOTE_LIMIT) return;
 			// Python's strip also treats the record separators and NEXT LINE as whitespace.
 			if (!/[^\s\u001C-\u001F\u0085]/u.test(text) || Array.from(text).length > NOTE_LIMIT || /[\0\uD800-\uDFFF]/u.test(text)) return;
 			return text;
@@ -849,10 +852,10 @@ export class Harness {
 			case "turn_end": {
 				const message = event.message;
 				if (message.role !== "assistant") return;
-				const selected = this.context?.chatNoteTool;
+				const noteTools = this.context?.chatNoteTools;
 				const note = this.notes.find((text, index) => {
 					const result = event.toolResults[index];
-					return text && result && result.toolName === selected && !result.isError;
+					return text && result && noteTools?.has(result.toolName) && !result.isError;
 				});
 				this.notes = [];
 				if (note) {

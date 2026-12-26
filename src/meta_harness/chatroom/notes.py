@@ -445,20 +445,23 @@ def _items(role: str, sources: list[dict], pr_url: str | None) -> Iterator[repor
         elif role == "worker" and (path := reports.changed_path(event)) and path not in paths:
             paths[path] = event
             yield event, path, path
+    if role != "worker":
+        return
     # A delayed file event can follow the publish. Check the whole path, not a filename
-    # shared by two directories. A fallback summary says nothing beyond the file events.
+    # shared by two directories. An edit made through the shell leaves no file event, so a
+    # summary counts without a path. A fallback summary says nothing beyond the file events.
     for event in sources:
-        if not paths or event["event_type"] != "pull_request_summary":
+        if event["event_type"] != "pull_request_summary":
             continue
         data = event["payload"]
         if data.get("source") != "run" or not data.get("pr_url") or data["pr_url"] != pr_url:
             continue
         text = data.get("text")
-        if not isinstance(text, str):
+        if not isinstance(text, str) or not text.strip():
             continue
-        for path in paths:
-            if re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", text):
-                yield event, path, text
+        named = [path for path in paths if re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", text)]
+        for path in named or [""]:
+            yield event, path, text
 
 
 def _reports(start: str, role: str, sources: list[dict], pr_url: str | None) -> dict[str, list[reports.Item]]:

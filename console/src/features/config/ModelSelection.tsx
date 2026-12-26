@@ -2,15 +2,15 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 import { Alert, Stack } from "@mantine/core";
 import { IconAlertTriangle } from "@tabler/icons-react";
 import { ConfirmDialog } from "../../components/ConfirmButton";
-import type { ModelCatalog } from "./api";
-import { deprecation, modelLabelWithPrice } from "./catalog";
+import type { CatalogModel, ModelCatalog } from "./api";
+import { deprecation } from "./catalog";
 
 type Select = (names: string[], apply: () => void) => void;
 const Selection = createContext<Select>((_, apply) => apply());
-const Labels = createContext<ReadonlyMap<string, string>>(new Map());
+const Models = createContext<ReadonlyMap<string, CatalogModel>>(new Map());
 
-export function useModelLabels(): ReadonlyMap<string, string> {
-  return useContext(Labels);
+export function useCatalogModels(): ReadonlyMap<string, CatalogModel> {
+  return useContext(Models);
 }
 
 export function useModelSelection(): Select {
@@ -20,7 +20,7 @@ export function useModelSelection(): Select {
 // A bulk selection is one draft edit. Ask once, before changing any of it.
 export function ModelSelection({ catalog, children }: { catalog: ModelCatalog | null; children: ReactNode }) {
   const [pending, setPending] = useState<{ models: { name: string; warning: string }[]; apply: () => void } | null>(null);
-  const labels = new Map(catalog?.models.map((model) => [model.name, modelLabelWithPrice(model)]));
+  const byName = new Map(catalog?.models.map((model) => [model.name, model]));
   const select: Select = (names, apply) => {
     const models = catalog?.models.filter((m) => names.includes(m.name)).map((model) => ({
       name: model.default_model ? `${model.name} default: ${model.default_model}` : model.name,
@@ -31,9 +31,9 @@ export function ModelSelection({ catalog, children }: { catalog: ModelCatalog | 
   };
   return (
     <Selection.Provider value={select}>
-      <Labels.Provider value={labels}>
+      <Models.Provider value={byName}>
         <div className="model-settings">{children}</div>
-      </Labels.Provider>
+      </Models.Provider>
       <ConfirmDialog opened={!!pending} onClose={() => setPending(null)}
         title={pending?.models.length === 1 ? "Select a deprecated model?" : "Select deprecated models?"}
         color="red.8" cancel="Cancel" confirm="Select anyway" onConfirm={() => pending?.apply()}

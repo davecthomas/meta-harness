@@ -1,8 +1,10 @@
 import { Group, Stack, Text } from "@mantine/core";
 import { InlineField } from "../../components/InlineField";
 import { PickedName, Unreadable } from "../../components/PickedName";
-import type { Entry } from "./catalog";
-import { useModelLabels, useModelSelection } from "./ModelSelection";
+import { modelLabelWithPrice, type Entry } from "./catalog";
+import { hasDescription, ModelDescription } from "./ModelDescription";
+import { ModelField } from "./ModelField";
+import { useCatalogModels, useModelSelection } from "./ModelSelection";
 
 export interface ClassifierList {
   engines: { engine: string; models: string[]; allowDefault: boolean }[] | null;
@@ -73,13 +75,18 @@ export function ClassifierFields(props: {
 }) {
   const { engines, error } = props.list;
   const select = useModelSelection();
-  const labels = useModelLabels();
+  const catalog = useCatalogModels();
   const chosen = engines?.find((e) => e.engine.toLowerCase() === props.engine.trim().toLowerCase());
   const engineName = chosen?.engine ?? props.engine;
-  const describe = (model: string) => labels.get(`${engineName}:${model}`) ?? model;
+  const describe = (model: string) => {
+    const row = catalog.get(`${engineName}:${model}`);
+    return row ? modelLabelWithPrice(row) : model;
+  };
   const noEngine = !props.engine.trim();
   const models = engines === null ? null : chosen?.models ?? [];
-  const defaultLabel = chosen?.allowDefault ? labels.get(engineName) : undefined;
+  const defaultModel = chosen?.allowDefault ? catalog.get(engineName) : undefined;
+  const names = (models ?? []).map((model) => `${engineName}:${model}`);
+  if (chosen?.allowDefault) names.unshift(engineName);
   const pickEngine = (engine: string) => {
     if (routesWithoutClassifier(engine)) return props.onEngine(engine, "");
     // Clearing the engine while the list is read: the library's default engine cannot be listed, so the
@@ -103,8 +110,11 @@ export function ClassifierFields(props: {
             strict
             empty="the default engine"
             known={engines?.map((e) => e.engine) ?? null}
-            said={(engine) => engines?.some((e) => e.engine === engine && e.allowDefault) && labels.has(engine)
-              ? `${engine} · ${labels.get(engine)}` : engine}
+            said={(engine) => {
+              const row = catalog.get(engine);
+              return row && engines?.some((e) => e.engine === engine && e.allowDefault)
+                ? `${engine} · ${modelLabelWithPrice(row)}` : engine;
+            }}
             unreadable={error}
             testId="classifier-engine-unknown"
             changed={props.engineChanged}
@@ -134,8 +144,15 @@ export function ClassifierFields(props: {
               readOnly={props.readOnly}
               onModel={props.onModel}
             />
-          ) : defaultLabel && !props.model && !models?.length ? (
-            <Text size="sm">{defaultLabel}</Text>
+          ) : defaultModel && !props.model && !models?.length ? (
+            <div>
+              <Text size="sm">{modelLabelWithPrice(defaultModel)}</Text>
+              <ModelDescription model={defaultModel} compact />
+            </div>
+          ) : names.some((name) => hasDescription(catalog.get(name))) ? (
+            <ModelField label="Classifier model" models={names} readOnly={props.readOnly} changed={!!props.modelChanged}
+              value={props.model ? `${engineName}:${props.model}` : defaultModel ? engineName : ""}
+              onChange={(name) => props.onModel(name === engineName ? "" : name.slice(engineName.length + 1))} />
           ) : (
             <PickedName
               label="Classifier model"
@@ -144,7 +161,7 @@ export function ClassifierFields(props: {
               value={props.model}
               shown={describe(props.model)}
               said={describe}
-              empty={chosen && !chosen.allowDefault ? "pick a model" : labels.get(engineName) ?? "the engine's default"}
+              empty={chosen && !chosen.allowDefault ? "pick a model" : defaultModel ? modelLabelWithPrice(defaultModel) : "the engine's default"}
               known={models}
               strict
               unreadable={error}

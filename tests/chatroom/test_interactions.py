@@ -109,20 +109,57 @@ def test_one_answer_from_the_named_seat_even_when_the_question_is_sent_twice(
     assert (repo, prompt["seat"], prompt["sources"][0]["text"]) == (REPO, 3, QUESTION["text"])
 
 
+def test_a_plain_message_buys_one_reply_only_when_it_asks_any_agent(
+    client: TestClient, speakers: Room, conn: Connection
+) -> None:
+    plain = {k: v for k, v in QUESTION.items() if k != "ask"}
+    asking = {**plain, "ask_any": True, "request_id": "any"}
+    off = client.post(f"{URL}/entries", json=asking)
+    assert off.status_code == 422 and off.json()["detail"] == store.NO_REPLIES
+    _enable(client, speakers)
+    insight = {**asking, "kind": "insight", "evidence": "Retry test", "why": "Print once."}
+    for refused, says in (({**asking, "ask": 3}, "one agent or any agent"), (insight, "Post a message")):
+        answer = client.post(f"{URL}/entries", json=refused)
+        assert answer.status_code == 422 and says in answer.json()["detail"]
+    assert client.get(f"{URL}/entries").json()["entries"] == []
+    assert client.post(f"{URL}/entries", json=plain).json()["reply_state"] is None
+    assert not speakers.calls
+
+    speakers.answers = [{**REPLY, "seat": 2}]
+    message = client.post(f"{URL}/entries", json=asking).json()
+    assert (message["reply_state"], message["reply_seat"]) == ("pending", None)
+    assert client.post(f"{URL}/entries", json=asking).json()["id"] == message["id"]
+    original, reply = client.get(f"{URL}/entries", params={"thread_of": message["id"]}).json()["entries"]
+    assert (original["reply_state"], original["reply_seat"], reply["seat"]) == ("answered", 2, 2)
+    assert len(speakers.calls) == 1
+    # Only automatic and note turns take a slot.
+    assert conn.execute(
+        "SELECT kind, seat FROM chatroom.chat_turn WHERE owner = %s AND kind <> 'name'", (speakers.owner,)
+    ).fetchall() == [("direct", 2)]
+
+
+@pytest.mark.parametrize(
+    ("answer", "failure"), [(None, "RuntimeError"), ({**REPLY, "text": "Private words?", "ask": 3}, "Rejected (ask)")]
+)
 def test_failed_answer_shows_the_state_without_the_private_error(
-    client: TestClient, speakers: Room, caplog: pytest.LogCaptureFixture
+    client: TestClient, speakers: Room, caplog: pytest.LogCaptureFixture, answer: dict | None, failure: str
 ) -> None:
     _enable(client, speakers)
 
     async def fail() -> None:
-        raise RuntimeError("private model input")
+        raise RuntimeError("Private words?")
 
-    speakers.during = fail
+    if answer:
+        speakers.answers = [answer]
+    else:
+        speakers.during = fail
     assert client.post(f"{URL}/entries", json=QUESTION).status_code == 200
     page = client.get(f"{URL}/entries")
     [question] = page.json()["entries"]
     assert question["reply_state"] == "failed" and len(speakers.calls) == 1
-    assert "private model input" not in page.text + caplog.text
+    assert "Private words?" not in page.text + caplog.text
+    [logged] = [record for record in caplog.records if record.msg == "Chatroom %s failed: %s"]
+    assert logged.args == ("direct", failure)
 
 
 def test_comparison_shares_only_the_selected_insights_and_stop_keeps_the_thread(
@@ -143,7 +180,8 @@ def test_comparison_shares_only_the_selected_insights_and_stop_keeps_the_thread(
     stop = f"{URL}/comparisons/{root['id']}/stop"
     stopped = client.post(stop).json()
     assert stopped["pair"]["stopped_at"] and client.post(stop).json() == stopped
-    assert client.post(f"{URL}/entries", json={**QUESTION, "parent_id": root["id"]}).status_code == 409
+    for asking in (QUESTION, {**QUESTION, "ask": None, "ask_any": True}):
+        assert client.post(f"{URL}/entries", json={**asking, "parent_id": root["id"]}).status_code == 409
     assert client.get(f"{URL}/entries", params={"thread_of": root["id"]}).json()["entries"] == [stopped]
     assert len(speakers.calls) == 1
     public = {**QUESTION, "repo": LABELS["repo_name"], "request_id": "public"}

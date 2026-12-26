@@ -100,6 +100,73 @@ function show(readOnly = false, original = DOC, catalog = CATALOG) {
   return () => JSON.parse(screen.getByTestId("doc").textContent!);
 }
 
+const DESCRIBED = {
+  ...CATALOG,
+  models: CATALOG.models.map((item) => ({
+    ...item, description: `Details for ${item.name}`, description_url: `https://example.org/${item.name}`,
+  })),
+};
+
+test("search finds a provider by description and opening its page leaves allowed models alone", async () => {
+  const doc = show(false, DOC, DESCRIBED);
+  fireEvent.change(await screen.findByRole("searchbox"), { target: { value: "DETAILS FOR rt:a" } });
+  const voice = within(await screen.findByRole("group", { name: "Voice" }));
+  expect(voice.getAllByRole("columnheader")[1].textContent).toContain("Description");
+  expect(voice.getAllByRole("checkbox")).toHaveLength(1);
+  expect(voice.queryByRole("link")).toBeNull();
+  fireEvent.click(voice.getByLabelText("More about rt:a"));
+  expect(voice.getByRole("link").getAttribute("href")).toBe("https://example.org/rt:a");
+  fireEvent.click(voice.getByLabelText("Less about rt:a"));
+  expect(voice.queryByRole("link")).toBeNull();
+  expect(doc()).toEqual(DOC);
+});
+
+test("read-only assignments show details for fallbacks, embeddings, coding and both kinds of classifier", async () => {
+  show(true, DOC, DESCRIBED);
+  const review = within(await screen.findByTestId("job-pr_review"));
+  expect(review.queryByText(/Details for/)).toBeNull();
+  fireEvent.click(review.getByText("Review a pull request"));
+  fireEvent.click(review.getByLabelText("More about openai-responses:gpt-6-sol"));
+  expect(review.getByRole("link").getAttribute("href")).toBe("https://example.org/openai-responses:gpt-6-sol");
+  fireEvent.click(screen.getByText("Find similar goals"));
+  expect(within(screen.getByTestId("job-similar_goals")).getByText("Details for openai:text-embedding-3-small")).toBeTruthy();
+  expect(within(screen.getByTestId("tier-standard")).getByText("Details for claude:claude-sonnet-5-5")).toBeTruthy();
+  expect(within(screen.getByTestId("classifier-0")).getByText("Details for openai-decisions")).toBeTruthy();
+  expect(within(screen.getByTestId("classifier-1")).getByText("Details for jev:jev-latest")).toBeTruthy();
+  expect(review.queryByLabelText(/Edit Model/)).toBeNull();
+});
+
+test("a job can inspect a deprecated alternative before choosing it and still gets a warning on selection", async () => {
+  const doc = show(false, DOC, DESCRIBED);
+  fireEvent.click(await screen.findByRole("button", { name: "Plan a goal" }));
+  fireEvent.click(screen.getByLabelText("Edit Model 1 of Plan a goal"));
+  const choices = within(screen.getByRole("group", { name: "Model 1 of Plan a goal choices" }));
+  fireEvent.click(choices.getByLabelText("More about claude:claude-haiku-4-5"));
+  expect(choices.getByRole("link").getAttribute("href")).toBe("https://example.org/claude:claude-haiku-4-5");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(doc()).toEqual(DOC);
+  fireEvent.click(choices.getByRole("button", { name: /^Anthropic · claude-haiku-4-5/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Select anyway" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(doc().jobs.plan.models).toEqual(["claude:claude-haiku-4-5"]);
+});
+
+test("the classifier picker keeps following an engine default distinct from pinning its current model", async () => {
+  const pin = "openai-decisions:gpt-6-luna";
+  const doc = show(false, { ...DOC, allowed: [...DOC.allowed, pin] }, {
+    ...CATALOG,
+    models: [...DESCRIBED.models, model(pin, "openai", ["classification"], { description: "Pinned version." })],
+  });
+  const first = within(await screen.findByTestId("classifier-0"));
+  fireEvent.click(await first.findByLabelText("Edit Classifier model"));
+  fireEvent.click(first.getByRole("button", { name: /^OpenAI · gpt-6-luna ·/ }));
+  await waitFor(() => expect(doc().router.classifier.model).toBe("gpt-6-luna"));
+  fireEvent.click(await first.findByLabelText("Edit Classifier model"));
+  fireEvent.click(first.getByRole("button", { name: /^OpenAI · gpt-6-luna \(default\)/ }));
+  await waitFor(() => expect(doc().router.classifier.model).toBeFalsy());
+  expect(doc().router.classifier.engine).toBe("openai-decisions");
+});
+
 test("every job is a row, its models numbered from the one tried first", async () => {
   show();
   const review = await screen.findByTestId("job-pr_review");
@@ -231,7 +298,8 @@ test("bulk actions span a filtered provider but skip retired, unpriced, hidden a
 });
 
 test("a provider sorts prices as numbers, keeps unknown prices last and can return to active families in version order", async () => {
-  const doc = show();
+  const doc = show(false, DOC, { ...CATALOG, models: CATALOG.models.map((item) =>
+    item.provider === "Sort" ? { ...item, description: "A text model." } : item) });
   fireEvent.click(await screen.findByLabelText("Expand Sort"));
   fireEvent.click(screen.getByLabelText("Expand Alt"));
   const provider = within(screen.getByRole("group", { name: "Sort" }));

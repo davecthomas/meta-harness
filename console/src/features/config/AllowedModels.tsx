@@ -7,6 +7,7 @@ import { dateTimeWithZone, moneyAsSet, number } from "../../display";
 import type { ModelCatalog, ModelKind } from "./api";
 import { choices, deprecation, hasCodingLimit, KINDS, lostKinds, providerName, rate, TYPES, uses, type Entry } from "./catalog";
 import { Reasons, type Staging } from "./ConfigViews";
+import { ModelDescription } from "./ModelDescription";
 import { CODING_HELP, ModelHelp, modelLabel, PRICE_HELP } from "./ModelHelp";
 import { useModelSelection } from "./ModelSelection";
 import { ProviderModels } from "./ProviderModels";
@@ -55,8 +56,8 @@ function LastRead({ at }: { at: string }) {
   return <Alert color="yellow">Muxxy last read the gateway's list on {dateTimeWithZone(at)}. Prices and availability may have changed.</Alert>;
 }
 
-function ModelRow({ row, catalog, jobs, checked, readOnly, toggle }: {
-  row: Entry; catalog: ModelCatalog | null; jobs: string[]; checked: boolean; readOnly?: boolean; toggle: () => void;
+function ModelRow({ row, showDescription, catalog, jobs, checked, readOnly, toggle }: {
+  row: Entry; showDescription: boolean; catalog: ModelCatalog | null; jobs: string[]; checked: boolean; readOnly?: boolean; toggle: () => void;
 }) {
   const { name, listed, kinds } = row;
   const label = listed && !listed.model
@@ -87,6 +88,7 @@ function ModelRow({ row, catalog, jobs, checked, readOnly, toggle }: {
           </ModelHelp>
         </Group>
       </Table.Td>
+      {showDescription && <Table.Td><ModelDescription model={listed} /></Table.Td>}
       <Table.Td c="dimmed">{work}</Table.Td>
       <Table.Td><span className="model-column">Input cost</span>{input === null ? "—" : moneyAsSet(input, 2)}</Table.Td>
       <Table.Td><span className="model-column">Output cost</span>{output === null ? "—" : moneyAsSet(output, 2)}</Table.Td>
@@ -158,7 +160,8 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
     const all = rows.filter((row) => row.provider === provider);
     const engines = custom.filter((e) => e.provider === provider && (!kind || kind === "classification") && `${provider} ${e.engine} classifier`.toLowerCase().includes(search));
     const listed = all.filter((row) => (!kind || row.kinds.includes(kind)) &&
-      [label, provider, row.name, row.listed?.default_model, status(row, catalog), row.listed?.standing, ...row.kinds.map((k) => TYPES[k])].join(" ").toLowerCase().includes(search));
+      [label, provider, row.name, row.listed?.default_model, status(row, catalog), row.listed?.standing,
+        ...row.kinds.map((k) => TYPES[k]), row.listed?.description].join(" ").toLowerCase().includes(search));
     if (!listed.length && !engines.length) return null;
     const names = new Set(all.map((row) => row.name));
     const count = selected.filter((row) => names.has(row.name)).length;
@@ -210,9 +213,9 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
             </Alert>
           )}
           {!!listed.length && <ProviderModels provider={label} rows={listed}>
-            {(row) => (
-              <ModelRow key={row.name} row={row} catalog={catalog} jobs={usage.get(row.name) ?? []} checked={allowed.includes(row.name)}
-                readOnly={s.readOnly} toggle={() => toggleModel(row)} />
+            {(row, showDescription) => (
+              <ModelRow key={row.name} row={row} showDescription={showDescription} catalog={catalog} jobs={usage.get(row.name) ?? []}
+                checked={allowed.includes(row.name)} readOnly={s.readOnly} toggle={() => toggleModel(row)} />
             )}
           </ProviderModels>}
           {engines.map(({ engine }) => s.readOnly ? <Text p="sm" size="sm" key={engine}>{engine} takes a custom classifier name.</Text> :
@@ -231,7 +234,7 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
       <SectionTitle right={<Group gap={4} wrap="nowrap">
         <TextInput type="search" aria-label="Search models or providers" placeholder="Search models or providers" leftSection={<IconSearch size={16} />}
           value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
-        <ModelHelp about="Search models or providers">Search by name, type or status. Search opens matching providers. It does not limit what Select all or Deselect all changes.</ModelHelp>
+        <ModelHelp about="Search models or providers">Search by name, description, type or status. Search opens matching providers. It does not limit what Select all or Deselect all changes.</ModelHelp>
       </Group>}>
         {modelLabel("Allowed models", `Check a model to let jobs of its type use it. Muxxy asks before you select a deprecated model, even with Select all. ${CODING_HELP} Uncheck a model in use to pick a replacement. For search embeddings, use Models to replace.`)}
       </SectionTitle>

@@ -32,6 +32,27 @@ function show(readOnly = false, reasons: string[] = []) {
   return send;
 }
 
+test("reading a replacement's details does not pick it, and the choice can still be cleared", () => {
+  const old = { ...OLD, description: "Older model.", description_url: "javascript:alert(1)" };
+  const next = { ...NEXT, description_url: "https://example.org/new" };
+  render(<MantineProvider theme={theme}>
+    <Replacements rows={[{ model: old, choices: [next], used_by: ["Plan a goal"] }]} allowed={[OLD.name]} />
+  </MantineProvider>);
+  expect(screen.getByText("Older model.")).toBeTruthy();
+  expect(screen.queryByLabelText("More about a:old")).toBeNull();
+  const save = screen.getByRole("button", { name: "Replace models" }) as HTMLButtonElement;
+  const trigger = screen.getByRole("button", { name: "Replace a:old" });
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByLabelText("More about a:next"));
+  expect(screen.getByRole("link").getAttribute("href")).toBe("https://example.org/new");
+  expect(save.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: /^A · next .*Suggested · Adds to allowed models/ }));
+  expect(save.disabled).toBe(false);
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "Pick a model" }));
+  expect(save.disabled).toBe(true);
+});
+
 test("suggestions stay blank, clearing disables the save, and only the chosen row is sent", async () => {
   const send = show();
   const pick = screen.getByLabelText("Replace a:old") as HTMLSelectElement;

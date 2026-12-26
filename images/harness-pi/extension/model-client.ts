@@ -31,7 +31,7 @@ import {
 	type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { toGatewayMessages, type GatewayMessage } from "./gateway-messages.ts";
-import { offerChatNote, type NoteTool } from "./owned-tools.ts";
+import { offerChatNote } from "./owned-tools.ts";
 
 export const MODEL_CLIENT_PROVIDER = "ai-api-unified";
 export const MODEL_CLIENT_MODEL = "run-model";
@@ -73,8 +73,8 @@ export interface RunContext {
 	thinking?: string;
 	/** The run's output limit, sent as `max_response_tokens` on every turn. */
 	maxOutputTokens: number;
-	/** Set only for an opted-in start. A follow-up gets its own context, without the offer. */
-	chatNoteTool?: NoteTool;
+	/** The tools that take the run's note. Set only for an opted-in start. A follow-up gets its own context, without the offer. */
+	chatNoteTools?: ReadonlySet<string>;
 }
 
 /** One model call, as the model client saw it. */
@@ -307,7 +307,7 @@ export function createModelClientStream(clientOptions: ModelClientOptions) {
 					system_prompt: systemPrompt,
 					messages,
 					tools: tools.map((tool) => {
-						const { name, description, parameters } = offerChatNote(tool, run.chatNoteTool);
+						const { name, description, parameters } = offerChatNote(tool, run.chatNoteTools);
 						// pi tool parameters are JSON Schema; JSON encoding drops TypeBox's symbol keys.
 						return { name, description, input_schema: JSON.parse(JSON.stringify(parameters)) };
 					}),

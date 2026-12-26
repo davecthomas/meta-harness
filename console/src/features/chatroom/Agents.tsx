@@ -125,13 +125,13 @@ function Retry({ room }: { room: Room }) {
 }
 
 export function AnswerState({ entry, room }: { entry: Entry; room: Room }) {
-  const name = room.agents.find((a) => a.seat === entry.ask)?.name;
-  if (!name || !entry.reply_state) return null;
   const state = entry.reply_state;
+  if (!state) return null;
+  const name = room.agents.find((a) => a.seat === (entry.ask ?? entry.reply_seat))?.name;
   const message = ["pending", "queued", "claimed"].includes(state) && room.next_check
-    ? `Waiting for ${name}. Next check: ${dateTimeWithZone(room.next_check)}.`
-    : state === "quiet" || state === "silent" ? `${name} found no evidence for an answer.`
-    : state === "failed" ? `${name} couldn't answer. Ask again.` : "";
+    ? `Waiting for ${name ?? "an agent"}. Next check: ${dateTimeWithZone(room.next_check)}.`
+    : state === "quiet" || state === "silent" ? name ? `${name} found no evidence for an answer.` : "No agent found evidence for an answer."
+    : state === "failed" ? name ? `${name} couldn't answer. Ask again.` : "No agent could answer. Ask again." : "";
   return message && <Text size="sm" c="dimmed">{message}</Text>;
 }
 

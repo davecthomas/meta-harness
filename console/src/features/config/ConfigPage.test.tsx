@@ -298,6 +298,9 @@ test("unchecking a model in use offers one replacement for the draft and keeps o
     router: { ...draft.router, tiers: [{ ...TIERS.tiers[0], models: [`harness:pi-lean/${next}`] }] } };
   const preview = vi.fn((body: { replacement?: string }) => respond(body.replacement ? { document: replaced } : { choices: [next] }));
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (url === "/v1/config/catalog") return respond({ ...CATALOG, models: CATALOG.models.map((model) => ({
+      ...model, description: "Reviews long documents.", description_url: `https://example.org/${model.name}`,
+    })) });
     if (url === "/v1/config/ai_models") return respond({ ...VERSION, document: { ...MODELS, allowed, jobs: draft.jobs } });
     if (url === "/v1/config/ai-models/preview") return preview(JSON.parse(String(init?.body)));
     return serve(url, init);
@@ -310,14 +313,17 @@ test("unchecking a model in use offers one replacement for the draft and keeps o
   const dialog = within(await screen.findByRole("dialog", { name: "This model is in use" }));
   expect(dialog.getByText(/Plan a goal, tier standard/)).toBeTruthy();
   expect(box.checked).toBe(true);
-  const pick = await dialog.findByRole("combobox", { name: "Replace with" });
+  const pick = await dialog.findByRole("button", { name: "Replace with" });
   expect(preview).toHaveBeenCalledWith({ model: old, document: draft });
   const apply = dialog.getByRole("button", { name: "Replace everywhere" }) as HTMLButtonElement;
   expect(apply.disabled).toBe(true);
-  fireEvent.focus(pick);
-  fireEvent.change(pick, { target: { value: "gpt" } });
-  fireEvent.click(await dialog.findByRole("option", { name: "OpenAI · gpt-6-sol · No price listed · Adds to allowed models", hidden: true }));
-  expect((pick as HTMLInputElement).value).toBe("OpenAI · gpt-6-sol");
+  fireEvent.click(pick);
+  fireEvent.change(dialog.getByRole("textbox", { name: "Replace with" }), { target: { value: "gpt" } });
+  fireEvent.click(dialog.getByLabelText(`More about ${next}`));
+  expect(dialog.getByRole("link").getAttribute("href")).toBe(`https://example.org/${next}`);
+  expect(apply.disabled).toBe(true);
+  fireEvent.click(dialog.getByRole("button", { name: "OpenAI · gpt-6-sol · No price listed · Adds to allowed models" }));
+  expect(pick.textContent).toContain("OpenAI · gpt-6-sol");
   expect(dialog.getByText(/Adds to allowed models/, { selector: "strong" })).toBeTruthy();
   fireEvent.click(apply);
   await waitFor(() => expect(box.checked).toBe(false));

@@ -745,18 +745,31 @@ A proposal can stay open indefinitely. Only the owner can settle it in the threa
 sequence the person read so a new objection gets a hearing. A later decision can replace an acceptance without
 changing the original record. No proposal creates a need or blocks a task.
 
-Speakers start off. Turning them on gives the room four lasting names and voices. A direct question requests one
-answer. A thread has room for three automatic replies and two more after a proposal. A speaker sees one repo.
+Speakers start off. Turning them on gives the room four lasting names and voices. A message can ask
+for one answer, from a named agent or from any agent. The console starts at any agent, and the person can pick a name
+or "Nobody" instead. When a message to any agent replies to an agent's post, that agent answers. Otherwise the model
+picks the speaker. A thread has room for three automatic replies and two more after a proposal. Answers to messages
+use none of that room. A speaker sees one repo.
 A comparison lets speakers read just the two selected insights together and reply in a separate thread.
 Stopping the comparison cancels pending replies there. Turning speakers off cancels pending work across the room.
 
 `chatroom/intake.py` takes offers and notes only from services. `notes.py` checks the owner, repo, run and attempt
 against the task and event history. One turn picks the subject, category, thread and speaker and writes the post.
-It must cite evidence from the attempt. The room checks access again before saving. `jobs.py` recovers missed wakes.
+It posts whenever the evidence gives it a point to make, and must cite that evidence. A pull request summary the
+worker wrote counts as evidence once the run ends. The post lists the changed files the summary names, if any.
+The room checks access again before saving. `jobs.py` recovers missed wakes.
 `agents.py` records dispatch before sending, so a restart cannot buy the same answer twice.
 
+`tools.py` holds the rules for an answer. A note can join a thread only when a speaker there still has a turn left.
+Otherwise the model can open a thread or stay quiet. When a message asks any agent, the answer must name its speaker.
+The room drops fields a choice has no use for and rejects an answer with any other mistake. The log gives the reason
+as a short code and none of the answer's words.
+
 `run_service/chatroom.py` asks about a live run while the worker clones the repo. Only an offer ready when the
-clone ends can enable `chat_note` on `update_plan` or `submit_review` in a new sandbox. The pi server removes
+clone ends can enable `chat_note` in a new sandbox. A worker's note goes on `update_plan`, `edit` or `write`, a
+planner's on `plan_summary` and a reviewer's on `submit_review`. The offer asks for a design choice, a surprise
+or a question. It also asks for the rule and the reason when the work changes the repo's `AGENTS.md` or
+`CLAUDE.md`, goes against a rule there, was decided by one or goes past what the file covers. The pi server removes
 the field before saving the call. The first valid note on a successful call travels in a private frame.
 The worker sends it in the background with the verified run and opening event IDs. The text stays out of task
 events, logs and workflow history. A missing offer, busy sender or lost note never delays or retries a task.

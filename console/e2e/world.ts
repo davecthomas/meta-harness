@@ -126,12 +126,14 @@ const HAIKU = "claude:claude-haiku-5-5";
 const EMBEDDING = "openai:text-embedding-3-small";
 const VOICE = "openai-realtime:voice";
 const CATALOG = {
-  read_at: NOW, service_version: "3.3.0", library_version: "4.22.0",
+  read_at: NOW, service_version: "3.4.0", library_version: "4.24.0",
   models: [OPUS, SONNET, HAIKU, EMBEDDING, VOICE, "openai-decisions"].map((name) => ({
     name, provider: name.startsWith("claude:") ? "anthropic" : "openai", engine: name.split(":")[0], model: name.split(":")[1] ?? "",
     kinds: name === EMBEDDING ? ["embedding"] : name === VOICE ? ["speech"] : name === "openai-decisions" ? ["classification"] : ["completions", "classification"],
     standing: name === HAIKU ? "deprecated" : "active", hidden: false, selectable: true, sunset_date: null, replacement: name === HAIKU ? SONNET : null,
     input_per_1m: "2", output_per_1m: name === EMBEDDING ? null : "10",
+    description: name === SONNET ? "Writes and reviews code across several files and explains how the changes fit together." : "For short tasks.",
+    description_url: `https://example.org/models/${name}`,
     coding_output_limit: name === OPUS || name === SONNET ? 8192 : null,
   })),
   engines: [{ engine: "openai-decisions", provider: "openai", lists_models: true }, { engine: "claude", provider: "anthropic", lists_models: true }],

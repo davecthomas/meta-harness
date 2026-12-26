@@ -477,6 +477,8 @@ async def test_a_late_finding_must_have_been_recorded_during_the_review(records:
     records.add("file_changed", {"path": "not-a-finding.py"})
     recorded = records.at
     records.end()
+    records.task["pr_url"] = "pr:123"
+    records.add("pull_request_summary", {"source": "run", "pr_url": "pr:123", "text": "Not a finding."})
     records.add("review_submitted", {"findings": [{"body": "After the review."}]})
     with records.work.run():
         assert not await notes.evidence(records.owner, start)
@@ -553,9 +555,14 @@ async def test_recheck_blocks_a_changed_source_or_lost_access(
     records.add("pull_request_summary", {**summary, "text": "Changed check.py"})
     with records.work.run():
         items = await notes.evidence(records.owner, start)
-        assert [s["text"] for s in items] == ["check.py", "Changed check.py"]
+        assert [(s["path"], s["text"]) for s in items] == [
+            ("check.py", "check.py"),
+            ("", "No path here."),
+            ("", "Wrong path: lib/check.py."),
+            ("check.py", "Changed check.py"),
+        ]
         prompt, _ = tools.Invitation([], None, "note", items).request()
-        assert [s["number"] for s in json.loads(prompt)["sources"]] == [1, 2]
+        assert [s["number"] for s in json.loads(prompt)["sources"]] == [1, 2, 3, 4]
         records.task["reads"] = ["kite/labels"]
         assert not await notes.evidence(records.owner, start)
         records.task["reads"] = []
@@ -632,13 +639,22 @@ async def test_planning_can_raise_a_tradeoff_then_a_summary_before_the_attempt_e
     assert "Private draft" not in str(listening.await_args_list)
 
 
-async def test_summary_after_presence_ends_requires_a_run_authored_report_for_the_same_pull_and_path(
-    records: Records, conn: Connection, listening: AsyncMock
+@pytest.mark.parametrize(
+    ("files", "text", "path"),
+    [
+        (["api/receipt.py"], "Keep the receipt ID in api/receipt.py.", "api/receipt.py"),
+        (["api/receipt.py"], "Check receipt.py.", None),
+        ([], "Keep the receipt ID across retries.", None),
+    ],
+)
+async def test_summary_after_presence_ends_requires_a_run_authored_report_for_the_same_pull(
+    records: Records, conn: Connection, listening: AsyncMock, files: list[str], text: str, path: str | None
 ) -> None:
     records.start()
     assert await records.offer()
     wake = passes.Woken(tasks=frozenset({records.task_id}))
-    records.add("file_changed", {"path": "api/receipt.py"})
+    for file in files:
+        records.add("file_changed", {"path": file})
     records.end()
     await jobs.follow(wake)
     with records.work.run():
@@ -646,17 +662,18 @@ async def test_summary_after_presence_ends_requires_a_run_authored_report_for_th
         assert agents.status(records.owner)["activity"] == "no_report"
     conn.execute("UPDATE tasks.task SET pr_url = 'pr:123' WHERE id = %s", (records.task_id,))
     records.task = tasks.get(conn, records.task_id)
-    summary = {"source": "run", "pr_url": "pr:123", "text": "Keep the receipt ID in api/receipt.py."}
+    summary = {"source": "run", "pr_url": "pr:123", "text": text}
     records.add("pull_request_summary", {**summary, "pr_url": "pr:456"})
     records.add("pull_request_summary", {**summary, "source": "files"})
-    records.add("pull_request_summary", {**summary, "text": "Check receipt.py."})
+    records.add("pull_request_summary", {**summary, "text": " "})
     await jobs.follow(wake)
     listening.assert_not_awaited()
     records.add("pull_request_summary", summary)
     await jobs.follow(wake)
     await jobs.follow(wake)
     listening.assert_awaited_once()
-    assert json.loads(listening.call_args.args[4])["sources"][0]["text"] == summary["text"]
+    [source] = json.loads(listening.call_args.args[4])["sources"]
+    assert source["text"] == text and source.get("path") == path
     with records.work.run():
         assert agents.status(records.owner)["activity"] == "quiet"
 
