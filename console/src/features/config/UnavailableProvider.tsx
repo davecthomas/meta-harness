@@ -1,13 +1,13 @@
 import { useId, useState } from "react";
-import { Anchor, Group, Text, UnstyledButton } from "@mantine/core";
+import { Anchor, Group, List, Text, UnstyledButton } from "@mantine/core";
 import { IconChevronDown, IconChevronRight, IconExternalLink, IconLock } from "@tabler/icons-react";
 import { number } from "../../display";
 import type { ProviderSetup } from "./api";
 import { ModelHelp } from "./ModelHelp";
 
 // The header can explain a disabled provider, but never opens its model controls, even during search.
-export function UnavailableProvider({ label, setup, count, total, readOnly }: {
-  label: string; setup?: ProviderSetup; count: number; total: number; readOnly?: boolean;
+export function UnavailableProvider({ label, setup, selections, total, readOnly }: {
+  label: string; setup?: ProviderSetup; selections: string[]; total: number; readOnly?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -20,10 +20,12 @@ export function UnavailableProvider({ label, setup, count, total, readOnly }: {
       <Group wrap="nowrap" gap={4} pr="sm">
         <UnstyledButton flex={1} p="sm" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
           <Group component="span" gap="xs" justify="space-between">
-            <Group component="span" gap={6} wrap="nowrap">
-              {open ? <IconChevronDown size={16} aria-hidden /> : <IconChevronRight size={16} aria-hidden />}
-              <Text component="span" size="sm" fw={600}>{label}</Text>
-              {total > 0 && <Text component="span" size="sm">{number(count)} of {number(total)}</Text>}
+            <Group component="span" gap={6}>
+              <Group component="span" gap={6} wrap="nowrap">
+                {open ? <IconChevronDown size={16} aria-hidden /> : <IconChevronRight size={16} aria-hidden />}
+                <Text component="span" size="sm" fw={600}>{label}</Text>
+              </Group>
+              {total > 0 && <Text component="span" size="sm" textWrap="nowrap">{number(selections.length)} of {number(total)} selected</Text>}
             </Group>
             <Group component="span" gap={6} wrap="nowrap">
               <IconLock size={16} aria-hidden />
@@ -32,7 +34,7 @@ export function UnavailableProvider({ label, setup, count, total, readOnly }: {
           </Group>
         </UnstyledButton>
         <ModelHelp about={`${label} provider`}>
-          {reason} {count > 0 && "Existing selections stay saved, but they don't count toward the required model types."}
+          {reason} {selections.length > 0 && "Existing selections stay saved, but they don't count toward the required model types."}
         </ModelHelp>
       </Group>
       <div id={id} hidden={!open}>
@@ -44,6 +46,14 @@ export function UnavailableProvider({ label, setup, count, total, readOnly }: {
             </Anchor>
           )}
         </Text>}
+        {open && selections.length > 0 && (
+          <div>
+            <Text size="sm" px="sm">These models are still selected, but you can't assign them to new jobs:</Text>
+            <List size="sm" px="sm" pb="sm" withPadding>
+              {selections.map((name) => <List.Item key={name}>{name}</List.Item>)}
+            </List>
+          </div>
+        )}
       </div>
     </div>
   );

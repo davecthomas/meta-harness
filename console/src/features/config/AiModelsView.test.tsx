@@ -120,6 +120,10 @@ test("opening a provider with no deployment key explains setup without offering 
   const provider = within(await screen.findByRole("group", { name: "Anthropic" }));
   fireEvent.click(provider.getByRole("button", { name: /Anthropic.*Not configured/ }));
   expect(provider.getByText(/Set up Anthropic for this deployment/)).toBeTruthy();
+  expect(provider.getByText("4 of 4 selected")).toBeTruthy();
+  expect(provider.getAllByRole("listitem")).toHaveLength(4);
+  expect(provider.getByText("claude:claude-opus-5-5")).toBeTruthy();
+  expect(provider.queryByText("openai-responses:gpt-6-sol")).toBeNull();
   const link = provider.getByRole("link", { name: "Configure Anthropic" });
   expect(link.getAttribute("href")).toBe("/sysadmin/cloud#model-providers");
   expect(link.getAttribute("target")).toBe("_blank");
@@ -151,6 +155,7 @@ test("an unsupported provider has no custom classifier input and offers only sup
   });
   fireEvent.click(await screen.findByRole("button", { name: /Amazon Bedrock.*Setup unavailable/ }));
   expect(screen.getByText(/doesn't support setting up Amazon Bedrock/)).toBeTruthy();
+  expect(within(screen.getByRole("group", { name: "Amazon Bedrock" })).queryByRole("list")).toBeNull();
   expect(screen.getByRole("link", { name: "See provider settings" })).toBeTruthy();
   expect(screen.queryByLabelText("Model for anthropic")).toBeNull();
   expect(screen.getByLabelText("Expand Anthropic")).toBeTruthy();

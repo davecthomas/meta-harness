@@ -178,7 +178,8 @@ Muxxy uses. A video model, or any other kind, is not on it.
 - Gray out a provider when the deployment has no key for it. Opening that block explains why and links the
   sysadmin to **Google Cloud → Model providers**. If Muxxy has no setup for that provider, say so.
   Personal keys don't turn on a provider for the deployment.
-- Keep existing assignments when a key goes missing. Don't offer those models for new work or replacements,
+- Keep existing assignments when a key goes missing. List the selected models in the gray block, without controls.
+  Don't offer those models for new work or replacements,
   or count them toward the last usable model of a kind. Enforce this on save and rollback too.
 - Each provider lists active models first, with higher version numbers first within each family. The gateway gives no
   release dates. Input cost and Output cost sort that provider's models in either direction. Missing prices stay last.

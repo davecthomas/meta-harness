@@ -165,11 +165,12 @@ export function AllowedModels({ staging: s, catalog, rows, selected }: {
         ...row.kinds.map((k) => TYPES[k]), row.listed?.description].join(" ").toLowerCase().includes(search));
     if (!listed.length && !engines.length) return null;
     const names = new Set(all.map((row) => row.name));
-    const count = selected.filter((row) => names.has(row.name)).length;
+    const selections = selected.filter((row) => names.has(row.name));
     if (catalog && provider !== "Unlisted" && !configured(catalog, provider)) {
       return <UnavailableProvider key={provider} label={label} setup={catalog.provider_setup?.[provider]}
-        count={count} total={all.length} readOnly={s.readOnly} />;
+        selections={selections.map((row) => row.name)} total={all.length} readOnly={s.readOnly} />;
     }
+    const count = selections.length;
     const expanded = filtered || open.includes(provider);
     const add = all.filter((row) => row.selectable && !allowed.includes(row.name)).map((row) => row.name);
     const toggle = () => setOpen(expanded ? open.filter((p) => p !== provider) : [...open, provider]);
