@@ -23,7 +23,14 @@ from meta_harness.tasks import store as tasks
 from meta_harness.work import Work, current
 
 START = (*performance.RUN_EVENT_TYPES, run_provenance.EVENT_TYPE)
-SOURCES = (*reports.LIVE, "file_changed", "review_submitted", "pull_request_summary", "plan_summarized")
+SOURCES = (
+    *reports.LIVE,
+    reports.ASKED,
+    "file_changed",
+    "review_submitted",
+    "pull_request_summary",
+    "plan_summarized",
+)
 # The last tool can finish before its private frame arrives. Use the same window as agents._later.
 GRACE = timedelta(minutes=2)
 # A security review and an already-done check both use kind "review" too.
@@ -427,6 +434,21 @@ def _plan_items(events: list[dict]) -> Iterator[tuple[dict, str, str]]:
                 yield latest, "", f"Open gap: {gap}"
 
 
+def _summaries(sources: list[dict], pr_url: str | None) -> Iterator[dict]:
+    """The worker's own words on the task's pull request. A fallback summary says nothing beyond the file events."""
+    for event in sources:
+        data = event["payload"]
+        if (
+            event["event_type"] == "pull_request_summary"
+            and data.get("source") == "run"
+            and data.get("pr_url")
+            and data["pr_url"] == pr_url
+            and isinstance(data.get("text"), str)
+            and data["text"].strip()
+        ):
+            yield event
+
+
 def _items(role: str, sources: list[dict], pr_url: str | None) -> Iterator[reports.Item]:
     """Read only the records the verified sender produces. Never open a path or read a draft."""
     if role == "planner":
@@ -444,31 +466,25 @@ def _items(role: str, sources: list[dict], pr_url: str | None) -> Iterator[repor
                     yield event, path, body
         elif role == "worker" and (path := reports.changed_path(event)) and path not in paths:
             paths[path] = event
-            yield event, path, path
+            yield reports.changed_item(event, path)
     if role != "worker":
         return
     # A delayed file event can follow the publish. Check the whole path, not a filename
     # shared by two directories. An edit made through the shell leaves no file event, so a
-    # summary counts without a path. A fallback summary says nothing beyond the file events.
-    for event in sources:
-        if event["event_type"] != "pull_request_summary":
-            continue
-        data = event["payload"]
-        if data.get("source") != "run" or not data.get("pr_url") or data["pr_url"] != pr_url:
-            continue
-        text = data.get("text")
-        if not isinstance(text, str) or not text.strip():
-            continue
+    # summary counts without a path.
+    for event in _summaries(sources, pr_url):
+        text = event["payload"]["text"]
         named = [path for path in paths if re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", text)]
         for path in named or [""]:
             yield event, path, text
 
 
 def _reports(start: str, role: str, sources: list[dict], pr_url: str | None) -> dict[str, list[reports.Item]]:
-    """A run's result shares the private note's slot. A new plan during the work has its own."""
+    """A run's result shares the private note's slot. A new plan or a change to the repository's rules has its own."""
     found = {}
     if role == "worker":
-        found = reports.work(start, sources)
+        summary = next(reversed([*_summaries(sources, pr_url)]), None)
+        found = reports.work(start, sources) | reports.rules(start, sources, summary)
     elif role == "planner":
         found = reports.planning(start, sources)
     result = [item for item in _items(role, sources, pr_url) if item[0]["event_type"] != "file_changed"]

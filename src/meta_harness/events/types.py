@@ -281,6 +281,28 @@ REGISTRY: list[EventType] = [
             ["run_id", "base", "files", "left_out", "cut"],
         ),
     ),
+    # What Muxxy asked a coding run to write into the repo's root rules file: the rules it learned there, each with the
+    # tasks it came from, and its standard rules. missing: the repo had no such file, so the run is asked to add one.
+    EventType(
+        "guidance_write_asked",
+        1,
+        _object(
+            {
+                "run_id": {"type": "string"},
+                "file": {"type": "string"},
+                "missing": {"type": "boolean"},
+                "learned": {
+                    "type": "array",
+                    "items": _object(
+                        {"text": {"type": "string"}, "tasks": {"type": "array", "items": {"type": "string"}}},
+                        ["text", "tasks"],
+                    ),
+                },
+                "standard": {"type": "array", "items": {"type": "string"}},
+            },
+            ["run_id", "file", "missing", "learned", "standard"],
+        ),
+    ),
     # A run was stopped because a service it was given had stopped: its database, or the egress proxy.
     EventType("run_service_lost", 1, _object({"reason": {"type": "string"}}, ["reason"])),
     # Where a run came from, as the control plane knows it (run_service/run_provenance.py), before the run starts.
@@ -2648,6 +2670,7 @@ CHANGES: dict[str, tuple[str, ...]] = {
     "review_submitted": ("task",),
     "run_finished": ("spend",),
     "run_guidance": (),
+    "guidance_write_asked": (),
     # A run's start: the task's row carries its run times (tasks/run_times.py).
     "run_prompt": ("task",),
     "run_moved": ("task",),
